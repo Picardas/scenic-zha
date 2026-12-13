@@ -60,7 +60,8 @@ configuration and restart Home Assistant.
    dynamic scenes you like. Existing zones that saved a standard scenes list keep it and can opt into
    **Daylight bright** under **Edit a zone > Choose the scenes**.
 4. Start a scene with the zone's **Scene** select, or with its scene entities from a dashboard, an
-   automation or a voice assistant.
+   automation or a voice assistant. Use the zone's **Dynamic playback** switch to choose whether
+   dynamic scenes animate or recall their start colours statically.
 
 The first start of a scene stores it in the lamps, which takes a moment. After that it starts right
 away.
@@ -85,7 +86,7 @@ In the main **Configure** menu:
 ## Automations
 
 Every scene is a scene entity, so `scene.turn_on` works everywhere. The **Activate** action can also
-set the brightness, the transition and the speed of a dynamic scene:
+set the brightness, the transition, the speed of a dynamic scene and whether it animates:
 
 ```yaml
 action: zha_scenes.activate
@@ -95,9 +96,13 @@ data:
   brightness: 150 # 1 to 255, for all lights of the zone
   transition: 2 # seconds
   speed: 0.4 # 0 to 1, dynamic scenes only
+  dynamic: false # recall start colours statically without changing the zone's switch
 ```
 
-Dimming and switching the ZHA group work as usual, and a dynamic scene keeps playing.
+Turn a zone's **Dynamic playback** switch off to recall dynamic scenes statically by default, or
+toggle it while a dynamic scene is playing to switch between static and animated playback while
+keeping a uniformly dimmed brightness. Dimming and switching the ZHA group work as usual, and a
+dynamic scene keeps playing.
 
 ### Hue Tap Dial blueprint
 

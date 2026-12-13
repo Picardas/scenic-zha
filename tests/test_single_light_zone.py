@@ -103,9 +103,11 @@ async def test_entities_on_the_lamp_device(
         assert entities.pop(f"{IEEE}_{key}") == (f"scene.lamp_01_{key}", lamp_light.device_id)
     assert entities == {
         "dd92": ("select.zone_group_scene", group_device.id),
+        "dd92_dynamic": ("switch.zone_group_dynamic_playback", group_device.id),
         "dd92_custom:a": ("scene.zone_group_custom_a", group_device.id),
         "dd92_custom:b": ("scene.zone_group_custom_b", group_device.id),
         IEEE: ("select.lamp_01_scene", lamp_light.device_id),
+        f"{IEEE}_dynamic": ("switch.lamp_01_dynamic_playback", lamp_light.device_id),
         f"{IEEE}_custom:a": ("scene.lamp_01_custom_a", lamp_light.device_id),
         f"{IEEE}_custom:b": ("scene.lamp_01_custom_b", lamp_light.device_id),
     }

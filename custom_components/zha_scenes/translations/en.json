@@ -327,6 +327,11 @@
       "dynamic_scene": {
         "name": "Scene"
       }
+    },
+    "switch": {
+      "dynamic_playback": {
+        "name": "Dynamic playback"
+      }
     }
   },
   "exceptions": {
@@ -359,6 +364,10 @@
         "transition": {
           "name": "Transition",
           "description": "Duration of the transition to the scene."
+        },
+        "dynamic": {
+          "name": "Dynamic",
+          "description": "Whether a dynamic scene animates instead of recalling its static start colours."
         }
       }
     },

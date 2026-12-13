@@ -54,6 +54,7 @@ custom_components/zha_scenes/
                   corrections
   scene.py        one scene entity per standard scene, saved scene and palette a zone offers
   select.py       one select entity per zone
+  switch.py       one dynamic playback switch per zone
   services.py     `activate` on the scene entities, `rewrite_scenes` on the select entities
 ```
 
@@ -63,17 +64,25 @@ Dependencies point inwards: `protocol` knows nothing else, `engine` only knows `
 ## Entities
 
 Every zone has, on the device of its ZHA group (or of its single light), a select entity with the
-standard scenes, saved scenes and palettes it offers, and a scene entity per offered scene. Both
-follow `ZhaScenesManager.zone_ordered_scenes`: standard scenes in the order of the Hue app, then
-saved scenes, then palettes by name; the options flow lists the library in the same order through
+standard scenes, saved scenes and palettes it offers, a **Dynamic playback** switch, and a scene
+entity per offered scene. Both the select and scene entities follow
+`ZhaScenesManager.zone_ordered_scenes`: standard scenes in the order of the Hue app, then saved
+scenes, then palettes by name; the options flow lists the library in the same order through
 `available_scene_options`. Standard scenes and built-in palettes take their names from the
 translations, a custom palette or saved scene its own name, which no other scene may have since the
-select lists them by name. Should two names still clash (ignoring case), each gets its kind appended,
-like `Evening (saved)`, so the select drops none. The keys of the standard scenes never match a palette
-id or the key of a saved scene (`captured:<ulid>`), since they make up the unique ids. `scene.turn_on`
-starts the scene with its own brightness (and a palette with its own speed); the `activate` service can
-override brightness and transition, and a palette's speed. The scene entities follow the library and the
-zone setup: scene entities of scenes a zone no longer offers are removed, also from the entity registry.
+select lists them by name. Should two names still clash (ignoring case), each gets its kind
+appended, like `Evening (saved)`, so the select drops none. The keys of the standard scenes never
+match a palette id or the key of a saved scene (`captured:<ulid>`), since they make up the unique
+ids. `scene.turn_on` starts the scene with its own brightness (and a palette with its own speed,
+animating according to the zone's **Dynamic playback** switch); the `activate` service can override
+brightness and transition, and for a palette its speed and `dynamic` (without changing the switch).
+The scene entities follow the library and the zone setup: scene entities of scenes a zone no longer
+offers are removed, also from the entity registry. The **Dynamic playback** switch is a view of
+`ZoneStateRecord.dynamic_preference` (no `RestoreEntity`) and persists across reloads through the
+store; toggling it while a palette is active and dynamic lamps are on re-applies the palette
+statically or dynamically (unicasting when only some dynamic lamps are on so off lamps stay off),
+keeping a uniform dimmed brightness when lamps were dimmed and preserving per-stop brightnesses
+otherwise.
 
 ## Built-in palettes
 
@@ -97,8 +106,11 @@ optional zone records, and the palette ids in a zone refer to either kind.
    scene id and writes the scene only to lamps whose stored content is unknown or different, with a unicast
    Enhanced Add Scene (on, level, xy) or, for gradient lamps, the Signify command (on, level, gradient).
    Whether a lamp shows gradients is read once from the Hue effects cluster (manufacturer specific
-   attribute `0x0001`, bit `0x08`). Then it sends the dynamic palette command once to the zone's group,
-   or as a unicast to the lamp of a single-light zone.
+   attribute `0x0001`, bit `0x08`). Then, when `dynamic` is True, it sends the dynamic palette command
+   once to the zone's group, or as a unicast to the lamp of a single-light zone. When `dynamic` is False,
+   it recalls the stored scene statically instead: a standard Recall Scene (`CLUSTER_SCENES` /
+   `CMD_RECALL_SCENE`) when no brightness override is given, or the Signify recall command without a
+   palette (`hue_recall_payload`) when a brightness is given.
 4. The other lights get a plain `light.turn_on` with their start colour or the palette's colour
    temperature; colour temperature and plain lamps use the brightness of the palette's colour
    temperature when it has one. A dynamic lamp that could not store the scene gets the same treatment,

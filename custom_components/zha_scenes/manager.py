@@ -138,6 +138,8 @@ class Activation:
         another scene such as a smart scene).
     :param owner_kind: Kind of `owner_key`.
     :param emit_activated: Whether to send `SIGNAL_ZONE_ACTIVATED`.
+    :param dynamic: Whether a palette animates, passed as input to lifecycle hooks; None for
+        non-palette activations.
     """
 
     zone: ZoneConfig
@@ -152,6 +154,7 @@ class Activation:
     owner_key: str
     owner_kind: SceneKind | None
     emit_activated: bool
+    dynamic: bool | None = None
 
 
 class ZhaScenesStore(Store[dict[str, Any]]):
@@ -361,6 +364,7 @@ class ZhaScenesManager:
         speed: float | None = None,
         brightness: int | None = None,
         transition: float | None = None,
+        dynamic: bool | None = None,
         context: Context | None = None,
     ) -> None:
         """
@@ -368,8 +372,9 @@ class ZhaScenesManager:
 
         The lamps recall a standard or saved scene; it is stored in lamps that do not store it
         yet. On/off lights store no such scene and are switched on or off instead.
-        Dynamic lamps animate a palette; the other lights get a static colour or colour
-        temperature from it. Then sends `SIGNAL_ZONE_ACTIVATED` for the zone.
+        Dynamic lamps animate a palette unless recalled statically; the other lights get a
+        static colour or colour temperature from it. Then sends `SIGNAL_ZONE_ACTIVATED` for
+        the zone.
 
         :param zone_id: `ZoneConfig.zone_id` of the zone.
         :param key: Key of a standard or saved scene, or id of a palette.
@@ -377,6 +382,9 @@ class ZhaScenesManager:
             or saved scene.
         :param brightness: Brightness 1..255 for all lamps instead of the scene's.
         :param transition: Transition time in seconds.
+        :param dynamic: Whether a palette animates instead of recalling its start colours
+            statically; None follows the zone's preference. Ignored for standard and saved
+            scenes.
         :raises HomeAssistantError: The zone's group or light is unknown or could not be
             reached.
         """
@@ -389,8 +397,94 @@ class ZhaScenesManager:
                 speed=speed,
                 brightness=brightness,
                 transition=transition,
+                dynamic=dynamic,
                 context=context,
             )
+
+    async def async_toggle_dynamic(
+        self, zone_id: str, enabled: bool, *, context: Context | None = None
+    ) -> None:
+        """
+        Set whether a zone animates palettes, re-applying the active palette when lamps are on.
+
+        Stores the preference without sending anything when the zone shows no palette or all
+        of its dynamic lamps are off. Leaves the stored preference unchanged when applying fails.
+
+        :param zone_id: `ZoneConfig.zone_id` of the zone.
+        :param enabled: Whether palettes should animate on this zone.
+        :raises HomeAssistantError: The zone's group or light is unknown or could not be
+            reached.
+        """
+        async with self._locks[zone_id]:
+            zone = self.zones[zone_id]
+            record = self.zone_record(zone_id)
+            previous = record.dynamic_preference
+            if enabled == previous and (
+                record.active_kind is not SceneKind.PALETTE or record.dynamic == enabled
+            ):
+                return
+            if (
+                record.active_key is None
+                or record.active_kind is not SceneKind.PALETTE
+                or record.active_key not in self.palettes
+            ):
+                if enabled != previous:
+                    self._ensure_record(zone_id).dynamic_preference = enabled
+                    self._schedule_save()
+                return
+            palette = self.palettes[record.active_key]
+            all_lamps = async_zone_lamps(self.hass, zone)
+            all_dynamic = [lamp for lamp in all_lamps if lamp.kind is LampKind.DYNAMIC]
+            on_dynamic = [
+                (lamp, state)
+                for lamp in all_dynamic
+                if (state := self.hass.states.get(lamp.entity_id)) is not None
+                and state.state == STATE_ON
+            ]
+            if not on_dynamic:
+                if enabled != previous:
+                    self._ensure_record(zone_id).dynamic_preference = enabled
+                    self._schedule_save()
+                return
+            targets = assign_targets(all_lamps, zone.clusters, palette)
+            brightness = self._toggle_brightness(record, targets, on_dynamic)
+            await self._async_activate_locked(
+                zone_id,
+                record.active_key,
+                speed=record.speed,
+                brightness=brightness,
+                dynamic=enabled,
+                context=context,
+                emit_activated=False,
+                lamps=all_lamps,
+                only_dynamic=[lamp for lamp, _ in on_dynamic],
+                groupcast=len(on_dynamic) == len(all_dynamic),
+            )
+            self._ensure_record(zone_id).dynamic_preference = enabled
+            self._schedule_save()
+
+    @callback
+    def _toggle_brightness(
+        self,
+        record: ZoneStateRecord,
+        targets: dict[str, LampTarget],
+        on_dynamic: Sequence[tuple[Lamp, State]],
+    ) -> int | None:
+        """Return the brightness to keep when toggling dynamic playback on an active palette."""
+        levels: list[int] = []
+        for _, state in on_dynamic:
+            level = state.attributes.get(ATTR_BRIGHTNESS)
+            if not isinstance(level, int) or isinstance(level, bool):
+                return record.brightness
+            levels.append(level)
+        if max(levels) - min(levels) > 1:
+            return record.brightness
+        if record.brightness is not None or any(
+            abs(level - level_from_percent(targets[lamp.ieee].brightness)) > 1
+            for (lamp, _), level in zip(on_dynamic, levels, strict=True)
+        ):
+            return max(1, min(MAX_LEVEL, levels[0]))
+        return record.brightness
 
     @callback
     def async_clear_zone(self, zone_id: str, context: Context | None = None) -> None:
@@ -553,21 +647,32 @@ class ZhaScenesManager:
         speed: float | None = None,
         brightness: int | None = None,
         transition: float | None = None,
+        dynamic: bool | None = None,
         context: Context | None = None,
         source: ActivationSource = ActivationSource.USER,
         owner_key: str | None = None,
         owner_kind: SceneKind | None = None,
         emit_activated: bool = True,
+        lamps: list[Lamp] | None = None,
+        only_dynamic: Sequence[Lamp] | None = None,
+        groupcast: bool = True,
     ) -> ActivationOutcome:
         """
         Start a scene on a zone; the caller must hold `self._locks[zone_id]`.
 
+        :param dynamic: Whether a palette animates instead of recalling its start colours
+            statically; None follows the zone's preference. Ignored for standard and saved
+            scenes.
         :param source: What started the scene.
         :param owner_key: Key of the scene that owns the start, like a smart scene starting
             one of its scenes; the zone shows the owner. Must be passed together with
             `owner_kind`, or both omitted for the started scene itself.
         :param owner_kind: Kind of the owning scene.
         :param emit_activated: Whether to send `SIGNAL_ZONE_ACTIVATED`.
+        :param lamps: Pre-resolved available lamps of the zone; resolved from ZHA if omitted.
+        :param only_dynamic: When set for a palette, send only to these dynamic lamps and skip
+            non-dynamic lamps, still assigning start colours from all `lamps`.
+        :param groupcast: Whether a palette groupcasts to the zone's group when it has one.
         :return: What the lamps were set to.
         :raises HomeAssistantError: The zone's group or light is unknown or could not be
             reached.
@@ -577,13 +682,22 @@ class ZhaScenesManager:
             msg = "owner_key and owner_kind must both be passed or both None"
             raise ValueError(msg)
         zone = self.zones[zone_id]
-        lamps = async_zone_lamps(self.hass, zone)
+        zone_lamps = async_zone_lamps(self.hass, zone) if lamps is None else lamps
         kind = self.resolve_scene_kind(zone, key)
+        palette: Palette | None = None
+        if kind not in (SceneKind.STANDARD, SceneKind.SAVED):
+            # validate unknown keys before `_before_dispatch` so nothing is prepared or stopped
+            palette = self.palettes[key]
+        run_dynamic: bool | None = None
+        if kind is SceneKind.PALETTE:
+            run_dynamic = (
+                self.zone_record(zone_id).dynamic_preference if dynamic is None else dynamic
+            )
         # one context for the lamps, the record and the entities that show the start
         activation_context = context if context is not None else Context()
         activation = Activation(
             zone=zone,
-            lamps=lamps,
+            lamps=zone_lamps,
             key=key,
             kind=kind,
             speed=speed,
@@ -594,6 +708,7 @@ class ZhaScenesManager:
             owner_key=key if owner_key is None else owner_key,
             owner_kind=kind if owner_kind is None else owner_kind,
             emit_activated=emit_activated,
+            dynamic=run_dynamic,
         )
         outcome: ActivationOutcome | None = None
         try:
@@ -602,22 +717,26 @@ class ZhaScenesManager:
                 if kind in (SceneKind.STANDARD, SceneKind.SAVED):
                     outcome = await self._async_recall_static(
                         zone,
-                        lamps,
+                        zone_lamps,
                         key,
                         brightness=brightness,
                         transition=transition,
                         context=activation_context,
                     )
                 else:
-                    # an unknown key fails here like an unknown palette
+                    assert palette is not None
+                    assert run_dynamic is not None
                     outcome = await self._async_start(
                         zone,
-                        lamps,
-                        self.palettes[key],
+                        zone_lamps,
+                        palette,
                         speed=speed,
                         brightness=brightness,
                         transition=transition,
+                        dynamic=run_dynamic,
                         context=activation_context,
+                        only_dynamic=only_dynamic,
+                        groupcast=groupcast,
                     )
             except TransportError as err:
                 raise HomeAssistantError(
@@ -699,22 +818,32 @@ class ZhaScenesManager:
         speed: float | None,
         brightness: int | None,
         transition: float | None,
+        dynamic: bool = True,
         context: Context,
+        only_dynamic: Sequence[Lamp] | None = None,
+        groupcast: bool = True,
     ) -> ActivationOutcome:
         """
         Start a palette on the lamps of a zone.
 
+        :param only_dynamic: When set, send only to these dynamic lamps and skip non-dynamic
+            lamps (so off lamps stay off), still assigning start colours from all `lamps`.
+        :param groupcast: Whether to groupcast to the zone's group when it has one.
         :raises TransportError: The start could not be sent.
         """
         targets = assign_targets(lamps, zone.clusters, palette)
-        dynamic = [lamp for lamp in lamps if lamp.kind is LampKind.DYNAMIC]
+        dynamic_lamps = (
+            [lamp for lamp in lamps if lamp.kind is LampKind.DYNAMIC]
+            if only_dynamic is None
+            else list(only_dynamic)
+        )
         gradient_lamps: set[str] = set()
         failed: list[Lamp] = []
-        if dynamic:
-            gradient_lamps = await self._engine.async_gradient_lamps(dynamic)
+        if dynamic_lamps:
+            gradient_lamps = await self._engine.async_gradient_lamps(dynamic_lamps)
             contents = [
                 (lamp, _scene_content(targets[lamp.ieee], lamp.ieee in gradient_lamps))
-                for lamp in dynamic
+                for lamp in dynamic_lamps
             ]
             failed = await self._engine.async_start(
                 zone,
@@ -723,6 +852,8 @@ class ZhaScenesManager:
                 speed=palette.speed if speed is None else speed,
                 brightness=None if brightness is None else min(MAX_LEVEL, brightness),
                 transition=None if transition is None else round(transition * 10),
+                dynamic=dynamic,
+                groupcast=groupcast,
             )
         # lamps that could not store the scene still get their start colour, gradient lamps
         # the first point of their gradient
@@ -730,7 +861,11 @@ class ZhaScenesManager:
             if lamp.ieee in gradient_lamps:
                 target = targets[lamp.ieee]
                 targets[lamp.ieee] = replace(target, xy=target.gradient.points[0])
-        static = [lamp for lamp in lamps if lamp.kind is not LampKind.DYNAMIC] + failed
+        static = (
+            [lamp for lamp in lamps if lamp.kind is not LampKind.DYNAMIC] + failed
+            if only_dynamic is None
+            else list(failed)
+        )
         results = await asyncio.gather(
             *(
                 self._async_turn_on(lamp, targets[lamp.ieee], brightness, transition, context)
@@ -743,7 +878,11 @@ class ZhaScenesManager:
                 _LOGGER.warning("Could not set %s to its start state: %s", lamp.entity_id, result)
         return ActivationOutcome(
             targets=targets,
-            animating=frozenset(lamp.entity_id for lamp in dynamic if lamp not in failed),
+            animating=(
+                frozenset(lamp.entity_id for lamp in dynamic_lamps if lamp not in failed)
+                if dynamic
+                else frozenset()
+            ),
             failed=frozenset(lamp.entity_id for lamp in failed),
         )
 

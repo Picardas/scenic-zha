@@ -327,6 +327,11 @@
       "dynamic_scene": {
         "name": "Scène"
       }
+    },
+    "switch": {
+      "dynamic_playback": {
+        "name": "Dynamisch afspelen"
+      }
     }
   },
   "exceptions": {
@@ -359,6 +364,10 @@
         "transition": {
           "name": "Overgang",
           "description": "Duur van de overgang naar de scène."
+        },
+        "dynamic": {
+          "name": "Dynamisch",
+          "description": "Of een dynamische scène animeert in plaats van de startkleuren statisch op te roepen."
         }
       }
     },

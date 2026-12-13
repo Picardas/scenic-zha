@@ -25,6 +25,9 @@ activate:
           step: 0.1
           unit_of_measurement: seconds
           mode: box
+    dynamic:
+      selector:
+        boolean:
 
 rewrite_scenes:
   target:
