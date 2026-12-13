@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections import defaultdict
-from collections.abc import Iterable
-from dataclasses import replace
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
 from functools import partial
 import logging
 from typing import Any
@@ -32,6 +32,7 @@ from homeassistant.core import Context, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 from homeassistant.util.color import (
     color_temperature_kelvin_to_mired,
     color_temperature_mired_to_kelvin,
@@ -50,6 +51,7 @@ from .const import (
 from .engine import (
     CAPTURED_SCENE_IDS,
     SCENE_GROUP,
+    ActivationOutcome,
     LampTarget,
     PaletteContent,
     SceneCache,
@@ -59,7 +61,18 @@ from .engine import (
     corrected_mireds,
     scene_key,
 )
-from .models import Lamp, LampKind, LampState, Palette, PaletteSource, StandardScene, ZoneConfig
+from .models import (
+    ActivationSource,
+    Lamp,
+    LampKind,
+    LampState,
+    Palette,
+    PaletteSource,
+    SceneKind,
+    StandardScene,
+    ZoneConfig,
+    ZoneStateRecord,
+)
 from .protocol import (
     MAX_LEVEL,
     GradientSceneContent,
@@ -74,10 +87,60 @@ _LOGGER = logging.getLogger(__name__)
 SAVE_DELAY = 5
 # ids of the standard and saved scenes, stored under the zone's group
 ZONE_SCENE_IDS = [*(scene.scene_id for scene in STANDARD_SCENES.values()), *CAPTURED_SCENE_IDS]
+# what each zone shows; optional and additive, so storage stays at minor version 2 and a store
+# without it loads as zones that show nothing known
+STORE_KEY_ZONES = "fork_zones"
+
+
+@dataclass(frozen=True, slots=True)
+class OfferedScene:
+    """
+    A scene a zone offers.
+
+    :param kind: What kind of scene it is.
+    :param key: Key of the scene: of a standard or saved scene, or id of a palette.
+    :param label: Name the zone's select lists it by, unique in the zone.
+    :param custom_name: Own name of a custom palette or saved scene; other scenes show their
+        translated name.
+    """
+
+    kind: SceneKind
+    key: str
+    label: str
+    custom_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Activation:
+    """
+    Resolved parameters and context of one scene start on a zone.
+
+    :param zone: Target zone.
+    :param lamps: Available lamps of the zone at the time of the start.
+    :param key: Key of the scene being started on the lamps.
+    :param kind: Kind of `key`, or None if `key` is unknown.
+    :param owner_key: Key the zone should record for the start (equals `key` unless owned by
+        another scene such as a smart scene).
+    :param owner_kind: Kind of `owner_key`.
+    :param emit_activated: Whether to send `SIGNAL_ZONE_ACTIVATED`.
+    """
+
+    zone: ZoneConfig
+    lamps: list[Lamp]
+    key: str
+    kind: SceneKind | None
+    speed: float | None
+    brightness: int | None
+    transition: float | None
+    context: Context
+    source: ActivationSource
+    owner_key: str
+    owner_kind: SceneKind | None
+    emit_activated: bool
 
 
 class ZhaScenesStore(Store[dict[str, Any]]):
-    """Storage of the custom palettes and the scene cache."""
+    """Storage of the custom palettes, the scene cache and the zone records."""
 
     async def _async_migrate_func(
         self, old_major_version: int, old_minor_version: int, old_data: dict[str, Any]
@@ -111,7 +174,7 @@ class ZhaScenesManager:
         Initialize the manager.
 
         :param entry: The config entry; its options hold the zones and lamp corrections.
-        :param store: Store holding the custom palettes and the scene cache.
+        :param store: Store holding the custom palettes, the scene cache and the zone records.
         :param data: Loaded store data, or an empty dict.
         :param builtin: The built-in palettes by id.
         :param names: Names of the built-in palettes and standard scenes by id, in Home
@@ -132,10 +195,18 @@ class ZhaScenesManager:
         self._cache = SceneCache(data, self._schedule_save)
         self._engine = SceneEngine(ZhaSceneTransport(hass), self._cache)
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        raw_zones = data.get(STORE_KEY_ZONES)
+        zones_data = raw_zones if isinstance(raw_zones, dict) else {}
+        # records of deleted zones are dropped; malformed entries load as defaults
+        self._zone_records: dict[str, ZoneStateRecord] = {
+            zone_id: ZoneStateRecord.from_dict(record)
+            for zone_id, record in zones_data.items()
+            if isinstance(zone_id, str) and zone_id in self.zones
+        }
 
     @classmethod
     async def async_load(cls, hass: HomeAssistant, entry: ConfigEntry) -> ZhaScenesManager:
-        """Create the manager with the palette library and the scene cache."""
+        """Create the manager with the palette library, the scene cache and the zone records."""
         store = ZhaScenesStore(hass, STORAGE_VERSION, DOMAIN, minor_version=STORAGE_MINOR_VERSION)
         return cls(
             hass,
@@ -159,8 +230,97 @@ class ZhaScenesManager:
     @callback
     def zone_palettes(self, zone: ZoneConfig) -> list[Palette]:
         """Return the palettes a zone offers, sorted by name."""
-        palettes = [self.palettes[p] for p in zone.palettes if p in self.palettes]
+        palettes = [self.palettes[p] for p in dict.fromkeys(zone.palettes) if p in self.palettes]
         return sorted(palettes, key=lambda palette: self.palette_name(palette).casefold())
+
+    @callback
+    def zone_record(self, zone_id: str) -> ZoneStateRecord:
+        """
+        Return what a zone shows without keeping a default.
+
+        Callers must not mutate the returned record.
+        """
+        if (record := self._zone_records.get(zone_id)) is not None:
+            return record
+        return ZoneStateRecord()
+
+    @callback
+    def _ensure_record(self, zone_id: str) -> ZoneStateRecord:
+        """Return the live record of a zone, creating one if missing."""
+        return self._zone_records.setdefault(zone_id, ZoneStateRecord())
+
+    @callback
+    def resolve_scene_kind(self, zone: ZoneConfig, key: str) -> SceneKind | None:
+        """
+        Return what kind of scene a key names in a zone.
+
+        :return: None for a key that names no scene, like a deleted saved scene or palette.
+        """
+        if key in STANDARD_SCENES:
+            return SceneKind.STANDARD
+        if any(captured.key == key for captured in zone.captured_scenes):
+            return SceneKind.SAVED
+        if key in self.palettes:
+            return SceneKind.PALETTE
+        return None
+
+    @callback
+    def zone_ordered_scenes(self, zone: ZoneConfig) -> list[OfferedScene]:
+        """
+        Return the scenes a zone offers, in the order every view lists them.
+
+        Standard scenes in the order of the Hue app, then saved scenes, then palettes by name.
+        Labels that would clash, ignoring case, get the kind of their scene appended, so the
+        zone's select lists every scene.
+        """
+        names = self.standard_scene_names()
+        scenes = [
+            *(
+                OfferedScene(SceneKind.STANDARD, key, names[key])
+                for key in STANDARD_SCENES
+                if key in zone.standard_scenes
+            ),
+            *(
+                OfferedScene(SceneKind.SAVED, scene.key, scene.name, scene.name)
+                for scene in zone.captured_scenes
+            ),
+            *(
+                OfferedScene(
+                    SceneKind.PALETTE,
+                    palette.palette_id,
+                    self.palette_name(palette),
+                    palette.name if palette.source is PaletteSource.CUSTOM else None,
+                )
+                for palette in self.zone_palettes(zone)
+            ),
+        ]
+        return _unique_labels(scenes)
+
+    @callback
+    def available_scene_options(self) -> list[tuple[SceneKind, str, str]]:
+        """
+        Return the scenes of the library a zone can offer, as kind, key and label.
+
+        Standard scenes in the order of the Hue app, then palettes by name; saved scenes
+        belong to a zone and are left out.
+        """
+        names = self.standard_scene_names()
+        palettes = sorted(
+            self.palettes.values(), key=lambda palette: self.palette_name(palette).casefold()
+        )
+        return [
+            *((SceneKind.STANDARD, key, name) for key, name in names.items()),
+            *(
+                (SceneKind.PALETTE, palette.palette_id, self.palette_name(palette))
+                for palette in palettes
+            ),
+        ]
+
+    @callback
+    def partition_zone_scenes(self, zone: ZoneConfig, chosen: Sequence[str]) -> None:
+        """Set the standard scenes and palettes a zone offers from the keys chosen for it."""
+        zone.standard_scenes = [key for key in STANDARD_SCENES if key in chosen]
+        zone.palettes = [key for key in chosen if key not in STANDARD_SCENES]
 
     @callback
     def capture_lamp_states(self, zone: ZoneConfig) -> dict[str, LampState]:
@@ -208,36 +368,55 @@ class ZhaScenesManager:
         # one activation per zone at a time, so the lights and the zone's signal end up with
         # the start that came last
         async with self._locks[zone_id]:
-            zone = self.zones[zone_id]
-            lamps = async_zone_lamps(self.hass, zone)
-            try:
-                if (recall := self._static_contents(zone, lamps, key)) is not None:
-                    scene_id, contents = recall
-                    await self._engine.async_recall(
-                        zone,
-                        scene_id,
-                        contents,
-                        partial(self._async_set_lamp, context=context),
-                        brightness=None if brightness is None else min(MAX_LEVEL, brightness),
-                        transition=None if transition is None else round(transition * 10),
-                    )
-                else:
-                    await self._async_start(
-                        zone,
-                        lamps,
-                        self.palettes[key],
-                        speed=speed,
-                        brightness=brightness,
-                        transition=transition,
-                        context=context,
-                    )
-            except TransportError as err:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="send_failed",
-                    translation_placeholders={"error": str(err)},
-                ) from err
-            async_dispatcher_send(self.hass, SIGNAL_ZONE_ACTIVATED.format(zone_id), key, context)
+            await self._async_activate_locked(
+                zone_id,
+                key,
+                speed=speed,
+                brightness=brightness,
+                transition=transition,
+                context=context,
+            )
+
+    @callback
+    def async_clear_zone(self, zone_id: str, context: Context | None = None) -> None:
+        """
+        Forget the scene a zone shows, keeping its key as the previous one.
+
+        Does nothing when the zone shows no known scene.
+
+        :param context: Context of what cleared the zone.
+        """
+        if (record := self._zone_records.get(zone_id)) is None or record.active_key is None:
+            return
+        record.previous_key = record.active_key
+        record.active_key = None
+        record.active_kind = None
+        record.dynamic = None
+        record.smart_slot_scene = None
+        record.speed = None
+        record.brightness = None
+        record.updated_at = dt_util.utcnow().isoformat()
+        self._schedule_save()
+
+    async def async_restore(self) -> None:
+        """
+        Make the stored zone records fit the zones and the library, before the entities load.
+
+        Clears zones whose scene no longer exists and fills missing scene kinds when the key
+        still resolves. Sends nothing to the lamps: they keep what they run.
+        """
+        for zone_id, record in list(self._zone_records.items()):
+            if record.active_key is None:
+                continue
+            resolved = self.resolve_scene_kind(self.zones[zone_id], record.active_key)
+            if resolved is None:
+                self.async_clear_zone(zone_id)
+            elif record.active_kind is None:
+                record.active_kind = resolved
+                self._schedule_save()
+
+    async def async_shutdown(self) -> None:
+        """Stop what runs for the zones, after platforms unload and before saving; no-op yet."""
 
     @callback
     def async_update_palettes(self, palettes: Iterable[Palette]) -> None:
@@ -309,7 +488,7 @@ class ZhaScenesManager:
         )
 
     async def async_save(self) -> None:
-        """Save the library and the scene cache now."""
+        """Save the library, the scene cache and the zone records now."""
         await self._store.async_save(self._data_to_save())
 
     @callback
@@ -320,13 +499,13 @@ class ZhaScenesManager:
 
     @callback
     def _schedule_save(self) -> None:
-        """Save the library and the scene cache soon."""
+        """Save the library, the scene cache and the zone records soon."""
         self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
 
     @callback
     def _data_to_save(self) -> dict[str, Any]:
-        """Return the custom palettes and the scene cache to store."""
-        return {
+        """Return the custom palettes, the scene cache and the zone records to store."""
+        data: dict[str, Any] = {
             "palettes": [
                 palette.to_dict()
                 for palette in self.palettes.values()
@@ -334,6 +513,159 @@ class ZhaScenesManager:
             ],
             **self._cache.as_dict(),
         }
+        # zones that show nothing known store nothing
+        if saved_zones := {
+            zone_id: record.to_dict()
+            for zone_id, record in self._zone_records.items()
+            if not record.is_default()
+        }:
+            data[STORE_KEY_ZONES] = saved_zones
+        return data
+
+    async def _async_activate_locked(
+        self,
+        zone_id: str,
+        key: str,
+        *,
+        speed: float | None = None,
+        brightness: int | None = None,
+        transition: float | None = None,
+        context: Context | None = None,
+        source: ActivationSource = ActivationSource.USER,
+        owner_key: str | None = None,
+        owner_kind: SceneKind | None = None,
+        emit_activated: bool = True,
+    ) -> ActivationOutcome:
+        """
+        Start a scene on a zone; the caller must hold `self._locks[zone_id]`.
+
+        :param source: What started the scene.
+        :param owner_key: Key of the scene that owns the start, like a smart scene starting
+            one of its scenes; the zone shows the owner. Must be passed together with
+            `owner_kind`, or both omitted for the started scene itself.
+        :param owner_kind: Kind of the owning scene.
+        :param emit_activated: Whether to send `SIGNAL_ZONE_ACTIVATED`.
+        :return: What the lamps were set to.
+        :raises HomeAssistantError: The zone's group or light is unknown or could not be
+            reached.
+        :raises ValueError: Only one of `owner_key` and `owner_kind` was passed.
+        """
+        if (owner_key is None) != (owner_kind is None):
+            msg = "owner_key and owner_kind must both be passed or both None"
+            raise ValueError(msg)
+        zone = self.zones[zone_id]
+        lamps = async_zone_lamps(self.hass, zone)
+        kind = self.resolve_scene_kind(zone, key)
+        # one context for the lamps, the record and the entities that show the start
+        activation_context = context if context is not None else Context()
+        activation = Activation(
+            zone=zone,
+            lamps=lamps,
+            key=key,
+            kind=kind,
+            speed=speed,
+            brightness=brightness,
+            transition=transition,
+            context=activation_context,
+            source=source,
+            owner_key=key if owner_key is None else owner_key,
+            owner_kind=kind if owner_kind is None else owner_kind,
+            emit_activated=emit_activated,
+        )
+        outcome: ActivationOutcome | None = None
+        try:
+            try:
+                await self._before_dispatch(activation)
+                if kind in (SceneKind.STANDARD, SceneKind.SAVED):
+                    outcome = await self._async_recall_static(
+                        zone,
+                        lamps,
+                        key,
+                        brightness=brightness,
+                        transition=transition,
+                        context=activation_context,
+                    )
+                else:
+                    # an unknown key fails here like an unknown palette
+                    outcome = await self._async_start(
+                        zone,
+                        lamps,
+                        self.palettes[key],
+                        speed=speed,
+                        brightness=brightness,
+                        transition=transition,
+                        context=activation_context,
+                    )
+            except TransportError as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="send_failed",
+                    translation_placeholders={"error": str(err)},
+                ) from err
+            self._after_dispatch(activation, outcome)
+        finally:
+            self._finish_dispatch(activation, outcome)
+        return outcome
+
+    async def _before_dispatch(self, activation: Activation) -> None:
+        """Prepare a zone for a start, before anything is sent; nothing to prepare yet."""
+
+    @callback
+    def _after_dispatch(self, activation: Activation, outcome: ActivationOutcome) -> None:
+        """Record a successful start on the zone and, unless told not to, signal it."""
+        zone_id = activation.zone.zone_id
+        record = self._ensure_record(zone_id)
+        if record.active_key is not None and record.active_key != activation.owner_key:
+            record.previous_key = record.active_key
+        record.active_key = activation.owner_key
+        record.active_kind = activation.owner_kind
+        record.dynamic = bool(outcome.animating) if activation.kind is SceneKind.PALETTE else None
+        record.smart_slot_scene = (
+            activation.key if activation.owner_kind is SceneKind.SMART else None
+        )
+        record.speed = activation.speed if activation.kind is SceneKind.PALETTE else None
+        record.brightness = activation.brightness
+        record.updated_at = dt_util.utcnow().isoformat()
+        self._schedule_save()
+        if activation.emit_activated:
+            async_dispatcher_send(
+                self.hass,
+                SIGNAL_ZONE_ACTIVATED.format(zone_id),
+                activation.owner_key,
+                activation.context,
+            )
+
+    @callback
+    def _finish_dispatch(self, activation: Activation, outcome: ActivationOutcome | None) -> None:
+        """Wrap up a start, whether or not it succeeded; nothing to wrap up yet."""
+
+    async def _async_recall_static(
+        self,
+        zone: ZoneConfig,
+        lamps: list[Lamp],
+        key: str,
+        *,
+        brightness: int | None,
+        transition: float | None,
+        context: Context,
+    ) -> ActivationOutcome:
+        """
+        Recall a standard or saved scene on the lamps of a zone.
+
+        :raises TransportError: The recall could not be sent.
+        """
+        recall = self._static_contents(zone, lamps, key)
+        assert recall is not None
+        scene_id, contents = recall
+        await self._engine.async_recall(
+            zone,
+            scene_id,
+            contents,
+            partial(self._async_set_lamp, context=context),
+            brightness=None if brightness is None else min(MAX_LEVEL, brightness),
+            transition=None if transition is None else round(transition * 10),
+        )
+        return ActivationOutcome(static_contents={lamp.ieee: content for lamp, content in contents})
 
     async def _async_start(
         self,
@@ -344,8 +676,8 @@ class ZhaScenesManager:
         speed: float | None,
         brightness: int | None,
         transition: float | None,
-        context: Context | None,
-    ) -> None:
+        context: Context,
+    ) -> ActivationOutcome:
         """
         Start a palette on the lamps of a zone.
 
@@ -386,6 +718,11 @@ class ZhaScenesManager:
         for lamp, result in zip(static, results, strict=True):
             if isinstance(result, Exception):
                 _LOGGER.warning("Could not set %s to its start state: %s", lamp.entity_id, result)
+        return ActivationOutcome(
+            targets=targets,
+            animating=frozenset(lamp.entity_id for lamp in dynamic if lamp not in failed),
+            failed=frozenset(lamp.entity_id for lamp in failed),
+        )
 
     async def _async_set_lamp(
         self,
@@ -486,3 +823,28 @@ def _scene_content(target: LampTarget, gradient: bool) -> PaletteContent:
             target.gradient.points, target.gradient.mode, target.brightness
         )
     return SceneContent.from_xy(target.xy, target.brightness)
+
+
+def _unique_labels(scenes: list[OfferedScene]) -> list[OfferedScene]:
+    """
+    Return the scenes with labels that are unique ignoring case, keeping their order.
+
+    A label shared by several scenes gets the kind of each appended, and a number when that
+    still clashes; other labels stay as they are.
+    """
+    counts = Counter(scene.label.casefold() for scene in scenes)
+    # labels that stay as they are, so an appended kind cannot take one
+    taken = {label for label, count in counts.items() if count == 1}
+    unique: list[OfferedScene] = []
+    for scene in scenes:
+        if counts[scene.label.casefold()] == 1:
+            unique.append(scene)
+            continue
+        label = f"{scene.label} ({scene.kind.value})"
+        number = 1
+        while label.casefold() in taken:
+            number += 1
+            label = f"{scene.label} ({scene.kind.value} {number})"
+        taken.add(label.casefold())
+        unique.append(replace(scene, label=label))
+    return unique

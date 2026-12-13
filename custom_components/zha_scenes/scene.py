@@ -36,13 +36,8 @@ async def async_setup_entry(
         # zone, key and the own name of a custom palette or saved scene
         offered: dict[str, tuple[ZoneConfig, str, str | None]] = {}
         for zone in manager.zones.values():
-            for key in zone.standard_scenes:
-                offered[_unique_id(zone, key)] = (zone, key, None)
-            for scene in zone.captured_scenes:
-                offered[_unique_id(zone, scene.key)] = (zone, scene.key, scene.name)
-            for palette in manager.zone_palettes(zone):
-                name = palette.name if palette.source is PaletteSource.CUSTOM else None
-                offered[_unique_id(zone, palette.palette_id)] = (zone, palette.palette_id, name)
+            for scene in manager.zone_ordered_scenes(zone):
+                offered[_unique_id(zone, scene.key)] = (zone, scene.key, scene.custom_name)
         for entity_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
             if entity_entry.domain == SCENE_DOMAIN and entity_entry.unique_id not in offered:
                 # also removes the entity from Home Assistant

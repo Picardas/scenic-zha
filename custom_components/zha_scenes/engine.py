@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import itertools
 import logging
 import math
@@ -23,6 +23,7 @@ from .protocol import (
     CMD_STORE_SCENE,
     FEATURE_GRADIENT,
     MANUFACTURER_SIGNIFY,
+    MAX_LEVEL,
     STATUS_INSUFFICIENT_SPACE,
     STATUS_SUCCESS,
     GradientSceneContent,
@@ -34,6 +35,7 @@ from .protocol import (
     dynamic_palette_payload,
     gradient_scene_payload,
     hue_recall_payload,
+    level_from_percent,
     move_to_level_payload,
     recall_scene_payload,
     remove_scene_payload,
@@ -145,6 +147,48 @@ class LampTarget:
     brightness: float
     gradient: Gradient
     mirek: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ActivationOutcome:
+    """
+    What an activation set the lamps of a zone to.
+
+    :param targets: Start states of a palette, by lamp IEEE.
+    :param static_contents: States of a standard or saved scene, by lamp IEEE.
+    :param animating: Entity ids of the lamps that animate a palette.
+    :param failed: Entity ids of the dynamic lamps that could not store a palette's scene.
+    """
+
+    targets: dict[str, LampTarget] = field(default_factory=dict)
+    static_contents: dict[str, StaticSceneContent] = field(default_factory=dict)
+    animating: frozenset[str] = frozenset()
+    failed: frozenset[str] = frozenset()
+
+    def expected_levels(self, lamps: Sequence[Lamp], brightness: int | None) -> dict[str, int]:
+        """
+        Return the level each lamp that the activation switched on should show.
+
+        On/off lights, lamps that are off in the scene and lamps the activation left alone
+        are left out.
+
+        :param lamps: Lamps of the zone.
+        :param brightness: Brightness 1..255 the activation used instead of the scene's.
+        :return: Level 1..254 by entity id.
+        """
+        override = None if brightness is None else min(MAX_LEVEL, brightness)
+        levels: dict[str, int] = {}
+        for lamp in lamps:
+            if lamp.kind is LampKind.ON_OFF:
+                continue
+            if (content := self.static_contents.get(lamp.ieee)) is not None:
+                if content.on:
+                    levels[lamp.entity_id] = content.level if override is None else override
+            elif (target := self.targets.get(lamp.ieee)) is not None:
+                levels[lamp.entity_id] = (
+                    level_from_percent(target.brightness) if override is None else override
+                )
+        return levels
 
 
 def assign_targets(
