@@ -106,6 +106,11 @@ optional zone records, and the palette ids in a zone refer to either kind.
 Brightness percentages become levels the way the Hue bridge maps them,
 `1 + floor(percent * 253 / 100 + 0.5)`, so a percentage gives the same level as under the bridge.
 
+Home Assistant's `light.turn_on` is sent a brightness of at least `2` (`MIN_LIGHT_TURN_ON_BRIGHTNESS`):
+brightness `1` becomes a Move to Level with On/Off that shuts Hue `LCA008` lamps off. Direct Zigbee scene
+and level frames keep level `1` (non-Signify lamps set through Home Assistant before `Store Scene` store
+the clamped level `2`).
+
 ## Activation lifecycle
 
 Every start goes through `ZhaScenesManager._async_activate_locked`, under the zone's lock

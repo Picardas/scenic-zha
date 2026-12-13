@@ -168,6 +168,29 @@ async def test_first_activation_stores_the_scene_then_recalls_it(
     assert [call.data["entity_id"] for call in calls[2:]] == [RELAY.entity_id]
 
 
+async def test_lowest_level_is_stored_but_raised_for_light_turn_on(
+    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
+) -> None:
+    dimmest = {"brightness": 1, "color_mode": "color_temp", "color_temp_kelvin": 4000}
+    hass.states.async_set(HUE_AMBIANCE.entity_id, "on", dimmest)
+    hass.states.async_set(OTHER.entity_id, "on", dimmest)
+    await _capture(hass, loaded, "Evening")
+    calls = async_mock_service(hass, "light", "turn_on")
+    await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE}, blocking=True)
+
+    # the Signify lamp stores level 1; the other lamp is set through Home Assistant at 2 and
+    # stores what it then shows
+    stored = StaticSceneContent(level=1, mireds=250)
+    assert (
+        HUE_AMBIANCE.ieee,
+        CMD_ENHANCED_ADD_SCENE,
+        add_static_scene_payload(GROUP, 0x20, stored, 4, fill_xy=True),
+    ) in transport.requests
+    assert (OTHER.ieee, CMD_STORE_SCENE, store_scene_payload(GROUP, 0x20)) in transport.requests
+    (other,) = (call for call in calls if call.data["entity_id"] == OTHER.entity_id)
+    assert other.data["brightness"] == 2
+
+
 async def test_lamps_that_could_not_store_the_scene_are_set_instead(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
