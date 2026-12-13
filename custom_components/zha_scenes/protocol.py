@@ -25,9 +25,23 @@ CMD_ENHANCED_ADD_SCENE = 0x40
 CMD_MOVE_TO_LEVEL = 0x00  # Level cluster, without on/off
 CMD_DYNAMIC_PALETTE = 0x00  # manufacturer specific, same id as Add Scene
 CMD_ADD_HUE_SCENE = 0x02  # manufacturer specific, same id as Remove Scene
+CMD_HUE_EFFECT = 0x00  # Hue effects cluster (0xFC03)
 
 ATTR_HUE_FEATURES = 0x0001  # manufacturer specific bitmap of the Hue effects cluster
 FEATURE_GRADIENT = 0x08
+
+# effect ids captured on the Hue effects cluster (0xFC03)
+EFFECT_NONE = 0x00
+EFFECT_CANDLE = 0x01
+EFFECT_FIRE = 0x02
+EFFECT_PRISM = 0x03
+EFFECT_SPARKLE = 0x0A
+EFFECT_OPAL = 0x0B
+EFFECT_GLISTEN = 0x0C
+EFFECT_UNDERWATER = 0x0E
+EFFECT_COSMOS = 0x0F
+EFFECT_SUNBEAM = 0x10
+EFFECT_ENCHANT = 0x11
 
 STATUS_SUCCESS = 0x00
 STATUS_INSUFFICIENT_SPACE = 0x89
@@ -56,8 +70,12 @@ _FLAG_SPEED = 0x08
 # gradient colours before gradient params)
 _STATE_ON = 0x0001
 _STATE_BRIGHTNESS = 0x0002
+_STATE_COLOR_MIREK = 0x0004
+_STATE_COLOR_XY = 0x0008
 _STATE_FADE = 0x0010
+_STATE_EFFECT_TYPE = 0x0020
 _STATE_GRADIENT_PARAMS = 0x0040
+_STATE_EFFECT_SPEED = 0x0080
 _STATE_GRADIENT_COLORS = 0x0100
 
 # palette xy is packed in 12 bits per axis, scaled to these maxima (fitted on Hue bridge frames)
@@ -371,6 +389,67 @@ def gradient_scene_payload(
 def remove_scene_payload(group_id: int, scene_id: int) -> bytes:
     """Return the payload of a standard Remove Scene."""
     return struct.pack("<HB", group_id, scene_id)
+
+
+def hue_effect_payload(
+    effect_id: int,
+    *,
+    brightness: int | None = None,
+    xy: tuple[float, float] | None = None,
+    mireds: int | None = None,
+    transition: int | None = None,
+    speed: float | None = None,
+) -> bytes:
+    """
+    Return the payload of the Hue effects state command (`0xFC03`, command `0x00`).
+
+    Turns the lamp on and starts `effect_id` with any optional brightness, colour,
+    transition and speed. When `speed` is None, the speed field is left out so the lamp
+    keeps its native default speed for the effect.
+
+    :param effect_id: Effect id (for example `EFFECT_CANDLE`).
+    :param brightness: Level 1..254, clamped into that range.
+    :param xy: Colour as CIE 1931 xy; mutually exclusive with `mireds`.
+    :param mireds: Colour temperature in mired; mutually exclusive with `xy`.
+    :param transition: Transition time in 1/10 s.
+    :param speed: Animation speed 0..1; None omits the speed byte.
+    :raises ValueError: Both `xy` and `mireds` were given, or `speed` is outside `0..1`.
+    """
+    if xy is not None and mireds is not None:
+        msg = "cannot set both xy and mireds"
+        raise ValueError(msg)
+    if speed is not None and not 0.0 <= speed <= 1.0:
+        msg = f"speed must be between 0 and 1, got {speed}"
+        raise ValueError(msg)
+    flags = _STATE_ON | _STATE_EFFECT_TYPE
+    fields = bytes([1])
+    if brightness is not None:
+        flags |= _STATE_BRIGHTNESS
+        fields += bytes([max(1, min(MAX_LEVEL, brightness))])
+    if mireds is not None:
+        flags |= _STATE_COLOR_MIREK
+        fields += struct.pack("<H", mireds)
+    if xy is not None:
+        flags |= _STATE_COLOR_XY
+        fields += struct.pack("<HH", *_effect_xy(xy))
+    if transition is not None:
+        flags |= _STATE_FADE
+        fields += struct.pack("<H", transition)
+    fields += bytes([effect_id])
+    if speed is not None:
+        flags |= _STATE_EFFECT_SPEED
+        fields += bytes([min(255, round(speed * 255))])
+    return struct.pack("<H", flags) + fields
+
+
+def hue_stop_effect_payload() -> bytes:
+    """Return the `0xFC03` payload that stops a running Hue effect without touching power."""
+    return struct.pack("<HB", _STATE_EFFECT_TYPE, EFFECT_NONE)
+
+
+def _effect_xy(xy: tuple[float, float]) -> tuple[int, int]:
+    """Return CIE xy scaled to 0xFFFF as captured on the Hue effects cluster (`0xFC03`)."""
+    return min(0xFFFF, round(xy[0] * 0xFFFF)), min(0xFFFF, round(xy[1] * 0xFFFF))
 
 
 def _zcl_xy(xy: tuple[float, float]) -> tuple[int, int]:

@@ -1,4 +1,4 @@
-"""The built-in palettes and standard scenes shipped with the integration, and their names."""
+"""The built-in palettes, standard scenes and Hue effects shipped with the integration."""
 
 from __future__ import annotations
 
@@ -11,7 +11,19 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.translation import async_get_translations
 
 from .const import DOMAIN
-from .models import Palette, PaletteSource, StandardScene
+from .models import EffectColorChip, HueEffect, Palette, PaletteSource, StandardScene
+from .protocol import (
+    EFFECT_CANDLE,
+    EFFECT_COSMOS,
+    EFFECT_ENCHANT,
+    EFFECT_FIRE,
+    EFFECT_GLISTEN,
+    EFFECT_OPAL,
+    EFFECT_PRISM,
+    EFFECT_SPARKLE,
+    EFFECT_SUNBEAM,
+    EFFECT_UNDERWATER,
+)
 
 PALETTES_FILE = Path(__file__).parent / "palettes.json"
 
@@ -32,6 +44,110 @@ STANDARD_SCENES = {
     )
 }
 
+# the native Hue effects and their Bridge-captured colour presets, in the order zones offer them
+HUE_EFFECTS: dict[str, HueEffect] = {
+    effect.key: effect
+    for effect in (
+        HueEffect(
+            "candle",
+            EFFECT_CANDLE,
+            26.09,
+            (
+                EffectColorChip(xy=(0.4900, 0.4100)),
+                EffectColorChip(xy=(0.5798, 0.3922)),
+                EffectColorChip(mireds=500),
+            ),
+        ),
+        HueEffect(
+            "fire",
+            EFFECT_FIRE,
+            84.19,
+            (
+                EffectColorChip(xy=(0.5800, 0.3800)),
+                EffectColorChip(xy=(0.1741, 0.0577)),
+                EffectColorChip(xy=(0.1620, 0.3909)),
+            ),
+        ),
+        HueEffect(
+            "glisten",
+            EFFECT_GLISTEN,
+            100.0,
+            (
+                EffectColorChip(mireds=357),
+                EffectColorChip(xy=(0.2202, 0.1100)),
+                EffectColorChip(xy=(0.3837, 0.2460)),
+            ),
+        ),
+        HueEffect(
+            "sparkle",
+            EFFECT_SPARKLE,
+            100.0,
+            (
+                EffectColorChip(mireds=370),
+                EffectColorChip(xy=(0.5899, 0.3846)),
+                EffectColorChip(xy=(0.6915, 0.3083)),
+                EffectColorChip(mireds=153),
+            ),
+        ),
+        HueEffect(
+            "underwater",
+            EFFECT_UNDERWATER,
+            100.0,
+            (
+                EffectColorChip(xy=(0.1698, 0.1824)),
+                EffectColorChip(xy=(0.1617, 0.3761)),
+                EffectColorChip(xy=(0.1598, 0.3048)),
+                EffectColorChip(xy=(0.2245, 0.2707)),
+            ),
+        ),
+        HueEffect(
+            "cosmos",
+            EFFECT_COSMOS,
+            100.0,
+            (
+                EffectColorChip(xy=(0.1853, 0.0635)),
+                EffectColorChip(xy=(0.5450, 0.3944)),
+                EffectColorChip(xy=(0.1532, 0.0476)),
+                EffectColorChip(xy=(0.2567, 0.0977)),
+            ),
+        ),
+        HueEffect(
+            "sunbeam",
+            EFFECT_SUNBEAM,
+            100.0,
+            (
+                EffectColorChip(xy=(0.2195, 0.2472)),
+                EffectColorChip(xy=(0.4556, 0.3622)),
+                EffectColorChip(xy=(0.2180, 0.1496)),
+            ),
+        ),
+        HueEffect(
+            "enchant",
+            EFFECT_ENCHANT,
+            50.2,
+            (EffectColorChip(xy=(0.1532, 0.0476)),),
+        ),
+        HueEffect(
+            "prism",
+            EFFECT_PRISM,
+            100.0,
+            (
+                EffectColorChip(xy=(0.2116, 0.0759)),
+                EffectColorChip(xy=(0.2969, 0.2427)),
+            ),
+        ),
+        HueEffect(
+            "opal",
+            EFFECT_OPAL,
+            100.0,
+            (
+                EffectColorChip(xy=(0.2969, 0.2427)),
+                EffectColorChip(xy=(0.2694, 0.1039)),
+            ),
+        ),
+    )
+}
+
 
 async def async_builtin_palettes(hass: HomeAssistant) -> dict[str, Palette]:
     """Return the built-in palettes by id."""
@@ -40,7 +156,7 @@ async def async_builtin_palettes(hass: HomeAssistant) -> dict[str, Palette]:
 
 async def async_scene_names(hass: HomeAssistant, language: str) -> dict[str, str]:
     """
-    Return the names of the built-in palettes and standard scenes in a language, by id.
+    Return the names of built-in palettes, standard scenes and Hue effects in a language, by id.
 
     These are the names of their scene entities; a name missing in the language is English.
     """

@@ -1,4 +1,4 @@
-"""Scene entities: one per standard scene, saved scene and palette a zone offers."""
+"""Scene entities: one per standard scene, saved scene, Hue effect and palette a zone offers."""
 
 from __future__ import annotations
 
@@ -13,7 +13,13 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import ZhaScenesConfigEntry
-from .const import ATTR_DYNAMIC, ATTR_SPEED, SIGNAL_LIBRARY_UPDATED, SIGNAL_ZONE_ACTIVATED
+from .const import (
+    ATTR_COLOR_PRESET,
+    ATTR_DYNAMIC,
+    ATTR_SPEED,
+    SIGNAL_LIBRARY_UPDATED,
+    SIGNAL_ZONE_ACTIVATED,
+)
 from .manager import ZhaScenesManager
 from .models import PaletteSource, ZoneConfig
 
@@ -60,7 +66,7 @@ async def async_setup_entry(
 
 class ZoneScene(BaseScene):
     """
-    A standard scene, saved scene or palette of a zone; activating it starts it on the zone.
+    A standard scene, saved scene, Hue effect or palette of a zone; activating starts it.
 
     The state is the time it last started on the zone, also when the zone's select
     started it.
@@ -79,7 +85,7 @@ class ZoneScene(BaseScene):
         """
         Initialize the scene on the device of the zone's ZHA group or light.
 
-        :param key: Key of a standard or saved scene, or id of a palette.
+        :param key: Key of a standard scene, saved scene or Hue effect, or id of a palette.
         :param name: Name of a custom palette or saved scene; other scenes show their
             translated name.
         """
@@ -112,7 +118,8 @@ class ZoneScene(BaseScene):
         Start the scene on the zone.
 
         :param kwargs: `transition` in seconds, and from the `activate` service `brightness`
-            (1..255) instead of the scene's and, for a palette, `speed` (0..1) and `dynamic`.
+            (1..255) instead of the scene's, `speed` (0..1) for a palette or Hue effect,
+            `dynamic` for a palette, and `color_preset` (1..4) for a Hue effect.
         """
         await self._manager.async_activate(
             self._zone_id,
@@ -121,6 +128,7 @@ class ZoneScene(BaseScene):
             brightness=kwargs.get(ATTR_BRIGHTNESS),
             transition=kwargs.get(ATTR_TRANSITION),
             dynamic=kwargs.get(ATTR_DYNAMIC),
+            color_preset=kwargs.get(ATTR_COLOR_PRESET),
             context=self._context,
         )
 

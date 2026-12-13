@@ -92,7 +92,7 @@
       },
       "zone_scenes": {
         "title": "Scenes of the zone",
-        "description": "Choose the standard scenes and dynamic scenes the zone offers. It always offers its saved scenes. When the zone tracks manual changes, it stops showing its scene once all its lamps are switched off or something else changes their colour.",
+        "description": "Choose the standard scenes, Hue effects and dynamic scenes the zone offers. It always offers its saved scenes. When the zone tracks manual changes, it stops showing its scene once all its lamps are switched off or something else changes their colour.",
         "data": {
           "scenes": "Scenes",
           "track_manual_changes": "Track manual changes"
@@ -185,11 +185,17 @@
       "cancun": {
         "name": "Cancun"
       },
+      "candle": {
+        "name": "Candle"
+      },
       "concentrate": {
         "name": "Concentrate"
       },
       "cool_bright": {
         "name": "Cool bright"
+      },
+      "cosmos": {
+        "name": "Cosmos"
       },
       "crocus": {
         "name": "Crocus"
@@ -206,11 +212,20 @@
       "emerald_isle": {
         "name": "Emerald isle"
       },
+      "enchant": {
+        "name": "Enchant"
+      },
       "energize": {
         "name": "Energize"
       },
+      "fire": {
+        "name": "Fireplace"
+      },
       "forest_adventure": {
         "name": "Forest adventure"
+      },
+      "glisten": {
+        "name": "Glisten"
       },
       "golden_pond": {
         "name": "Golden pond"
@@ -254,6 +269,9 @@
       "ocean_dawn": {
         "name": "Ocean dawn"
       },
+      "opal": {
+        "name": "Opal"
+      },
       "orange_fields": {
         "name": "Orange fields"
       },
@@ -268,6 +286,9 @@
       },
       "precious": {
         "name": "Precious"
+      },
+      "prism": {
+        "name": "Prism"
       },
       "read": {
         "name": "Read"
@@ -302,6 +323,9 @@
       "soho": {
         "name": "Soho"
       },
+      "sparkle": {
+        "name": "Sparkle"
+      },
       "spring_lake": {
         "name": "Spring lake"
       },
@@ -311,11 +335,17 @@
       "storybook": {
         "name": "Storybook"
       },
+      "sunbeam": {
+        "name": "Sunbeam"
+      },
       "sundown": {
         "name": "Sundown"
       },
       "tokyo": {
         "name": "Tokyo"
+      },
+      "underwater": {
+        "name": "Underwater"
       },
       "unwind": {
         "name": "Unwind"
@@ -352,16 +382,19 @@
     },
     "send_failed": {
       "message": "Could not start the scene: {error}"
+    },
+    "invalid_color_preset": {
+      "message": "This effect does not have that colour preset."
     }
   },
   "services": {
     "activate": {
       "name": "Activate",
-      "description": "Starts a scene on its zone, optionally with another brightness or transition, and a dynamic scene with another speed.",
+      "description": "Starts a scene on its zone, optionally with another brightness or transition, a dynamic scene or Hue effect with another speed, or a Hue effect with another colour preset.",
       "fields": {
         "speed": {
           "name": "Speed",
-          "description": "Animation speed of a dynamic scene from 0 to 1 instead of its own."
+          "description": "Animation speed of a dynamic scene or Hue effect from 0 to 1 instead of its own."
         },
         "brightness": {
           "name": "Brightness",
@@ -374,6 +407,10 @@
         "dynamic": {
           "name": "Dynamic",
           "description": "Whether a dynamic scene animates instead of recalling its static start colours."
+        },
+        "color_preset": {
+          "name": "Colour preset",
+          "description": "Colour preset (1 to 4) of a Hue effect instead of its default."
         }
       }
     },

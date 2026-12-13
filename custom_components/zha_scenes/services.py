@@ -9,7 +9,25 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, service
 import probatio
 
-from .const import ATTR_DYNAMIC, ATTR_SPEED, DOMAIN, SERVICE_ACTIVATE, SERVICE_REWRITE_SCENES
+from .const import (
+    ATTR_COLOR_PRESET,
+    ATTR_DYNAMIC,
+    ATTR_SPEED,
+    DOMAIN,
+    SERVICE_ACTIVATE,
+    SERVICE_REWRITE_SCENES,
+)
+
+
+def _strict_int(value: object) -> int:
+    """Return `value` as an int, accepting integral floats and rejecting bools and other floats."""
+    if isinstance(value, bool):
+        raise probatio.Invalid("expected an integer")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    raise probatio.Invalid("expected an integer")
 
 
 @callback
@@ -31,6 +49,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.Coerce(float), probatio.Range(min=0, max=6553)
             ),
             probatio.Optional(ATTR_DYNAMIC): cv.boolean,
+            probatio.Optional(ATTR_COLOR_PRESET): probatio.All(
+                _strict_int, probatio.Range(min=1, max=4)
+            ),
         },
         # the entry point of `scene.turn_on`, which records the activation
         func="_async_activate",

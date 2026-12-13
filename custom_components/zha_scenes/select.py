@@ -1,4 +1,4 @@
-"""Per zone select entity to start a standard scene, saved scene or palette."""
+"""Per zone select entity to start a standard scene, saved scene, Hue effect or palette."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ async def async_setup_entry(
 
 class ZoneSceneSelect(SelectEntity):
     """
-    The standard scenes, saved scenes and palettes of a zone; selecting one starts it.
+    The standard scenes, saved scenes, Hue effects and palettes of a zone; selecting starts one.
 
     The state is the last started scene, from the zone's record: lamps do not report what
     they run. It is unknown once the zone's lamps are switched off or changed from outside,
@@ -95,7 +95,7 @@ class ZoneSceneSelect(SelectEntity):
         return {ATTR_PREVIOUS_OPTION: label}
 
     async def async_select_option(self, option: str) -> None:
-        """Start the selected scene with its own brightness and, for a palette, speed."""
+        """Start the selected scene with its default brightness, colour preset and speed."""
         await self._manager.async_activate(
             self._zone.zone_id, self._keys[option], context=self._context
         )

@@ -49,6 +49,8 @@ def _no_frames(transport: FakeTransport) -> bool:
         or transport.unicasts
         or transport.commands
         or transport.group_commands
+        or transport.signify_commands
+        or transport.signify_group_commands
     )
 
 

@@ -38,7 +38,7 @@ from homeassistant.util.color import (
     color_temperature_mired_to_kelvin,
 )
 
-from .builtin import STANDARD_SCENES, async_builtin_palettes, async_scene_names
+from .builtin import HUE_EFFECTS, STANDARD_SCENES, async_builtin_palettes, async_scene_names
 from .const import (
     CONF_CORRECTIONS,
     CONF_ZONES,
@@ -63,7 +63,10 @@ from .engine import (
     scene_key,
 )
 from .models import (
+    EFFECT_KEYS,
     ActivationSource,
+    EffectColorChip,
+    HueEffect,
     Lamp,
     LampKind,
     LampState,
@@ -79,6 +82,7 @@ from .protocol import (
     GradientSceneContent,
     SceneContent,
     StaticSceneContent,
+    hue_effect_payload,
     level_from_percent,
 )
 from .tracker import ZoneStateTracker, expected_lamps, zone_is_definitely_off
@@ -94,6 +98,8 @@ ZONE_SCENE_IDS = [*(scene.scene_id for scene in STANDARD_SCENES.values()), *CAPT
 # what each zone shows; optional and additive, so storage stays at minor version 2 and a store
 # without it loads as zones that show nothing known
 STORE_KEY_ZONES = "fork_zones"
+# lamp IEEE -> zone id for lamps currently running a native Hue effect (0xFC03)
+STORE_KEY_EFFECT_LAMPS = "fork_effect_lamps"
 
 
 def _ha_brightness(level: int) -> int:
@@ -115,7 +121,8 @@ class OfferedScene:
     A scene a zone offers.
 
     :param kind: What kind of scene it is.
-    :param key: Key of the scene: of a standard or saved scene, or id of a palette.
+    :param key: Key of the scene: of a standard scene, saved scene or Hue effect, or id of a
+        palette.
     :param label: Name the zone's select lists it by, unique in the zone.
     :param custom_name: Own name of a custom palette or saved scene; other scenes show their
         translated name.
@@ -142,6 +149,7 @@ class Activation:
     :param emit_activated: Whether to send `SIGNAL_ZONE_ACTIVATED`.
     :param dynamic: Whether a palette animates, passed as input to lifecycle hooks; None for
         non-palette activations.
+    :param color_preset: Optional 1-based colour chip index for a Hue effect.
     """
 
     zone: ZoneConfig
@@ -157,6 +165,7 @@ class Activation:
     owner_kind: SceneKind | None
     emit_activated: bool
     dynamic: bool | None = None
+    color_preset: int | None = None
 
 
 class ZhaScenesStore(Store[dict[str, Any]]):
@@ -197,8 +206,8 @@ class ZhaScenesManager:
         :param store: Store holding the custom palettes, the scene cache and the zone records.
         :param data: Loaded store data, or an empty dict.
         :param builtin: The built-in palettes by id.
-        :param names: Names of the built-in palettes and standard scenes by id, in Home
-            Assistant's language.
+        :param names: Names of the built-in palettes, standard scenes and Hue effects by id, in
+            Home Assistant's language.
         """
         self.hass = hass
         self.palettes: dict[str, Palette] = {
@@ -224,6 +233,16 @@ class ZhaScenesManager:
             if isinstance(zone_id, str) and zone_id in self.zones
         }
         self._tracker = ZoneStateTracker(hass, self.zones, self.async_clear_zone)
+        raw_effect_lamps = data.get(STORE_KEY_EFFECT_LAMPS)
+        effect_lamps_data = raw_effect_lamps if isinstance(raw_effect_lamps, dict) else {}
+        # keep lamps even from deleted zones so a surviving overlapping zone still stops them
+        self._active_effect_lamps: dict[str, str] = {
+            ieee: zone_id
+            for ieee, zone_id in effect_lamps_data.items()
+            if isinstance(ieee, str) and isinstance(zone_id, str)
+        }
+        # zones whose running effect lamps were stopped by an activation in progress
+        self._stopped_effect_zones: dict[str, set[str]] = {}
 
     @classmethod
     async def async_load(cls, hass: HomeAssistant, entry: ConfigEntry) -> ZhaScenesManager:
@@ -242,6 +261,11 @@ class ZhaScenesManager:
     def standard_scene_names(self) -> dict[str, str]:
         """Return the names of the standard scenes by key, in Home Assistant's language."""
         return {key: self._names.get(key, key) for key in STANDARD_SCENES}
+
+    @callback
+    def effect_names(self) -> dict[str, str]:
+        """Return the names of the native Hue effects by key, in Home Assistant's language."""
+        return {key: self._names.get(key, key) for key in HUE_EFFECTS}
 
     @callback
     def palette_name(self, palette: Palette) -> str:
@@ -281,6 +305,8 @@ class ZhaScenesManager:
             return SceneKind.STANDARD
         if any(captured.key == key for captured in zone.captured_scenes):
             return SceneKind.SAVED
+        if key in HUE_EFFECTS:
+            return SceneKind.EFFECT
         if key in self.palettes:
             return SceneKind.PALETTE
         return None
@@ -290,20 +316,27 @@ class ZhaScenesManager:
         """
         Return the scenes a zone offers, in the order every view lists them.
 
-        Standard scenes in the order of the Hue app, then saved scenes, then palettes by name.
-        Labels that would clash, ignoring case, get the kind of their scene appended, so the
-        zone's select lists every scene.
+        Standard scenes in the order of the Hue app, then saved scenes, then native Hue
+        effects in the order of `EFFECT_KEYS`, then palettes by name. Labels that would clash,
+        ignoring case, get the kind of their scene appended, so the zone's select lists every
+        scene.
         """
-        names = self.standard_scene_names()
+        standard_names = self.standard_scene_names()
+        effect_names = self.effect_names()
         scenes = [
             *(
-                OfferedScene(SceneKind.STANDARD, key, names[key])
+                OfferedScene(SceneKind.STANDARD, key, standard_names[key])
                 for key in STANDARD_SCENES
                 if key in zone.standard_scenes
             ),
             *(
                 OfferedScene(SceneKind.SAVED, scene.key, scene.name, scene.name)
                 for scene in zone.captured_scenes
+            ),
+            *(
+                OfferedScene(SceneKind.EFFECT, key, effect_names[key])
+                for key in EFFECT_KEYS
+                if key in zone.effects
             ),
             *(
                 OfferedScene(
@@ -322,15 +355,17 @@ class ZhaScenesManager:
         """
         Return the scenes of the library a zone can offer, as kind, key and label.
 
-        Standard scenes in the order of the Hue app, then palettes by name; saved scenes
-        belong to a zone and are left out.
+        Standard scenes in the order of the Hue app, then native Hue effects in the order of
+        `EFFECT_KEYS`, then palettes by name; saved scenes belong to a zone and are left out.
         """
-        names = self.standard_scene_names()
+        standard_names = self.standard_scene_names()
+        effect_names = self.effect_names()
         palettes = sorted(
             self.palettes.values(), key=lambda palette: self.palette_name(palette).casefold()
         )
         return [
-            *((SceneKind.STANDARD, key, name) for key, name in names.items()),
+            *((SceneKind.STANDARD, key, name) for key, name in standard_names.items()),
+            *((SceneKind.EFFECT, key, name) for key, name in effect_names.items()),
             *(
                 (SceneKind.PALETTE, palette.palette_id, self.palette_name(palette))
                 for palette in palettes
@@ -339,9 +374,12 @@ class ZhaScenesManager:
 
     @callback
     def partition_zone_scenes(self, zone: ZoneConfig, chosen: Sequence[str]) -> None:
-        """Set the standard scenes and palettes a zone offers from the keys chosen for it."""
+        """Set the standard scenes, effects and palettes a zone offers from the chosen keys."""
         zone.standard_scenes = [key for key in STANDARD_SCENES if key in chosen]
-        zone.palettes = [key for key in chosen if key not in STANDARD_SCENES]
+        zone.effects = [key for key in EFFECT_KEYS if key in chosen]
+        zone.palettes = [
+            key for key in chosen if key not in STANDARD_SCENES and key not in HUE_EFFECTS
+        ]
 
     @callback
     def capture_lamp_states(self, zone: ZoneConfig) -> dict[str, LampState]:
@@ -368,28 +406,30 @@ class ZhaScenesManager:
         brightness: int | None = None,
         transition: float | None = None,
         dynamic: bool | None = None,
+        color_preset: int | None = None,
         context: Context | None = None,
     ) -> None:
         """
-        Start a standard scene, a saved scene or a palette on a zone.
+        Start a standard scene, a saved scene, a native Hue effect or a palette on a zone.
 
         The lamps recall a standard or saved scene; it is stored in lamps that do not store it
-        yet. On/off lights store no such scene and are switched on or off instead.
-        Dynamic lamps animate a palette unless recalled statically; the other lights get a
-        static colour or colour temperature from it. Then sends `SIGNAL_ZONE_ACTIVATED` for
-        the zone.
+        yet. On/off lights store no such scene and are switched on or off instead. Dynamic
+        lamps animate a palette unless recalled statically; the other lights get a static colour
+        or colour temperature from it. Hue effects lamps play native effects on `0xFC03`; other
+        lights get a static colour or white from the chosen colour chip. Then sends
+        `SIGNAL_ZONE_ACTIVATED` for the zone.
 
         :param zone_id: `ZoneConfig.zone_id` of the zone.
-        :param key: Key of a standard or saved scene, or id of a palette.
-        :param speed: Animation speed 0..1 instead of the palette's; not used by a standard
-            or saved scene.
+        :param key: Key of a standard scene, saved scene, Hue effect or id of a palette.
+        :param speed: Animation speed 0..1 instead of the palette's or effect's default; not
+            used by a standard or saved scene.
         :param brightness: Brightness 1..255 for all lamps instead of the scene's.
         :param transition: Transition time in seconds.
         :param dynamic: Whether a palette animates instead of recalling its start colours
-            statically; None follows the zone's preference. Ignored for standard and saved
-            scenes.
-        :raises HomeAssistantError: The zone's group or light is unknown or could not be
-            reached.
+            statically; None follows the zone's preference. Ignored for other scene kinds.
+        :param color_preset: 1-based colour preset index for a Hue effect.
+        :raises HomeAssistantError: The zone's group or light is unknown, `color_preset` is
+            invalid, or the command could not be sent.
         """
         # one activation per zone at a time, so the lights and the zone's signal end up with
         # the start that came last
@@ -401,6 +441,7 @@ class ZhaScenesManager:
                 brightness=brightness,
                 transition=transition,
                 dynamic=dynamic,
+                color_preset=color_preset,
                 context=context,
             )
 
@@ -495,7 +536,8 @@ class ZhaScenesManager:
         Forget the scene a zone shows, keeping its key as the previous one.
 
         Sends `SIGNAL_ZONE_CLEARED` for the zone. Does nothing when the zone shows no known
-        scene.
+        scene. Lamps running a native Hue effect stay tracked in `_active_effect_lamps`
+        because clearing the record sends nothing to stop them.
 
         :param context: Context of what cleared the zone.
         """
@@ -579,8 +621,16 @@ class ZhaScenesManager:
 
     @callback
     def forget_lamp(self, ieee: str) -> None:
-        """Forget the scenes stored in a lamp, so they are written again when used."""
+        """Forget the scenes stored in a lamp and any tracked effect, so they start fresh."""
         self._cache.forget_lamp(ieee)
+        if (zone_id := self._active_effect_lamps.pop(ieee, None)) is not None:
+            self._schedule_save()
+            if (
+                (rec := self._zone_records.get(zone_id)) is not None
+                and _is_effect_record(rec)
+                and zone_id not in self._active_effect_lamps.values()
+            ):
+                self.async_clear_zone(zone_id)
 
     @callback
     def forget_group(self, group_id: int) -> None:
@@ -654,6 +704,8 @@ class ZhaScenesManager:
             if not record.is_default()
         }:
             data[STORE_KEY_ZONES] = saved_zones
+        if self._active_effect_lamps:
+            data[STORE_KEY_EFFECT_LAMPS] = dict(self._active_effect_lamps)
         return data
 
     async def _async_activate_locked(
@@ -665,6 +717,7 @@ class ZhaScenesManager:
         brightness: int | None = None,
         transition: float | None = None,
         dynamic: bool | None = None,
+        color_preset: int | None = None,
         context: Context | None = None,
         source: ActivationSource = ActivationSource.USER,
         owner_key: str | None = None,
@@ -678,8 +731,8 @@ class ZhaScenesManager:
         Start a scene on a zone; the caller must hold `self._locks[zone_id]`.
 
         :param dynamic: Whether a palette animates instead of recalling its start colours
-            statically; None follows the zone's preference. Ignored for standard and saved
-            scenes.
+            statically; None follows the zone's preference. Ignored for other scene kinds.
+        :param color_preset: 1-based colour preset index for a Hue effect.
         :param source: What started the scene.
         :param owner_key: Key of the scene that owns the start, like a smart scene starting
             one of its scenes; the zone shows the owner. Must be passed together with
@@ -691,8 +744,8 @@ class ZhaScenesManager:
             non-dynamic lamps, still assigning start colours from all `lamps`.
         :param groupcast: Whether a palette groupcasts to the zone's group when it has one.
         :return: What the lamps were set to.
-        :raises HomeAssistantError: The zone's group or light is unknown or could not be
-            reached.
+        :raises HomeAssistantError: The zone's group or light is unknown, `color_preset` is
+            invalid, or the command could not be sent.
         :raises KeyError: `zone_id` or `key` is unknown.
         :raises ValueError: Only one of `owner_key` and `owner_kind` was passed.
         """
@@ -705,9 +758,6 @@ class ZhaScenesManager:
             # fail before the zone is touched, like an unknown palette did
             raise KeyError(key)
         zone_lamps = async_zone_lamps(self.hass, zone) if lamps is None else lamps
-        palette: Palette | None = None
-        if kind not in (SceneKind.STANDARD, SceneKind.SAVED):
-            palette = self.palettes[key]
         run_dynamic: bool | None = None
         if kind is SceneKind.PALETTE:
             run_dynamic = (
@@ -729,35 +779,17 @@ class ZhaScenesManager:
             owner_kind=kind if owner_kind is None else owner_kind,
             emit_activated=emit_activated,
             dynamic=run_dynamic,
+            color_preset=color_preset,
         )
+        # validate key and effect preset before stopping any running effects
+        self._validate_activation(activation)
         outcome: ActivationOutcome | None = None
         try:
             try:
                 await self._before_dispatch(activation)
-                if kind in (SceneKind.STANDARD, SceneKind.SAVED):
-                    outcome = await self._async_recall_static(
-                        zone,
-                        zone_lamps,
-                        key,
-                        brightness=brightness,
-                        transition=transition,
-                        context=activation_context,
-                    )
-                else:
-                    assert palette is not None
-                    assert run_dynamic is not None
-                    outcome = await self._async_start(
-                        zone,
-                        zone_lamps,
-                        palette,
-                        speed=speed,
-                        brightness=brightness,
-                        transition=transition,
-                        dynamic=run_dynamic,
-                        context=activation_context,
-                        only_dynamic=only_dynamic,
-                        groupcast=groupcast,
-                    )
+                outcome = await self._dispatch_activation(
+                    activation, only_dynamic=only_dynamic, groupcast=groupcast
+                )
             except TransportError as err:
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,
@@ -769,9 +801,75 @@ class ZhaScenesManager:
             self._finish_dispatch(activation, outcome)
         return outcome
 
+    @callback
+    def _validate_activation(self, activation: Activation) -> None:
+        """Validate scene key and effect colour preset before touching the lamps."""
+        if activation.kind is SceneKind.EFFECT:
+            effect = HUE_EFFECTS[activation.key]
+            preset = activation.color_preset
+            if preset is not None and not 1 <= preset <= len(effect.chips):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="invalid_color_preset",
+                )
+        elif activation.kind not in (SceneKind.STANDARD, SceneKind.SAVED):
+            # an unknown key fails here like an unknown palette
+            _ = self.palettes[activation.key]
+
+    async def _dispatch_activation(
+        self,
+        activation: Activation,
+        *,
+        only_dynamic: Sequence[Lamp] | None = None,
+        groupcast: bool = True,
+    ) -> ActivationOutcome:
+        """Send the scene start for `activation` according to its resolved kind."""
+        if activation.kind in (SceneKind.STANDARD, SceneKind.SAVED):
+            return await self._async_recall_static(
+                activation.zone,
+                activation.lamps,
+                activation.key,
+                brightness=activation.brightness,
+                transition=activation.transition,
+                context=activation.context,
+            )
+        if activation.kind is SceneKind.EFFECT:
+            return await self._async_start_effect(
+                activation.zone,
+                activation.lamps,
+                HUE_EFFECTS[activation.key],
+                speed=activation.speed,
+                brightness=activation.brightness,
+                transition=activation.transition,
+                color_preset=activation.color_preset,
+                context=activation.context,
+            )
+        assert activation.dynamic is not None
+        return await self._async_start(
+            activation.zone,
+            activation.lamps,
+            self.palettes[activation.key],
+            speed=activation.speed,
+            brightness=activation.brightness,
+            transition=activation.transition,
+            dynamic=activation.dynamic,
+            context=activation.context,
+            only_dynamic=only_dynamic,
+            groupcast=groupcast,
+        )
+
     async def _before_dispatch(self, activation: Activation) -> None:
-        """Prepare a zone for a start, before anything is sent: its own changes are ignored."""
+        """Ignore the start's own lamp changes and best-effort stop any running Hue effects."""
         self._tracker.begin_activation(activation.zone.zone_id, activation.context.id)
+        to_stop = [lamp for lamp in activation.lamps if lamp.ieee in self._active_effect_lamps]
+        if not to_stop:
+            return
+        affected = {self._active_effect_lamps[lamp.ieee] for lamp in to_stop}
+        await self._engine.async_stop_effect(activation.zone.zone_id, to_stop)
+        self._stopped_effect_zones[activation.zone.zone_id] = affected
+        for lamp in to_stop:
+            self._active_effect_lamps.pop(lamp.ieee, None)
+        self._schedule_save()
 
     @callback
     def _after_dispatch(self, activation: Activation, outcome: ActivationOutcome) -> None:
@@ -782,11 +880,12 @@ class ZhaScenesManager:
             record.previous_key = record.active_key
         record.active_key = activation.owner_key
         record.active_kind = activation.owner_kind
-        record.dynamic = bool(outcome.animating) if activation.kind is SceneKind.PALETTE else None
+        animated = activation.kind in (SceneKind.PALETTE, SceneKind.EFFECT)
+        record.dynamic = bool(outcome.animating) if animated else None
         record.smart_slot_scene = (
             activation.key if activation.owner_kind is SceneKind.SMART else None
         )
-        record.speed = activation.speed if activation.kind is SceneKind.PALETTE else None
+        record.speed = activation.speed if animated else None
         record.brightness = activation.brightness
         record.updated_at = dt_util.utcnow().isoformat()
         self._schedule_save()
@@ -801,6 +900,7 @@ class ZhaScenesManager:
             outcome,
             transition=activation.transition,
             context=activation.context,
+            allow_animating_color_temp=activation.kind is SceneKind.EFFECT,
         )
         if activation.emit_activated:
             async_dispatcher_send(
@@ -812,8 +912,20 @@ class ZhaScenesManager:
 
     @callback
     def _finish_dispatch(self, activation: Activation, outcome: ActivationOutcome | None) -> None:
-        """Wrap up a start, whether or not it succeeded: the zone's changes count again."""
-        self._tracker.end_activation(activation.zone.zone_id)
+        """Clear stolen effect zones and restore external change tracking for the zone."""
+        try:
+            affected = self._stopped_effect_zones.pop(activation.zone.zone_id, set())
+            for affected_zone_id in affected:
+                if outcome is not None and affected_zone_id == activation.zone.zone_id:
+                    continue
+                if (
+                    (rec := self._zone_records.get(affected_zone_id)) is not None
+                    and _is_effect_record(rec)
+                    and affected_zone_id not in self._active_effect_lamps.values()
+                ):
+                    self.async_clear_zone(affected_zone_id, activation.context)
+        finally:
+            self._tracker.end_activation(activation.zone.zone_id)
 
     @callback
     def _restore_tracking(self, zone: ZoneConfig, record: ZoneStateRecord) -> None:
@@ -832,7 +944,13 @@ class ZhaScenesManager:
         if zone.track_manual_changes and zone_is_definitely_off(self.hass, expected.on_entities):
             self.async_clear_zone(zone.zone_id)
             return
-        self._tracker.restore_zone(zone.zone_id, record.active_key, lamps, expected)
+        self._tracker.restore_zone(
+            zone.zone_id,
+            record.active_key,
+            lamps,
+            expected,
+            allow_animating_color_temp=_is_effect_record(record),
+        )
 
     @callback
     def _restored_outcome(
@@ -849,6 +967,17 @@ class ZhaScenesManager:
             recall := self._static_contents(zone, lamps, key)
         ):
             return ActivationOutcome(static_contents={lamp.ieee: c for lamp, c in recall[1]})
+        if kind is SceneKind.EFFECT and (effect := HUE_EFFECTS.get(key)) is not None:
+            level = level_from_percent(effect.default_brightness)
+            return ActivationOutcome(
+                static_contents={
+                    lamp.ieee: StaticSceneContent(
+                        MAX_LEVEL if lamp.kind is LampKind.ON_OFF else level, None
+                    )
+                    for lamp in lamps
+                },
+                animating=frozenset(lamp.entity_id for lamp in lamps if lamp.hue_effects),
+            )
         if kind is SceneKind.PALETTE and (palette := self.palettes.get(key)) is not None:
             # dynamic lamps animate unless the start found none that could
             animate = record.dynamic is not False
@@ -965,6 +1094,107 @@ class ZhaScenesManager:
             failed=frozenset(lamp.entity_id for lamp in failed),
         )
 
+    async def _async_start_effect(
+        self,
+        zone: ZoneConfig,
+        lamps: list[Lamp],
+        effect: HueEffect,
+        *,
+        speed: float | None,
+        brightness: int | None,
+        transition: float | None,
+        color_preset: int | None,
+        context: Context,
+    ) -> ActivationOutcome:
+        """
+        Start a native Hue effect on the lamps of a zone.
+
+        :raises TransportError: The effect command could not be sent.
+        """
+        chip = effect.chips[(color_preset or 1) - 1]
+        level = (
+            level_from_percent(effect.default_brightness)
+            if brightness is None
+            else max(1, min(MAX_LEVEL, brightness))
+        )
+        transition_tenths = None if transition is None else round(transition * 10)
+        effect_lamps = [lamp for lamp in lamps if lamp.hue_effects]
+        fallback_lamps = [lamp for lamp in lamps if not lamp.hue_effects]
+        failed: list[Lamp] = []
+        failed_ieees: set[str] = set()
+        if effect_lamps:
+            payloads = [
+                (
+                    lamp,
+                    _effect_payload_for_lamp(
+                        lamp,
+                        effect,
+                        chip,
+                        level=level,
+                        transition=transition_tenths,
+                        speed=speed,
+                    ),
+                )
+                for lamp in effect_lamps
+            ]
+            assume_levels = {lamp.ieee: level for lamp in effect_lamps}
+            failed = await self._engine.async_start_effect(zone, payloads, assume_levels)
+            failed_ieees = {lamp.ieee for lamp in failed}
+            for lamp in effect_lamps:
+                if lamp.ieee not in failed_ieees:
+                    self._active_effect_lamps[lamp.ieee] = zone.zone_id
+            self._schedule_save()
+        results = await asyncio.gather(
+            *(
+                self._async_turn_on_effect_fallback(lamp, chip, level, transition, context)
+                for lamp in fallback_lamps
+            ),
+            return_exceptions=True,
+        )
+        for lamp, result in zip(fallback_lamps, results, strict=True):
+            if isinstance(result, Exception):
+                _LOGGER.warning("Could not set %s for effect: %s", lamp.entity_id, result)
+        return ActivationOutcome(
+            static_contents={
+                lamp.ieee: StaticSceneContent(
+                    MAX_LEVEL if lamp.kind is LampKind.ON_OFF else level,
+                    chip.mireds,
+                    xy=chip.xy,
+                )
+                for lamp in (*effect_lamps, *fallback_lamps)
+                if lamp.ieee not in failed_ieees
+            },
+            animating=frozenset(
+                lamp.entity_id for lamp in effect_lamps if lamp.ieee not in failed_ieees
+            ),
+            failed=frozenset(lamp.entity_id for lamp in failed),
+        )
+
+    async def _async_turn_on_effect_fallback(
+        self,
+        lamp: Lamp,
+        chip: EffectColorChip,
+        level: int,
+        transition: float | None,
+        context: Context | None,
+    ) -> None:
+        """Set a lamp without the Hue effects cluster to a static approximation of the chip."""
+        data: dict[str, Any] = {ATTR_ENTITY_ID: lamp.entity_id}
+        if lamp.kind is not LampKind.ON_OFF:
+            data[ATTR_BRIGHTNESS] = _ha_brightness(level)
+            if lamp.kind is LampKind.COLOR:
+                if chip.xy is not None:
+                    data[ATTR_XY_COLOR] = chip.xy
+                elif chip.mireds is not None:
+                    data[ATTR_COLOR_TEMP_KELVIN] = color_temperature_mired_to_kelvin(chip.mireds)
+            elif lamp.kind is LampKind.COLOR_TEMP and chip.mireds is not None:
+                data[ATTR_COLOR_TEMP_KELVIN] = color_temperature_mired_to_kelvin(chip.mireds)
+            if transition is not None:
+                data[ATTR_TRANSITION] = transition
+        await self.hass.services.async_call(
+            LIGHT_DOMAIN, SERVICE_TURN_ON, data, blocking=True, context=context
+        )
+
     async def _async_set_lamp(
         self,
         lamp: Lamp,
@@ -1009,7 +1239,7 @@ class ZhaScenesManager:
         """
         Return the scene id and the lamps' contents of a standard or saved scene.
 
-        :return: None for a palette.
+        :return: None for a palette or Hue effect.
         """
         if (scene := STANDARD_SCENES.get(key)) is not None:
             return scene.scene_id, [(lamp, self._standard_content(lamp, scene)) for lamp in lamps]
@@ -1060,6 +1290,35 @@ def _captured_content(state: LampState) -> StaticSceneContent:
     # an on/off light has no level, the full level switches it on
     level = MAX_LEVEL if state.level is None else state.level
     return StaticSceneContent(level, state.mireds, xy=state.xy, on=state.on)
+
+
+def _is_effect_record(record: ZoneStateRecord) -> bool:
+    """Return whether a zone record currently tracks a native Hue effect."""
+    return record.active_kind is SceneKind.EFFECT or (
+        record.active_kind is SceneKind.SMART and record.smart_slot_scene in HUE_EFFECTS
+    )
+
+
+def _effect_payload_for_lamp(
+    lamp: Lamp,
+    effect: HueEffect,
+    chip: EffectColorChip,
+    *,
+    level: int,
+    transition: int | None,
+    speed: float | None,
+) -> bytes:
+    """Return the `0xFC03` effect payload suited to one lamp's colour capabilities."""
+    xy = chip.xy if lamp.kind is LampKind.DYNAMIC else None
+    mireds = chip.mireds if lamp.kind in (LampKind.DYNAMIC, LampKind.COLOR_TEMP) else None
+    return hue_effect_payload(
+        effect.effect_id,
+        brightness=level,
+        xy=xy,
+        mireds=mireds,
+        transition=transition,
+        speed=speed,
+    )
 
 
 def _scene_content(target: LampTarget, gradient: bool) -> PaletteContent:

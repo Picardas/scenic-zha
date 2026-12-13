@@ -77,6 +77,9 @@ class FakeTransport:
         # payload)
         self.commands: list[tuple[str, int, int, bytes]] = []
         self.group_commands: list[tuple[int, int, int, bytes]] = []
+        # manufacturer specific (Signify) commands without waiting for a response
+        self.signify_commands: list[tuple[str, int, int, bytes]] = []
+        self.signify_group_commands: list[tuple[int, int, int, bytes]] = []
         # ieee -> statuses to answer in turn; None means no response
         self.answers: dict[str, list[int | None]] = {}
         # ieee -> Hue features bitmap; None means no response
@@ -118,18 +121,38 @@ class FakeTransport:
         self.unicasts.append((lamp.ieee, payload))
 
     async def async_command(
-        self, lamp: Lamp, cluster_id: int, command_id: int, payload: bytes
+        self,
+        lamp: Lamp,
+        cluster_id: int,
+        command_id: int,
+        payload: bytes,
+        *,
+        manufacturer: int | None = None,
     ) -> None:
         """Record a command sent to one lamp."""
-        self.commands.append((lamp.ieee, cluster_id, command_id, payload))
+        if manufacturer is None:
+            self.commands.append((lamp.ieee, cluster_id, command_id, payload))
+        else:
+            assert manufacturer == MANUFACTURER_SIGNIFY
+            self.signify_commands.append((lamp.ieee, cluster_id, command_id, payload))
         if lamp.ieee in self.unreachable:
             raise TransportError("not sent")
 
     async def async_group_command(
-        self, group_id: int, cluster_id: int, command_id: int, payload: bytes
+        self,
+        group_id: int,
+        cluster_id: int,
+        command_id: int,
+        payload: bytes,
+        *,
+        manufacturer: int | None = None,
     ) -> None:
         """Record a groupcast command."""
-        self.group_commands.append((group_id, cluster_id, command_id, payload))
+        if manufacturer is None:
+            self.group_commands.append((group_id, cluster_id, command_id, payload))
+        else:
+            assert manufacturer == MANUFACTURER_SIGNIFY
+            self.signify_group_commands.append((group_id, cluster_id, command_id, payload))
 
     def assume_state(self, lamp: Lamp, level: int | None) -> None:
         """Record the state a lamp is shown in."""

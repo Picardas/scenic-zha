@@ -15,6 +15,7 @@ from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_va
 from custom_components.zha_scenes.builtin import PALETTES_FILE
 from custom_components.zha_scenes.const import CONF_CORRECTIONS, CONF_ZONES, DOMAIN
 from custom_components.zha_scenes.models import (
+    EFFECT_KEYS,
     STANDARD_SCENE_KEYS,
     LampKind,
     PaletteSource,
@@ -88,6 +89,12 @@ async def test_custom_palette_add_edit_delete(
         {"name": "relax", "colors": "#ff0000,#0000ff", "speed": 0.4, "brightness": 50},
     )
     assert result["errors"] == {"name": "name_taken"}
+    # nor the name of a Hue effect
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {"name": "candle", "colors": "#ff0000,#0000ff", "speed": 0.4, "brightness": 50},
+    )
+    assert result["errors"] == {"name": "name_taken"}
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {"name": "Renamed", "colors": "#ff0000,#0000ff,#00ff00", "speed": 1, "brightness": 20},
@@ -158,13 +165,15 @@ async def test_add_zone_with_cluster(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"light": "light.zone_group"}
     )
-    # a new zone first gets its scenes: the standard scenes, all chosen, then every palette
-    # by name, none chosen
+    # a new zone first gets its scenes: the standard scenes (all chosen), then the Hue effects,
+    # then every palette by name (none chosen)
     assert result["step_id"] == "zone_scenes"
     options = _field(result, "scenes").config["options"]
     assert [option["value"] for option in options[:10]] == list(STANDARD_SCENE_KEYS)
     assert options[1]["label"] == "Relax"
-    labels = [option["label"] for option in options[10:]]
+    assert [option["value"] for option in options[10:20]] == list(EFFECT_KEYS)
+    assert options[10]["label"] == "Candle"
+    labels = [option["label"] for option in options[20:]]
     assert len(labels) == 45
     assert labels == sorted(labels, key=str.casefold)
     assert labels[:2] == ["Amber bloom", "Arise"]

@@ -92,7 +92,7 @@
       },
       "zone_scenes": {
         "title": "Scènes van de zone",
-        "description": "Kies de standaardscènes en dynamische scènes die de zone aanbiedt. Opgeslagen scènes biedt de zone altijd aan. Als de zone handmatige wijzigingen volgt, toont hij zijn scène niet meer zodra al zijn lampen uit gaan of iets anders hun kleur verandert.",
+        "description": "Kies de standaardscènes, Hue-effecten en dynamische scènes die de zone aanbiedt. Opgeslagen scènes biedt de zone altijd aan. Als de zone handmatige wijzigingen volgt, toont hij zijn scène niet meer zodra al zijn lampen uit gaan of iets anders hun kleur verandert.",
         "data": {
           "scenes": "Scènes",
           "track_manual_changes": "Handmatige wijzigingen volgen"
@@ -185,11 +185,17 @@
       "cancun": {
         "name": "Cancun"
       },
+      "candle": {
+        "name": "Kaars"
+      },
       "concentrate": {
         "name": "Concentreren"
       },
       "cool_bright": {
         "name": "Koel helder"
+      },
+      "cosmos": {
+        "name": "Kosmos"
       },
       "crocus": {
         "name": "Krokus"
@@ -206,11 +212,20 @@
       "emerald_isle": {
         "name": "Smaragden eiland"
       },
+      "enchant": {
+        "name": "Betoveren"
+      },
       "energize": {
         "name": "Energie"
       },
+      "fire": {
+        "name": "Haardvuur"
+      },
       "forest_adventure": {
         "name": "Bosavontuur"
+      },
+      "glisten": {
+        "name": "Glinsteren"
       },
       "golden_pond": {
         "name": "Gouden vijver"
@@ -254,6 +269,9 @@
       "ocean_dawn": {
         "name": "Oceaandageraad"
       },
+      "opal": {
+        "name": "Opaal"
+      },
       "orange_fields": {
         "name": "Oranje velden"
       },
@@ -268,6 +286,9 @@
       },
       "precious": {
         "name": "Precious"
+      },
+      "prism": {
+        "name": "Prisma"
       },
       "read": {
         "name": "Lezen"
@@ -302,6 +323,9 @@
       "soho": {
         "name": "Soho"
       },
+      "sparkle": {
+        "name": "Sprankelen"
+      },
       "spring_lake": {
         "name": "Lentemeer"
       },
@@ -311,11 +335,17 @@
       "storybook": {
         "name": "Sprookjesboek"
       },
+      "sunbeam": {
+        "name": "Zonnestraal"
+      },
       "sundown": {
         "name": "Ondergaande zon"
       },
       "tokyo": {
         "name": "Tokio"
+      },
+      "underwater": {
+        "name": "Onderwater"
       },
       "unwind": {
         "name": "Ontladen"
@@ -352,16 +382,19 @@
     },
     "send_failed": {
       "message": "De scène kon niet worden gestart: {error}"
+    },
+    "invalid_color_preset": {
+      "message": "Dit effect heeft deze kleurvoorinstelling niet."
     }
   },
   "services": {
     "activate": {
       "name": "Activeren",
-      "description": "Start een scène op de zone, eventueel met een andere helderheid of overgang, en een dynamische scène met een andere snelheid.",
+      "description": "Start een scène op de zone, eventueel met een andere helderheid of overgang, een dynamische scène of Hue-effect met een andere snelheid, of een Hue-effect met een andere kleurvoorinstelling.",
       "fields": {
         "speed": {
           "name": "Snelheid",
-          "description": "Animatiesnelheid van een dynamische scène van 0 tot 1 in plaats van de eigen snelheid."
+          "description": "Animatiesnelheid van een dynamische scène of Hue-effect van 0 tot 1 in plaats van de eigen snelheid."
         },
         "brightness": {
           "name": "Helderheid",
@@ -374,6 +407,10 @@
         "dynamic": {
           "name": "Dynamisch",
           "description": "Of een dynamische scène animeert in plaats van de startkleuren statisch op te roepen."
+        },
+        "color_preset": {
+          "name": "Kleurvoorinstelling",
+          "description": "Kleurvoorinstelling (1 tot 4) van een Hue-effect in plaats van de standaard."
         }
       }
     },

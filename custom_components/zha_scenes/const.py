@@ -11,6 +11,7 @@ CONF_ZONES: Final = "zones"
 # per lamp IEEE, the warmest white in Kelvin the lamp really shows
 CONF_CORRECTIONS: Final = "corrections"
 
+ATTR_COLOR_PRESET: Final = "color_preset"
 ATTR_DYNAMIC: Final = "dynamic"
 ATTR_SPEED: Final = "speed"
 
