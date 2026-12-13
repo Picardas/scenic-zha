@@ -141,8 +141,10 @@ class ZoneActiveState:
     :param grace_until: Until when colour reports of the lamps are ignored, as they settle.
     :param tracked_entities: Light entities of all lamps of the zone, available or not.
     :param expected_on_entities: Lamps the scene switched on.
-    :param animating_entities: Lamps that animate a palette.
+    :param animating_entities: Lamps that animate a palette or Hue effect.
     :param expected_colors: Colour or colour temperature of each lamp that shows one still.
+    :param allow_animating_color_temp: Whether animating lamps may change to colour
+        temperature without ending the scene (for Hue effects with colour-temperature presets).
     :param unsub_members: Stops listening to the lamps' states; None when the zone ignores
         manual changes.
     """
@@ -153,6 +155,7 @@ class ZoneActiveState:
     expected_on_entities: frozenset[str]
     animating_entities: frozenset[str]
     expected_colors: dict[str, ExpectedColor]
+    allow_animating_color_temp: bool = False
     unsub_members: CALLBACK_TYPE | None = None
 
 
@@ -186,6 +189,9 @@ def expected_lamps(lamps: Sequence[Lamp], outcome: ActivationOutcome) -> Expecte
     for lamp in lamps:
         if (content := outcome.static_contents.get(lamp.ieee)) is not None:
             if not _switched_on(lamp, content):
+                continue
+            if lamp.entity_id in outcome.animating:
+                on.add(lamp.entity_id)
                 continue
             expected = _static_color(lamp, content)
         elif (target := outcome.targets.get(lamp.ieee)) is not None:
@@ -257,6 +263,7 @@ class ZoneStateTracker:
         *,
         transition: float | None,
         context: Context,
+        allow_animating_color_temp: bool = False,
     ) -> None:
         """
         Watch a zone that started a scene.
@@ -268,6 +275,8 @@ class ZoneStateTracker:
         :param outcome: What the start set the lamps to.
         :param transition: Transition time of the start in seconds.
         :param context: Context of the start.
+        :param allow_animating_color_temp: Whether animating lamps may change to colour
+            temperature without clearing the zone.
         """
         tracked = frozenset(lamp.entity_id for lamp in lamps)
         for other_id, other in list(self._active.items()):
@@ -288,12 +297,19 @@ class ZoneStateTracker:
                 expected_on_entities=expected.on_entities,
                 animating_entities=expected.animating_entities,
                 expected_colors=dict(expected.colors),
+                allow_animating_color_temp=allow_animating_color_temp,
             ),
         )
 
     @callback
     def restore_zone(
-        self, zone_id: str, key: str, lamps: Sequence[Lamp], expected: ExpectedLamps
+        self,
+        zone_id: str,
+        key: str,
+        lamps: Sequence[Lamp],
+        expected: ExpectedLamps,
+        *,
+        allow_animating_color_temp: bool = False,
     ) -> None:
         """
         Watch a zone that showed a scene before Home Assistant restarted.
@@ -305,6 +321,8 @@ class ZoneStateTracker:
         :param key: Key of the scene the zone shows.
         :param lamps: Lamps of the zone, unavailable ones included.
         :param expected: What the lamps should show for the scene.
+        :param allow_animating_color_temp: Whether animating lamps may change to colour
+            temperature without clearing the zone.
         """
         self.clear_zone(zone_id)
         self._track(
@@ -316,6 +334,7 @@ class ZoneStateTracker:
                 expected_on_entities=expected.on_entities,
                 animating_entities=expected.animating_entities,
                 expected_colors=dict(expected.colors),
+                allow_animating_color_temp=allow_animating_color_temp,
             ),
         )
 
@@ -559,6 +578,8 @@ def _misfits(state: ZoneActiveState, entity_id: str, old_state: State, new_state
     """
     new_mode = new_state.attributes.get(ATTR_COLOR_MODE)
     if entity_id in state.animating_entities:
+        if state.allow_animating_color_temp:
+            return False
         # an animating lamp reports ever new colours; only a colour temperature ends it
         return (
             old_state.attributes.get(ATTR_COLOR_MODE) in _COLOR_MODES

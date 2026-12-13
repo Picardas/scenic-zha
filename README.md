@@ -13,6 +13,9 @@ from the Hue app:
 
 - **Standard scenes:** the ten whites of the Hue app, like Relax, Read, Concentrate, Nightlight and
   Daylight bright, on any ZHA light.
+- **Native Hue effects:** the ten firmware effects on Signify's `0xFC03` cluster (Candle, Fireplace, Glisten,
+  Sparkle, Underwater, Cosmos, Sunbeam, Enchant, Prism and Opal), each with its Hue colour presets. Other
+  lights in the zone get a static colour or white from the chosen preset.
 - **Dynamic scenes:** 44 animated scenes from the Hue gallery, like Golden pond and Rolling hills. They
   play on Hue colour lamps; other lights get a fixed colour from the scene. Gradient lamps, like the
   Signe, show the colours along the lamp.
@@ -87,7 +90,8 @@ In the main **Configure** menu:
 ## Automations
 
 Every scene is a scene entity, so `scene.turn_on` works everywhere. The **Activate** action can also
-set the brightness, the transition, the speed of a dynamic scene and whether it animates:
+set the brightness, the transition, the speed of a dynamic scene or Hue effect, whether a dynamic scene
+animates, and the colour preset (`1` to `4`, where supported) of a Hue effect:
 
 ```yaml
 action: zha_scenes.activate
@@ -96,8 +100,9 @@ target:
 data:
   brightness: 150 # 1 to 255, for all lights of the zone
   transition: 2 # seconds
-  speed: 0.4 # 0 to 1, dynamic scenes only
+  speed: 0.4 # 0 to 1, dynamic scenes and Hue effects only
   dynamic: false # recall start colours statically without changing the zone's switch
+  color_preset: 2 # 1 to 4, Hue effects only
 ```
 
 Turn a zone's **Dynamic playback** switch off to recall dynamic scenes statically by default, or

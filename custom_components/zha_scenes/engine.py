@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 import itertools
 import logging
@@ -13,10 +13,12 @@ from typing import Any, Protocol
 
 from .models import Gradient, Lamp, LampKind, Palette, ZoneConfig
 from .protocol import (
+    CLUSTER_HUE_EFFECTS,
     CLUSTER_LEVEL,
     CLUSTER_SCENES,
     CMD_ADD_HUE_SCENE,
     CMD_ENHANCED_ADD_SCENE,
+    CMD_HUE_EFFECT,
     CMD_MOVE_TO_LEVEL,
     CMD_RECALL_SCENE,
     CMD_REMOVE_SCENE,
@@ -35,6 +37,7 @@ from .protocol import (
     dynamic_palette_payload,
     gradient_scene_payload,
     hue_recall_payload,
+    hue_stop_effect_payload,
     level_from_percent,
     move_to_level_payload,
     recall_scene_payload,
@@ -107,20 +110,34 @@ class SceneTransport(Protocol):
         """
 
     async def async_command(
-        self, lamp: Lamp, cluster_id: int, command_id: int, payload: bytes
+        self,
+        lamp: Lamp,
+        cluster_id: int,
+        command_id: int,
+        payload: bytes,
+        *,
+        manufacturer: int | None = None,
     ) -> None:
         """
         Unicast a cluster command to one lamp without waiting for a response.
 
+        :param manufacturer: Manufacturer code of a manufacturer specific command.
         :raises TransportError: The frame could not be sent.
         """
 
     async def async_group_command(
-        self, group_id: int, cluster_id: int, command_id: int, payload: bytes
+        self,
+        group_id: int,
+        cluster_id: int,
+        command_id: int,
+        payload: bytes,
+        *,
+        manufacturer: int | None = None,
     ) -> None:
         """
         Groupcast a cluster command to a Zigbee group.
 
+        :param manufacturer: Manufacturer code of a manufacturer specific command.
         :raises TransportError: The frame could not be sent.
         """
 
@@ -159,8 +176,8 @@ class ActivationOutcome:
 
     :param targets: Start states of a palette, by lamp IEEE.
     :param static_contents: States of a standard or saved scene, by lamp IEEE.
-    :param animating: Entity ids of the lamps that animate a palette.
-    :param failed: Entity ids of the dynamic lamps that could not store a palette's scene.
+    :param animating: Entity ids of the lamps that animate a palette or Hue effect.
+    :param failed: Entity ids of the lamps whose scene store or effect command failed.
     """
 
     targets: dict[str, LampTarget] = field(default_factory=dict)
@@ -648,6 +665,77 @@ class SceneEngine:
                 *(set_lamp(lamp, content, fade) for lamp, content in on_off),
             )
 
+    async def async_start_effect(
+        self,
+        zone: ZoneConfig,
+        payloads: Sequence[tuple[Lamp, bytes]],
+        assume_levels: Mapping[str, int],
+    ) -> list[Lamp]:
+        """
+        Start a native Hue effect on the zone's Hue effects lamps.
+
+        Sends one groupcast when the zone has a group and every lamp takes the same payload,
+        or concurrent unicasts per lamp otherwise, then assumes each started lamp's level in
+        Home Assistant.
+
+        :param zone: Target zone.
+        :param payloads: Lamps with the `0xFC03` cluster and their encoded effect payloads.
+        :param assume_levels: Level 1..254 to show per lamp IEEE.
+        :return: Lamps whose unicast effect command failed.
+        :raises TransportError: The groupcast failed, or every unicast failed.
+        """
+        if not payloads:
+            return []
+        distinct = {payload for _, payload in payloads}
+        async with self._locks[zone.zone_id]:
+            if zone.group_id is not None and len(distinct) == 1:
+                await self._transport.async_group_command(
+                    zone.group_id,
+                    CLUSTER_HUE_EFFECTS,
+                    CMD_HUE_EFFECT,
+                    payloads[0][1],
+                    manufacturer=MANUFACTURER_SIGNIFY,
+                )
+                for lamp, _ in payloads:
+                    self._transport.assume_state(lamp, assume_levels[lamp.ieee])
+                return []
+            errors = await asyncio.gather(
+                *(
+                    self._async_start_effect_lamp(zone.zone_id, lamp, payload)
+                    for lamp, payload in payloads
+                )
+            )
+            succeeded = [
+                lamp for (lamp, _), err in zip(payloads, errors, strict=True) if err is None
+            ]
+            failed = [
+                lamp for (lamp, _), err in zip(payloads, errors, strict=True) if err is not None
+            ]
+            if not succeeded:
+                first_error = next(err for err in errors if err is not None)
+                raise first_error
+            for lamp in succeeded:
+                self._transport.assume_state(lamp, assume_levels[lamp.ieee])
+            return failed
+
+    async def async_stop_effect(self, zone_id: str, lamps: Sequence[Lamp]) -> None:
+        """
+        Stop a running Hue effect on the given lamps.
+
+        Concurrently unicasts the `0xFC03` stop payload to each lamp under `zone_id`'s lock.
+        Unreachable lamps are logged and skipped so a single offline lamp cannot block the zone.
+
+        :param zone_id: Zone whose lock serialises the stop with other Zigbee sends.
+        :param lamps: Lamps running a Hue effect to stop.
+        """
+        if not lamps:
+            return
+        payload = hue_stop_effect_payload()
+        async with self._locks[zone_id]:
+            await asyncio.gather(
+                *(self._async_stop_effect_lamp(zone_id, lamp, payload) for lamp in lamps)
+            )
+
     async def async_remove(
         self, zone: ZoneConfig, scene_ids: Iterable[int], lamps: Sequence[Lamp]
     ) -> None:
@@ -781,6 +869,46 @@ class SceneEngine:
         else:
             await self._transport.async_group_command(
                 zone.group_id, cluster_id, command_id, payload
+            )
+
+    async def _async_start_effect_lamp(
+        self, zone_id: str, lamp: Lamp, payload: bytes
+    ) -> TransportError | None:
+        """Unicast a `0xFC03` effect payload to one lamp; return the error on failure."""
+        try:
+            await self._transport.async_command(
+                lamp,
+                CLUSTER_HUE_EFFECTS,
+                CMD_HUE_EFFECT,
+                payload,
+                manufacturer=MANUFACTURER_SIGNIFY,
+            )
+        except TransportError as err:
+            _LOGGER.warning(
+                "Could not start Hue effect on %s of zone %s: %s",
+                lamp.entity_id,
+                zone_id,
+                err,
+            )
+            return err
+        return None
+
+    async def _async_stop_effect_lamp(self, zone_id: str, lamp: Lamp, payload: bytes) -> None:
+        """Unicast the `0xFC03` stop payload to one lamp; log and ignore transport errors."""
+        try:
+            await self._transport.async_command(
+                lamp,
+                CLUSTER_HUE_EFFECTS,
+                CMD_HUE_EFFECT,
+                payload,
+                manufacturer=MANUFACTURER_SIGNIFY,
+            )
+        except TransportError as err:
+            _LOGGER.warning(
+                "Could not stop Hue effect on %s of zone %s: %s",
+                lamp.entity_id,
+                zone_id,
+                err,
             )
 
     async def _async_recall_lamp(self, lamp: Lamp, recall: bytes, level: bytes) -> bool:

@@ -28,6 +28,12 @@ activate:
     dynamic:
       selector:
         boolean:
+    color_preset:
+      selector:
+        number:
+          min: 1
+          max: 4
+          mode: box
 
 rewrite_scenes:
   target:

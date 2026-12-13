@@ -31,6 +31,10 @@ with another Signify Scenes command (`0x02`) that carries on, level, transition 
   calls palettes dynamic scenes.
 - **Saved scene**: the state of a zone's lamps saved in the options, a static scene of that zone (see
   below).
+- **Hue effect**: one of the ten native firmware effects on Signify's `0xFC03` cluster (Candle, Fireplace,
+  Glisten, Sparkle, Underwater, Cosmos, Sunbeam, Enchant, Prism, Opal), each with a default brightness and
+  1 to 4 Bridge-captured colour presets (CIE xy or colour temperature in mired). A zone offers the ones
+  chosen for it (`ZoneConfig.effects`, empty by default and omitted when empty).
 - **Zone**: a ZHA group. A start is one groupcast to the group, so all lamps start at the same moment. A
   zone can also be a single ZHA light (ZHA makes no group light for a group of one): its starts are unicasts
   to the lamp, and it has no clusters. A zone offers the standard scenes and palettes chosen for it, and
@@ -65,22 +69,23 @@ Dependencies point inwards: `protocol` knows nothing else, `engine` only knows `
 ## Entities
 
 Every zone has, on the device of its ZHA group (or of its single light), a select entity with the
-standard scenes, saved scenes and palettes it offers, a **Dynamic playback** switch, and a scene
-entity per offered scene. Both the select and scene entities follow
+standard scenes, saved scenes, Hue effects and palettes it offers, a **Dynamic playback** switch, and a
+scene entity per offered scene. Both the select and scene entities follow
 `ZhaScenesManager.zone_ordered_scenes`: standard scenes in the order of the Hue app, then saved
-scenes, then palettes by name; the options flow lists the library in the same order through
-`available_scene_options`. Standard scenes and built-in palettes take their names from the
-translations, a custom palette or saved scene its own name, which no other scene may have since the
-select lists them by name. Should two names still clash (ignoring case), each gets its kind
-appended, like `Evening (saved)`, so the select drops none. The keys of the standard scenes never
-match a palette id or the key of a saved scene (`captured:<ulid>`), since they make up the unique
-ids. `scene.turn_on` starts the scene with its own brightness (and a palette with its own speed,
-animating according to the zone's **Dynamic playback** switch); the `activate` service can override
-brightness and transition, and for a palette its speed and `dynamic` (without changing the switch).
-The scene entities follow the library and the zone setup: scene entities of scenes a zone no longer
-offers are removed, also from the entity registry. The **Dynamic playback** switch is a view of
-`ZoneStateRecord.dynamic_preference` (no `RestoreEntity`) and persists across reloads through the
-store; toggling it while a palette is active and dynamic lamps are on re-applies the palette
+scenes, then Hue effects in the order of `EFFECT_KEYS`, then palettes by name; the options flow lists
+the library in the same order through `available_scene_options`. Standard scenes, Hue effects and
+built-in palettes take their names from the translations, a custom palette or saved scene its own name,
+which no other scene may have since the select lists them by name. Should two names still clash (ignoring
+case), each gets its kind appended, like `Evening (saved)`, so the select drops none. The keys of the
+standard scenes and Hue effects never match a palette id or the key of a saved scene (`captured:<ulid>`),
+since they make up the unique ids. `scene.turn_on` starts the scene with its own brightness (and a
+palette with its own speed animating according to the zone's **Dynamic playback** switch, or a Hue effect
+with its firmware default speed and preset 1); the `activate` service can override brightness and
+transition, a palette or effect's speed, `dynamic` for a palette (without changing the switch), and an
+effect's `color_preset` (1 to 4). The scene entities follow the library and the zone setup: scene entities
+of scenes a zone no longer offers are removed, also from the entity registry. The **Dynamic playback**
+switch is a view of `ZoneStateRecord.dynamic_preference` (no `RestoreEntity`) and persists across reloads
+through the store; toggling it while a palette is active and dynamic lamps are on re-applies the palette
 statically or dynamically (unicasting when only some dynamic lamps are on so off lamps stay off),
 keeping a uniform dimmed brightness when lamps were dimmed and preserving per-stop brightnesses
 otherwise.
@@ -175,9 +180,10 @@ change; the select shows no option then, and its `previous_option` attribute the
   nothing. Colour reports count after the grace period, between two `on` states,
   and only when the colour mode, colour temperature or colour changed: right after a ZCL scene recall ZHA
   reports the new brightness with the colour attributes of before the recall until its next poll, which
-  live tests on an `LCA008` and an `LCT015` showed. A lamp that animates clears the zone only when it
-  drops from a colour to a colour temperature. A colour temperature may be off by 15 mired. A colour is
-  compared with the first colour the lamp reports, which is adopted as the scene's colour, since lamps
+  live tests on an `LCA008` and an `LCT015` showed. A lamp that animates a palette clears the zone only
+  when it drops from a colour to a colour temperature (effects with a colour-temperature preset may stay in
+  `color_temp` mode and do not clear on mode changes). A colour temperature may be off by 15 mired. A colour
+  is compared with the first colour the lamp reports, which is adopted as the scene's colour, since lamps
   clamp colours to their gamut (a saved green `[0.10, 0.85]` reads back as `(0.17, 0.70)` on Hue); after
   that it may drift 0.02 in CIE xy. A trade-off is that the first manual colour-to-colour change after a
   live start (before the lamp has reported its recalled colour) may be adopted as the baseline rather than
@@ -193,6 +199,30 @@ change; the select shows no option then, and its `previous_option` attribute the
 - **Remotes.** Remotes bound to a lamp or group act without Home Assistant; their switching off and
   colour changes are seen through the lamps' reports only, and a scene recalled by a remote is not
   known.
+
+## Native Hue effects
+
+Signify lamps exposing the Hue effects cluster (`0xFC03`) play firmware effects via manufacturer specific
+command `0x00` (manufacturer `0x100B`). The payload starts with a little-endian 16-bit flags bitmap
+followed by fields in fixed bit order: on (`0x0001`, 1 byte), brightness (`0x0002`, 1 byte clamped
+`1..254`), colour temperature in mired (`0x0004`, `<H`), CIE xy scaled to `0xFFFF` (`0x0008`, `<HH`),
+fade in 1/10 s (`0x0010`, `<H`), effect id (`0x0020`, 1 byte) and effect speed (`0x0080`, 1 byte
+`0..255`). Omitting the speed flag lets the lamp keep its native default speed.
+
+Each effect defines 1 to 4 Bridge-captured colour presets (`HUE_EFFECTS` in `builtin.py`), selected via
+optional `color_preset` (1-based, defaulting to preset 1). Colour-temperature-only Hue lamps receive
+`mireds` presets and omit colour on xy-only presets; plain dimmable Hue lamps omit colour altogether.
+When a group zone's Hue effects lamps share one identical payload, `SceneEngine.async_start_effect` sends
+one groupcast; otherwise it unicasts per lamp. Lamps without `0xFC03` fall back to static `light.turn_on`.
+
+Running effect lamps are tracked per IEEE (`fork_effect_lamps` in storage) so switching to another scene
+first stops them with a best-effort unicast `200000` (`_STATE_EFFECT_TYPE` with `EFFECT_NONE = 0x00`) in
+`_before_dispatch`; a lamp whose stop unicast fails is logged and untracked rather than retried so it never
+blocks switching scenes. Validation of unknown keys and out-of-range `color_preset` happens before
+`_before_dispatch` so invalid calls never interrupt a running effect. When a subsequent dispatch succeeds on a
+shared lamp, `ZoneStateTracker` clears the overlapped zone; if a dispatch fails after stopping all effect
+lamps of an `EFFECT` zone (or an unwatched zone loses all of its effect lamps), `_finish_dispatch` clears the
+affected zone record.
 
 ## Standard scenes
 

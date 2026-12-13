@@ -35,7 +35,7 @@ from homeassistant.util.color import color_RGB_to_xy, color_xy_to_RGB
 from homeassistant.util.ulid import ulid_now
 import probatio
 
-from .builtin import STANDARD_SCENES
+from .builtin import HUE_EFFECTS, STANDARD_SCENES
 from .const import CONF_CORRECTIONS, CONF_ZONES, DEFAULT_SPEED, DOMAIN, MIN_PALETTE_COLORS
 from .engine import CAPTURED_SCENE_IDS, CORRECTION_PIVOT
 from .models import CapturedScene, Lamp, Palette, PaletteColor, PaletteSource, ZoneConfig
@@ -275,7 +275,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
     async def async_step_zone_scenes(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Choose the standard scenes and palettes a zone offers, and whether it tracks changes."""
+        """Choose the standard scenes, Hue effects and palettes a zone offers, and tracking."""
         zone = self._current_zone
         if user_input is not None:
             self._manager.partition_zone_scenes(zone, user_input[CONF_SCENES])
@@ -298,6 +298,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         )
         chosen = [
             *zone.standard_scenes,
+            *(effect_key for effect_key in zone.effects if effect_key in HUE_EFFECTS),
             *(palette_id for palette_id in zone.palettes if palette_id in palettes),
         ]
         return self.async_show_form(
@@ -528,6 +529,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         """
         taken = [
             *self._manager.standard_scene_names().values(),
+            *self._manager.effect_names().values(),
             *(
                 self._manager.palette_name(palette)
                 for palette in self._manager.palettes.values()

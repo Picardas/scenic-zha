@@ -20,6 +20,20 @@ STANDARD_SCENE_KEYS = (
     "daylight_bright",
 )
 
+# keys of the native Hue effects, in the order the zones offer them
+EFFECT_KEYS = (
+    "candle",
+    "fire",
+    "glisten",
+    "sparkle",
+    "underwater",
+    "cosmos",
+    "sunbeam",
+    "enchant",
+    "prism",
+    "opal",
+)
+
 
 class PaletteSource(StrEnum):
     """Where a palette comes from."""
@@ -165,6 +179,36 @@ class StandardScene:
 
 
 @dataclass(frozen=True, slots=True)
+class EffectColorChip:
+    """
+    A colour preset of a native Hue effect, either CIE xy or a colour temperature.
+
+    :param xy: Colour as CIE 1931 xy, None when `mireds` is set.
+    :param mireds: Colour temperature in mired, None when `xy` is set.
+    """
+
+    xy: tuple[float, float] | None = None
+    mireds: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class HueEffect:
+    """
+    A native Hue lamp effect sent on the Hue effects cluster (`0xFC03`).
+
+    :param key: Stable id, also the translation key of its name.
+    :param effect_id: Effect id sent in the `0xFC03` state command.
+    :param default_brightness: Default brightness in percent (0..100).
+    :param chips: Colour presets of the effect, selected 1..N by `color_preset`.
+    """
+
+    key: str
+    effect_id: int
+    default_brightness: float
+    chips: tuple[EffectColorChip, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class LampState:
     """
     State of a lamp in a saved scene.
@@ -253,6 +297,8 @@ class ZoneConfig:
     :param captured_scenes: Scenes saved from the zone's lamps.
     :param track_manual_changes: Whether a colour change or switching off from outside the
         integration makes the zone stop showing its scene.
+    :param effects: Keys of the native Hue effects offered in the zone, in the order of
+        `EFFECT_KEYS`.
     """
 
     group_id: int | None
@@ -263,6 +309,7 @@ class ZoneConfig:
     standard_scenes: list[str] = field(default_factory=lambda: list(STANDARD_SCENE_KEYS))
     captured_scenes: list[CapturedScene] = field(default_factory=list)
     track_manual_changes: bool = True
+    effects: list[str] = field(default_factory=list)
 
     @property
     def zone_id(self) -> str:
@@ -278,8 +325,8 @@ class ZoneConfig:
         """
         Return a JSON serializable dict.
 
-        Only a single-light zone has an IEEE, and only a zone that ignores manual changes stores
-        that choice.
+        Only a single-light zone has an IEEE, only a zone with effects stores `effects`, and
+        only a zone that ignores manual changes stores that choice.
         """
         data = asdict(self)
         data["captured_scenes"] = [scene.to_dict() for scene in self.captured_scenes]
@@ -287,6 +334,8 @@ class ZoneConfig:
             del data["ieee"]
         if self.track_manual_changes:
             del data["track_manual_changes"]
+        if not self.effects:
+            del data["effects"]
         return data
 
     @classmethod
@@ -304,6 +353,7 @@ class ZoneConfig:
                 CapturedScene.from_dict(scene) for scene in data.get("captured_scenes", [])
             ],
             track_manual_changes=bool(data.get("track_manual_changes", True)),
+            effects=list(data.get("effects", [])),
         )
 
 
