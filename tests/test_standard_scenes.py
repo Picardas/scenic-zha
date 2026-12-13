@@ -158,6 +158,32 @@ async def test_activate_service_and_select(
     assert hass.states.get("scene.zone_group_nightlight").state != STATE_UNKNOWN
 
 
+async def test_lowest_brightness_is_raised_for_light_turn_on_only(
+    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
+) -> None:
+    calls = async_mock_service(hass, "light", "turn_on")
+    transport.answers[HUE.ieee] = [None]
+    await hass.services.async_call(
+        DOMAIN,
+        "activate",
+        {ATTR_ENTITY_ID: "scene.zone_group_read", "brightness": 1},
+        blocking=True,
+    )
+
+    # the Zigbee frames keep level 1
+    assert transport.groupcasts == [(GROUP, hue_recall_payload(GROUP, 12, brightness=1))]
+    assert transport.commands == [
+        (OTHER.ieee, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(GROUP, 12)),
+        (OTHER.ieee, CLUSTER_LEVEL, CMD_MOVE_TO_LEVEL, move_to_level_payload(1, 4)),
+    ]
+    # Home Assistant gets 2 for the lamp that could not store the scene; the GLEDOPTO controller
+    # was set to the scene's own level to store it
+    assert {call.data["entity_id"]: call.data["brightness"] for call in calls} == {
+        HUE.entity_id: 2,
+        OTHER.entity_id: 254,
+    }
+
+
 @pytest.mark.parametrize("lamps", [[HUE, RELAY, DIMMER]])
 async def test_on_off_light_is_on_in_the_scenes_at_full_brightness(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport

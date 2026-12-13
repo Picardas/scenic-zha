@@ -209,6 +209,39 @@ async def test_activate_overrides_and_failed_lamp_fallback(
 
 
 @pytest.mark.usefixtures("zha")
+@pytest.mark.parametrize(("brightness", "turn_on_brightness"), [(1, 2), (2, 2), (128, 128)])
+async def test_light_turn_on_brightness_is_at_least_two(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    transport: FakeTransport,
+    brightness: int,
+    turn_on_brightness: int,
+) -> None:
+    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager.async_update_palettes([palette()])
+    calls = async_mock_service(hass, "light", "turn_on")
+    transport.answers[lamp(2).ieee] = [None]
+
+    await manager.async_activate(ZONE_ID, "custom:a", brightness=brightness)
+
+    # the Zigbee frame keeps the level, only Home Assistant's brightness is raised
+    assert transport.groupcasts == [
+        (
+            GROUP,
+            dynamic_palette_payload(
+                0, 0x80, [RED.xy, GREEN.xy, BLUE.xy], speed=0.5, brightness=brightness
+            ),
+        )
+    ]
+    # the static lamps and the dynamic lamp that could not store the scene
+    assert {call.data["entity_id"]: call.data["brightness"] for call in calls} == {
+        "light.lamp_02": turn_on_brightness,
+        "light.lamp_03": turn_on_brightness,
+        "light.lamp_04": turn_on_brightness,
+    }
+
+
+@pytest.mark.usefixtures("zha")
 async def test_failing_light_does_not_stop_the_activation(
     hass: HomeAssistant,
     entry: MockConfigEntry,

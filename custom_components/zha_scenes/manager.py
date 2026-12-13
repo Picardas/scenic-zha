@@ -85,11 +85,26 @@ from .zigbee import ZhaSceneTransport, async_zone_lamps
 _LOGGER = logging.getLogger(__name__)
 
 SAVE_DELAY = 5
+# lowest brightness sent through `light.turn_on` (see `_ha_brightness`)
+MIN_LIGHT_TURN_ON_BRIGHTNESS = 2
 # ids of the standard and saved scenes, stored under the zone's group
 ZONE_SCENE_IDS = [*(scene.scene_id for scene in STANDARD_SCENES.values()), *CAPTURED_SCENE_IDS]
 # what each zone shows; optional and additive, so storage stays at minor version 2 and a store
 # without it loads as zones that show nothing known
 STORE_KEY_ZONES = "fork_zones"
+
+
+def _ha_brightness(level: int) -> int:
+    """
+    Return the brightness to send through `light.turn_on` for a ZCL level.
+
+    Home Assistant sends brightness 1 as a Move to Level with On/Off, which shuts Hue LCA008
+    lamps off; direct ZCL scene and level frames are not affected and keep level 1.
+
+    :param level: Level 1..254.
+    :return: The level, at least `MIN_LIGHT_TURN_ON_BRIGHTNESS`.
+    """
+    return max(MIN_LIGHT_TURN_ON_BRIGHTNESS, level)
 
 
 @dataclass(frozen=True, slots=True)
@@ -478,7 +493,10 @@ class ZhaScenesManager:
             level = level_from_percent(target.ct_brightness)
         else:
             level = level_from_percent(target.brightness)
-        data: dict[str, Any] = {ATTR_ENTITY_ID: lamp.entity_id, ATTR_BRIGHTNESS: level}
+        data: dict[str, Any] = {
+            ATTR_ENTITY_ID: lamp.entity_id,
+            ATTR_BRIGHTNESS: _ha_brightness(level),
+        }
         if lamp.kind in (LampKind.DYNAMIC, LampKind.COLOR):
             data[ATTR_XY_COLOR] = target.xy
         elif lamp.kind is LampKind.COLOR_TEMP:
@@ -751,7 +769,7 @@ class ZhaScenesManager:
             if content.level < MAX_LEVEL:
                 service = SERVICE_TURN_OFF
         else:
-            data[ATTR_BRIGHTNESS] = content.level
+            data[ATTR_BRIGHTNESS] = _ha_brightness(content.level)
             data[ATTR_TRANSITION] = transition / 10
             if content.xy is not None:
                 data[ATTR_XY_COLOR] = content.xy
