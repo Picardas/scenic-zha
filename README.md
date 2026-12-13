@@ -71,7 +71,8 @@ away.
 Select **Configure > Edit a zone**, make your changes and select **Save**:
 
 - **Choose the scenes:** untick the standard scenes a zone never uses, and add or remove dynamic
-  scenes. Standard scenes you untick are also removed from the lamps when you save the zone.
+  scenes. Standard scenes you untick are also removed from the lamps when you save the zone. Here you
+  also choose whether the zone **tracks manual changes** (on by default, see below).
 - **Save the current state as a scene:** set the lights the way you like first. Every lamp keeps its
   on or off state, brightness and colour. Rename, update or delete it later with **Edit a saved scene**.
 - **Clusters:** lamps that always share the same colour in a dynamic scene, for example the two lamps on
@@ -103,6 +104,40 @@ Turn a zone's **Dynamic playback** switch off to recall dynamic scenes staticall
 toggle it while a dynamic scene is playing to switch between static and animated playback while
 keeping a uniformly dimmed brightness. Dimming and switching the ZHA group work as usual, and a
 dynamic scene keeps playing.
+
+### Which scene a zone shows
+
+The zone's **Scene** select shows the scene that was started last. With **Track manual changes** on, it
+becomes unknown once the zone no longer shows that scene:
+
+- all lamps the scene switched on are off. Unavailable lamps, for example behind a wall switch or while
+  ZHA reloads, do not count, and a lamp that is off in a saved scene may stay off;
+- a `light.turn_on` or `light.toggle` call gives a lamp of the zone, its ZHA group, its area or all
+  lights another colour, colour temperature, white, profile or effect. Dimming, transitions and
+  switching on or off are no change;
+- a lamp reports a colour temperature more than 15 mired from the scene's, a colour of its own after
+  the first report (lamps show colours outside their gamut as the nearest colour they can, so the first
+  report counts as the scene's colour), or a lamp that animated a dynamic scene drops to a colour
+  temperature;
+- another zone starts a scene on lamps this zone shares, like a single light inside a grouped zone.
+
+Reports of the lamps in the first seconds after a start (and during its transition) are ignored, as are
+the colours ZHA keeps reporting from before a scene recall until it polls the lamp again. The scene the
+zone showed before stays available in the select's `previous_option` attribute, for example to go back
+to it in an automation:
+
+```yaml
+action: select.select_option
+target:
+  entity_id: select.living_room_scene
+data:
+  option: "{{ state_attr('select.living_room_scene', 'previous_option') }}"
+```
+
+Remotes bound directly to a lamp or the zone's ZHA group switch and dim without Home Assistant. Home
+Assistant only sees their effect when the lamps report it, and a scene a remote recalls itself is not
+known to the integration. Turn **Track manual changes** off for a zone whose select should simply keep the
+last scene started.
 
 ### Hue Tap Dial blueprint
 

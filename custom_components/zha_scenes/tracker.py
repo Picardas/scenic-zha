@@ -1,0 +1,604 @@
+"""
+Whether zones still show the scene they were set to.
+
+Lamps do not report what scene they run, so a zone shows its scene until something from
+outside the integration changes it: its lamps are switched off, a service call gives them
+another colour, or they report a colour that does not fit the scene. Starting a scene on lamps
+that another zone shares also ends that zone's scene.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+import logging
+import math
+from typing import Any
+
+from homeassistant.components.light import (
+    ATTR_COLOR_MODE,
+    ATTR_COLOR_NAME,
+    ATTR_COLOR_TEMP_KELVIN,
+    ATTR_EFFECT,
+    ATTR_HS_COLOR,
+    ATTR_PROFILE,
+    ATTR_RGB_COLOR,
+    ATTR_RGBW_COLOR,
+    ATTR_RGBWW_COLOR,
+    ATTR_WHITE,
+    ATTR_XY_COLOR,
+    DOMAIN as LIGHT_DOMAIN,
+    ColorMode,
+)
+from homeassistant.const import (
+    ATTR_AREA_ID,
+    ATTR_DEVICE_ID,
+    ATTR_DOMAIN,
+    ATTR_ENTITY_ID,
+    ATTR_FLOOR_ID,
+    ATTR_LABEL_ID,
+    ATTR_SERVICE,
+    ATTR_SERVICE_DATA,
+    ENTITY_MATCH_ALL,
+    ENTITY_MATCH_NONE,
+    EVENT_CALL_SERVICE,
+    SERVICE_TOGGLE,
+    SERVICE_TURN_ON,
+    STATE_OFF,
+    STATE_ON,
+)
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Context,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    State,
+    callback,
+)
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.target import TargetSelection, async_extract_referenced_entity_ids
+from homeassistant.util import dt as dt_util
+from homeassistant.util.color import color_temperature_kelvin_to_mired
+
+from .engine import SCENE_TRANSITION, ActivationOutcome, LampTarget
+from .models import Lamp, LampKind, ZoneConfig
+from .protocol import MAX_LEVEL, StaticSceneContent
+
+_LOGGER = logging.getLogger(__name__)
+
+# seconds after a start's transition in which reports of the lamps still settling are ignored
+GRACE_MARGIN_SECONDS = 3.0
+# how far a lamp's reported colour may drift from its adopted colour, in CIE xy
+XY_TOLERANCE = 0.02
+# how far a lamp's reported colour temperature may drift from the scene's, in mired
+MIRED_TOLERANCE = 15
+# smallest change of a reported colour, in CIE xy, that counts as a new colour
+XY_CHANGE_EPSILON = 1e-4
+
+# light service data that changes the colour of a lamp; brightness, transition and switching on
+# or off leave the scene's colours alone
+COLOR_SERVICE_ATTRIBUTES = frozenset(
+    {
+        ATTR_XY_COLOR,
+        ATTR_HS_COLOR,
+        ATTR_RGB_COLOR,
+        ATTR_RGBW_COLOR,
+        ATTR_RGBWW_COLOR,
+        ATTR_COLOR_NAME,
+        ATTR_COLOR_TEMP_KELVIN,
+        ATTR_WHITE,
+        ATTR_PROFILE,
+        ATTR_EFFECT,
+    }
+)
+# service data that targets devices, areas, floors or labels instead of entities
+_INDIRECT_TARGETS = (ATTR_DEVICE_ID, ATTR_AREA_ID, ATTR_FLOOR_ID, ATTR_LABEL_ID)
+# colour modes in which a lamp reports a colour rather than a colour temperature
+_COLOR_MODES = frozenset({ColorMode.XY, ColorMode.HS})
+
+
+@dataclass(frozen=True, slots=True)
+class ExpectedColor:
+    """
+    The colour or colour temperature a lamp should show for a scene.
+
+    :param xy: Colour as CIE 1931 xy.
+    :param mireds: Colour temperature in mired, within what the lamp can show.
+    :param baseline_adopted: Whether `xy` is a colour the lamp reported; lamps show a colour
+        out of their gamut as the nearest one they can, so the first reported colour is taken
+        as the scene's.
+    """
+
+    xy: tuple[float, float] | None = None
+    mireds: int | None = None
+    baseline_adopted: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ExpectedLamps:
+    """
+    What the lamps of a zone should show for a scene.
+
+    :param on_entities: Lamps the scene switches on.
+    :param animating_entities: Lamps that animate a palette.
+    :param colors: Colour or colour temperature of each lamp that shows one still.
+    """
+
+    on_entities: frozenset[str]
+    animating_entities: frozenset[str]
+    colors: dict[str, ExpectedColor]
+
+
+@dataclass(slots=True)
+class ZoneActiveState:
+    """
+    A zone that shows a scene, as the tracker watches it.
+
+    :param key: Key of the scene the zone shows.
+    :param grace_until: Until when colour reports of the lamps are ignored, as they settle.
+    :param tracked_entities: Light entities of all lamps of the zone, available or not.
+    :param expected_on_entities: Lamps the scene switched on.
+    :param animating_entities: Lamps that animate a palette.
+    :param expected_colors: Colour or colour temperature of each lamp that shows one still.
+    :param unsub_members: Stops listening to the lamps' states; None when the zone ignores
+        manual changes.
+    """
+
+    key: str
+    grace_until: datetime
+    tracked_entities: frozenset[str]
+    expected_on_entities: frozenset[str]
+    animating_entities: frozenset[str]
+    expected_colors: dict[str, ExpectedColor]
+    unsub_members: CALLBACK_TYPE | None = None
+
+
+@callback
+def zone_is_definitely_off(hass: HomeAssistant, expected_on_entities: Iterable[str]) -> bool:
+    """
+    Return whether the lamps a scene switched on are off now.
+
+    At least one of them must be off and none on: a lamp that is unavailable or has no state
+    tells nothing, like after a ZHA reload or a power cut by a wall switch.
+    """
+    any_off = False
+    for entity_id in expected_on_entities:
+        if (state := hass.states.get(entity_id)) is None:
+            continue
+        if state.state == STATE_ON:
+            return False
+        any_off = any_off or state.state == STATE_OFF
+    return any_off
+
+
+def expected_lamps(lamps: Sequence[Lamp], outcome: ActivationOutcome) -> ExpectedLamps:
+    """
+    Return what the lamps of a zone should show after a scene start.
+
+    :param lamps: Lamps of the zone, unavailable ones included.
+    :param outcome: What the start set the lamps to.
+    """
+    on: set[str] = set()
+    colors: dict[str, ExpectedColor] = {}
+    for lamp in lamps:
+        if (content := outcome.static_contents.get(lamp.ieee)) is not None:
+            if not _switched_on(lamp, content):
+                continue
+            expected = _static_color(lamp, content)
+        elif (target := outcome.targets.get(lamp.ieee)) is not None:
+            if lamp.entity_id in outcome.animating:
+                on.add(lamp.entity_id)
+                continue
+            expected = _target_color(lamp, target)
+        else:
+            continue
+        on.add(lamp.entity_id)
+        if expected is not None:
+            colors[lamp.entity_id] = expected
+    return ExpectedLamps(frozenset(on), frozenset(outcome.animating), colors)
+
+
+class ZoneStateTracker:
+    """
+    Watches the zones that show a scene and reports those that stop showing it.
+
+    A zone stops showing its scene when all lamps the scene switched on are off, when a light
+    service call changes the colour of one of its lamps, when a lamp that shows a colour still
+    reports another one, when an animating lamp drops to a colour temperature, or when another
+    zone starts a scene on lamps it shares.
+    """
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        zones: Mapping[str, ZoneConfig],
+        on_clear: Callable[[str, Context | None], None],
+    ) -> None:
+        """
+        Initialize the tracker.
+
+        :param zones: The zones by zone id; the tracker reads it, it does not keep a copy.
+        :param on_clear: Called with the zone id and the context of the change when a zone
+            stops showing its scene.
+        """
+        self._hass = hass
+        self._zones = zones
+        self._on_clear = on_clear
+        self._active: dict[str, ZoneActiveState] = {}
+        # zone id -> id of the context of the start that runs on it
+        self._in_flight: dict[str, str] = {}
+        self._unsub_service: CALLBACK_TYPE | None = None
+
+    @callback
+    def zone_state(self, zone_id: str) -> ZoneActiveState | None:
+        """Return how the tracker watches a zone, or None when it shows no known scene."""
+        return self._active.get(zone_id)
+
+    @callback
+    def begin_activation(self, zone_id: str, context_id: str) -> None:
+        """Ignore what a start on a zone does to its lamps until it ends."""
+        self._in_flight[zone_id] = context_id
+
+    @callback
+    def end_activation(self, zone_id: str) -> None:
+        """End a start on a zone, whether or not it worked."""
+        self._in_flight.pop(zone_id, None)
+
+    @callback
+    def record_activation(
+        self,
+        zone_id: str,
+        key: str,
+        lamps: Sequence[Lamp],
+        outcome: ActivationOutcome,
+        *,
+        transition: float | None,
+        context: Context,
+    ) -> None:
+        """
+        Watch a zone that started a scene.
+
+        Zones that share lamps with it stop showing their scene.
+
+        :param key: Key of the scene the zone shows.
+        :param lamps: Lamps of the zone, unavailable ones included.
+        :param outcome: What the start set the lamps to.
+        :param transition: Transition time of the start in seconds.
+        :param context: Context of the start.
+        """
+        tracked = frozenset(lamp.entity_id for lamp in lamps)
+        for other_id, other in list(self._active.items()):
+            if other_id != zone_id and other.tracked_entities & tracked:
+                self._invalidate(other_id, context)
+        self.clear_zone(zone_id)
+        self._in_flight.pop(zone_id, None)
+        expected = expected_lamps(lamps, outcome)
+        seconds = (
+            transition if transition is not None else SCENE_TRANSITION / 10
+        ) + GRACE_MARGIN_SECONDS
+        self._track(
+            zone_id,
+            ZoneActiveState(
+                key=key,
+                grace_until=dt_util.utcnow() + timedelta(seconds=seconds),
+                tracked_entities=tracked,
+                expected_on_entities=expected.on_entities,
+                animating_entities=expected.animating_entities,
+                expected_colors=dict(expected.colors),
+            ),
+        )
+
+    @callback
+    def restore_zone(
+        self, zone_id: str, key: str, lamps: Sequence[Lamp], expected: ExpectedLamps
+    ) -> None:
+        """
+        Watch a zone that showed a scene before Home Assistant restarted.
+
+        Expected colours stay un-adopted so each lamp adopts the first changed colour report
+        (including ZHA's first poll after a ZCL recall) rather than taking a stale state as the
+        baseline, and a report in colour temperature still clears the zone.
+
+        :param key: Key of the scene the zone shows.
+        :param lamps: Lamps of the zone, unavailable ones included.
+        :param expected: What the lamps should show for the scene.
+        """
+        self.clear_zone(zone_id)
+        self._track(
+            zone_id,
+            ZoneActiveState(
+                key=key,
+                grace_until=dt_util.utcnow(),
+                tracked_entities=frozenset(lamp.entity_id for lamp in lamps),
+                expected_on_entities=expected.on_entities,
+                animating_entities=expected.animating_entities,
+                expected_colors=dict(expected.colors),
+            ),
+        )
+
+    @callback
+    def clear_zone(self, zone_id: str) -> None:
+        """Stop watching a zone; does nothing for a zone that is not watched."""
+        if (state := self._active.pop(zone_id, None)) is not None and state.unsub_members:
+            state.unsub_members()
+        if self._unsub_service is not None and not self._has_manual_tracking():
+            self._unsub_service()
+            self._unsub_service = None
+
+    @callback
+    def async_stop(self) -> None:
+        """Stop watching all zones and light service calls."""
+        for zone_id in list(self._active):
+            self.clear_zone(zone_id)
+        self._in_flight.clear()
+        if self._unsub_service is not None:
+            self._unsub_service()
+            self._unsub_service = None
+
+    @callback
+    def _has_manual_tracking(self) -> bool:
+        """Return whether any watched zone tracks manual changes."""
+        return any(
+            (zone := self._zones.get(zone_id)) is not None and zone.track_manual_changes
+            for zone_id in self._active
+        )
+
+    @callback
+    def _track(self, zone_id: str, state: ZoneActiveState) -> None:
+        """Keep a zone's state and, when it tracks manual changes, listen to its lamps."""
+        self._active[zone_id] = state
+        zone = self._zones.get(zone_id)
+        # a zone that ignores manual changes is still kept, so a start on lamps it shares
+        # ends its scene
+        if zone is None or not zone.track_manual_changes:
+            return
+        if self._unsub_service is None:
+            self._unsub_service = self._hass.bus.async_listen(
+                EVENT_CALL_SERVICE, self._handle_service_call, event_filter=_is_color_call
+            )
+
+        @callback
+        def _member_changed(event: Event[EventStateChangedData]) -> None:
+            self._handle_member_state(zone_id, event)
+
+        state.unsub_members = async_track_state_change_event(
+            self._hass, state.tracked_entities, _member_changed
+        )
+
+    @callback
+    def _invalidate(self, zone_id: str, context: Context | None) -> None:
+        """Stop watching a zone and report that it no longer shows its scene."""
+        _LOGGER.debug("Zone %s no longer shows its scene", zone_id)
+        self.clear_zone(zone_id)
+        self._on_clear(zone_id, context)
+
+    @callback
+    def _is_on(self, entity_id: str) -> bool:
+        """Return whether an entity's current Home Assistant state is on."""
+        state = self._hass.states.get(entity_id)
+        return state is not None and state.state == STATE_ON
+
+    @callback
+    def _handle_service_call(self, event: Event[Mapping[str, Any]]) -> None:
+        """End the scene of the zones whose lamps a light service call gives another colour."""
+        zone_ids = [
+            zone_id for zone_id in self._active if self._watches_call(zone_id, event.context)
+        ]
+        if not zone_ids:
+            return
+        targeted = _targeted_entities(self._hass, event.data.get(ATTR_SERVICE_DATA) or {})
+        is_toggle = event.data.get(ATTR_SERVICE) == SERVICE_TOGGLE
+        registry = er.async_get(self._hass)
+        for zone_id in zone_ids:
+            # what reports a cleared zone may change the zones that are watched
+            if (state := self._active.get(zone_id)) is None:
+                continue
+            zone_entities = self._zone_entities(registry, zone_id, state)
+            matched = zone_entities if targeted is None else zone_entities & targeted
+            if is_toggle:
+                matched = frozenset(
+                    entity_id for entity_id in matched if not self._is_on(entity_id)
+                )
+            if matched:
+                self._invalidate(zone_id, event.context)
+
+    @callback
+    def _watches_call(self, zone_id: str, context: Context) -> bool:
+        """Return whether a service call may end a zone's scene; the zone's own start may not."""
+        zone = self._zones.get(zone_id)
+        if zone is None or not zone.track_manual_changes:
+            return False
+        in_flight = self._in_flight.get(zone_id)
+        return in_flight is None or in_flight != context.id
+
+    @callback
+    def _zone_entities(
+        self, registry: er.EntityRegistry, zone_id: str, state: ZoneActiveState
+    ) -> frozenset[str]:
+        """Return the light entities of a zone: its group or single light and its lamps."""
+        zone = self._zones[zone_id]
+        if (resolved := er.async_resolve_entity_id(registry, zone.entity_id)) is None:
+            return state.tracked_entities
+        return state.tracked_entities | {resolved}
+
+    @callback
+    def _handle_member_state(self, zone_id: str, event: Event[EventStateChangedData]) -> None:
+        """End a zone's scene when its lamps are switched off or show a colour that misfits."""
+        state = self._active.get(zone_id)
+        zone = self._zones.get(zone_id)
+        if state is None or zone is None or not zone.track_manual_changes:
+            return
+        if zone_id in self._in_flight or (new_state := event.data["new_state"]) is None:
+            return
+        if new_state.state != STATE_ON:
+            # leaving on counts even while the lamps settle; unavailable lamps alone tell nothing
+            if zone_is_definitely_off(self._hass, state.expected_on_entities):
+                self._invalidate(zone_id, event.context)
+            return
+        old_state = event.data["old_state"]
+        if (
+            dt_util.utcnow() < state.grace_until
+            or old_state is None
+            or old_state.state != STATE_ON
+            # right after a scene recall ZHA reports the new brightness with the colour
+            # attributes of before the recall, until the next poll
+            or not _color_changed(old_state, new_state)
+        ):
+            return
+        if _misfits(state, event.data["entity_id"], old_state, new_state):
+            self._invalidate(zone_id, event.context)
+
+
+def _switched_on(lamp: Lamp, content: StaticSceneContent) -> bool:
+    """Return whether a standard or saved scene switches a lamp on."""
+    # an on/off light is switched on only at the full level, as the scene recall does
+    return content.on and (lamp.kind is not LampKind.ON_OFF or content.level >= MAX_LEVEL)
+
+
+def _static_color(lamp: Lamp, content: StaticSceneContent) -> ExpectedColor | None:
+    """Return what a lamp should show for a standard or saved scene."""
+    if lamp.kind in (LampKind.PLAIN, LampKind.ON_OFF):
+        return None
+    if content.xy is not None:
+        return ExpectedColor(xy=content.xy) if lamp.kind is not LampKind.COLOR_TEMP else None
+    if content.mireds is not None and lamp.max_mireds is not None:
+        return ExpectedColor(mireds=_clamped_mireds(lamp, content.mireds))
+    return None
+
+
+def _target_color(lamp: Lamp, target: LampTarget) -> ExpectedColor | None:
+    """Return what a lamp that does not animate should show for a palette's start state."""
+    if lamp.kind in (LampKind.DYNAMIC, LampKind.COLOR):
+        return ExpectedColor(xy=target.xy)
+    if lamp.kind is LampKind.COLOR_TEMP and target.mirek:
+        return ExpectedColor(mireds=_clamped_mireds(lamp, target.mirek))
+    # a colour temperature lamp gets a colour it cannot show from a palette without colour
+    # temperature, and other lamps get none
+    return None
+
+
+def _clamped_mireds(lamp: Lamp, mireds: int) -> int:
+    """Return the colour temperature a lamp shows when set to one, within its range."""
+    if lamp.max_mireds is not None:
+        mireds = min(mireds, lamp.max_mireds)
+    if lamp.min_mireds is not None:
+        mireds = max(mireds, lamp.min_mireds)
+    return mireds
+
+
+@callback
+def _is_color_call(data: Mapping[str, Any]) -> bool:
+    """Return whether service call data is a light service call that sets a colour."""
+    if data.get(ATTR_DOMAIN) != LIGHT_DOMAIN or data.get(ATTR_SERVICE) not in (
+        SERVICE_TURN_ON,
+        SERVICE_TOGGLE,
+    ):
+        return False
+    service_data = data.get(ATTR_SERVICE_DATA)
+    return isinstance(service_data, Mapping) and not COLOR_SERVICE_ATTRIBUTES.isdisjoint(
+        service_data
+    )
+
+
+def _targeted_entities(hass: HomeAssistant, service_data: Mapping[str, Any]) -> set[str] | None:
+    """
+    Return the entities a service call targets.
+
+    :return: None when it targets all entities.
+    """
+    entity_ids = _split_ids(service_data.get(ATTR_ENTITY_ID))
+    if ENTITY_MATCH_ALL in entity_ids:
+        return None
+    config: dict[str, list[str]] = {ATTR_ENTITY_ID: sorted(entity_ids)}
+    for key in _INDIRECT_TARGETS:
+        config[key] = sorted(_split_ids(service_data.get(key)))
+    selected = async_extract_referenced_entity_ids(hass, TargetSelection(config))
+    return selected.referenced | selected.indirectly_referenced
+
+
+def _split_ids(value: object) -> set[str]:
+    """Return the ids of a target, given as one id, comma separated ids or a list of either."""
+    if isinstance(value, str):
+        values = [value]
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        values = [item for item in value if isinstance(item, str)]
+    else:
+        return set()
+    ids = {part.strip() for item in values for part in item.split(",")}
+    return ids - {"", ENTITY_MATCH_NONE}
+
+
+def _reported_xy(state: State) -> tuple[float, float] | None:
+    """Return the colour a light reports as CIE xy."""
+    match state.attributes.get(ATTR_XY_COLOR):
+        case (int() | float() as x, int() | float() as y):
+            return (float(x), float(y))
+        case _:
+            return None
+
+
+def _color_changed(old_state: State, new_state: State) -> bool:
+    """Return whether a light reports another colour mode, colour temperature or colour."""
+    for attribute in (ATTR_COLOR_MODE, ATTR_COLOR_TEMP_KELVIN):
+        if old_state.attributes.get(attribute) != new_state.attributes.get(attribute):
+            return True
+    old_xy, new_xy = _reported_xy(old_state), _reported_xy(new_state)
+    if old_xy is None or new_xy is None:
+        return old_xy != new_xy
+    return max(abs(old_xy[0] - new_xy[0]), abs(old_xy[1] - new_xy[1])) > XY_CHANGE_EPSILON
+
+
+def _misfits(state: ZoneActiveState, entity_id: str, old_state: State, new_state: State) -> bool:
+    """
+    Return whether a lamp's new colour does not fit the zone's scene.
+
+    The first colour a lamp that shows one still reports is adopted as the scene's.
+    """
+    new_mode = new_state.attributes.get(ATTR_COLOR_MODE)
+    if entity_id in state.animating_entities:
+        # an animating lamp reports ever new colours; only a colour temperature ends it
+        return (
+            old_state.attributes.get(ATTR_COLOR_MODE) in _COLOR_MODES
+            and new_mode == ColorMode.COLOR_TEMP
+        )
+    if (expected := state.expected_colors.get(entity_id)) is None:
+        return False
+    if expected.mireds is not None:
+        return _mireds_misfit(expected.mireds, new_state)
+    if expected.xy is None:
+        return False
+    return _xy_misfit(state, entity_id, expected, new_state)
+
+
+def _xy_misfit(
+    state: ZoneActiveState, entity_id: str, expected: ExpectedColor, new_state: State
+) -> bool:
+    """
+    Return whether a light reports a colour temperature or a colour far from the scene's.
+
+    Adopts the first colour the light reports, without comparing it.
+    """
+    assert expected.xy is not None
+    new_mode = new_state.attributes.get(ATTR_COLOR_MODE)
+    if new_mode == ColorMode.COLOR_TEMP:
+        return True
+    if new_mode not in _COLOR_MODES or (new_xy := _reported_xy(new_state)) is None:
+        return False
+    if not expected.baseline_adopted:
+        # a lamp shows a colour out of its gamut as the nearest one it can
+        state.expected_colors[entity_id] = ExpectedColor(xy=new_xy, baseline_adopted=True)
+        return False
+    return math.hypot(new_xy[0] - expected.xy[0], new_xy[1] - expected.xy[1]) > XY_TOLERANCE
+
+
+def _mireds_misfit(expected: int, new_state: State) -> bool:
+    """Return whether a light reports no colour temperature or one too far from the scene's."""
+    if new_state.attributes.get(ATTR_COLOR_MODE) != ColorMode.COLOR_TEMP:
+        return True
+    kelvin = new_state.attributes.get(ATTR_COLOR_TEMP_KELVIN)
+    if not isinstance(kelvin, int | float) or kelvin <= 0:
+        return False
+    return abs(color_temperature_kelvin_to_mired(kelvin) - expected) > MIRED_TOLERANCE

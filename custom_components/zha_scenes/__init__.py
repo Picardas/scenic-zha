@@ -37,6 +37,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZhaScenesConfigEntry) ->
     entry.runtime_data = await ZhaScenesManager.async_load(hass, entry)
     manager = entry.runtime_data
     # the zones' records must fit the zones and the library before the entities read them
+    entry.async_on_unload(manager.async_stop_tracking)
     await manager.async_restore()
     entry.async_on_unload(
         async_listen_scene_losses(hass, manager.forget_lamp, manager.forget_group)

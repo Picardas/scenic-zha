@@ -92,9 +92,10 @@
       },
       "zone_scenes": {
         "title": "Scenes of the zone",
-        "description": "Choose the standard scenes and dynamic scenes the zone offers. It always offers its saved scenes.",
+        "description": "Choose the standard scenes and dynamic scenes the zone offers. It always offers its saved scenes. When the zone tracks manual changes, it stops showing its scene once all its lamps are switched off or something else changes their colour.",
         "data": {
-          "scenes": "Scenes"
+          "scenes": "Scenes",
+          "track_manual_changes": "Track manual changes"
         }
       },
       "capture_scene": {
@@ -325,7 +326,12 @@
     },
     "select": {
       "dynamic_scene": {
-        "name": "Scene"
+        "name": "Scene",
+        "state_attributes": {
+          "previous_option": {
+            "name": "Previous scene"
+          }
+        }
       }
     },
     "switch": {

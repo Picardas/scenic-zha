@@ -23,6 +23,8 @@ SIGNAL_LIBRARY_UPDATED: Final = f"{DOMAIN}_library_updated"
 SIGNAL_ZONE_ACTIVATED: Final = SignalTypeFormat[str, Context | None](
     f"{DOMAIN}_zone_activated_{{}}"
 )
+# per zone (zone id), with the context of what made the zone stop showing its scene
+SIGNAL_ZONE_CLEARED: Final = SignalTypeFormat[Context | None](f"{DOMAIN}_zone_cleared_{{}}")
 
 STORAGE_VERSION: Final = 1
 STORAGE_MINOR_VERSION: Final = 2

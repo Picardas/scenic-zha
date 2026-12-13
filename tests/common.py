@@ -30,8 +30,13 @@ def lamp(
     signify: bool = True,
     hue_effects: bool | None = None,
     max_mireds: int | None = 500,
+    min_mireds: int | None = 153,
 ) -> Lamp:
-    """Return lamp number n, a Hue lamp with colour temperature unless told otherwise."""
+    """
+    Return lamp number n, a Hue lamp with colour temperature unless told otherwise.
+
+    A lamp without a warmest colour temperature has no coolest one either.
+    """
     # entity ids sort in lamp order
     return Lamp(
         ieee=f"00:17:88:01:00:00:00:{n:02x}",
@@ -41,6 +46,7 @@ def lamp(
         signify=signify,
         hue_effects=signify if hue_effects is None else hue_effects,
         max_mireds=max_mireds,
+        min_mireds=None if max_mireds is None else min_mireds,
     )
 
 

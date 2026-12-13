@@ -275,6 +275,7 @@ def light_proxy() -> Generator[MagicMock]:
         device=device,
         supported_color_modes={ColorMode.XY, ColorMode.COLOR_TEMP},
         max_mireds=500,
+        min_mireds=153,
     )
     light.endpoint.id = 11
     light_ref = MagicMock(ha_entity_id="light.lamp_01")
@@ -359,6 +360,18 @@ async def test_unavailable_single_light_has_no_lamps(
 ) -> None:
     light_proxy.get_entity_reference("light.lamp_01").entity_data.entity.device.available = False
     assert async_zone_lamps(hass, light_zone) == []
+
+
+async def test_unavailable_lamps_on_request(
+    hass: HomeAssistant, light_proxy: MagicMock, light_zone: ZoneConfig
+) -> None:
+    light_proxy.get_entity_reference("light.lamp_01").entity_data.entity.device.available = False
+    group_zone = ZoneConfig(group_id=GROUP, entity_id="light.zone_group")
+    assert async_zone_lamps(hass, group_zone) == []
+    # a lamp whose wall switch is off still belongs to the zone
+    assert async_zone_lamps(hass, group_zone, include_unavailable=True) == [lamp(1)]
+    assert async_zone_lamps(hass, light_zone, include_unavailable=True) == [lamp(1)]
+    assert lamp(1).min_mireds == 153
 
 
 @pytest.mark.usefixtures("light_proxy")

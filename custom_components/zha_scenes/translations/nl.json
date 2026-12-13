@@ -92,9 +92,10 @@
       },
       "zone_scenes": {
         "title": "Scènes van de zone",
-        "description": "Kies de standaardscènes en dynamische scènes die de zone aanbiedt. Opgeslagen scènes biedt de zone altijd aan.",
+        "description": "Kies de standaardscènes en dynamische scènes die de zone aanbiedt. Opgeslagen scènes biedt de zone altijd aan. Als de zone handmatige wijzigingen volgt, toont hij zijn scène niet meer zodra al zijn lampen uit gaan of iets anders hun kleur verandert.",
         "data": {
-          "scenes": "Scènes"
+          "scenes": "Scènes",
+          "track_manual_changes": "Handmatige wijzigingen volgen"
         }
       },
       "capture_scene": {
@@ -325,7 +326,12 @@
     },
     "select": {
       "dynamic_scene": {
-        "name": "Scène"
+        "name": "Scène",
+        "state_attributes": {
+          "previous_option": {
+            "name": "Vorige scène"
+          }
+        }
       }
     },
     "switch": {
