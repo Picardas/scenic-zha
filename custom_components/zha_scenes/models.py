@@ -17,6 +17,7 @@ STANDARD_SCENE_KEYS = (
     "energize",
     "rest",
     "cool_bright",
+    "daylight_bright",
 )
 
 
@@ -153,12 +154,14 @@ class StandardScene:
     :param scene_id: ZCL scene id.
     :param brightness: Brightness in percent (0..100).
     :param mireds: Colour temperature in mired.
+    :param xy: Colour as CIE 1931 xy, stored on colour lamps instead of `mireds` when set.
     """
 
     key: str
     scene_id: int
     brightness: float
     mireds: int
+    xy: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True, slots=True)

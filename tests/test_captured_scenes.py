@@ -107,7 +107,7 @@ async def test_capture_stores_the_lamp_states_and_offers_the_scene(
     assert hass.states.get(SCENE).name == "Zone group Evening"
     # the standard scenes, then the saved scenes, then the palettes
     options = hass.states.get(SELECT).attributes["options"]
-    assert options[8:] == ["Cool bright", "Evening", "custom:a", "custom:b"]
+    assert options[8:] == ["Cool bright", "Daylight bright", "Evening", "custom:a", "custom:b"]
 
 
 async def test_first_activation_stores_the_scene_then_recalls_it(

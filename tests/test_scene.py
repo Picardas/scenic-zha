@@ -103,6 +103,7 @@ async def test_builtin_palette_names_are_translated(
         "Energie",
         "Rusten",
         "Koel helder",
+        "Daglicht helder",
         "Bloesem",
         "custom:a",
     ]

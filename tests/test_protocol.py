@@ -202,7 +202,7 @@ def test_add_static_scene_payload_without_colour_temperature() -> None:
 
 
 def test_add_static_scene_payload_with_xy() -> None:
-    # Dimmed: 60 % and 370 mired, on the Planckian locus x 0.4591 and y 0.4106
+    # 60 % and 370 mired, on the Planckian locus x 0.4591 and y 0.4106
     content = StaticSceneContent(level=0x99, mireds=370)
     assert add_static_scene_payload(0xDD92, 0x0A, content, 4, fill_xy=True).hex() == (
         "92dd0a" + "0400" + "00" + "0600" + "01" + "01" + "0800" + "01" + "99"

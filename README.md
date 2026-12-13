@@ -11,8 +11,8 @@ Hue scenes for lamps on ZHA, without a Hue bridge.
 Moved your Philips Hue lamps from the Hue bridge to ZHA? ZHA Scenes brings back the scenes you know
 from the Hue app:
 
-- **Standard scenes:** the nine whites of the Hue app, like Relax, Read, Concentrate and Nightlight, on
-  any ZHA light.
+- **Standard scenes:** the ten whites of the Hue app, like Relax, Read, Concentrate, Nightlight and
+  Daylight bright, on any ZHA light.
 - **Dynamic scenes:** 44 animated scenes from the Hue gallery, like Golden pond and Rolling hills. They
   play on Hue colour lamps; other lights get a fixed colour from the scene. Gradient lamps, like the
   Signe, show the colours along the lamp.
@@ -56,8 +56,9 @@ configuration and restart Home Assistant.
 1. Go to **Settings > Devices & services > Add integration** and pick **ZHA Scenes**.
 2. Select **Configure** on ZHA Scenes, then **Add a zone**. A zone is a ZHA group whose lights change
    scene together, or a single ZHA light.
-3. Choose the scenes the zone offers and select **Save**. A new zone has all standard scenes; add the
-   dynamic scenes you like.
+3. Choose the scenes the zone offers and select **Save**. A new zone has all ten standard scenes; add the
+   dynamic scenes you like. Existing zones that saved a standard scenes list keep it and can opt into
+   **Daylight bright** under **Edit a zone > Choose the scenes**.
 4. Start a scene with the zone's **Scene** select, or with its scene entities from a dashboard, an
    automation or a voice assistant.
 
@@ -79,7 +80,7 @@ In the main **Configure** menu:
 
 - **Custom dynamic scenes:** make a dynamic scene from your own colours (hex codes).
 - **Lamp correction:** some LED controllers show warm white colder than asked. Enter the warmest white
-  such a light really shows, and the standard scenes look right on it.
+  such a light really shows, and the colour-temperature standard scenes look right on it.
 
 ## Automations
 
