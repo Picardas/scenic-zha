@@ -43,12 +43,12 @@ with another Signify Scenes command (`0x02`) that carries on, level, transition 
 custom_components/zha_scenes/
   protocol.py     ZCL frame encoding, no Home Assistant or zigpy imports
   engine.py       start colours, scene cache, palette start, recall and removal of standard and saved
-                  scenes over a transport, lamp correction
+                  scenes over a transport, lamp correction, activation outcomes
   zigbee.py       ZHA access: zone lamps, lamp capabilities, frames through ZHA's zigpy application
-  manager.py      runtime: palette library, zones, activation (Zigbee and plain light calls), lamp
-                  states for saved scenes
+  manager.py      runtime: palette library, zones, activation lifecycle (Zigbee and plain light calls),
+                  zone records, scene order, lamp states for saved scenes
   builtin.py      the built-in palettes (palettes.json), the standard scenes and their translated names
-  models.py       palettes, standard and saved scenes, zones, lamps
+  models.py       palettes, standard and saved scenes, zones, zone records, lamps
   config_flow.py  setup and the options flow for palettes, zones and their scenes, clusters and lamp
                   corrections
   scene.py        one scene entity per standard scene, saved scene and palette a zone offers
@@ -62,23 +62,26 @@ Dependencies point inwards: `protocol` knows nothing else, `engine` only knows `
 ## Entities
 
 Every zone has, on the device of its ZHA group (or of its single light), a select entity with the
-standard scenes, saved scenes and palettes it offers, in that order, and a scene entity per offered scene.
-Standard scenes and built-in palettes take their names from the translations, a custom palette or saved
-scene its own name, which no other scene may have since the select lists them by name. The keys of the
-standard scenes never match a palette id or the key of a saved scene (`captured:<ulid>`), since they make
-up the unique ids. `scene.turn_on` starts the scene with its own brightness (and a palette with its own
-speed); the `activate` service can override brightness and transition, and a palette's speed. The scene
-entities follow the library and the zone setup: scene entities of scenes a zone no longer offers are
-removed, also from the entity registry.
+standard scenes, saved scenes and palettes it offers, and a scene entity per offered scene. Both
+follow `ZhaScenesManager.zone_ordered_scenes`: standard scenes in the order of the Hue app, then
+saved scenes, then palettes by name; the options flow lists the library in the same order through
+`available_scene_options`. Standard scenes and built-in palettes take their names from the
+translations, a custom palette or saved scene its own name, which no other scene may have since the
+select lists them by name. Should two names still clash (ignoring case), each gets its kind appended,
+like `Evening (saved)`, so the select drops none. The keys of the standard scenes never match a palette
+id or the key of a saved scene (`captured:<ulid>`), since they make up the unique ids. `scene.turn_on`
+starts the scene with its own brightness (and a palette with its own speed); the `activate` service can
+override brightness and transition, and a palette's speed. The scene entities follow the library and the
+zone setup: scene entities of scenes a zone no longer offers are removed, also from the entity registry.
 
 ## Built-in palettes
 
 `palettes.json` holds the 44 palettes of the Hue gallery: per palette an id, the English name, the colours
 (CIE xy with a brightness in percent), the speed and optionally a colour temperature for lamps without
 colour. The names shown in Home Assistant come from the translations (`entity.scene.<palette id>.name`), so
-every palette needs a name in each translation file; a test checks that. The file is read once and never
-stored: the Home Assistant storage holds only the custom palettes and the scene cache, and the palette ids
-in a zone refer to either kind.
+every palette needs a name in each translation file; a test checks that. The file is read once and
+never stored: the Home Assistant storage holds only the custom palettes, the scene cache and the
+optional zone records, and the palette ids in a zone refer to either kind.
 
 ## Activating a palette
 
@@ -100,6 +103,27 @@ in a zone refer to either kind.
 
 Brightness percentages become levels the way the Hue bridge maps them,
 `1 + floor(percent * 253 / 100 + 0.5)`, so a percentage gives the same level as under the bridge.
+
+## Activation lifecycle
+
+Every start goes through `ZhaScenesManager._async_activate_locked`, under the zone's lock
+(`async_activate` takes it): it resolves the key to a `SceneKind`, sends the start, records it on the
+zone and sends `SIGNAL_ZONE_ACTIVATED` with the started key and the context of the start (a new one when
+the caller gave none). A start owned by another scene, like a smart scene starting one of its scenes,
+passes `owner_key` and `owner_kind`: the zone then shows the owner, and `emit_activated=False` leaves the
+signal out. The start returns an `ActivationOutcome` (`engine.py`): the palette start states or static
+scene contents by IEEE, the lamps that animate and the dynamic lamps that could not store the scene;
+`expected_levels` gives the level each lamp switched on should show.
+
+What a zone shows is kept as a `ZoneStateRecord` (`models.py`): the active key and kind, whether its lamps
+animate, the previous key, speed, brightness and when it changed. Lamps do not report what they run, so
+this is what the zone's select shows. `async_clear_zone` moves the active key to the previous one. The
+records are stored next to the scene cache under the optional key `fork_zones`, at storage minor version
+2; a record holding only defaults is not stored, and a store without the key loads as zones that show
+nothing known. Records of deleted zones are dropped on load; on setup `async_restore` clears zones whose
+scene no longer exists and fills missing scene kinds when the key still resolves, without sending
+anything to the lamps. `async_shutdown` runs after the entry's platforms have unloaded (and before the
+store is saved).
 
 ## Standard scenes
 

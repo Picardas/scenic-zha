@@ -277,15 +277,13 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         """Choose the standard scenes and palettes a zone offers."""
         zone = self._current_zone
         if user_input is not None:
-            chosen = user_input[CONF_SCENES]
-            zone.standard_scenes = [key for key in STANDARD_SCENES if key in chosen]
-            zone.palettes = [key for key in chosen if key not in STANDARD_SCENES]
+            self._manager.partition_zone_scenes(zone, user_input[CONF_SCENES])
             return await self.async_step_zone()
         palettes = self._manager.palettes
         options = [
-            SelectOptionDict(value=key, label=name)
-            for key, name in self._manager.standard_scene_names().items()
-        ] + self._palette_options(palettes.values())
+            SelectOptionDict(value=key, label=label)
+            for _, key, label in self._manager.available_scene_options()
+        ]
         schema = probatio.Schema(
             {
                 probatio.Optional(CONF_SCENES, default=list): SelectSelector(

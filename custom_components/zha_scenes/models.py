@@ -1,4 +1,4 @@
-"""Data models for palettes, standard and saved scenes, zones and lamps."""
+"""Data models for palettes, standard and saved scenes, zones, zone states and lamps."""
 
 from __future__ import annotations
 
@@ -25,6 +25,23 @@ class PaletteSource(StrEnum):
 
     BUILTIN = "builtin"
     CUSTOM = "custom"
+
+
+class SceneKind(StrEnum):
+    """What kind of scene a zone offers under a key."""
+
+    SMART = "smart"
+    STANDARD = "standard"
+    SAVED = "saved"
+    EFFECT = "effect"
+    PALETTE = "palette"
+
+
+class ActivationSource(StrEnum):
+    """What started a scene on a zone."""
+
+    USER = "user"
+    SMART = "smart"
 
 
 class LampKind(StrEnum):
@@ -298,3 +315,88 @@ class Lamp:
     signify: bool
     hue_effects: bool
     max_mireds: int | None
+
+
+@dataclass(slots=True)
+class ZoneStateRecord:
+    """
+    What a zone shows, as far as the integration knows: lamps do not report what they run.
+
+    :param active_key: Key of the scene the zone shows; None when nothing is known to run.
+    :param active_kind: Kind of the active scene.
+    :param dynamic: Whether lamps animate the active palette; None for a static scene.
+    :param dynamic_preference: Whether the zone prefers palettes to animate.
+    :param previous_key: Key of the previous distinct scene the zone showed, before it was cleared
+        or another scene started.
+    :param smart_slot_scene: Key of the scene a smart scene started for its current slot.
+    :param speed: Animation speed 0..1 the active scene was started with, if given.
+    :param brightness: Brightness 1..255 the active scene was started with, if given.
+    :param updated_at: When the record last changed, as an ISO 8601 UTC time.
+    """
+
+    active_key: str | None = None
+    active_kind: SceneKind | None = None
+    dynamic: bool | None = None
+    dynamic_preference: bool = True
+    previous_key: str | None = None
+    smart_slot_scene: str | None = None
+    speed: float | None = None
+    brightness: int | None = None
+    updated_at: str | None = None
+
+    def is_default(self) -> bool:
+        """Return whether the record holds nothing worth storing."""
+        return self.dynamic_preference and all(
+            value is None
+            for value in (
+                self.active_key,
+                self.active_kind,
+                self.dynamic,
+                self.previous_key,
+                self.smart_slot_scene,
+                self.speed,
+                self.brightness,
+                self.updated_at,
+            )
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON serializable dict without the fields that hold their default."""
+        data: dict[str, Any] = {
+            "active_key": self.active_key,
+            "active_kind": None if self.active_kind is None else str(self.active_kind),
+            "dynamic": self.dynamic,
+            # only the non-default preference is worth storing
+            "dynamic_preference": None if self.dynamic_preference else False,
+            "previous_key": self.previous_key,
+            "smart_slot_scene": self.smart_slot_scene,
+            "speed": self.speed,
+            "brightness": self.brightness,
+            "updated_at": self.updated_at,
+        }
+        return {key: value for key, value in data.items() if value is not None}
+
+    @classmethod
+    def from_dict(cls, data: object) -> ZoneStateRecord:
+        """Create from the stored dict; malformed records load as defaults."""
+        if not isinstance(data, dict):
+            return cls()
+        raw_kind = data.get("active_kind")
+        if raw_kind is None:
+            active_kind: SceneKind | None = None
+        else:
+            try:
+                active_kind = SceneKind(raw_kind)
+            except ValueError:
+                return cls()
+        return cls(
+            active_key=data.get("active_key"),
+            active_kind=active_kind,
+            dynamic=data.get("dynamic"),
+            dynamic_preference=data.get("dynamic_preference", True),
+            previous_key=data.get("previous_key"),
+            smart_slot_scene=data.get("smart_slot_scene"),
+            speed=data.get("speed"),
+            brightness=data.get("brightness"),
+            updated_at=data.get("updated_at"),
+        )

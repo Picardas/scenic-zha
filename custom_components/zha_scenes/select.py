@@ -8,7 +8,6 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device import async_entity_id_to_device
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
 
 from . import ZhaScenesConfigEntry
 from .const import SIGNAL_LIBRARY_UPDATED, SIGNAL_ZONE_ACTIVATED
@@ -33,11 +32,12 @@ async def async_setup_entry(
     async_add_entities(ZoneSceneSelect(hass, manager, zone) for zone in manager.zones.values())
 
 
-class ZoneSceneSelect(SelectEntity, RestoreEntity):
+class ZoneSceneSelect(SelectEntity):
     """
     The standard scenes, saved scenes and palettes of a zone; selecting one starts it.
 
-    The state is the last started scene: lamps do not report what they run.
+    The state is the last started scene, from the zone's record: lamps do not report what
+    they run.
     """
 
     _attr_has_entity_name = True
@@ -57,8 +57,10 @@ class ZoneSceneSelect(SelectEntity, RestoreEntity):
         """Load the zone's scenes and the last started one."""
         await super().async_added_to_hass()
         self._refresh_options()
-        if (state := await self.async_get_last_state()) and state.state in self.options:
-            self._attr_current_option = state.state
+        active_key = self._manager.zone_record(self._zone.zone_id).active_key
+        self._attr_current_option = next(
+            (label for label, key in self._keys.items() if key == active_key), None
+        )
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass, SIGNAL_LIBRARY_UPDATED, self._handle_library_updated
@@ -100,12 +102,7 @@ class ZoneSceneSelect(SelectEntity, RestoreEntity):
 
     @callback
     def _refresh_options(self) -> None:
-        """Read the scenes the zone offers: standard scenes, saved scenes, then palettes by name."""
-        names = self._manager.standard_scene_names()
-        self._keys = {names[key]: key for key in self._zone.standard_scenes}
-        self._keys.update((scene.name, scene.key) for scene in self._zone.captured_scenes)
-        self._keys.update(
-            (self._manager.palette_name(palette), palette.palette_id)
-            for palette in self._manager.zone_palettes(self._zone)
-        )
+        """Read the scenes the zone offers, in the order of `zone_ordered_scenes`."""
+        scenes = self._manager.zone_ordered_scenes(self._zone)
+        self._keys = {scene.label: scene.key for scene in scenes}
         self._attr_options = list(self._keys)

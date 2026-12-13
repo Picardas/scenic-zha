@@ -1,5 +1,7 @@
 """The built-in palettes, the standard scenes and their names."""
 
+from collections.abc import Mapping
+import itertools
 import json
 
 from homeassistant.core import HomeAssistant
@@ -16,6 +18,8 @@ from custom_components.zha_scenes.models import STANDARD_SCENE_KEYS, PaletteSour
 from custom_components.zha_scenes.protocol import MAX_PALETTE_COLORS
 
 TRANSLATIONS = PALETTES_FILE.parent / "translations"
+# the built-in scenes other than palettes, by key
+SCENE_REGISTRIES: tuple[Mapping[str, object], ...] = (STANDARD_SCENES,)
 
 
 async def test_builtin_palettes(hass: HomeAssistant) -> None:
@@ -53,10 +57,13 @@ def test_standard_scenes() -> None:
 def test_every_scene_is_named_in_each_language() -> None:
     names = {item["palette_id"]: item["name"] for item in json.loads(PALETTES_FILE.read_text())}
     # the keys share the scene entities' unique ids and translations with the palette ids
-    assert not STANDARD_SCENES.keys() & names.keys()
+    registries = [names.keys(), *(registry.keys() for registry in SCENE_REGISTRIES)]
+    for first, second in itertools.combinations(registries, 2):
+        assert not first & second
+    keys = set().union(*registries)
     for language in ("en", "nl"):
         scenes = json.loads((TRANSLATIONS / f"{language}.json").read_text())["entity"]["scene"]
-        assert scenes.keys() == names.keys() | STANDARD_SCENES.keys()
+        assert scenes.keys() == keys
         # zones list their scenes by name
         assert len({scene["name"].casefold() for scene in scenes.values()}) == len(scenes)
     english = json.loads((TRANSLATIONS / "en.json").read_text())["entity"]["scene"]

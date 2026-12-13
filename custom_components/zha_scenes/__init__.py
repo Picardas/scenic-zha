@@ -36,6 +36,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZhaScenesConfigEntry) ->
         raise ConfigEntryNotReady(translation_domain=DOMAIN, translation_key="zha_not_ready")
     entry.runtime_data = await ZhaScenesManager.async_load(hass, entry)
     manager = entry.runtime_data
+    # the zones' records must fit the zones and the library before the entities read them
+    await manager.async_restore()
     entry.async_on_unload(
         async_listen_scene_losses(hass, manager.forget_lamp, manager.forget_group)
     )
@@ -46,10 +48,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZhaScenesConfigEntry) ->
 async def async_unload_entry(hass: HomeAssistant, entry: ZhaScenesConfigEntry) -> bool:
     """Unload the zones."""
     if unloaded := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        await entry.runtime_data.async_shutdown()
         await entry.runtime_data.async_save()
     return unloaded
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ZhaScenesConfigEntry) -> None:
-    """Remove the palette library and the scene cache."""
+    """Remove the palette library, the scene cache and the zone records."""
     await Store[dict[str, Any]](hass, STORAGE_VERSION, DOMAIN).async_remove()
