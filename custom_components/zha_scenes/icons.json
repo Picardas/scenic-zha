@@ -4,6 +4,14 @@
       "dynamic_scene": {
         "default": "mdi:palette"
       }
+    },
+    "switch": {
+      "dynamic_playback": {
+        "default": "mdi:animation-play",
+        "state": {
+          "off": "mdi:animation-play-outline"
+        }
+      }
     }
   },
   "services": {

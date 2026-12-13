@@ -13,7 +13,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import ZhaScenesConfigEntry
-from .const import ATTR_SPEED, SIGNAL_LIBRARY_UPDATED, SIGNAL_ZONE_ACTIVATED
+from .const import ATTR_DYNAMIC, ATTR_SPEED, SIGNAL_LIBRARY_UPDATED, SIGNAL_ZONE_ACTIVATED
 from .manager import ZhaScenesManager
 from .models import PaletteSource, ZoneConfig
 
@@ -112,7 +112,7 @@ class ZoneScene(BaseScene):
         Start the scene on the zone.
 
         :param kwargs: `transition` in seconds, and from the `activate` service `brightness`
-            (1..255) instead of the scene's and, for a palette, `speed` (0..1).
+            (1..255) instead of the scene's and, for a palette, `speed` (0..1) and `dynamic`.
         """
         await self._manager.async_activate(
             self._zone_id,
@@ -120,6 +120,7 @@ class ZoneScene(BaseScene):
             speed=kwargs.get(ATTR_SPEED),
             brightness=kwargs.get(ATTR_BRIGHTNESS),
             transition=kwargs.get(ATTR_TRANSITION),
+            dynamic=kwargs.get(ATTR_DYNAMIC),
             context=self._context,
         )
 

@@ -444,13 +444,17 @@ class SceneEngine:
         speed: float,
         brightness: int | None = None,
         transition: int | None = None,
+        dynamic: bool = True,
+        groupcast: bool = True,
     ) -> list[Lamp]:
         """
-        Start a palette on a zone.
+        Start a palette on a zone, dynamically or statically.
 
         Writes the palette's scene to the lamps whose stored content is unknown or
         different, then starts the palette with one groupcast to the zone's group, so all
-        lamps start together, or with a unicast to the lamp of a single-light zone.
+        lamps start together, or with unicasts when `groupcast` is False or the zone is a
+        single light. When `dynamic` is False, the stored scene is recalled statically
+        without starting the animation.
 
         :param zone: The zone to start the palette on.
         :param palette: The palette to start.
@@ -459,6 +463,10 @@ class SceneEngine:
         :param speed: Animation speed 0..1.
         :param brightness: Level 1..254 for all lamps instead of their own.
         :param transition: Transition time in 1/10 s.
+        :param dynamic: Whether to animate the palette; False recalls the stored scene
+            statically.
+        :param groupcast: Whether to groupcast to the zone's group when it has one; False
+            unicasts to each lamp in `contents` instead.
         :return: Lamps that could not store the scene and will not animate.
         :raises TransportError: The start could not be sent.
         """
@@ -475,23 +483,38 @@ class SceneEngine:
             ]
             failed = await self._async_write(zone_id, palette.palette_id, scene_id, pending, lamps)
             self._cache.touch(zone_id, palette.palette_id)
-            payload = dynamic_palette_payload(
-                SCENE_GROUP,
-                scene_id,
-                [color.xy for color in palette.colors],
-                speed=speed,
-                brightness=brightness,
-                transition=transition,
-            )
-            if zone.group_id is None:
-                for lamp in lamps:
-                    await self._transport.async_start_dynamic_lamp(lamp, payload)
+            if dynamic:
+                payload = dynamic_palette_payload(
+                    SCENE_GROUP,
+                    scene_id,
+                    [color.xy for color in palette.colors],
+                    speed=speed,
+                    brightness=brightness,
+                    transition=transition,
+                )
+                await self._async_send_signify(zone, lamps, payload, groupcast=groupcast)
+            elif brightness is not None:
+                payload = hue_recall_payload(
+                    SCENE_GROUP, scene_id, brightness=brightness, transition=transition
+                )
+                await self._async_send_signify(zone, lamps, payload, groupcast=groupcast)
             else:
-                await self._transport.async_start_dynamic(zone.group_id, payload)
+                payload = recall_scene_payload(SCENE_GROUP, scene_id, transition=transition)
+                if zone.group_id is None or not groupcast:
+                    for lamp in lamps:
+                        await self._transport.async_command(
+                            lamp, CLUSTER_SCENES, CMD_RECALL_SCENE, payload
+                        )
+                else:
+                    await self._transport.async_group_command(
+                        zone.group_id, CLUSTER_SCENES, CMD_RECALL_SCENE, payload
+                    )
             # the groupcast is not answered and lamps can report late
             for lamp, content in contents:
                 if lamp not in failed:
-                    self._transport.assume_state(lamp, brightness or content.level)
+                    self._transport.assume_state(
+                        lamp, content.level if brightness is None else brightness
+                    )
             return failed
 
     async def async_recall(
@@ -727,6 +750,21 @@ class SceneEngine:
         for (lamp, content), status in zip(to_store, statuses, strict=True):
             self._record(zone, lamp, group_id, scene_id, content, status=status)
         return unset
+
+    async def _async_send_signify(
+        self,
+        zone: ZoneConfig,
+        lamps: Sequence[Lamp],
+        payload: bytes,
+        *,
+        groupcast: bool = True,
+    ) -> None:
+        """Groupcast a Signify scene command to a group, or unicast it to the lamps."""
+        if zone.group_id is None or not groupcast:
+            for lamp in lamps:
+                await self._transport.async_start_dynamic_lamp(lamp, payload)
+        else:
+            await self._transport.async_start_dynamic(zone.group_id, payload)
 
     async def _async_send(
         self,

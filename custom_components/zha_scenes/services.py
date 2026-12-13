@@ -6,10 +6,10 @@ from homeassistant.components.light import ATTR_BRIGHTNESS, ATTR_TRANSITION
 from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN
 from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import service
+from homeassistant.helpers import config_validation as cv, service
 import probatio
 
-from .const import ATTR_SPEED, DOMAIN, SERVICE_ACTIVATE, SERVICE_REWRITE_SCENES
+from .const import ATTR_DYNAMIC, ATTR_SPEED, DOMAIN, SERVICE_ACTIVATE, SERVICE_REWRITE_SCENES
 
 
 @callback
@@ -30,6 +30,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             probatio.Optional(ATTR_TRANSITION): probatio.All(
                 probatio.Coerce(float), probatio.Range(min=0, max=6553)
             ),
+            probatio.Optional(ATTR_DYNAMIC): cv.boolean,
         },
         # the entry point of `scene.turn_on`, which records the activation
         func="_async_activate",

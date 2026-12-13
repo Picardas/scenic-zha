@@ -941,3 +941,105 @@ async def test_remove_scenes_from_the_lamps_of_a_zone(caplog: pytest.LogCaptureF
     transport.requests.clear()
     await engine.async_remove(LIGHT_ZONE, [0x20], [lamp(1)])
     assert transport.requests == [(lamp(1).ieee, CMD_REMOVE_SCENE, remove_scene_payload(0, 0x20))]
+
+
+async def test_static_palette_start_recalls_group_scene() -> None:
+    transport, cache, engine = _engine()
+    transport.answers[lamp(2).ieee] = [None]
+    contents = [(lamp(1), CONTENT_A), (lamp(2), CONTENT_B)]
+
+    failed = await engine.async_start(
+        ZONE, palette(), contents, speed=0.5, transition=5, dynamic=False
+    )
+
+    assert failed == [lamp(2)]
+    assert cache.stored(lamp(1).ieee, 0, 0x80) == CONTENT_A
+    assert transport.group_commands == [
+        (GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(0, 0x80, transition=5))
+    ]
+    assert transport.groupcasts == []
+    assert transport.assumed == {lamp(1).ieee: CONTENT_A.level}
+
+
+async def test_static_palette_start_with_brightness_uses_hue_recall() -> None:
+    transport, _, engine = _engine()
+    contents = [(lamp(1), CONTENT_A), (lamp(2), CONTENT_B)]
+
+    failed = await engine.async_start(
+        ZONE, palette(), contents, speed=0.5, brightness=120, transition=8, dynamic=False
+    )
+
+    assert failed == []
+    assert transport.groupcasts == [
+        (GROUP, hue_recall_payload(0, 0x80, brightness=120, transition=8))
+    ]
+    assert transport.group_commands == []
+    assert transport.assumed == {lamp(1).ieee: 120, lamp(2).ieee: 120}
+
+
+async def test_static_palette_start_on_single_light_zone_uses_unicasts() -> None:
+    transport, _, engine = _engine()
+    contents = [(lamp(1), CONTENT_A)]
+
+    assert await engine.async_start(LIGHT_ZONE, palette(), contents, speed=0.5, dynamic=False) == []
+    assert transport.commands == [
+        (lamp(1).ieee, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(0, 0x80))
+    ]
+    assert transport.unicasts == []
+    assert transport.groupcasts == []
+    assert transport.group_commands == []
+    assert transport.assumed == {lamp(1).ieee: CONTENT_A.level}
+
+    assert (
+        await engine.async_start(
+            LIGHT_ZONE, palette(), contents, speed=0.5, brightness=90, transition=3, dynamic=False
+        )
+        == []
+    )
+    assert transport.unicasts == [
+        (lamp(1).ieee, hue_recall_payload(0, 0x80, brightness=90, transition=3))
+    ]
+    assert transport.assumed == {lamp(1).ieee: 90}
+
+
+async def test_groupcast_false_unicasts_to_passed_lamps_on_group_zone() -> None:
+    transport, _, engine = _engine()
+    contents = [(lamp(1), CONTENT_A)]
+
+    assert (
+        await engine.async_start(
+            ZONE, palette(), contents, speed=0.5, dynamic=True, groupcast=False
+        )
+        == []
+    )
+    assert transport.unicasts == [
+        (lamp(1).ieee, dynamic_palette_payload(0, 0x80, [RED.xy, GREEN.xy, BLUE.xy], speed=0.5))
+    ]
+    assert transport.groupcasts == []
+    assert transport.assumed == {lamp(1).ieee: CONTENT_A.level}
+
+    transport.unicasts.clear()
+    transport.assumed.clear()
+    assert (
+        await engine.async_start(
+            ZONE, palette(), contents, speed=0.5, dynamic=False, groupcast=False
+        )
+        == []
+    )
+    assert transport.commands == [
+        (lamp(1).ieee, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(0, 0x80))
+    ]
+    assert transport.group_commands == []
+    assert transport.assumed == {lamp(1).ieee: CONTENT_A.level}
+
+    transport.commands.clear()
+    transport.assumed.clear()
+    assert (
+        await engine.async_start(
+            ZONE, palette(), contents, speed=0.5, brightness=90, dynamic=False, groupcast=False
+        )
+        == []
+    )
+    assert transport.unicasts == [(lamp(1).ieee, hue_recall_payload(0, 0x80, brightness=90))]
+    assert transport.groupcasts == []
+    assert transport.assumed == {lamp(1).ieee: 90}
