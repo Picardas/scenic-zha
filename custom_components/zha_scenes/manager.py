@@ -470,10 +470,15 @@ class ZhaScenesManager:
         context: Context | None,
     ) -> None:
         """Set a lamp that does not animate to its start state."""
-        data: dict[str, Any] = {
-            ATTR_ENTITY_ID: lamp.entity_id,
-            ATTR_BRIGHTNESS: brightness or level_from_percent(target.brightness),
-        }
+        white = lamp.kind in (LampKind.COLOR_TEMP, LampKind.PLAIN)
+        if brightness is not None:
+            level = brightness
+        elif white and target.ct_brightness is not None:
+            # lamps without colour show the palette's white at its own brightness
+            level = level_from_percent(target.ct_brightness)
+        else:
+            level = level_from_percent(target.brightness)
+        data: dict[str, Any] = {ATTR_ENTITY_ID: lamp.entity_id, ATTR_BRIGHTNESS: level}
         if lamp.kind in (LampKind.DYNAMIC, LampKind.COLOR):
             data[ATTR_XY_COLOR] = target.xy
         elif lamp.kind is LampKind.COLOR_TEMP:

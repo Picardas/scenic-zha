@@ -32,6 +32,10 @@ async def test_builtin_palettes(hass: HomeAssistant) -> None:
         assert MIN_PALETTE_COLORS <= len(palette.colors) <= MAX_PALETTE_COLORS
         assert 0 < palette.speed <= 1
         assert all(0 < color.brightness <= 100 for color in palette.colors)
+        # white lamps show the palette's colour temperature
+        assert palette.color_temperature is not None
+        assert 153 <= palette.color_temperature.mirek <= 500
+        assert 0 < palette.color_temperature.brightness <= 100
     assert palettes["babys_breath"].name == "Baby's breath"
 
 

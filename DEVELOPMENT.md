@@ -88,9 +88,10 @@ optional zone records, and the palette ids in a zone refer to either kind.
 1. `zigbee` resolves the zone's ZHA group (or its single light) to its available lights and classifies
    each one: a Signify colour lamp with the Hue effects cluster (`0xFC03`) on its light endpoint animates
    (`dynamic`); other lights are colour, colour temperature, plain or on/off lights.
-2. `engine.assign_targets` gives every cluster the next palette colour as start colour, and gradient lamps
-   the first five palette colours as gradient. The result only depends on the zone and the palette, so a
-   lamp starts with the same colour every time.
+2. `engine.assign_targets` gives every cluster with a colour lamp the next palette colour as start colour,
+   and gradient lamps the first five palette colours as gradient. Clusters of colour temperature, plain and
+   on/off lamps do not advance the colour stops, so the colour lamps spread over the whole palette. The
+   result only depends on the zone and the palette, so a lamp starts with the same colour every time.
 3. For the dynamic lamps, `SceneEngine` makes sure the palette's scene is stored: it gives the palette a
    scene id and writes the scene only to lamps whose stored content is unknown or different, with a unicast
    Enhanced Add Scene (on, level, xy) or, for gradient lamps, the Signify command (on, level, gradient).
@@ -98,8 +99,9 @@ optional zone records, and the palette ids in a zone refer to either kind.
    attribute `0x0001`, bit `0x08`). Then it sends the dynamic palette command once to the zone's group,
    or as a unicast to the lamp of a single-light zone.
 4. The other lights get a plain `light.turn_on` with their start colour or the palette's colour
-   temperature. A dynamic lamp that could not store the scene gets the same treatment, a gradient lamp with
-   the first colour of its gradient.
+   temperature; colour temperature and plain lamps use the brightness of the palette's colour
+   temperature when it has one. A dynamic lamp that could not store the scene gets the same treatment,
+   a gradient lamp with the first colour of its gradient.
 
 Brightness percentages become levels the way the Hue bridge maps them,
 `1 + floor(percent * 253 / 100 + 0.5)`, so a percentage gives the same level as under the bridge.

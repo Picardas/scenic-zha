@@ -10,17 +10,17 @@
       {"x": 0.4933999, "y": 0.3675, "brightness": 80.0}
     ],
     "speed": 0.6031746,
-    "color_temperature": null
+    "color_temperature": {"mirek": 455, "brightness": 80.0}
   },
   {
     "palette_id": "arise",
     "name": "Arise",
     "colors": [
-      {"x": 0.3671277, "y": 0.3628875, "brightness": 100.0},
       {"x": 0.3471816, "y": 0.3479883, "brightness": 100.0},
-      {"x": 0.4271316, "y": 0.4052196, "brightness": 100.0},
+      {"x": 0.3671277, "y": 0.3628875, "brightness": 100.0},
+      {"x": 0.3850107, "y": 0.3743402, "brightness": 100.0},
       {"x": 0.4043311, "y": 0.3857749, "brightness": 100.0},
-      {"x": 0.3850107, "y": 0.3743402, "brightness": 100.0}
+      {"x": 0.4271316, "y": 0.4052196, "brightness": 100.0}
     ],
     "speed": 0.6269841,
     "color_temperature": {"mirek": 273, "brightness": 100.0}
@@ -55,10 +55,10 @@
     "palette_id": "blossom",
     "name": "Blossom",
     "colors": [
-      {"x": 0.3971999, "y": 0.4024999, "brightness": 80.0},
       {"x": 0.24, "y": 0.2761, "brightness": 80.0},
-      {"x": 0.4418999, "y": 0.4164, "brightness": 80.0},
       {"x": 0.2674, "y": 0.3018, "brightness": 80.0},
+      {"x": 0.3971999, "y": 0.4024999, "brightness": 80.0},
+      {"x": 0.4418999, "y": 0.4164, "brightness": 80.0},
       {"x": 0.5118999, "y": 0.4249, "brightness": 80.0}
     ],
     "speed": 0.6269841,
@@ -111,22 +111,23 @@
       {"x": 0.5492999, "y": 0.3702, "brightness": 50.0},
       {"x": 0.5578999, "y": 0.3307999, "brightness": 50.0},
       {"x": 0.4996, "y": 0.293, "brightness": 50.0},
-      {"x": 0.4415999, "y": 0.2812999, "brightness": 50.0}
+      {"x": 0.4415999, "y": 0.2813, "brightness": 50.0}
     ],
     "speed": 0.6031746,
-    "color_temperature": null
+    "color_temperature": {"mirek": 455, "brightness": 50.0}
   },
   {
     "palette_id": "emerald_isle",
     "name": "Emerald isle",
     "colors": [
-      {"x": 0.2724, "y": 0.3254999, "brightness": 100.0},
-      {"x": 0.2545, "y": 0.4165999, "brightness": 75.1},
-      {"x": 0.3143, "y": 0.4117999, "brightness": 75.1},
-      {"x": 0.3950999, "y": 0.4126999, "brightness": 100.0}
+      {"x": 0.2709, "y": 0.3234999, "brightness": 75.0},
+      {"x": 0.255, "y": 0.4175999, "brightness": 75.0},
+      {"x": 0.3134, "y": 0.4130999, "brightness": 75.0},
+      {"x": 0.3923999, "y": 0.4131999, "brightness": 75.0},
+      {"x": 0.4647999, "y": 0.4254, "brightness": 75.0}
     ],
-    "speed": 0.563492,
-    "color_temperature": {"mirek": 305, "brightness": 24.27}
+    "speed": 0.6031746,
+    "color_temperature": {"mirek": 305, "brightness": 75.0}
   },
   {
     "palette_id": "forest_adventure",
@@ -158,14 +159,14 @@
     "palette_id": "ibiza",
     "name": "Ibiza",
     "colors": [
-      {"x": 0.5982999, "y": 0.36, "brightness": 100.0},
-      {"x": 0.5708999, "y": 0.3797, "brightness": 48.62},
-      {"x": 0.5285999, "y": 0.4069, "brightness": 48.62},
-      {"x": 0.4786, "y": 0.4497, "brightness": 48.62},
-      {"x": 0.4377, "y": 0.4579, "brightness": 48.62}
+      {"x": 0.5974, "y": 0.36, "brightness": 49.0},
+      {"x": 0.5713999, "y": 0.3806, "brightness": 49.0},
+      {"x": 0.5286, "y": 0.4068, "brightness": 49.0},
+      {"x": 0.4786999, "y": 0.4495, "brightness": 49.0},
+      {"x": 0.4376, "y": 0.4577, "brightness": 49.0}
     ],
-    "speed": 0.7301587,
-    "color_temperature": {"mirek": 417, "brightness": 15.49}
+    "speed": 0.6904761,
+    "color_temperature": {"mirek": 417, "brightness": 49.0}
   },
   {
     "palette_id": "juicy_watermelon",
@@ -274,13 +275,14 @@
     "palette_id": "nebula",
     "name": "Nebula",
     "colors": [
-      {"x": 0.3759999, "y": 0.2733999, "brightness": 100.0},
-      {"x": 0.3167999, "y": 0.2319, "brightness": 100.0},
-      {"x": 0.2719, "y": 0.1713, "brightness": 100.0},
-      {"x": 0.2325, "y": 0.2055, "brightness": 100.0}
+      {"x": 0.3742999, "y": 0.2727, "brightness": 24.0},
+      {"x": 0.3160999, "y": 0.2306, "brightness": 24.0},
+      {"x": 0.232, "y": 0.2056, "brightness": 24.0},
+      {"x": 0.2712, "y": 0.1723, "brightness": 24.0},
+      {"x": 0.1911, "y": 0.0673, "brightness": 24.0}
     ],
     "speed": 0.563492,
-    "color_temperature": {"mirek": 286, "brightness": 33.0}
+    "color_temperature": {"mirek": 286, "brightness": 24.0}
   },
   {
     "palette_id": "nighttime",
@@ -293,7 +295,7 @@
       {"x": 0.5374619, "y": 0.4040466, "brightness": 6.35}
     ],
     "speed": 0.6269841,
-    "color_temperature": null
+    "color_temperature": {"mirek": 500, "brightness": 6.35}
   },
   {
     "palette_id": "ocean_dawn",
@@ -358,7 +360,7 @@
       {"x": 0.2329, "y": 0.1661999, "brightness": 56.0}
     ],
     "speed": 0.6031746,
-    "color_temperature": null
+    "color_temperature": {"mirek": 448, "brightness": 56.0}
   },
   {
     "palette_id": "precious",
@@ -416,25 +418,23 @@
     "palette_id": "savanna_sunset",
     "name": "Savanna sunset",
     "colors": [
-      {"x": 0.6444, "y": 0.3349, "brightness": 100.0},
-      {"x": 0.5845, "y": 0.359, "brightness": 57.71},
-      {"x": 0.5251999, "y": 0.3871, "brightness": 57.71},
-      {"x": 0.4953999, "y": 0.4244, "brightness": 57.71},
-      {"x": 0.4800999, "y": 0.4307, "brightness": 57.71},
-      {"x": 0.4166, "y": 0.4342, "brightness": 57.71}
+      {"x": 0.644, "y": 0.3348, "brightness": 58.0},
+      {"x": 0.5862, "y": 0.3575, "brightness": 58.0},
+      {"x": 0.5245999, "y": 0.3864, "brightness": 58.0},
+      {"x": 0.4800999, "y": 0.4309, "brightness": 58.0},
+      {"x": 0.4161999, "y": 0.4340999, "brightness": 58.0}
     ],
     "speed": 0.6031746,
-    "color_temperature": {"mirek": 455, "brightness": 24.79}
+    "color_temperature": {"mirek": 455, "brightness": 58.0}
   },
   {
     "palette_id": "shine",
     "name": "Shine",
     "colors": [
-      {"x": 0.4480782, "y": 0.4123632, "brightness": 100.0},
+      {"x": 0.4364132, "y": 0.4086951, "brightness": 100.0},
       {"x": 0.4728267, "y": 0.4173606, "brightness": 100.0},
-      {"x": 0.5208215, "y": 0.4182733, "brightness": 100.0},
       {"x": 0.4950092, "y": 0.4193511, "brightness": 100.0},
-      {"x": 0.4238089, "y": 0.4036945, "brightness": 100.0}
+      {"x": 0.5208215, "y": 0.4182733, "brightness": 100.0}
     ],
     "speed": 0.6269841,
     "color_temperature": {"mirek": 357, "brightness": 100.0}
@@ -456,10 +456,10 @@
     "palette_id": "sleepy",
     "name": "Sleepy",
     "colors": [
-      {"x": 0.5608954, "y": 0.3867493, "brightness": 25.29},
-      {"x": 0.6202736, "y": 0.3250332, "brightness": 25.29},
       {"x": 0.6444, "y": 0.3207, "brightness": 25.29},
+      {"x": 0.6202736, "y": 0.3250332, "brightness": 25.29},
       {"x": 0.5976879, "y": 0.3585361, "brightness": 25.29},
+      {"x": 0.5608954, "y": 0.3867493, "brightness": 25.29},
       {"x": 0.5267463, "y": 0.4090526, "brightness": 25.29}
     ],
     "speed": 0.6269841,
@@ -515,7 +515,7 @@
       {"x": 0.539574, "y": 0.4117552, "brightness": 69.58}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 370, "brightness": 21.24}
+    "color_temperature": {"mirek": 370, "brightness": 69.58}
   },
   {
     "palette_id": "sundown",
@@ -547,9 +547,9 @@
     "palette_id": "unwind",
     "name": "Unwind",
     "colors": [
-      {"x": 0.5368907, "y": 0.414832, "brightness": 44.75},
       {"x": 0.579569, "y": 0.3786678, "brightness": 44.75},
       {"x": 0.5594366, "y": 0.4007643, "brightness": 44.75},
+      {"x": 0.5368907, "y": 0.414832, "brightness": 44.75},
       {"x": 0.5113571, "y": 0.4191921, "brightness": 44.75},
       {"x": 0.484856, "y": 0.418856, "brightness": 44.75}
     ],
