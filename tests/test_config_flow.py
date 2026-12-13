@@ -162,9 +162,9 @@ async def test_add_zone_with_cluster(
     # by name, none chosen
     assert result["step_id"] == "zone_scenes"
     options = _field(result, "scenes").config["options"]
-    assert [option["value"] for option in options[:9]] == list(STANDARD_SCENE_KEYS)
+    assert [option["value"] for option in options[:10]] == list(STANDARD_SCENE_KEYS)
     assert options[1]["label"] == "Relax"
-    labels = [option["label"] for option in options[9:]]
+    labels = [option["label"] for option in options[10:]]
     assert len(labels) == 45
     assert labels == sorted(labels, key=str.casefold)
     assert labels[:2] == ["Amber bloom", "Arise"]

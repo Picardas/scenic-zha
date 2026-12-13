@@ -27,6 +27,7 @@ STANDARD_NAMES = [
     "Energize",
     "Rest",
     "Cool bright",
+    "Daylight bright",
 ]
 
 

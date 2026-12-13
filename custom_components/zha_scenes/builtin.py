@@ -19,15 +19,16 @@ PALETTES_FILE = Path(__file__).parent / "palettes.json"
 STANDARD_SCENES = {
     scene.key: scene
     for scene in (
-        StandardScene("dimmed", 10, 60, 370),
+        StandardScene("dimmed", 10, 30, 370),
         StandardScene("relax", 11, 56.25, 447),
         StandardScene("read", 12, 100, 346),
         StandardScene("bright", 13, 100, 370),
-        StandardScene("nightlight", 14, 10, 500),
+        StandardScene("nightlight", 14, 10, 500, xy=(0.5610, 0.4042)),
         StandardScene("concentrate", 15, 100, 233),
         StandardScene("energize", 16, 100, 156),
-        StandardScene("rest", 17, 25, 500),
+        StandardScene("rest", 17, 35, 500, xy=(0.5610, 0.4042)),
         StandardScene("cool_bright", 18, 100, 250),
+        StandardScene("daylight_bright", 19, 100, 153),
     )
 }
 

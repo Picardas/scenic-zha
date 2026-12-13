@@ -807,13 +807,18 @@ class ZhaScenesManager:
 
     @callback
     def _standard_content(self, lamp: Lamp, scene: StandardScene) -> StaticSceneContent:
-        """Return what a lamp stores for a standard scene, with the lamp's correction applied."""
+        """Return what a lamp stores for a standard scene, as xy or corrected mired."""
+        level = level_from_percent(scene.brightness)
+        if lamp.kind in (LampKind.PLAIN, LampKind.ON_OFF):
+            return StaticSceneContent(level, mireds=None)
+        if scene.xy is not None and lamp.kind in (LampKind.DYNAMIC, LampKind.COLOR):
+            return StaticSceneContent(level, mireds=None, xy=scene.xy)
         mireds = None
         if lamp.max_mireds is not None:
             mireds = scene.mireds
             if (kelvin := self._corrections.get(lamp.ieee)) is not None:
                 mireds = corrected_mireds(mireds, lamp.max_mireds, 1_000_000 / kelvin)
-        return StaticSceneContent(level_from_percent(scene.brightness), mireds)
+        return StaticSceneContent(level, mireds)
 
 
 def _lamp_state(lamp: Lamp, state: State) -> LampState:

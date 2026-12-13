@@ -22,9 +22,10 @@ with another Signify Scenes command (`0x02`) that carries on, level, transition 
 
 ## Concepts
 
-- **Standard scene**: one of the nine whites of the Hue app (Dimmed, Relax, Read, Bright, Nightlight,
-  Concentrate, Energize, Rest, Cool bright) with a fixed brightness and colour temperature. A zone offers
-  the ones chosen for it, all of them unless chosen otherwise.
+- **Standard scene**: one of the ten whites of the Hue app (Dimmed, Relax, Read, Bright, Nightlight,
+  Concentrate, Energize, Rest, Cool bright, Daylight bright) with a fixed brightness and colour temperature
+  (or CIE xy on colour lamps for warm scenes such as Nightlight and Rest). A zone offers the ones chosen
+  for it, all of them unless chosen otherwise.
 - **Palette**: colours (CIE xy with a brightness), a speed and an optional colour temperature for lamps
   without colour. A palette is built-in (see below) or custom, added in the options. The user interface
   calls palettes dynamic scenes.
@@ -134,7 +135,7 @@ store is saved).
 
 ## Standard scenes
 
-A standard scene is a plain ZCL scene with a fixed id (`10`-`18`, in the order of the concepts above),
+A standard scene is a plain ZCL scene with a fixed id (`10`-`19`, in the order of the concepts above),
 stored in the lamps under the zone's own group; a single-light zone stores it under group `0x0000`. The
 zone's group gives every zone the same fixed ids without clashes between zones that share a lamp, and lamps
 of any brand recall it. Activating one is a Recall Scene groupcast to the zone's group (a unicast for a
@@ -153,10 +154,11 @@ is unknown or different:
 
 - **Signify lamps** take it silently with an Enhanced Add Scene: on, level and, for lamps with colour
   temperature, the colour set the way Hue lamps report their stored scenes: x, y, enhanced hue, saturation,
-  colour loop active, direction and time, colour temperature (13 bytes). Colour lamps get x and y 0: with
-  xy filled in they recall the scene in xy mode. Lamps with colour temperature only get the colour
-  temperature's point on the Planckian locus as x and y: older ones (Hue LTC001, LTW013) store x and y
-  but not the colour temperature.
+  colour loop active, direction and time, colour temperature (13 bytes). Colour lamps get x and y 0 for
+  colour-temperature scenes (with x and y filled in they would recall the scene in xy mode); for
+  `Nightlight` and `Rest` they store the 4-byte x/y colour set instead, without a colour temperature.
+  Lamps with colour temperature only get the colour temperature's point on the Planckian locus as x and y:
+  older ones (Hue LTC001, LTW013) store x and y but not the colour temperature.
 - **Other lamps** do not all take that set; a GLEDOPTO LED controller stores only a colour temperature and
   recalls the 13-byte set as its coldest white. They get an Enhanced Add Scene without state, are set to the
   scene through Home Assistant (`light.turn_on` without transition, which is their activation) and store
@@ -173,7 +175,8 @@ zone's brightness and transition.
 
 Some LED controllers assume warmer LEDs than the strip has, so warm whites look too cold. The options take
 per lamp the warmest white it really shows, in Kelvin (`corrections` in the entry options, by IEEE). It
-only changes the colour temperature of the standard scenes on that lamp. With W that white and M the lamp's
+only changes the colour temperature of the standard scenes on that lamp (colour lamps still store their xy
+colour for `Nightlight` and `Rest`). With W that white and M the lamp's
 warmest setting (ZHA's `max_mireds`), both in mired, and the pivot P = 300 mired, a colour temperature m
 becomes
 
@@ -219,7 +222,8 @@ are unique over all zones; when all are taken, the least recently used one is re
 The cache of slots, stored contents and which lamps show gradients is kept in Home Assistant storage
 (`.storage/zha_scenes`), next to the custom palettes. Stored contents are keyed by lamp IEEE and by
 `<group id>:<scene id>`, both decimal. A standard scene's content is `{"level": <1..254>, "mireds": <mired
-or null>}`, so lamps that already hold a standard scene can be seeded, for example
+or null>}` (plus `"xy": [x, y]` when a colour lamp stores it as xy), so lamps that already hold a standard
+scene can be seeded, for example
 `"scenes": {"00:17:88:01:00:00:00:01": {"56722:11": {"level": 143, "mireds": 447}}}`. A saved scene's
 content has the same form, with `"xy": [x, y]` for a colour and `"on": false` for a lamp that is off.
 
