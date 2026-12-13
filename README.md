@@ -2,6 +2,8 @@
 
 Hue scenes for lamps on ZHA, without a Hue bridge.
 
+> Fork of [marcelveldt/zha-scenes](https://github.com/marcelveldt/zha-scenes) with event-driven active scene state tracking.
+
 <!-- ha-marketplace:exclude-start -->
 [![Open your Home Assistant instance and show ZHA Scenes in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=marcelveldt&repository=zha-scenes&category=integration)
 <!-- ha-marketplace:exclude-end -->
