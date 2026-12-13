@@ -11,6 +11,7 @@ from custom_components.zha_scenes import engine as engine_module
 from custom_components.zha_scenes.engine import (
     FIRST_SCENE_ID,
     LAST_SCENE_ID,
+    ActivationOutcome,
     LampTarget,
     SceneCache,
     SceneEngine,
@@ -46,6 +47,7 @@ from custom_components.zha_scenes.protocol import (
     dynamic_palette_payload,
     gradient_scene_payload,
     hue_recall_payload,
+    level_from_percent,
     move_to_level_payload,
     recall_scene_payload,
     remove_scene_payload,
@@ -113,8 +115,75 @@ def test_assign_spreads_colours_in_entity_order() -> None:
         RED.xy,
     ]
     assert targets[lamp(2).ieee] == LampTarget(
-        xy=GREEN.xy, brightness=70.0, gradient=PALETTE_GRADIENT, mirek=400
+        xy=GREEN.xy, brightness=70.0, gradient=PALETTE_GRADIENT, mirek=400, ct_brightness=50.0
     )
+
+
+def test_assign_white_lamps_do_not_use_up_colours() -> None:
+    lamps = [
+        lamp(1, LampKind.COLOR_TEMP),
+        lamp(2, LampKind.PLAIN),
+        lamp(3, LampKind.ON_OFF),
+        lamp(4, LampKind.COLOR),
+        lamp(5, LampKind.DYNAMIC),
+    ]
+    targets = assign_targets(lamps, [], palette())
+    assert [targets[lamp(n).ieee].xy for n in (4, 5)] == [RED.xy, GREEN.xy]
+    for n in (1, 2, 3):
+        assert targets[lamp(n).ieee] == LampTarget(
+            xy=RED.xy, brightness=80.0, gradient=PALETTE_GRADIENT, mirek=400, ct_brightness=50.0
+        )
+
+
+def test_assign_cluster_with_a_colour_lamp_takes_one_colour() -> None:
+    lamps = [lamp(1, LampKind.COLOR_TEMP), lamp(2, LampKind.COLOR), lamp(3), lamp(4)]
+    targets = assign_targets(lamps, [[lamp(1).ieee, lamp(2).ieee]], palette())
+    assert targets[lamp(1).ieee] == targets[lamp(2).ieee]
+    assert [targets[lamp(n).ieee].xy for n in (1, 3, 4)] == [RED.xy, GREEN.xy, BLUE.xy]
+
+
+def test_assign_cluster_of_white_lamps_does_not_advance_the_colours() -> None:
+    lamps = [lamp(1, LampKind.COLOR_TEMP), lamp(2, LampKind.PLAIN), lamp(3), lamp(4)]
+    targets = assign_targets(lamps, [[lamp(1).ieee, lamp(2).ieee]], palette())
+    assert targets[lamp(1).ieee] == targets[lamp(2).ieee]
+    assert [targets[lamp(n).ieee].xy for n in (3, 4)] == [RED.xy, GREEN.xy]
+
+
+def test_assign_without_colour_temperature_has_no_white() -> None:
+    custom = palette()
+    custom.color_temperature = None
+    targets = assign_targets([lamp(1), lamp(2, LampKind.COLOR_TEMP)], [], custom)
+    assert all(target.mirek is None for target in targets.values())
+    assert all(target.ct_brightness is None for target in targets.values())
+
+
+def test_expected_levels_use_the_white_brightness_for_lamps_without_colour() -> None:
+    lamps = [
+        lamp(1),
+        lamp(2, LampKind.COLOR),
+        lamp(3, LampKind.COLOR_TEMP),
+        lamp(4, LampKind.PLAIN),
+        lamp(5, LampKind.ON_OFF),
+    ]
+    outcome = ActivationOutcome(targets=assign_targets(lamps, [], palette()))
+    assert outcome.expected_levels(lamps, None) == {
+        lamp(1).entity_id: level_from_percent(80.0),
+        lamp(2).entity_id: level_from_percent(70.0),
+        lamp(3).entity_id: level_from_percent(50.0),
+        lamp(4).entity_id: level_from_percent(50.0),
+    }
+    assert outcome.expected_levels(lamps, 100) == {lamp(n).entity_id: 100 for n in (1, 2, 3, 4)}
+
+
+def test_expected_levels_without_white_brightness_use_the_colour_brightness() -> None:
+    custom = palette()
+    custom.color_temperature = None
+    lamps = [lamp(1, LampKind.COLOR_TEMP), lamp(2, LampKind.PLAIN)]
+    outcome = ActivationOutcome(targets=assign_targets(lamps, [], custom))
+    assert outcome.expected_levels(lamps, None) == {
+        lamp(1).entity_id: level_from_percent(80.0),
+        lamp(2).entity_id: level_from_percent(80.0),
+    }
 
 
 def test_assign_cluster_shares_one_colour() -> None:

@@ -10,7 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 
 from custom_components.zha_scenes.const import DOMAIN, SIGNAL_ZONE_ACTIVATED
 from custom_components.zha_scenes.manager import ZhaScenesManager
-from custom_components.zha_scenes.models import GradientMode, PaletteSource
+from custom_components.zha_scenes.models import GradientMode, LampKind, PaletteSource
 from custom_components.zha_scenes.protocol import (
     CMD_ADD_HUE_SCENE,
     CMD_ENHANCED_ADD_SCENE,
@@ -35,7 +35,8 @@ async def test_activate_mixed_zone(
 
     await manager.async_activate(ZONE_ID, "custom:a")
 
-    # start colours by entity id: lamp 1 red, 2 green, 3 blue, 4 red
+    # start colours by entity id: lamp 1 red, 2 green, 4 blue; the colour temperature lamp 3
+    # takes no colour and shows the palette's white at its brightness
     assert sorted(transport.requests) == sorted(
         [
             (
@@ -57,10 +58,66 @@ async def test_activate_mixed_zone(
         )
     ]
     assert sorted((call.data for call in calls), key=lambda d: d["entity_id"]) == [
-        {"entity_id": "light.lamp_03", "brightness": 153, "color_temp_kelvin": 2500},
-        {"entity_id": "light.lamp_04", "brightness": 203, "xy_color": RED.xy},
+        {"entity_id": "light.lamp_03", "brightness": 128, "color_temp_kelvin": 2500},
+        {"entity_id": "light.lamp_04", "brightness": 153, "xy_color": BLUE.xy},
     ]
     assert transport.signify_requests == []
+
+
+@pytest.mark.usefixtures("zha")
+@pytest.mark.parametrize("lamps", [[lamp(1, LampKind.PLAIN, signify=False, max_mireds=None)]])
+async def test_activate_plain_lamp_uses_the_white_brightness(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager.async_update_palettes([palette()])
+    calls = async_mock_service(hass, "light", "turn_on")
+
+    await manager.async_activate(ZONE_ID, "custom:a")
+
+    assert [call.data for call in calls] == [{"entity_id": "light.lamp_01", "brightness": 128}]
+
+
+@pytest.mark.usefixtures("zha")
+@pytest.mark.parametrize(
+    "lamps",
+    [[lamp(1, LampKind.PLAIN, signify=False, max_mireds=None), lamp(2, LampKind.COLOR_TEMP)]],
+)
+async def test_activate_white_lamps_without_colour_temperature_use_the_colour_brightness(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    manager = await ZhaScenesManager.async_load(hass, entry)
+    custom = palette()
+    custom.color_temperature = None
+    manager.async_update_palettes([custom])
+    calls = async_mock_service(hass, "light", "turn_on")
+
+    await manager.async_activate(ZONE_ID, "custom:a")
+
+    assert sorted((call.data for call in calls), key=lambda d: d["entity_id"]) == [
+        {"entity_id": "light.lamp_01", "brightness": 203},
+        {"entity_id": "light.lamp_02", "brightness": 203, "xy_color": RED.xy},
+    ]
+
+
+@pytest.mark.usefixtures("zha")
+@pytest.mark.parametrize(
+    "lamps",
+    [[lamp(1, LampKind.PLAIN, signify=False, max_mireds=None), lamp(2, LampKind.COLOR_TEMP)]],
+)
+async def test_activate_brightness_overrides_the_white_brightness(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager.async_update_palettes([palette()])
+    calls = async_mock_service(hass, "light", "turn_on")
+
+    await manager.async_activate(ZONE_ID, "custom:a", brightness=200)
+
+    assert sorted((call.data for call in calls), key=lambda d: d["entity_id"]) == [
+        {"entity_id": "light.lamp_01", "brightness": 200},
+        {"entity_id": "light.lamp_02", "brightness": 200, "color_temp_kelvin": 2500},
+    ]
 
 
 @pytest.mark.usefixtures("zha")

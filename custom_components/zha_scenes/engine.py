@@ -141,12 +141,15 @@ class LampTarget:
     :param brightness: Brightness in percent (0..100).
     :param gradient: Start gradient for gradient lamps.
     :param mirek: Colour temperature for lamps without colour, if the palette has one.
+    :param ct_brightness: Brightness in percent (0..100) of the palette's colour temperature,
+        for lamps without colour, if the palette has one.
     """
 
     xy: tuple[float, float]
     brightness: float
     gradient: Gradient
     mirek: int | None = None
+    ct_brightness: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,9 +188,16 @@ class ActivationOutcome:
                 if content.on:
                     levels[lamp.entity_id] = content.level if override is None else override
             elif (target := self.targets.get(lamp.ieee)) is not None:
-                levels[lamp.entity_id] = (
-                    level_from_percent(target.brightness) if override is None else override
-                )
+                if override is not None:
+                    levels[lamp.entity_id] = override
+                elif (
+                    lamp.kind in (LampKind.COLOR_TEMP, LampKind.PLAIN)
+                    and target.ct_brightness is not None
+                ):
+                    # lamps without colour show the palette's white, as `_async_turn_on` sets them
+                    levels[lamp.entity_id] = level_from_percent(target.ct_brightness)
+                else:
+                    levels[lamp.entity_id] = level_from_percent(target.brightness)
         return levels
 
 
@@ -198,9 +208,11 @@ def assign_targets(
     Return the start state of every lamp, keyed by IEEE.
 
     Lamps of a cluster share one start state; every other lamp is a cluster of its own.
-    The clusters get the palette colours in turn and gradient lamps show the palette
-    colours as a smooth gradient. The result only depends on the input, so lamps keep
-    their start colour across activations.
+    The clusters that have a lamp showing colour get the palette colours in turn and
+    gradient lamps show the palette colours as a smooth gradient. Clusters of lamps
+    without colour take no turn: they get the first palette colour, used when the palette
+    has no colour temperature. The result only depends
+    on the input, so lamps keep their start colour across activations.
 
     :param lamps: Lamps of the zone.
     :param clusters: Lists of IEEEs that must share a start colour.
@@ -224,11 +236,18 @@ def assign_targets(
         points=_shortest_path([color.xy for color in palette.colors[:MAX_GRADIENT_POINTS]])
     )
     mirek = palette.color_temperature.mirek if palette.color_temperature else None
+    ct_brightness = palette.color_temperature.brightness if palette.color_temperature else None
+    shows_color = {lamp.ieee: lamp.kind in (LampKind.DYNAMIC, LampKind.COLOR) for lamp in lamps}
     targets: dict[str, LampTarget] = {}
     for unit in units:
-        color = next(spread)
+        # units without a colour lamp must not use up a colour stop
+        color = next(spread) if any(shows_color[ieee] for ieee in unit) else palette.colors[0]
         target = LampTarget(
-            xy=color.xy, brightness=color.brightness, gradient=palette_gradient, mirek=mirek
+            xy=color.xy,
+            brightness=color.brightness,
+            gradient=palette_gradient,
+            mirek=mirek,
+            ct_brightness=ct_brightness,
         )
         targets.update(dict.fromkeys(unit, target))
     return targets
