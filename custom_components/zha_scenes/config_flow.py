@@ -65,6 +65,7 @@ CONF_REPLACE = "replace"
 CONF_SCENE = "scene"
 CONF_SCENES = "scenes"
 CONF_SPEED = "speed"
+CONF_TRACK_MANUAL_CHANGES = "track_manual_changes"
 CONF_WARMEST_WHITE = "warmest_white"
 CONF_ZONE = "zone"
 
@@ -274,10 +275,13 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
     async def async_step_zone_scenes(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Choose the standard scenes and palettes a zone offers."""
+        """Choose the standard scenes and palettes a zone offers, and whether it tracks changes."""
         zone = self._current_zone
         if user_input is not None:
             self._manager.partition_zone_scenes(zone, user_input[CONF_SCENES])
+            zone.track_manual_changes = bool(
+                user_input.get(CONF_TRACK_MANUAL_CHANGES, zone.track_manual_changes)
+            )
             return await self.async_step_zone()
         palettes = self._manager.palettes
         options = [
@@ -288,7 +292,8 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             {
                 probatio.Optional(CONF_SCENES, default=list): SelectSelector(
                     SelectSelectorConfig(options=options, multiple=True)
-                )
+                ),
+                probatio.Optional(CONF_TRACK_MANUAL_CHANGES): BooleanSelector(),
             }
         )
         chosen = [
@@ -297,7 +302,10 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         ]
         return self.async_show_form(
             step_id="zone_scenes",
-            data_schema=self.add_suggested_values_to_schema(schema, {CONF_SCENES: chosen}),
+            data_schema=self.add_suggested_values_to_schema(
+                schema,
+                {CONF_SCENES: chosen, CONF_TRACK_MANUAL_CHANGES: zone.track_manual_changes},
+            ),
         )
 
     async def async_step_capture_scene(

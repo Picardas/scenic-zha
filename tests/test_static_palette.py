@@ -433,10 +433,10 @@ async def test_partial_on_toggle_unicasts_only_to_on_dynamic_lamp(
     await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE_A}, blocking=True)
     # lamp 1 (dynamic) OFF, lamp 2 (dynamic) ON at its GREEN per-stop level,
     # non-dynamic lamps 3 and 4 OFF
-    hass.states.async_set(lamp(1).entity_id, STATE_OFF)
     hass.states.async_set(
         lamp(2).entity_id, STATE_ON, {ATTR_BRIGHTNESS: level_from_percent(GREEN.brightness)}
     )
+    hass.states.async_set(lamp(1).entity_id, STATE_OFF)
     hass.states.async_set(lamp(3).entity_id, STATE_OFF)
     hass.states.async_set(lamp(4).entity_id, STATE_OFF)
     calls.clear()

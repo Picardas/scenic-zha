@@ -3,6 +3,7 @@
 from collections.abc import Generator
 from unittest.mock import patch
 
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 import pytest
@@ -36,8 +37,18 @@ def zha(hass: HomeAssistant, lamps: list[Lamp], transport: FakeTransport) -> Gen
     """Pretend ZHA runs with one group holding the lamps; a single light zone is one lamp."""
     hass.config.components.add("zha")
 
-    def zone_lamps(hass: HomeAssistant, zone: ZoneConfig) -> list[Lamp]:
-        return lamps if zone.ieee is None else [lamp for lamp in lamps if lamp.ieee == zone.ieee]
+    def zone_lamps(
+        hass: HomeAssistant, zone: ZoneConfig, *, include_unavailable: bool = False
+    ) -> list[Lamp]:
+        members = lamps if zone.ieee is None else [lamp for lamp in lamps if lamp.ieee == zone.ieee]
+        if include_unavailable:
+            return members
+        return [
+            member
+            for member in members
+            if (state := hass.states.get(member.entity_id)) is None
+            or state.state != STATE_UNAVAILABLE
+        ]
 
     with (
         patch(f"{INTEGRATION}.async_zha_ready", return_value=True),

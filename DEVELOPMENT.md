@@ -48,6 +48,7 @@ custom_components/zha_scenes/
   zigbee.py       ZHA access: zone lamps, lamp capabilities, frames through ZHA's zigpy application
   manager.py      runtime: palette library, zones, activation lifecycle (Zigbee and plain light calls),
                   zone records, scene order, lamp states for saved scenes
+  tracker.py      whether zones still show their scene: lamp states, light service calls, overlaps
   builtin.py      the built-in palettes (palettes.json), the standard scenes and their translated names
   models.py       palettes, standard and saved scenes, zones, zone records, lamps
   config_flow.py  setup and the options flow for palettes, zones and their scenes, clusters and lamp
@@ -144,6 +145,54 @@ nothing known. Records of deleted zones are dropped on load; on setup `async_res
 scene no longer exists and fills missing scene kinds when the key still resolves, without sending
 anything to the lamps. `async_shutdown` runs after the entry's platforms have unloaded (and before the
 store is saved).
+
+## Active scene tracking
+
+`ZoneStateTracker` (`tracker.py`) decides when a zone stops showing its scene and then calls
+`async_clear_zone`, which clears the record and sends `SIGNAL_ZONE_CLEARED` with the context of the
+change; the select shows no option then, and its `previous_option` attribute the label of the record's
+`previous_key` while the zone still offers it.
+
+- **Start.** `_before_dispatch` marks the zone in flight with the start's context id, and
+  `_finish_dispatch` always ends that, so nothing the start does itself (light calls, state reports)
+  counts. `_after_dispatch` passes the lamps (unavailable ones included) and the `ActivationOutcome` to
+  `record_activation`: it clears every other watched zone that shares a lamp, then keeps per zone the
+  lamps the scene switched on, the lamps that animate and the colour each other lamp should show (a
+  colour temperature clamped to the lamp's range, or a colour). Lamps report their state up to a few
+  seconds late, so reports are ignored for the transition (0.4 s by default) plus 3 seconds. An unknown
+  key fails with `KeyError` before the zone is marked in flight.
+- **Light service calls.** One `call_service` listener (attached only while at least one active zone tracks
+  manual changes) looks at `light.turn_on` and `light.toggle` calls that set a colour, colour temperature,
+  white, profile or effect. The targets are resolved like Home Assistant does (`entity_id` as a list or
+  comma separated, `all`, devices, areas, floors, labels) and matched against the zone's lamps and its
+  group or single light; for `light.toggle`, entities whose current state is already `on` are skipped since
+  toggling switches them off rather than applying colour. Only the zone's own start in flight is skipped, by
+  context id; a later call in the same context (a script that starts a scene and then sets a colour) clears
+  the zone.
+- **Lamp states.** Leaving `on` counts at once, even in the grace period: the zone clears when at least
+  one lamp the scene switched on is off and none is on (`zone_is_definitely_off`), so `[off, on]`
+  transitioning to `[off, unavailable]` clears consistently with restart while unavailable lamps alone tell
+  nothing. Colour reports count after the grace period, between two `on` states,
+  and only when the colour mode, colour temperature or colour changed: right after a ZCL scene recall ZHA
+  reports the new brightness with the colour attributes of before the recall until its next poll, which
+  live tests on an `LCA008` and an `LCT015` showed. A lamp that animates clears the zone only when it
+  drops from a colour to a colour temperature. A colour temperature may be off by 15 mired. A colour is
+  compared with the first colour the lamp reports, which is adopted as the scene's colour, since lamps
+  clamp colours to their gamut (a saved green `[0.10, 0.85]` reads back as `(0.17, 0.70)` on Hue); after
+  that it may drift 0.02 in CIE xy. A trade-off is that the first manual colour-to-colour change after a
+  live start (before the lamp has reported its recalled colour) may be adopted as the baseline rather than
+  detected. A colour temperature where a colour is expected clears at once.
+- **Restart.** `async_restore` watches the zones whose record still holds a scene, from the scene's
+  definition and without sending anything: a zone whose lamps were all switched off meanwhile is cleared,
+  expected colours stay un-adopted so each lamp adopts its first changed colour report (including ZHA's
+  first poll after a reload), and dynamic lamps animate unless the record says the
+  palette did not. A zone whose lamps cannot be resolved (ZHA not ready, group gone) keeps its scene
+  unwatched.
+- **Not tracking.** A zone with `track_manual_changes` off ignores light calls and lamp states, but a start
+  on lamps it shares still clears it. The option is stored on the zone only when off.
+- **Remotes.** Remotes bound to a lamp or group act without Home Assistant; their switching off and
+  colour changes are seen through the lamps' reports only, and a scene recalled by a remote is not
+  known.
 
 ## Standard scenes
 

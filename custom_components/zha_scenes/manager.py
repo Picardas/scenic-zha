@@ -45,6 +45,7 @@ from .const import (
     DOMAIN,
     SIGNAL_LIBRARY_UPDATED,
     SIGNAL_ZONE_ACTIVATED,
+    SIGNAL_ZONE_CLEARED,
     STORAGE_MINOR_VERSION,
     STORAGE_VERSION,
 )
@@ -80,6 +81,7 @@ from .protocol import (
     StaticSceneContent,
     level_from_percent,
 )
+from .tracker import ZoneStateTracker, expected_lamps, zone_is_definitely_off
 from .zigbee import ZhaSceneTransport, async_zone_lamps
 
 _LOGGER = logging.getLogger(__name__)
@@ -133,7 +135,7 @@ class Activation:
     :param zone: Target zone.
     :param lamps: Available lamps of the zone at the time of the start.
     :param key: Key of the scene being started on the lamps.
-    :param kind: Kind of `key`, or None if `key` is unknown.
+    :param kind: Kind of `key`.
     :param owner_key: Key the zone should record for the start (equals `key` unless owned by
         another scene such as a smart scene).
     :param owner_kind: Kind of `owner_key`.
@@ -145,7 +147,7 @@ class Activation:
     zone: ZoneConfig
     lamps: list[Lamp]
     key: str
-    kind: SceneKind | None
+    kind: SceneKind
     speed: float | None
     brightness: int | None
     transition: float | None
@@ -221,6 +223,7 @@ class ZhaScenesManager:
             for zone_id, record in zones_data.items()
             if isinstance(zone_id, str) and zone_id in self.zones
         }
+        self._tracker = ZoneStateTracker(hass, self.zones, self.async_clear_zone)
 
     @classmethod
     async def async_load(cls, hass: HomeAssistant, entry: ConfigEntry) -> ZhaScenesManager:
@@ -491,10 +494,12 @@ class ZhaScenesManager:
         """
         Forget the scene a zone shows, keeping its key as the previous one.
 
-        Does nothing when the zone shows no known scene.
+        Sends `SIGNAL_ZONE_CLEARED` for the zone. Does nothing when the zone shows no known
+        scene.
 
         :param context: Context of what cleared the zone.
         """
+        self._tracker.clear_zone(zone_id)
         if (record := self._zone_records.get(zone_id)) is None or record.active_key is None:
             return
         record.previous_key = record.active_key
@@ -506,13 +511,16 @@ class ZhaScenesManager:
         record.brightness = None
         record.updated_at = dt_util.utcnow().isoformat()
         self._schedule_save()
+        async_dispatcher_send(self.hass, SIGNAL_ZONE_CLEARED.format(zone_id), context)
 
     async def async_restore(self) -> None:
         """
         Make the stored zone records fit the zones and the library, before the entities load.
 
         Clears zones whose scene no longer exists and fills missing scene kinds when the key
-        still resolves. Sends nothing to the lamps: they keep what they run.
+        still resolves. Then watches the zones that still show a scene, and clears those whose
+        lamps were all switched off meanwhile. Sends nothing to the lamps: they keep what they
+        run.
         """
         for zone_id, record in list(self._zone_records.items()):
             if record.active_key is None:
@@ -523,9 +531,18 @@ class ZhaScenesManager:
             elif record.active_kind is None:
                 record.active_kind = resolved
                 self._schedule_save()
+        for zone_id, record in list(self._zone_records.items()):
+            if record.active_key is not None:
+                self._restore_tracking(self.zones[zone_id], record)
+
+    @callback
+    def async_stop_tracking(self) -> None:
+        """Stop watching the zones."""
+        self._tracker.async_stop()
 
     async def async_shutdown(self) -> None:
-        """Stop what runs for the zones, after platforms unload and before saving; no-op yet."""
+        """Stop watching the zones, after platforms unload and before saving."""
+        self.async_stop_tracking()
 
     @callback
     def async_update_palettes(self, palettes: Iterable[Palette]) -> None:
@@ -676,17 +693,20 @@ class ZhaScenesManager:
         :return: What the lamps were set to.
         :raises HomeAssistantError: The zone's group or light is unknown or could not be
             reached.
+        :raises KeyError: `zone_id` or `key` is unknown.
         :raises ValueError: Only one of `owner_key` and `owner_kind` was passed.
         """
         if (owner_key is None) != (owner_kind is None):
             msg = "owner_key and owner_kind must both be passed or both None"
             raise ValueError(msg)
         zone = self.zones[zone_id]
-        zone_lamps = async_zone_lamps(self.hass, zone) if lamps is None else lamps
         kind = self.resolve_scene_kind(zone, key)
+        if kind is None:
+            # fail before the zone is touched, like an unknown palette did
+            raise KeyError(key)
+        zone_lamps = async_zone_lamps(self.hass, zone) if lamps is None else lamps
         palette: Palette | None = None
         if kind not in (SceneKind.STANDARD, SceneKind.SAVED):
-            # validate unknown keys before `_before_dispatch` so nothing is prepared or stopped
             palette = self.palettes[key]
         run_dynamic: bool | None = None
         if kind is SceneKind.PALETTE:
@@ -750,7 +770,8 @@ class ZhaScenesManager:
         return outcome
 
     async def _before_dispatch(self, activation: Activation) -> None:
-        """Prepare a zone for a start, before anything is sent; nothing to prepare yet."""
+        """Prepare a zone for a start, before anything is sent: its own changes are ignored."""
+        self._tracker.begin_activation(activation.zone.zone_id, activation.context.id)
 
     @callback
     def _after_dispatch(self, activation: Activation, outcome: ActivationOutcome) -> None:
@@ -769,6 +790,18 @@ class ZhaScenesManager:
         record.brightness = activation.brightness
         record.updated_at = dt_util.utcnow().isoformat()
         self._schedule_save()
+        try:
+            lamps = async_zone_lamps(self.hass, activation.zone, include_unavailable=True)
+        except HomeAssistantError:
+            lamps = activation.lamps
+        self._tracker.record_activation(
+            zone_id,
+            activation.owner_key,
+            lamps,
+            outcome,
+            transition=activation.transition,
+            context=activation.context,
+        )
         if activation.emit_activated:
             async_dispatcher_send(
                 self.hass,
@@ -779,7 +812,53 @@ class ZhaScenesManager:
 
     @callback
     def _finish_dispatch(self, activation: Activation, outcome: ActivationOutcome | None) -> None:
-        """Wrap up a start, whether or not it succeeded; nothing to wrap up yet."""
+        """Wrap up a start, whether or not it succeeded: the zone's changes count again."""
+        self._tracker.end_activation(activation.zone.zone_id)
+
+    @callback
+    def _restore_tracking(self, zone: ZoneConfig, record: ZoneStateRecord) -> None:
+        """
+        Watch a zone that shows a scene since before the restart, or clear it when it is off.
+
+        A zone whose lamps cannot be resolved now keeps its scene, unwatched.
+        """
+        assert record.active_key is not None
+        try:
+            lamps = async_zone_lamps(self.hass, zone, include_unavailable=True)
+        except HomeAssistantError as err:
+            _LOGGER.debug("Not watching zone %s: %s", zone.zone_id, err)
+            return
+        expected = expected_lamps(lamps, self._restored_outcome(zone, lamps, record))
+        if zone.track_manual_changes and zone_is_definitely_off(self.hass, expected.on_entities):
+            self.async_clear_zone(zone.zone_id)
+            return
+        self._tracker.restore_zone(zone.zone_id, record.active_key, lamps, expected)
+
+    @callback
+    def _restored_outcome(
+        self, zone: ZoneConfig, lamps: list[Lamp], record: ZoneStateRecord
+    ) -> ActivationOutcome:
+        """Return what the active scene of a zone set its lamps to, from its definition."""
+        key, kind = record.active_key, record.active_kind
+        if kind is SceneKind.SMART and record.smart_slot_scene is not None:
+            key = record.smart_slot_scene
+            kind = self.resolve_scene_kind(zone, key)
+        if key is None:
+            return ActivationOutcome()
+        if kind in (SceneKind.STANDARD, SceneKind.SAVED) and (
+            recall := self._static_contents(zone, lamps, key)
+        ):
+            return ActivationOutcome(static_contents={lamp.ieee: c for lamp, c in recall[1]})
+        if kind is SceneKind.PALETTE and (palette := self.palettes.get(key)) is not None:
+            # dynamic lamps animate unless the start found none that could
+            animate = record.dynamic is not False
+            return ActivationOutcome(
+                targets=assign_targets(lamps, zone.clusters, palette),
+                animating=frozenset(
+                    lamp.entity_id for lamp in lamps if animate and lamp.kind is LampKind.DYNAMIC
+                ),
+            )
+        return ActivationOutcome()
 
     async def _async_recall_static(
         self,

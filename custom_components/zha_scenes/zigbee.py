@@ -286,19 +286,23 @@ def async_color_temperature_lights(hass: HomeAssistant) -> dict[str, Lamp]:
 
 
 @callback
-def async_zone_lamps(hass: HomeAssistant, zone: ZoneConfig) -> list[Lamp]:
+def async_zone_lamps(
+    hass: HomeAssistant, zone: ZoneConfig, *, include_unavailable: bool = False
+) -> list[Lamp]:
     """
     Return the available lights of a zone.
 
+    :param include_unavailable: Also return the lights that are unavailable now, like a lamp
+        whose wall switch is off.
     :raises HomeAssistantError: ZHA is not loaded, or the zone's group or light does not
         exist.
     """
     proxy = _gateway_proxy(hass)
     if zone.group_id is None:
-        return _single_lamp(hass, proxy, zone.entity_id)
+        return _single_lamp(hass, proxy, zone.entity_id, include_unavailable=include_unavailable)
     lamps = []
     for member in _group(proxy, zone.group_id).members:
-        if not member.device.available:
+        if not include_unavailable and not member.device.available:
             continue
         light = next((e for e in member.associated_entities if isinstance(e, BaseLight)), None)
         if light is None:
@@ -365,8 +369,19 @@ def _group(proxy: ZHAGatewayProxy, group_id: int) -> Group:
     return group
 
 
-def _single_lamp(hass: HomeAssistant, proxy: ZHAGatewayProxy, entity_id: str) -> list[Lamp]:
-    """Return the lamp of a ZHA light as a list, empty when it is unavailable."""
+def _single_lamp(
+    hass: HomeAssistant,
+    proxy: ZHAGatewayProxy,
+    entity_id: str,
+    *,
+    include_unavailable: bool = False,
+) -> list[Lamp]:
+    """
+    Return the lamp of a ZHA light as a list.
+
+    :param include_unavailable: Return the lamp even when it is unavailable; otherwise the list
+        is empty then.
+    """
     resolved = er.async_resolve_entity_id(er.async_get(hass), entity_id)
     ref = proxy.get_entity_reference(resolved) if resolved else None
     if ref is None or not isinstance(light := ref.entity_data.entity, Light):
@@ -375,7 +390,7 @@ def _single_lamp(hass: HomeAssistant, proxy: ZHAGatewayProxy, entity_id: str) ->
             translation_key="light_not_found",
             translation_placeholders={"light": resolved or entity_id},
         )
-    if not light.device.available:
+    if not include_unavailable and not light.device.available:
         return []
     return [_lamp(light.device, light.endpoint.id, ref.ha_entity_id, light)]
 
@@ -386,6 +401,7 @@ def _lamp(device: Device, endpoint_id: int, entity_id: str, light: BaseLight) ->
     hue_effects = (
         signify and CLUSTER_HUE_EFFECTS in device.device.endpoints[endpoint_id].in_clusters
     )
+    color_temp = ColorMode.COLOR_TEMP in light.supported_color_modes
     return Lamp(
         ieee=str(device.ieee),
         endpoint_id=endpoint_id,
@@ -393,9 +409,8 @@ def _lamp(device: Device, endpoint_id: int, entity_id: str, light: BaseLight) ->
         kind=_lamp_kind(light, hue_effects=hue_effects),
         signify=signify,
         hue_effects=hue_effects,
-        max_mireds=(
-            light.max_mireds if ColorMode.COLOR_TEMP in light.supported_color_modes else None
-        ),
+        max_mireds=light.max_mireds if color_temp else None,
+        min_mireds=light.min_mireds if color_temp else None,
     )
 
 

@@ -251,6 +251,8 @@ class ZoneConfig:
     :param standard_scenes: Keys of the standard scenes offered in the zone, in the order of
         `STANDARD_SCENE_KEYS`.
     :param captured_scenes: Scenes saved from the zone's lamps.
+    :param track_manual_changes: Whether a colour change or switching off from outside the
+        integration makes the zone stop showing its scene.
     """
 
     group_id: int | None
@@ -260,6 +262,7 @@ class ZoneConfig:
     ieee: str | None = None
     standard_scenes: list[str] = field(default_factory=lambda: list(STANDARD_SCENE_KEYS))
     captured_scenes: list[CapturedScene] = field(default_factory=list)
+    track_manual_changes: bool = True
 
     @property
     def zone_id(self) -> str:
@@ -272,11 +275,18 @@ class ZoneConfig:
         return f"{self.group_id:04x}" if self.ieee is None else self.ieee
 
     def to_dict(self) -> dict[str, Any]:
-        """Return a JSON serializable dict; only a single-light zone has an IEEE."""
+        """
+        Return a JSON serializable dict.
+
+        Only a single-light zone has an IEEE, and only a zone that ignores manual changes stores
+        that choice.
+        """
         data = asdict(self)
         data["captured_scenes"] = [scene.to_dict() for scene in self.captured_scenes]
         if self.ieee is None:
             del data["ieee"]
+        if self.track_manual_changes:
+            del data["track_manual_changes"]
         return data
 
     @classmethod
@@ -293,6 +303,7 @@ class ZoneConfig:
             captured_scenes=[
                 CapturedScene.from_dict(scene) for scene in data.get("captured_scenes", [])
             ],
+            track_manual_changes=bool(data.get("track_manual_changes", True)),
         )
 
 
@@ -309,6 +320,8 @@ class Lamp:
     :param hue_effects: Whether it is a Signify lamp with the Hue effects cluster (`0xFC03`).
     :param max_mireds: Warmest colour temperature in mired; None for a lamp without colour
         temperature.
+    :param min_mireds: Coolest colour temperature in mired; None for a lamp without colour
+        temperature.
     """
 
     ieee: str
@@ -318,6 +331,7 @@ class Lamp:
     signify: bool
     hue_effects: bool
     max_mireds: int | None
+    min_mireds: int | None = None
 
 
 @dataclass(slots=True)

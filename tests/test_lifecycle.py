@@ -377,6 +377,19 @@ async def test_activation_hooks_clean_up_on_transport_errors(
     assert manager.zone_record(ZONE_ID).to_dict() == before_record
 
 
+@pytest.mark.usefixtures("zha")
+async def test_unknown_key_fails_before_the_zone_is_touched(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    manager = await ZhaScenesManager.async_load(hass, entry)
+    events = _spy_hooks(manager)
+    with pytest.raises(KeyError):
+        await manager.async_activate(ZONE_ID, "custom:gone")
+    assert events == []
+    assert manager._tracker._in_flight == {}
+    assert manager.zone_record(ZONE_ID).is_default()
+
+
 async def test_zone_scenes_are_ordered_with_unique_labels(
     hass: HomeAssistant, loaded: MockConfigEntry
 ) -> None:
