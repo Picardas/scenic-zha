@@ -92,7 +92,7 @@
       },
       "zone_scenes": {
         "title": "Scènes van de zone",
-        "description": "Kies de standaardscènes, Hue-effecten en dynamische scènes die de zone aanbiedt. Opgeslagen scènes biedt de zone altijd aan. Als de zone handmatige wijzigingen volgt, toont hij zijn scène niet meer zodra al zijn lampen uit gaan of iets anders hun kleur verandert.",
+        "description": "Kies de slimme scènes, standaardscènes, Hue-effecten en dynamische scènes die de zone aanbiedt. Opgeslagen scènes biedt de zone altijd aan. Als de zone handmatige wijzigingen volgt, toont hij zijn scène niet meer zodra al zijn lampen uit gaan of iets anders hun kleur verandert.",
         "data": {
           "scenes": "Scènes",
           "track_manual_changes": "Handmatige wijzigingen volgen"
@@ -308,6 +308,9 @@
       "glowing_grins": {
         "name": "Gloeiende grijnzen"
       },
+      "golden_hours": {
+        "name": "Gouden uren"
+      },
       "golden_pond": {
         "name": "Gouden vijver"
       },
@@ -394,6 +397,12 @@
       },
       "narcissa": {
         "name": "Narcissa"
+      },
+      "natural_light": {
+        "name": "Natuurlijk licht"
+      },
+      "natures_colours": {
+        "name": "Kleuren van de natuur"
       },
       "nebula": {
         "name": "Nevel"
@@ -627,6 +636,9 @@
         "state_attributes": {
           "previous_option": {
             "name": "Vorige scène"
+          },
+          "smart_scene_slot": {
+            "name": "Huidige schemascène"
           }
         }
       }
@@ -652,6 +664,9 @@
     },
     "invalid_color_preset": {
       "message": "Dit effect heeft deze kleurvoorinstelling niet."
+    },
+    "invalid_smart_slot": {
+      "message": "Schemascèneslot {scene} is niet beschikbaar of kan niet in een schema worden gebruikt."
     }
   },
   "services": {

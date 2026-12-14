@@ -1,4 +1,4 @@
-"""The built-in palettes, standard scenes and Hue effects shipped with the integration."""
+"""The built-in smart scenes, palettes, standard scenes and Hue effects shipped with ZHA Scenes."""
 
 from __future__ import annotations
 
@@ -11,7 +11,16 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.translation import async_get_translations
 
 from .const import DOMAIN
-from .models import EffectColorChip, HueEffect, Palette, PaletteSource, StandardScene
+from .models import (
+    EffectColorChip,
+    HueEffect,
+    Palette,
+    PaletteSource,
+    SmartSceneSchedule,
+    SmartSceneSlot,
+    StandardScene,
+    TimeSlotKind,
+)
 from .protocol import (
     EFFECT_CANDLE,
     EFFECT_COSMOS,
@@ -149,6 +158,50 @@ HUE_EFFECTS: dict[str, HueEffect] = {
 }
 
 
+# the built-in smart scene schedules of the Hue app, in canonical 00:00 chronological order
+SMART_SCENES: dict[str, SmartSceneSchedule] = {
+    schedule.key: schedule
+    for schedule in (
+        SmartSceneSchedule(
+            "natural_light",
+            (
+                SmartSceneSlot(TimeSlotKind.TIME, "nightlight", 0, 0),
+                SmartSceneSlot(TimeSlotKind.TIME, "energize", 7, 0),
+                SmartSceneSlot(TimeSlotKind.TIME, "concentrate", 10, 0),
+                SmartSceneSlot(TimeSlotKind.SUNSET, "read"),
+                SmartSceneSlot(TimeSlotKind.TIME, "relax", 20, 0),
+                SmartSceneSlot(TimeSlotKind.TIME, "rest", 22, 0),
+            ),
+            transition=60,
+        ),
+        SmartSceneSchedule(
+            "golden_hours",
+            (
+                SmartSceneSlot(TimeSlotKind.TIME, "nighttime", 0, 0),
+                SmartSceneSlot(TimeSlotKind.TIME, "arise", 7, 0),
+                SmartSceneSlot(TimeSlotKind.TIME, "shine", 16, 0),
+                SmartSceneSlot(TimeSlotKind.SUNSET, "storybook"),
+                SmartSceneSlot(TimeSlotKind.TIME, "unwind", 20, 0),
+                SmartSceneSlot(TimeSlotKind.TIME, "sleepy", 22, 0),
+            ),
+            transition=60,
+        ),
+        SmartSceneSchedule(
+            "natures_colours",
+            (
+                SmartSceneSlot(TimeSlotKind.TIME, "nighttime", 0, 0),
+                SmartSceneSlot(TimeSlotKind.TIME, "babys_breath", 7, 0),
+                SmartSceneSlot(TimeSlotKind.TIME, "blossom", 10, 0),
+                SmartSceneSlot(TimeSlotKind.SUNSET, "amber_bloom"),
+                SmartSceneSlot(TimeSlotKind.TIME, "pensive", 20, 0),
+                SmartSceneSlot(TimeSlotKind.TIME, "dreamy_dusk", 22, 0),
+            ),
+            transition=60,
+        ),
+    )
+}
+
+
 async def async_builtin_palettes(hass: HomeAssistant) -> dict[str, Palette]:
     """Return the built-in palettes by id."""
     return await hass.async_add_executor_job(_load_palettes)
@@ -156,7 +209,7 @@ async def async_builtin_palettes(hass: HomeAssistant) -> dict[str, Palette]:
 
 async def async_scene_names(hass: HomeAssistant, language: str) -> dict[str, str]:
     """
-    Return the names of built-in palettes, standard scenes and Hue effects in a language, by id.
+    Return the names of built-in smart scenes, palettes, standard scenes and Hue effects by id.
 
     These are the names of their scene entities; a name missing in the language is English.
     """

@@ -22,6 +22,10 @@ with another Signify Scenes command (`0x02`) that carries on, level, transition 
 
 ## Concepts
 
+- **Smart scene**: a 24-hour time-of-day schedule (`SmartSceneSchedule`) made of fixed local clock slots
+  and solar (`sunrise`/`sunset` + offset) slots (`SmartSceneSlot`). Three built-in Hue schedules ship in
+  `SMART_SCENES` (`natural_light`, `golden_hours`, `natures_colours`), offered per zone through
+  `ZoneConfig.smart_scenes` (empty by default and omitted when empty).
 - **Standard scene**: one of the ten whites of the Hue app (Dimmed, Relax, Read, Bright, Nightlight,
   Concentrate, Energize, Rest, Cool bright, Daylight bright) with a fixed brightness and colour temperature
   (or CIE xy on colour lamps for warm scenes such as Nightlight and Rest). A zone offers the ones chosen
@@ -47,17 +51,20 @@ with another Signify Scenes command (`0x02`) that carries on, level, transition 
 ```
 custom_components/zha_scenes/
   protocol.py     ZCL frame encoding, no Home Assistant or zigpy imports
+  schedule.py     pure 24-hour smart scene schedule math (DST, solar clamping, lead-in), no HA/zigpy
   engine.py       start colours, scene cache, palette start, recall and removal of standard and saved
                   scenes over a transport, lamp correction, activation outcomes
   zigbee.py       ZHA access: zone lamps, lamp capabilities, frames through ZHA's zigpy application
   manager.py      runtime: palette library, zones, activation lifecycle (Zigbee and plain light calls),
                   zone records, scene order, lamp states for saved scenes
+  smart_scenes.py runtime scheduler for smart scenes: UTC boundary timers, catch-up restore, teardown
   tracker.py      whether zones still show their scene: lamp states, light service calls, overlaps
-  builtin.py      the built-in palettes (palettes.json), the standard scenes and their translated names
-  models.py       palettes, standard and saved scenes, zones, zone records, lamps
+  builtin.py      the built-in smart scenes, palettes (palettes.json), standard scenes, Hue effects
+                  and their translated names
+  models.py       palettes, smart/standard/saved scenes, Hue effects, zones, zone records, lamps
   config_flow.py  setup and the options flow for palettes, zones and their scenes, clusters and lamp
                   corrections
-  scene.py        one scene entity per standard scene, saved scene and palette a zone offers
+  scene.py        one scene entity per smart/standard/saved scene, effect and palette offered
   select.py       one select entity per zone
   switch.py       one dynamic playback switch per zone
   services.py     `activate` on the scene entities, `rewrite_scenes` on the select entities
@@ -69,12 +76,13 @@ Dependencies point inwards: `protocol` knows nothing else, `engine` only knows `
 ## Entities
 
 Every zone has, on the device of its ZHA group (or of its single light), a select entity with the
-standard scenes, saved scenes, Hue effects and palettes it offers, a **Dynamic playback** switch, and a
-scene entity per offered scene. Both the select and scene entities follow
-`ZhaScenesManager.zone_ordered_scenes`: standard scenes in the order of the Hue app, then saved
-scenes, then Hue effects in the order of `EFFECT_KEYS`, then palettes by name; the options flow lists
-the library in the same order through `available_scene_options`. Standard scenes, Hue effects and
-built-in palettes take their names from the translations, a custom palette or saved scene its own name,
+smart scenes, standard scenes, saved scenes, Hue effects and palettes it offers, a **Dynamic playback**
+switch, and a scene entity per offered scene. Both the select and scene entities follow
+`ZhaScenesManager.zone_ordered_scenes`: smart scenes in the order of `SMART_SCENE_KEYS`, then standard
+scenes in the order of the Hue app, then saved scenes, then Hue effects in the order of `EFFECT_KEYS`,
+then palettes by name; the options flow lists the library in the same order through
+`available_scene_options`. Smart scenes, standard scenes, Hue effects and built-in palettes take their
+names from the translations, a custom palette or saved scene its own name,
 which no other scene may have since the select lists them by name. Should two names still clash (ignoring
 case), each gets its kind appended, like `Evening (saved)`, so the select drops none. The keys of the
 standard scenes and Hue effects never match a palette id or the key of a saved scene (`captured:<ulid>`),
@@ -200,6 +208,46 @@ change; the select shows no option then, and its `previous_option` attribute the
 - **Remotes.** Remotes bound to a lamp or group act without Home Assistant; their switching off and
   colour changes are seen through the lamps' reports only, and a scene recalled by a remote is not
   known.
+
+## Smart scenes
+
+`schedule.py` (pure Python, no Home Assistant or zigpy imports) resolves a `SmartSceneSchedule` over a
+3-day local timeline (`day - 1`, `day`, `day + 1`):
+
+- **DST handling.** Fixed local wall times pick the first occurrence (`fold=0`) on fall-back folds and
+  snap to the exact transition instant on spring-forward gaps so wall-clock order stays monotonic.
+- **Solar slots and clamping.** Sunrise and sunset slots apply `offset_minutes`, are skipped when the
+  solar lookup returns `None` (polar days/nights), and are clamped bidirectionally to the nearest
+  preceding and following fixed slots on the day so an early sunset or late sunrise never overtakes
+  neighboring fixed boundaries. Exact UTC collisions drop the earlier zero-length slot.
+- **Lead-in transitions.** Each boundary starts early by `lead = min(schedule.transition, prev_gap_seconds)`
+  at `fire_utc = slot.start_utc - timedelta(seconds=lead)`. At `now_utc >= fire_utc` the boundary has
+  already been crossed, so the transitioned-to slot is active and the next slot follows.
+
+`SmartSceneRunner` (`smart_scenes.py`) runs active schedules via `async_track_point_in_utc_time` using
+`homeassistant.helpers.sun.get_astral_event_date`. Its public seams `resolve_schedule` and
+`async_apply_slot` enforce the closed slot target union (`STANDARD | PALETTE | SAVED`) and always recall
+palette slots statically (`dynamic=False`). Activating a smart scene applies the current slot with
+`emit_activated=True`, arms the next boundary timer and sends `SIGNAL_SMART_SCENE_SLOT` so the zone's
+select exposes `smart_scene_slot` (resolved via `ZhaScenesManager.scene_label` even when the slot scene
+is not individually offered on the zone).
+
+Boundary ticks run under the zone lock with `brightness=None` (resetting to the slot's native level),
+`transition=lead` and `emit_activated=False` (leaving scene entity timestamps untouched), emit
+`SIGNAL_SMART_SCENE_SLOT` on success, skip missing/disallowed or failed slots with a warning while
+keeping the schedule alive, and clear zones with `track_manual_changes=False` whose lamps are all
+definitely off without turning rooms back on. Any successful non-smart activation in `_after_dispatch`,
+or `async_clear_zone`, stops the zone's smart scene timer and clears `smart_scene_slot`; a failed
+replacement activation leaves the smart scene running.
+
+Smart state persists solely in `ZoneStateRecord` (`active_kind="smart"`, `active_key`,
+`smart_slot_scene`). On restart `async_restore` sends zero Zigbee frames synchronously: `_restored_outcome`
+rebuilds the slot's expected lamp state (statically for palette slots) for `ZoneStateTracker`, and
+`restore_zone` either arms the next boundary timer directly (when the slot still matches) or schedules a
+cancelable deferred catch-up callback (`async_call_later(..., 0, ...)`) to run asynchronously once the
+setup tick yields (typically during platform forwarding). `async_stop_tracking` (registered via
+`entry.async_on_unload` before platform setups and called from `async_shutdown`) cancels all boundary timers
+and deferred catch-up callbacks.
 
 ## Native Hue effects
 

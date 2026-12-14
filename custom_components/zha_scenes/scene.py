@@ -1,4 +1,4 @@
-"""Scene entities: one per standard scene, saved scene, Hue effect and palette a zone offers."""
+"""Scene entities: one per smart scene, standard scene, saved scene, effect and palette offered."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ async def async_setup_entry(
 
 class ZoneScene(BaseScene):
     """
-    A standard scene, saved scene, Hue effect or palette of a zone; activating starts it.
+    A smart scene, standard scene, saved scene, effect or palette of a zone; activating starts it.
 
     The state is the time it last started on the zone, also when the zone's select
     started it.

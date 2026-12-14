@@ -11,6 +11,9 @@ Hue scenes for lamps on ZHA, without a Hue bridge.
 Moved your Philips Hue lamps from the Hue bridge to ZHA? ZHA Scenes brings back the scenes you know
 from the Hue app:
 
+- **Smart scenes:** the three built-in 24-hour Hue schedules (**Natural light**, **Golden hours** and
+  **Nature's colours**) that automatically transition through time-of-day and sunset slots with a 60-second
+  lead-in transition, showing the active slot in the select's `smart_scene_slot` attribute.
 - **Standard scenes:** the ten whites of the Hue app, like Relax, Read, Concentrate, Nightlight and
   Daylight bright, on any ZHA light.
 - **Native Hue effects:** the ten firmware effects on Signify's `0xFC03` cluster (Candle, Fireplace, Glisten,
@@ -73,9 +76,10 @@ away.
 
 Select **Configure > Edit a zone**, make your changes and select **Save**:
 
-- **Choose the scenes:** untick the standard scenes a zone never uses, and add or remove dynamic
-  scenes. Standard scenes you untick are also removed from the lamps when you save the zone. Here you
-  also choose whether the zone **tracks manual changes** (on by default, see below).
+- **Choose the scenes:** untick the standard scenes a zone never uses, and add or remove smart scenes,
+  Hue effects or dynamic scenes. Standard scenes you untick are also removed from the lamps when you save
+  the zone (unless still referenced by an enabled smart scene). Here you also choose whether the zone
+  **tracks manual changes** (on by default, see below).
 - **Save the current state as a scene:** set the lights the way you like first. Every lamp keeps its
   on or off state, brightness and colour. Rename, update or delete it later with **Edit a saved scene**.
 - **Clusters:** lamps that always share the same colour in a dynamic scene, for example the two lamps on
@@ -127,9 +131,11 @@ becomes unknown once the zone no longer shows that scene:
 - another zone starts a scene on lamps this zone shares, like a single light inside a grouped zone.
 
 Reports of the lamps in the first seconds after a start (and during its transition) are ignored, as are
-the colours ZHA keeps reporting from before a scene recall until it polls the lamp again. The scene the
-zone showed before stays available in the select's `previous_option` attribute, for example to go back
-to it in an automation:
+the colours ZHA keeps reporting from before a scene recall until it polls the lamp again. When a smart
+scene is running, the select's `smart_scene_slot` attribute shows the name of the active schedule scene
+and updates on each slot transition; switching to any other scene or clearing the zone stops the
+schedule. The scene the zone showed before stays available in the select's `previous_option` attribute,
+for example to go back to it in an automation:
 
 ```yaml
 action: select.select_option
