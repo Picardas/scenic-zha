@@ -16,7 +16,7 @@ from the Hue app:
 - **Native Hue effects:** the ten firmware effects on Signify's `0xFC03` cluster (Candle, Fireplace, Glisten,
   Sparkle, Underwater, Cosmos, Sunbeam, Enchant, Prism and Opal), each with its Hue colour presets. Other
   lights in the zone get a static colour or white from the chosen preset.
-- **Dynamic scenes:** 44 animated scenes from the Hue gallery, like Golden pond and Rolling hills. They
+- **Dynamic scenes:** 133 animated scenes from the Hue gallery, like Golden pond and Rolling hills. They
   play on Hue colour lamps; other lights get a fixed colour from the scene. Gradient lamps, like the
   Signe, show the colours along the lamp.
 - **Your own scenes:** set the lights the way you like and save that as a scene, or make a dynamic scene
@@ -161,7 +161,8 @@ zone's ZHA group, so dimming and switching off also work without Home Assistant.
 
 [DEVELOPMENT.md](https://github.com/marcelveldt/zha-scenes/blob/main/DEVELOPMENT.md) explains the Zigbee
 commands, the design and how to run the tests. Inspired by
-[hass-scene_presets](https://github.com/Hypfer/hass-scene_presets).
+[hass-scene_presets](https://github.com/Hypfer/hass-scene_presets) (Apache-2.0), which also provided the
+expanded Hue gallery palette presets.
 
 ## License
 

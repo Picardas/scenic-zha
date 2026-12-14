@@ -92,12 +92,13 @@ otherwise.
 
 ## Built-in palettes
 
-`palettes.json` holds the 44 palettes of the Hue gallery: per palette an id, the English name, the colours
-(CIE xy with a brightness in percent), the speed and optionally a colour temperature for lamps without
-colour. The names shown in Home Assistant come from the translations (`entity.scene.<palette id>.name`), so
-every palette needs a name in each translation file; a test checks that. The file is read once and
-never stored: the Home Assistant storage holds only the custom palettes, the scene cache and the
-optional zone records, and the palette ids in a zone refer to either kind.
+`palettes.json` holds the 133 palettes of the Hue gallery (44 Bridge-captured presets plus 89 gallery
+presets derived from [hass-scene_presets](https://github.com/Hypfer/hass-scene_presets), Apache-2.0): per
+palette an id, the English name, the colours (CIE xy with a brightness in percent), the speed and
+optionally a colour temperature for lamps without colour. The names shown in Home Assistant come from the
+translations (`entity.scene.<palette id>.name`), so every palette needs a name in each translation file; a
+test checks that. The file is read once and never stored: the Home Assistant storage holds only the custom
+palettes, the scene cache and the optional zone records, and the palette ids in a zone refer to either kind.
 
 ## Activating a palette
 
