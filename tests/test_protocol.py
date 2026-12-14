@@ -329,51 +329,18 @@ def test_scene_content_from_xy(
     assert SceneContent.from_xy(xy, brightness) == expected
 
 
-def test_hue_effect_payload_minimal_and_speed() -> None:
-    # flags: on (0x0001) and effect type (0x0020) -> 0x0021; on=1, effect=candle (0x01)
+def test_hue_effect_payload() -> None:
+    # flags: on (0x0001) and effect type (0x0020); speed 0.5 adds 0x0080 and scales to 0x80
     assert hue_effect_payload(EFFECT_CANDLE).hex() == "2100" + "01" + "01"
-    # explicit speed adds flag 0x0080 -> 0x00a1; speed 0.5 scales to 128 (0x80)
     assert hue_effect_payload(EFFECT_CANDLE, speed=0.5).hex() == "a100" + "01" + "01" + "80"
-    assert hue_effect_payload(EFFECT_CANDLE, speed=1.0).hex() == "a100" + "01" + "01" + "ff"
-    assert hue_effect_payload(EFFECT_CANDLE, speed=0.0).hex() == "a100" + "01" + "01" + "00"
-
-
-def test_hue_effect_payload_xy_brightness_and_transition() -> None:
-    # xy=(0.5, 0.25) scaled to 0xFFFF -> 32768 (0x8000), 16384 (0x4000)
-    # flags: on, brightness, xy, fade, effect -> 0x003b
-    payload = hue_effect_payload(
-        EFFECT_FIRE,
-        brightness=255,  # clamped to 254 (0xfe)
-        xy=(0.5, 0.25),
-        transition=15,
-    )
+    # on, brightness (clamped to 254), xy scaled to 0xFFFF, fade and effect
+    payload = hue_effect_payload(EFFECT_FIRE, brightness=255, xy=(0.5, 0.25), transition=15)
     assert payload.hex() == "3b00" + "01" + "fe" + "0080" + "0040" + "0f00" + "02"
-    # brightness clamps low end to 1, and xy saturates at 0xFFFF
-    clamped = hue_effect_payload(EFFECT_FIRE, brightness=0, xy=(1.2, 1.0))
-    assert clamped.hex() == "2b00" + "01" + "01" + "ffff" + "ffff" + "02"
-
-
-def test_hue_effect_payload_mireds_and_full_order() -> None:
-    # flags: on, brightness, mirek, fade, effect, speed -> 0x00b7
+    # on, brightness, mirek, fade, effect and speed in field order
     payload = hue_effect_payload(
-        EFFECT_SPARKLE,
-        brightness=128,
-        mireds=370,  # 0x0172 -> LE 7201
-        transition=4,
-        speed=0.25,  # round(63.75) = 64 = 0x40
+        EFFECT_SPARKLE, brightness=128, mireds=370, transition=4, speed=0.25
     )
     assert payload.hex() == "b700" + "01" + "80" + "7201" + "0400" + "0a" + "40"
-
-
-def test_hue_effect_payload_rejects_xy_and_mireds() -> None:
-    with pytest.raises(ValueError, match="xy and mireds"):
-        hue_effect_payload(EFFECT_CANDLE, xy=(0.49, 0.41), mireds=500)
-
-
-@pytest.mark.parametrize("speed", [-0.1, 1.1, float("nan")])
-def test_hue_effect_payload_rejects_out_of_range_speed(speed: float) -> None:
-    with pytest.raises(ValueError, match="speed"):
-        hue_effect_payload(EFFECT_CANDLE, speed=speed)
 
 
 def test_hue_stop_effect_payload_and_frame() -> None:

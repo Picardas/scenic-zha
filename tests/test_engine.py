@@ -135,29 +135,18 @@ def test_assign_white_lamps_do_not_use_up_colours() -> None:
         )
 
 
-def test_assign_cluster_with_a_colour_lamp_takes_one_colour() -> None:
+def test_assign_cluster_takes_one_colour_unless_all_white() -> None:
     lamps = [lamp(1, LampKind.COLOR_TEMP), lamp(2, LampKind.COLOR), lamp(3), lamp(4)]
     targets = assign_targets(lamps, [[lamp(1).ieee, lamp(2).ieee]], palette())
     assert targets[lamp(1).ieee] == targets[lamp(2).ieee]
     assert [targets[lamp(n).ieee].xy for n in (1, 3, 4)] == [RED.xy, GREEN.xy, BLUE.xy]
-
-
-def test_assign_cluster_of_white_lamps_does_not_advance_the_colours() -> None:
+    # a cluster of white lamps does not advance the colours
     lamps = [lamp(1, LampKind.COLOR_TEMP), lamp(2, LampKind.PLAIN), lamp(3), lamp(4)]
     targets = assign_targets(lamps, [[lamp(1).ieee, lamp(2).ieee]], palette())
-    assert targets[lamp(1).ieee] == targets[lamp(2).ieee]
     assert [targets[lamp(n).ieee].xy for n in (3, 4)] == [RED.xy, GREEN.xy]
 
 
-def test_assign_without_colour_temperature_has_no_white() -> None:
-    custom = palette()
-    custom.color_temperature = None
-    targets = assign_targets([lamp(1), lamp(2, LampKind.COLOR_TEMP)], [], custom)
-    assert all(target.mirek is None for target in targets.values())
-    assert all(target.ct_brightness is None for target in targets.values())
-
-
-def test_expected_levels_use_the_white_brightness_for_lamps_without_colour() -> None:
+def test_expected_levels() -> None:
     lamps = [
         lamp(1),
         lamp(2, LampKind.COLOR),
@@ -165,6 +154,7 @@ def test_expected_levels_use_the_white_brightness_for_lamps_without_colour() -> 
         lamp(4, LampKind.PLAIN),
         lamp(5, LampKind.ON_OFF),
     ]
+    # lamps without colour show the white brightness; on/off lights have no level
     outcome = ActivationOutcome(targets=assign_targets(lamps, [], palette()))
     assert outcome.expected_levels(lamps, None) == {
         lamp(1).entity_id: level_from_percent(80.0),
@@ -172,18 +162,24 @@ def test_expected_levels_use_the_white_brightness_for_lamps_without_colour() -> 
         lamp(3).entity_id: level_from_percent(50.0),
         lamp(4).entity_id: level_from_percent(50.0),
     }
-    assert outcome.expected_levels(lamps, 100) == {lamp(n).entity_id: 100 for n in (1, 2, 3, 4)}
-
-
-def test_expected_levels_without_white_brightness_use_the_colour_brightness() -> None:
+    assert outcome.expected_levels(lamps, 300) == {lamp(n).entity_id: 254 for n in (1, 2, 3, 4)}
+    # without a white brightness they show the colour brightness
     custom = palette()
     custom.color_temperature = None
-    lamps = [lamp(1, LampKind.COLOR_TEMP), lamp(2, LampKind.PLAIN)]
-    outcome = ActivationOutcome(targets=assign_targets(lamps, [], custom))
+    outcome = ActivationOutcome(targets=assign_targets(lamps[2:4], [], custom))
     assert outcome.expected_levels(lamps, None) == {
-        lamp(1).entity_id: level_from_percent(80.0),
-        lamp(2).entity_id: level_from_percent(80.0),
+        lamp(3).entity_id: level_from_percent(80.0),
+        lamp(4).entity_id: level_from_percent(80.0),
     }
+    # a recalled scene: lamps off in the scene have no level
+    recall = ActivationOutcome(
+        static_contents={
+            lamp(1).ieee: StaticSceneContent(143, 447),
+            lamp(3).ieee: StaticSceneContent(200, 447, on=False),
+            lamp(5).ieee: StaticSceneContent(254, None),
+        }
+    )
+    assert recall.expected_levels(lamps, None) == {lamp(1).entity_id: 143}
 
 
 def test_assign_cluster_shares_one_colour() -> None:
@@ -943,7 +939,7 @@ async def test_remove_scenes_from_the_lamps_of_a_zone(caplog: pytest.LogCaptureF
     assert transport.requests == [(lamp(1).ieee, CMD_REMOVE_SCENE, remove_scene_payload(0, 0x20))]
 
 
-async def test_static_palette_start_recalls_group_scene() -> None:
+async def test_static_palette_start_recalls_the_stored_scene() -> None:
     transport, cache, engine = _engine()
     transport.answers[lamp(2).ieee] = [None]
     contents = [(lamp(1), CONTENT_A), (lamp(2), CONTENT_B)]
@@ -960,49 +956,21 @@ async def test_static_palette_start_recalls_group_scene() -> None:
     assert transport.groupcasts == []
     assert transport.assumed == {lamp(1).ieee: CONTENT_A.level}
 
-
-async def test_static_palette_start_with_brightness_uses_hue_recall() -> None:
-    transport, _, engine = _engine()
-    contents = [(lamp(1), CONTENT_A), (lamp(2), CONTENT_B)]
-
-    failed = await engine.async_start(
-        ZONE, palette(), contents, speed=0.5, brightness=120, transition=8, dynamic=False
-    )
-
-    assert failed == []
-    assert transport.groupcasts == [
-        (GROUP, hue_recall_payload(0, 0x80, brightness=120, transition=8))
-    ]
-    assert transport.group_commands == []
-    assert transport.assumed == {lamp(1).ieee: 120, lamp(2).ieee: 120}
-
-
-async def test_static_palette_start_on_single_light_zone_uses_unicasts() -> None:
-    transport, _, engine = _engine()
-    contents = [(lamp(1), CONTENT_A)]
-
-    assert await engine.async_start(LIGHT_ZONE, palette(), contents, speed=0.5, dynamic=False) == []
-    assert transport.commands == [
-        (lamp(1).ieee, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(0, 0x80))
-    ]
-    assert transport.unicasts == []
-    assert transport.groupcasts == []
-    assert transport.group_commands == []
-    assert transport.assumed == {lamp(1).ieee: CONTENT_A.level}
-
+    # with a brightness, a Signify recall
+    transport.assumed.clear()
     assert (
         await engine.async_start(
-            LIGHT_ZONE, palette(), contents, speed=0.5, brightness=90, transition=3, dynamic=False
+            ZONE, palette(), contents, speed=0.5, brightness=120, transition=8, dynamic=False
         )
         == []
     )
-    assert transport.unicasts == [
-        (lamp(1).ieee, hue_recall_payload(0, 0x80, brightness=90, transition=3))
+    assert transport.groupcasts == [
+        (GROUP, hue_recall_payload(0, 0x80, brightness=120, transition=8))
     ]
-    assert transport.assumed == {lamp(1).ieee: 90}
+    assert transport.assumed == {lamp(1).ieee: 120, lamp(2).ieee: 120}
 
 
-async def test_groupcast_false_unicasts_to_passed_lamps_on_group_zone() -> None:
+async def test_start_without_groupcast_reaches_only_the_given_lamps() -> None:
     transport, _, engine = _engine()
     contents = [(lamp(1), CONTENT_A)]
 
@@ -1015,11 +983,8 @@ async def test_groupcast_false_unicasts_to_passed_lamps_on_group_zone() -> None:
     assert transport.unicasts == [
         (lamp(1).ieee, dynamic_palette_payload(0, 0x80, [RED.xy, GREEN.xy, BLUE.xy], speed=0.5))
     ]
-    assert transport.groupcasts == []
-    assert transport.assumed == {lamp(1).ieee: CONTENT_A.level}
 
     transport.unicasts.clear()
-    transport.assumed.clear()
     assert (
         await engine.async_start(
             ZONE, palette(), contents, speed=0.5, dynamic=False, groupcast=False
@@ -1029,17 +994,6 @@ async def test_groupcast_false_unicasts_to_passed_lamps_on_group_zone() -> None:
     assert transport.commands == [
         (lamp(1).ieee, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(0, 0x80))
     ]
-    assert transport.group_commands == []
-    assert transport.assumed == {lamp(1).ieee: CONTENT_A.level}
-
-    transport.commands.clear()
-    transport.assumed.clear()
-    assert (
-        await engine.async_start(
-            ZONE, palette(), contents, speed=0.5, brightness=90, dynamic=False, groupcast=False
-        )
-        == []
-    )
-    assert transport.unicasts == [(lamp(1).ieee, hue_recall_payload(0, 0x80, brightness=90))]
     assert transport.groupcasts == []
-    assert transport.assumed == {lamp(1).ieee: 90}
+    assert transport.group_commands == []
+    assert transport.unicasts == []

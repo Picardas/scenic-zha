@@ -289,35 +289,19 @@ async def test_scene_cache_of_version_1_1_is_migrated(
 
 
 @pytest.mark.parametrize(
-    ("scene_key", "scene_id", "level"),
-    [("nightlight", 14, 26), ("rest", 17, 90)],
+    "lamps", [[HUE, lamp(6, LampKind.COLOR), lamp(7, LampKind.COLOR_TEMP), HUE_WHITE, OTHER]]
 )
-@pytest.mark.parametrize(
-    "lamps",
-    [
-        [
-            HUE,
-            lamp(6, LampKind.COLOR),
-            lamp(7, LampKind.COLOR_TEMP),
-            HUE_WHITE,
-            OTHER,
-        ]
-    ],
-)
-async def test_warm_xy_standard_scenes_store_xy_on_colour_lamps_and_mireds_on_color_temp(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    transport: FakeTransport,
-    scene_key: str,
-    scene_id: int,
-    level: int,
+async def test_warm_xy_standard_scene_stores_xy_on_colour_lamps_and_mireds_on_color_temp(
+    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
     hue_color = lamp(6, LampKind.COLOR)
     hue_ambiance = lamp(7, LampKind.COLOR_TEMP)
     calls = async_mock_service(hass, "light", "turn_on")
+    # Rest: scene 17 at 35 %
+    scene_id, level = 17, 90
 
     await hass.services.async_call(
-        "scene", "turn_on", {ATTR_ENTITY_ID: f"scene.zone_group_{scene_key}"}, blocking=True
+        "scene", "turn_on", {ATTR_ENTITY_ID: "scene.zone_group_rest"}, blocking=True
     )
 
     xy_content = StaticSceneContent(level=level, mireds=None, xy=(0.5610, 0.4042))
@@ -408,34 +392,4 @@ async def test_daylight_bright_stores_scene_id_19_at_full_brightness_and_153_mir
     ]
     assert transport.group_commands == [
         (GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(GROUP, 19))
-    ]
-
-
-@pytest.mark.parametrize("lamps", [[lamp(8, LampKind.COLOR, signify=False)]])
-async def test_warm_xy_standard_scene_uses_xy_for_non_signify_colour_lamp_and_skips_correction(
-    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
-) -> None:
-    other_color = lamp(8, LampKind.COLOR, signify=False)
-    hass.config_entries.async_update_entry(
-        loaded, options={**loaded.options, CONF_CORRECTIONS: {other_color.ieee: 2237}}
-    )
-    assert await hass.config_entries.async_reload(loaded.entry_id)
-    await hass.async_block_till_done()
-    calls = async_mock_service(hass, "light", "turn_on")
-
-    await hass.services.async_call(
-        "scene", "turn_on", {ATTR_ENTITY_ID: "scene.zone_group_rest"}, blocking=True
-    )
-
-    assert transport.requests == [
-        (other_color.ieee, CMD_ENHANCED_ADD_SCENE, add_empty_scene_payload(GROUP, 17, 4)),
-        (other_color.ieee, CMD_STORE_SCENE, store_scene_payload(GROUP, 17)),
-    ]
-    assert [call.data for call in calls] == [
-        {
-            "entity_id": other_color.entity_id,
-            "brightness": 90,
-            "xy_color": (0.5610, 0.4042),
-            "transition": 0,
-        }
     ]

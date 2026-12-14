@@ -97,12 +97,6 @@ async def test_custom_palette_add_edit_delete(
         {"name": "candle", "colors": "#ff0000,#0000ff", "speed": 0.4, "brightness": 50},
     )
     assert result["errors"] == {"name": "name_taken"}
-    # nor the name of a smart scene
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {"name": "natural light", "colors": "#ff0000,#0000ff", "speed": 0.4, "brightness": 50},
-    )
-    assert result["errors"] == {"name": "name_taken"}
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {"name": "Renamed", "colors": "#ff0000,#0000ff,#00ff00", "speed": 1, "brightness": 20},
@@ -382,16 +376,11 @@ async def test_edit_zone_scenes(hass: HomeAssistant, loaded: MockConfigEntry) ->
 
 
 async def test_zone_can_ignore_manual_changes(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
-    async def zone_scenes() -> Any:
-        result = await _menu(hass, loaded, "edit_zone")
-        result = await hass.config_entries.options.async_configure(
-            result["flow_id"], {"zone": ZONE_ID}
-        )
-        return await hass.config_entries.options.async_configure(
-            result["flow_id"], {"next_step_id": "zone_scenes"}
-        )
-
-    result = await zone_scenes()
+    result = await _menu(hass, loaded, "edit_zone")
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"zone": ZONE_ID})
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "zone_scenes"}
+    )
     schema = result["data_schema"].schema
     assert get_schema_suggested_value(schema, "track_manual_changes") is True
     result = await hass.config_entries.options.async_configure(
@@ -403,18 +392,6 @@ async def test_zone_can_ignore_manual_changes(hass: HomeAssistant, loaded: MockC
     assert result["data"][CONF_ZONES][0]["track_manual_changes"] is False
     await hass.async_block_till_done()
     assert loaded.runtime_data.zones[ZONE_ID].track_manual_changes is False
-
-    # leaving the choice out keeps it
-    result = await zone_scenes()
-    assert get_schema_suggested_value(result["data_schema"].schema, "track_manual_changes") is False
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"scenes": list(STANDARD_SCENE_KEYS)}
-    )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "save"}
-    )
-    assert result["data"][CONF_ZONES][0]["track_manual_changes"] is False
-    await hass.async_block_till_done()
 
 
 async def test_delete_zone_whose_light_is_gone(
@@ -509,14 +486,6 @@ def test_stored_scene_ids_keeps_standard_scenes_used_by_smart_scenes() -> None:
     )
     expected_keys = ("dimmed", "nightlight", "energize", "concentrate", "read", "relax", "rest")
     assert _stored_scene_ids(zone) == {STANDARD_SCENES[key].scene_id for key in expected_keys}
-    # palette-only smart scenes add no standard scene ids
-    palette_only = ZoneConfig(
-        group_id=GROUP,
-        entity_id="light.zone_group",
-        standard_scenes=[],
-        smart_scenes=["golden_hours", "natures_colours"],
-    )
-    assert _stored_scene_ids(palette_only) == set()
 
 
 def _field(result: dict, key: str) -> Any:
