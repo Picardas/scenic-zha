@@ -38,12 +38,19 @@ from homeassistant.util.color import (
     color_temperature_mired_to_kelvin,
 )
 
-from .builtin import HUE_EFFECTS, STANDARD_SCENES, async_builtin_palettes, async_scene_names
+from .builtin import (
+    HUE_EFFECTS,
+    SMART_SCENES,
+    STANDARD_SCENES,
+    async_builtin_palettes,
+    async_scene_names,
+)
 from .const import (
     CONF_CORRECTIONS,
     CONF_ZONES,
     DOMAIN,
     SIGNAL_LIBRARY_UPDATED,
+    SIGNAL_SMART_SCENE_SLOT,
     SIGNAL_ZONE_ACTIVATED,
     SIGNAL_ZONE_CLEARED,
     STORAGE_MINOR_VERSION,
@@ -64,6 +71,7 @@ from .engine import (
 )
 from .models import (
     EFFECT_KEYS,
+    SMART_SCENE_KEYS,
     ActivationSource,
     EffectColorChip,
     HueEffect,
@@ -85,6 +93,7 @@ from .protocol import (
     hue_effect_payload,
     level_from_percent,
 )
+from .smart_scenes import SmartSceneRunner
 from .tracker import ZoneStateTracker, expected_lamps, zone_is_definitely_off
 from .zigbee import ZhaSceneTransport, async_zone_lamps
 
@@ -233,6 +242,7 @@ class ZhaScenesManager:
             if isinstance(zone_id, str) and zone_id in self.zones
         }
         self._tracker = ZoneStateTracker(hass, self.zones, self.async_clear_zone)
+        self._smart_scenes = SmartSceneRunner(hass, self)
         raw_effect_lamps = data.get(STORE_KEY_EFFECT_LAMPS)
         effect_lamps_data = raw_effect_lamps if isinstance(raw_effect_lamps, dict) else {}
         # keep lamps even from deleted zones so a surviving overlapping zone still stops them
@@ -258,6 +268,11 @@ class ZhaScenesManager:
         )
 
     @callback
+    def smart_scene_names(self) -> dict[str, str]:
+        """Return the names of the built-in smart scenes by key, in Home Assistant's language."""
+        return {key: self._names.get(key, key) for key in SMART_SCENES}
+
+    @callback
     def standard_scene_names(self) -> dict[str, str]:
         """Return the names of the standard scenes by key, in Home Assistant's language."""
         return {key: self._names.get(key, key) for key in STANDARD_SCENES}
@@ -271,6 +286,28 @@ class ZhaScenesManager:
     def palette_name(self, palette: Palette) -> str:
         """Return the name to show for a palette, translated for a built-in one."""
         return self._names.get(palette.palette_id, palette.name)
+
+    @callback
+    def scene_label(self, zone: ZoneConfig, key: str) -> str | None:
+        """
+        Return the display name of any scene key on `zone`.
+
+        Resolves smart scenes, standard scenes, saved scenes, Hue effects and palettes even when
+        the scene is not individually offered on `zone` (such as a smart scene's slot target).
+        """
+        if key in SMART_SCENES or key in STANDARD_SCENES or key in HUE_EFFECTS:
+            return self._names.get(key, key)
+        for captured in zone.captured_scenes:
+            if captured.key == key:
+                return captured.name
+        if (palette := self.palettes.get(key)) is not None:
+            return self.palette_name(palette)
+        return None
+
+    @callback
+    def zone_lamps(self, zone: ZoneConfig, *, include_unavailable: bool = False) -> list[Lamp]:
+        """Return the lamps of a zone through ZHA."""
+        return async_zone_lamps(self.hass, zone, include_unavailable=include_unavailable)
 
     @callback
     def zone_palettes(self, zone: ZoneConfig) -> list[Palette]:
@@ -301,6 +338,8 @@ class ZhaScenesManager:
 
         :return: None for a key that names no scene, like a deleted saved scene or palette.
         """
+        if key in SMART_SCENES:
+            return SceneKind.SMART
         if key in STANDARD_SCENES:
             return SceneKind.STANDARD
         if any(captured.key == key for captured in zone.captured_scenes):
@@ -316,14 +355,20 @@ class ZhaScenesManager:
         """
         Return the scenes a zone offers, in the order every view lists them.
 
-        Standard scenes in the order of the Hue app, then saved scenes, then native Hue
-        effects in the order of `EFFECT_KEYS`, then palettes by name. Labels that would clash,
-        ignoring case, get the kind of their scene appended, so the zone's select lists every
-        scene.
+        Smart scenes in the order of `SMART_SCENE_KEYS`, then standard scenes in the order of the
+        Hue app, then saved scenes, then native Hue effects in the order of `EFFECT_KEYS`, then
+        palettes by name. Labels that would clash, ignoring case, get the kind of their scene
+        appended, so the zone's select lists every scene.
         """
+        smart_names = self.smart_scene_names()
         standard_names = self.standard_scene_names()
         effect_names = self.effect_names()
         scenes = [
+            *(
+                OfferedScene(SceneKind.SMART, key, smart_names[key])
+                for key in SMART_SCENE_KEYS
+                if key in zone.smart_scenes
+            ),
             *(
                 OfferedScene(SceneKind.STANDARD, key, standard_names[key])
                 for key in STANDARD_SCENES
@@ -355,15 +400,18 @@ class ZhaScenesManager:
         """
         Return the scenes of the library a zone can offer, as kind, key and label.
 
-        Standard scenes in the order of the Hue app, then native Hue effects in the order of
-        `EFFECT_KEYS`, then palettes by name; saved scenes belong to a zone and are left out.
+        Smart scenes in the order of `SMART_SCENE_KEYS`, then standard scenes in the order of the
+        Hue app, then native Hue effects in the order of `EFFECT_KEYS`, then palettes by name;
+        saved scenes belong to a zone and are left out.
         """
+        smart_names = self.smart_scene_names()
         standard_names = self.standard_scene_names()
         effect_names = self.effect_names()
         palettes = sorted(
             self.palettes.values(), key=lambda palette: self.palette_name(palette).casefold()
         )
         return [
+            *((SceneKind.SMART, key, name) for key, name in smart_names.items()),
             *((SceneKind.STANDARD, key, name) for key, name in standard_names.items()),
             *((SceneKind.EFFECT, key, name) for key, name in effect_names.items()),
             *(
@@ -374,11 +422,14 @@ class ZhaScenesManager:
 
     @callback
     def partition_zone_scenes(self, zone: ZoneConfig, chosen: Sequence[str]) -> None:
-        """Set the standard scenes, effects and palettes a zone offers from the chosen keys."""
+        """Set the smart scenes, standard scenes, effects and palettes a zone offers."""
+        zone.smart_scenes = [key for key in SMART_SCENE_KEYS if key in chosen]
         zone.standard_scenes = [key for key in STANDARD_SCENES if key in chosen]
         zone.effects = [key for key in EFFECT_KEYS if key in chosen]
         zone.palettes = [
-            key for key in chosen if key not in STANDARD_SCENES and key not in HUE_EFFECTS
+            key
+            for key in chosen
+            if key not in SMART_SCENES and key not in STANDARD_SCENES and key not in HUE_EFFECTS
         ]
 
     @callback
@@ -535,15 +586,21 @@ class ZhaScenesManager:
         """
         Forget the scene a zone shows, keeping its key as the previous one.
 
-        Sends `SIGNAL_ZONE_CLEARED` for the zone. Does nothing when the zone shows no known
-        scene. Lamps running a native Hue effect stay tracked in `_active_effect_lamps`
-        because clearing the record sends nothing to stop them.
+        Stops any smart scene timer on the zone and sends `SIGNAL_ZONE_CLEARED` for the zone
+        (plus `SIGNAL_SMART_SCENE_SLOT` with None when clearing an active smart scene). Does
+        nothing when the zone shows no known scene. Lamps running a native Hue effect stay
+        tracked in `_active_effect_lamps` because clearing the record sends nothing to stop
+        them.
 
         :param context: Context of what cleared the zone.
         """
         self._tracker.clear_zone(zone_id)
+        stopped_smart = self._smart_scenes.stop_zone(zone_id)
         if (record := self._zone_records.get(zone_id)) is None or record.active_key is None:
+            if stopped_smart:
+                async_dispatcher_send(self.hass, SIGNAL_SMART_SCENE_SLOT.format(zone_id), None)
             return
+        was_smart = record.active_kind is SceneKind.SMART
         record.previous_key = record.active_key
         record.active_key = None
         record.active_kind = None
@@ -554,21 +611,26 @@ class ZhaScenesManager:
         record.updated_at = dt_util.utcnow().isoformat()
         self._schedule_save()
         async_dispatcher_send(self.hass, SIGNAL_ZONE_CLEARED.format(zone_id), context)
+        if was_smart or stopped_smart:
+            async_dispatcher_send(self.hass, SIGNAL_SMART_SCENE_SLOT.format(zone_id), None)
 
     async def async_restore(self) -> None:
         """
         Make the stored zone records fit the zones and the library, before the entities load.
 
         Clears zones whose scene no longer exists and fills missing scene kinds when the key
-        still resolves. Then watches the zones that still show a scene, and clears those whose
-        lamps were all switched off meanwhile. Sends nothing to the lamps: they keep what they
-        run.
+        still resolves. Then watches the zones that still show a scene, clears those whose lamps
+        were all switched off meanwhile, and restores smart scene timers without sending
+        anything synchronously to the lamps.
         """
         for zone_id, record in list(self._zone_records.items()):
             if record.active_key is None:
                 continue
-            resolved = self.resolve_scene_kind(self.zones[zone_id], record.active_key)
-            if resolved is None:
+            zone = self.zones[zone_id]
+            resolved = self.resolve_scene_kind(zone, record.active_key)
+            if resolved is None or (
+                resolved is SceneKind.SMART and record.active_key not in zone.smart_scenes
+            ):
                 self.async_clear_zone(zone_id)
             elif record.active_kind is None:
                 record.active_kind = resolved
@@ -576,11 +638,15 @@ class ZhaScenesManager:
         for zone_id, record in list(self._zone_records.items()):
             if record.active_key is not None:
                 self._restore_tracking(self.zones[zone_id], record)
+        for zone_id, record in list(self._zone_records.items()):
+            if record.active_key is not None and record.active_kind is SceneKind.SMART:
+                self._smart_scenes.restore_zone(self.zones[zone_id], record)
 
     @callback
     def async_stop_tracking(self) -> None:
-        """Stop watching the zones."""
+        """Stop watching the zones and cancel all smart scene timers."""
         self._tracker.async_stop()
+        self._smart_scenes.async_stop()
 
     async def async_shutdown(self) -> None:
         """Stop watching the zones, after platforms unload and before saving."""
@@ -757,6 +823,22 @@ class ZhaScenesManager:
         if kind is None:
             # fail before the zone is touched, like an unknown palette did
             raise KeyError(key)
+        if kind is SceneKind.SMART:
+            if owner_key is not None:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="invalid_smart_slot",
+                    translation_placeholders={"scene": key},
+                )
+            return await self._smart_scenes.async_activate_locked(
+                zone,
+                key,
+                brightness=brightness,
+                transition=transition,
+                context=context,
+                emit_activated=emit_activated,
+                lamps=lamps,
+            )
         zone_lamps = async_zone_lamps(self.hass, zone) if lamps is None else lamps
         run_dynamic: bool | None = None
         if kind is SceneKind.PALETTE:
@@ -876,6 +958,7 @@ class ZhaScenesManager:
         """Record a successful start on the zone and, unless told not to, signal it."""
         zone_id = activation.zone.zone_id
         record = self._ensure_record(zone_id)
+        was_smart = record.active_kind is SceneKind.SMART
         if record.active_key is not None and record.active_key != activation.owner_key:
             record.previous_key = record.active_key
         record.active_key = activation.owner_key
@@ -889,6 +972,9 @@ class ZhaScenesManager:
         record.brightness = activation.brightness
         record.updated_at = dt_util.utcnow().isoformat()
         self._schedule_save()
+        stopped_smart = False
+        if activation.owner_kind is not SceneKind.SMART:
+            stopped_smart = self._smart_scenes.stop_zone(zone_id)
         try:
             lamps = async_zone_lamps(self.hass, activation.zone, include_unavailable=True)
         except HomeAssistantError:
@@ -909,6 +995,8 @@ class ZhaScenesManager:
                 activation.owner_key,
                 activation.context,
             )
+        if activation.owner_kind is not SceneKind.SMART and (was_smart or stopped_smart):
+            async_dispatcher_send(self.hass, SIGNAL_SMART_SCENE_SLOT.format(zone_id), None)
 
     @callback
     def _finish_dispatch(self, activation: Activation, outcome: ActivationOutcome | None) -> None:
@@ -958,7 +1046,8 @@ class ZhaScenesManager:
     ) -> ActivationOutcome:
         """Return what the active scene of a zone set its lamps to, from its definition."""
         key, kind = record.active_key, record.active_kind
-        if kind is SceneKind.SMART and record.smart_slot_scene is not None:
+        is_smart = kind is SceneKind.SMART
+        if is_smart and record.smart_slot_scene is not None:
             key = record.smart_slot_scene
             kind = self.resolve_scene_kind(zone, key)
         if key is None:
@@ -979,8 +1068,9 @@ class ZhaScenesManager:
                 animating=frozenset(lamp.entity_id for lamp in lamps if lamp.hue_effects),
             )
         if kind is SceneKind.PALETTE and (palette := self.palettes.get(key)) is not None:
-            # dynamic lamps animate unless the start found none that could
-            animate = record.dynamic is not False
+            # dynamic lamps animate unless the start found none that could; smart scenes recall
+            # palette slots statically unless a record explicitly states dynamic=True
+            animate = record.dynamic is True if is_smart else record.dynamic is not False
             return ActivationOutcome(
                 targets=assign_targets(lamps, zone.clusters, palette),
                 animating=frozenset(

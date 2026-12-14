@@ -92,7 +92,7 @@
       },
       "zone_scenes": {
         "title": "Scenes of the zone",
-        "description": "Choose the standard scenes, Hue effects and dynamic scenes the zone offers. It always offers its saved scenes. When the zone tracks manual changes, it stops showing its scene once all its lamps are switched off or something else changes their colour.",
+        "description": "Choose the smart scenes, standard scenes, Hue effects and dynamic scenes the zone offers. It always offers its saved scenes. When the zone tracks manual changes, it stops showing its scene once all its lamps are switched off or something else changes their colour.",
         "data": {
           "scenes": "Scenes",
           "track_manual_changes": "Track manual changes"
@@ -308,6 +308,9 @@
       "glowing_grins": {
         "name": "Glowing grins"
       },
+      "golden_hours": {
+        "name": "Golden hours"
+      },
       "golden_pond": {
         "name": "Golden pond"
       },
@@ -394,6 +397,12 @@
       },
       "narcissa": {
         "name": "Narcissa"
+      },
+      "natural_light": {
+        "name": "Natural light"
+      },
+      "natures_colours": {
+        "name": "Nature's colours"
       },
       "nebula": {
         "name": "Nebula"
@@ -627,6 +636,9 @@
         "state_attributes": {
           "previous_option": {
             "name": "Previous scene"
+          },
+          "smart_scene_slot": {
+            "name": "Current schedule scene"
           }
         }
       }
@@ -652,6 +664,9 @@
     },
     "invalid_color_preset": {
       "message": "This effect does not have that colour preset."
+    },
+    "invalid_smart_slot": {
+      "message": "Smart scene slot {scene} is not available or cannot be used in a schedule."
     }
   },
   "services": {

@@ -35,7 +35,7 @@ from homeassistant.util.color import color_RGB_to_xy, color_xy_to_RGB
 from homeassistant.util.ulid import ulid_now
 import probatio
 
-from .builtin import HUE_EFFECTS, STANDARD_SCENES
+from .builtin import HUE_EFFECTS, SMART_SCENES, STANDARD_SCENES
 from .const import CONF_CORRECTIONS, CONF_ZONES, DEFAULT_SPEED, DOMAIN, MIN_PALETTE_COLORS
 from .engine import CAPTURED_SCENE_IDS, CORRECTION_PIVOT
 from .models import CapturedScene, Lamp, Palette, PaletteColor, PaletteSource, ZoneConfig
@@ -297,6 +297,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             }
         )
         chosen = [
+            *(smart_key for smart_key in zone.smart_scenes if smart_key in SMART_SCENES),
             *zone.standard_scenes,
             *(effect_key for effect_key in zone.effects if effect_key in HUE_EFFECTS),
             *(palette_id for palette_id in zone.palettes if palette_id in palettes),
@@ -528,6 +529,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         :param zones: The zones whose saved scenes count.
         """
         taken = [
+            *self._manager.smart_scene_names().values(),
             *self._manager.standard_scene_names().values(),
             *self._manager.effect_names().values(),
             *(
@@ -696,9 +698,18 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
 
 def _stored_scene_ids(zone: ZoneConfig) -> set[int]:
     """Return the ids of the standard and saved scenes a zone stores in its lamps."""
-    return {STANDARD_SCENES[key].scene_id for key in zone.standard_scenes} | {
-        scene.scene_id for scene in zone.captured_scenes
+    smart_standard_ids = {
+        STANDARD_SCENES[slot.scene_key].scene_id
+        for smart_key in zone.smart_scenes
+        if (schedule := SMART_SCENES.get(smart_key)) is not None
+        for slot in schedule.slots
+        if slot.scene_key in STANDARD_SCENES
     }
+    return (
+        {STANDARD_SCENES[key].scene_id for key in zone.standard_scenes}
+        | smart_standard_ids
+        | {scene.scene_id for scene in zone.captured_scenes}
+    )
 
 
 def _parse_colors(text: str) -> list[tuple[float, float]]:

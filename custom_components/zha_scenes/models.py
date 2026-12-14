@@ -1,10 +1,17 @@
-"""Data models for palettes, standard and saved scenes, zones, zone states and lamps."""
+"""Data models for palettes, scenes, smart schedules, zones, zone states and lamps."""
 
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import Any
+
+# keys of the built-in smart scenes, in the order the zones offer them
+SMART_SCENE_KEYS = (
+    "natural_light",
+    "golden_hours",
+    "natures_colours",
+)
 
 # keys of the standard scenes, in the order the zones offer them
 STANDARD_SCENE_KEYS = (
@@ -57,6 +64,14 @@ class ActivationSource(StrEnum):
 
     USER = "user"
     SMART = "smart"
+
+
+class TimeSlotKind(StrEnum):
+    """How a smart scene slot's start time is anchored."""
+
+    TIME = "time"
+    SUNRISE = "sunrise"
+    SUNSET = "sunset"
 
 
 class LampKind(StrEnum):
@@ -209,6 +224,81 @@ class HueEffect:
 
 
 @dataclass(frozen=True, slots=True)
+class SmartSceneSlot:
+    """
+    One time slot of a smart scene schedule.
+
+    :param kind: Whether the slot starts at a fixed local clock time, sunrise or sunset.
+    :param scene_key: Key of the standard, saved or palette scene to activate for this slot.
+    :param hour: Local hour (0..23) when `kind` is `TimeSlotKind.TIME`.
+    :param minute: Local minute (0..59) when `kind` is `TimeSlotKind.TIME`.
+    :param offset_minutes: Signed offset in minutes from sunrise or sunset when `kind` is solar.
+    """
+
+    kind: TimeSlotKind
+    scene_key: str
+    hour: int = 0
+    minute: int = 0
+    offset_minutes: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON serializable dict with only the fields relevant to `kind`."""
+        data: dict[str, Any] = {
+            "kind": str(self.kind),
+            "scene_key": self.scene_key,
+        }
+        if self.kind is TimeSlotKind.TIME:
+            data["hour"] = self.hour
+            data["minute"] = self.minute
+        elif self.offset_minutes:
+            data["offset_minutes"] = self.offset_minutes
+        return data
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> SmartSceneSlot:
+        """Create from the stored dict."""
+        return cls(
+            kind=TimeSlotKind(data["kind"]),
+            scene_key=data["scene_key"],
+            hour=int(data.get("hour", 0)),
+            minute=int(data.get("minute", 0)),
+            offset_minutes=int(data.get("offset_minutes", 0)),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SmartSceneSchedule:
+    """
+    A 24-hour smart scene schedule made of ordered time slots.
+
+    :param key: Stable id, also the translation key of its name for built-in schedules.
+    :param slots: Time slots of the schedule, in canonical day order.
+    :param transition: Lead-in transition duration in seconds before each slot boundary.
+    """
+
+    key: str
+    slots: tuple[SmartSceneSlot, ...]
+    transition: int = 60
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON serializable dict."""
+        return {
+            "key": self.key,
+            "slots": [slot.to_dict() for slot in self.slots],
+            "transition": self.transition,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> SmartSceneSchedule:
+        """Create from the stored dict."""
+        return cls(
+            key=data["key"],
+            slots=tuple(SmartSceneSlot.from_dict(slot) for slot in data["slots"]),
+            transition=int(data.get("transition", 60)),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class LampState:
     """
     State of a lamp in a saved scene.
@@ -299,6 +389,8 @@ class ZoneConfig:
         integration makes the zone stop showing its scene.
     :param effects: Keys of the native Hue effects offered in the zone, in the order of
         `EFFECT_KEYS`.
+    :param smart_scenes: Keys of the smart scenes offered in the zone, in the order of
+        `SMART_SCENE_KEYS`.
     """
 
     group_id: int | None
@@ -310,6 +402,7 @@ class ZoneConfig:
     captured_scenes: list[CapturedScene] = field(default_factory=list)
     track_manual_changes: bool = True
     effects: list[str] = field(default_factory=list)
+    smart_scenes: list[str] = field(default_factory=list)
 
     @property
     def zone_id(self) -> str:
@@ -325,8 +418,9 @@ class ZoneConfig:
         """
         Return a JSON serializable dict.
 
-        Only a single-light zone has an IEEE, only a zone with effects stores `effects`, and
-        only a zone that ignores manual changes stores that choice.
+        Only a single-light zone has an IEEE, only a zone with effects or smart scenes stores
+        `effects` or `smart_scenes`, and only a zone that ignores manual changes stores that
+        choice.
         """
         data = asdict(self)
         data["captured_scenes"] = [scene.to_dict() for scene in self.captured_scenes]
@@ -336,6 +430,8 @@ class ZoneConfig:
             del data["track_manual_changes"]
         if not self.effects:
             del data["effects"]
+        if not self.smart_scenes:
+            del data["smart_scenes"]
         return data
 
     @classmethod
@@ -354,6 +450,11 @@ class ZoneConfig:
             ],
             track_manual_changes=bool(data.get("track_manual_changes", True)),
             effects=list(data.get("effects", [])),
+            smart_scenes=[
+                key
+                for key in dict.fromkeys(data.get("smart_scenes", []))
+                if key in SMART_SCENE_KEYS
+            ],
         )
 
 

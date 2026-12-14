@@ -1,4 +1,4 @@
-"""Per zone select entity to start a standard scene, saved scene, Hue effect or palette."""
+"""Per zone select entity to start a smart scene, standard scene, saved scene, effect or palette."""
 
 from __future__ import annotations
 
@@ -12,14 +12,21 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import ZhaScenesConfigEntry
-from .const import SIGNAL_LIBRARY_UPDATED, SIGNAL_ZONE_ACTIVATED, SIGNAL_ZONE_CLEARED
+from .const import (
+    SIGNAL_LIBRARY_UPDATED,
+    SIGNAL_SMART_SCENE_SLOT,
+    SIGNAL_ZONE_ACTIVATED,
+    SIGNAL_ZONE_CLEARED,
+)
 from .manager import ZhaScenesManager
-from .models import ZoneConfig
+from .models import SceneKind, ZoneConfig
 
 PARALLEL_UPDATES = 0
 
 # the option the zone showed before it was cleared or another scene started
 ATTR_PREVIOUS_OPTION = "previous_option"
+# the current schedule scene when a smart scene is active on the zone
+ATTR_SMART_SCENE_SLOT = "smart_scene_slot"
 
 
 async def async_setup_entry(
@@ -39,7 +46,7 @@ async def async_setup_entry(
 
 class ZoneSceneSelect(SelectEntity):
     """
-    The standard scenes, saved scenes, Hue effects and palettes of a zone; selecting starts one.
+    The smart scenes, standard scenes, saved scenes, effects and palettes of a zone.
 
     The state is the last started scene, from the zone's record: lamps do not report what
     they run. It is unknown once the zone's lamps are switched off or changed from outside,
@@ -85,14 +92,32 @@ class ZoneSceneSelect(SelectEntity):
                 self._handle_cleared,
             )
         )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_SMART_SCENE_SLOT.format(self._zone.zone_id),
+                self._handle_smart_scene_slot,
+            )
+        )
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return the option the zone showed before, while the zone still offers it."""
-        previous_key = self._manager.zone_record(self._zone.zone_id).previous_key
-        if previous_key is None or (label := self._labels.get(previous_key)) is None:
-            return None
-        return {ATTR_PREVIOUS_OPTION: label}
+        """Return the previous scene and, for a smart scene, the current schedule scene."""
+        record = self._manager.zone_record(self._zone.zone_id)
+        attributes: dict[str, Any] = {}
+        if (
+            record.previous_key is not None
+            and (previous := self._labels.get(record.previous_key)) is not None
+        ):
+            attributes[ATTR_PREVIOUS_OPTION] = previous
+        if (
+            record.active_kind is SceneKind.SMART
+            and record.smart_slot_scene is not None
+            and (slot_label := self._manager.scene_label(self._zone, record.smart_slot_scene))
+            is not None
+        ):
+            attributes[ATTR_SMART_SCENE_SLOT] = slot_label
+        return attributes or None
 
     async def async_select_option(self, option: str) -> None:
         """Start the selected scene with its default brightness, colour preset and speed."""
@@ -118,6 +143,11 @@ class ZoneSceneSelect(SelectEntity):
         if context is not None:
             self.async_set_context(context)
         self._attr_current_option = None
+        self.async_write_ha_state()
+
+    @callback
+    def _handle_smart_scene_slot(self, _slot_scene: str | None) -> None:
+        """Refresh the smart scene's current schedule scene attribute."""
         self.async_write_ha_state()
 
     @callback

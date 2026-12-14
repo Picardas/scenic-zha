@@ -12,10 +12,12 @@ from homeassistant.helpers import entity_registry as er
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 
-from custom_components.zha_scenes.builtin import PALETTES_FILE
+from custom_components.zha_scenes.builtin import PALETTES_FILE, STANDARD_SCENES
+from custom_components.zha_scenes.config_flow import _stored_scene_ids
 from custom_components.zha_scenes.const import CONF_CORRECTIONS, CONF_ZONES, DOMAIN
 from custom_components.zha_scenes.models import (
     EFFECT_KEYS,
+    SMART_SCENE_KEYS,
     STANDARD_SCENE_KEYS,
     LampKind,
     PaletteSource,
@@ -95,6 +97,12 @@ async def test_custom_palette_add_edit_delete(
         {"name": "candle", "colors": "#ff0000,#0000ff", "speed": 0.4, "brightness": 50},
     )
     assert result["errors"] == {"name": "name_taken"}
+    # nor the name of a smart scene
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {"name": "natural light", "colors": "#ff0000,#0000ff", "speed": 0.4, "brightness": 50},
+    )
+    assert result["errors"] == {"name": "name_taken"}
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {"name": "Renamed", "colors": "#ff0000,#0000ff,#00ff00", "speed": 1, "brightness": 20},
@@ -165,15 +173,17 @@ async def test_add_zone_with_cluster(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"light": "light.zone_group"}
     )
-    # a new zone first gets its scenes: the standard scenes (all chosen), then the Hue effects,
-    # then every palette by name (none chosen)
+    # a new zone first gets its scenes: smart scenes (none chosen), then standard scenes (all
+    # chosen), then Hue effects, then every palette by name (none chosen)
     assert result["step_id"] == "zone_scenes"
     options = _field(result, "scenes").config["options"]
-    assert [option["value"] for option in options[:10]] == list(STANDARD_SCENE_KEYS)
-    assert options[1]["label"] == "Relax"
-    assert [option["value"] for option in options[10:20]] == list(EFFECT_KEYS)
-    assert options[10]["label"] == "Candle"
-    labels = [option["label"] for option in options[20:]]
+    assert [option["value"] for option in options[:3]] == list(SMART_SCENE_KEYS)
+    assert options[0]["label"] == "Natural light"
+    assert [option["value"] for option in options[3:13]] == list(STANDARD_SCENE_KEYS)
+    assert options[4]["label"] == "Relax"
+    assert [option["value"] for option in options[13:23]] == list(EFFECT_KEYS)
+    assert options[13]["label"] == "Candle"
+    labels = [option["label"] for option in options[23:]]
     assert len(labels) == 134
     assert labels == sorted(labels, key=str.casefold)
     assert labels[:2] == ["Adrift", "Amber bloom"]
@@ -488,6 +498,25 @@ def test_menu_titles_take_no_placeholders(language: str) -> None:
         for step_id, step in steps
         if "menu_options" in step and "{" in step.get("title", "")
     ]
+
+
+def test_stored_scene_ids_keeps_standard_scenes_used_by_smart_scenes() -> None:
+    zone = ZoneConfig(
+        group_id=GROUP,
+        entity_id="light.zone_group",
+        standard_scenes=["dimmed"],
+        smart_scenes=["natural_light"],
+    )
+    expected_keys = ("dimmed", "nightlight", "energize", "concentrate", "read", "relax", "rest")
+    assert _stored_scene_ids(zone) == {STANDARD_SCENES[key].scene_id for key in expected_keys}
+    # palette-only smart scenes add no standard scene ids
+    palette_only = ZoneConfig(
+        group_id=GROUP,
+        entity_id="light.zone_group",
+        standard_scenes=[],
+        smart_scenes=["golden_hours", "natures_colours"],
+    )
+    assert _stored_scene_ids(palette_only) == set()
 
 
 def _field(result: dict, key: str) -> Any:
