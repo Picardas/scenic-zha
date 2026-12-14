@@ -161,8 +161,23 @@
   },
   "entity": {
     "scene": {
+      "adrift": {
+        "name": "Op drift"
+      },
       "amber_bloom": {
         "name": "Amberbloesem"
+      },
+      "amber_robin": {
+        "name": "Amberroodborstje"
+      },
+      "amethyst_valley": {
+        "name": "Amethistvallei"
+      },
+      "among_the_pines": {
+        "name": "Tussen de dennen"
+      },
+      "arctic_aurora": {
+        "name": "Noorderlicht"
       },
       "arise": {
         "name": "Opkomen"
@@ -173,8 +188,20 @@
       "babys_breath": {
         "name": "Gipskruid"
       },
+      "bahrain": {
+        "name": "Bahrein"
+      },
+      "beginnings": {
+        "name": "Nieuw begin"
+      },
+      "blood_moon": {
+        "name": "Bloedmaan"
+      },
       "blossom": {
         "name": "Bloesem"
+      },
+      "blue_lagoon": {
+        "name": "Blauwe lagune"
       },
       "blue_planet": {
         "name": "Blauwe planeet"
@@ -188,6 +215,18 @@
       "candle": {
         "name": "Kaars"
       },
+      "chinatown": {
+        "name": "Chinatown"
+      },
+      "city_of_love": {
+        "name": "Stad van de liefde"
+      },
+      "coastal_nights": {
+        "name": "Kustnachten"
+      },
+      "color_burst": {
+        "name": "Kleurenexplosie"
+      },
       "concentrate": {
         "name": "Concentreren"
       },
@@ -200,14 +239,26 @@
       "crocus": {
         "name": "Krokus"
       },
+      "crystalline": {
+        "name": "Kristalhelder"
+      },
       "daylight_bright": {
         "name": "Daglicht helder"
       },
       "dimmed": {
         "name": "Gedimd"
       },
+      "disturbia": {
+        "name": "Disturbia"
+      },
+      "downtown_drizzle": {
+        "name": "Motregen in de stad"
+      },
       "dreamy_dusk": {
         "name": "Dromerige schemering"
+      },
+      "emerald_flutter": {
+        "name": "Smaragden gefladder"
       },
       "emerald_isle": {
         "name": "Smaragden eiland"
@@ -218,20 +269,77 @@
       "energize": {
         "name": "Energie"
       },
+      "fairfax": {
+        "name": "Fairfax"
+      },
+      "fall_harvest": {
+        "name": "Herfstoogst"
+      },
+      "festive_fun": {
+        "name": "Feestplezier"
+      },
       "fire": {
         "name": "Haardvuur"
+      },
+      "first_light": {
+        "name": "Eerste licht"
       },
       "forest_adventure": {
         "name": "Bosavontuur"
       },
+      "frosty_dawn": {
+        "name": "IJzige dageraad"
+      },
+      "fruity_popsicle": {
+        "name": "Fruitijsje"
+      },
+      "fuchsia_frost": {
+        "name": "Fuchsiavorst"
+      },
+      "galaxy": {
+        "name": "Melkweg"
+      },
       "glisten": {
         "name": "Glinsteren"
+      },
+      "glitz_and_glam": {
+        "name": "Glitter en glamour"
+      },
+      "glowing_grins": {
+        "name": "Gloeiende grijnzen"
       },
       "golden_pond": {
         "name": "Gouden vijver"
       },
+      "golden_star": {
+        "name": "Gouden ster"
+      },
+      "hal": {
+        "name": "Hal"
+      },
+      "hazy_days": {
+        "name": "Nevelige dagen"
+      },
+      "hocus_pocus": {
+        "name": "Hocus pocus"
+      },
+      "honolulu": {
+        "name": "Honolulu"
+      },
+      "horizon": {
+        "name": "Horizon"
+      },
       "ibiza": {
         "name": "Ibiza"
+      },
+      "icy_glow": {
+        "name": "IJzige gloed"
+      },
+      "island_warmth": {
+        "name": "Eilandwarmte"
+      },
+      "jolly": {
+        "name": "Vrolijk"
       },
       "juicy_watermelon": {
         "name": "Sappige watermeloen"
@@ -239,23 +347,53 @@
       "lake_mist": {
         "name": "Meermist"
       },
+      "lake_placid": {
+        "name": "Lake Placid"
+      },
       "lily": {
         "name": "Lily"
+      },
+      "lovebirds": {
+        "name": "Tortelduifjes"
       },
       "magneto": {
         "name": "Magneto"
       },
+      "majestic_morning": {
+        "name": "Majestueuze ochtend"
+      },
       "malibu_pink": {
         "name": "Malibu pink"
       },
+      "memento": {
+        "name": "Memento"
+      },
+      "meriete": {
+        "name": "Meriete"
+      },
       "miami": {
         "name": "Miami"
+      },
+      "midsummer_sun": {
+        "name": "Midzomerzon"
+      },
+      "midwinter": {
+        "name": "Midwinter"
       },
       "misty_ridge": {
         "name": "Mistige heuvelrug"
       },
       "moonlight": {
         "name": "Maanlicht"
+      },
+      "motown": {
+        "name": "Motown"
+      },
+      "mountain_breeze": {
+        "name": "Bergbries"
+      },
+      "narcissa": {
+        "name": "Narcissa"
       },
       "nebula": {
         "name": "Nevel"
@@ -266,14 +404,29 @@
       "nighttime": {
         "name": "'s Nachts"
       },
+      "november_haze": {
+        "name": "Novembernevel"
+      },
+      "nutcracker": {
+        "name": "Notenkraker"
+      },
       "ocean_dawn": {
         "name": "Oceaandageraad"
+      },
+      "ocean_escape": {
+        "name": "Ontsnapping naar zee"
       },
       "opal": {
         "name": "Opaal"
       },
       "orange_fields": {
         "name": "Oranje velden"
+      },
+      "osaka": {
+        "name": "Osaka"
+      },
+      "painted_sky": {
+        "name": "Geschilderde lucht"
       },
       "palm_beach": {
         "name": "Palm Beach"
@@ -284,11 +437,23 @@
       "pensive": {
         "name": "Peinzend"
       },
+      "phantom": {
+        "name": "Fantoom"
+      },
       "precious": {
         "name": "Precious"
       },
       "prism": {
         "name": "Prisma"
+      },
+      "promise": {
+        "name": "Belofte"
+      },
+      "pumpkin_patch": {
+        "name": "Pompoenveld"
+      },
+      "pumpkin_spice": {
+        "name": "Pompoenkruiden"
       },
       "read": {
         "name": "Lezen"
@@ -296,29 +461,68 @@
       "relax": {
         "name": "Ontspannen"
       },
+      "resplendent": {
+        "name": "Schitterend"
+      },
       "rest": {
         "name": "Rusten"
+      },
+      "rio": {
+        "name": "Rio"
       },
       "rolling_hills": {
         "name": "Glooiende heuvels"
       },
+      "rome": {
+        "name": "Rome"
+      },
+      "rosy_sparkle": {
+        "name": "Roze sprankeling"
+      },
       "ruby_glow": {
         "name": "Robijngloed"
+      },
+      "ruby_romance": {
+        "name": "Robijnen romantiek"
+      },
+      "sailing_away": {
+        "name": "Wegzeilen"
       },
       "santorini": {
         "name": "Santorini"
       },
+      "sao_paulo": {
+        "name": "São Paulo"
+      },
       "savanna_sunset": {
         "name": "Savanne zonsondergang"
+      },
+      "scarlet_dream": {
+        "name": "Scharlaken droom"
       },
       "shine": {
         "name": "Stralen"
       },
+      "silent_night": {
+        "name": "Stille nacht"
+      },
       "silverstone": {
         "name": "Silverstone"
       },
+      "singapore": {
+        "name": "Singapore"
+      },
       "sleepy": {
         "name": "Slaperig"
+      },
+      "smitten": {
+        "name": "Verliefd"
+      },
+      "snow_capped": {
+        "name": "Besneeuwde toppen"
+      },
+      "snow_sparkle": {
+        "name": "Sneeuwglinstering"
       },
       "soho": {
         "name": "Soho"
@@ -326,23 +530,65 @@
       "sparkle": {
         "name": "Sprankelen"
       },
+      "spellbound": {
+        "name": "In de ban"
+      },
+      "spring_blossom": {
+        "name": "Lentebloesem"
+      },
       "spring_lake": {
         "name": "Lentemeer"
+      },
+      "stadium": {
+        "name": "Stadion"
       },
       "starlight": {
         "name": "Sterrenlicht"
       },
+      "still_waters": {
+        "name": "Stille wateren"
+      },
       "storybook": {
         "name": "Sprookjesboek"
+      },
+      "summer_splash": {
+        "name": "Zomerse plons"
       },
       "sunbeam": {
         "name": "Zonnestraal"
       },
+      "sunday_morning": {
+        "name": "Zondagochtend"
+      },
       "sundown": {
         "name": "Ondergaande zon"
       },
+      "sunflare": {
+        "name": "Zonnevlam"
+      },
+      "sunset_allure": {
+        "name": "Avondgloren"
+      },
+      "suzuka": {
+        "name": "Suzuka"
+      },
+      "toil_and_trouble": {
+        "name": "Zwoegen en tobben"
+      },
       "tokyo": {
         "name": "Tokio"
+      },
+      "trick_or_treat": {
+        "name": "Snoep of je leven"
+      },
+      "tropical_twilight": {
+        "name": "Tropische schemering"
+      },
+      "tyrell": {
+        "name": "Tyrell"
+      },
+      "under_the_tree": {
+        "name": "Onder de boom"
       },
       "underwater": {
         "name": "Onderwater"
@@ -350,8 +596,29 @@
       "unwind": {
         "name": "Ontladen"
       },
+      "valley_dawn": {
+        "name": "Dageraad in de vallei"
+      },
       "vapor_wave": {
         "name": "Dampgolf"
+      },
+      "warm_embrace": {
+        "name": "Warme omhelzing"
+      },
+      "winter_beauty": {
+        "name": "Winterpracht"
+      },
+      "winter_mountain": {
+        "name": "Winterberg"
+      },
+      "witching_hour": {
+        "name": "Heksenuur"
+      },
+      "woodland_toadstool": {
+        "name": "Bospaddenstoel"
+      },
+      "zandvoort": {
+        "name": "Zandvoort"
       }
     },
     "select": {

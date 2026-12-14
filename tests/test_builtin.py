@@ -43,13 +43,16 @@ SCENE_REGISTRIES: tuple[Mapping[str, object], ...] = (STANDARD_SCENES, HUE_EFFEC
 async def test_builtin_palettes(hass: HomeAssistant) -> None:
     palettes = await async_builtin_palettes(hass)
 
-    assert len(palettes) == 44
+    assert len(palettes) == 133
     for palette_id, palette in palettes.items():
         assert palette.palette_id == palette_id == slugify(palette.name.replace("'", ""))
         assert palette.source is PaletteSource.BUILTIN
         assert MIN_PALETTE_COLORS <= len(palette.colors) <= MAX_PALETTE_COLORS
         assert 0 < palette.speed <= 1
-        assert all(0 < color.brightness <= 100 for color in palette.colors)
+        assert all(
+            0 <= color.x <= 1 and 0 <= color.y <= 1 and 0 < color.brightness <= 100
+            for color in palette.colors
+        )
         # white lamps show the palette's colour temperature
         assert palette.color_temperature is not None
         assert 153 <= palette.color_temperature.mirek <= 500
@@ -129,7 +132,7 @@ def test_every_scene_is_named_in_each_language() -> None:
 
 async def test_scene_names(hass: HomeAssistant) -> None:
     dutch = await async_scene_names(hass, "nl")
-    assert len(dutch) == 64
+    assert len(dutch) == 153
     assert dutch["rolling_hills"] == "Glooiende heuvels"
     assert dutch["babys_breath"] == "Gipskruid"
     assert dutch["cool_bright"] == "Koel helder"

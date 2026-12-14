@@ -174,9 +174,9 @@ async def test_add_zone_with_cluster(
     assert [option["value"] for option in options[10:20]] == list(EFFECT_KEYS)
     assert options[10]["label"] == "Candle"
     labels = [option["label"] for option in options[20:]]
-    assert len(labels) == 45
+    assert len(labels) == 134
     assert labels == sorted(labels, key=str.casefold)
-    assert labels[:2] == ["Amber bloom", "Arise"]
+    assert labels[:2] == ["Adrift", "Amber bloom"]
     assert "Mine" in labels
     assert get_schema_suggested_value(result["data_schema"].schema, "scenes") == list(
         STANDARD_SCENE_KEYS

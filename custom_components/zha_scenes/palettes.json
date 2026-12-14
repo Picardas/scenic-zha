@@ -1,5 +1,18 @@
 [
   {
+    "palette_id": "adrift",
+    "name": "Adrift",
+    "colors": [
+      {"x": 0.1547, "y": 0.1045, "brightness": 64.96},
+      {"x": 0.2044, "y": 0.164, "brightness": 64.96},
+      {"x": 0.4802, "y": 0.3112, "brightness": 64.96},
+      {"x": 0.1743, "y": 0.1333, "brightness": 64.96},
+      {"x": 0.2789, "y": 0.2025, "brightness": 64.96}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 64.96}
+  },
+  {
     "palette_id": "amber_bloom",
     "name": "Amber bloom",
     "colors": [
@@ -11,6 +24,58 @@
     ],
     "speed": 0.6031746,
     "color_temperature": {"mirek": 455, "brightness": 80.0}
+  },
+  {
+    "palette_id": "amber_robin",
+    "name": "Amber robin",
+    "colors": [
+      {"x": 0.5954, "y": 0.3805, "brightness": 75.2},
+      {"x": 0.4645, "y": 0.4167, "brightness": 75.2},
+      {"x": 0.5271, "y": 0.4166, "brightness": 75.2},
+      {"x": 0.5064, "y": 0.4399, "brightness": 75.2},
+      {"x": 0.4288, "y": 0.3977, "brightness": 75.2}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 464, "brightness": 75.2}
+  },
+  {
+    "palette_id": "amethyst_valley",
+    "name": "Amethyst valley",
+    "colors": [
+      {"x": 0.2977, "y": 0.2444, "brightness": 94.09},
+      {"x": 0.25, "y": 0.1781, "brightness": 94.09},
+      {"x": 0.2278, "y": 0.1424, "brightness": 94.09},
+      {"x": 0.2752, "y": 0.2042, "brightness": 94.09},
+      {"x": 0.2883, "y": 0.2235, "brightness": 94.09}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 154, "brightness": 94.09}
+  },
+  {
+    "palette_id": "among_the_pines",
+    "name": "Among the pines",
+    "colors": [
+      {"x": 0.3932, "y": 0.2298, "brightness": 50.79},
+      {"x": 0.5644, "y": 0.3754, "brightness": 50.79},
+      {"x": 0.4599, "y": 0.3885, "brightness": 50.79},
+      {"x": 0.1706, "y": 0.0855, "brightness": 50.79},
+      {"x": 0.1929, "y": 0.108, "brightness": 50.79}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 328, "brightness": 50.79}
+  },
+  {
+    "palette_id": "arctic_aurora",
+    "name": "Arctic aurora",
+    "colors": [
+      {"x": 0.1868, "y": 0.3328, "brightness": 26.38},
+      {"x": 0.1581, "y": 0.1508, "brightness": 26.38},
+      {"x": 0.1541, "y": 0.0844, "brightness": 26.38},
+      {"x": 0.2072, "y": 0.4525, "brightness": 26.38},
+      {"x": 0.2359, "y": 0.3855, "brightness": 26.38}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 154, "brightness": 26.38}
   },
   {
     "palette_id": "arise",
@@ -52,6 +117,45 @@
     "color_temperature": {"mirek": 156, "brightness": 100.0}
   },
   {
+    "palette_id": "bahrain",
+    "name": "Bahrain",
+    "colors": [
+      {"x": 0.1708, "y": 0.2751, "brightness": 59.45},
+      {"x": 0.2245, "y": 0.2928, "brightness": 59.45},
+      {"x": 0.5334, "y": 0.4045, "brightness": 59.45},
+      {"x": 0.4785, "y": 0.3995, "brightness": 59.45},
+      {"x": 0.5896, "y": 0.3706, "brightness": 59.45}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 306, "brightness": 59.45}
+  },
+  {
+    "palette_id": "beginnings",
+    "name": "Beginnings",
+    "colors": [
+      {"x": 0.1587, "y": 0.1368, "brightness": 20.47},
+      {"x": 0.3537, "y": 0.2546, "brightness": 20.47},
+      {"x": 0.1914, "y": 0.1543, "brightness": 20.47},
+      {"x": 0.1652, "y": 0.1455, "brightness": 20.47},
+      {"x": 0.2726, "y": 0.2045, "brightness": 20.47}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 20.47}
+  },
+  {
+    "palette_id": "blood_moon",
+    "name": "Blood moon",
+    "colors": [
+      {"x": 0.3041, "y": 0.2368, "brightness": 20.47},
+      {"x": 0.1596, "y": 0.0684, "brightness": 20.47},
+      {"x": 0.3918, "y": 0.2958, "brightness": 20.47},
+      {"x": 0.1803, "y": 0.1298, "brightness": 20.47},
+      {"x": 0.4651, "y": 0.3463, "brightness": 20.47}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 154, "brightness": 20.47}
+  },
+  {
     "palette_id": "blossom",
     "name": "Blossom",
     "colors": [
@@ -63,6 +167,19 @@
     ],
     "speed": 0.6269841,
     "color_temperature": {"mirek": 335, "brightness": 80.0}
+  },
+  {
+    "palette_id": "blue_lagoon",
+    "name": "Blue lagoon",
+    "colors": [
+      {"x": 0.1623, "y": 0.3254, "brightness": 50.39},
+      {"x": 0.464, "y": 0.3618, "brightness": 50.39},
+      {"x": 0.24, "y": 0.3475, "brightness": 50.39},
+      {"x": 0.304, "y": 0.3777, "brightness": 50.39},
+      {"x": 0.3962, "y": 0.4341, "brightness": 50.39}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 160, "brightness": 50.39}
   },
   {
     "palette_id": "blue_planet",
@@ -91,6 +208,58 @@
     "color_temperature": {"mirek": 455, "brightness": 80.0}
   },
   {
+    "palette_id": "chinatown",
+    "name": "Chinatown",
+    "colors": [
+      {"x": 0.5685, "y": 0.4007, "brightness": 60.24},
+      {"x": 0.6752, "y": 0.3004, "brightness": 60.24},
+      {"x": 0.5649, "y": 0.3275, "brightness": 60.24},
+      {"x": 0.6545, "y": 0.295, "brightness": 60.24},
+      {"x": 0.6362, "y": 0.2999, "brightness": 60.24}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 396, "brightness": 60.24}
+  },
+  {
+    "palette_id": "city_of_love",
+    "name": "City of love",
+    "colors": [
+      {"x": 0.1532, "y": 0.0479, "brightness": 45.28},
+      {"x": 0.1569, "y": 0.1899, "brightness": 45.28},
+      {"x": 0.1543, "y": 0.0922, "brightness": 45.28},
+      {"x": 0.589, "y": 0.3719, "brightness": 45.28},
+      {"x": 0.5311, "y": 0.4235, "brightness": 45.28}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 154, "brightness": 45.28}
+  },
+  {
+    "palette_id": "coastal_nights",
+    "name": "Coastal nights",
+    "colors": [
+      {"x": 0.3944, "y": 0.204, "brightness": 64.96},
+      {"x": 0.2167, "y": 0.1343, "brightness": 64.96},
+      {"x": 0.4061, "y": 0.3293, "brightness": 64.96},
+      {"x": 0.4302, "y": 0.3957, "brightness": 64.96},
+      {"x": 0.3929, "y": 0.3903, "brightness": 64.96}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 280, "brightness": 64.96}
+  },
+  {
+    "palette_id": "color_burst",
+    "name": "Color burst",
+    "colors": [
+      {"x": 0.3188, "y": 0.1278, "brightness": 30.31},
+      {"x": 0.6495, "y": 0.288, "brightness": 30.31},
+      {"x": 0.5702, "y": 0.3307, "brightness": 30.31},
+      {"x": 0.1813, "y": 0.1037, "brightness": 30.31},
+      {"x": 0.4515, "y": 0.4742, "brightness": 30.31}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 30.31}
+  },
+  {
     "palette_id": "crocus",
     "name": "Crocus",
     "colors": [
@@ -102,6 +271,45 @@
     ],
     "speed": 0.6269841,
     "color_temperature": {"mirek": 310, "brightness": 80.0}
+  },
+  {
+    "palette_id": "crystalline",
+    "name": "Crystalline",
+    "colors": [
+      {"x": 0.3938, "y": 0.3119, "brightness": 33.07},
+      {"x": 0.4332, "y": 0.3513, "brightness": 33.07},
+      {"x": 0.1882, "y": 0.202, "brightness": 33.07},
+      {"x": 0.1659, "y": 0.1712, "brightness": 33.07},
+      {"x": 0.3373, "y": 0.2571, "brightness": 33.07}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 154, "brightness": 33.07}
+  },
+  {
+    "palette_id": "disturbia",
+    "name": "Disturbia",
+    "colors": [
+      {"x": 0.3864, "y": 0.1864, "brightness": 62.99},
+      {"x": 0.5305, "y": 0.261, "brightness": 62.99},
+      {"x": 0.6587, "y": 0.2924, "brightness": 62.99},
+      {"x": 0.2132, "y": 0.3113, "brightness": 62.99},
+      {"x": 0.1616, "y": 0.3754, "brightness": 62.99}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 378, "brightness": 62.99}
+  },
+  {
+    "palette_id": "downtown_drizzle",
+    "name": "Downtown drizzle",
+    "colors": [
+      {"x": 0.666, "y": 0.298, "brightness": 29.53},
+      {"x": 0.5028, "y": 0.2938, "brightness": 29.53},
+      {"x": 0.5633, "y": 0.3801, "brightness": 29.53},
+      {"x": 0.5184, "y": 0.4232, "brightness": 29.53},
+      {"x": 0.4251, "y": 0.4111, "brightness": 29.53}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 29.53}
   },
   {
     "palette_id": "dreamy_dusk",
@@ -117,6 +325,19 @@
     "color_temperature": {"mirek": 455, "brightness": 50.0}
   },
   {
+    "palette_id": "emerald_flutter",
+    "name": "Emerald flutter",
+    "colors": [
+      {"x": 0.2099, "y": 0.344, "brightness": 40.16},
+      {"x": 0.1695, "y": 0.3125, "brightness": 40.16},
+      {"x": 0.319, "y": 0.3996, "brightness": 40.16},
+      {"x": 0.1593, "y": 0.25, "brightness": 40.16},
+      {"x": 0.1569, "y": 0.1897, "brightness": 40.16}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 154, "brightness": 40.16}
+  },
+  {
     "palette_id": "emerald_isle",
     "name": "Emerald isle",
     "colors": [
@@ -128,6 +349,58 @@
     ],
     "speed": 0.6031746,
     "color_temperature": {"mirek": 305, "brightness": 75.0}
+  },
+  {
+    "palette_id": "fairfax",
+    "name": "Fairfax",
+    "colors": [
+      {"x": 0.6776, "y": 0.3015, "brightness": 62.2},
+      {"x": 0.1935, "y": 0.2353, "brightness": 62.2},
+      {"x": 0.613, "y": 0.3132, "brightness": 62.2},
+      {"x": 0.1583, "y": 0.2465, "brightness": 62.2},
+      {"x": 0.4818, "y": 0.321, "brightness": 62.2}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 62.2}
+  },
+  {
+    "palette_id": "fall_harvest",
+    "name": "Fall harvest",
+    "colors": [
+      {"x": 0.3359, "y": 0.4329, "brightness": 59.45},
+      {"x": 0.559, "y": 0.3908, "brightness": 59.45},
+      {"x": 0.5094, "y": 0.419, "brightness": 59.45},
+      {"x": 0.4786, "y": 0.429, "brightness": 59.45},
+      {"x": 0.441, "y": 0.4098, "brightness": 59.45}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 374, "brightness": 59.45}
+  },
+  {
+    "palette_id": "festive_fun",
+    "name": "Festive fun",
+    "colors": [
+      {"x": 0.1541, "y": 0.081, "brightness": 35.43},
+      {"x": 0.1778, "y": 0.0604, "brightness": 35.43},
+      {"x": 0.6206, "y": 0.3214, "brightness": 35.43},
+      {"x": 0.1949, "y": 0.0678, "brightness": 35.43},
+      {"x": 0.5967, "y": 0.3418, "brightness": 35.43}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 154, "brightness": 35.43}
+  },
+  {
+    "palette_id": "first_light",
+    "name": "First light",
+    "colors": [
+      {"x": 0.1649, "y": 0.1783, "brightness": 30.31},
+      {"x": 0.5373, "y": 0.4003, "brightness": 30.31},
+      {"x": 0.3135, "y": 0.2404, "brightness": 30.31},
+      {"x": 0.2135, "y": 0.1847, "brightness": 30.31},
+      {"x": 0.4134, "y": 0.2962, "brightness": 30.31}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 171, "brightness": 30.31}
   },
   {
     "palette_id": "forest_adventure",
@@ -143,6 +416,84 @@
     "color_temperature": {"mirek": 417, "brightness": 80.0}
   },
   {
+    "palette_id": "frosty_dawn",
+    "name": "Frosty dawn",
+    "colors": [
+      {"x": 0.4675, "y": 0.3769, "brightness": 79.92},
+      {"x": 0.439, "y": 0.3782, "brightness": 79.92},
+      {"x": 0.4221, "y": 0.386, "brightness": 79.92},
+      {"x": 0.387, "y": 0.4328, "brightness": 79.92},
+      {"x": 0.4013, "y": 0.4172, "brightness": 79.92}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 312, "brightness": 79.92}
+  },
+  {
+    "palette_id": "fruity_popsicle",
+    "name": "Fruity popsicle",
+    "colors": [
+      {"x": 0.5555, "y": 0.3219, "brightness": 79.53},
+      {"x": 0.4354, "y": 0.4081, "brightness": 79.53},
+      {"x": 0.4374, "y": 0.3546, "brightness": 79.53},
+      {"x": 0.4818, "y": 0.4563, "brightness": 79.53},
+      {"x": 0.3794, "y": 0.3712, "brightness": 79.53}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 403, "brightness": 79.53}
+  },
+  {
+    "palette_id": "fuchsia_frost",
+    "name": "Fuchsia frost",
+    "colors": [
+      {"x": 0.4478, "y": 0.2843, "brightness": 30.71},
+      {"x": 0.2188, "y": 0.1328, "brightness": 30.71},
+      {"x": 0.5385, "y": 0.2899, "brightness": 30.71},
+      {"x": 0.3732, "y": 0.2133, "brightness": 30.71},
+      {"x": 0.5241, "y": 0.3461, "brightness": 30.71}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 30.71}
+  },
+  {
+    "palette_id": "galaxy",
+    "name": "Galaxy",
+    "colors": [
+      {"x": 0.4412, "y": 0.279, "brightness": 25.2},
+      {"x": 0.4845, "y": 0.2799, "brightness": 25.2},
+      {"x": 0.3502, "y": 0.1943, "brightness": 25.2},
+      {"x": 0.4844, "y": 0.2608, "brightness": 25.2},
+      {"x": 0.5351, "y": 0.3287, "brightness": 25.2}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 25.2}
+  },
+  {
+    "palette_id": "glitz_and_glam",
+    "name": "Glitz and glam",
+    "colors": [
+      {"x": 0.45, "y": 0.198, "brightness": 50.39},
+      {"x": 0.5856, "y": 0.3736, "brightness": 50.39},
+      {"x": 0.4007, "y": 0.2296, "brightness": 50.39},
+      {"x": 0.4469, "y": 0.273, "brightness": 50.39},
+      {"x": 0.5565, "y": 0.3924, "brightness": 50.39}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 50.39}
+  },
+  {
+    "palette_id": "glowing_grins",
+    "name": "Glowing grins",
+    "colors": [
+      {"x": 0.6571, "y": 0.2954, "brightness": 47.24},
+      {"x": 0.5353, "y": 0.4035, "brightness": 47.24},
+      {"x": 0.5939, "y": 0.379, "brightness": 47.24},
+      {"x": 0.6309, "y": 0.3339, "brightness": 47.24},
+      {"x": 0.3134, "y": 0.5923, "brightness": 47.24}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 47.24}
+  },
+  {
     "palette_id": "golden_pond",
     "name": "Golden pond",
     "colors": [
@@ -156,6 +507,84 @@
     "color_temperature": {"mirek": 455, "brightness": 65.0}
   },
   {
+    "palette_id": "golden_star",
+    "name": "Golden star",
+    "colors": [
+      {"x": 0.6813, "y": 0.3034, "brightness": 46.06},
+      {"x": 0.4812, "y": 0.4456, "brightness": 46.06},
+      {"x": 0.5717, "y": 0.3975, "brightness": 46.06},
+      {"x": 0.5057, "y": 0.4345, "brightness": 46.06},
+      {"x": 0.6233, "y": 0.3222, "brightness": 46.06}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 46.06}
+  },
+  {
+    "palette_id": "hal",
+    "name": "Hal",
+    "colors": [
+      {"x": 0.5953, "y": 0.3092, "brightness": 75.98},
+      {"x": 0.1589, "y": 0.2701, "brightness": 75.98},
+      {"x": 0.2135, "y": 0.2508, "brightness": 75.98},
+      {"x": 0.4846, "y": 0.4442, "brightness": 75.98},
+      {"x": 0.5641, "y": 0.3328, "brightness": 75.98}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 352, "brightness": 75.98}
+  },
+  {
+    "palette_id": "hazy_days",
+    "name": "Hazy days",
+    "colors": [
+      {"x": 0.4228, "y": 0.4112, "brightness": 87.01},
+      {"x": 0.4832, "y": 0.4251, "brightness": 87.01},
+      {"x": 0.4451, "y": 0.4199, "brightness": 87.01},
+      {"x": 0.4981, "y": 0.4249, "brightness": 87.01},
+      {"x": 0.4625, "y": 0.4217, "brightness": 87.01}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 365, "brightness": 87.01}
+  },
+  {
+    "palette_id": "hocus_pocus",
+    "name": "Hocus pocus",
+    "colors": [
+      {"x": 0.1969, "y": 0.0688, "brightness": 45.28},
+      {"x": 0.5938, "y": 0.261, "brightness": 45.28},
+      {"x": 0.5535, "y": 0.4119, "brightness": 45.28},
+      {"x": 0.1664, "y": 0.5595, "brightness": 45.28},
+      {"x": 0.6915, "y": 0.3083, "brightness": 45.28}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 477, "brightness": 45.28}
+  },
+  {
+    "palette_id": "honolulu",
+    "name": "Honolulu",
+    "colors": [
+      {"x": 0.6364, "y": 0.2963, "brightness": 39.37},
+      {"x": 0.5753, "y": 0.3275, "brightness": 39.37},
+      {"x": 0.5636, "y": 0.3912, "brightness": 39.37},
+      {"x": 0.4759, "y": 0.4283, "brightness": 39.37},
+      {"x": 0.5727, "y": 0.3587, "brightness": 39.37}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 39.37}
+  },
+  {
+    "palette_id": "horizon",
+    "name": "Horizon",
+    "colors": [
+      {"x": 0.1731, "y": 0.1978, "brightness": 50.39},
+      {"x": 0.5182, "y": 0.4136, "brightness": 50.39},
+      {"x": 0.2779, "y": 0.2188, "brightness": 50.39},
+      {"x": 0.1811, "y": 0.1979, "brightness": 50.39},
+      {"x": 0.5247, "y": 0.3877, "brightness": 50.39}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 188, "brightness": 50.39}
+  },
+  {
     "palette_id": "ibiza",
     "name": "Ibiza",
     "colors": [
@@ -167,6 +596,45 @@
     ],
     "speed": 0.6904761,
     "color_temperature": {"mirek": 417, "brightness": 49.0}
+  },
+  {
+    "palette_id": "icy_glow",
+    "name": "Icy glow",
+    "colors": [
+      {"x": 0.4687, "y": 0.3722, "brightness": 59.84},
+      {"x": 0.5218, "y": 0.3881, "brightness": 59.84},
+      {"x": 0.368, "y": 0.3739, "brightness": 59.84},
+      {"x": 0.4722, "y": 0.4174, "brightness": 59.84},
+      {"x": 0.4343, "y": 0.4121, "brightness": 59.84}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 378, "brightness": 59.84}
+  },
+  {
+    "palette_id": "island_warmth",
+    "name": "Island warmth",
+    "colors": [
+      {"x": 0.5491, "y": 0.3876, "brightness": 60.24},
+      {"x": 0.4348, "y": 0.3526, "brightness": 60.24},
+      {"x": 0.4815, "y": 0.3629, "brightness": 60.24},
+      {"x": 0.469, "y": 0.4167, "brightness": 60.24},
+      {"x": 0.4374, "y": 0.3994, "brightness": 60.24}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 441, "brightness": 60.24}
+  },
+  {
+    "palette_id": "jolly",
+    "name": "Jolly",
+    "colors": [
+      {"x": 0.4925, "y": 0.4286, "brightness": 40.16},
+      {"x": 0.5925, "y": 0.3248, "brightness": 40.16},
+      {"x": 0.189, "y": 0.5028, "brightness": 40.16},
+      {"x": 0.1559, "y": 0.1524, "brightness": 40.16},
+      {"x": 0.4667, "y": 0.238, "brightness": 40.16}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 275, "brightness": 40.16}
   },
   {
     "palette_id": "juicy_watermelon",
@@ -195,6 +663,19 @@
     "color_temperature": {"mirek": 286, "brightness": 65.0}
   },
   {
+    "palette_id": "lake_placid",
+    "name": "Lake Placid",
+    "colors": [
+      {"x": 0.4216, "y": 0.3347, "brightness": 30.31},
+      {"x": 0.5135, "y": 0.348, "brightness": 30.31},
+      {"x": 0.4656, "y": 0.3479, "brightness": 30.31},
+      {"x": 0.2444, "y": 0.253, "brightness": 30.31},
+      {"x": 0.194, "y": 0.1927, "brightness": 30.31}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 274, "brightness": 30.31}
+  },
+  {
     "palette_id": "lily",
     "name": "Lily",
     "colors": [
@@ -206,6 +687,19 @@
     ],
     "speed": 0.6031746,
     "color_temperature": {"mirek": 400, "brightness": 80.0}
+  },
+  {
+    "palette_id": "lovebirds",
+    "name": "Lovebirds",
+    "colors": [
+      {"x": 0.5528, "y": 0.3806, "brightness": 39.76},
+      {"x": 0.5787, "y": 0.393, "brightness": 39.76},
+      {"x": 0.5149, "y": 0.4116, "brightness": 39.76},
+      {"x": 0.5014, "y": 0.4153, "brightness": 39.76},
+      {"x": 0.5202, "y": 0.4369, "brightness": 39.76}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 39.76}
   },
   {
     "palette_id": "magneto",
@@ -221,6 +715,19 @@
     "color_temperature": {"mirek": 370, "brightness": 88.0}
   },
   {
+    "palette_id": "majestic_morning",
+    "name": "Majestic morning",
+    "colors": [
+      {"x": 0.3979, "y": 0.413, "brightness": 57.09},
+      {"x": 0.5471, "y": 0.3588, "brightness": 57.09},
+      {"x": 0.4741, "y": 0.43, "brightness": 57.09},
+      {"x": 0.4659, "y": 0.3561, "brightness": 57.09},
+      {"x": 0.1879, "y": 0.0644, "brightness": 57.09}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 383, "brightness": 57.09}
+  },
+  {
     "palette_id": "malibu_pink",
     "name": "Malibu pink",
     "colors": [
@@ -234,6 +741,32 @@
     "color_temperature": {"mirek": 455, "brightness": 80.0}
   },
   {
+    "palette_id": "memento",
+    "name": "Memento",
+    "colors": [
+      {"x": 0.1554, "y": 0.0996, "brightness": 40.16},
+      {"x": 0.1729, "y": 0.146, "brightness": 40.16},
+      {"x": 0.4964, "y": 0.4542, "brightness": 40.16},
+      {"x": 0.1824, "y": 0.0807, "brightness": 40.16},
+      {"x": 0.1671, "y": 0.0853, "brightness": 40.16}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 40.16}
+  },
+  {
+    "palette_id": "meriete",
+    "name": "Meriete",
+    "colors": [
+      {"x": 0.4636, "y": 0.4138, "brightness": 79.92},
+      {"x": 0.1685, "y": 0.055, "brightness": 79.92},
+      {"x": 0.2943, "y": 0.1842, "brightness": 79.92},
+      {"x": 0.1547, "y": 0.1072, "brightness": 79.92},
+      {"x": 0.2092, "y": 0.1108, "brightness": 79.92}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 79.92}
+  },
+  {
     "palette_id": "miami",
     "name": "Miami",
     "colors": [
@@ -245,6 +778,32 @@
     ],
     "speed": 0.7301587,
     "color_temperature": {"mirek": 430, "brightness": 75.31}
+  },
+  {
+    "palette_id": "midsummer_sun",
+    "name": "Midsummer sun",
+    "colors": [
+      {"x": 0.4134, "y": 0.4353, "brightness": 98.82},
+      {"x": 0.4351, "y": 0.4367, "brightness": 98.82},
+      {"x": 0.5247, "y": 0.4185, "brightness": 98.82},
+      {"x": 0.4532, "y": 0.4353, "brightness": 98.82},
+      {"x": 0.4849, "y": 0.4339, "brightness": 98.82}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 353, "brightness": 98.82}
+  },
+  {
+    "palette_id": "midwinter",
+    "name": "Midwinter",
+    "colors": [
+      {"x": 0.2636, "y": 0.2755, "brightness": 88.98},
+      {"x": 0.2221, "y": 0.2196, "brightness": 88.98},
+      {"x": 0.2636, "y": 0.2508, "brightness": 88.98},
+      {"x": 0.2377, "y": 0.2547, "brightness": 88.98},
+      {"x": 0.2091, "y": 0.1898, "brightness": 88.98}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 154, "brightness": 88.98}
   },
   {
     "palette_id": "misty_ridge",
@@ -270,6 +829,45 @@
     ],
     "speed": 0.6031746,
     "color_temperature": {"mirek": 270, "brightness": 20.0}
+  },
+  {
+    "palette_id": "motown",
+    "name": "Motown",
+    "colors": [
+      {"x": 0.1496, "y": 0.2022, "brightness": 53.15},
+      {"x": 0.1545, "y": 0.0715, "brightness": 53.15},
+      {"x": 0.1532, "y": 0.0476, "brightness": 53.15},
+      {"x": 0.1577, "y": 0.3037, "brightness": 53.15},
+      {"x": 0.1561, "y": 0.1586, "brightness": 53.15}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 53.15}
+  },
+  {
+    "palette_id": "mountain_breeze",
+    "name": "Mountain breeze",
+    "colors": [
+      {"x": 0.2361, "y": 0.2152, "brightness": 60.24},
+      {"x": 0.2557, "y": 0.2325, "brightness": 60.24},
+      {"x": 0.4271, "y": 0.4073, "brightness": 60.24},
+      {"x": 0.2238, "y": 0.2028, "brightness": 60.24},
+      {"x": 0.3836, "y": 0.3413, "brightness": 60.24}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 154, "brightness": 60.24}
+  },
+  {
+    "palette_id": "narcissa",
+    "name": "Narcissa",
+    "colors": [
+      {"x": 0.5916, "y": 0.3833, "brightness": 90.16},
+      {"x": 0.485, "y": 0.4543, "brightness": 90.16},
+      {"x": 0.5475, "y": 0.4151, "brightness": 90.16},
+      {"x": 0.4451, "y": 0.4556, "brightness": 90.16},
+      {"x": 0.4759, "y": 0.4481, "brightness": 90.16}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 442, "brightness": 90.16}
   },
   {
     "palette_id": "nebula",
@@ -298,6 +896,32 @@
     "color_temperature": {"mirek": 500, "brightness": 6.35}
   },
   {
+    "palette_id": "november_haze",
+    "name": "November haze",
+    "colors": [
+      {"x": 0.242, "y": 0.1755, "brightness": 55.12},
+      {"x": 0.518, "y": 0.41, "brightness": 55.12},
+      {"x": 0.5182, "y": 0.3734, "brightness": 55.12},
+      {"x": 0.5393, "y": 0.3518, "brightness": 55.12},
+      {"x": 0.4575, "y": 0.4031, "brightness": 55.12}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 471, "brightness": 55.12}
+  },
+  {
+    "palette_id": "nutcracker",
+    "name": "Nutcracker",
+    "colors": [
+      {"x": 0.1593, "y": 0.2346, "brightness": 40.16},
+      {"x": 0.445, "y": 0.448, "brightness": 40.16},
+      {"x": 0.5393, "y": 0.4205, "brightness": 40.16},
+      {"x": 0.1553, "y": 0.0903, "brightness": 40.16},
+      {"x": 0.1995, "y": 0.4599, "brightness": 40.16}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 154, "brightness": 40.16}
+  },
+  {
     "palette_id": "ocean_dawn",
     "name": "Ocean dawn",
     "colors": [
@@ -311,6 +935,19 @@
     "color_temperature": {"mirek": 270, "brightness": 84.0}
   },
   {
+    "palette_id": "ocean_escape",
+    "name": "Ocean escape",
+    "colors": [
+      {"x": 0.2855, "y": 0.4152, "brightness": 100.0},
+      {"x": 0.3323, "y": 0.3538, "brightness": 100.0},
+      {"x": 0.4155, "y": 0.379, "brightness": 100.0},
+      {"x": 0.2824, "y": 0.3083, "brightness": 100.0},
+      {"x": 0.3586, "y": 0.3677, "brightness": 100.0}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 185, "brightness": 100.0}
+  },
+  {
     "palette_id": "orange_fields",
     "name": "Orange fields",
     "colors": [
@@ -322,6 +959,32 @@
     ],
     "speed": 0.6269841,
     "color_temperature": {"mirek": 455, "brightness": 80.0}
+  },
+  {
+    "palette_id": "osaka",
+    "name": "Osaka",
+    "colors": [
+      {"x": 0.6258, "y": 0.3652, "brightness": 36.22},
+      {"x": 0.5532, "y": 0.2547, "brightness": 36.22},
+      {"x": 0.513, "y": 0.4237, "brightness": 36.22},
+      {"x": 0.5935, "y": 0.308, "brightness": 36.22},
+      {"x": 0.4519, "y": 0.2677, "brightness": 36.22}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 36.22}
+  },
+  {
+    "palette_id": "painted_sky",
+    "name": "Painted sky",
+    "colors": [
+      {"x": 0.391, "y": 0.251, "brightness": 79.92},
+      {"x": 0.2214, "y": 0.1211, "brightness": 79.92},
+      {"x": 0.4707, "y": 0.3508, "brightness": 79.92},
+      {"x": 0.6206, "y": 0.3615, "brightness": 79.92},
+      {"x": 0.3106, "y": 0.1839, "brightness": 79.92}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 79.92}
   },
   {
     "palette_id": "palm_beach",
@@ -363,6 +1026,19 @@
     "color_temperature": {"mirek": 448, "brightness": 56.0}
   },
   {
+    "palette_id": "phantom",
+    "name": "Phantom",
+    "colors": [
+      {"x": 0.2258, "y": 0.3244, "brightness": 40.16},
+      {"x": 0.5217, "y": 0.3592, "brightness": 40.16},
+      {"x": 0.1597, "y": 0.2673, "brightness": 40.16},
+      {"x": 0.1568, "y": 0.1681, "brightness": 40.16},
+      {"x": 0.4281, "y": 0.3412, "brightness": 40.16}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 154, "brightness": 40.16}
+  },
+  {
     "palette_id": "precious",
     "name": "Precious",
     "colors": [
@@ -374,6 +1050,71 @@
     ],
     "speed": 0.6269841,
     "color_temperature": {"mirek": 324, "brightness": 80.0}
+  },
+  {
+    "palette_id": "promise",
+    "name": "Promise",
+    "colors": [
+      {"x": 0.1918, "y": 0.2296, "brightness": 50.39},
+      {"x": 0.512, "y": 0.318, "brightness": 50.39},
+      {"x": 0.2829, "y": 0.1872, "brightness": 50.39},
+      {"x": 0.3156, "y": 0.4254, "brightness": 50.39},
+      {"x": 0.4791, "y": 0.3551, "brightness": 50.39}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 235, "brightness": 50.39}
+  },
+  {
+    "palette_id": "pumpkin_patch",
+    "name": "Pumpkin patch",
+    "colors": [
+      {"x": 0.2256, "y": 0.3165, "brightness": 44.49},
+      {"x": 0.5374, "y": 0.3713, "brightness": 44.49},
+      {"x": 0.4734, "y": 0.3664, "brightness": 44.49},
+      {"x": 0.2694, "y": 0.3467, "brightness": 44.49},
+      {"x": 0.4602, "y": 0.4061, "brightness": 44.49}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 282, "brightness": 44.49}
+  },
+  {
+    "palette_id": "pumpkin_spice",
+    "name": "Pumpkin spice",
+    "colors": [
+      {"x": 0.5414, "y": 0.3972, "brightness": 70.08},
+      {"x": 0.5167, "y": 0.4023, "brightness": 70.08},
+      {"x": 0.4731, "y": 0.3797, "brightness": 70.08},
+      {"x": 0.4312, "y": 0.3706, "brightness": 70.08},
+      {"x": 0.3878, "y": 0.3747, "brightness": 70.08}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 428, "brightness": 70.08}
+  },
+  {
+    "palette_id": "resplendent",
+    "name": "Resplendent",
+    "colors": [
+      {"x": 0.4105, "y": 0.2205, "brightness": 30.31},
+      {"x": 0.5124, "y": 0.3609, "brightness": 30.31},
+      {"x": 0.2392, "y": 0.125, "brightness": 30.31},
+      {"x": 0.4661, "y": 0.2915, "brightness": 30.31},
+      {"x": 0.3223, "y": 0.1916, "brightness": 30.31}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 30.31}
+  },
+  {
+    "palette_id": "rio",
+    "name": "Rio",
+    "colors": [
+      {"x": 0.4692, "y": 0.4536, "brightness": 79.92},
+      {"x": 0.5353, "y": 0.2909, "brightness": 79.92},
+      {"x": 0.5527, "y": 0.2686, "brightness": 79.92},
+      {"x": 0.2588, "y": 0.1266, "brightness": 79.92},
+      {"x": 0.5473, "y": 0.3735, "brightness": 79.92}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 79.92}
   },
   {
     "palette_id": "rolling_hills",
@@ -389,6 +1130,32 @@
     "color_temperature": {"mirek": 415, "brightness": 45.0}
   },
   {
+    "palette_id": "rome",
+    "name": "Rome",
+    "colors": [
+      {"x": 0.3008, "y": 0.3836, "brightness": 88.98},
+      {"x": 0.4191, "y": 0.3684, "brightness": 88.98},
+      {"x": 0.433, "y": 0.4087, "brightness": 88.98},
+      {"x": 0.4739, "y": 0.4484, "brightness": 88.98},
+      {"x": 0.3797, "y": 0.3653, "brightness": 88.98}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 275, "brightness": 88.98}
+  },
+  {
+    "palette_id": "rosy_sparkle",
+    "name": "Rosy sparkle",
+    "colors": [
+      {"x": 0.4949, "y": 0.3565, "brightness": 38.19},
+      {"x": 0.4366, "y": 0.3393, "brightness": 38.19},
+      {"x": 0.4914, "y": 0.3119, "brightness": 38.19},
+      {"x": 0.4435, "y": 0.2571, "brightness": 38.19},
+      {"x": 0.3613, "y": 0.2005, "brightness": 38.19}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 38.19}
+  },
+  {
     "palette_id": "ruby_glow",
     "name": "Ruby glow",
     "colors": [
@@ -400,6 +1167,32 @@
     ],
     "speed": 0.6269841,
     "color_temperature": {"mirek": 370, "brightness": 40.0}
+  },
+  {
+    "palette_id": "ruby_romance",
+    "name": "Ruby romance",
+    "colors": [
+      {"x": 0.6488, "y": 0.2876, "brightness": 45.28},
+      {"x": 0.5417, "y": 0.3551, "brightness": 45.28},
+      {"x": 0.5992, "y": 0.2903, "brightness": 45.28},
+      {"x": 0.5822, "y": 0.3393, "brightness": 45.28},
+      {"x": 0.5079, "y": 0.3289, "brightness": 45.28}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 485, "brightness": 45.28}
+  },
+  {
+    "palette_id": "sailing_away",
+    "name": "Sailing away",
+    "colors": [
+      {"x": 0.4081, "y": 0.3467, "brightness": 82.68},
+      {"x": 0.3819, "y": 0.3588, "brightness": 82.68},
+      {"x": 0.3941, "y": 0.3585, "brightness": 82.68},
+      {"x": 0.2896, "y": 0.3114, "brightness": 82.68},
+      {"x": 0.3603, "y": 0.358, "brightness": 82.68}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 238, "brightness": 82.68}
   },
   {
     "palette_id": "santorini",
@@ -415,6 +1208,19 @@
     "color_temperature": {"mirek": 269, "brightness": 79.61}
   },
   {
+    "palette_id": "sao_paulo",
+    "name": "São Paulo",
+    "colors": [
+      {"x": 0.1934, "y": 0.4537, "brightness": 75.59},
+      {"x": 0.1859, "y": 0.2404, "brightness": 75.59},
+      {"x": 0.2996, "y": 0.4535, "brightness": 75.59},
+      {"x": 0.4154, "y": 0.4646, "brightness": 75.59},
+      {"x": 0.4421, "y": 0.4811, "brightness": 75.59}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 159, "brightness": 75.59}
+  },
+  {
     "palette_id": "savanna_sunset",
     "name": "Savanna sunset",
     "colors": [
@@ -428,6 +1234,19 @@
     "color_temperature": {"mirek": 455, "brightness": 58.0}
   },
   {
+    "palette_id": "scarlet_dream",
+    "name": "Scarlet dream",
+    "colors": [
+      {"x": 0.4059, "y": 0.2562, "brightness": 30.31},
+      {"x": 0.5652, "y": 0.3006, "brightness": 30.31},
+      {"x": 0.5177, "y": 0.269, "brightness": 30.31},
+      {"x": 0.5829, "y": 0.3333, "brightness": 30.31},
+      {"x": 0.4585, "y": 0.2636, "brightness": 30.31}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 30.31}
+  },
+  {
     "palette_id": "shine",
     "name": "Shine",
     "colors": [
@@ -438,6 +1257,19 @@
     ],
     "speed": 0.6269841,
     "color_temperature": {"mirek": 357, "brightness": 100.0}
+  },
+  {
+    "palette_id": "silent_night",
+    "name": "Silent night",
+    "colors": [
+      {"x": 0.4777, "y": 0.3856, "brightness": 38.19},
+      {"x": 0.4418, "y": 0.3496, "brightness": 38.19},
+      {"x": 0.5068, "y": 0.3702, "brightness": 38.19},
+      {"x": 0.5321, "y": 0.363, "brightness": 38.19},
+      {"x": 0.4658, "y": 0.3667, "brightness": 38.19}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 499, "brightness": 38.19}
   },
   {
     "palette_id": "silverstone",
@@ -453,6 +1285,19 @@
     "color_temperature": {"mirek": 277, "brightness": 59.74}
   },
   {
+    "palette_id": "singapore",
+    "name": "Singapore",
+    "colors": [
+      {"x": 0.1645, "y": 0.1023, "brightness": 75.59},
+      {"x": 0.4476, "y": 0.4542, "brightness": 75.59},
+      {"x": 0.4543, "y": 0.2814, "brightness": 75.59},
+      {"x": 0.2285, "y": 0.4292, "brightness": 75.59},
+      {"x": 0.1711, "y": 0.2357, "brightness": 75.59}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 154, "brightness": 75.59}
+  },
+  {
     "palette_id": "sleepy",
     "name": "Sleepy",
     "colors": [
@@ -464,6 +1309,45 @@
     ],
     "speed": 0.6269841,
     "color_temperature": {"mirek": 500, "brightness": 25.29}
+  },
+  {
+    "palette_id": "smitten",
+    "name": "Smitten",
+    "colors": [
+      {"x": 0.4746, "y": 0.2932, "brightness": 60.24},
+      {"x": 0.5347, "y": 0.3333, "brightness": 60.24},
+      {"x": 0.5285, "y": 0.3165, "brightness": 60.24},
+      {"x": 0.5353, "y": 0.3501, "brightness": 60.24},
+      {"x": 0.5508, "y": 0.3704, "brightness": 60.24}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 60.24}
+  },
+  {
+    "palette_id": "snow_capped",
+    "name": "Snow capped",
+    "colors": [
+      {"x": 0.4291, "y": 0.3163, "brightness": 55.12},
+      {"x": 0.1986, "y": 0.2219, "brightness": 55.12},
+      {"x": 0.5248, "y": 0.4083, "brightness": 55.12},
+      {"x": 0.2693, "y": 0.2824, "brightness": 55.12},
+      {"x": 0.3396, "y": 0.2358, "brightness": 55.12}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 230, "brightness": 55.12}
+  },
+  {
+    "palette_id": "snow_sparkle",
+    "name": "Snow sparkle",
+    "colors": [
+      {"x": 0.1623, "y": 0.4022, "brightness": 39.76},
+      {"x": 0.1838, "y": 0.1204, "brightness": 39.76},
+      {"x": 0.1532, "y": 0.0476, "brightness": 39.76},
+      {"x": 0.549, "y": 0.3849, "brightness": 39.76},
+      {"x": 0.6374, "y": 0.3447, "brightness": 39.76}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 197, "brightness": 39.76}
   },
   {
     "palette_id": "soho",
@@ -479,6 +1363,32 @@
     "color_temperature": {"mirek": 370, "brightness": 62.0}
   },
   {
+    "palette_id": "spellbound",
+    "name": "Spellbound",
+    "colors": [
+      {"x": 0.5447, "y": 0.4186, "brightness": 50.0},
+      {"x": 0.222, "y": 0.5446, "brightness": 50.0},
+      {"x": 0.1993, "y": 0.0703, "brightness": 50.0},
+      {"x": 0.2084, "y": 0.1209, "brightness": 50.0},
+      {"x": 0.306, "y": 0.568, "brightness": 50.0}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 154, "brightness": 50.0}
+  },
+  {
+    "palette_id": "spring_blossom",
+    "name": "Spring blossom",
+    "colors": [
+      {"x": 0.3517, "y": 0.3154, "brightness": 60.24},
+      {"x": 0.3744, "y": 0.2692, "brightness": 60.24},
+      {"x": 0.359, "y": 0.2925, "brightness": 60.24},
+      {"x": 0.514, "y": 0.3338, "brightness": 60.24},
+      {"x": 0.4435, "y": 0.2537, "brightness": 60.24}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 438, "brightness": 60.24}
+  },
+  {
     "palette_id": "spring_lake",
     "name": "Spring lake",
     "colors": [
@@ -490,6 +1400,19 @@
     ],
     "speed": 0.6269841,
     "color_temperature": {"mirek": 250, "brightness": 95.0}
+  },
+  {
+    "palette_id": "stadium",
+    "name": "Stadium",
+    "colors": [
+      {"x": 0.2516, "y": 0.3838, "brightness": 73.23},
+      {"x": 0.3838, "y": 0.5386, "brightness": 73.23},
+      {"x": 0.1979, "y": 0.1899, "brightness": 73.23},
+      {"x": 0.3607, "y": 0.4304, "brightness": 73.23},
+      {"x": 0.3826, "y": 0.5178, "brightness": 73.23}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 165, "brightness": 73.23}
   },
   {
     "palette_id": "starlight",
@@ -505,6 +1428,19 @@
     "color_temperature": {"mirek": 323, "brightness": 24.0}
   },
   {
+    "palette_id": "still_waters",
+    "name": "Still waters",
+    "colors": [
+      {"x": 0.4247, "y": 0.3033, "brightness": 68.11},
+      {"x": 0.3115, "y": 0.2261, "brightness": 68.11},
+      {"x": 0.2481, "y": 0.1608, "brightness": 68.11},
+      {"x": 0.3409, "y": 0.2472, "brightness": 68.11},
+      {"x": 0.3984, "y": 0.3182, "brightness": 68.11}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 231, "brightness": 68.11}
+  },
+  {
     "palette_id": "storybook",
     "name": "Storybook",
     "colors": [
@@ -516,6 +1452,32 @@
     ],
     "speed": 0.6269841,
     "color_temperature": {"mirek": 370, "brightness": 69.58}
+  },
+  {
+    "palette_id": "summer_splash",
+    "name": "Summer splash",
+    "colors": [
+      {"x": 0.4516, "y": 0.2303, "brightness": 75.2},
+      {"x": 0.3865, "y": 0.3606, "brightness": 75.2},
+      {"x": 0.4745, "y": 0.3121, "brightness": 75.2},
+      {"x": 0.413, "y": 0.3408, "brightness": 75.2},
+      {"x": 0.4054, "y": 0.3863, "brightness": 75.2}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 418, "brightness": 75.2}
+  },
+  {
+    "palette_id": "sunday_morning",
+    "name": "Sunday morning",
+    "colors": [
+      {"x": 0.3754, "y": 0.3602, "brightness": 68.11},
+      {"x": 0.4258, "y": 0.4104, "brightness": 68.11},
+      {"x": 0.4313, "y": 0.4348, "brightness": 68.11},
+      {"x": 0.3659, "y": 0.4529, "brightness": 68.11},
+      {"x": 0.403, "y": 0.382, "brightness": 68.11}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 267, "brightness": 68.11}
   },
   {
     "palette_id": "sundown",
@@ -531,6 +1493,58 @@
     "color_temperature": {"mirek": 359, "brightness": 50.0}
   },
   {
+    "palette_id": "sunflare",
+    "name": "Sunflare",
+    "colors": [
+      {"x": 0.2031, "y": 0.2342, "brightness": 79.92},
+      {"x": 0.481, "y": 0.4134, "brightness": 79.92},
+      {"x": 0.4448, "y": 0.3857, "brightness": 79.92},
+      {"x": 0.2556, "y": 0.2539, "brightness": 79.92},
+      {"x": 0.4967, "y": 0.414, "brightness": 79.92}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 260, "brightness": 79.92}
+  },
+  {
+    "palette_id": "sunset_allure",
+    "name": "Sunset allure",
+    "colors": [
+      {"x": 0.2394, "y": 0.1596, "brightness": 41.73},
+      {"x": 0.5881, "y": 0.3451, "brightness": 41.73},
+      {"x": 0.2827, "y": 0.189, "brightness": 41.73},
+      {"x": 0.559, "y": 0.3701, "brightness": 41.73},
+      {"x": 0.5363, "y": 0.3986, "brightness": 41.73}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 41.73}
+  },
+  {
+    "palette_id": "suzuka",
+    "name": "Suzuka",
+    "colors": [
+      {"x": 0.2242, "y": 0.0946, "brightness": 64.57},
+      {"x": 0.4485, "y": 0.3245, "brightness": 64.57},
+      {"x": 0.4634, "y": 0.2642, "brightness": 64.57},
+      {"x": 0.3481, "y": 0.1913, "brightness": 64.57},
+      {"x": 0.4195, "y": 0.445, "brightness": 64.57}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 396, "brightness": 64.57}
+  },
+  {
+    "palette_id": "toil_and_trouble",
+    "name": "Toil and trouble",
+    "colors": [
+      {"x": 0.6898, "y": 0.3075, "brightness": 44.88},
+      {"x": 0.6236, "y": 0.3551, "brightness": 44.88},
+      {"x": 0.568, "y": 0.389, "brightness": 44.88},
+      {"x": 0.1972, "y": 0.0689, "brightness": 44.88},
+      {"x": 0.2446, "y": 0.1235, "brightness": 44.88}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 386, "brightness": 44.88}
+  },
+  {
     "palette_id": "tokyo",
     "name": "Tokyo",
     "colors": [
@@ -542,6 +1556,58 @@
     ],
     "speed": 0.6904761,
     "color_temperature": {"mirek": 455, "brightness": 47.0}
+  },
+  {
+    "palette_id": "trick_or_treat",
+    "name": "Trick or treat",
+    "colors": [
+      {"x": 0.6049, "y": 0.3396, "brightness": 55.12},
+      {"x": 0.1544, "y": 0.0725, "brightness": 55.12},
+      {"x": 0.1768, "y": 0.0889, "brightness": 55.12},
+      {"x": 0.2239, "y": 0.0883, "brightness": 55.12},
+      {"x": 0.3786, "y": 0.2083, "brightness": 55.12}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 55.12}
+  },
+  {
+    "palette_id": "tropical_twilight",
+    "name": "Tropical twilight",
+    "colors": [
+      {"x": 0.363, "y": 0.2716, "brightness": 44.09},
+      {"x": 0.4731, "y": 0.3723, "brightness": 44.09},
+      {"x": 0.5813, "y": 0.3636, "brightness": 44.09},
+      {"x": 0.2412, "y": 0.1171, "brightness": 44.09},
+      {"x": 0.3044, "y": 0.1803, "brightness": 44.09}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 482, "brightness": 44.09}
+  },
+  {
+    "palette_id": "tyrell",
+    "name": "Tyrell",
+    "colors": [
+      {"x": 0.2267, "y": 0.0832, "brightness": 50.39},
+      {"x": 0.37, "y": 0.2328, "brightness": 50.39},
+      {"x": 0.3977, "y": 0.1832, "brightness": 50.39},
+      {"x": 0.1586, "y": 0.2579, "brightness": 50.39},
+      {"x": 0.257, "y": 0.1754, "brightness": 50.39}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 154, "brightness": 50.39}
+  },
+  {
+    "palette_id": "under_the_tree",
+    "name": "Under the tree",
+    "colors": [
+      {"x": 0.6777, "y": 0.3085, "brightness": 40.16},
+      {"x": 0.189, "y": 0.5037, "brightness": 40.16},
+      {"x": 0.1711, "y": 0.6741, "brightness": 40.16},
+      {"x": 0.5075, "y": 0.44, "brightness": 40.16},
+      {"x": 0.523, "y": 0.3581, "brightness": 40.16}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 265, "brightness": 40.16}
   },
   {
     "palette_id": "unwind",
@@ -557,6 +1623,19 @@
     "color_temperature": {"mirek": 500, "brightness": 44.75}
   },
   {
+    "palette_id": "valley_dawn",
+    "name": "Valley dawn",
+    "colors": [
+      {"x": 0.1862, "y": 0.216, "brightness": 70.08},
+      {"x": 0.494, "y": 0.4139, "brightness": 70.08},
+      {"x": 0.3926, "y": 0.3226, "brightness": 70.08},
+      {"x": 0.2195, "y": 0.2166, "brightness": 70.08},
+      {"x": 0.4996, "y": 0.4026, "brightness": 70.08}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 234, "brightness": 70.08}
+  },
+  {
     "palette_id": "vapor_wave",
     "name": "Vapor wave",
     "colors": [
@@ -568,5 +1647,83 @@
     ],
     "speed": 0.6269841,
     "color_temperature": {"mirek": 400, "brightness": 78.0}
+  },
+  {
+    "palette_id": "warm_embrace",
+    "name": "Warm embrace",
+    "colors": [
+      {"x": 0.5734, "y": 0.327, "brightness": 40.16},
+      {"x": 0.5496, "y": 0.3804, "brightness": 40.16},
+      {"x": 0.5826, "y": 0.3426, "brightness": 40.16},
+      {"x": 0.5687, "y": 0.3667, "brightness": 40.16},
+      {"x": 0.5258, "y": 0.3976, "brightness": 40.16}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 40.16}
+  },
+  {
+    "palette_id": "winter_beauty",
+    "name": "Winter beauty",
+    "colors": [
+      {"x": 0.4216, "y": 0.4437, "brightness": 79.92},
+      {"x": 0.3281, "y": 0.4921, "brightness": 79.92},
+      {"x": 0.1784, "y": 0.3104, "brightness": 79.92},
+      {"x": 0.2137, "y": 0.49, "brightness": 79.92},
+      {"x": 0.5353, "y": 0.4074, "brightness": 79.92}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 184, "brightness": 79.92}
+  },
+  {
+    "palette_id": "winter_mountain",
+    "name": "Winter mountain",
+    "colors": [
+      {"x": 0.293, "y": 0.3236, "brightness": 88.19},
+      {"x": 0.2484, "y": 0.3089, "brightness": 88.19},
+      {"x": 0.252, "y": 0.3108, "brightness": 88.19},
+      {"x": 0.273, "y": 0.3175, "brightness": 88.19},
+      {"x": 0.2376, "y": 0.3042, "brightness": 88.19}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 154, "brightness": 88.19}
+  },
+  {
+    "palette_id": "witching_hour",
+    "name": "Witching hour",
+    "colors": [
+      {"x": 0.5259, "y": 0.348, "brightness": 45.28},
+      {"x": 0.5893, "y": 0.3531, "brightness": 45.28},
+      {"x": 0.6615, "y": 0.3268, "brightness": 45.28},
+      {"x": 0.1532, "y": 0.0476, "brightness": 45.28},
+      {"x": 0.1689, "y": 0.1281, "brightness": 45.28}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 500, "brightness": 45.28}
+  },
+  {
+    "palette_id": "woodland_toadstool",
+    "name": "Woodland toadstool",
+    "colors": [
+      {"x": 0.6358, "y": 0.313, "brightness": 80.31},
+      {"x": 0.4551, "y": 0.4043, "brightness": 80.31},
+      {"x": 0.3955, "y": 0.4494, "brightness": 80.31},
+      {"x": 0.4206, "y": 0.4038, "brightness": 80.31},
+      {"x": 0.5503, "y": 0.3889, "brightness": 80.31}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 467, "brightness": 80.31}
+  },
+  {
+    "palette_id": "zandvoort",
+    "name": "Zandvoort",
+    "colors": [
+      {"x": 0.1621, "y": 0.1817, "brightness": 84.65},
+      {"x": 0.5462, "y": 0.3602, "brightness": 84.65},
+      {"x": 0.389, "y": 0.4329, "brightness": 84.65},
+      {"x": 0.2237, "y": 0.2599, "brightness": 84.65},
+      {"x": 0.5087, "y": 0.4226, "brightness": 84.65}
+    ],
+    "speed": 0.627,
+    "color_temperature": {"mirek": 243, "brightness": 84.65}
   }
 ]
