@@ -58,7 +58,7 @@ class SmartSceneRunner:
     @callback
     def resolve_schedule(self, zone: ZoneConfig, key: str) -> SmartSceneSchedule:
         """Return the schedule for a smart scene key on `zone`."""
-        return SMART_SCENES[key]
+        return zone.smart_scene_schedules.get(key, SMART_SCENES[key])
 
     @callback
     def current_window(
@@ -127,7 +127,14 @@ class SmartSceneRunner:
         The caller must hold the zone's lock. If applying the current slot fails, any previous
         smart scene timer on the zone is left untouched.
         """
-        window = self.current_window(zone, smart_key)
+        try:
+            window = self.current_window(zone, smart_key)
+        except ValueError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="send_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
         outcome = await self.async_apply_slot(
             zone,
             smart_key,

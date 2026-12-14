@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 import math
 import re
@@ -18,7 +18,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.selector import (
     BooleanSelector,
     EntitySelector,
@@ -30,7 +30,9 @@ from homeassistant.helpers.selector import (
     SelectSelector,
     SelectSelectorConfig,
     TextSelector,
+    TimeSelector,
 )
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util.color import color_RGB_to_xy, color_xy_to_RGB
 from homeassistant.util.ulid import ulid_now
 import probatio
@@ -38,8 +40,20 @@ import probatio
 from .builtin import HUE_EFFECTS, SMART_SCENES, STANDARD_SCENES
 from .const import CONF_CORRECTIONS, CONF_ZONES, DEFAULT_SPEED, DOMAIN, MIN_PALETTE_COLORS
 from .engine import CAPTURED_SCENE_IDS, CORRECTION_PIVOT
-from .models import CapturedScene, Lamp, Palette, PaletteColor, PaletteSource, ZoneConfig
+from .models import (
+    MIN_SMART_SCENE_SLOTS,
+    CapturedScene,
+    Lamp,
+    Palette,
+    PaletteColor,
+    PaletteSource,
+    SmartSceneSchedule,
+    SmartSceneSlot,
+    TimeSlotKind,
+    ZoneConfig,
+)
 from .protocol import MAX_PALETTE_COLORS
+from .smart_scenes import ALLOWED_SMART_SLOT_KINDS
 from .zigbee import (
     async_color_temperature_lights,
     async_device_lights,
@@ -52,25 +66,41 @@ from .zigbee import (
 if TYPE_CHECKING:
     from .manager import ZhaScenesManager
 
+CONF_AFTER_SLOT = "after_slot"
 CONF_BRIGHTNESS = "brightness"
 CONF_CLUSTERS = "clusters"
 CONF_COLORS = "colors"
 CONF_DELETE = "delete"
+CONF_KIND = "kind"
 CONF_LIGHT = "light"
 CONF_LIGHTS = "lights"
 CONF_NAME = "name"
+CONF_OFFSET_MINUTES = "offset_minutes"
 CONF_PALETTE = "palette"
 CONF_PALETTES = "palettes"
 CONF_REPLACE = "replace"
 CONF_SCENE = "scene"
 CONF_SCENES = "scenes"
+CONF_SLOT = "slot"
 CONF_SPEED = "speed"
+CONF_TIME = "time"
 CONF_TRACK_MANUAL_CHANGES = "track_manual_changes"
+CONF_TRANSITION = "transition"
 CONF_WARMEST_WHITE = "warmest_white"
 CONF_ZONE = "zone"
 
+AFTER_SLOT_START = "start"
 DEFAULT_BRIGHTNESS = 80
+MAX_SMART_TRANSITION = 1800
+MAX_SOLAR_OFFSET_MINUTES = 720
 MIN_CLUSTER_LIGHTS = 2
+_MIN_GAP_FIXED_SLOTS = 2
+_MINUTES_PER_DAY = 24 * 60
+_NOMINAL_SOLAR_MINUTES = {
+    TimeSlotKind.SUNRISE: 6 * 60,
+    TimeSlotKind.SUNSET: 18 * 60,
+}
+_SECONDS_PER_MINUTE = 60
 
 _HEX_COLOR = re.compile(r"#?([0-9a-fA-F]{6})")
 
@@ -121,6 +151,9 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         self._zone: ZoneConfig | None = None
         self._palette_id: str | None = None
         self._scene_key: str | None = None
+        self._smart_scene_key: str | None = None
+        self._slot_index: int | None = None
+        self._slot_translations: dict[str, str] | None = None
         self._lamp: Lamp | None = None
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -174,18 +207,27 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Remove custom palettes from the library."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            self._manager.async_remove_palettes(user_input[CONF_PALETTES])
-            return self._async_save()
+            if any(
+                self._palette_in_smart_schedules(palette_id)
+                for palette_id in user_input[CONF_PALETTES]
+            ):
+                errors[CONF_PALETTES] = "scene_in_use"
+            else:
+                self._manager.async_remove_palettes(user_input[CONF_PALETTES])
+                return self._async_save()
+        schema = probatio.Schema(
+            {
+                probatio.Required(CONF_PALETTES): self._palette_selector(
+                    self._custom_palettes, multiple=True
+                )
+            }
+        )
         return self.async_show_form(
             step_id="remove_palettes",
-            data_schema=probatio.Schema(
-                {
-                    probatio.Required(CONF_PALETTES): self._palette_selector(
-                        self._custom_palettes, multiple=True
-                    )
-                }
-            ),
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            errors=errors,
         )
 
     async def async_step_add_zone(
@@ -258,6 +300,8 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         menu = ["zone_scenes", "capture_scene"]
         if zone.captured_scenes:
             menu.append("edit_captured_scene")
+        if zone.smart_scenes:
+            menu.append("edit_smart_scene")
         if zone.group_id is not None:  # a single light has nothing to cluster
             menu.append("add_cluster")
         if zone.clusters:
@@ -279,6 +323,11 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         zone = self._current_zone
         if user_input is not None:
             self._manager.partition_zone_scenes(zone, user_input[CONF_SCENES])
+            zone.smart_scene_schedules = {
+                smart_key: schedule
+                for smart_key, schedule in zone.smart_scene_schedules.items()
+                if smart_key in zone.smart_scenes
+            }
             zone.track_manual_changes = bool(
                 user_input.get(CONF_TRACK_MANUAL_CHANGES, zone.track_manual_changes)
             )
@@ -346,6 +395,165 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             other for other in self._current_zone.captured_scenes if other.key == self._scene_key
         )
         return await self._async_captured_scene_form("captured_scene", scene, user_input)
+
+    async def async_step_edit_smart_scene(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose the smart scene schedule to edit."""
+        if user_input is not None:
+            self._smart_scene_key = user_input[CONF_SCENE]
+            return await self.async_step_smart_scene()
+        names = self._manager.smart_scene_names()
+        options = [
+            SelectOptionDict(value=key, label=names.get(key, key))
+            for key in self._current_zone.smart_scenes
+        ]
+        return self.async_show_form(
+            step_id="edit_smart_scene",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(CONF_SCENE): SelectSelector(
+                        SelectSelectorConfig(options=options)
+                    )
+                }
+            ),
+        )
+
+    async def async_step_smart_scene(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the schedule of a smart scene and what can be changed in it."""
+        zone = self._current_zone
+        schedule = self._current_smart_schedule
+        labels = await self._async_slot_translations()
+        menu = ["smart_scene_transition", "edit_slot", "add_slot"]
+        if len(schedule.slots) > MIN_SMART_SCENE_SLOTS:
+            menu.append("remove_slot")
+        if schedule.key in zone.smart_scene_schedules:
+            menu.append("reset_smart_scene")
+        menu.append("zone")
+        return self.async_show_menu(
+            step_id="smart_scene",
+            menu_options=menu,
+            description_placeholders={
+                "scene": self._manager.smart_scene_names().get(schedule.key, schedule.key),
+                "transition": str(schedule.transition),
+                "slots": "\n".join(
+                    f"- {self._slot_label(zone, slot, labels)}" for slot in schedule.slots
+                ),
+            },
+        )
+
+    async def async_step_smart_scene_transition(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Edit the lead-in transition duration of the current smart scene schedule."""
+        schedule = self._current_smart_schedule
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            raw_transition = user_input[CONF_TRANSITION]
+            if (
+                math.isfinite(raw_transition)
+                and float(raw_transition).is_integer()
+                and _valid_transition(transition := round(raw_transition), schedule.slots)
+            ):
+                self._set_smart_schedule(replace(schedule, transition=transition))
+                return await self.async_step_smart_scene()
+            errors[CONF_TRANSITION] = "invalid_transition"
+        schema = probatio.Schema(
+            {
+                probatio.Required(CONF_TRANSITION): NumberSelector(
+                    NumberSelectorConfig(
+                        step=1, unit_of_measurement="s", mode=NumberSelectorMode.BOX
+                    )
+                )
+            }
+        )
+        return self.async_show_form(
+            step_id="smart_scene_transition",
+            data_schema=self.add_suggested_values_to_schema(
+                schema, user_input or {CONF_TRANSITION: schedule.transition}
+            ),
+            errors=errors,
+            description_placeholders={"max": str(_max_valid_transition(schedule.slots))},
+        )
+
+    async def async_step_edit_slot(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose the slot of the smart scene schedule to edit."""
+        if user_input is not None:
+            self._slot_index = int(user_input[CONF_SLOT])
+            return await self.async_step_slot()
+        zone = self._current_zone
+        schedule = self._current_smart_schedule
+        labels = await self._async_slot_translations()
+        options = [
+            SelectOptionDict(value=str(index), label=self._slot_label(zone, slot, labels))
+            for index, slot in enumerate(schedule.slots)
+        ]
+        return self.async_show_form(
+            step_id="edit_slot",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(CONF_SLOT): SelectSelector(
+                        SelectSelectorConfig(options=options)
+                    )
+                }
+            ),
+        )
+
+    async def async_step_slot(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Edit one slot of the current smart scene schedule."""
+        assert self._slot_index is not None
+        return await self._async_slot_form("slot", self._slot_index, user_input)
+
+    async def async_step_add_slot(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Add a slot to the current smart scene schedule."""
+        return await self._async_slot_form("add_slot", None, user_input)
+
+    async def async_step_remove_slot(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Remove a slot from the current smart scene schedule."""
+        zone = self._current_zone
+        schedule = self._current_smart_schedule
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if len(schedule.slots) <= MIN_SMART_SCENE_SLOTS:
+                return await self.async_step_smart_scene()
+            removed = int(user_input[CONF_SLOT])
+            new_slots = tuple(slot for index, slot in enumerate(schedule.slots) if index != removed)
+            if _valid_transition(schedule.transition, new_slots):
+                self._set_smart_schedule(replace(schedule, slots=new_slots))
+                return await self.async_step_smart_scene()
+            errors[CONF_SLOT] = "slot_gap_too_small"
+        labels = await self._async_slot_translations()
+        options = [
+            SelectOptionDict(value=str(index), label=self._slot_label(zone, slot, labels))
+            for index, slot in enumerate(schedule.slots)
+        ]
+        return self.async_show_form(
+            step_id="remove_slot",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(CONF_SLOT): SelectSelector(
+                        SelectSelectorConfig(options=options)
+                    )
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_reset_smart_scene(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Revert the current smart scene schedule to its built-in default."""
+        assert self._smart_scene_key is not None
+        self._current_zone.smart_scene_schedules.pop(self._smart_scene_key, None)
+        return await self.async_step_smart_scene()
 
     async def async_step_add_cluster(
         self, user_input: dict[str, Any] | None = None
@@ -509,6 +717,30 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         return self._zone
 
     @property
+    def _current_smart_schedule(self) -> SmartSceneSchedule:
+        """Return the effective schedule of the smart scene being edited."""
+        assert self._smart_scene_key is not None
+        return self._current_zone.smart_scene_schedules.get(
+            self._smart_scene_key, SMART_SCENES[self._smart_scene_key]
+        )
+
+    @callback
+    def _set_smart_schedule(self, schedule: SmartSceneSchedule) -> None:
+        """Store a custom schedule on the current zone, dropping overrides equal to the default."""
+        zone = self._current_zone
+        if schedule == SMART_SCENES[schedule.key]:
+            zone.smart_scene_schedules.pop(schedule.key, None)
+        else:
+            zone.smart_scene_schedules[schedule.key] = schedule
+
+    @callback
+    def _palette_in_smart_schedules(self, palette_id: str) -> bool:
+        """Return whether any configured zone's custom smart scene schedule uses `palette_id`."""
+        return any(
+            palette_id in _zone_smart_schedule_scene_keys(zone) for zone in self._zones.values()
+        )
+
+    @property
     def _custom_palettes(self) -> list[Palette]:
         """Return the custom palettes of the library."""
         return [
@@ -549,34 +781,41 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         errors: dict[str, str] = {}
         if user_input is not None:
             if palette is not None and user_input.get(CONF_DELETE):
-                self._manager.async_remove_palettes([palette.palette_id])
-                return self._async_save()
-            own_id = None if palette is None else palette.palette_id
-            if self._name_taken(user_input[CONF_NAME], own_id, self._zones.values()):
-                errors[CONF_NAME] = "name_taken"
-            try:
-                if palette is not None and user_input[CONF_COLORS] == _colors_text(palette):
-                    # hex RGB is lossy: unchanged text keeps the exact colours
-                    colors = [color.xy for color in palette.colors]
+                if self._palette_in_smart_schedules(palette.palette_id):
+                    errors[CONF_DELETE] = "scene_in_use"
                 else:
-                    colors = _parse_colors(user_input[CONF_COLORS])
-            except ValueError:
-                errors[CONF_COLORS] = "invalid_colors"
-            if not errors:
-                self._manager.async_update_palettes(
-                    [
-                        Palette(
-                            palette_id=palette.palette_id if palette else f"custom:{ulid_now()}",
-                            name=user_input[CONF_NAME],
-                            source=PaletteSource.CUSTOM,
-                            colors=[
-                                PaletteColor(x, y, user_input[CONF_BRIGHTNESS]) for x, y in colors
-                            ],
-                            speed=user_input[CONF_SPEED],
-                        )
-                    ]
-                )
-                return self._async_save()
+                    self._manager.async_remove_palettes([palette.palette_id])
+                    return self._async_save()
+            else:
+                own_id = None if palette is None else palette.palette_id
+                if self._name_taken(user_input[CONF_NAME], own_id, self._zones.values()):
+                    errors[CONF_NAME] = "name_taken"
+                try:
+                    if palette is not None and user_input[CONF_COLORS] == _colors_text(palette):
+                        # hex RGB is lossy: unchanged text keeps the exact colours
+                        colors = [color.xy for color in palette.colors]
+                    else:
+                        colors = _parse_colors(user_input[CONF_COLORS])
+                except ValueError:
+                    errors[CONF_COLORS] = "invalid_colors"
+                if not errors:
+                    self._manager.async_update_palettes(
+                        [
+                            Palette(
+                                palette_id=palette.palette_id
+                                if palette
+                                else f"custom:{ulid_now()}",
+                                name=user_input[CONF_NAME],
+                                source=PaletteSource.CUSTOM,
+                                colors=[
+                                    PaletteColor(x, y, user_input[CONF_BRIGHTNESS])
+                                    for x, y in colors
+                                ],
+                                speed=user_input[CONF_SPEED],
+                            )
+                        ]
+                    )
+                    return self._async_save()
         schema = PALETTE_SCHEMA
         values: dict[str, Any] = {
             CONF_SPEED: DEFAULT_SPEED,
@@ -605,28 +844,32 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         errors: dict[str, str] = {}
         if user_input is not None:
             if scene is not None and user_input.get(CONF_DELETE):
-                scenes.remove(scene)
-                return await self.async_step_zone()
-            name = user_input[CONF_NAME]
-            if self._name_taken(name, None if scene is None else scene.key, [zone]):
-                errors[CONF_NAME] = "name_taken"
-            else:
-                if scene is None:
-                    used = {other.scene_id for other in scenes}
-                    scenes.append(
-                        CapturedScene(
-                            key=f"captured:{ulid_now()}",
-                            name=name,
-                            scene_id=next(i for i in CAPTURED_SCENE_IDS if i not in used),
-                            lamps=self._manager.capture_lamp_states(zone),
-                        )
-                    )
+                if scene.key in _zone_smart_schedule_scene_keys(zone):
+                    errors[CONF_DELETE] = "scene_in_use"
                 else:
-                    lamps = scene.lamps
-                    if user_input.get(CONF_REPLACE):
-                        lamps = self._manager.capture_lamp_states(zone)
-                    scenes[scenes.index(scene)] = replace(scene, name=name, lamps=lamps)
-                return await self.async_step_zone()
+                    scenes.remove(scene)
+                    return await self.async_step_zone()
+            else:
+                name = user_input[CONF_NAME]
+                if self._name_taken(name, None if scene is None else scene.key, [zone]):
+                    errors[CONF_NAME] = "name_taken"
+                else:
+                    if scene is None:
+                        used = {other.scene_id for other in scenes}
+                        scenes.append(
+                            CapturedScene(
+                                key=f"captured:{ulid_now()}",
+                                name=name,
+                                scene_id=next(i for i in CAPTURED_SCENE_IDS if i not in used),
+                                lamps=self._manager.capture_lamp_states(zone),
+                            )
+                        )
+                    else:
+                        lamps = scene.lamps
+                        if user_input.get(CONF_REPLACE):
+                            lamps = self._manager.capture_lamp_states(zone)
+                        scenes[scenes.index(scene)] = replace(scene, name=name, lamps=lamps)
+                    return await self.async_step_zone()
         schema = CAPTURED_SCENE_SCHEMA
         values: dict[str, Any] = {}
         if scene is not None:
@@ -642,6 +885,169 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             data_schema=self.add_suggested_values_to_schema(schema, user_input or values),
             errors=errors,
         )
+
+    async def _async_slot_form(
+        self, step_id: str, slot_index: int | None, user_input: dict[str, Any] | None
+    ) -> ConfigFlowResult:
+        """Show and handle the form to add or edit a smart scene schedule slot."""
+        zone = self._current_zone
+        schedule = self._current_smart_schedule
+        remaining = [slot for index, slot in enumerate(schedule.slots) if index != slot_index]
+        scene_options = self._slot_scene_options(zone)
+        allowed_scenes = {option["value"] for option in scene_options}
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            new_slot, errors = self._parse_slot_input(zone, user_input, allowed_scenes)
+            if new_slot is not None and not errors:
+                if any(_slot_time_key(other) == _slot_time_key(new_slot) for other in remaining):
+                    error_field = (
+                        CONF_TIME if new_slot.kind is TimeSlotKind.TIME else CONF_OFFSET_MINUTES
+                    )
+                    errors[error_field] = "duplicate_slot_time"
+                else:
+                    new_slots = _place_slot(
+                        remaining,
+                        new_slot,
+                        after_slot=user_input.get(CONF_AFTER_SLOT),
+                        previous_index=slot_index,
+                    )
+                    if not _valid_transition(schedule.transition, new_slots):
+                        gap_field = CONF_TIME if new_slot.kind is TimeSlotKind.TIME else "base"
+                        errors[gap_field] = "slot_gap_too_small"
+                    else:
+                        self._set_smart_schedule(replace(schedule, slots=new_slots))
+                        return await self.async_step_smart_scene()
+
+        labels = await self._async_slot_translations()
+        after_options = [
+            SelectOptionDict(value=AFTER_SLOT_START, label=labels["start"]),
+            *(
+                SelectOptionDict(value=str(index), label=self._slot_label(zone, slot, labels))
+                for index, slot in enumerate(remaining)
+            ),
+        ]
+        schema = probatio.Schema(
+            {
+                probatio.Required(CONF_KIND): SelectSelector(
+                    SelectSelectorConfig(
+                        options=[kind.value for kind in TimeSlotKind],
+                        translation_key="slot_kind",
+                    )
+                ),
+                probatio.Optional(CONF_TIME): TimeSelector(),
+                probatio.Optional(CONF_OFFSET_MINUTES): NumberSelector(
+                    NumberSelectorConfig(
+                        min=-MAX_SOLAR_OFFSET_MINUTES,
+                        max=MAX_SOLAR_OFFSET_MINUTES,
+                        step=1,
+                        unit_of_measurement="min",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                probatio.Optional(CONF_AFTER_SLOT): SelectSelector(
+                    SelectSelectorConfig(options=after_options)
+                ),
+                probatio.Required(CONF_SCENE): SelectSelector(
+                    SelectSelectorConfig(options=scene_options)
+                ),
+            }
+        )
+        values = self._slot_suggested_values(schedule.slots, slot_index, allowed_scenes)
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=self.add_suggested_values_to_schema(schema, user_input or values),
+            errors=errors,
+        )
+
+    @callback
+    def _parse_slot_input(
+        self,
+        zone: ZoneConfig,
+        user_input: dict[str, Any],
+        allowed_scenes: set[str],
+    ) -> tuple[SmartSceneSlot | None, dict[str, str]]:
+        """Validate slot form input and return the slot or field errors."""
+        errors: dict[str, str] = {}
+        kind = TimeSlotKind(user_input[CONF_KIND])
+        scene_key: str = user_input[CONF_SCENE]
+        if (
+            scene_key not in allowed_scenes
+            or self._manager.resolve_scene_kind(zone, scene_key) not in ALLOWED_SMART_SLOT_KINDS
+        ):
+            errors[CONF_SCENE] = "invalid_scene"
+        if kind is TimeSlotKind.TIME:
+            raw_time = user_input.get(CONF_TIME)
+            if not raw_time:
+                errors[CONF_TIME] = "invalid_time"
+                return None, errors
+            parsed = cv.time(raw_time)
+            return SmartSceneSlot(TimeSlotKind.TIME, scene_key, parsed.hour, parsed.minute), errors
+        raw_offset = user_input.get(CONF_OFFSET_MINUTES, 0)
+        offset_minutes = 0 if raw_offset is None else round(raw_offset)
+        return SmartSceneSlot(kind, scene_key, offset_minutes=offset_minutes), errors
+
+    @callback
+    def _slot_suggested_values(
+        self,
+        slots: Sequence[SmartSceneSlot],
+        slot_index: int | None,
+        allowed_scenes: set[str],
+    ) -> dict[str, Any]:
+        """Return initial suggested values for the slot add/edit form."""
+        if slot_index is None:
+            return {
+                CONF_KIND: TimeSlotKind.TIME.value,
+                CONF_OFFSET_MINUTES: 0,
+            }
+        current = slots[slot_index]
+        values: dict[str, Any] = {
+            CONF_KIND: current.kind.value,
+            CONF_OFFSET_MINUTES: current.offset_minutes,
+            CONF_AFTER_SLOT: AFTER_SLOT_START if slot_index == 0 else str(slot_index - 1),
+        }
+        if current.kind is TimeSlotKind.TIME:
+            values[CONF_TIME] = f"{current.hour:02d}:{current.minute:02d}:00"
+        if current.scene_key in allowed_scenes:
+            values[CONF_SCENE] = current.scene_key
+        return values
+
+    @callback
+    def _slot_scene_options(self, zone: ZoneConfig) -> list[SelectOptionDict]:
+        """Return the closed union of scenes allowed as smart scene slot targets."""
+        standard = [
+            SelectOptionDict(value=key, label=label)
+            for key, label in self._manager.standard_scene_names().items()
+        ]
+        saved = [
+            SelectOptionDict(value=scene.key, label=scene.name) for scene in zone.captured_scenes
+        ]
+        palettes = self._palette_options(self._manager.palettes.values())
+        return [*standard, *saved, *palettes]
+
+    async def _async_slot_translations(self) -> dict[str, str]:
+        """Return translated labels for solar anchors and start-of-day placement."""
+        if self._slot_translations is None:
+            translations = await async_get_translations(
+                self.hass, self.hass.config.language, "selector", [DOMAIN]
+            )
+            prefix = f"component.{DOMAIN}.selector."
+            self._slot_translations = {
+                "sunrise": translations.get(f"{prefix}slot_kind.options.sunrise", "Sunrise"),
+                "sunset": translations.get(f"{prefix}slot_kind.options.sunset", "Sunset"),
+                "start": translations.get(f"{prefix}after_slot.options.start", "Start of day"),
+            }
+        return self._slot_translations
+
+    @callback
+    def _slot_label(self, zone: ZoneConfig, slot: SmartSceneSlot, labels: dict[str, str]) -> str:
+        """Return a human-readable summary of one smart scene slot."""
+        if slot.kind is TimeSlotKind.TIME:
+            time_part = f"{slot.hour:02d}:{slot.minute:02d}"
+        else:
+            anchor = labels["sunrise"] if slot.kind is TimeSlotKind.SUNRISE else labels["sunset"]
+            time_part = f"{anchor} {slot.offset_minutes:+d} min" if slot.offset_minutes else anchor
+        scene_name = self._manager.scene_label(zone, slot.scene_key) or slot.scene_key
+        return f"{time_part} — {scene_name}"
 
     @callback
     def _async_save(self) -> ConfigFlowResult:
@@ -701,7 +1107,8 @@ def _stored_scene_ids(zone: ZoneConfig) -> set[int]:
     smart_standard_ids = {
         STANDARD_SCENES[slot.scene_key].scene_id
         for smart_key in zone.smart_scenes
-        if (schedule := SMART_SCENES.get(smart_key)) is not None
+        if (schedule := zone.smart_scene_schedules.get(smart_key, SMART_SCENES.get(smart_key)))
+        is not None
         for slot in schedule.slots
         if slot.scene_key in STANDARD_SCENES
     }
@@ -710,6 +1117,130 @@ def _stored_scene_ids(zone: ZoneConfig) -> set[int]:
         | smart_standard_ids
         | {scene.scene_id for scene in zone.captured_scenes}
     )
+
+
+def _zone_smart_schedule_scene_keys(zone: ZoneConfig) -> set[str]:
+    """Return scene keys referenced by custom schedules of smart scenes offered on `zone`."""
+    return {
+        slot.scene_key
+        for smart_key, schedule in zone.smart_scene_schedules.items()
+        if smart_key in zone.smart_scenes
+        for slot in schedule.slots
+    }
+
+
+def _slot_minutes(slot: SmartSceneSlot) -> int:
+    """Return minutes since midnight for a fixed-time slot."""
+    return slot.hour * 60 + slot.minute
+
+
+def _slot_time_key(slot: SmartSceneSlot) -> tuple[TimeSlotKind, int, int, int]:
+    """Return the uniqueness key of a slot's scheduled time."""
+    if slot.kind is TimeSlotKind.TIME:
+        return (slot.kind, slot.hour, slot.minute, 0)
+    return (slot.kind, 0, 0, slot.offset_minutes)
+
+
+def _min_fixed_gap_seconds(slots: Sequence[SmartSceneSlot]) -> int | None:
+    """Return the smallest gap in seconds between fixed slots across midnight, or None."""
+    minutes = sorted(_slot_minutes(slot) for slot in slots if slot.kind is TimeSlotKind.TIME)
+    if len(minutes) < _MIN_GAP_FIXED_SLOTS:
+        return None
+    gaps = [
+        *(minutes[index + 1] - minutes[index] for index in range(len(minutes) - 1)),
+        _MINUTES_PER_DAY - minutes[-1] + minutes[0],
+    ]
+    return min(gaps) * _SECONDS_PER_MINUTE
+
+
+def _valid_transition(transition: int, slots: Sequence[SmartSceneSlot]) -> bool:
+    """Return whether `transition` seconds is within `0..1800` and below the min fixed gap."""
+    if not 0 <= transition <= MAX_SMART_TRANSITION:
+        return False
+    min_gap = _min_fixed_gap_seconds(slots)
+    return min_gap is None or transition < min_gap
+
+
+def _max_valid_transition(slots: Sequence[SmartSceneSlot]) -> int:
+    """Return the highest valid transition duration in seconds for `slots`."""
+    min_gap = _min_fixed_gap_seconds(slots)
+    if min_gap is None:
+        return MAX_SMART_TRANSITION
+    return max(0, min(MAX_SMART_TRANSITION, min_gap - 1))
+
+
+def _nominal_minutes(slot: SmartSceneSlot) -> int:
+    """Return nominal chronological minutes for default slot placement."""
+    if slot.kind is TimeSlotKind.TIME:
+        return _slot_minutes(slot)
+    return max(
+        0,
+        min(_MINUTES_PER_DAY - 1, _NOMINAL_SOLAR_MINUTES[slot.kind] + slot.offset_minutes),
+    )
+
+
+def _place_slot(
+    remaining: Sequence[SmartSceneSlot],
+    slot: SmartSceneSlot,
+    *,
+    after_slot: str | None,
+    previous_index: int | None,
+) -> tuple[SmartSceneSlot, ...]:
+    """Insert `slot` into `remaining`, keeping fixed slots in 00:00 chronological order."""
+    preferred: int | None = None
+    if after_slot == AFTER_SLOT_START:
+        preferred = 0
+    elif after_slot is not None and after_slot.isdigit():
+        preferred = min(int(after_slot) + 1, len(remaining))
+    elif previous_index is not None:
+        preferred = min(previous_index, len(remaining))
+
+    if slot.kind is not TimeSlotKind.TIME:
+        if preferred is not None:
+            index = preferred
+        else:
+            target_nominal = _nominal_minutes(slot)
+            index = min(
+                (
+                    pos
+                    for pos, other in enumerate(remaining)
+                    if _nominal_minutes(other) > target_nominal
+                ),
+                default=len(remaining),
+            )
+        return (*remaining[:index], slot, *remaining[index:])
+
+    target = _slot_minutes(slot)
+    last_before = max(
+        (
+            index
+            for index, other in enumerate(remaining)
+            if other.kind is TimeSlotKind.TIME and _slot_minutes(other) < target
+        ),
+        default=None,
+    )
+    first_after = min(
+        (
+            index
+            for index, other in enumerate(remaining)
+            if other.kind is TimeSlotKind.TIME and _slot_minutes(other) > target
+        ),
+        default=None,
+    )
+    min_index = 0 if last_before is None else last_before + 1
+    max_index = len(remaining) if first_after is None else first_after
+    if preferred is not None and min_index <= preferred <= max_index:
+        index = preferred
+    else:
+        index = min(
+            (
+                pos
+                for pos in range(min_index, max_index)
+                if _nominal_minutes(remaining[pos]) > target
+            ),
+            default=max_index,
+        )
+    return (*remaining[:index], slot, *remaining[index:])
 
 
 def _parse_colors(text: str) -> list[tuple[float, float]]:

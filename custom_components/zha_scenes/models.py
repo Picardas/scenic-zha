@@ -12,6 +12,9 @@ SMART_SCENE_KEYS = (
     "golden_hours",
     "natures_colours",
 )
+MIN_SMART_SCENE_SLOTS = 2
+_MAX_HOUR = 23
+_MAX_MINUTE = 59
 
 # keys of the standard scenes, in the order the zones offer them
 STANDARD_SCENE_KEYS = (
@@ -391,6 +394,7 @@ class ZoneConfig:
         `EFFECT_KEYS`.
     :param smart_scenes: Keys of the smart scenes offered in the zone, in the order of
         `SMART_SCENE_KEYS`.
+    :param smart_scene_schedules: Custom schedules overriding built-in smart scenes by key.
     """
 
     group_id: int | None
@@ -403,6 +407,7 @@ class ZoneConfig:
     track_manual_changes: bool = True
     effects: list[str] = field(default_factory=list)
     smart_scenes: list[str] = field(default_factory=list)
+    smart_scene_schedules: dict[str, SmartSceneSchedule] = field(default_factory=dict)
 
     @property
     def zone_id(self) -> str:
@@ -418,12 +423,18 @@ class ZoneConfig:
         """
         Return a JSON serializable dict.
 
-        Only a single-light zone has an IEEE, only a zone with effects or smart scenes stores
-        `effects` or `smart_scenes`, and only a zone that ignores manual changes stores that
-        choice.
+        Only a single-light zone has an IEEE, only a zone with effects, smart scenes or custom
+        smart scene schedules stores those fields, and only a zone that ignores manual changes
+        stores that choice.
         """
         data = asdict(self)
         data["captured_scenes"] = [scene.to_dict() for scene in self.captured_scenes]
+        if self.smart_scene_schedules:
+            data["smart_scene_schedules"] = {
+                key: schedule.to_dict() for key, schedule in self.smart_scene_schedules.items()
+            }
+        else:
+            del data["smart_scene_schedules"]
         if self.ieee is None:
             del data["ieee"]
         if self.track_manual_changes:
@@ -455,7 +466,48 @@ class ZoneConfig:
                 for key in dict.fromkeys(data.get("smart_scenes", []))
                 if key in SMART_SCENE_KEYS
             ],
+            smart_scene_schedules=_parse_smart_scene_schedules(data.get("smart_scene_schedules")),
         )
+
+
+def _valid_smart_slot(slot: SmartSceneSlot) -> bool:
+    """Return whether a deserialized smart scene slot has valid basic field values."""
+    if not isinstance(slot.scene_key, str) or not slot.scene_key:
+        return False
+    if slot.kind is TimeSlotKind.TIME:
+        return 0 <= slot.hour <= _MAX_HOUR and 0 <= slot.minute <= _MAX_MINUTE
+    return True
+
+
+def _parse_smart_scene_schedules(raw: object) -> dict[str, SmartSceneSchedule]:
+    """Defensively parse custom smart scene schedules, skipping unknown or malformed entries."""
+    if not isinstance(raw, dict):
+        return {}
+    schedules: dict[str, SmartSceneSchedule] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or key not in SMART_SCENE_KEYS or not isinstance(value, dict):
+            continue
+        raw_slots = value.get("slots")
+        if not isinstance(raw_slots, list | tuple) or not all(
+            isinstance(item, dict) for item in raw_slots
+        ):
+            continue
+        raw_transition = value.get("transition", 60)
+        if isinstance(raw_transition, bool):
+            continue
+        try:
+            schedule = SmartSceneSchedule.from_dict(value)
+        except KeyError, TypeError, ValueError:
+            continue
+        if (
+            schedule.key != key
+            or len(schedule.slots) < MIN_SMART_SCENE_SLOTS
+            or schedule.transition < 0
+            or not all(_valid_smart_slot(slot) for slot in schedule.slots)
+        ):
+            continue
+        schedules[key] = schedule
+    return schedules
 
 
 @dataclass(frozen=True, slots=True)

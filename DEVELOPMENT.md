@@ -25,7 +25,8 @@ with another Signify Scenes command (`0x02`) that carries on, level, transition 
 - **Smart scene**: a 24-hour time-of-day schedule (`SmartSceneSchedule`) made of fixed local clock slots
   and solar (`sunrise`/`sunset` + offset) slots (`SmartSceneSlot`). Three built-in Hue schedules ship in
   `SMART_SCENES` (`natural_light`, `golden_hours`, `natures_colours`), offered per zone through
-  `ZoneConfig.smart_scenes` (empty by default and omitted when empty).
+  `ZoneConfig.smart_scenes` (empty by default and omitted when empty), with optional per-zone custom
+  schedule overrides stored in `ZoneConfig.smart_scene_schedules` (omitted when empty).
 - **Standard scene**: one of the ten whites of the Hue app (Dimmed, Relax, Read, Bright, Nightlight,
   Concentrate, Energize, Rest, Cool bright, Daylight bright) with a fixed brightness and colour temperature
   (or CIE xy on colour lamps for warm scenes such as Nightlight and Rest). A zone offers the ones chosen
@@ -248,6 +249,20 @@ cancelable deferred catch-up callback (`async_call_later(..., 0, ...)`) to run a
 setup tick yields (typically during platform forwarding). `async_stop_tracking` (registered via
 `entry.async_on_unload` before platform setups and called from `async_shutdown`) cancels all boundary timers
 and deferred catch-up callbacks.
+
+Per-zone custom schedule overrides live in `ZoneConfig.smart_scene_schedules` (`resolve_schedule` prefers
+`zone.smart_scene_schedules.get(key, SMART_SCENES[key])`). `ZoneConfig.from_dict` skips unknown keys,
+mismatched keys, invalid slots and `< 2`-slot schedules, while the options flow (`edit_smart_scene` ->
+`smart_scene`) validates everything edits can produce: `0..1800` s transitions strictly below the wraparound
+minimum gap between fixed slots, unique slot times, at least two slots and targets restricted to
+`STANDARD | SAVED | PALETTE`.
+
+Fixed slots stay in `00:00` chronological order, solar slots use `after_slot` (or a nominal 06:00/18:00
+anchor when added without one), redundant overrides equal to `SMART_SCENES[key]` are dropped and
+`reset_smart_scene` restores defaults. Unticking a smart scene prunes its override; delete guards
+(`scene_in_use`) block removing custom palettes or saved scenes referenced by an offered smart scene's
+custom schedule, `_stored_scene_ids` retains referenced standard scenes in the lamps and `OptionsFlowWithReload`
++ `restore_zone`'s deferred catch-up applies edits to an active smart scene automatically.
 
 ## Native Hue effects
 

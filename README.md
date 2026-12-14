@@ -12,8 +12,10 @@ Moved your Philips Hue lamps from the Hue bridge to ZHA? ZHA Scenes brings back 
 from the Hue app:
 
 - **Smart scenes:** the three built-in 24-hour Hue schedules (**Natural light**, **Golden hours** and
-  **Nature's colours**) that automatically transition through time-of-day and sunset slots with a 60-second
-  lead-in transition, showing the active slot in the select's `smart_scene_slot` attribute.
+  **Nature's colours**) that automatically transition through time-of-day and sunrise/sunset slots with a
+  configurable lead-in transition (60 seconds by default), showing the active slot in the select's
+  `smart_scene_slot` attribute. Each zone can customize its smart-scene slots and transition duration in
+  the options.
 - **Standard scenes:** the ten whites of the Hue app, like Relax, Read, Concentrate, Nightlight and
   Daylight bright, on any ZHA light.
 - **Native Hue effects:** the ten firmware effects on Signify's `0xFC03` cluster (Candle, Fireplace, Glisten,
@@ -81,7 +83,14 @@ Select **Configure > Edit a zone**, make your changes and select **Save**:
   the zone (unless still referenced by an enabled smart scene). Here you also choose whether the zone
   **tracks manual changes** (on by default, see below).
 - **Save the current state as a scene:** set the lights the way you like first. Every lamp keeps its
-  on or off state, brightness and colour. Rename, update or delete it later with **Edit a saved scene**.
+  on or off state, brightness and colour. Rename, update or delete it later with **Edit a saved scene**
+  (saved scenes and custom dynamic scenes referenced by a customized smart-scene schedule cannot be deleted
+  until repointed or reset).
+- **Edit a smart scene:** available when a zone offers at least one smart scene. Customize the lead-in
+  transition (0 to 1800 seconds, shorter than the smallest gap between fixed slots), edit, add or remove
+  fixed-time and sunrise/sunset slots targeting standard, saved or dynamic scenes (minimum two slots), or
+  reset back to the built-in Hue default. Saving changes while a smart scene is running reloads the
+  integration and automatically catches up if the active slot changed.
 - **Clusters:** lamps that always share the same colour in a dynamic scene, for example the two lamps on
   either side of a door.
 

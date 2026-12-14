@@ -84,6 +84,7 @@
           "zone_scenes": "Scènes kiezen",
           "capture_scene": "Huidige stand opslaan als scène",
           "edit_captured_scene": "Opgeslagen scène bewerken",
+          "edit_smart_scene": "Slimme scène bewerken",
           "add_cluster": "Cluster toevoegen",
           "remove_clusters": "Clusters verwijderen",
           "delete_zone": "Deze zone verwijderen",
@@ -119,6 +120,73 @@
           "delete": "Deze scène verwijderen"
         }
       },
+      "edit_smart_scene": {
+        "title": "Slimme scène bewerken",
+        "data": {
+          "scene": "Slimme scène"
+        }
+      },
+      "smart_scene": {
+        "title": "Slimme scène bewerken",
+        "description": "**{scene}**\n\nOvergang: {transition} s\n\nTijdvakken:\n{slots}",
+        "menu_options": {
+          "smart_scene_transition": "Overgang wijzigen",
+          "edit_slot": "Tijdvak bewerken",
+          "add_slot": "Tijdvak toevoegen",
+          "remove_slot": "Tijdvak verwijderen",
+          "reset_smart_scene": "Herstellen naar standaard",
+          "zone": "Terug naar zone"
+        }
+      },
+      "smart_scene_transition": {
+        "title": "Overgangsduur",
+        "description": "Aanloopovergang vóór elke tijdvakgrens, van 0 tot {max} seconden.",
+        "data": {
+          "transition": "Overgang"
+        }
+      },
+      "edit_slot": {
+        "title": "Tijdvak bewerken",
+        "data": {
+          "slot": "Tijdvak"
+        }
+      },
+      "slot": {
+        "title": "Tijdvak bewerken",
+        "data": {
+          "kind": "Start",
+          "time": "Tijd",
+          "offset_minutes": "Zon-offset",
+          "after_slot": "Plaatsen na",
+          "scene": "Scène"
+        },
+        "data_description": {
+          "time": "Wordt gebruikt voor tijdvakken met een vaste tijd.",
+          "offset_minutes": "Minuten vóór (negatief) of na (positief) zonsopkomst of zonsondergang.",
+          "after_slot": "Waar een zonsopkomst- of zonsondergangstijdvak in de volgorde staat (begrensd tussen omliggende vaste tijdvakken). Vaste tijdvakken blijven op chronologische volgorde."
+        }
+      },
+      "add_slot": {
+        "title": "Tijdvak toevoegen",
+        "data": {
+          "kind": "Start",
+          "time": "Tijd",
+          "offset_minutes": "Zon-offset",
+          "after_slot": "Plaatsen na",
+          "scene": "Scène"
+        },
+        "data_description": {
+          "time": "Wordt gebruikt voor tijdvakken met een vaste tijd.",
+          "offset_minutes": "Minuten vóór (negatief) of na (positief) zonsopkomst of zonsondergang.",
+          "after_slot": "Waar een zonsopkomst- of zonsondergangstijdvak in de volgorde staat (begrensd tussen omliggende vaste tijdvakken). Vaste tijdvakken blijven op chronologische volgorde."
+        }
+      },
+      "remove_slot": {
+        "title": "Tijdvak verwijderen",
+        "data": {
+          "slot": "Tijdvak"
+        }
+      },
       "add_cluster": {
         "title": "Cluster toevoegen",
         "description": "Lampen in een cluster starten met dezelfde kleur en blijven synchroon, bijvoorbeeld een paar lampen aan weerszijden van een deur.",
@@ -151,12 +219,32 @@
       "name_taken": "Een andere scène heeft deze naam al.",
       "invalid_colors": "Geef 2 tot 9 kleuren op als hex RGB, bijvoorbeeld #ff8800.",
       "cluster_too_small": "Een cluster heeft minstens twee lampen nodig.",
-      "invalid_warmest_white": "Geef een waarde uit het bereik hierboven."
+      "invalid_warmest_white": "Geef een waarde uit het bereik hierboven.",
+      "invalid_transition": "Geef een geheel aantal seconden van 0 tot 1800 op, korter dan de kleinste tussenruimte tussen vaste tijdvakken.",
+      "invalid_time": "Geef een tijd op voor een tijdvak met een vaste tijd.",
+      "invalid_scene": "Kies een standaard-, opgeslagen of dynamische scène.",
+      "duplicate_slot_time": "Er begint al een ander tijdvak op dit tijdstip.",
+      "slot_gap_too_small": "Vaste tijdvakken moeten verder uit elkaar liggen dan de overgangsduur van het schema.",
+      "scene_in_use": "Deze scène wordt gebruikt in een schema van een slimme scène. Pas dat schema eerst aan of herstel het."
     },
     "abort": {
       "not_loaded": "De integratie draait niet.",
       "no_lights": "Er zijn geen ZHA-groepen of lampen meer om toe te voegen.",
       "no_color_temperature_lights": "Er zijn geen ZHA-lampen met kleurtemperatuur."
+    }
+  },
+  "selector": {
+    "slot_kind": {
+      "options": {
+        "time": "Vaste tijd",
+        "sunrise": "Zonsopkomst",
+        "sunset": "Zonsondergang"
+      }
+    },
+    "after_slot": {
+      "options": {
+        "start": "Begin van de dag"
+      }
     }
   },
   "entity": {
