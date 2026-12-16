@@ -436,7 +436,7 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
 
 - **Static modules & loader:** `custom_components/zha_scenes/frontend/zha-scenes-loader.js`
   (`ll-strategy-dashboard-zha-scenes`) is registered as an extra JS module URL with a content-hash `?v=`
-  query string derived from `zha-scenes.js`, added in `async_setup_entry` and removed on unload.
+  query string derived from `zha-scenes-loader.js` and `zha-scenes.js`, added in `async_setup_entry` and removed on unload.
   `zha-scenes.js` implements the Sections strategy `custom:zha-scenes` (`ZhaScenesStrategy`),
   `zha-scenes-rooms`, `zha-scenes-light-bar`, `zha-scenes-scene-tile`, `zha-scenes-scene-editor`, and the
   reusable card `custom:zha-scenes-light-card` (`ZhaScenesLightCard` + `ZhaScenesLightCardEditor`).

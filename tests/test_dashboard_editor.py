@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 from typing import Any
 from unittest.mock import patch
@@ -1269,12 +1270,7 @@ async def test_preview_snapshot_discarded_on_activation_and_ws_close(
     await manager.async_activate(ZONE_ID, "custom:a")
     assert (
         _error(
-            await _send(
-                admin,
-                type=f"{DOMAIN}/preview_palette",
-                zone_id=ZONE_ID,
-                colors=COLORS_TWO,
-            )
+            await _send(admin, type=f"{DOMAIN}/preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
         )
         is None
     )
@@ -1291,12 +1287,7 @@ async def test_preview_snapshot_discarded_on_activation_and_ws_close(
     await manager.async_activate(ZONE_ID, "custom:a")
     assert (
         _error(
-            await _send(
-                admin,
-                type=f"{DOMAIN}/preview_palette",
-                zone_id=ZONE_ID,
-                colors=COLORS_TWO,
-            )
+            await _send(admin, type=f"{DOMAIN}/preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
         )
         is None
     )
@@ -1313,12 +1304,7 @@ async def test_preview_snapshot_discarded_on_activation_and_ws_close(
     admin2 = await hass_ws_client(hass, await _token(hass, admin2_user))
     assert (
         _error(
-            await _send(
-                user,
-                type=f"{DOMAIN}/preview_palette",
-                zone_id=ZONE_ID,
-                colors=COLORS_TWO,
-            )
+            await _send(user, type=f"{DOMAIN}/preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
         )
         is None
     )
@@ -1345,16 +1331,22 @@ async def test_preview_snapshot_discarded_on_activation_and_ws_close(
     )
     assert not manager.has_preview(ZONE_ID)
 
-    # 4. Toggling dynamic preference while previewing preserves the snapshot.
+
+async def test_preview_toggle_dynamic_and_close_mid_preview(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    clients: dict[str, Any],
+) -> None:
+    """Toggling dynamic preserves preview snapshot, and closing mid-preview still restores."""
+    admin = clients["admin"]
+    manager = loaded.runtime_data
+    async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
+
+    # Toggling dynamic preference while previewing preserves the snapshot.
     await manager.async_activate(ZONE_ID, "custom:a")
     assert (
         _error(
-            await _send(
-                admin2,
-                type=f"{DOMAIN}/preview_palette",
-                zone_id=ZONE_ID,
-                colors=COLORS_TWO,
-            )
+            await _send(admin, type=f"{DOMAIN}/preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
         )
         is None
     )
@@ -1362,26 +1354,45 @@ async def test_preview_snapshot_discarded_on_activation_and_ws_close(
     assert manager.has_preview(ZONE_ID)
     assert manager.zone_record(ZONE_ID).dynamic_preference is False
     assert (
-        _error(await _send(admin2, type=f"{DOMAIN}/end_preview", zone_id=ZONE_ID, restore=True))
+        _error(await _send(admin, type=f"{DOMAIN}/end_preview", zone_id=ZONE_ID, restore=True))
         is None
     )
     assert not manager.has_preview(ZONE_ID)
     assert manager.zone_record(ZONE_ID).active_key == "custom:a"
 
-    # 5. Closing socket mid-preview (before snapshot creation finishes) still restores on exit.
+    # Closing socket mid-preview (before snapshot creation finishes) still restores on exit.
     await manager.async_activate(ZONE_ID, "custom:a")
     orig_preview = manager.async_preview_palette
+    orig_end = manager.async_end_preview
+    entered = asyncio.Event()
+    proceed = asyncio.Event()
+    restored = asyncio.Event()
+    ran = False
 
-    async def close_mid_preview(*args: Any, **kwargs: Any) -> None:
-        await admin2.close()
-        await hass.async_block_till_done()
+    async def slow_preview(*args: Any, **kwargs: Any) -> None:
+        nonlocal ran
+        entered.set()
+        await proceed.wait()
         await orig_preview(*args, **kwargs)
+        ran = True
 
-    with patch.object(manager, "async_preview_palette", side_effect=close_mid_preview):
-        await admin2.send_json_auto_id(
+    async def tracked_end(*args: Any, **kwargs: Any) -> None:
+        await orig_end(*args, **kwargs)
+        restored.set()
+
+    with (
+        patch.object(manager, "async_preview_palette", side_effect=slow_preview),
+        patch.object(manager, "async_end_preview", side_effect=tracked_end),
+    ):
+        await admin.send_json_auto_id(
             {"type": f"{DOMAIN}/preview_palette", "zone_id": ZONE_ID, "colors": COLORS_TWO}
         )
+        await entered.wait()
+        await admin.close()
         await hass.async_block_till_done()
+        proceed.set()
+        await asyncio.wait_for(restored.wait(), timeout=2.0)
+    assert ran
     assert not manager.has_preview(ZONE_ID)
     assert manager.zone_record(ZONE_ID).active_key == "custom:a"
 
