@@ -114,14 +114,20 @@ administrator opening Home Assistant automatically gets a **Lights** dashboard i
 
 - **Umbrella and room blocks:** umbrella zones (ZHA groups spanning multiple areas or strictly containing
   another zone's lights) pin to the top of the view without inline sub-lights. Multi-lamp rooms expand to
-  compact controls for each lamp plus a **Dynamic playback** toggle above their scenes; single-light rooms
-  show scenes directly under their bar. Rooms can be collapsed or reordered per user, and active smart
-  scenes show their current schedule slot live.
+  compact controls for each lamp; when the zone has dynamic Hue lamps and an active dynamic scene
+  (palette), a **Dynamic playback** play/pause button also appears on the bar (defaulting to on; standalone
+  `custom:zha-scenes-light-bar` cards configured with `dynamic_switch` and no `select_entity_id`, or zone
+  bars without a select entity, always show it). Single-light rooms show scenes directly under their bar.
+  Rooms can be collapsed or reordered per user, and active smart scenes show their current schedule slot live.
 - **Edit scenes:** drag scene tiles to reorder them, drag past **More** to move infrequently used scenes into
   the two-row fold, hide/show tiles (persisted per zone across users), or reset back to the default order.
-- **In-dashboard scene editor:** select **New scene** in **Edit scenes** or the pencil icon on a palette or
-  saved scene to create, edit or copy dynamic palettes (2 to 9 colour stops with CIE xy preservation,
-  brightness, speed and live **Try on the lights** preview) or save, rename, replace and delete saved scenes.
+- **In-dashboard scene editor:** select **Add scene** in **Edit scenes** to open a three-tab dialog
+  defaulting to **Hue scenes** (search and filter ZHA Scenes' library of smart scenes, standard whites,
+  native Hue effects, built-in palettes and custom palettes, updating ZHA Scenes configuration, Home
+  Assistant scene and select entities, dashboard tiles and stored lamp scenes without reloading), or switch
+  to **Custom palette** or **Save lights**; click the pencil icon on a palette or saved scene to edit,
+  copy, replace or delete it (with 2 to 9 colour stops, CIE xy preservation, brightness, speed and live
+  **Try on the lights** preview).
 - **Light card for any dashboard:** add the **ZHA Scenes light** card (`custom:zha-scenes-light-card`) from
   the Lovelace card picker to place a single zone's bar, sub-lights and scene grid on any view.
 

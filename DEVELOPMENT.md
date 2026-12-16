@@ -438,8 +438,10 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   (`ll-strategy-dashboard-zha-scenes`) is registered as an extra JS module URL with a content-hash `?v=`
   query string derived from `zha-scenes-loader.js` and `zha-scenes.js`, added in `async_setup_entry` and removed on unload.
   `zha-scenes.js` implements the Sections strategy `custom:zha-scenes` (`ZhaScenesStrategy`),
-  `zha-scenes-rooms`, `zha-scenes-light-bar`, `zha-scenes-scene-tile`, `zha-scenes-scene-editor`, and the
-  reusable card `custom:zha-scenes-light-card` (`ZhaScenesLightCard` + `ZhaScenesLightCardEditor`).
+  `zha-scenes-rooms`, `zha-scenes-light-bar` (gating its dynamic playback button on the active scene being a
+  `palette` whenever `select_entity_id` is configured, and showing it unconditionally when `select_entity_id`
+  is absent), `zha-scenes-scene-tile`, `zha-scenes-scene-editor`, and the reusable card
+  `custom:zha-scenes-light-card` (`ZhaScenesLightCard` + `ZhaScenesLightCardEditor`).
 - **Storage & options:** `.storage/zha_scenes` gains the additive `fork_dashboard` key (`{"added": bool,
   "layouts": {zone_id: {"order": [...], "hidden": [...], "more"?: [...]}}}`), pruned to live zones on load
   and omitted when empty. The `use_dashboard` entry option (`CONF_USE_DASHBOARD`, default `True`) toggles
@@ -458,6 +460,15 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     `release=True` rollback).
   - `zha_scenes/set_scenes` (zone control via `_may_control_zone`): stores or clears normalized per-zone
     `order`/`hidden`/`more` tile layouts.
+  - `zha_scenes/library` (any authenticated user; optional `zone_id`): returns the full
+    `available_scene_options()` catalog in section order (`smart` -> `standard` -> `effect` -> sorted
+    `palette`; never `saved`) with kind, icon, swatch, `xy_colors`, effect `chips` count, and zone-aware
+    smart-scene `slot_key`/`slot_label`.
+  - `zha_scenes/set_zone_scenes` (zone control; non-admins cannot attach unassigned custom palettes): updates
+    a zone's offered library scenes in `CONF_ZONES` options without reloading, preserving saved scenes,
+    syncing HA `scene.*` and `select.*` entities and dashboard layouts under `self._locks[zone_id]`, enforcing
+    smart-schedule `scene_in_use`, and best-effort removing dropped stored scenes from lamps outside the
+    lock.
   - `zha_scenes/save_palette`, `zha_scenes/delete_palette`, `zha_scenes/preview_palette`,
     `zha_scenes/end_preview`, `zha_scenes/save_captured_scene`, `zha_scenes/delete_captured_scene` (zone
     control; multi-zone palettes require control of every offering zone, or admin when offered nowhere):

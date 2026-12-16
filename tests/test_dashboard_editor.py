@@ -1942,6 +1942,19 @@ async def test_set_zone_scenes_unassigned_custom_palette_requires_admin(
     assert (
         _error(
             await _send(
+                user,
+                type=f"{DOMAIN}/set_zone_scenes",
+                zone_id=ZONE_ID,
+                scenes=["relax", "custom:a"],
+            )
+        )
+        is None
+    )
+    assert manager.zones[ZONE_ID].palettes == ["custom:a"]
+
+    assert (
+        _error(
+            await _send(
                 admin,
                 type=f"{DOMAIN}/set_zone_scenes",
                 zone_id=ZONE_ID,
@@ -1974,15 +1987,15 @@ async def test_set_zone_scenes_serializes_with_activation_and_stops_smart_timer(
     with patch.object(manager, "_dispatch_activation", side_effect=slow_dispatch):
         activate_task = asyncio.create_task(manager.async_activate(ZONE_ID, "relax"))
         await entered.wait()
-        set_task = asyncio.create_task(
-            _send(admin, type=f"{DOMAIN}/set_zone_scenes", zone_id=ZONE_ID, scenes=["bright"])
-        )
+        set_task = asyncio.create_task(manager.async_set_zone_scenes(ZONE_ID, ["bright"]))
         await asyncio.sleep(0)
         await asyncio.sleep(0)
+        assert manager._locks[ZONE_ID].locked()
         assert not set_task.done()
+        assert "relax" in zone.standard_scenes
         proceed.set()
         await activate_task
-        assert _error(await set_task) is None
+        await set_task
 
     assert "relax" not in zone.standard_scenes
     assert manager.zone_record(ZONE_ID).active_key is None

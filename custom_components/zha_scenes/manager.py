@@ -291,6 +291,7 @@ class ZhaScenesManager:
             data.get(STORE_KEY_DASHBOARD), self.zones
         )
         self._preview_snapshots: dict[str, _PreviewSnapshot] = {}
+        self._closed = False
 
     @classmethod
     async def async_load(cls, hass: HomeAssistant, entry: ConfigEntry) -> ZhaScenesManager:
@@ -549,8 +550,16 @@ class ZhaScenesManager:
     ) -> None:
         """Replace the library scenes offered by `zone_id` without reloading the entry."""
         async with self._locks[zone_id]:
-            zone = self.zones[zone_id]
-            deduped = list(dict.fromkeys(chosen))
+            if self._closed or (zone := self.zones.get(zone_id)) is None:
+                return
+            deduped = [
+                key
+                for key in dict.fromkeys(chosen)
+                if key in SMART_SCENES
+                or key in STANDARD_SCENES
+                or key in HUE_EFFECTS
+                or key in self.palettes
+            ]
             old_stored_ids = zone_stored_scene_ids(zone)
             old_keys = {*zone.smart_scenes, *zone.standard_scenes, *zone.effects, *zone.palettes}
             self.partition_zone_scenes(zone, deduped)
@@ -1129,6 +1138,7 @@ class ZhaScenesManager:
 
     async def async_shutdown(self) -> None:
         """Stop watching the zones, after platforms unload and before saving."""
+        self._closed = True
         self.async_stop_tracking()
         self._preview_snapshots.clear()
 
