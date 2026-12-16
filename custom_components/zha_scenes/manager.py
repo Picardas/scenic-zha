@@ -93,7 +93,12 @@ from .protocol import (
     hue_effect_payload,
     level_from_percent,
 )
-from .smart_scenes import SmartSceneRunner
+from .smart_scenes import (
+    ALLOWED_SMART_SLOT_KINDS,
+    CATCHUP_SUPPRESS_SECONDS,
+    CATCHUP_TRANSITION_SECONDS,
+    SmartSceneRunner,
+)
 from .tracker import ZoneStateTracker, expected_lamps, zone_is_definitely_off
 from .zigbee import ZhaSceneTransport, async_zone_lamps
 
@@ -702,6 +707,99 @@ class ZhaScenesManager:
     def forget_group(self, group_id: int) -> None:
         """Forget the scenes stored under a group, so they are written again when used."""
         self._cache.forget_scenes(group_id, ZONE_SCENE_IDS)
+
+    @callback
+    def suppress_lamp(self, zone_id: str, entity_id: str, duration: float) -> None:
+        """Ignore colour-drift reports from `entity_id` on `zone_id` for `duration` seconds."""
+        self._tracker.suppress_lamp(zone_id, entity_id, duration)
+
+    @callback
+    def clear_lamp_expectation(self, zone_id: str, entity_id: str) -> None:
+        """Stop checking colour drift for `entity_id` on `zone_id`."""
+        self._tracker.clear_lamp_expectation(zone_id, entity_id)
+
+    async def async_catchup_lamp_locked(
+        self,
+        zone: ZoneConfig,
+        key: str,
+        lamp: Lamp,
+        all_lamps: Sequence[Lamp],
+        *,
+        brightness: int | None = None,
+    ) -> None:
+        """
+        Catch up a single re-powered lamp to an active smart scene slot; caller holds the lock.
+
+        Sends strictly unicast commands (or `light.turn_on` for non-dynamic / fallback lamps),
+        skips lamps that are absent or off in a saved scene, and never calls `record_activation`
+        so sibling lamps and zone records remain untouched.
+
+        :raises HomeAssistantError: The catch-up command could not be sent.
+        """
+        kind = self.resolve_scene_kind(zone, key)
+        if kind not in ALLOWED_SMART_SLOT_KINDS:
+            return
+        if kind is SceneKind.SAVED:
+            captured = next((scene for scene in zone.captured_scenes if scene.key == key), None)
+            if captured is None or (saved := captured.lamps.get(lamp.ieee)) is None or not saved.on:
+                return
+        level = None if brightness is None else min(MAX_LEVEL, brightness)
+        fade = round(CATCHUP_TRANSITION_SECONDS * 10)
+        context = Context()
+        self._tracker.begin_activation(zone.zone_id, context.id)
+        try:
+            try:
+                if kind is SceneKind.PALETTE:
+                    palette = self.palettes[key]
+                    targets = assign_targets(all_lamps, zone.clusters, palette)
+                    target = targets[lamp.ieee]
+                    if lamp.kind is LampKind.DYNAMIC:
+                        gradient_lamps = await self._engine.async_gradient_lamps([lamp])
+                        is_gradient = lamp.ieee in gradient_lamps
+                        content = _scene_content(target, is_gradient)
+                        ok = await self._engine.async_start_single_lamp(
+                            zone,
+                            palette,
+                            lamp,
+                            content,
+                            brightness=level,
+                            transition=fade,
+                        )
+                        if not ok:
+                            if is_gradient:
+                                target = replace(target, xy=target.gradient.points[0])
+                            await self._async_turn_on(
+                                lamp, target, brightness, CATCHUP_TRANSITION_SECONDS, context
+                            )
+                    else:
+                        await self._async_turn_on(
+                            lamp, target, brightness, CATCHUP_TRANSITION_SECONDS, context
+                        )
+                else:
+                    recall = self._static_contents(zone, [lamp], key)
+                    if recall is None or not recall[1]:
+                        return
+                    scene_id, contents = recall
+                    _, static_content = contents[0]
+                    await self._engine.async_recall_single_lamp(
+                        zone,
+                        scene_id,
+                        lamp,
+                        static_content,
+                        partial(self._async_set_lamp, context=context),
+                        brightness=level,
+                        transition=fade,
+                    )
+            except TransportError as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="send_failed",
+                    translation_placeholders={"error": str(err)},
+                ) from err
+        finally:
+            self._tracker.suppress_lamp(zone.zone_id, lamp.entity_id, CATCHUP_SUPPRESS_SECONDS)
+            self._tracker.end_activation(zone.zone_id)
+            self._tracker.check_zone_off(zone.zone_id)
 
     async def _async_turn_on(
         self,

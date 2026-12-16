@@ -534,6 +534,61 @@ class SceneEngine:
                     )
             return failed
 
+    async def async_start_single_lamp(
+        self,
+        zone: ZoneConfig,
+        palette: Palette,
+        lamp: Lamp,
+        content: PaletteContent,
+        *,
+        brightness: int | None = None,
+        transition: int | None = None,
+    ) -> bool:
+        """
+        Statically recall a palette on a single lamp using unicast only.
+
+        Writes the palette's stored scene to `lamp` if unknown or different (without evicting
+        other zone palettes on insufficient space), then recalls it strictly via unicast so
+        sibling lamps in the zone are untouched.
+
+        :param zone: Zone owning the palette slot.
+        :param palette: Palette to recall.
+        :param lamp: Target dynamic lamp.
+        :param content: Scene or gradient content for `lamp`.
+        :param brightness: Optional level 1..254 instead of the stored level.
+        :param transition: Optional transition time in 1/10 s.
+        :return: False if storing the scene on `lamp` failed (caller should fall back to
+            `light.turn_on`), True once the unicast recall succeeded.
+        :raises TransportError: The unicast recall could not be sent.
+        """
+        zone_id = zone.zone_id
+        async with self._locks[zone_id]:
+            scene_id = self._cache.slot(zone_id, palette.palette_id)
+            if scene_id is None:
+                scene_id = self._cache.allocate(zone_id, palette.palette_id)
+            if self._cache.stored(lamp.ieee, SCENE_GROUP, scene_id) != content:
+                status = await self._async_add(lamp, scene_id, content)
+                if status != STATUS_SUCCESS:
+                    _LOGGER.warning(
+                        "%s could not store scene 0x%02x of zone %s (%s)",
+                        lamp.entity_id,
+                        scene_id,
+                        zone_id,
+                        "no response" if status is None else f"status 0x{status:02x}",
+                    )
+                    return False
+            self._cache.touch(zone_id, palette.palette_id)
+            if brightness is not None:
+                payload = hue_recall_payload(
+                    SCENE_GROUP, scene_id, brightness=brightness, transition=transition
+                )
+                await self._transport.async_start_dynamic_lamp(lamp, payload)
+            else:
+                payload = recall_scene_payload(SCENE_GROUP, scene_id, transition=transition)
+                await self._transport.async_command(lamp, CLUSTER_SCENES, CMD_RECALL_SCENE, payload)
+            self._transport.assume_state(lamp, content.level if brightness is None else brightness)
+            return True
+
     async def async_recall(
         self,
         zone: ZoneConfig,
@@ -664,6 +719,99 @@ class SceneEngine:
                 ),
                 *(set_lamp(lamp, content, fade) for lamp, content in on_off),
             )
+
+    async def async_recall_single_lamp(
+        self,
+        zone: ZoneConfig,
+        scene_id: int,
+        lamp: Lamp,
+        content: StaticSceneContent,
+        set_lamp: LampSetter,
+        *,
+        brightness: int | None = None,
+        transition: int | None = None,
+    ) -> None:
+        """
+        Recall a standard or saved scene on a single lamp using unicast only.
+
+        Stores the scene on `lamp` if unknown or different, falling back to `set_lamp` when
+        storing fails, then recalls strictly via unicast (never groupcast) so sibling lamps in
+        the zone are untouched. On/off lights are set through `set_lamp` directly.
+
+        :param zone: Zone owning the scene.
+        :param scene_id: ZCL scene id stored under the zone's group (or `0x0000` for a single
+            light).
+        :param lamp: Target lamp.
+        :param content: Scene content for `lamp`.
+        :param set_lamp: Sets `lamp` through Home Assistant.
+        :param brightness: Optional level 1..254 instead of the scene's.
+        :param transition: Optional transition time in 1/10 s.
+        :raises TransportError: The unicast recall or fallback `set_lamp` failed.
+        """
+        fade = SCENE_TRANSITION if transition is None else transition
+        if lamp.kind is LampKind.ON_OFF:
+            if not await set_lamp(lamp, content, fade):
+                raise TransportError(f"could not set {lamp.entity_id}")
+            return
+        group_id = SCENE_GROUP if zone.group_id is None else zone.group_id
+        async with self._locks[zone.zone_id]:
+            stored = True
+            if self._cache.stored(lamp.ieee, group_id, scene_id) != content:
+                if lamp.signify:
+                    status = await self._async_request(
+                        lamp,
+                        CMD_ENHANCED_ADD_SCENE,
+                        add_static_scene_payload(
+                            group_id,
+                            scene_id,
+                            content,
+                            SCENE_TRANSITION,
+                            fill_xy=lamp.kind is LampKind.COLOR_TEMP,
+                        ),
+                    )
+                    stored = self._record(zone, lamp, group_id, scene_id, content, status=status)
+                else:
+                    status = await self._async_request(
+                        lamp,
+                        CMD_ENHANCED_ADD_SCENE,
+                        add_empty_scene_payload(group_id, scene_id, SCENE_TRANSITION),
+                    )
+                    if status == STATUS_SUCCESS:
+                        unset = await self._async_store_state(
+                            zone, group_id, scene_id, [(lamp, content)], set_lamp
+                        )
+                        stored = not unset
+                    else:
+                        self._record(zone, lamp, group_id, scene_id, content, status=status)
+                        stored = False
+            if not stored:
+                fallback = content if brightness is None else replace(content, level=brightness)
+                if not await set_lamp(lamp, fallback, fade):
+                    raise TransportError(f"could not set {lamp.entity_id}")
+                return
+            if brightness is not None and lamp.hue_effects:
+                payload = hue_recall_payload(
+                    group_id, scene_id, brightness=brightness, transition=transition
+                )
+                await self._transport.async_start_dynamic_lamp(lamp, payload)
+            else:
+                await self._transport.async_command(
+                    lamp,
+                    CLUSTER_SCENES,
+                    CMD_RECALL_SCENE,
+                    recall_scene_payload(group_id, scene_id, transition),
+                )
+                if brightness is not None:
+                    await self._transport.async_command(
+                        lamp,
+                        CLUSTER_LEVEL,
+                        CMD_MOVE_TO_LEVEL,
+                        move_to_level_payload(brightness, fade),
+                    )
+            shown = (
+                None if not content.on else (content.level if brightness is None else brightness)
+            )
+            self._transport.assume_state(lamp, shown)
 
     async def async_start_effect(
         self,

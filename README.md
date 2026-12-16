@@ -13,9 +13,10 @@ from the Hue app:
 
 - **Smart scenes:** the three built-in 24-hour Hue schedules (**Natural light**, **Golden hours** and
   **Nature's colours**) that automatically transition through time-of-day and sunrise/sunset slots with a
-  configurable lead-in transition (60 seconds by default), showing the active slot in the select's
-  `smart_scene_slot` attribute. Each zone can customize its smart-scene slots and transition duration in
-  the options.
+  configurable lead-in transition (60 seconds by default), show the active slot in the select's
+  `smart_scene_slot` attribute, and catch up any lamp that powers back on (for example via a wall switch)
+  to the active slot without disturbing other lamps. Each zone can customize its smart-scene slots and
+  transition duration in the options.
 - **Standard scenes:** the ten whites of the Hue app, like Relax, Read, Concentrate, Nightlight and
   Daylight bright, on any ZHA light.
 - **Native Hue effects:** the ten firmware effects on Signify's `0xFC03` cluster (Candle, Fireplace, Glisten,

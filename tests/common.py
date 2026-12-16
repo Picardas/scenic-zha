@@ -119,6 +119,8 @@ class FakeTransport:
     async def async_start_dynamic_lamp(self, lamp: Lamp, payload: bytes) -> None:
         """Record a Signify scene command sent to one lamp."""
         self.unicasts.append((lamp.ieee, payload))
+        if lamp.ieee in self.unreachable:
+            raise TransportError("not sent")
 
     async def async_command(
         self,
@@ -157,3 +159,29 @@ class FakeTransport:
     def assume_state(self, lamp: Lamp, level: int | None) -> None:
         """Record the state a lamp is shown in."""
         self.assumed[lamp.ieee] = level
+
+    @property
+    def sent(self) -> bool:
+        """Return whether any Zigbee frame has been recorded."""
+        return bool(
+            self.requests
+            or self.signify_requests
+            or self.groupcasts
+            or self.unicasts
+            or self.commands
+            or self.group_commands
+            or self.signify_commands
+            or self.signify_group_commands
+        )
+
+    def clear(self) -> None:
+        """Clear all recorded Zigbee frames and assumed levels."""
+        self.requests.clear()
+        self.signify_requests.clear()
+        self.groupcasts.clear()
+        self.unicasts.clear()
+        self.commands.clear()
+        self.group_commands.clear()
+        self.signify_commands.clear()
+        self.signify_group_commands.clear()
+        self.assumed.clear()

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -346,6 +346,63 @@ def async_listen_scene_losses(
             forget_group(int(message[ZHA_GW_MSG_GROUP_INFO]["group_id"]))
 
     return async_dispatcher_connect(hass, ZHA_GW_MSG, _handle)
+
+
+class _DeviceAnnounceListener:
+    """Forwards zigpy ZDO `device_announce` callbacks to a handler keyed by IEEE string."""
+
+    __slots__ = ("_ieee", "_on_announce")
+
+    def __init__(self, ieee: str, on_announce: Callable[[str], None]) -> None:
+        """Initialize the listener."""
+        self._ieee = ieee
+        self._on_announce = on_announce
+
+    def device_announce(self, _device: object) -> None:
+        """Report that the Zigbee device announced itself on the network."""
+        self._on_announce(self._ieee)
+
+
+@callback
+def async_listen_device_announces(
+    hass: HomeAssistant,
+    ieees: Collection[str],
+    on_announce: Callable[[str], None],
+) -> CALLBACK_TYPE:
+    """
+    Listen for Zigbee ZDO device announcements from the given device IEEEs.
+
+    Returns an idempotent unsubscribe callback. When ZHA is not ready, returns a no-op callback.
+
+    :param ieees: Device IEEE addresses to watch.
+    :param on_announce: Called with the announcing device's IEEE string.
+    """
+    try:
+        proxy = _gateway_proxy(hass)
+    except HomeAssistantError:
+
+        @callback
+        def _noop() -> None:
+            pass
+
+        return _noop
+
+    registered: list[tuple[Any, _DeviceAnnounceListener]] = []
+    for ieee in dict.fromkeys(ieees):
+        if (device := proxy.gateway.devices.get(EUI64.convert(ieee))) is None:
+            continue
+        zdo = device.device.zdo
+        listener = _DeviceAnnounceListener(ieee, on_announce)
+        zdo.add_listener(listener)
+        registered.append((zdo, listener))
+
+    @callback
+    def _unsub() -> None:
+        while registered:
+            zdo, listener = registered.pop()
+            zdo.remove_listener(listener)
+
+    return _unsub
 
 
 def _gateway_proxy(hass: HomeAssistant) -> ZHAGatewayProxy:

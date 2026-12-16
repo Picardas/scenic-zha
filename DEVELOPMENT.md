@@ -246,9 +246,7 @@ Smart state persists solely in `ZoneStateRecord` (`active_kind="smart"`, `active
 rebuilds the slot's expected lamp state (statically for palette slots) for `ZoneStateTracker`, and
 `restore_zone` either arms the next boundary timer directly (when the slot still matches) or schedules a
 cancelable deferred catch-up callback (`async_call_later(..., 0, ...)`) to run asynchronously once the
-setup tick yields (typically during platform forwarding). `async_stop_tracking` (registered via
-`entry.async_on_unload` before platform setups and called from `async_shutdown`) cancels all boundary timers
-and deferred catch-up callbacks.
+setup tick yields (typically during platform forwarding).
 
 Per-zone custom schedule overrides live in `ZoneConfig.smart_scene_schedules` (`resolve_schedule` prefers
 `zone.smart_scene_schedules.get(key, SMART_SCENES[key])`). `ZoneConfig.from_dict` skips unknown keys,
@@ -263,6 +261,30 @@ anchor when added without one), redundant overrides equal to `SMART_SCENES[key]`
 (`scene_in_use`) block removing custom palettes or saved scenes referenced by an offered smart scene's
 custom schedule, `_stored_scene_ids` retains referenced standard scenes in the lamps and `OptionsFlowWithReload`
 + `restore_zone`'s deferred catch-up applies edits to an active smart scene automatically.
+
+While a smart scene is active (after activation or `restore_zone`), `SmartSceneRunner` also attaches
+per-zone lamp power-recovery listeners for the zone's lamps (`include_unavailable=True`): ZDO
+`device_announce` callbacks via `zigbee.async_listen_device_announces` and Home Assistant
+`unavailable -> on` state transitions as a fallback (reloading ZHA produces `unavailable` with
+`ATTR_RESTORED`, which skips catch-up and re-binds ZDO listeners to the fresh zigpy devices). When a
+lamp triggers recovery, the runner synchronously suppresses colour-drift clearing for that entity
+(`ZoneStateTracker.suppress_lamp`, 5 s, keeping `STATE_OFF` detection active) before any `await` or
+lock, applies a 10 s leading-edge `dt_util.utcnow()` debounce per `(zone_id, ieee)` (triggers inside
+that window are dropped even after a double failure), and dispatches a tracked single-lamp catch-up
+task under the zone lock (`ZhaScenesManager.async_catchup_lamp_locked`, 1 s transition, forwarding the
+active `record.brightness` without calling `record_activation`). Catch-up uses unicast-only helpers
+(`SceneEngine.async_start_single_lamp` statically over full-zone `assign_targets` without zone cache
+eviction for palette slots, `SceneEngine.async_recall_single_lamp` for standard/saved slots, and
+`light.turn_on` for non-dynamic or store-fallback lamps), skipping lamps that are absent or `on=False`
+in a saved scene, and runs `ZoneStateTracker.check_zone_off` after `end_activation` in case all lamps
+went off mid-catch-up. If the first attempt fails, the task sleeps 3 s strictly outside the zone lock
+and tracker `_in_flight`, then retries once against the latest `smart_slot_scene`; a second failure calls
+`ZoneStateTracker.clear_lamp_expectation` so the unrecovered lamp's safety power-on state cannot clear
+the zone. Listeners cover lamps present at activation or restore (not lamps added later), an announce
+without power loss (or in an untracked zone not yet cleared) switches the lamp on, and palette catch-up
+can temporarily duplicate a sibling's colour on a lamp that was unavailable at slot start until the next
+boundary. `stop_zone` and `async_stop` (called via `async_stop_tracking` on unload/shutdown) unsubscribe
+all boundary timers, deferred catch-ups and recovery listeners and cancel any in-flight recovery tasks.
 
 ## Native Hue effects
 

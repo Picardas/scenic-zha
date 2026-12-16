@@ -2,15 +2,34 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable, Sequence
 from datetime import date, datetime, timedelta, tzinfo
 import logging
 from typing import TYPE_CHECKING
 
-from homeassistant.const import SUN_EVENT_SUNRISE, SUN_EVENT_SUNSET
-from homeassistant.core import CALLBACK_TYPE, Context, HomeAssistant, callback
+from homeassistant.const import (
+    ATTR_RESTORED,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    SUN_EVENT_SUNRISE,
+    SUN_EVENT_SUNSET,
+)
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Context,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_call_later, async_track_point_in_utc_time
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_point_in_utc_time,
+    async_track_state_change_event,
+)
 from homeassistant.helpers.sun import get_astral_event_date
 from homeassistant.util import dt as dt_util
 
@@ -28,6 +47,7 @@ from .models import (
 )
 from .schedule import ScheduleWindow, current_and_next_slot
 from .tracker import zone_is_definitely_off
+from .zigbee import async_listen_device_announces
 
 if TYPE_CHECKING:
     from .manager import ZhaScenesManager
@@ -36,6 +56,12 @@ _LOGGER = logging.getLogger(__name__)
 
 # closed union of scene kinds a smart scene slot may target
 ALLOWED_SMART_SLOT_KINDS = frozenset({SceneKind.STANDARD, SceneKind.PALETTE, SceneKind.SAVED})
+
+# single-lamp power-recovery tuning during an active smart scene
+CATCHUP_TRANSITION_SECONDS = 1.0
+CATCHUP_DEBOUNCE_SECONDS = 10.0
+CATCHUP_SUPPRESS_SECONDS = 5.0
+CATCHUP_RETRY_DELAY = 3.0
 
 
 class SmartSceneRunner:
@@ -52,7 +78,12 @@ class SmartSceneRunner:
         self._manager = manager
         self._unsub_timers: dict[str, CALLBACK_TYPE] = {}
         self._unsub_catchups: dict[str, CALLBACK_TYPE] = {}
+        self._unsub_announces: dict[str, CALLBACK_TYPE] = {}
+        self._unsub_recovery_states: dict[str, CALLBACK_TYPE] = {}
+        self._recovery_tasks: dict[tuple[str, str], asyncio.Task[None]] = {}
+        self._recovery_debounce: dict[tuple[str, str], datetime] = {}
         self._generations: dict[str, int] = {}
+        self._recovery_generations: dict[str, int] = {}
         self._stop_epoch = 0
 
     @callback
@@ -146,6 +177,7 @@ class SmartSceneRunner:
             lamps=lamps,
         )
         self._schedule_boundary(zone.zone_id, smart_key, window)
+        self._attach_recovery(zone, smart_key)
         async_dispatcher_send(
             self._hass, SIGNAL_SMART_SCENE_SLOT.format(zone.zone_id), window.current_slot.scene_key
         )
@@ -174,19 +206,21 @@ class SmartSceneRunner:
             return
         if window.current_slot.scene_key == record.smart_slot_scene:
             self._schedule_boundary(zone.zone_id, smart_key, window)
-            return
-        self._schedule_catchup(zone.zone_id, smart_key)
+        else:
+            self._schedule_catchup(zone.zone_id, smart_key)
+        self._attach_recovery(zone, smart_key)
 
     @callback
     def stop_zone(self, zone_id: str) -> bool:
-        """Cancel any active boundary timer or deferred catch-up for `zone_id`."""
+        """Cancel any active boundary timer, deferred catch-up or lamp recovery for `zone_id`."""
         was_active = self._cancel_zone_callbacks(zone_id)
+        was_recovering = self._stop_recovery(zone_id)
         self._bump_generation(zone_id)
-        return was_active
+        return was_active or was_recovering
 
     @callback
     def async_stop(self) -> None:
-        """Cancel all active boundary timers and deferred catch-up callbacks."""
+        """Cancel all active boundary timers, deferred catch-ups and lamp recovery work."""
         self._stop_epoch += 1
         for unsub in self._unsub_timers.values():
             unsub()
@@ -194,7 +228,19 @@ class SmartSceneRunner:
         for unsub in self._unsub_catchups.values():
             unsub()
         self._unsub_catchups.clear()
+        for unsub in self._unsub_announces.values():
+            unsub()
+        self._unsub_announces.clear()
+        for unsub in self._unsub_recovery_states.values():
+            unsub()
+        self._unsub_recovery_states.clear()
+        for task in self._recovery_tasks.values():
+            if not task.done():
+                task.cancel()
+        self._recovery_tasks.clear()
+        self._recovery_debounce.clear()
         self._generations.clear()
+        self._recovery_generations.clear()
 
     @callback
     def _cancel_zone_callbacks(self, zone_id: str) -> bool:
@@ -214,6 +260,254 @@ class SmartSceneRunner:
         generation = self._generations.get(zone_id, 0) + 1
         self._generations[zone_id] = generation
         return generation
+
+    @callback
+    def _bump_recovery_generation(self, zone_id: str) -> int:
+        """Advance and return the per-zone smart-session generation for lamp recovery."""
+        generation = self._recovery_generations.get(zone_id, 0) + 1
+        self._recovery_generations[zone_id] = generation
+        return generation
+
+    @callback
+    def _stop_recovery(self, zone_id: str) -> bool:
+        """Unsubscribe lamp recovery listeners and cancel in-flight recovery tasks for a zone."""
+        had_recovery = False
+        if (unsub := self._unsub_announces.pop(zone_id, None)) is not None:
+            unsub()
+            had_recovery = True
+        if (unsub := self._unsub_recovery_states.pop(zone_id, None)) is not None:
+            unsub()
+            had_recovery = True
+        for key in [k for k in self._recovery_tasks if k[0] == zone_id]:
+            task = self._recovery_tasks.pop(key)
+            if not task.done():
+                task.cancel()
+            had_recovery = True
+        for key in [k for k in self._recovery_debounce if k[0] == zone_id]:
+            self._recovery_debounce.pop(key, None)
+        self._bump_recovery_generation(zone_id)
+        return had_recovery
+
+    @callback
+    def _bind_announces(
+        self,
+        zone_id: str,
+        ieees: Sequence[str],
+        on_announce: Callable[[str], None],
+    ) -> None:
+        """Replace any ZDO device_announce listeners for `zone_id` with fresh subscriptions."""
+        if (prev := self._unsub_announces.pop(zone_id, None)) is not None:
+            prev()
+        self._unsub_announces[zone_id] = async_listen_device_announces(
+            self._hass, ieees, on_announce
+        )
+
+    @callback
+    def _attach_recovery(self, zone: ZoneConfig, smart_key: str) -> None:
+        """Listen for ZDO device announces and `unavailable -> on` transitions on zone lamps."""
+        zone_id = zone.zone_id
+        self._stop_recovery(zone_id)
+        recovery_gen = self._recovery_generations[zone_id]
+        epoch = self._stop_epoch
+        try:
+            lamps = self._manager.zone_lamps(zone, include_unavailable=True)
+        except HomeAssistantError as err:
+            _LOGGER.debug("Could not attach power-recovery listeners for zone %s: %s", zone_id, err)
+            return
+        if not lamps:
+            return
+        lamp_by_ieee = {lamp.ieee: lamp for lamp in lamps}
+        lamp_by_entity = {lamp.entity_id: lamp for lamp in lamps}
+        ieees = list(lamp_by_ieee)
+
+        @callback
+        def _on_announce(ieee: str) -> None:
+            if (lamp := lamp_by_ieee.get(ieee)) is not None:
+                self._trigger_lamp_recovery(
+                    zone_id,
+                    smart_key,
+                    lamp,
+                    epoch=epoch,
+                    recovery_gen=recovery_gen,
+                )
+
+        @callback
+        def _on_state_change(event: Event[EventStateChangedData]) -> None:
+            old_state = event.data["old_state"]
+            new_state = event.data["new_state"]
+            if (
+                old_state is None
+                or old_state.state != STATE_UNAVAILABLE
+                or new_state is None
+                or new_state.state != STATE_ON
+                or not self._is_recovery_active(zone_id, smart_key, epoch, recovery_gen)
+            ):
+                return
+            if old_state.attributes.get(ATTR_RESTORED):
+                self._bind_announces(zone_id, ieees, _on_announce)
+                return
+            if (lamp := lamp_by_entity.get(event.data["entity_id"])) is not None:
+                self._trigger_lamp_recovery(
+                    zone_id,
+                    smart_key,
+                    lamp,
+                    epoch=epoch,
+                    recovery_gen=recovery_gen,
+                )
+
+        self._bind_announces(zone_id, ieees, _on_announce)
+        self._unsub_recovery_states[zone_id] = async_track_state_change_event(
+            self._hass, list(lamp_by_entity), _on_state_change
+        )
+
+    @callback
+    def _trigger_lamp_recovery(
+        self,
+        zone_id: str,
+        smart_key: str,
+        lamp: Lamp,
+        *,
+        epoch: int,
+        recovery_gen: int,
+    ) -> None:
+        """Suppress drift synchronously and schedule a debounced single-lamp catch-up."""
+        if not self._is_recovery_active(zone_id, smart_key, epoch, recovery_gen):
+            return
+        # Arm per-lamp drift suppression synchronously before any await or lock so immediate
+        # hardware power-on reports cannot trip manual-change clearing.
+        self._manager.suppress_lamp(zone_id, lamp.entity_id, CATCHUP_SUPPRESS_SECONDS)
+        key = (zone_id, lamp.ieee)
+        now = dt_util.utcnow()
+        last = self._recovery_debounce.get(key)
+        if last is not None and (now - last) < timedelta(seconds=CATCHUP_DEBOUNCE_SECONDS):
+            return
+        self._recovery_debounce[key] = now
+        if (existing := self._recovery_tasks.pop(key, None)) is not None and not existing.done():
+            existing.cancel()
+        task = self._hass.async_create_task(
+            self._async_recover_lamp(
+                zone_id,
+                smart_key,
+                lamp.ieee,
+                lamp.entity_id,
+                epoch=epoch,
+                recovery_gen=recovery_gen,
+            )
+        )
+        self._recovery_tasks[key] = task
+
+        @callback
+        def _cleanup(done: asyncio.Task[None]) -> None:
+            if self._recovery_tasks.get(key) is done:
+                self._recovery_tasks.pop(key, None)
+
+        task.add_done_callback(_cleanup)
+
+    async def _async_recover_lamp(
+        self,
+        zone_id: str,
+        smart_key: str,
+        ieee: str,
+        entity_id: str,
+        *,
+        epoch: int,
+        recovery_gen: int,
+    ) -> None:
+        """Catch up one re-powered lamp to the active smart scene slot, retrying once on error."""
+        succeeded = await self._async_attempt_catchup(
+            zone_id,
+            smart_key,
+            ieee,
+            epoch=epoch,
+            recovery_gen=recovery_gen,
+        )
+        if succeeded or not self._is_recovery_active(zone_id, smart_key, epoch, recovery_gen):
+            return
+        # Sleep strictly outside the zone lock and tracker _in_flight so normal commands and
+        # boundary ticks are never blocked while the lamp finishes booting.
+        await asyncio.sleep(CATCHUP_RETRY_DELAY)
+        if not self._is_recovery_active(zone_id, smart_key, epoch, recovery_gen):
+            return
+        self._manager.suppress_lamp(zone_id, entity_id, CATCHUP_SUPPRESS_SECONDS)
+        succeeded = await self._async_attempt_catchup(
+            zone_id,
+            smart_key,
+            ieee,
+            epoch=epoch,
+            recovery_gen=recovery_gen,
+        )
+        if succeeded or not self._is_recovery_active(zone_id, smart_key, epoch, recovery_gen):
+            return
+        _LOGGER.warning(
+            "Smart scene %s on zone %s could not recover lamp %s (%s) after retry",
+            smart_key,
+            zone_id,
+            entity_id,
+            ieee,
+        )
+        self._manager.clear_lamp_expectation(zone_id, entity_id)
+
+    async def _async_attempt_catchup(
+        self,
+        zone_id: str,
+        smart_key: str,
+        ieee: str,
+        *,
+        epoch: int,
+        recovery_gen: int,
+    ) -> bool:
+        """Try once under the zone lock to catch up `ieee`; return whether it succeeded."""
+        async with self._manager._locks[zone_id]:  # noqa: SLF001
+            if not self._is_recovery_active(zone_id, smart_key, epoch, recovery_gen):
+                return True
+            zone = self._manager.zones[zone_id]
+            record = self._manager.zone_record(zone_id)
+            slot_key = record.smart_slot_scene
+            if slot_key is None:
+                try:
+                    slot_key = self.current_window(zone, smart_key).current_slot.scene_key
+                except (KeyError, ValueError) as err:
+                    _LOGGER.warning(
+                        "Smart scene %s on zone %s could not resolve slot for lamp %s: %s",
+                        smart_key,
+                        zone_id,
+                        ieee,
+                        err,
+                    )
+                    return True
+            try:
+                all_lamps = self._manager.zone_lamps(zone, include_unavailable=True)
+            except HomeAssistantError as err:
+                _LOGGER.debug(
+                    "Smart scene %s on zone %s could not resolve lamps for recovery of %s: %s",
+                    smart_key,
+                    zone_id,
+                    ieee,
+                    err,
+                )
+                return False
+            lamp = next((candidate for candidate in all_lamps if candidate.ieee == ieee), None)
+            if lamp is None:
+                return True
+            self._manager.suppress_lamp(zone_id, lamp.entity_id, CATCHUP_SUPPRESS_SECONDS)
+            try:
+                await self._manager.async_catchup_lamp_locked(
+                    zone,
+                    slot_key,
+                    lamp,
+                    all_lamps,
+                    brightness=record.brightness,
+                )
+            except HomeAssistantError as err:
+                _LOGGER.debug(
+                    "Smart scene %s on zone %s catch-up failed for %s: %s",
+                    smart_key,
+                    zone_id,
+                    lamp.entity_id,
+                    err,
+                )
+                return False
+            return True
 
     @callback
     def _schedule_boundary(
@@ -403,14 +697,28 @@ class SmartSceneRunner:
         return False
 
     @callback
-    def _is_still_active(self, zone_id: str, smart_key: str, epoch: int, generation: int) -> bool:
-        """Return whether this runner generation and the zone's smart scene are still active."""
-        if self._stop_epoch != epoch or self._generations.get(zone_id) != generation:
-            return False
-        if zone_id not in self._manager.zones:
+    def _is_smart_active(self, zone_id: str, smart_key: str, epoch: int) -> bool:
+        """Return whether this runner epoch still owns `smart_key` on `zone_id`."""
+        if self._stop_epoch != epoch or zone_id not in self._manager.zones:
             return False
         record = self._manager.zone_record(zone_id)
         return record.active_kind is SceneKind.SMART and record.active_key == smart_key
+
+    @callback
+    def _is_still_active(self, zone_id: str, smart_key: str, epoch: int, generation: int) -> bool:
+        """Return whether this runner generation and the zone's smart scene are still active."""
+        return self._generations.get(zone_id) == generation and self._is_smart_active(
+            zone_id, smart_key, epoch
+        )
+
+    @callback
+    def _is_recovery_active(
+        self, zone_id: str, smart_key: str, epoch: int, recovery_gen: int
+    ) -> bool:
+        """Return whether this smart-scene recovery session is still active on `zone_id`."""
+        return self._recovery_generations.get(zone_id) == recovery_gen and self._is_smart_active(
+            zone_id, smart_key, epoch
+        )
 
     @callback
     def _reschedule(self, zone: ZoneConfig, smart_key: str, now_utc: datetime) -> None:

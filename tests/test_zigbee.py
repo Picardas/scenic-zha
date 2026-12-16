@@ -11,6 +11,7 @@ from zha.application.platforms.light import Light, LightGroup
 from zha.application.platforms.light.const import ColorMode
 from zigpy.exceptions import DeliveryError
 from zigpy.types import EUI64
+from zigpy.util import ListenableMixin
 from zigpy.zcl import AttributeUpdatedEvent, foundation
 from zigpy.zcl.clusters.general import LevelControl, OnOff, Scenes
 
@@ -35,6 +36,7 @@ from custom_components.zha_scenes.zigbee import (
     ZhaSceneTransport,
     async_color_temperature_lights,
     async_device_lights,
+    async_listen_device_announces,
     async_zone_lamps,
 )
 
@@ -380,3 +382,62 @@ async def test_unknown_single_light(hass: HomeAssistant) -> None:
     with pytest.raises(HomeAssistantError) as err:
         async_zone_lamps(hass, zone)
     assert err.value.translation_key == "light_not_found"
+
+
+class _FakeZdo(ListenableMixin):
+    """Minimal zigpy ListenableMixin matching ZDO listener registration and removal."""
+
+    def __init__(self) -> None:
+        self._listeners: dict[int, tuple[object, bool]] = {}
+
+
+async def test_listen_device_announces_registers_and_removes_by_identity(
+    hass: HomeAssistant,
+) -> None:
+    zdo_1 = _FakeZdo()
+    zdo_2 = _FakeZdo()
+    dev_1 = MagicMock()
+    dev_1.device.ieee = EUI64.convert(lamp(1).ieee)
+    dev_1.device.zdo = zdo_1
+    dev_2 = MagicMock()
+    dev_2.device.ieee = EUI64.convert(lamp(2).ieee)
+    dev_2.device.zdo = zdo_2
+    proxy = MagicMock()
+    proxy.gateway.devices = {
+        EUI64.convert(lamp(1).ieee): dev_1,
+        EUI64.convert(lamp(2).ieee): dev_2,
+    }
+
+    announced: list[str] = []
+    with patch(f"{INTEGRATION}.zigbee.get_zha_gateway_proxy", return_value=proxy):
+        # duplicate and unknown IEEEs are handled cleanly
+        unsub = async_listen_device_announces(
+            hass,
+            [lamp(1).ieee, lamp(1).ieee, lamp(2).ieee, lamp(9).ieee],
+            announced.append,
+        )
+
+    assert len(zdo_1._listeners) == 1
+    assert len(zdo_2._listeners) == 1
+
+    zdo_1.listener_event("device_announce", dev_1.device)
+    zdo_2.listener_event("device_announce", dev_2.device)
+    assert announced == [lamp(1).ieee, lamp(2).ieee]
+
+    # unsubscribe removes the exact listener object and is idempotent
+    unsub()
+    unsub()
+    assert zdo_1._listeners == {}
+    assert zdo_2._listeners == {}
+
+    zdo_1.listener_event("device_announce", dev_1.device)
+    assert announced == [lamp(1).ieee, lamp(2).ieee]
+
+
+async def test_listen_device_announces_noop_when_zha_not_ready(hass: HomeAssistant) -> None:
+    announced: list[str] = []
+    with patch(f"{INTEGRATION}.zigbee.get_zha_gateway_proxy", side_effect=ValueError("not ready")):
+        unsub = async_listen_device_announces(hass, [lamp(1).ieee], announced.append)
+    unsub()
+    unsub()
+    assert announced == []

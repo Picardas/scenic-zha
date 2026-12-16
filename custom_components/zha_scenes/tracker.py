@@ -10,7 +10,7 @@ that another zone shares also ends that zone's scene.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
 import math
@@ -147,6 +147,8 @@ class ZoneActiveState:
         temperature without ending the scene (for Hue effects with colour-temperature presets).
     :param unsub_members: Stops listening to the lamps' states; None when the zone ignores
         manual changes.
+    :param suppressed_until: Per-entity UTC deadlines until which colour-drift reports are
+        ignored (for example while a re-powered lamp is being caught up).
     """
 
     key: str
@@ -157,6 +159,7 @@ class ZoneActiveState:
     expected_colors: dict[str, ExpectedColor]
     allow_animating_color_temp: bool = False
     unsub_members: CALLBACK_TYPE | None = None
+    suppressed_until: dict[str, datetime] = field(default_factory=dict)
 
 
 @callback
@@ -252,6 +255,35 @@ class ZoneStateTracker:
     def end_activation(self, zone_id: str) -> None:
         """End a start on a zone, whether or not it worked."""
         self._in_flight.pop(zone_id, None)
+
+    @callback
+    def check_zone_off(self, zone_id: str) -> None:
+        """Invalidate a tracked zone if every expected-on lamp turned off while in flight."""
+        if zone_id in self._in_flight or (state := self._active.get(zone_id)) is None:
+            return
+        if state.unsub_members is not None and zone_is_definitely_off(
+            self._hass, state.expected_on_entities
+        ):
+            self._invalidate(zone_id, None)
+
+    @callback
+    def suppress_lamp(self, zone_id: str, entity_id: str, duration: float) -> None:
+        """Ignore colour-drift reports from `entity_id` on `zone_id` for `duration` seconds."""
+        if (state := self._active.get(zone_id)) is None:
+            return
+        deadline = dt_util.utcnow() + timedelta(seconds=duration)
+        existing = state.suppressed_until.get(entity_id)
+        state.suppressed_until[entity_id] = (
+            deadline if existing is None else max(existing, deadline)
+        )
+
+    @callback
+    def clear_lamp_expectation(self, zone_id: str, entity_id: str) -> None:
+        """Stop checking colour drift for `entity_id` on `zone_id` while keeping other lamps."""
+        if (state := self._active.get(zone_id)) is None:
+            return
+        state.expected_colors.pop(entity_id, None)
+        state.suppressed_until.pop(entity_id, None)
 
     @callback
     def record_activation(
@@ -457,9 +489,15 @@ class ZoneStateTracker:
             if zone_is_definitely_off(self._hass, state.expected_on_entities):
                 self._invalidate(zone_id, event.context)
             return
+        entity_id = event.data["entity_id"]
+        now = dt_util.utcnow()
+        if (until := state.suppressed_until.get(entity_id)) is not None:
+            if now < until:
+                return
+            state.suppressed_until.pop(entity_id, None)
         old_state = event.data["old_state"]
         if (
-            dt_util.utcnow() < state.grace_until
+            now < state.grace_until
             or old_state is None
             or old_state.state != STATE_ON
             # right after a scene recall ZHA reports the new brightness with the colour
@@ -467,7 +505,7 @@ class ZoneStateTracker:
             or not _color_changed(old_state, new_state)
         ):
             return
-        if _misfits(state, event.data["entity_id"], old_state, new_state):
+        if _misfits(state, entity_id, old_state, new_state):
             self._invalidate(zone_id, event.context)
 
 
