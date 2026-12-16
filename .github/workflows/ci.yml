@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: JS syntax
+        run: node --check custom_components/zha_scenes/frontend/zha-scenes.js && node --check custom_components/zha_scenes/frontend/zha-scenes-loader.js
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.14"

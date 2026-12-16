@@ -1,0 +1,475 @@
+<!doctype html>
+<!--
+  Local harness for ZHA Scenes's dashboard script: a mock `hass` (states,
+  callWS, callService, subscribeMessage) and stand-ins for ha-card, ha-icon,
+  and ha-form. Serve the repo root and open /tests/harness/
+  (e.g. python3 -m http.server --bind 127.0.0.1).
+  Query flags: ?dark (dark theme), ?readonly (non-admin), ?empty (no zones).
+  window.dash is the generated dashboard and window.calls the actions called.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ZHA Scenes harness</title>
+  <style>
+    body { margin: 16px; font-family: system-ui, sans-serif; background: #f5f5f5;
+           --primary-text-color: #212121; --secondary-text-color: #727272; --rgb-primary-text-color: 33, 33, 33;
+           --primary-color: #03a9f4; --rgb-primary-color: 3, 169, 244; }
+    /* ?dark: Home Assistant's dark theme. */
+    body.dark { background: #111; color: #e1e1e1; --primary-text-color: #e1e1e1; --secondary-text-color: #9b9b9b;
+                --rgb-primary-text-color: 225, 225, 225; --card-background-color: #1c1c1c; }
+    h2 { font-size: 15px; margin: 20px 0 8px; }
+    .grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 8px; max-width: 420px; }
+    .grid > * { grid-column: span 12; }
+    #rooms { max-width: 900px; }
+    #fallback { max-width: 600px; }
+    pre { font-size: 11px; max-height: 300px; overflow: auto; background: var(--card-background-color, #fff);
+          color: var(--primary-text-color); padding: 8px; border-radius: 8px; }
+  </style>
+  <script>
+    const styled = (css) => class extends HTMLElement {
+      constructor() {
+        super();
+        this.attachShadow({ mode: "open" }).innerHTML = `<style>:host { ${css} }</style><slot></slot>`;
+      }
+    };
+    customElements.define("ha-card", styled(`display: block; background: var(--card-background-color, #fff); border-radius: 12px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);`));
+    customElements.define("ha-icon", class extends styled(`display: inline-flex; align-items: center; justify-content: center;
+      width: var(--mdc-icon-size, 24px); height: var(--mdc-icon-size, 24px); overflow: hidden; font-size: 6px;
+      line-height: 1; text-align: center; word-break: break-all;`) {
+      static get observedAttributes() { return ["icon"]; }
+      attributeChangedCallback() { this.textContent = (this.getAttribute("icon") || "").replace("mdi:", ""); }
+    });
+    customElements.define("ha-form", class extends HTMLElement {
+      set schema(schema) {
+        this._schema = schema;
+        this._rebuild();
+      }
+      set data(data) {
+        this._data = data;
+        if (!this._built && this._schema) this._rebuild();
+        for (const el of this.querySelectorAll("input, select")) {
+          if (document.activeElement !== el) el.value = data?.[el.name] ?? "";
+        }
+      }
+      _rebuild() {
+        this._built = true;
+        this.replaceChildren();
+        for (const field of this._schema || []) {
+          const label = document.createElement("label");
+          label.style.cssText = "display: flex; flex-direction: column; gap: 2px; font-size: 12px; margin-bottom: 8px;";
+          label.textContent = this.computeLabel?.(field) || field.name;
+          let control;
+          if (field.selector?.select?.options) {
+            control = document.createElement("select");
+            for (const opt of field.selector.select.options) {
+              const option = document.createElement("option");
+              option.value = opt.value;
+              option.textContent = opt.label;
+              control.append(option);
+            }
+          } else {
+            control = document.createElement("input");
+          }
+          control.name = field.name;
+          control.style.cssText = "font: inherit; font-size: 14px; padding: 8px; border: 1px solid #ccc; border-radius: 4px;";
+          control.addEventListener("change", () => this.dispatchEvent(new CustomEvent("value-changed", {
+            detail: { value: { ...this._data, [field.name]: control.value } },
+          })));
+          label.append(control);
+          this.append(label);
+        }
+        if (this._data) {
+          for (const el of this.querySelectorAll("input, select")) el.value = this._data[el.name] ?? "";
+        }
+      }
+    });
+  </script>
+  <script src="../../custom_components/zha_scenes/frontend/zha-scenes.js"></script>
+</head>
+<body>
+  <div id="fallback"></div>
+  <h2 id="home-heading">Whole house</h2>
+  <div id="home" class="grid"></div>
+  <h2 id="rooms-heading">Rooms</h2>
+  <div id="rooms"></div>
+  <h2 id="cards-heading">Light card &amp; editor</h2>
+  <div id="cards" class="grid"></div>
+  <h2>Generated dashboard</h2>
+  <pre id="config"></pre>
+  <script>
+    const params = new URLSearchParams(location.search);
+    if (params.has("dark")) document.body.classList.add("dark");
+    const isReadonly = params.has("readonly");
+    const isEmpty = params.has("empty");
+
+    const light = (id, name, state, attributes = {}) =>
+      ({ entity_id: id, state, attributes: { friendly_name: name, ...attributes } });
+
+    const warmWhite = { brightness: 165, color_mode: "color_temp", color_temp_kelvin: 2700, rgb_color: [255, 177, 94] };
+    const coolWhite = { brightness: 255, color_mode: "color_temp", color_temp_kelvin: 4000, rgb_color: [255, 228, 196] };
+    const relaxRgb = { brightness: 143, color_mode: "xy", rgb_color: [255, 148, 43] };
+    const purpleRgb = { brightness: 120, color_mode: "xy", rgb_color: [166, 87, 255] };
+
+    const states = Object.fromEntries([
+      light("light.whole_house", "Whole House", "on", { brightness: 180 }),
+      light("light.living_room_group", "Living Room", "on", relaxRgb),
+      light("light.living_room_ceiling", "Ceiling Lamp", "on", relaxRgb),
+      light("light.living_room_floor", "Floor Lamp", "on", warmWhite),
+      light("light.upstairs_hall", "Upstairs", "on", coolWhite),
+      light("light.bedroom", "Bedroom", "off", { supported_color_modes: ["color_temp"] }),
+      light("light.office", "Office", "on", purpleRgb),
+      { entity_id: "switch.whole_house_dynamic_playback", state: "off", attributes: { friendly_name: "Whole House Dynamic playback" } },
+      { entity_id: "switch.living_room_dynamic_playback", state: "on", attributes: { friendly_name: "Living Room Dynamic playback" } },
+      { entity_id: "select.whole_house_scene", state: "Natural light", attributes: { smart_scene_slot: "Energize" } },
+      { entity_id: "select.living_room_scene", state: "Sunset", attributes: {} },
+      { entity_id: "select.upstairs_scene", state: "unknown", attributes: {} },
+      { entity_id: "select.bedroom_scene", state: "unknown", attributes: {} },
+      { entity_id: "select.office_scene", state: "Galaxy", attributes: {} },
+    ].map((s) => [s.entity_id, s]));
+
+    function makeScenes(prefix, includeSmart = true) {
+      const list = [];
+      if (includeSmart) {
+        list.push({
+          key: "natural_light",
+          kind: "smart",
+          name: "Natural light",
+          icon: "mdi:theme-light-dark",
+          scene_entity_id: `scene.${prefix}_natural_light`,
+          rgb_colors: [[214, 232, 255]],
+          brightness: [100],
+          slot_key: "energize",
+          slot_label: "Energize",
+        });
+      }
+      const standard = [
+        ["energize", "Energize", "mdi:lightning-bolt", [[214, 232, 255]], [100]],
+        ["concentrate", "Concentrate", "mdi:white-balance-sunny", [[255, 240, 214]], [100]],
+        ["read", "Read", "mdi:book-open-variant", [[255, 206, 150]], [95]],
+        ["relax", "Relax", "mdi:sofa", [[255, 165, 80]], [56]],
+        ["dimmed", "Dimmed", "mdi:brightness-4", [[255, 152, 62]], [30]],
+        ["nightlight", "Nightlight", "mdi:weather-night", [[255, 92, 34]], [5]],
+      ];
+      for (const [key, name, icon, rgb_colors, brightness] of standard) {
+        list.push({
+          key, kind: "standard", name, icon,
+          scene_entity_id: `scene.${prefix}_${key}`,
+          rgb_colors, brightness,
+        });
+      }
+      list.push({
+        key: "saved_movie",
+        kind: "saved",
+        name: "Movie night",
+        icon: "mdi:movie-open-outline",
+        scene_entity_id: `scene.${prefix}_movie_night`,
+        rgb_colors: [[70, 50, 190], [210, 75, 120]],
+        brightness: [25, 30],
+      });
+      list.push(
+        {
+          key: "effect_candle",
+          kind: "effect",
+          name: "Candle",
+          icon: "mdi:candle",
+          scene_entity_id: `scene.${prefix}_candle`,
+          rgb_colors: [[255, 140, 38], [255, 90, 20]],
+          brightness: [45, 35],
+        },
+        {
+          key: "effect_fireplace",
+          kind: "effect",
+          name: "Fireplace",
+          icon: "mdi:fireplace",
+          scene_entity_id: `scene.${prefix}_fireplace`,
+          rgb_colors: [[255, 76, 18], [255, 134, 34], [210, 48, 12]],
+          brightness: [60, 50, 35],
+        },
+      );
+      const palettes = [
+        ["sunset", "Sunset", "mdi:weather-sunset", [[255, 182, 64], [255, 108, 60], [186, 56, 130]]],
+        ["soho", "Soho", "mdi:city-variant-outline", [[255, 68, 148], [134, 62, 255], [46, 188, 255]]],
+        ["arctic_aurora", "Arctic aurora", "mdi:aurora", [[45, 255, 132], [58, 224, 255], [140, 88, 255]]],
+        ["savanna_sunset", "Savanna sunset", "mdi:weather-sunset-down", [[255, 190, 62], [255, 118, 42], [214, 58, 48]]],
+        ["tropical_twilight", "Tropical twilight", "mdi:palm-tree", [[255, 120, 96], [234, 82, 168], [102, 72, 224]]],
+        ["spring_blossom", "Spring blossom", "mdi:flower-outline", [[255, 174, 208], [255, 226, 164], [190, 236, 198]]],
+        ["galaxy", "Galaxy", "mdi:creation", [[84, 54, 255], [166, 72, 255], [255, 86, 192]]],
+        ["chinatown", "Chinatown", "mdi:lantern", [[255, 52, 42], [255, 142, 34], [255, 206, 66]]],
+        ["emerald_flutter", "Emerald flutter", "mdi:pine-tree", [[54, 235, 118], [126, 255, 96], [220, 245, 92]]],
+        ["nebula", "Nebula", "mdi:orbit", [[78, 62, 255], [126, 140, 255], [228, 86, 255]]],
+        ["golden_hour", "Golden hour", "mdi:weather-sunny", [[255, 204, 72], [255, 152, 54], [255, 114, 68]]],
+        ["moonlight", "Moonlight", "mdi:moon-waning-crescent", [[192, 214, 255], [214, 178, 255], [255, 228, 176]]],
+      ];
+      for (const [key, name, icon, rgb_colors] of palettes) {
+        list.push({
+          key, kind: "palette", name, icon,
+          scene_entity_id: `scene.${prefix}_${key}`,
+          rgb_colors,
+          brightness: rgb_colors.map(() => 65),
+        });
+      }
+      return list;
+    }
+
+    const zones = isEmpty ? [] : [
+      {
+        zone_id: "56722",
+        unique_id: "dd92",
+        is_group: true,
+        umbrella: true,
+        name: "Whole House",
+        icon: "mdi:home",
+        light_entity_id: "light.whole_house",
+        select_entity_id: "select.whole_house_scene",
+        dynamic_switch_entity_id: "switch.whole_house_dynamic_playback",
+        area_id: null,
+        area_name: null,
+        area_icon: null,
+        floor_level: null,
+        has_color: true,
+        has_dynamic: true,
+        has_signify: true,
+        lamps: [
+          { entity_id: "light.living_room_ceiling", ieee: "00:17:88:01:00:00:00:01", name: "Ceiling Lamp", area_id: "living_room", kind: "dynamic", signify: true },
+          { entity_id: "light.living_room_floor", ieee: "00:17:88:01:00:00:00:02", name: "Floor Lamp", area_id: "living_room", kind: "dynamic", signify: true },
+          { entity_id: "light.upstairs_hall", ieee: "00:17:88:01:00:00:00:03", name: "Upstairs", area_id: "upstairs", kind: "standard", signify: false },
+          { entity_id: "light.bedroom", ieee: "00:17:88:01:00:00:00:04", name: "Bedroom", area_id: "bedroom", kind: "standard", signify: true },
+          { entity_id: "light.office", ieee: "00:17:88:01:00:00:00:05", name: "Office", area_id: "office", kind: "dynamic", signify: true },
+        ],
+        scenes: makeScenes("whole_house", true),
+      },
+      {
+        zone_id: "1001",
+        unique_id: "lr01",
+        is_group: true,
+        umbrella: false,
+        name: "Living Room Group",
+        icon: "mdi:lightbulb-group",
+        light_entity_id: "light.living_room_group",
+        select_entity_id: "select.living_room_scene",
+        dynamic_switch_entity_id: "switch.living_room_dynamic_playback",
+        area_id: "living_room",
+        area_name: "Living Room",
+        area_icon: "mdi:sofa",
+        floor_level: 0,
+        has_color: true,
+        has_dynamic: true,
+        has_signify: true,
+        lamps: [
+          { entity_id: "light.living_room_ceiling", ieee: "00:17:88:01:00:00:00:01", name: "Ceiling Lamp", area_id: "living_room", kind: "dynamic", signify: true },
+          { entity_id: "light.living_room_floor", ieee: "00:17:88:01:00:00:00:02", name: "Floor Lamp", area_id: "living_room", kind: "dynamic", signify: true },
+        ],
+        scenes: makeScenes("living_room", true),
+      },
+      {
+        zone_id: "1002",
+        unique_id: "up02",
+        is_group: false,
+        umbrella: false,
+        name: "Upstairs",
+        icon: "mdi:stairs",
+        light_entity_id: "light.upstairs_hall",
+        select_entity_id: "select.upstairs_scene",
+        dynamic_switch_entity_id: null,
+        area_id: "upstairs",
+        area_name: "Upstairs",
+        area_icon: "mdi:stairs",
+        floor_level: 1,
+        has_color: false,
+        has_dynamic: false,
+        has_signify: false,
+        lamps: [
+          { entity_id: "light.upstairs_hall", ieee: "00:17:88:01:00:00:00:03", name: "Upstairs", area_id: "upstairs", kind: "standard", signify: false },
+        ],
+        scenes: makeScenes("upstairs", false),
+      },
+      {
+        zone_id: "1003",
+        unique_id: "bd03",
+        is_group: false,
+        umbrella: false,
+        name: "Bedroom",
+        icon: "mdi:bed",
+        light_entity_id: "light.bedroom",
+        select_entity_id: "select.bedroom_scene",
+        dynamic_switch_entity_id: null,
+        area_id: "bedroom",
+        area_name: "Bedroom",
+        area_icon: "mdi:bed",
+        floor_level: 1,
+        has_color: false,
+        has_dynamic: false,
+        has_signify: true,
+        lamps: [
+          { entity_id: "light.bedroom", ieee: "00:17:88:01:00:00:00:04", name: "Bedroom", area_id: "bedroom", kind: "standard", signify: true },
+        ],
+        scenes: makeScenes("bedroom", true),
+      },
+      {
+        zone_id: "1004",
+        unique_id: "of04",
+        is_group: false,
+        umbrella: false,
+        name: "Office",
+        icon: "mdi:desk",
+        light_entity_id: "light.office",
+        select_entity_id: "select.office_scene",
+        dynamic_switch_entity_id: null,
+        area_id: "office",
+        area_name: "Office",
+        area_icon: "mdi:desk",
+        floor_level: 1,
+        has_color: true,
+        has_dynamic: false,
+        has_signify: true,
+        lamps: [
+          { entity_id: "light.office", ieee: "00:17:88:01:00:00:00:05", name: "Office", area_id: "office", kind: "dynamic", signify: true },
+        ],
+        scenes: makeScenes("office", true),
+      },
+    ];
+
+    const setup = { add_dashboard: true, zones };
+
+    window.dashboards = [{ url_path: "dashboard-home", title: "Home", mode: "storage", config: { views: [] } }];
+    window.dashboardClaimed = false;
+
+    window.sharedData = {
+      layouts: {},
+      smart_slots: {
+        "56722": { natural_light: { slot_key: "energize", slot_label: "Energize", rgb_colors: [[214, 232, 255]] } },
+        "1001": { natural_light: { slot_key: "relax", slot_label: "Relax", rgb_colors: [[255, 165, 80]] } },
+      },
+    };
+    const subscribers = new Set();
+    window.publishShared = () => {
+      for (const cb of subscribers) cb(JSON.parse(JSON.stringify(window.sharedData)));
+    };
+    window.userData = {};
+    window.calls = [];
+
+    window.hass = {
+      config: { state: "RUNNING" },
+      states,
+      user: { is_admin: !isReadonly },
+      connection: {
+        async subscribeMessage(cb, msg) {
+          if (msg.type !== "zha_scenes/subscribe") throw new Error("unknown subscription");
+          subscribers.add(cb);
+          setTimeout(window.publishShared, 0);
+          return () => subscribers.delete(cb);
+        },
+      },
+      async callWS(msg) {
+        window.calls.push({ ws: msg });
+        if (msg.type === "zha_scenes/config") {
+          if (window.notSetUp) throw { code: "not_loaded" };
+          return setup;
+        }
+        if (msg.type === "zha_scenes/set_scenes") {
+          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
+          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
+          if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          if (msg.scenes) {
+            const valid = new Set(zone.scenes.map((s) => s.key));
+            const keys = [...(msg.scenes.order || []), ...(msg.scenes.hidden || []), ...(msg.scenes.more || [])];
+            if (keys.some((k) => !valid.has(k))) throw { code: "unknown_scene", message: "Unknown scene for this zone" };
+            window.sharedData.layouts[msg.zone_id] = msg.scenes;
+          } else {
+            delete window.sharedData.layouts[msg.zone_id];
+          }
+          setTimeout(window.publishShared, 0);
+          return null;
+        }
+        if (msg.type === "zha_scenes/claim_dashboard") {
+          if (msg.release) { window.dashboardClaimed = false; setup.add_dashboard = true; return { claimed: false }; }
+          const claimed = setup.add_dashboard && !window.dashboardClaimed;
+          window.dashboardClaimed = true;
+          setup.add_dashboard = false;
+          return { claimed };
+        }
+        if (msg.type === "lovelace/dashboards/list") return window.dashboards.map(({ config, ...d }) => d);
+        if (msg.type === "lovelace/config") {
+          const d = window.dashboards.find((x) => x.url_path === msg.url_path);
+          if (!d?.config) throw { code: "config_not_found" };
+          return d.config;
+        }
+        if (msg.type === "lovelace/dashboards/create") {
+          const { type, ...d } = msg;
+          window.dashboards.push(d);
+          return d;
+        }
+        if (msg.type === "lovelace/config/save") {
+          const d = window.dashboards.find((x) => x.url_path === msg.url_path);
+          if (d) d.config = msg.config;
+          return null;
+        }
+        if (msg.type === "frontend/get_user_data") return { value: window.userData[msg.key] ?? null };
+        if (msg.type === "frontend/set_user_data") { window.userData[msg.key] = msg.value; return null; }
+        return null;
+      },
+      callService(domain, service, data, target) {
+        window.calls.push({ domain, service, data, target });
+      },
+    };
+
+    function card(config) {
+      const el = document.createElement(config.type.replace(/^custom:/, ""));
+      el.setConfig(config);
+      el.hass = window.hass;
+      return el;
+    }
+
+    window.ready = (async () => {
+      window.dash = await customElements.get("ll-strategy-dashboard-zha-scenes").generate({}, window.hass);
+      document.getElementById("config").textContent = JSON.stringify(window.dash, null, 1);
+      const view = window.dash.views[0];
+      if (view.sections?.length) {
+        const homeSection = view.sections.find((s) => s.cards?.[0]?.layout_key === "zha_scenes_home");
+        const roomsSection = view.sections.find((s) => s.cards?.[0]?.layout_key === "zha_scenes_rooms");
+        if (homeSection) {
+          for (const c of homeSection.cards) document.getElementById("home").appendChild(card(c));
+        } else {
+          document.getElementById("home-heading").hidden = true;
+        }
+        if (roomsSection) {
+          for (const c of roomsSection.cards) document.getElementById("rooms").appendChild(card(c));
+        } else {
+          document.getElementById("rooms-heading").hidden = true;
+        }
+      } else if (view.cards?.length) {
+        document.getElementById("home-heading").hidden = true;
+        document.getElementById("rooms-heading").hidden = true;
+        for (const c of view.cards) {
+          const note = document.createElement("ha-card");
+          note.style.padding = "16px";
+          note.textContent = c.content || JSON.stringify(c);
+          document.getElementById("fallback").appendChild(note);
+        }
+      }
+      const page = document.createElement("home-assistant");
+      page.hass = window.hass;
+      document.body.appendChild(page);
+
+      const cardsHost = document.getElementById("cards");
+      if (!isEmpty && zones.length) {
+        const zoneCard = card({ type: "custom:zha-scenes-light-card", zone_id: "1001" });
+        const entityCard = card({ type: "custom:zha-scenes-light-card", entity: "light.bedroom" });
+        const editorCard = document.createElement("zha-scenes-light-card-editor");
+        editorCard.setConfig({ type: "custom:zha-scenes-light-card", zone_id: "1001" });
+        editorCard.hass = window.hass;
+        editorCard.addEventListener("config-changed", (ev) => {
+          zoneCard.setConfig(ev.detail.config);
+          editorCard.setConfig(ev.detail.config);
+        });
+        cardsHost.append(zoneCard, entityCard, editorCard);
+      } else {
+        document.getElementById("cards-heading").hidden = true;
+      }
+    })();
+  </script>
+</body>
+</html>
