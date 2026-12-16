@@ -100,7 +100,11 @@ async def test_config_and_subscribe_allowed_for_all_authenticated_users(
         assert _error(sub_reply) is None, role
         event = await client.receive_json()
         assert event["type"] == "event"
-        assert event["event"] == {"layouts": {}, "smart_slots": {}}
+        assert event["event"] == {
+            "layouts": {},
+            "smart_slots": {},
+            "zone_scenes": {ZONE_ID: config_reply["result"]["zones"][0]["scenes"]},
+        }
 
 
 async def test_claim_dashboard_requires_admin(

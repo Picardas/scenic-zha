@@ -152,8 +152,10 @@ class ZoneSceneSelect(SelectEntity):
 
     @callback
     def _handle_library_updated(self) -> None:
-        """Show the updated palettes."""
+        """Show the updated palettes and keep the active option label in sync."""
         self._refresh_options()
+        active_key = self._manager.zone_record(self._zone.zone_id).active_key
+        self._attr_current_option = None if active_key is None else self._labels.get(active_key)
         self.async_write_ha_state()
 
     @callback

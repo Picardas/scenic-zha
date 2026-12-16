@@ -52,6 +52,7 @@ from .const import (
     CONF_CORRECTIONS,
     CONF_USE_DASHBOARD,
     CONF_ZONES,
+    DEFAULT_SPEED,
     DOMAIN,
     SIGNAL_DASHBOARD_UPDATED,
     SIGNAL_LIBRARY_UPDATED,
@@ -65,6 +66,7 @@ from .dashboard import parse_dashboard_store
 from .engine import (
     CAPTURED_SCENE_IDS,
     SCENE_GROUP,
+    SCENE_TRANSITION,
     ActivationOutcome,
     LampTarget,
     PaletteContent,
@@ -79,12 +81,14 @@ from .models import (
     EFFECT_KEYS,
     SMART_SCENE_KEYS,
     ActivationSource,
+    CapturedScene,
     EffectColorChip,
     HueEffect,
     Lamp,
     LampKind,
     LampState,
     Palette,
+    PaletteColor,
     PaletteSource,
     SceneKind,
     StandardScene,
@@ -190,6 +194,20 @@ class Activation:
     color_preset: int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _PreviewSnapshot:
+    """Zone state captured before palette previewing began, for restore on cancel."""
+
+    active_key: str | None
+    active_kind: SceneKind | None
+    brightness: int | None
+    speed: float | None
+    dynamic: bool | None
+    smart_slot_scene: str | None
+    lamp_states: dict[str, LampState]
+    owner: object | None = None
+
+
 class ZhaScenesStore(Store[dict[str, Any]]):
     """Storage of the custom palettes, the scene cache and the zone records."""
 
@@ -270,6 +288,7 @@ class ZhaScenesManager:
         self._dashboard_added, self._dashboard_layouts = parse_dashboard_store(
             data.get(STORE_KEY_DASHBOARD), self.zones
         )
+        self._preview_snapshots: dict[str, _PreviewSnapshot] = {}
 
     @classmethod
     async def async_load(cls, hass: HomeAssistant, entry: ConfigEntry) -> ZhaScenesManager:
@@ -371,6 +390,309 @@ class ZhaScenesManager:
             self._dashboard_layouts[zone_id] = layout
         self._schedule_save()
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+
+    @callback
+    def has_preview(self, zone_id: str, *, owner: object | None = None) -> bool:
+        """Return whether `zone_id` holds an active preview snapshot (optionally for `owner`)."""
+        snapshot = self._preview_snapshots.get(zone_id)
+        if snapshot is None:
+            return False
+        return owner is None or snapshot.owner is owner
+
+    @callback
+    def is_name_taken(
+        self, name: str, exclude_key: str | None, zones: Iterable[ZoneConfig]
+    ) -> bool:
+        """Return whether a smart, standard, effect, palette or saved scene already uses `name`."""
+        taken = [
+            *self.smart_scene_names().values(),
+            *self.standard_scene_names().values(),
+            *self.effect_names().values(),
+            *(
+                self.palette_name(palette)
+                for palette in self.palettes.values()
+                if palette.palette_id != exclude_key
+            ),
+            *(
+                scene.name
+                for zone in zones
+                for scene in zone.captured_scenes
+                if scene.key != exclude_key
+            ),
+        ]
+        return name.casefold() in {other.casefold() for other in taken}
+
+    @callback
+    def is_scene_in_smart_schedules(
+        self, scene_key: str, zones: Iterable[ZoneConfig] | None = None
+    ) -> bool:
+        """Return whether `scene_key` is referenced by any offered smart scene custom schedule."""
+        target_zones = self.zones.values() if zones is None else zones
+        return any(
+            slot.scene_key == scene_key
+            for zone in target_zones
+            for smart_key, schedule in zone.smart_scene_schedules.items()
+            if smart_key in zone.smart_scenes
+            for slot in schedule.slots
+        )
+
+    @callback
+    def async_save_custom_palette(
+        self,
+        zone_id: str,
+        palette: Palette,
+        *,
+        add_to_zone: bool = False,
+    ) -> None:
+        """Save a custom palette, optionally adding it to `zone_id` without reloading the entry."""
+        zone = self.zones[zone_id]
+        self.palettes[palette.palette_id] = palette
+        if add_to_zone:
+            if palette.palette_id not in zone.palettes:
+                zone.palettes.append(palette.palette_id)
+            if (layout := self._dashboard_layouts.get(zone_id)) is not None:
+                self._dashboard_layouts[zone_id] = _append_visible_to_layout(
+                    layout, palette.palette_id
+                )
+            self._persist_zones()
+        self.async_update_palettes([palette])
+        async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+
+    @callback
+    def async_delete_custom_palette(
+        self, palette_id: str, *, context: Context | None = None
+    ) -> None:
+        """Remove a custom palette from all zones, active records, layouts and the library."""
+        self.palettes.pop(palette_id, None)
+        zones_changed = False
+        for zone in self.zones.values():
+            if palette_id in zone.palettes:
+                zone.palettes = [pid for pid in zone.palettes if pid != palette_id]
+                zones_changed = True
+            if self.zone_record(zone.zone_id).active_key == palette_id:
+                self.async_clear_zone(zone.zone_id, context)
+            if (layout := self._dashboard_layouts.get(zone.zone_id)) is not None:
+                self._dashboard_layouts[zone.zone_id] = _drop_from_layout(layout, palette_id)
+        if zones_changed:
+            self._persist_zones()
+        self.async_remove_palettes([palette_id])
+        async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+
+    @callback
+    def async_save_captured_scene(
+        self,
+        zone_id: str,
+        scene: CapturedScene,
+        *,
+        is_new: bool,
+        replaced: bool = False,
+    ) -> None:
+        """Save or update a captured scene on `zone_id` without reloading the entry."""
+        zone = self.zones[zone_id]
+        if is_new:
+            zone.captured_scenes.append(scene)
+            if (layout := self._dashboard_layouts.get(zone_id)) is not None:
+                self._dashboard_layouts[zone_id] = _append_visible_to_layout(layout, scene.key)
+                self._schedule_save()
+        else:
+            for index, existing in enumerate(zone.captured_scenes):
+                if existing.key == scene.key:
+                    zone.captured_scenes[index] = scene
+                    break
+            if replaced:
+                group_id = SCENE_GROUP if zone.group_id is None else zone.group_id
+                self._cache.forget_scenes(group_id, [scene.scene_id], zone.ieee)
+        self._persist_zones()
+        async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
+        async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+
+    async def async_delete_captured_scene(
+        self,
+        zone_id: str,
+        scene_key: str,
+        *,
+        context: Context | None = None,
+    ) -> None:
+        """Delete a captured scene from `zone_id` and best-effort remove it from lamps."""
+        zone = self.zones[zone_id]
+        scene = next(other for other in zone.captured_scenes if other.key == scene_key)
+        zone.captured_scenes.remove(scene)
+        if self.zone_record(zone_id).active_key == scene.key:
+            self.async_clear_zone(zone_id, context)
+        if (layout := self._dashboard_layouts.get(zone_id)) is not None:
+            self._dashboard_layouts[zone_id] = _drop_from_layout(layout, scene.key)
+            self._schedule_save()
+        self._persist_zones()
+        async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
+        async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+        group_id = SCENE_GROUP if zone.group_id is None else zone.group_id
+        try:
+            await self.async_remove_scenes(zone, {scene.scene_id})
+        except HomeAssistantError as err:
+            _LOGGER.warning(
+                "Could not remove scene 0x%02x from lamps of zone %s: %s",
+                scene.scene_id,
+                zone_id,
+                err,
+            )
+            self._cache.forget_scenes(group_id, [scene.scene_id], zone.ieee)
+
+    async def async_preview_palette(
+        self,
+        zone_id: str,
+        colors: list[PaletteColor],
+        *,
+        owner: object | None = None,
+        context: Context | None = None,
+    ) -> None:
+        """
+        Preview palette colours on `zone_id`, capturing a restore snapshot on first preview.
+
+        :raises HomeAssistantError: The zone's group or light is unknown.
+        """
+        async with self._locks[zone_id]:
+            if (zone := self.zones.get(zone_id)) is None:
+                raise HomeAssistantError(f"Unknown zone {zone_id}")
+            lamps = async_zone_lamps(self.hass, zone)
+            if (existing := self._preview_snapshots.get(zone_id)) is None:
+                record = self.zone_record(zone_id)
+                self._preview_snapshots[zone_id] = _PreviewSnapshot(
+                    active_key=record.active_key,
+                    active_kind=record.active_kind,
+                    brightness=record.brightness,
+                    speed=record.speed,
+                    dynamic=record.dynamic,
+                    smart_slot_scene=record.smart_slot_scene,
+                    lamp_states=self.capture_lamp_states(zone),
+                    owner=owner,
+                )
+            elif owner is not None and existing.owner is not owner:
+                self._preview_snapshots[zone_id] = replace(existing, owner=owner)
+            self.async_clear_zone(zone_id, context)
+            preview_palette = Palette(
+                palette_id="_preview",
+                name="Preview",
+                source=PaletteSource.CUSTOM,
+                colors=colors,
+                speed=DEFAULT_SPEED,
+            )
+            targets = assign_targets(lamps, zone.clusters, preview_palette)
+            dynamic_lamps = [lamp for lamp in lamps if lamp.kind is LampKind.DYNAMIC]
+            gradient_lamps = (
+                await self._engine.async_gradient_lamps(dynamic_lamps) if dynamic_lamps else set()
+            )
+            for lamp in dynamic_lamps:
+                if lamp.ieee in gradient_lamps:
+                    target = targets[lamp.ieee]
+                    targets[lamp.ieee] = replace(target, xy=target.gradient.points[0])
+            results = await asyncio.gather(
+                *(self._async_preview_lamp(lamp, targets[lamp.ieee], context) for lamp in lamps),
+                return_exceptions=True,
+            )
+            for lamp, result in zip(lamps, results, strict=True):
+                if isinstance(result, Exception):
+                    _LOGGER.warning("Could not preview palette on %s: %s", lamp.entity_id, result)
+
+    async def async_end_preview(
+        self,
+        zone_id: str,
+        *,
+        restore: bool,
+        owner: object | None = None,
+        context: Context | None = None,
+    ) -> None:
+        """Finish a palette preview on `zone_id`, restoring the captured state when requested."""
+        async with self._locks[zone_id]:
+            if owner is not None and (
+                (current := self._preview_snapshots.get(zone_id)) is None
+                or current.owner is not owner
+            ):
+                return
+            snapshot = self._preview_snapshots.pop(zone_id, None)
+            if not restore or snapshot is None:
+                return
+            if (zone := self.zones.get(zone_id)) is None:
+                return
+            if snapshot.active_key is not None:
+                resolved = self.resolve_scene_kind(zone, snapshot.active_key)
+                if resolved is not None and (
+                    resolved is not SceneKind.SMART or snapshot.active_key in zone.smart_scenes
+                ):
+                    try:
+                        await self._async_activate_locked(
+                            zone_id,
+                            snapshot.active_key,
+                            brightness=snapshot.brightness,
+                            speed=snapshot.speed,
+                            dynamic=snapshot.dynamic,
+                            context=context,
+                        )
+                    except (HomeAssistantError, KeyError) as err:
+                        _LOGGER.warning(
+                            "Could not restore scene %s on zone %s after preview: %s",
+                            snapshot.active_key,
+                            zone_id,
+                            err,
+                        )
+                    else:
+                        return
+            await self._async_restore_lamp_states(zone, snapshot.lamp_states, context)
+
+    @callback
+    def _persist_zones(self) -> None:
+        """Persist current zones to config entry options without reloading the entry."""
+        self.hass.config_entries.async_update_entry(
+            self._entry,
+            options={
+                **self._entry.options,
+                CONF_ZONES: [zone.to_dict() for zone in self.zones.values()],
+            },
+        )
+
+    async def _async_preview_lamp(
+        self,
+        lamp: Lamp,
+        target: LampTarget,
+        context: Context | None,
+    ) -> None:
+        """Apply one preview colour target to a lamp."""
+        if lamp.kind is LampKind.ON_OFF:
+            await self.hass.services.async_call(
+                LIGHT_DOMAIN,
+                SERVICE_TURN_ON,
+                {ATTR_ENTITY_ID: lamp.entity_id},
+                blocking=True,
+                context=context,
+            )
+            return
+        await self._async_turn_on(lamp, target, None, None, context)
+
+    async def _async_restore_lamp_states(
+        self,
+        zone: ZoneConfig,
+        lamp_states: Mapping[str, LampState],
+        context: Context | None,
+    ) -> None:
+        """Best-effort restore captured per-lamp states on `zone`."""
+        try:
+            lamps = async_zone_lamps(self.hass, zone)
+        except HomeAssistantError as err:
+            _LOGGER.warning(
+                "Could not resolve lamps for zone %s after preview: %s", zone.zone_id, err
+            )
+            return
+        await asyncio.gather(
+            *(
+                self._async_set_lamp(
+                    lamp,
+                    _captured_content(lamp_states[lamp.ieee]),
+                    SCENE_TRANSITION,
+                    context=context,
+                )
+                for lamp in lamps
+                if lamp.ieee in lamp_states
+            )
+        )
 
     @callback
     def smart_scene_current_slot(
@@ -614,6 +936,7 @@ class ZhaScenesManager:
             reached.
         """
         async with self._locks[zone_id]:
+            self._preview_snapshots.pop(zone_id, None)
             zone = self.zones[zone_id]
             record = self.zone_record(zone_id)
             previous = record.dynamic_preference
@@ -754,6 +1077,7 @@ class ZhaScenesManager:
     async def async_shutdown(self) -> None:
         """Stop watching the zones, after platforms unload and before saving."""
         self.async_stop_tracking()
+        self._preview_snapshots.clear()
 
     @callback
     def async_update_palettes(self, palettes: Iterable[Palette]) -> None:
@@ -1027,6 +1351,7 @@ class ZhaScenesManager:
         if kind is None:
             # fail before the zone is touched, like an unknown palette did
             raise KeyError(key)
+        self._preview_snapshots.pop(zone_id, None)
         if kind is SceneKind.SMART:
             if owner_key is not None:
                 raise HomeAssistantError(
@@ -1622,6 +1947,31 @@ def _scene_content(target: LampTarget, gradient: bool) -> PaletteContent:
             target.gradient.points, target.gradient.mode, target.brightness
         )
     return SceneContent.from_xy(target.xy, target.brightness)
+
+
+def _append_visible_to_layout(layout: dict[str, list[str]], key: str) -> dict[str, list[str]]:
+    """Return a layout copy with `key` appended visibly (not hidden and before any `more` keys)."""
+    hidden = [item for item in layout["hidden"] if item != key]
+    order = [*(item for item in layout["order"] if item != key), key]
+    if "more" not in layout:
+        return {"order": order, "hidden": hidden}
+    behind = [item for item in layout["more"] if item != key]
+    return {
+        "order": [*(item for item in order if item not in behind), *behind],
+        "hidden": hidden,
+        "more": behind,
+    }
+
+
+def _drop_from_layout(layout: dict[str, list[str]], key: str) -> dict[str, list[str]]:
+    """Return a layout copy with `key` removed from order, hidden and optional more."""
+    updated = {
+        "order": [item for item in layout["order"] if item != key],
+        "hidden": [item for item in layout["hidden"] if item != key],
+    }
+    if "more" in layout:
+        updated["more"] = [item for item in layout["more"] if item != key]
+    return updated
 
 
 def _unique_labels(scenes: list[OfferedScene]) -> list[OfferedScene]:

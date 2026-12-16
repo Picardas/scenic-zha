@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Coroutine
+from dataclasses import dataclass, replace
 from datetime import datetime
 import functools
 import hashlib
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -32,16 +33,30 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import color as color_util
 from homeassistant.util.hass_dict import HassKey
+from homeassistant.util.ulid import ulid_now
 import probatio as vol
 
 from .builtin import HUE_EFFECTS, SMART_SCENES, STANDARD_SCENES
 from .const import (
+    DEFAULT_SPEED,
     DOMAIN,
+    MIN_PALETTE_COLORS,
     SIGNAL_DASHBOARD_UPDATED,
     SIGNAL_LIBRARY_UPDATED,
     SIGNAL_SMART_SCENE_SLOT,
 )
-from .models import Lamp, LampKind, SceneKind, ZoneConfig
+from .engine import CAPTURED_SCENE_IDS
+from .models import (
+    CapturedScene,
+    Lamp,
+    LampKind,
+    Palette,
+    PaletteColor,
+    PaletteSource,
+    SceneKind,
+    ZoneConfig,
+)
+from .protocol import MAX_PALETTE_COLORS
 from .smart_scenes import ALLOWED_SMART_SLOT_KINDS
 
 if TYPE_CHECKING:
@@ -50,9 +65,14 @@ if TYPE_CHECKING:
 ERR_NOT_LOADED = "not_loaded"
 ERR_UNKNOWN_SCENE = "unknown_scene"
 ERR_TOO_MANY = "too_many"
+ERR_NAME_TAKEN = "name_taken"
+ERR_INVALID = "invalid"
+ERR_SCENE_IN_USE = "scene_in_use"
 
 MAX_LAYOUTS = 500
 MAX_SCENE_IDS = 500
+MAX_CUSTOM_PALETTES = 50
+MAX_NAME_LENGTH = 50
 
 FRONTEND = Path(__file__).parent / "frontend"
 SCRIPT = FRONTEND / "zha-scenes.js"
@@ -71,6 +91,9 @@ _MIN_UMBRELLA_LAMPS = 2
 _MIN_UMBRELLA_AREAS = 2
 _MAX_ZONE_ID_LENGTH = 255
 _MAX_SCENE_ID_LENGTH = 128
+_RGB_LEN = 3
+_XY_LEN = 2
+_XY_DECIMALS = 4
 
 _SMART_ICONS: dict[str, str] = {
     "natural_light": "mdi:theme-light-dark",
@@ -123,9 +146,65 @@ SCENE_LAYOUT = vol.Any(
     },
 )
 
+
+def _strict_int(value: Any) -> int:  # noqa: ANN401
+    """Validate an integer while rejecting booleans."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise vol.Invalid("Expected an integer")
+    return value
+
+
+def _validate_xy(value: Any) -> tuple[float, float]:  # noqa: ANN401
+    """Validate CIE xy as a 2-item list of finite numbers in `[0.0, 1.0]`, rejecting booleans."""
+    if (
+        not isinstance(value, list)
+        or len(value) != _XY_LEN
+        or any(
+            isinstance(coord, bool)
+            or not isinstance(coord, int | float)
+            or not math.isfinite(coord)
+            or not 0.0 <= coord <= 1.0
+            for coord in value
+        )
+    ):
+        raise vol.Invalid("xy must be two finite numbers between 0.0 and 1.0")
+    return (float(value[0]), float(value[1]))
+
+
+def _validate_speed(value: Any) -> float:  # noqa: ANN401
+    """Validate a finite speed float in `[0.0, 1.0]`, rejecting booleans."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise vol.Invalid("speed must be a finite number between 0.0 and 1.0")
+    speed = float(value)
+    if not math.isfinite(speed) or not 0.0 <= speed <= 1.0:
+        raise vol.Invalid("speed must be a finite number between 0.0 and 1.0")
+    return speed
+
+
+_COLOR_STOP_SCHEMA = {
+    vol.Required("rgb"): vol.All(
+        list,
+        vol.Length(_RGB_LEN, _RGB_LEN),
+        [vol.All(_strict_int, vol.Range(0, _MAX_RGB))],
+    ),
+    vol.Required("brightness"): vol.All(
+        _strict_int, vol.Range(_MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT)
+    ),
+    vol.Optional("xy"): _validate_xy,
+}
+_PALETTE_COLORS_SCHEMA = vol.All(
+    list,
+    vol.Length(min=MIN_PALETTE_COLORS, max=MAX_PALETTE_COLORS),
+    [_COLOR_STOP_SCHEMA],
+)
+
 type _Handler = Callable[
     [HomeAssistant, websocket_api.ActiveConnection, dict[str, Any], ZhaScenesManager],
     None,
+]
+type _AsyncHandler = Callable[
+    [HomeAssistant, websocket_api.ActiveConnection, dict[str, Any], ZhaScenesManager],
+    Coroutine[Any, Any, None],
 ]
 
 
@@ -152,6 +231,12 @@ async def async_register(hass: HomeAssistant) -> None:
         websocket_subscribe,
         websocket_claim_dashboard,
         websocket_set_scenes,
+        websocket_save_palette,
+        websocket_delete_palette,
+        websocket_preview_palette,
+        websocket_end_preview,
+        websocket_save_captured_scene,
+        websocket_delete_captured_scene,
     ):
         websocket_api.async_register_command(hass, command)
     hass.data[DATA_URL] = url
@@ -248,6 +333,28 @@ def _with_manager(handler: _Handler) -> websocket_api.WebSocketCommandHandler:
             connection.send_error(msg["id"], ERR_NOT_LOADED, "ZHA Scenes is not loaded")
         else:
             handler(hass, connection, msg, manager)
+
+    return command
+
+
+def _with_async_manager(
+    handler: _AsyncHandler,
+) -> Callable[
+    [HomeAssistant, websocket_api.ActiveConnection, dict[str, Any]],
+    Coroutine[Any, Any, None],
+]:
+    """Wrap an async websocket handler so it receives the loaded manager or replies `not_loaded`."""
+
+    @functools.wraps(handler)
+    async def command(
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg: dict[str, Any],
+    ) -> None:
+        if (manager := _get_loaded_manager(hass)) is None:
+            connection.send_error(msg["id"], ERR_NOT_LOADED, "ZHA Scenes is not loaded")
+        else:
+            await handler(hass, connection, msg, manager)
 
     return command
 
@@ -450,6 +557,336 @@ def websocket_set_scenes(
     connection.send_result(msg["id"])
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/save_palette",
+        vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+        vol.Optional("palette_id"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
+        vol.Required("name"): vol.All(str, vol.Length(1, MAX_NAME_LENGTH)),
+        vol.Required("colors"): _PALETTE_COLORS_SCHEMA,
+        vol.Optional("speed"): _validate_speed,
+    }
+)
+@_with_manager
+def websocket_save_palette(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+) -> None:
+    """Create or edit a custom dynamic palette."""
+    zone_id: str = msg["zone_id"]
+    if (zone := manager.zones.get(zone_id)) is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown zone")
+        return
+    palette_id: str | None = msg.get("palette_id")
+    existing: Palette | None = None
+    if palette_id is not None:
+        existing = manager.palettes.get(palette_id)
+        if existing is None or existing.source is not PaletteSource.CUSTOM:
+            connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown custom palette")
+            return
+    if not _may_modify_palette(connection, manager, zone, palette_id):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNAUTHORIZED,
+            "You cannot control all zones using this palette",
+        )
+        return
+    if (
+        palette_id is None
+        and sum(1 for p in manager.palettes.values() if p.source is PaletteSource.CUSTOM)
+        >= MAX_CUSTOM_PALETTES
+    ):
+        connection.send_error(msg["id"], ERR_TOO_MANY, "Too many custom palettes")
+        return
+    name = msg["name"].strip()
+    if not name:
+        connection.send_error(msg["id"], ERR_INVALID, "Palette name must not be empty")
+        return
+    check_zones = (
+        [zone]
+        if palette_id is None
+        else [zone, *(other for other in manager.zones.values() if palette_id in other.palettes)]
+    )
+    if manager.is_name_taken(name, palette_id, check_zones):
+        connection.send_error(msg["id"], ERR_NAME_TAKEN, "A scene with that name already exists")
+        return
+    new_palette = Palette(
+        palette_id=existing.palette_id if existing is not None else f"custom:{ulid_now()}",
+        name=name,
+        source=PaletteSource.CUSTOM,
+        colors=_build_palette_colors(msg["colors"], existing),
+        speed=msg.get("speed", existing.speed if existing is not None else DEFAULT_SPEED),
+        color_temperature=existing.color_temperature if existing is not None else None,
+    )
+    manager.async_save_custom_palette(zone_id, new_palette, add_to_zone=(palette_id is None))
+    connection.send_result(msg["id"], {"palette_id": new_palette.palette_id})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/delete_palette",
+        vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+        vol.Required("palette_id"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
+    }
+)
+@_with_manager
+def websocket_delete_palette(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+) -> None:
+    """Delete a custom dynamic palette from the library and all zones."""
+    zone_id: str = msg["zone_id"]
+    if (zone := manager.zones.get(zone_id)) is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown zone")
+        return
+    palette_id: str = msg["palette_id"]
+    existing = manager.palettes.get(palette_id)
+    if existing is None or existing.source is not PaletteSource.CUSTOM:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown custom palette")
+        return
+    if not _may_modify_palette(connection, manager, zone, palette_id):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNAUTHORIZED,
+            "You cannot control all zones using this palette",
+        )
+        return
+    if manager.is_scene_in_smart_schedules(palette_id):
+        connection.send_error(
+            msg["id"], ERR_SCENE_IN_USE, "Palette is used in a smart scene schedule"
+        )
+        return
+    manager.async_delete_custom_palette(palette_id, context=connection.context(msg))
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/preview_palette",
+        vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+        vol.Required("colors"): _PALETTE_COLORS_SCHEMA,
+    }
+)
+@websocket_api.async_response
+@_with_async_manager
+async def websocket_preview_palette(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+) -> None:
+    """Preview palette colours live on a zone's lamps."""
+    zone_id: str = msg["zone_id"]
+    if (zone := manager.zones.get(zone_id)) is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown zone")
+        return
+    if not _may_control_zone(connection, manager, zone):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNAUTHORIZED,
+            "You cannot control this zone's lights",
+        )
+        return
+    colors = _build_palette_colors(msg["colors"])
+    sub_key = (DOMAIN, "preview", zone_id)
+    registered = sub_key not in connection.subscriptions
+    if registered:
+
+        @callback
+        def _cleanup_preview(
+            _zone_id: str = zone_id,
+            _conn: websocket_api.ActiveConnection = connection,
+        ) -> None:
+            if not hass.is_stopping and manager.has_preview(_zone_id, owner=_conn):
+                hass.async_create_task(
+                    manager.async_end_preview(_zone_id, restore=True, owner=_conn),
+                    f"{DOMAIN} end preview {_zone_id}",
+                )
+
+        connection.subscriptions[sub_key] = _cleanup_preview
+    try:
+        await manager.async_preview_palette(
+            zone_id, colors, owner=connection, context=connection.context(msg)
+        )
+    except HomeAssistantError as err:
+        if registered:
+            connection.subscriptions.pop(sub_key, None)
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, str(err))
+        return
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/end_preview",
+        vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+        vol.Required("restore"): bool,
+    }
+)
+@websocket_api.async_response
+@_with_async_manager
+async def websocket_end_preview(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+) -> None:
+    """End palette preview on a zone, optionally restoring its prior scene or lamp states."""
+    zone_id: str = msg["zone_id"]
+    if (zone := manager.zones.get(zone_id)) is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown zone")
+        return
+    if not _may_control_zone(connection, manager, zone):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNAUTHORIZED,
+            "You cannot control this zone's lights",
+        )
+        return
+    connection.subscriptions.pop((DOMAIN, "preview", zone_id), None)
+    await manager.async_end_preview(
+        zone_id, restore=msg["restore"], context=connection.context(msg)
+    )
+    connection.send_result(msg["id"])
+
+
+def _build_captured_scene(
+    manager: ZhaScenesManager,
+    zone: ZoneConfig,
+    existing: CapturedScene | None,
+    name: str,
+    *,
+    should_replace: bool,
+) -> tuple[CapturedScene | None, tuple[str, str] | None]:
+    """Build a new or updated `CapturedScene`, or return `(None, (code, message))` on error."""
+    if existing is None:
+        used_ids = {scene.scene_id for scene in zone.captured_scenes}
+        scene_id = next((sid for sid in CAPTURED_SCENE_IDS if sid not in used_ids), None)
+        if scene_id is None:
+            return None, (ERR_TOO_MANY, "Too many saved scenes in this zone")
+        try:
+            lamps = manager.capture_lamp_states(zone)
+        except HomeAssistantError as err:
+            return None, (websocket_api.ERR_NOT_FOUND, str(err))
+        return CapturedScene(
+            key=f"captured:{ulid_now()}",
+            name=name,
+            scene_id=scene_id,
+            lamps=lamps,
+        ), None
+    lamps = existing.lamps
+    if should_replace:
+        try:
+            lamps = manager.capture_lamp_states(zone)
+        except HomeAssistantError as err:
+            return None, (websocket_api.ERR_NOT_FOUND, str(err))
+    return replace(existing, name=name, lamps=lamps), None
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/save_captured_scene",
+        vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+        vol.Optional("scene_key"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
+        vol.Required("name"): vol.All(str, vol.Length(1, MAX_NAME_LENGTH)),
+        vol.Optional("replace", default=False): bool,
+    }
+)
+@_with_manager
+def websocket_save_captured_scene(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+) -> None:
+    """Capture a new saved scene or rename/replace an existing one on a zone."""
+    zone_id: str = msg["zone_id"]
+    if (zone := manager.zones.get(zone_id)) is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown zone")
+        return
+    if not _may_control_zone(connection, manager, zone):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNAUTHORIZED,
+            "You cannot control this zone's lights",
+        )
+        return
+    scene_key: str | None = msg.get("scene_key")
+    existing = (
+        next((scene for scene in zone.captured_scenes if scene.key == scene_key), None)
+        if scene_key is not None
+        else None
+    )
+    if scene_key is not None and existing is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown saved scene")
+        return
+    name = msg["name"].strip()
+    if not name or manager.is_name_taken(name, scene_key, [zone]):
+        code, text = (
+            (ERR_INVALID, "Scene name must not be empty")
+            if not name
+            else (ERR_NAME_TAKEN, "A scene with that name already exists")
+        )
+        connection.send_error(msg["id"], code, text)
+        return
+    should_replace: bool = msg["replace"]
+    saved, error = _build_captured_scene(
+        manager, zone, existing, name, should_replace=should_replace
+    )
+    if error is not None or saved is None:
+        assert error is not None
+        connection.send_error(msg["id"], error[0], error[1])
+        return
+    manager.async_save_captured_scene(
+        zone_id, saved, is_new=(existing is None), replaced=should_replace
+    )
+    connection.send_result(msg["id"], {"key": saved.key})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/delete_captured_scene",
+        vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+        vol.Required("scene_key"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
+    }
+)
+@websocket_api.async_response
+@_with_async_manager
+async def websocket_delete_captured_scene(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+) -> None:
+    """Delete a saved scene from a zone and best-effort remove it from the lamps."""
+    zone_id: str = msg["zone_id"]
+    if (zone := manager.zones.get(zone_id)) is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown zone")
+        return
+    scene_key: str = msg["scene_key"]
+    if not any(candidate.key == scene_key for candidate in zone.captured_scenes):
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown saved scene")
+        return
+    if not _may_control_zone(connection, manager, zone):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNAUTHORIZED,
+            "You cannot control this zone's lights",
+        )
+        return
+    if manager.is_scene_in_smart_schedules(scene_key, [zone]):
+        connection.send_error(
+            msg["id"], ERR_SCENE_IN_USE, "Saved scene is used in a smart scene schedule"
+        )
+        return
+    await manager.async_delete_captured_scene(zone_id, scene_key, context=connection.context(msg))
+    connection.send_result(msg["id"])
+
+
 @callback
 def _may_control_zone(
     connection: websocket_api.ActiveConnection,
@@ -468,6 +905,49 @@ def _may_control_zone(
         user.permissions.check_entity(entity_id, POLICY_CONTROL)
         for entity_id in dict.fromkeys(candidates)
     )
+
+
+@callback
+def _may_modify_palette(
+    connection: websocket_api.ActiveConnection,
+    manager: ZhaScenesManager,
+    zone: ZoneConfig,
+    palette_id: str | None,
+) -> bool:
+    """Return whether the caller may create, edit or delete a palette across affected zones."""
+    if not _may_control_zone(connection, manager, zone):
+        return False
+    if palette_id is None:
+        return True
+    offering = [other for other in manager.zones.values() if palette_id in other.palettes]
+    if not offering:
+        return connection.user.is_admin
+    return all(_may_control_zone(connection, manager, other) for other in offering)
+
+
+def _build_palette_colors(
+    stops: list[dict[str, Any]], existing: Palette | None = None
+) -> list[PaletteColor]:
+    """Convert editor colour stops to `PaletteColor`, preserving exact xy on unchanged stops."""
+    existing_xy: dict[tuple[int, int, int], tuple[float, float]] = {}
+    if existing is not None:
+        for prev in existing.colors:
+            rgb_key = _xy_to_rgb(prev.xy)
+            existing_xy.setdefault((rgb_key[0], rgb_key[1], rgb_key[2]), prev.xy)
+    colors: list[PaletteColor] = []
+    for stop in stops:
+        if "xy" in stop:
+            x, y = stop["xy"]
+        else:
+            rgb = stop["rgb"]
+            rgb_tuple = (rgb[0], rgb[1], rgb[2])
+            if (preserved := existing_xy.get(rgb_tuple)) is not None:
+                x, y = preserved
+            else:
+                raw_x, raw_y = color_util.color_RGB_to_xy(*rgb_tuple)
+                x, y = round(raw_x, _XY_DECIMALS), round(raw_y, _XY_DECIMALS)
+        colors.append(PaletteColor(x=x, y=y, brightness=float(stop["brightness"])))
+    return colors
 
 
 @callback
@@ -650,7 +1130,16 @@ def _subscribe_payload(manager: ZhaScenesManager) -> dict[str, Any]:
         if zone_slots:
             smart_slots[zone_id] = zone_slots
 
-    return {"layouts": layouts, "smart_slots": smart_slots}
+    entities = er.async_get(manager.hass)
+    zone_scenes = {
+        zone_id: [
+            _scene_payload(manager, zone, scene, entities)
+            for scene in manager.zone_ordered_scenes(zone)
+        ]
+        for zone_id, zone in manager.zones.items()
+    }
+
+    return {"layouts": layouts, "smart_slots": smart_slots, "zone_scenes": zone_scenes}
 
 
 def _entity_area_id(
@@ -873,4 +1362,6 @@ def _scene_payload(
     ):
         payload["source"] = palette.source.value
         payload["speed"] = palette.speed
+        if palette.colors:
+            payload["xy_colors"] = [[color.x, color.y] for color in palette.colors]
     return payload
