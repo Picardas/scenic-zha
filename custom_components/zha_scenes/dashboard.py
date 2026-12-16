@@ -717,6 +717,8 @@ async def websocket_preview_palette(
             connection.subscriptions.pop(sub_key, None)
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, str(err))
         return
+    if sub_key not in connection.subscriptions and manager.has_preview(zone_id, owner=connection):
+        await manager.async_end_preview(zone_id, restore=True, owner=connection)
     connection.send_result(msg["id"])
 
 

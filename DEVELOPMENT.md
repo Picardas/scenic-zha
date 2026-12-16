@@ -69,6 +69,8 @@ custom_components/zha_scenes/
   select.py       one select entity per zone
   switch.py       one dynamic playback switch per zone
   services.py     `activate` on the scene entities, `rewrite_scenes` on the select entities
+  dashboard.py    static frontend assets, umbrella detection, store key `fork_dashboard`, WS API
+  frontend/       zero-build ES loader (`zha-scenes-loader.js`) and Lovelace dashboard (`zha-scenes.js`)
 ```
 
 Dependencies point inwards: `protocol` knows nothing else, `engine` only knows `protocol` and the models,
@@ -427,6 +429,42 @@ and the write is retried once.
 - **No Hue bridge needed.** The built-in palettes ship with the integration; nothing is read from or
   written to a bridge.
 
+## Lights dashboard
+
+The Lovelace dashboard is served as two zero-build JavaScript modules registered by
+[`dashboard.py`](custom_components/zha_scenes/dashboard.py) on `async_setup`:
+
+- **Static modules & loader:** `custom_components/zha_scenes/frontend/zha-scenes-loader.js`
+  (`ll-strategy-dashboard-zha-scenes`) is registered as an extra JS module URL with a content-hash `?v=`
+  query string derived from `zha-scenes.js`, added in `async_setup_entry` and removed on unload.
+  `zha-scenes.js` implements the Sections strategy `custom:zha-scenes` (`ZhaScenesStrategy`),
+  `zha-scenes-rooms`, `zha-scenes-light-bar`, `zha-scenes-scene-tile`, `zha-scenes-scene-editor`, and the
+  reusable card `custom:zha-scenes-light-card` (`ZhaScenesLightCard` + `ZhaScenesLightCardEditor`).
+- **Storage & options:** `.storage/zha_scenes` gains the additive `fork_dashboard` key (`{"added": bool,
+  "layouts": {zone_id: {"order": [...], "hidden": [...], "more"?: [...]}}}`), pruned to live zones on load
+  and omitted when empty. The `use_dashboard` entry option (`CONF_USE_DASHBOARD`, default `True`) toggles
+  auto-creation; toggling off calls `reset_dashboard_added()`.
+- **Umbrella detection:** a ZHA group zone is marked `umbrella: True` when it has at least 2 lamps
+  spanning 2 or more distinct non-null areas, or its non-empty lamp IEEE set strictly contains another
+  configured zone's non-empty IEEE set. Sole zones in an area inherit the area's name and icon.
+- **WebSocket API (`zha_scenes/*`):**
+  - `zha_scenes/config` (any authenticated user): returns `add_dashboard` and per-zone metadata, lamps,
+    and scenes (including icon, `rgb_colors`, `xy_colors` on palettes with stops, `brightness`, `speed`,
+    and smart-scene `slot_key`/`slot_label`).
+  - `zha_scenes/subscribe` (any authenticated user): pushes `layouts`, `smart_slots`, and `zone_scenes`,
+    updating on layout changes, library/entry changes, `SIGNAL_SMART_SCENE_SLOT`, and a timer scheduled at
+    the earliest inactive smart-scene boundary across zones.
+  - `zha_scenes/claim_dashboard` (admin): atomically claims one-time dashboard creation (supports
+    `release=True` rollback).
+  - `zha_scenes/set_scenes` (zone control via `_may_control_zone`): stores or clears normalized per-zone
+    `order`/`hidden`/`more` tile layouts.
+  - `zha_scenes/save_palette`, `zha_scenes/delete_palette`, `zha_scenes/preview_palette`,
+    `zha_scenes/end_preview`, `zha_scenes/save_captured_scene`, `zha_scenes/delete_captured_scene` (zone
+    control; multi-zone palettes require control of every offering zone, or admin when offered nowhere):
+    in-dashboard palette & saved-scene CRUD with live preview (connection-owned snapshots restored on
+    close and discarded on activation), CIE xy preservation, smart-schedule delete guards (`scene_in_use`),
+    and reload-free option persistence.
+
 ## Tests and checks
 
 ```bash
@@ -434,4 +472,7 @@ uv venv && uv pip install -r requirements_test.txt
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 .venv/bin/mypy
 .venv/bin/pytest -q
+node --check custom_components/zha_scenes/frontend/zha-scenes.js && node --check custom_components/zha_scenes/frontend/zha-scenes-loader.js
 ```
+
+Open [`tests/harness/index.html`](tests/harness/index.html) from a local HTTP server at the repo root (supports `?dark`, `?readonly`, `?empty`, and `?editor`) to test the frontend without Home Assistant.

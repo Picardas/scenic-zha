@@ -27,6 +27,10 @@ from the Hue app:
   Signe, show the colours along the lamp.
 - **Your own scenes:** set the lights the way you like and save that as a scene, or make a dynamic scene
   from your own colours.
+- **Lights dashboard:** an automatic **Lights** dashboard in the Home Assistant sidebar and a reusable
+  **ZHA Scenes light** card (`custom:zha-scenes-light-card`), with collapsible room blocks, live colour and
+  gradient tiles, per-room scene ordering, and an in-dashboard palette and saved-scene editor with live
+  preview.
 
 ## Why scenes in the lamps
 
@@ -100,6 +104,29 @@ In the main **Configure** menu:
 - **Custom dynamic scenes:** make a dynamic scene from your own colours (hex codes).
 - **Lamp correction:** some LED controllers show warm white colder than asked. Enter the warmest white
   such a light really shows, and the colour-temperature standard scenes look right on it.
+- **Lights dashboard:** control whether ZHA Scenes adds the **Lights** dashboard to the sidebar for admins.
+
+## Lights dashboard
+
+When ZHA Scenes is set up (with **Add Lights dashboard** enabled in **Configure > Lights dashboard**), an
+administrator opening Home Assistant automatically gets a **Lights** dashboard in the sidebar (at
+`/lights`, or `/zha-scenes-lights` if another panel or dashboard already uses `lights`):
+
+- **Umbrella and room blocks:** umbrella zones (ZHA groups spanning multiple areas or strictly containing
+  another zone's lights) pin to the top of the view without inline sub-lights. Multi-lamp rooms expand to
+  compact controls for each lamp plus a **Dynamic playback** toggle above their scenes; single-light rooms
+  show scenes directly under their bar. Rooms can be collapsed or reordered per user, and active smart
+  scenes show their current schedule slot live.
+- **Edit scenes:** drag scene tiles to reorder them, drag past **More** to move infrequently used scenes into
+  the two-row fold, hide/show tiles (persisted per zone across users), or reset back to the default order.
+- **In-dashboard scene editor:** select **New scene** in **Edit scenes** or the pencil icon on a palette or
+  saved scene to create, edit or copy dynamic palettes (2 to 9 colour stops with CIE xy preservation,
+  brightness, speed and live **Try on the lights** preview) or save, rename, replace and delete saved scenes.
+- **Light card for any dashboard:** add the **ZHA Scenes light** card (`custom:zha-scenes-light-card`) from
+  the Lovelace card picker to place a single zone's bar, sub-lights and scene grid on any view.
+
+Deleting the sidebar dashboard keeps it deleted; turn **Configure > Lights dashboard** off and on again to
+add it back.
 
 ## Automations
 

@@ -936,7 +936,6 @@ class ZhaScenesManager:
             reached.
         """
         async with self._locks[zone_id]:
-            self._preview_snapshots.pop(zone_id, None)
             zone = self.zones[zone_id]
             record = self.zone_record(zone_id)
             previous = record.dynamic_preference
