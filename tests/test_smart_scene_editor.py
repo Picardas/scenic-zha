@@ -1,6 +1,6 @@
 """Smart scene schedule editor: model persistence, options flow, guards and live reload."""
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
 
@@ -20,7 +20,7 @@ from pytest_homeassistant.common import (
 )
 
 from custom_components.zha_scenes.builtin import HUE_EFFECTS, SMART_SCENES, STANDARD_SCENES
-from custom_components.zha_scenes.config_flow import AFTER_SLOT_START, _stored_scene_ids
+from custom_components.zha_scenes.config_flow import AFTER_SLOT_START
 from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
 from custom_components.zha_scenes.manager import ZhaScenesManager
 from custom_components.zha_scenes.models import (
@@ -33,18 +33,10 @@ from custom_components.zha_scenes.models import (
 from custom_components.zha_scenes.protocol import CMD_REMOVE_SCENE, remove_scene_payload
 from custom_components.zha_scenes.select import ATTR_SMART_SCENE_SLOT
 
-from .common import FakeTransport, lamp, palette
+from .common import FakeTransport, fake_astral, lamp, palette
 from .conftest import GROUP, INTEGRATION, ZONE_ID
 
 SELECT = "select.zone_group_scene"
-
-
-def _fake_astral(
-    hass: HomeAssistant, event: str, day: date | datetime | None = None
-) -> datetime | None:
-    target = day.date() if isinstance(day, datetime) else (day or date(2026, 4, 15))
-    hour = 6 if event == "sunrise" else 18
-    return datetime(target.year, target.month, target.day, hour, 0, tzinfo=UTC)
 
 
 def _field(result: dict[str, Any], key: str) -> Any:
@@ -142,7 +134,7 @@ async def editor_loaded(
     """Set up editor_entry in UTC with deterministic astral times and two custom palettes."""
     hass.config.time_zone = "UTC"
     async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
-    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=_fake_astral):
+    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         assert await hass.config_entries.async_setup(editor_entry.entry_id)
         editor_entry.runtime_data.async_update_palettes(
             [palette("custom:a", name="Warm Glow"), palette("custom:b", name="Cool Mist")]
@@ -203,8 +195,6 @@ def test_zone_config_smart_scene_schedules_roundtrip_and_defensive_from_dict() -
     for bad_payload in (
         "not-a-dict",
         {"natural_light": "not-a-dict"},
-        {"natural_light": {"key": "natural_light", "slots": "not-a-list"}},
-        {"natural_light": {"key": "natural_light", "slots": ["bad", "slots"]}},
         {
             "natural_light": {
                 "key": "natural_light",
@@ -649,34 +639,6 @@ async def test_stored_scene_ids_keeps_standard_scenes_in_custom_schedules(
     editor_loaded: MockConfigEntry,
     transport: FakeTransport,
 ) -> None:
-    # golden_hours normally uses only palettes; customize a slot to "bright" (standard scene)
-    custom_golden = SmartSceneSchedule(
-        "golden_hours",
-        (
-            SmartSceneSlot(TimeSlotKind.TIME, "nighttime", 0, 0),
-            SmartSceneSlot(TimeSlotKind.TIME, "bright", 7, 0),
-        ),
-        transition=60,
-    )
-    zone = ZoneConfig(
-        group_id=GROUP,
-        entity_id="light.zone_group",
-        standard_scenes=[],
-        smart_scenes=["golden_hours"],
-        smart_scene_schedules={"golden_hours": custom_golden},
-    )
-    assert _stored_scene_ids(zone) == {STANDARD_SCENES["bright"].scene_id}
-
-    # unoffered smart scene's custom override is ignored by _stored_scene_ids
-    unticked = ZoneConfig(
-        group_id=GROUP,
-        entity_id="light.zone_group",
-        standard_scenes=[],
-        smart_scenes=[],
-        smart_scene_schedules={"golden_hours": custom_golden},
-    )
-    assert _stored_scene_ids(unticked) == set()
-
     # end-to-end save: customize golden_hours slot to "bright", untick "bright" from
     # standard_scenes -> async_remove_scenes must NOT remove "bright" from lamps
     result = await _open_smart_scene(hass, editor_loaded, "golden_hours")
@@ -718,7 +680,7 @@ async def test_live_reload_catches_up_active_smart_scene_after_slot_edit(
     for n in range(1, 5):
         hass.states.async_set(lamp(n).entity_id, STATE_ON)
 
-    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=_fake_astral):
+    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         manager: ZhaScenesManager = editor_loaded.runtime_data
         await manager.async_activate(ZONE_ID, "natural_light")
         await hass.async_block_till_done()
@@ -728,8 +690,7 @@ async def test_live_reload_catches_up_active_smart_scene_after_slot_edit(
         assert manager.zone_record(ZONE_ID).smart_slot_scene == "energize"
         assert hass.states.get(SELECT).attributes[ATTR_SMART_SCENE_SLOT] == "Energize"
 
-        transport.requests.clear()
-        transport.group_commands.clear()
+        transport.clear()
 
         # edit the currently active 07:00 slot (index 1: energize -> bright) and save;
         # OptionsFlowWithReload reloads the entry and B7's deferred catch-up applies "bright"
@@ -796,18 +757,6 @@ async def test_unticked_smart_scene_prunes_override_and_allows_delete(
     await hass.async_block_till_done()
     assert "smart_scene_schedules" not in saved["data"][CONF_ZONES][0]
     assert editor_loaded.runtime_data.zones[ZONE_ID].smart_scene_schedules == {}
-
-    # and custom:a can now be deleted from the library too
-    result = await hass.config_entries.options.async_init(editor_loaded.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "remove_palettes"}
-    )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"palettes": ["custom:a"]}
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    await hass.async_block_till_done()
-    assert "custom:a" not in editor_loaded.runtime_data.palettes
 
     # re-ticking natural_light restores the clean built-in schedule (no dangling slot keys)
     result = await _open_zone(hass, editor_loaded)

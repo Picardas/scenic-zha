@@ -1,5 +1,11 @@
 """Helpers shared by the tests."""
 
+from datetime import UTC, date, datetime
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+
+from custom_components.zha_scenes.const import DOMAIN
 from custom_components.zha_scenes.engine import TransportError
 from custom_components.zha_scenes.models import (
     ColorTemperature,
@@ -21,6 +27,20 @@ PALETTE_GRADIENT = Gradient(points=(RED.xy, BLUE.xy, GREEN.xy))
 # Hue features bitmaps read on ZHA: a Signe gradient and a colour lamp without gradient
 FEATURES_GRADIENT = 0x2F
 FEATURES_COLOR = 0x07
+
+
+def stored_data(data: dict[str, Any]) -> dict[str, Any]:
+    """Return the store of the integration at the current version, holding `data`."""
+    return {"version": 1, "minor_version": 2, "key": DOMAIN, "data": data}
+
+
+def fake_astral(
+    hass: HomeAssistant, event: str, day: date | datetime | None = None
+) -> datetime | None:
+    """Return deterministic 06:00 sunrise / 18:00 sunset UTC timestamps for `day`."""
+    target = day.date() if isinstance(day, datetime) else (day or date(2026, 4, 15))
+    hour = 6 if event == "sunrise" else 18
+    return datetime(target.year, target.month, target.day, hour, 0, tzinfo=UTC)
 
 
 def lamp(

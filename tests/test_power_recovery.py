@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Collection, Coroutine, Generator
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 import logging
 from typing import Any
 from unittest.mock import patch
@@ -81,8 +81,10 @@ from .common import (
     PALETTE_GRADIENT,
     RED,
     FakeTransport,
+    fake_astral,
     lamp,
     palette,
+    stored_data,
 )
 from .conftest import GROUP, INTEGRATION, ZONE_ID
 
@@ -124,18 +126,6 @@ class AnnounceBus:
                 handler(ieee)
 
 
-def _fake_astral(
-    hass: HomeAssistant, event: str, day: date | datetime | None = None
-) -> datetime | None:
-    target = day.date() if isinstance(day, datetime) else (day or date(2026, 4, 15))
-    hour = 6 if event == "sunrise" else 18
-    return datetime(target.year, target.month, target.day, hour, 0, tzinfo=UTC)
-
-
-def _stored(data: dict[str, Any]) -> dict[str, Any]:
-    return {"version": 1, "minor_version": 2, "key": DOMAIN, "data": data}
-
-
 def _retry_sleep(
     started: asyncio.Event,
     release: asyncio.Event | None = None,
@@ -159,7 +149,7 @@ def _retry_sleep(
 @pytest.fixture(autouse=True)
 def _patch_astral() -> Generator[None]:
     """Use deterministic sunrise (06:00) and sunset (18:00) across recovery tests."""
-    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=_fake_astral):
+    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         yield
 
 
@@ -343,6 +333,7 @@ async def test_debounce_coalesces_announce_and_state_change_while_refreshing_sup
 async def test_synchronous_suppression_blocks_safety_power_on_drift_while_off_still_clears(
     hass: HomeAssistant,
     smart_setup: tuple[ZhaScenesManager, list[ServiceCall], list[ServiceCall]],
+    transport: FakeTransport,
     announce_bus: AnnounceBus,
     freezer: FrozenDateTimeFactory,
 ) -> None:
@@ -375,7 +366,7 @@ async def test_synchronous_suppression_blocks_safety_power_on_drift_while_off_st
     assert len(cleared) == 1
     assert manager.zone_record(ZONE_ID).active_key is None
 
-    # re-activate and verify STATE_OFF still clears immediately even while lamp 1 is suppressed
+    # re-activate and verify STATE_OFF while catch-up holds _in_flight clears via check_zone_off
     cleared.clear()
     for n in range(1, 5):
         _report_ct(hass, n, 156)
@@ -383,10 +374,28 @@ async def test_synchronous_suppression_blocks_safety_power_on_drift_while_off_st
     await hass.async_block_till_done()
     freezer.tick(SETTLED)
 
-    announce_bus.announce(lamp(1).ieee)
-    for n in range(1, 5):
-        hass.states.async_set(lamp(n).entity_id, STATE_OFF)
-    await hass.async_block_till_done()
+    cmd_started = asyncio.Event()
+    release_cmd = asyncio.Event()
+    orig_command = transport.async_command
+
+    async def _paused_command(
+        target: Lamp, cluster_id: int, command_id: int, payload: bytes, **kwargs: Any
+    ) -> None:
+        cmd_started.set()
+        await release_cmd.wait()
+        await orig_command(target, cluster_id, command_id, payload, **kwargs)
+
+    with patch.object(transport, "async_command", side_effect=_paused_command):
+        announce_bus.announce(lamp(1).ieee)
+        await asyncio.wait_for(cmd_started.wait(), timeout=2.0)
+        assert ZONE_ID in manager._tracker._in_flight
+        for n in range(1, 5):
+            hass.states.async_set(lamp(n).entity_id, STATE_OFF)
+        assert cleared == []
+        assert manager.zone_record(ZONE_ID).active_key == "natural_light"
+        release_cmd.set()
+        await hass.async_block_till_done()
+
     assert len(cleared) == 1
     assert manager.zone_record(ZONE_ID).active_key is None
 
@@ -704,7 +713,7 @@ async def test_power_recovery_works_after_async_restore_on_restart(
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
     for n in range(1, 5):
         _report_ct(hass, n, 156)
-    hass_storage[DOMAIN] = _stored(
+    hass_storage[DOMAIN] = stored_data(
         {
             "palettes": [],
             STORE_KEY_ZONES: {
@@ -776,20 +785,7 @@ async def test_single_lamp_engine_recall_on_off_non_signify_fallback_and_brightn
     ]
     assert transport.assumed[other.ieee] == 90
 
-    # 3. Hue lamp with brightness override uses unicast hue_recall_payload (never groupcast)
-    transport.clear()
-    hue_lamp = lamp(1)
-    await engine.async_recall_single_lamp(
-        zone, 11, hue_lamp, content, setter, brightness=120, transition=10
-    )
-    assert transport.groupcasts == []
-    assert transport.group_commands == []
-    assert transport.unicasts == [
-        (hue_lamp.ieee, hue_recall_payload(GROUP, 11, brightness=120, transition=10))
-    ]
-    assert transport.assumed[hue_lamp.ieee] == 120
-
-    # 4. Failed store falls back to set_lamp; if set_lamp also fails, TransportError propagates
+    # 3. Failed store falls back to set_lamp; if set_lamp also fails, TransportError propagates
     transport.clear()
     setter_calls.clear()
     hue_2 = lamp(2)

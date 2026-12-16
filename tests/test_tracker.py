@@ -52,7 +52,7 @@ from custom_components.zha_scenes.tracker import (
     ZoneStateTracker,
 )
 
-from .common import BLUE, GREEN, RED, FakeTransport, lamp, palette
+from .common import BLUE, GREEN, RED, FakeTransport, lamp, palette, stored_data
 from .conftest import GROUP, ZONE_ID
 
 SELECT = "select.zone_group_scene"
@@ -129,21 +129,6 @@ def _cleared_signals(hass: HomeAssistant, zone_id: str = ZONE_ID) -> list[Contex
     signals: list[Context | None] = []
     async_dispatcher_connect(hass, SIGNAL_ZONE_CLEARED.format(zone_id), signals.append)
     return signals
-
-
-def _stored(data: dict[str, Any]) -> dict[str, Any]:
-    return {"version": 1, "minor_version": 2, "key": DOMAIN, "data": data}
-
-
-def _no_frames(transport: FakeTransport) -> bool:
-    return not (
-        transport.requests
-        or transport.signify_requests
-        or transport.groupcasts
-        or transport.unicasts
-        or transport.commands
-        or transport.group_commands
-    )
 
 
 @pytest.fixture
@@ -567,7 +552,7 @@ async def test_shutdown_stops_watching(
 async def _setup_with_record(
     hass: HomeAssistant, entry: MockConfigEntry, hass_storage: dict, record: dict[str, Any]
 ) -> ZhaScenesManager:
-    hass_storage[DOMAIN] = _stored(
+    hass_storage[DOMAIN] = stored_data(
         {"palettes": [palette("custom:a").to_dict()], STORE_KEY_ZONES: {ZONE_ID: record}}
     )
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -591,7 +576,7 @@ async def test_restore_clears_a_zone_switched_off_meanwhile(
     state = hass.states.get(SELECT)
     assert state.state == STATE_UNKNOWN
     assert state.attributes["previous_option"] == "Relax"
-    assert _no_frames(transport)
+    assert not transport.sent
 
 
 @pytest.mark.usefixtures("zha", "group_device")
@@ -617,7 +602,7 @@ async def test_restore_watches_a_zone_that_is_on(
         _entity(3): ExpectedColor(mireds=400),
         _entity(4): ExpectedColor(xy=BLUE.xy),
     }
-    assert _no_frames(transport)
+    assert not transport.sent
 
     # ZHA polls the recalled colour: it is adopted instead of clearing
     _report(hass, 4, xy=(0.65, 0.31))

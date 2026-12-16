@@ -24,36 +24,17 @@ from custom_components.zha_scenes.models import (
     SceneKind,
 )
 
-from .common import FakeTransport, lamp, palette
+from .common import FakeTransport, lamp, palette, stored_data
 from .conftest import ZONE_ID
 
 SELECT = "select.zone_group_scene"
-
-
-def _stored(data: dict[str, Any]) -> dict[str, Any]:
-    """Return the store of the integration at the current version, holding `data`."""
-    return {"version": 1, "minor_version": 2, "key": DOMAIN, "data": data}
-
-
-def _no_frames(transport: FakeTransport) -> bool:
-    """Return whether nothing was sent to the lamps."""
-    return not (
-        transport.requests
-        or transport.signify_requests
-        or transport.groupcasts
-        or transport.unicasts
-        or transport.commands
-        or transport.group_commands
-        or transport.signify_commands
-        or transport.signify_group_commands
-    )
 
 
 @pytest.mark.usefixtures("zha")
 async def test_zone_records_are_stored_without_defaults(
     hass: HomeAssistant, entry: MockConfigEntry, hass_storage: dict
 ) -> None:
-    hass_storage[DOMAIN] = _stored(
+    hass_storage[DOMAIN] = stored_data(
         # a zone that was deleted keeps no record
         {"palettes": [], STORE_KEY_ZONES: {"9999": {"active_key": "relax"}}}
     )
@@ -95,7 +76,7 @@ async def test_restore_clears_a_scene_that_no_longer_exists(
     hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport, hass_storage: dict
 ) -> None:
     # the saved scene was deleted while Home Assistant was stopped
-    hass_storage[DOMAIN] = _stored(
+    hass_storage[DOMAIN] = stored_data(
         {
             "palettes": [],
             STORE_KEY_ZONES: {ZONE_ID: {"active_key": "captured:gone", "active_kind": "saved"}},
@@ -109,7 +90,7 @@ async def test_restore_clears_a_scene_that_no_longer_exists(
     assert record.previous_key == "captured:gone"
     assert hass.states.get(SELECT).state == STATE_UNKNOWN
     # the lamps keep what they run
-    assert _no_frames(transport)
+    assert not transport.sent
 
 
 @pytest.mark.usefixtures("zha")

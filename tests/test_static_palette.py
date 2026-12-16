@@ -43,18 +43,6 @@ SWITCH = "switch.zone_group_dynamic_playback"
 COLORS = [RED.xy, GREEN.xy, BLUE.xy]
 
 
-def _no_frames(transport: FakeTransport) -> bool:
-    """Return whether nothing was sent to the lamps."""
-    return not (
-        transport.requests
-        or transport.signify_requests
-        or transport.groupcasts
-        or transport.unicasts
-        or transport.commands
-        or transport.group_commands
-    )
-
-
 def _clear_frames(transport: FakeTransport) -> None:
     """Clear recorded frames on the fake transport."""
     transport.requests.clear()
@@ -193,7 +181,7 @@ async def test_toggle_does_not_wake_off_lamps(
     await hass.services.async_call(
         SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: SWITCH}, blocking=True
     )
-    assert _no_frames(transport)
+    assert not transport.sent
     assert manager.zone_record(ZONE_ID).dynamic_preference is False
     assert hass.states.get(SWITCH).state == STATE_OFF
 
@@ -263,7 +251,7 @@ async def test_toggle_without_an_active_palette_stores_only_the_preference(
     await hass.services.async_call(
         SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: SWITCH}, blocking=True
     )
-    assert _no_frames(transport)
+    assert not transport.sent
     assert hass.states.get(SWITCH).state == STATE_OFF
 
     # standard scene active
@@ -272,7 +260,7 @@ async def test_toggle_without_an_active_palette_stores_only_the_preference(
     await hass.services.async_call(
         SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: SWITCH}, blocking=True
     )
-    assert _no_frames(transport)
+    assert not transport.sent
     assert hass.states.get(SWITCH).state == STATE_ON
 
 

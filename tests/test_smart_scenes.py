@@ -1,7 +1,6 @@
 """Smart scenes: activation, slot transitions, mutual stop, tracking, restore and teardown."""
 
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
@@ -39,46 +38,10 @@ from custom_components.zha_scenes.models import (
 )
 from custom_components.zha_scenes.select import ATTR_PREVIOUS_OPTION, ATTR_SMART_SCENE_SLOT
 
-from .common import RED, FakeTransport, lamp, palette
+from .common import RED, FakeTransport, fake_astral, lamp, palette, stored_data
 from .conftest import GROUP, INTEGRATION, ZONE_ID
 
 SELECT = "select.zone_group_scene"
-
-
-def _stored(data: dict[str, Any]) -> dict[str, Any]:
-    return {"version": 1, "minor_version": 2, "key": DOMAIN, "data": data}
-
-
-def _no_frames(transport: FakeTransport) -> bool:
-    return not (
-        transport.requests
-        or transport.signify_requests
-        or transport.groupcasts
-        or transport.unicasts
-        or transport.commands
-        or transport.group_commands
-        or transport.signify_commands
-        or transport.signify_group_commands
-    )
-
-
-def _clear_transport(transport: FakeTransport) -> None:
-    transport.requests.clear()
-    transport.signify_requests.clear()
-    transport.groupcasts.clear()
-    transport.unicasts.clear()
-    transport.commands.clear()
-    transport.group_commands.clear()
-    transport.signify_commands.clear()
-    transport.signify_group_commands.clear()
-
-
-def _fake_astral(
-    hass: HomeAssistant, event: str, day: date | datetime | None = None
-) -> datetime | None:
-    target = day.date() if isinstance(day, datetime) else (day or date(2026, 4, 15))
-    hour = 6 if event == "sunrise" else 18
-    return datetime(target.year, target.month, target.day, hour, 0, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -114,7 +77,7 @@ async def smart_loaded(
     """Set up smart_entry in UTC with deterministic astral times and mocked light services."""
     hass.config.time_zone = "UTC"
     async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
-    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=_fake_astral):
+    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         assert await hass.config_entries.async_setup(smart_entry.entry_id)
         smart_entry.runtime_data.async_update_palettes([palette("custom:a")])
         await hass.async_block_till_done()
@@ -143,7 +106,7 @@ async def test_smart_scene_activation_order_signal_and_select_attribute(
     slot_signals: list[str | None] = []
     async_dispatcher_connect(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), slot_signals.append)
 
-    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=_fake_astral):
+    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         await hass.services.async_call(
             "select",
             SERVICE_SELECT_OPTION,
@@ -175,7 +138,7 @@ async def test_smart_scene_palette_slot_recalls_statically(
     manager: ZhaScenesManager = smart_loaded.runtime_data
     assert manager.zone_record(ZONE_ID).dynamic_preference is True
 
-    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=_fake_astral):
+    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         await manager.async_activate(ZONE_ID, "golden_hours")
         await hass.async_block_till_done()
 
@@ -206,7 +169,7 @@ async def test_boundary_tick_transitions_resets_brightness_and_skips_activated_s
     )
     async_dispatcher_connect(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), slot_signals.append)
 
-    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=_fake_astral):
+    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         await manager.async_activate(ZONE_ID, "natural_light", brightness=120)
         await hass.async_block_till_done()
         assert activated == ["natural_light"]
@@ -214,7 +177,7 @@ async def test_boundary_tick_transitions_resets_brightness_and_skips_activated_s
         scene_entity = hass.states.get("scene.zone_group_natural_light")
         assert scene_entity is not None
         initial_scene_state = scene_entity.state
-        _clear_transport(transport)
+        transport.clear()
 
         # fire lead-in boundary for 10:00 concentrate at 09:59:00 UTC (60s = 600 tenths)
         fire_10 = datetime(2026, 4, 15, 9, 59, 0, tzinfo=UTC)
@@ -240,7 +203,7 @@ async def test_boundary_tick_transitions_resets_brightness_and_skips_activated_s
         assert int.from_bytes(payload[3:5], "little") == 600
 
         # next boundary (18:00 sunset -> read at 17:59:00) was automatically armed
-        _clear_transport(transport)
+        transport.clear()
         fire_sunset = datetime(2026, 4, 15, 17, 59, 0, tzinfo=UTC)
         freezer.move_to(fire_sunset)
         async_fire_time_changed(hass, fire_sunset)
@@ -263,7 +226,7 @@ async def test_mutual_stop_and_failed_replacement_preserves_smart_scene(
     slot_signals: list[str | None] = []
     async_dispatcher_connect(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), slot_signals.append)
 
-    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=_fake_astral):
+    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         await manager.async_activate(ZONE_ID, "natural_light")
         await hass.async_block_till_done()
         slot_signals.clear()
@@ -294,12 +257,12 @@ async def test_mutual_stop_and_failed_replacement_preserves_smart_scene(
         assert select_state.attributes[ATTR_PREVIOUS_OPTION] == "Natural light"
 
         # advancing past the old 09:59 boundary sends nothing
-        _clear_transport(transport)
+        transport.clear()
         fire_10 = datetime(2026, 4, 15, 9, 59, 0, tzinfo=UTC)
         freezer.move_to(fire_10)
         async_fire_time_changed(hass, fire_10)
         await hass.async_block_till_done()
-        assert _no_frames(transport)
+        assert not transport.sent
 
 
 async def test_manual_change_clearing_stops_smart_scene_timer(
@@ -313,7 +276,7 @@ async def test_manual_change_clearing_stops_smart_scene_timer(
     slot_signals: list[str | None] = []
     async_dispatcher_connect(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), slot_signals.append)
 
-    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=_fake_astral):
+    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         await manager.async_activate(ZONE_ID, "natural_light")
         await hass.async_block_till_done()
         slot_signals.clear()
@@ -334,12 +297,12 @@ async def test_manual_change_clearing_stops_smart_scene_timer(
         assert ATTR_SMART_SCENE_SLOT not in select_state.attributes
         assert select_state.attributes[ATTR_PREVIOUS_OPTION] == "Natural light"
 
-        _clear_transport(transport)
+        transport.clear()
         fire_10 = datetime(2026, 4, 15, 9, 59, 0, tzinfo=UTC)
         freezer.move_to(fire_10)
         async_fire_time_changed(hass, fire_10)
         await hass.async_block_till_done()
-        assert _no_frames(transport)
+        assert not transport.sent
 
 
 @pytest.mark.usefixtures("zha", "group_device")
@@ -354,7 +317,7 @@ async def test_restore_same_slot_sends_zero_frames_and_arms_next_boundary(
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
     for n in range(1, 5):
         hass.states.async_set(lamp(n).entity_id, STATE_ON)
-    hass_storage[DOMAIN] = _stored(
+    hass_storage[DOMAIN] = stored_data(
         {
             "palettes": [],
             STORE_KEY_ZONES: {
@@ -367,10 +330,10 @@ async def test_restore_same_slot_sends_zero_frames_and_arms_next_boundary(
         }
     )
 
-    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=_fake_astral):
+    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         assert await hass.config_entries.async_setup(smart_entry.entry_id)
         await hass.async_block_till_done()
-        assert _no_frames(transport)
+        assert not transport.sent
         select_state = hass.states.get(SELECT)
         assert select_state.state == "Natural light"
         assert select_state.attributes[ATTR_SMART_SCENE_SLOT] == "Energize"
@@ -396,7 +359,7 @@ async def test_restore_changed_slot_zero_sync_frames_then_deferred_catchup(
     freezer.move_to(datetime(2026, 4, 15, 10, 30, tzinfo=UTC))
     for n in range(1, 5):
         hass.states.async_set(lamp(n).entity_id, STATE_ON)
-    hass_storage[DOMAIN] = _stored(
+    hass_storage[DOMAIN] = stored_data(
         {
             "palettes": [],
             STORE_KEY_ZONES: {
@@ -409,11 +372,11 @@ async def test_restore_changed_slot_zero_sync_frames_then_deferred_catchup(
         }
     )
 
-    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=_fake_astral):
+    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         manager = await ZhaScenesManager.async_load(hass, smart_entry)
         await manager.async_restore()
         # strictly zero frames during async_restore(); catch-up is deferred
-        assert _no_frames(transport)
+        assert not transport.sent
         assert ZONE_ID in manager._smart_scenes._unsub_catchups
 
         # let deferred async_call_later(0) fire
@@ -436,7 +399,7 @@ async def test_unload_cancels_the_timers(
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
     manager: ZhaScenesManager = smart_loaded.runtime_data
 
-    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=_fake_astral):
+    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         await manager.async_activate(ZONE_ID, "natural_light")
         await hass.async_block_till_done()
         assert ZONE_ID in manager._smart_scenes._unsub_timers
@@ -446,12 +409,12 @@ async def test_unload_cancels_the_timers(
         await hass.async_block_till_done()
         assert manager._smart_scenes._unsub_timers == {}
 
-        _clear_transport(transport)
+        transport.clear()
         fire_10 = datetime(2026, 4, 15, 9, 59, 0, tzinfo=UTC)
         freezer.move_to(fire_10)
         async_fire_time_changed(hass, fire_10)
         await hass.async_block_till_done()
-        assert _no_frames(transport)
+        assert not transport.sent
 
 
 async def test_solar_for_day_resolves_by_local_calendar_date(
