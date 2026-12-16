@@ -147,7 +147,10 @@
       icon: display.icon,
       expandable: true,
       heading: true,
-      ...(zone.dynamic_switch_entity_id ? { dynamic_switch: zone.dynamic_switch_entity_id } : {}),
+      zone_id: String(zone.zone_id),
+      select_entity_id: zone.select_entity_id || null,
+      scenes: zone.scenes || [],
+      ...(zone.has_dynamic && zone.dynamic_switch_entity_id ? { dynamic_switch: zone.dynamic_switch_entity_id } : {}),
       has_signify: Boolean(zone.has_signify),
     };
     const scenes = (zone.scenes || []).map((scene) => ({
@@ -357,6 +360,19 @@
       background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }
     input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; border: none; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }`;
 
+  const lightBars = new Set();
+
+  // The tile last tapped per zone_id, shown optimistically until the select
+  // entity reports it or PENDING_MS elapses.
+  const pickedTiles = new Map();
+
+  function refreshBars(zoneId) {
+    const want = zoneId != null ? String(zoneId) : "";
+    for (const bar of lightBars) {
+      if (!want || String(bar._config?.zone_id ?? "") === want) bar.refreshShared();
+    }
+  }
+
   class ZhaScenesLightBar extends ZhaScenesCard {
     _validate(config) {
       if (!config?.entity || typeof config.entity !== "string") {
@@ -383,7 +399,37 @@
     }
 
     _watching() {
-      return [...new Set([this._config.entity, ...(this._members || []), this._config.dynamic_switch].filter(Boolean))];
+      return [...new Set([
+        this._config.entity,
+        ...(this._members || []),
+        this._config.dynamic_switch,
+        this._config.select_entity_id,
+      ].filter(Boolean))];
+    }
+
+    connectedCallback() {
+      lightBars.add(this);
+    }
+
+    refreshShared() {
+      this._update();
+    }
+
+    _dynamicSceneActive() {
+      if (!this._config.select_entity_id) return true;
+      const zoneId = String(this._config.zone_id ?? "");
+      const picked = zoneId
+        ? pickedTiles.get(zoneId)
+        : pickedTiles.get(String(this._config.select_entity_id));
+      if (picked) return picked.scene?.kind === "palette";
+      const selectEntity = this._hass?.states[this._config.select_entity_id] || null;
+      if (!selectEntity || selectEntity.state === "unknown" || selectEntity.state === "unavailable") return false;
+      const scenes = (zoneId && shared.data?.zone_scenes?.[zoneId])
+        || (zoneId && findZone(lastSetup, { zone_id: zoneId })?.scenes)
+        || this._config.scenes
+        || [];
+      const match = scenes.find((s) => s.name === selectEntity.state || s.key === selectEntity.state);
+      return match?.kind === "palette";
     }
 
     set expanded(open) {
@@ -430,6 +476,7 @@
           .dynamic { width: 40px; height: 40px; cursor: pointer; --mdc-icon-size: 22px; }
           .dynamic.on { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.25); color: var(--primary-color); }
           .dynamic.unavailable { opacity: 0.45; }
+          [hidden] { display: none !important; }
         </style>
         <ha-card class="${this._config.heading ? "heading" : ""} ${sub ? "sub" : ""}" role="button" tabindex="0">
           <div class="circle light"${expandable ? ` role="button" tabindex="0"` : ""}><ha-icon></ha-icon></div>
@@ -438,7 +485,7 @@
             <div class="state"></div>
           </div>
           <input type="range" min="1" max="100" step="1">
-          ${hasDynamic ? `<div class="circle dynamic" role="button" tabindex="0"><ha-icon icon="mdi:animation-play-outline"></ha-icon></div>` : ""}
+          ${hasDynamic ? `<div class="circle dynamic" role="button" tabindex="0" hidden><ha-icon icon="mdi:animation-play-outline"></ha-icon></div>` : ""}
         </ha-card>`;
 
       const $ = (sel) => this._root.querySelector(sel);
@@ -555,6 +602,7 @@
     }
 
     disconnectedCallback() {
+      lightBars.delete(this);
       this._settle();
       clearTimeout(this._dragged?.timer);
       this._dragged = null;
@@ -626,6 +674,7 @@
       }
 
       if (dynamic) {
+        dynamic.hidden = !this._dynamicSceneActive();
         const dynState = this._hass.states[this._config.dynamic_switch];
         const dynOn = dynState?.state === "on";
         const dynUnavailable = !dynState || dynState.state === "unavailable";
@@ -634,18 +683,14 @@
         dynamic.setAttribute("aria-pressed", String(dynOn));
         dynamic.setAttribute("aria-label", `Dynamic playback ${dynOn ? "on" : "off"}`);
         dynamic.title = dynOn
-          ? "Dynamic playback is on. Tap to stop."
-          : "Dynamic playback is off. Tap to start.";
+          ? "Dynamic playback is on. Tap to pause."
+          : "Dynamic playback is off. Tap to play.";
         dynamicIcon.setAttribute("icon", dynOn ? "mdi:animation-play" : "mdi:animation-play-outline");
       }
     }
   }
 
   // ---- Scene tile ----------------------------------------------------------
-
-  // The tile last tapped per zone_id, shown optimistically until the select
-  // entity reports it or PENDING_MS elapses.
-  const pickedTiles = new Map();
 
   class ZhaScenesSceneTile extends ZhaScenesCard {
     _validate(config) {
@@ -742,7 +787,7 @@
         const key = String(this._config.zone_id ?? this._config.select_entity_id ?? "");
         const last = pickedTiles.get(key);
         if (last && last !== this) {
-          last._settle();
+          last._settle(false);
           last._update();
         }
         this._pickedKey = key;
@@ -750,13 +795,18 @@
         clearTimeout(this._picked);
         this._picked = setTimeout(() => { this._settle(); this._update(); }, PENDING_MS);
         this._update();
+        refreshBars(key);
       });
     }
 
-    _settle() {
+    _settle(notify = true) {
       clearTimeout(this._picked);
       this._picked = null;
-      if (this._pickedKey && pickedTiles.get(this._pickedKey) === this) pickedTiles.delete(this._pickedKey);
+      const key = this._pickedKey;
+      if (key && pickedTiles.get(key) === this) {
+        pickedTiles.delete(key);
+        if (notify) refreshBars(key);
+      }
     }
 
     disconnectedCallback() {
@@ -1187,7 +1237,7 @@
       this.grid.className = "scenes";
       this.tiles = [];
       this.grid.innerHTML = `${editor
-        ? `<button class="add" title="Make a scene of your own"><ha-icon icon="mdi:plus"></ha-icon><span>New scene</span></button>` : ""}
+        ? `<button class="add" title="Add Hue scenes or create your own"><ha-icon icon="mdi:plus"></ha-icon><span>Add scene</span></button>` : ""}
         <button class="expander" hidden><ha-icon></ha-icon><span class="what"></span><small></small></button>`;
       if (editor) onActivate(this.grid.querySelector(".add"), () => editor(null));
       onActivate(this.grid.querySelector(".expander"), () => {
@@ -1548,6 +1598,9 @@
         }
       }
       this._arrange();
+      for (const el of this._blocks.values()) {
+        el.querySelector(".head > zha-scenes-light-bar")?.refreshShared?.();
+      }
       for (const set of this._sets.values()) {
         for (const { card } of set.tiles) card.refreshShared?.();
       }
@@ -1632,12 +1685,31 @@
     const code = err?.code;
     if (code === "name_taken") return "A scene with that name already exists in this zone.";
     if (code === "too_many") return "There are too many custom scenes in this zone: delete one first.";
-    if (code === "scene_in_use") return "This scene is in use and can't be deleted right now.";
+    if (code === "scene_in_use") return "This scene is in use and can't be removed right now.";
+    if (code === "unknown_scene") return "One of the selected scenes is no longer available.";
     if (code === "unauthorized") return "You don't have permission to edit scenes in this zone.";
     if (code === "not_found") return "That zone or scene couldn't be found.";
     if (code === "not_loaded") return "ZHA Scenes isn't loaded right now.";
     if (code === "invalid") return err?.message || "Please check the scene details and try again.";
     return `Couldn't do that: ${err?.message || code || err}`;
+  }
+
+  function librarySceneSubtitle(scene) {
+    if (scene.kind === "smart") {
+      return scene.slot_label ? `Smart · ${scene.slot_label}` : "Smart scene";
+    }
+    if (scene.kind === "standard") return "Standard";
+    if (scene.kind === "effect") return "Hue effect";
+    if (scene.kind === "palette") {
+      return scene.source === "custom" ? "Custom palette" : "Dynamic scene";
+    }
+    return scene.kind || "";
+  }
+
+  function matchesLibraryFilter(scene, filter) {
+    if (filter === "all") return true;
+    if (filter === "custom") return scene.kind === "palette" && scene.source === "custom";
+    return scene.kind === filter;
   }
 
   function openSceneEditor(hass, zoneId, config = null, zoneHasLights = null, context = null) {
@@ -1672,7 +1744,10 @@
       this._sceneEntityId = (isEditCustomPalette || isEditSaved) ? (scene?.scene_entity_id || null) : null;
 
       this._isCreate = isCreate;
-      this._mode = isEditSaved ? "saved" : "palette";
+      this._isEditCustomPalette = isEditCustomPalette;
+      this._isCopyBuiltIn = isCopyBuiltIn;
+      this._isEditSaved = isEditSaved;
+      this._mode = isCreate ? "library" : (isEditSaved ? "saved" : "palette");
       this._paletteId = isEditCustomPalette ? scene.key : null;
       this._sceneKey = isEditSaved ? scene.key : null;
       this._existingRgbs = isEditSaved && Array.isArray(scene.rgb_colors) ? scene.rgb_colors : [];
@@ -1683,6 +1758,17 @@
       this._speed = typeof scene?.speed === "number" && Number.isFinite(scene.speed)
         ? Math.min(1, Math.max(0, Math.round(scene.speed * 100) / 100))
         : DEFAULT_SPEED;
+      const offeredKeys = (shared.data?.zone_scenes?.[this._zoneId] || zone?.scenes || [])
+        .filter((s) => s.kind !== "saved")
+        .map((s) => s.key);
+      this._initialLibraryKeys = new Set(offeredKeys);
+      this._selectedKeys = new Set(offeredKeys);
+      this._libraryScenes = [];
+      this._libraryStatus = isCreate ? "loading" : "idle";
+      this._libraryError = "";
+      this._librarySearch = "";
+      this._libraryFilter = "all";
+      this._libraryToken = null;
       this._replace = false;
       this._trying = false;
       this._previewed = false;
@@ -1699,26 +1785,64 @@
         <style>
           ${FOCUS_CSS}
           dialog { border: none; border-radius: var(--ha-dialog-border-radius, 24px); padding: 24px; box-sizing: border-box;
-                   width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto;
+                   width: min(500px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto;
                    background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color);
                    font-family: var(--paper-font-body1_-_font-family, inherit); }
           dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
           header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
           h2 { margin: 0; font-size: 20px; font-weight: 500; }
-          .swatch { width: 40px; height: 40px; border-radius: 50%; background: var(--swatch); flex: none; }
-          .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 16px; border-radius: 12px;
+          .swatch { width: 40px; height: 40px; border-radius: 50%; background: var(--swatch); flex: none;
+                    display: flex; align-items: center; justify-content: center; color: var(--ink); --mdc-icon-size: 20px; }
+          .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; margin-bottom: 16px; border-radius: 12px;
                   background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
-          .tab { justify-content: center; border-radius: 9px; padding: 8px 10px; font-weight: 500;
-                 color: var(--secondary-text-color); }
+          .tab { justify-content: center; border-radius: 9px; padding: 8px 6px; font-weight: 500; font-size: 13px;
+                 color: var(--secondary-text-color); text-align: center; }
           .tab.active { background: var(--ha-card-background, var(--card-background-color, #fff));
                         color: var(--primary-text-color); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
           .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
           .field-label, .label { font-size: 13px; font-weight: 500; color: var(--secondary-text-color); }
           .label { margin: 16px 0 6px; }
-          .name-input { box-sizing: border-box; width: 100%; font: inherit; font-size: 15px; padding: 10px 12px;
-                        border-radius: 10px; border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.24));
-                        background: transparent; color: var(--primary-text-color); }
-          .name-input:focus { outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
+          .name-input, .library-search { box-sizing: border-box; width: 100%; font: inherit; font-size: 15px; padding: 10px 12px;
+                         border-radius: 10px; border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.24));
+                         background: transparent; color: var(--primary-text-color); }
+          .name-input:focus, .library-search:focus { outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
+          .library-controls { display: flex; flex-direction: column; gap: 8px; }
+          .library-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+          .chip { padding: 5px 11px; border-radius: 16px; font-size: 12px; font-weight: 500;
+                  color: var(--secondary-text-color); background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
+          .chip:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.11); }
+          .chip.active { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.16); color: var(--primary-color); }
+          .library-summary-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+                                 margin: 10px 0 8px; min-height: 24px; }
+          .library-summary { font-size: 12px; font-weight: 500; color: var(--secondary-text-color); }
+          .library-clear { padding: 3px 8px; font-size: 12px; }
+          .library-status { padding: 20px 12px; text-align: center; font-size: 13px; color: var(--secondary-text-color);
+                            display: flex; flex-direction: column; align-items: center; gap: 8px; }
+          .library-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+                          max-height: min(340px, 44vh); overflow-y: auto; padding: 2px; }
+          @media (max-width: 420px) { .library-grid { grid-template-columns: 1fr; } }
+          .library-card { width: 100%; box-sizing: border-box; text-align: left; padding: 8px 10px; border-radius: 12px;
+                          gap: 10px; justify-content: flex-start; color: var(--primary-text-color);
+                          background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04);
+                          border: 1.5px solid transparent; transition: background-color 140ms, border-color 140ms; }
+          .library-card:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); }
+          .library-card.selected { border-color: var(--primary-color);
+                                   background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.1); }
+          .lib-swatch { width: 34px; height: 34px; border-radius: 50%; flex: none;
+                        display: inline-flex; align-items: center; justify-content: center;
+                        background: var(--swatch); color: var(--ink); --mdc-icon-size: 18px; }
+          .lib-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+          .lib-name, .lib-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .lib-name { font-size: 13px; font-weight: 500; line-height: 17px; color: var(--primary-text-color); }
+          .lib-sub { font-size: 11px; line-height: 14px; color: var(--secondary-text-color); }
+          .lib-check { flex: none; --mdc-icon-size: 18px; color: var(--secondary-text-color); opacity: 0.45; }
+          .library-card.selected .lib-check { color: var(--primary-color); opacity: 1; }
+          .library-empty { padding: 18px 12px; text-align: center; border-radius: 12px;
+                           background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04); }
+          .library-empty-text { margin: 0 0 10px; font-size: 13px; color: var(--secondary-text-color); }
+          .library-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+          .library-empty-actions button { padding: 6px 12px; font-size: 13px;
+                                          background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12); }
           .colours { display: grid; gap: 8px; }
           .row { display: flex; align-items: center; gap: 8px; height: 40px; }
           input[type="color"] { width: 40px; height: 32px; padding: 0; border: none; background: none; cursor: pointer; flex: none; }
@@ -1754,15 +1878,36 @@
           .save:hover { background: var(--primary-color); filter: brightness(1.08); }
         </style>
         <dialog aria-labelledby="editor-title">
-          <header><div class="swatch"></div><h2 id="editor-title"></h2></header>
+          <header><div class="swatch"><ha-icon class="swatch-icon" icon="mdi:palette-swatch-variant" hidden></ha-icon></div><h2 id="editor-title"></h2></header>
           <div class="tabs" role="tablist">
-            <button type="button" class="tab" role="tab" data-mode="palette">Dynamic palette</button>
-            <button type="button" class="tab" role="tab" data-mode="saved">Save current lights</button>
+            <button type="button" class="tab" role="tab" data-mode="library">Hue scenes</button>
+            <button type="button" class="tab" role="tab" data-mode="palette">Custom palette</button>
+            <button type="button" class="tab" role="tab" data-mode="saved">Save lights</button>
           </div>
           <label class="field">
             <span class="field-label">Name</span>
             <input class="name-input" type="text" maxlength="50" autocomplete="off" placeholder="Scene name">
           </label>
+          <div class="library-section">
+            <div class="library-controls">
+              <input class="library-search" type="search" autocomplete="off" placeholder="Search Hue scenes…" aria-label="Search Hue scenes">
+              <div class="library-chips" role="group" aria-label="Filter scenes by category"></div>
+            </div>
+            <div class="library-summary-bar">
+              <span class="library-summary"></span>
+              <button type="button" class="library-clear" hidden>Clear search</button>
+            </div>
+            <div class="library-status" hidden></div>
+            <div class="library-grid" role="group" aria-label="Hue scenes"></div>
+            <div class="library-empty" hidden>
+              <p class="library-empty-text"></p>
+              <div class="library-empty-actions">
+                <button type="button" class="empty-clear" hidden>Clear filter</button>
+                <button type="button" class="empty-palette">Custom palette</button>
+                <button type="button" class="empty-saved">Save lights</button>
+              </div>
+            </div>
+          </div>
           <div class="palette-section">
             <div class="label">Colours</div>
             <div class="colours"></div>
@@ -1790,11 +1935,6 @@
 
       const $ = (sel) => root.querySelector(sel);
       this._dialog = $("dialog");
-      $("#editor-title").textContent = isEditCustomPalette
-        ? "Edit palette"
-        : isEditSaved
-          ? "Edit saved scene"
-          : "New scene";
 
       $(".tabs").hidden = !isCreate;
       for (const tab of root.querySelectorAll(".tab")) {
@@ -1814,6 +1954,32 @@
           this._save();
         }
       });
+
+      const librarySearch = $(".library-search");
+      librarySearch.addEventListener("input", () => {
+        this._librarySearch = librarySearch.value;
+        this._clearError();
+        this._renderLibrary();
+      });
+      const resetLibraryFilters = () => {
+        this._librarySearch = "";
+        this._libraryFilter = "all";
+        librarySearch.value = "";
+        this._clearError();
+        this._renderLibrary();
+      };
+      onActivate($(".library-clear"), resetLibraryFilters);
+      onActivate($(".empty-clear"), resetLibraryFilters);
+      const switchFromEmpty = (targetMode) => {
+        if (!this._setMode(targetMode)) return;
+        const query = this._librarySearch.trim();
+        if (query && !this._name.trim()) {
+          this._name = query.slice(0, 50);
+          nameInput.value = this._name;
+        }
+      };
+      onActivate($(".empty-palette"), () => switchFromEmpty("palette"));
+      onActivate($(".empty-saved"), () => switchFromEmpty("saved"));
 
       const all = $(".all");
       all.addEventListener("input", () => {
@@ -1891,6 +2057,7 @@
       onActivate($(".save"), () => this._save());
       this._dialog.addEventListener("close", () => {
         openEditors.delete(this);
+        this._libraryToken = null;
         clearTimeout(this._trial);
         if (this._previewed) {
           this._previewed = false;
@@ -1901,8 +2068,11 @@
       });
 
       this._rows();
-      this._setMode(this._mode);
+      this._initialPaletteSnap = JSON.stringify([this._name, this._colours, this._speed]);
+      this._initialPaletteBodySnap = JSON.stringify([this._colours, this._speed]);
+      this._setMode(this._mode, { force: true });
       this._opened = this._snapshot();
+      if (isCreate) this._loadLibrary();
       this._dialog.showModal();
     }
 
@@ -1914,12 +2084,241 @@
 
     disconnectedCallback() {
       openEditors.delete(this);
+      this._libraryToken = null;
       clearTimeout(this._trial);
       this._trial = null;
       if (this._previewed) {
         this._previewed = false;
         this._hass?.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this._zoneId, restore: !this._saved })
           ?.catch(() => {});
+      }
+    }
+
+    _updateTitle() {
+      const title = this.shadowRoot?.querySelector("#editor-title");
+      if (!title) return;
+      if (this._isEditCustomPalette) title.textContent = "Edit palette";
+      else if (this._isEditSaved) title.textContent = "Edit saved scene";
+      else if (this._isCopyBuiltIn) title.textContent = "Copy palette";
+      else if (this._mode === "library") title.textContent = "Add Hue scenes";
+      else if (this._mode === "saved") title.textContent = "Save current lights";
+      else title.textContent = "New custom palette";
+    }
+
+    async _loadLibrary() {
+      if (!this._isCreate) return;
+      if (!this._hass?.callWS) {
+        this._libraryStatus = "error";
+        this._libraryError = "Home Assistant connection unavailable.";
+        this._renderLibrary();
+        return;
+      }
+      const token = (this._libraryToken = {});
+      this._libraryStatus = "loading";
+      this._libraryError = "";
+      this._renderLibrary();
+      try {
+        const res = await this._hass.callWS({ type: `${DOMAIN}/library`, zone_id: this._zoneId });
+        if (token !== this._libraryToken) return;
+        const wasClean = this._snapshot() === this._opened;
+        this._libraryScenes = Array.isArray(res?.scenes) ? res.scenes : [];
+        const validKeys = new Set(this._libraryScenes.map((s) => s.key));
+        for (const key of [...this._initialLibraryKeys]) {
+          if (!validKeys.has(key)) this._initialLibraryKeys.delete(key);
+        }
+        for (const key of [...this._selectedKeys]) {
+          if (!validKeys.has(key)) this._selectedKeys.delete(key);
+        }
+        if (wasClean) this._opened = this._snapshot();
+        this._libraryStatus = "ready";
+        this._libraryError = "";
+        this._renderLibrary();
+      } catch (err) {
+        if (token !== this._libraryToken) return;
+        this._libraryStatus = "error";
+        this._libraryError = editorErrorText(err);
+        this._renderLibrary();
+      }
+    }
+
+    _updateLibrarySwatch() {
+      const byKey = new Map(this._libraryScenes.map((s) => [s.key, s]));
+      const addedKeys = [...this._selectedKeys].filter((k) => !this._initialLibraryKeys.has(k));
+      const pickKeys = addedKeys.length ? addedKeys : [...this._selectedKeys];
+      const rgbs = [];
+      for (const key of pickKeys) {
+        const scene = byKey.get(key);
+        const first = scene?.rgb_colors?.find((c) => Array.isArray(c) && c.length >= 3);
+        if (first) rgbs.push(first);
+        if (rgbs.length >= 4) break;
+      }
+      if (!rgbs.length) {
+        for (const scene of this._libraryScenes) {
+          const first = scene?.rgb_colors?.find((c) => Array.isArray(c) && c.length >= 3);
+          if (first) rgbs.push(first);
+          if (rgbs.length >= 4) break;
+        }
+      }
+      const palette = rgbs.length ? rgbs : [[255, 182, 64], [134, 62, 255], [46, 188, 255]];
+      for (const [name, value] of Object.entries(sceneLook(palette))) this._dialog.style.setProperty(name, value);
+    }
+
+    _updateLibrarySummary() {
+      const root = this.shadowRoot;
+      if (!root) return;
+      const summary = root.querySelector(".library-summary");
+      const clearBtn = root.querySelector(".library-clear");
+      const count = this._selectedKeys.size;
+      const added = [...this._selectedKeys].filter((k) => !this._initialLibraryKeys.has(k)).length;
+      const removed = [...this._initialLibraryKeys].filter((k) => !this._selectedKeys.has(k)).length;
+      const deltas = [];
+      if (added) deltas.push(`+${added} added`);
+      if (removed) deltas.push(`-${removed} removed`);
+      summary.textContent = deltas.length
+        ? `${count} selected · ${deltas.join(", ")}`
+        : `${count} selected`;
+      const hasQuery = Boolean(this._librarySearch.trim());
+      const hasFilter = this._libraryFilter !== "all";
+      clearBtn.hidden = !hasQuery && !hasFilter;
+      clearBtn.textContent = hasQuery ? "Clear search" : "Show all";
+    }
+
+    _renderLibrary() {
+      const root = this.shadowRoot;
+      if (!root) return;
+      const hasCustom = this._libraryScenes.some((s) => s.kind === "palette" && s.source === "custom");
+      if (!hasCustom && this._libraryFilter === "custom") this._libraryFilter = "all";
+
+      const chipsHost = root.querySelector(".library-chips");
+      const filters = [
+        ["all", "All"],
+        ["palette", "Dynamic"],
+        ["standard", "White"],
+        ["effect", "Effects"],
+        ["smart", "Smart"],
+        ...(hasCustom ? [["custom", "Custom"]] : []),
+      ];
+      const filterKey = filters.map(([id]) => id).join(",");
+      if (chipsHost.dataset.keys !== filterKey) {
+        chipsHost.replaceChildren();
+        chipsHost.dataset.keys = filterKey;
+        for (const [id, label] of filters) {
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "chip";
+          chip.dataset.filter = id;
+          chip.textContent = label;
+          chip.addEventListener("click", () => {
+            this._libraryFilter = id;
+            this._clearError();
+            this._renderLibrary();
+          });
+          chipsHost.appendChild(chip);
+        }
+      }
+      for (const chip of chipsHost.querySelectorAll(".chip")) {
+        const active = chip.dataset.filter === this._libraryFilter;
+        chip.classList.toggle("active", active);
+        chip.setAttribute("aria-pressed", String(active));
+      }
+
+      this._updateLibrarySummary();
+      if (this._mode === "library") this._updateLibrarySwatch();
+
+      const statusEl = root.querySelector(".library-status");
+      const grid = root.querySelector(".library-grid");
+      const emptyEl = root.querySelector(".library-empty");
+
+      if (this._libraryStatus === "loading") {
+        statusEl.replaceChildren();
+        statusEl.textContent = "Loading Hue scenes…";
+        statusEl.hidden = false;
+        grid.hidden = true;
+        emptyEl.hidden = true;
+        return;
+      }
+
+      if (this._libraryStatus === "error") {
+        statusEl.replaceChildren();
+        const msg = document.createElement("span");
+        msg.textContent = this._libraryError || "Couldn't load Hue scenes.";
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.textContent = "Try again";
+        retry.addEventListener("click", () => this._loadLibrary());
+        statusEl.append(msg, retry);
+        statusEl.hidden = false;
+        grid.hidden = true;
+        emptyEl.hidden = true;
+        return;
+      }
+
+      statusEl.hidden = true;
+      const query = this._librarySearch.trim().toLowerCase();
+      const filtered = this._libraryScenes.filter((scene) => {
+        if (!matchesLibraryFilter(scene, this._libraryFilter)) return false;
+        if (!query) return true;
+        const name = String(scene.name || "").toLowerCase();
+        const key = String(scene.key || "").toLowerCase();
+        const sub = librarySceneSubtitle(scene).toLowerCase();
+        return name.includes(query) || key.includes(query) || sub.includes(query);
+      });
+
+      if (!filtered.length) {
+        grid.hidden = true;
+        emptyEl.hidden = false;
+        const emptyText = root.querySelector(".library-empty-text");
+        emptyText.textContent = query
+          ? `No Hue scenes match "${this._librarySearch.trim()}".`
+          : "No Hue scenes in this category.";
+        root.querySelector(".empty-clear").hidden = !query && this._libraryFilter === "all";
+        return;
+      }
+
+      emptyEl.hidden = true;
+      grid.hidden = false;
+      grid.replaceChildren();
+      for (const scene of filtered) {
+        const selected = this._selectedKeys.has(scene.key);
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = selected ? "library-card selected" : "library-card";
+        card.dataset.key = scene.key;
+        card.setAttribute("aria-pressed", String(selected));
+        const look = sceneLook(scene.rgb_colors);
+        const swatch = document.createElement("span");
+        swatch.className = "lib-swatch";
+        swatch.style.setProperty("--swatch", look["--swatch"]);
+        swatch.style.setProperty("--ink", look["--ink"]);
+        const icon = document.createElement("ha-icon");
+        icon.setAttribute("icon", scene.icon || "mdi:palette");
+        swatch.appendChild(icon);
+        const meta = document.createElement("span");
+        meta.className = "lib-meta";
+        const nameEl = document.createElement("span");
+        nameEl.className = "lib-name";
+        nameEl.textContent = scene.name || scene.key;
+        const subEl = document.createElement("span");
+        subEl.className = "lib-sub";
+        subEl.textContent = librarySceneSubtitle(scene);
+        meta.append(nameEl, subEl);
+        const check = document.createElement("ha-icon");
+        check.className = "lib-check";
+        check.setAttribute("icon", selected ? "mdi:check-circle" : "mdi:checkbox-blank-circle-outline");
+        card.append(swatch, meta, check);
+        card.addEventListener("click", () => {
+          if (this._sending) return;
+          const nowSelected = !this._selectedKeys.has(scene.key);
+          if (nowSelected) this._selectedKeys.add(scene.key);
+          else this._selectedKeys.delete(scene.key);
+          card.classList.toggle("selected", nowSelected);
+          card.setAttribute("aria-pressed", String(nowSelected));
+          check.setAttribute("icon", nowSelected ? "mdi:check-circle" : "mdi:checkbox-blank-circle-outline");
+          this._clearError();
+          this._updateLibrarySummary();
+          if (this._mode === "library") this._updateLibrarySwatch();
+        });
+        grid.appendChild(card);
       }
     }
 
@@ -1948,23 +2347,94 @@
       }
     }
 
-    _setMode(mode) {
-      if (mode !== "palette" && mode !== "saved") return;
+    _isLibraryDirty() {
+      if (!this._isCreate) return false;
+      const before = [...this._initialLibraryKeys].sort();
+      const after = [...this._selectedKeys].sort();
+      return before.length !== after.length || before.some((k, i) => k !== after[i]);
+    }
+
+    _isPaletteDirty() {
+      return JSON.stringify([this._name, this._colours, this._speed]) !== this._initialPaletteSnap;
+    }
+
+    _isPaletteBodyDirty() {
+      return JSON.stringify([this._colours, this._speed]) !== this._initialPaletteBodySnap;
+    }
+
+    _resetLibraryDraft() {
+      this._selectedKeys = new Set(this._initialLibraryKeys);
+      this._renderLibrary();
+    }
+
+    _resetPaletteDraft({ keepName = false } = {}) {
+      this._stopPreview(true);
+      this._colours = paletteStopsFromScene(null);
+      this._speed = DEFAULT_SPEED;
+      this._scaling = null;
+      const root = this.shadowRoot;
+      if (!keepName) {
+        this._name = "";
+        const nameInput = root?.querySelector(".name-input");
+        if (nameInput) nameInput.value = "";
+      }
+      const speed = root?.querySelector(".speed");
+      if (speed) speed.value = String(this._speed);
+      this._rows();
+    }
+
+    _resetSavedDraft() {
+      this._name = "";
+      const nameInput = this.shadowRoot?.querySelector(".name-input");
+      if (nameInput) nameInput.value = "";
+    }
+
+    _setMode(mode, { force = false } = {}) {
+      if (this._sending) return false;
+      if (mode !== "library" && mode !== "palette" && mode !== "saved") return false;
+      if (mode === "library" && !this._isCreate) return false;
+      if (!force && mode === this._mode) return true;
+      if (!force && this._isCreate) {
+        if (this._mode === "library" && this._isLibraryDirty()) {
+          if (!window.confirm("Discard your Hue scene selection changes?")) return false;
+          this._resetLibraryDraft();
+        } else if (this._mode === "palette" && mode === "library" && this._isPaletteDirty()) {
+          if (!window.confirm("Discard your custom palette draft?")) return false;
+          this._resetPaletteDraft({ keepName: false });
+        } else if (this._mode === "palette" && mode === "saved" && this._isPaletteBodyDirty()) {
+          if (!window.confirm("Discard your custom palette colours?")) return false;
+          this._resetPaletteDraft({ keepName: true });
+        } else if (this._mode === "saved" && mode === "library" && this._name.trim()) {
+          if (!window.confirm("Discard your saved scene draft?")) return false;
+          this._resetSavedDraft();
+        }
+      }
       if (this._mode === "palette" && mode !== "palette" && (this._trying || this._previewed)) {
         this._stopPreview(true);
       }
       this._mode = mode;
       this._clearError();
       const root = this.shadowRoot;
+      this._updateTitle();
       for (const tab of root.querySelectorAll(".tab")) {
         const active = tab.dataset.mode === mode;
         tab.classList.toggle("active", active);
         tab.setAttribute("aria-selected", String(active));
       }
+      root.querySelector(".swatch-icon").hidden = mode !== "library";
+      root.querySelector(".field").hidden = mode === "library";
+      root.querySelector(".library-section").hidden = mode !== "library";
       root.querySelector(".palette-section").hidden = mode !== "palette";
       root.querySelector(".saved-section").hidden = mode !== "saved";
-      if (mode === "palette") this._showValues();
-      else this._updateSavedPreview();
+      if (mode === "library") {
+        this._updateLibrarySummary();
+        this._updateLibrarySwatch();
+      } else if (mode === "palette") {
+        this._showValues();
+      } else {
+        this._updateSavedPreview();
+      }
+      return true;
     }
 
     _liveLamps() {
@@ -2022,11 +2492,22 @@
     }
 
     _snapshot() {
-      return JSON.stringify([this._name, this._colours, this._speed, this._replace]);
+      return JSON.stringify([
+        this._name,
+        this._colours,
+        this._speed,
+        this._replace,
+        this._isCreate ? [...this._selectedKeys].sort() : null,
+      ]);
     }
 
     _mayDiscard() {
-      return this._snapshot() === this._opened || window.confirm("Discard your changes to this scene?");
+      if (this._snapshot() === this._opened) return true;
+      return window.confirm(
+        this._mode === "library"
+          ? "Discard your scene selection changes?"
+          : "Discard your changes to this scene?",
+      );
     }
 
     _rows() {
@@ -2115,6 +2596,26 @@
     }
 
     _save() {
+      if (this._mode === "library") {
+        if (this._libraryStatus === "loading") {
+          this.shadowRoot.querySelector(".error").textContent = "Still loading Hue scenes — wait a moment and try again.";
+          return;
+        }
+        if (this._libraryStatus !== "ready") {
+          this.shadowRoot.querySelector(".error").textContent = "Hue scenes couldn't be loaded. Try again before saving.";
+          return;
+        }
+        const before = [...this._initialLibraryKeys].sort();
+        const after = [...this._selectedKeys].sort();
+        if (before.length === after.length && before.every((k, i) => k === after[i])) {
+          this._dialog.close();
+          return;
+        }
+        const libraryOrder = this._libraryScenes.map((s) => s.key);
+        const scenes = libraryOrder.filter((k) => this._selectedKeys.has(k));
+        this._send({ type: `${DOMAIN}/set_zone_scenes`, zone_id: this._zoneId, scenes });
+        return;
+      }
       const name = String(this._name || "").trim();
       if (!name || name.length > 50) {
         this.shadowRoot.querySelector(".error").textContent = name
@@ -2165,7 +2666,7 @@
       this._sending = true;
       this._clearError();
       clearTimeout(this._trial);
-      const buttons = this.shadowRoot.querySelectorAll(".save, .delete, .cancel");
+      const buttons = this.shadowRoot.querySelectorAll(".save, .delete, .cancel, .tab");
       for (const b of buttons) b.disabled = true;
       try {
         if (message.type === `${DOMAIN}/save_captured_scene` && this._endingPreview) {
@@ -2181,13 +2682,16 @@
           if (this._trying) {
             await this._activateSavedPalette(result?.palette_id || this._paletteId, message.name);
           }
-        } else if (message.type === `${DOMAIN}/save_captured_scene`) {
+        } else if (message.type === `${DOMAIN}/save_captured_scene` || message.type === `${DOMAIN}/set_zone_scenes`) {
           this._saved = true;
         }
         this._dialog.close();
       } catch (err) {
         this._resetDelete();
         this.shadowRoot.querySelector(".error").textContent = editorErrorText(err);
+        if (message.type === `${DOMAIN}/set_zone_scenes` && err?.code === "unknown_scene") {
+          this._loadLibrary();
+        }
       } finally {
         this._sending = false;
         for (const b of buttons) b.disabled = false;

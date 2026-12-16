@@ -121,7 +121,7 @@
       light("light.upstairs_hall", "Upstairs", "on", coolWhite),
       light("light.bedroom", "Bedroom", "off", { supported_color_modes: ["color_temp"] }),
       light("light.office", "Office", "on", purpleRgb),
-      { entity_id: "switch.whole_house_dynamic_playback", state: "off", attributes: { friendly_name: "Whole House Dynamic playback" } },
+      { entity_id: "switch.whole_house_dynamic_playback", state: "on", attributes: { friendly_name: "Whole House Dynamic playback" } },
       { entity_id: "switch.living_room_dynamic_playback", state: "on", attributes: { friendly_name: "Living Room Dynamic playback" } },
       { entity_id: "select.whole_house_scene", state: "Natural light", attributes: { smart_scene_slot: "Energize" } },
       { entity_id: "select.living_room_scene", state: "Sunset", attributes: {} },
@@ -137,6 +137,100 @@
       const sum = x + y + z;
       return sum > 0 ? [Number((x / sum).toFixed(4)), Number((y / sum).toFixed(4))] : [0.3127, 0.329];
     };
+
+    const LIBRARY_CATALOG = [
+      {
+        key: "natural_light",
+        kind: "smart",
+        name: "Natural light",
+        icon: "mdi:theme-light-dark",
+        rgb_colors: [[214, 232, 255]],
+        brightness: [100],
+        slot_key: "energize",
+        slot_label: "Energize",
+      },
+      {
+        key: "golden_hours",
+        kind: "smart",
+        name: "Golden hours",
+        icon: "mdi:weather-sunset",
+        rgb_colors: [[255, 196, 110]],
+        brightness: [85],
+        slot_key: "golden",
+        slot_label: "Golden hour",
+      },
+      {
+        key: "natures_colours",
+        kind: "smart",
+        name: "Nature's colours",
+        icon: "mdi:leaf",
+        rgb_colors: [[138, 226, 152]],
+        brightness: [78],
+        slot_key: "meadow",
+        slot_label: "Meadow",
+      },
+      ...[
+        ["energize", "Energize", "mdi:lightning-bolt", [[214, 232, 255]], [100]],
+        ["concentrate", "Concentrate", "mdi:white-balance-sunny", [[255, 240, 214]], [100]],
+        ["read", "Read", "mdi:book-open-variant", [[255, 206, 150]], [95]],
+        ["relax", "Relax", "mdi:sofa", [[255, 165, 80]], [56]],
+        ["dimmed", "Dimmed", "mdi:brightness-4", [[255, 152, 62]], [30]],
+        ["nightlight", "Nightlight", "mdi:weather-night", [[255, 92, 34]], [5]],
+        ["bright", "Bright", "mdi:brightness-7", [[255, 224, 178]], [100]],
+        ["rest", "Rest", "mdi:candle", [[255, 148, 66]], [40]],
+      ].map(([key, name, icon, rgb_colors, brightness]) => ({
+        key,
+        kind: "standard",
+        name,
+        icon,
+        rgb_colors,
+        brightness,
+      })),
+      ...[
+        ["effect_candle", "Candle", "mdi:candle", [[255, 140, 38], [255, 90, 20]], [45, 35]],
+        ["effect_fireplace", "Fireplace", "mdi:fireplace", [[255, 76, 18], [255, 134, 34], [210, 48, 12]], [60, 50, 35]],
+        ["cosmos", "Cosmos", "mdi:star-four-points", [[92, 66, 255], [216, 72, 255], [58, 180, 255]], [65, 55, 50]],
+        ["glisten", "Glisten", "mdi:shimmer", [[255, 226, 150], [255, 180, 120], [186, 228, 255]], [70, 60, 65]],
+        ["sparkle", "Sparkle", "mdi:creation", [[255, 244, 196], [255, 196, 118], [210, 232, 255]], [75, 65, 70]],
+      ].map(([key, name, icon, rgb_colors, brightness]) => ({
+        key,
+        kind: "effect",
+        name,
+        icon,
+        rgb_colors,
+        brightness,
+        chips: rgb_colors.length,
+      })),
+      ...[
+        ["sunset", "Sunset", "mdi:weather-sunset", [[255, 182, 64], [255, 108, 60], [186, 56, 130]]],
+        ["soho", "Soho", "mdi:city-variant-outline", [[255, 68, 148], [134, 62, 255], [46, 188, 255]]],
+        ["arctic_aurora", "Arctic aurora", "mdi:aurora", [[45, 255, 132], [58, 224, 255], [140, 88, 255]]],
+        ["savanna_sunset", "Savanna sunset", "mdi:weather-sunset-down", [[255, 190, 62], [255, 118, 42], [214, 58, 48]]],
+        ["tropical_twilight", "Tropical twilight", "mdi:palm-tree", [[255, 120, 96], [234, 82, 168], [102, 72, 224]]],
+        ["spring_blossom", "Spring blossom", "mdi:flower-outline", [[255, 174, 208], [255, 226, 164], [190, 236, 198]]],
+        ["galaxy", "Galaxy", "mdi:creation", [[84, 54, 255], [166, 72, 255], [255, 86, 192]]],
+        ["chinatown", "Chinatown", "mdi:lantern", [[255, 52, 42], [255, 142, 34], [255, 206, 66]]],
+        ["emerald_flutter", "Emerald flutter", "mdi:pine-tree", [[54, 235, 118], [126, 255, 96], [220, 245, 92]]],
+        ["nebula", "Nebula", "mdi:orbit", [[78, 62, 255], [126, 140, 255], [228, 86, 255]]],
+        ["golden_hour", "Golden hour", "mdi:weather-sunny", [[255, 204, 72], [255, 152, 54], [255, 114, 68]]],
+        ["moonlight", "Moonlight", "mdi:moon-waning-crescent", [[192, 214, 255], [214, 178, 255], [255, 228, 176]]],
+        ["galaxia", "Galaxia", "mdi:creation", [[96, 60, 255], [220, 74, 210], [48, 198, 255]]],
+        ["tropical_aurora", "Tropical aurora", "mdi:aurora", [[46, 240, 174], [52, 196, 255], [255, 102, 168]]],
+        ["rolling_hills", "Rolling hills", "mdi:terrain", [[116, 224, 96], [212, 238, 102], [255, 196, 84]]],
+        ["ruby_glow", "Ruby glow", "mdi:fire", [[255, 52, 86], [255, 112, 64], [190, 38, 92]]],
+        ["ocean_dawn", "Ocean dawn", "mdi:waves", [[58, 178, 255], [128, 224, 255], [255, 176, 126]]],
+      ].map(([key, name, icon, rgb_colors]) => ({
+        key,
+        kind: "palette",
+        source: "builtin",
+        name,
+        icon,
+        rgb_colors,
+        xy_colors: rgb_colors.map(rgbToMockXy),
+        brightness: rgb_colors.map(() => 65),
+        speed: 0.63,
+      })),
+    ];
 
     function makeScenes(prefix, includeSmart = true) {
       const list = [];
@@ -404,8 +498,45 @@
       || (Array.isArray(window.sceneInUse) && window.sceneInUse.includes(key))
       || (window.sceneInUse instanceof Set && window.sceneInUse.has(key))
     );
+    const customPalettesByZone = new Map(
+      zones.map((z) => [
+        String(z.zone_id),
+        z.scenes.filter((s) => s.kind === "palette" && s.source === "custom").map((s) => JSON.parse(JSON.stringify(s))),
+      ]),
+    );
+    const makeLibrary = (zone = null) => {
+      const zoneId = zone ? String(zone.zone_id) : null;
+      const smartSlots = zoneId ? window.sharedData.smart_slots?.[zoneId] : null;
+      const items = LIBRARY_CATALOG.map((entry) => {
+        const copy = JSON.parse(JSON.stringify(entry));
+        const liveSlot = copy.kind === "smart" ? smartSlots?.[copy.key] : null;
+        if (liveSlot) {
+          copy.slot_key = liveSlot.slot_key;
+          copy.slot_label = liveSlot.slot_label;
+          if (liveSlot.rgb_colors?.length) copy.rgb_colors = JSON.parse(JSON.stringify(liveSlot.rgb_colors));
+        }
+        return copy;
+      });
+      const seen = new Set(items.map((s) => s.key));
+      const customs = [
+        ...[...customPalettesByZone.values()].flat(),
+        ...zones.flatMap((z) => z.scenes.filter((s) => s.kind === "palette" && s.source === "custom")),
+      ];
+      for (const p of customs) {
+        if (seen.has(p.key)) continue;
+        seen.add(p.key);
+        const copy = JSON.parse(JSON.stringify(p));
+        delete copy.scene_entity_id;
+        delete copy.chips;
+        items.push(copy);
+      }
+      return items;
+    };
+
     const NOT_LOADED_OPS = new Set([
       "zha_scenes/config",
+      "zha_scenes/library",
+      "zha_scenes/set_zone_scenes",
       "zha_scenes/set_scenes",
       "zha_scenes/save_palette",
       "zha_scenes/delete_palette",
@@ -432,6 +563,81 @@
         if (window.notSetUp && NOT_LOADED_OPS.has(msg.type)) throw { code: "not_loaded" };
         if (msg.type === "zha_scenes/config") {
           return setup;
+        }
+        if (msg.type === "zha_scenes/library") {
+          let zone = null;
+          if (msg.zone_id != null && msg.zone_id !== "") {
+            zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
+            if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          }
+          return { scenes: makeLibrary(zone) };
+        }
+        if (msg.type === "zha_scenes/set_zone_scenes") {
+          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
+          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
+          if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          if (!Array.isArray(msg.scenes)) throw { code: "invalid_format", message: "scenes must be a list" };
+          const catalog = makeLibrary(zone);
+          const catalogByKey = new Map(catalog.map((s) => [s.key, s]));
+          const deduped = [];
+          const nextKeys = new Set();
+          for (const key of msg.scenes) {
+            if (typeof key !== "string" || key.startsWith("saved_") || !catalogByKey.has(key)) {
+              throw { code: "unknown_scene", message: `Unknown scene key: ${key}` };
+            }
+            if (!nextKeys.has(key)) {
+              nextKeys.add(key);
+              deduped.push(key);
+            }
+          }
+          const keepsSmart = deduped.some((k) => catalogByKey.get(k)?.kind === "smart");
+          for (const s of zone.scenes) {
+            if (keepsSmart && s.kind !== "saved" && !nextKeys.has(s.key) && isSceneInUse(s.key)) {
+              throw { code: "scene_in_use", message: "Scene is used in a smart scene schedule" };
+            }
+          }
+          const existingByKey = new Map(zone.scenes.map((s) => [s.key, s]));
+          const savedScenes = zone.scenes.filter((s) => s.kind === "saved");
+          const nextLibraryScenes = deduped.map((key) => {
+            const existing = existingByKey.get(key);
+            if (existing) return existing;
+            const entry = JSON.parse(JSON.stringify(catalogByKey.get(key)));
+            delete entry.chips;
+            entry.scene_entity_id = `scene.${slugify(zone.name)}_${slugify(entry.name)}`;
+            return entry;
+          });
+          zone.scenes = [...nextLibraryScenes, ...savedScenes];
+          const layout = window.sharedData.layouts[String(zone.zone_id)];
+          if (layout) {
+            const valid = new Set(zone.scenes.map((s) => s.key));
+            const hidden = (layout.hidden || []).filter((k) => valid.has(k));
+            const baseOrder = (layout.order || []).filter((k) => valid.has(k));
+            const more = Array.isArray(layout.more) ? layout.more.filter((k) => valid.has(k)) : null;
+            const added = zone.scenes.map((s) => s.key).filter((k) => !baseOrder.includes(k));
+            let order;
+            if (more) {
+              const moreSet = new Set(more);
+              const front = baseOrder.filter((k) => !moreSet.has(k));
+              order = [...front, ...added, ...more];
+            } else {
+              order = [...baseOrder, ...added];
+            }
+            window.sharedData.layouts[String(zone.zone_id)] = {
+              order,
+              hidden,
+              ...(more ? { more } : {}),
+            };
+          }
+          const sel = zone.select_entity_id ? states[zone.select_entity_id] : null;
+          if (sel && sel.state !== "unknown" && sel.state !== "unavailable") {
+            const stillPresent = zone.scenes.some((s) => s.name === sel.state || s.key === sel.state);
+            if (!stillPresent) {
+              states[zone.select_entity_id] = { ...sel, state: "unknown" };
+            }
+          }
+          syncZoneScenes(zone);
+          setTimeout(window.publishShared, 0);
+          return null;
         }
         if (msg.type === "zha_scenes/set_scenes") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
@@ -488,6 +694,15 @@
               speed,
             });
           }
+          const zoneCustoms = customPalettesByZone.get(String(zone.zone_id)) || [];
+          const savedScene = zone.scenes.find((s) => s.key === paletteId);
+          if (savedScene) {
+            const cIdx = zoneCustoms.findIndex((p) => p.key === paletteId);
+            const clone = JSON.parse(JSON.stringify(savedScene));
+            if (cIdx >= 0) zoneCustoms[cIdx] = clone;
+            else zoneCustoms.push(clone);
+            customPalettesByZone.set(String(zone.zone_id), zoneCustoms);
+          }
           syncZoneScenes(zone);
           setTimeout(window.publishShared, 0);
           return { palette_id: paletteId };
@@ -500,6 +715,10 @@
           if (idx < 0) throw { code: "not_found", message: "Custom palette not found" };
           if (isSceneInUse(msg.palette_id)) throw { code: "scene_in_use", message: "Palette is used in a smart scene schedule" };
           zone.scenes.splice(idx, 1);
+          const zoneCustoms = customPalettesByZone.get(String(zone.zone_id));
+          if (zoneCustoms) {
+            customPalettesByZone.set(String(zone.zone_id), zoneCustoms.filter((p) => p.key !== msg.palette_id));
+          }
           forgetFromLayout(zone.zone_id, msg.palette_id);
           syncZoneScenes(zone);
           setTimeout(window.publishShared, 0);
