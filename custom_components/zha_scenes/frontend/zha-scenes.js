@@ -62,6 +62,9 @@
 
   const average = (rgbs) => [0, 1, 2].map((i) => rgbs.reduce((sum, c) => sum + c[i], 0) / rgbs.length);
 
+  const hex = (rgb) => `#${rgb.map((c) => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, "0")).join("")}`;
+  const rgbOf = (value) => [1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16));
+
   // The colour of these lights (their average), as shown.
   function lightsColour(states) {
     const rgbs = states.map((s) => s.attributes?.rgb_color).filter(Array.isArray);
@@ -157,6 +160,8 @@
       id: String(zone.zone_id),
       head,
       scenes,
+      select_entity_id: zone.select_entity_id || null,
+      lights: lampIds.length ? lampIds : (zone.light_entity_id ? [zone.light_entity_id] : []),
     };
     if (!zone.umbrella && lamps.length > 1) {
       block.sub = lamps.map((lamp) => ({
@@ -832,6 +837,7 @@
       if (!this._loaded) this._load();
       if (first && this._sharedChanged) watchShared(hass, this);
       for (const child of this._children) child.hass = hass;
+      for (const editor of openEditors) editor.updateHass(hass);
       super.hass = hass;
     }
 
@@ -999,7 +1005,9 @@
   // Shared across every dashboard via `zha_scenes/subscribe`:
   //   layouts:     { "<zone_id>": { order: [...], hidden: [...], more?: [...] } }
   //   smart_slots: { "<zone_id>": { "<smart_key>": { slot_key, slot_label, rgb_colors } } }
-  const shared = { data: null, cards: new Set(), connection: null, onReady: null, unsub: null, generation: 0, retry: null };
+  //   zone_scenes: { "<zone_id>": [ { key, kind, name, icon, ... }, ... ] }
+  const openEditors = new Set();
+  const shared = { data: null, cards: new Set(), listeners: new Set(), connection: null, onReady: null, unsub: null, generation: 0, retry: null };
 
   function watchShared(hass, card) {
     shared.cards.add(card);
@@ -1021,6 +1029,7 @@
       if (!current()) return;
       shared.data = data;
       for (const c of shared.cards) c._sharedChanged();
+      for (const fn of [...shared.listeners]) fn(data);
     }, { type: `${DOMAIN}/subscribe` }, { resubscribe: false }).then(
       (unsubscribe) => {
         if (!current()) Promise.resolve().then(unsubscribe).catch(() => {});
@@ -1047,6 +1056,34 @@
         changed();
       }
       toast(`Couldn't save that: ${err?.message || err?.code || err}`);
+    });
+  }
+
+  function waitForZoneScene(zoneId, sceneKey, timeoutMs = 1500) {
+    const id = String(zoneId);
+    const findMatch = (data) => {
+      const list = data?.zone_scenes?.[id];
+      return Array.isArray(list) ? list.find((s) => s.key === sceneKey && s.scene_entity_id) || null : null;
+    };
+    const existing = findMatch(shared.data);
+    if (existing) return Promise.resolve(existing);
+    if (!shared.connection) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      let done = false;
+      let timer = null;
+      const onUpdate = (data) => {
+        const match = findMatch(data);
+        if (match) finish(match);
+      };
+      const finish = (value) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        shared.listeners.delete(onUpdate);
+        resolve(value);
+      };
+      shared.listeners.add(onUpdate);
+      timer = setTimeout(() => finish(null), timeoutMs);
     });
   }
 
@@ -1121,15 +1158,31 @@
     .edit-row .hint { flex: 1; padding-left: 4px; }
     .scenes:not(.editing) > .edit-row :is(.hint, .reset), .edit-row[hidden] { display: none; }`;
 
+  function canEditScene(scene) {
+    return Boolean(scene && (scene.kind === "palette" || scene.kind === "saved"));
+  }
+
+  function editSceneLabel(scene) {
+    const name = scene?.name || scene?.key || "scene";
+    if (scene?.kind === "saved") return `Edit ${name}`;
+    if (scene?.kind === "palette" && scene?.source === "custom") return `Edit ${name}`;
+    return `Make a copy of ${name}`;
+  }
+
   class SceneSet {
-    constructor(holder, configs, { save, edit, editor = null, hint, resetTitle, more }) {
+    constructor(holder, configs, { key = null, base = null, save, edit, editor = null, hint, resetTitle, more }) {
       this.holder = holder;
+      this.key = key;
+      this.base = {
+        zone_id: String(base?.zone_id ?? configs[0]?.zone_id ?? key ?? ""),
+        select_entity_id: base?.select_entity_id ?? configs[0]?.select_entity_id ?? null,
+      };
       this.save = save;
-      // Extension seam for Wave 2 scene editor (null disables add/edit buttons).
       this.editor = editor;
       this.editing = false;
       this.more = Boolean(more);
       this.expanded = false;
+      this._syncedScenes = null;
       this.grid = document.createElement("div");
       this.grid.className = "scenes";
       this.tiles = [];
@@ -1188,14 +1241,44 @@
       return this.grid.querySelector(":scope > .add") || this.grid.querySelector(".edit-row");
     }
 
+    _syncCellControls(tile) {
+      const { cell, card } = tile;
+      const scene = card.scene;
+      const off = Boolean(this.scenes?.hidden?.includes(tile.id));
+      const eye = cell.querySelector(".eye");
+      if (eye) {
+        eye.title = `${off ? "Show" : "Hide"} ${scene.name}`;
+        eye.setAttribute("aria-label", `${off ? "Show" : "Hide"} ${scene.name}`);
+        eye.setAttribute("aria-pressed", String(!off));
+        eye.querySelector("ha-icon")?.setAttribute("icon", off ? "mdi:eye-off-outline" : "mdi:eye-outline");
+      }
+      let pen = cell.querySelector(".pen");
+      const editable = Boolean(this.editor && canEditScene(scene));
+      if (editable) {
+        if (!pen) {
+          pen = document.createElement("button");
+          pen.className = "pen";
+          const icon = document.createElement("ha-icon");
+          icon.setAttribute("icon", "mdi:pencil-outline");
+          pen.appendChild(icon);
+          onActivate(pen, () => this.editor(tile.config));
+          cell.appendChild(pen);
+        }
+        const label = editSceneLabel(scene);
+        pen.title = label;
+        pen.setAttribute("aria-label", label);
+      } else if (pen) {
+        pen.remove();
+      }
+    }
+
     _add(config) {
       const cell = document.createElement("div");
       const card = this.holder._card(config);
       const tile = { id: card.scene.id, cell, card, config };
       cell.className = "cell";
       cell.dataset.id = tile.id;
-      cell.innerHTML = `<button class="eye"><ha-icon></ha-icon></button>${this.editor && card.scene.kind !== "smart"
-        ? `<button class="pen"><ha-icon icon="mdi:pencil-outline"></ha-icon></button>` : ""}`;
+      cell.innerHTML = `<button class="eye"><ha-icon></ha-icon></button>`;
       cell.prepend(card);
       const eye = cell.querySelector(".eye");
       onActivate(eye, () => {
@@ -1204,10 +1287,56 @@
         this.save({ order, hidden: nextHidden, ...(this.scenes.more ? { more: this.scenes.more } : {}) });
         eye.focus();
       });
-      const pen = cell.querySelector(".pen");
-      if (pen) onActivate(pen, () => this.editor(tile.config));
+      this._syncCellControls(tile);
       this._end.before(cell);
       this.tiles.push(tile);
+    }
+
+    sync(zoneScenes) {
+      if (!Array.isArray(zoneScenes) || zoneScenes === this._syncedScenes) return;
+      this._syncedScenes = zoneScenes;
+      const prevOrder = this.ids.join();
+      const incomingIds = new Set(zoneScenes.map((s) => s.key));
+      let changed = false;
+      for (const tile of this.tiles.filter((t) => !incomingIds.has(t.id))) {
+        tile.cell.remove();
+        this.holder._forget(tile.card);
+        changed = true;
+      }
+      this.tiles = this.tiles.filter((t) => incomingIds.has(t.id));
+      for (const scene of zoneScenes) {
+        const config = {
+          type: "custom:zha-scenes-scene-tile",
+          zone_id: this.base.zone_id,
+          scene,
+          select_entity_id: this.base.select_entity_id,
+        };
+        const tile = this.tiles.find((t) => t.id === scene.key);
+        if (!tile) {
+          this._add(config);
+          changed = true;
+        } else if (JSON.stringify(scene) !== JSON.stringify(tile.config.scene)) {
+          tile.config = config;
+          tile.card.setConfig(config);
+          tile.id = tile.card.scene.id;
+          tile.cell.dataset.id = tile.id;
+          this._syncCellControls(tile);
+        }
+      }
+      const byId = new Map(this.tiles.map((t) => [t.id, t]));
+      const ordered = [];
+      for (const s of zoneScenes) {
+        const tile = byId.get(s.key);
+        if (tile) {
+          ordered.push(tile);
+          byId.delete(s.key);
+        }
+      }
+      this.tiles = ordered;
+      if (changed || this.ids.join() !== prevOrder) {
+        const savedLayout = shared.data?.layouts ? shared.data.layouts[this.key] : this.scenes;
+        this.arrange(sceneOrder(this.ids, savedLayout), this.editing);
+      }
     }
 
     arrange(scenes, editing) {
@@ -1233,13 +1362,7 @@
         card.inert = editing;
         if (editing) cell.tabIndex = 0;
         else cell.removeAttribute("tabindex");
-        const eye = cell.querySelector(".eye");
-        eye.title = `${off ? "Show" : "Hide"} ${card.scene.name}`;
-        eye.setAttribute("aria-label", `${off ? "Show" : "Hide"} ${card.scene.name}`);
-        eye.setAttribute("aria-pressed", String(!off));
-        eye.querySelector("ha-icon").setAttribute("icon", off ? "mdi:eye-off-outline" : "mdi:eye-outline");
-        const pen = cell.querySelector(".pen");
-        if (pen) pen.title = `Edit ${card.scene.name}`;
+        this._syncCellControls(tile);
       }
       this._placeMore(scenes, cells);
       this.grid.classList.toggle("editing", editing);
@@ -1363,7 +1486,7 @@
         head.appendChild(bar);
         const el = this._block(r.id, head);
         list.appendChild(el);
-        if (r.sub?.length || r.scenes?.length) {
+        if (r.sub?.length || Array.isArray(r.scenes)) {
           this._unbuilt.set(r.id, () => {
             const body = el.querySelector(".body");
             if (r.sub?.length) {
@@ -1372,7 +1495,7 @@
               for (const sub of r.sub) drawer.appendChild(this._card(sub));
               body.appendChild(drawer);
             }
-            if (r.scenes?.length) this._sceneSet(r.id, r.scenes, body);
+            if (Array.isArray(r.scenes)) this._sceneSet(r.id, r.scenes, body, r);
           });
         }
       }
@@ -1392,22 +1515,38 @@
       });
     }
 
-    _sceneSet(zoneId, configs, container) {
+    _sceneSet(zoneId, configs, container, room = null) {
+      const lights = Array.isArray(room?.lights)
+        ? room.lights
+        : (room?.head?.member_entities?.length
+          ? room.head.member_entities
+          : (room?.head?.entity ? [room.head.entity] : []));
+      const zoneHasLights = lights.length > 0;
+      const selectEntityId = room?.select_entity_id ?? configs[0]?.select_entity_id ?? null;
       const set = new SceneSet(this, configs, {
+        key: zoneId,
+        base: { zone_id: String(zoneId), select_entity_id: selectEntityId },
         save: (scenes) => setScenes(this._hass, zoneId, scenes),
         edit: () => {
           this._editing = this._editing === zoneId ? null : zoneId;
           this._arrange();
         },
-        editor: null,
+        editor: (config) => openSceneEditor(this._hass, zoneId, config, zoneHasLights, { lights, selectEntityId }),
         more: true,
       });
-      set.key = zoneId;
       container.appendChild(set.grid);
       this._sets.set(zoneId, set);
+      const liveScenes = shared.data?.zone_scenes?.[zoneId];
+      if (Array.isArray(liveScenes)) set.sync(liveScenes);
     }
 
     _sharedChanged() {
+      const zoneScenes = shared.data?.zone_scenes;
+      if (zoneScenes) {
+        for (const set of this._sets.values()) {
+          if (Array.isArray(zoneScenes[set.key])) set.sync(zoneScenes[set.key]);
+        }
+      }
       this._arrange();
       for (const set of this._sets.values()) {
         for (const { card } of set.tiles) card.refreshShared?.();
@@ -1452,6 +1591,607 @@
         fold.querySelector("ha-icon").setAttribute("icon", allCollapsed ? "mdi:unfold-more-horizontal" : "mdi:unfold-less-horizontal");
       }
       super._arrange();
+    }
+  }
+
+  // ---- Scene editor --------------------------------------------------------
+
+  const DEFAULT_SPEED = 0.63;
+
+  function paletteStopsFromScene(scene) {
+    const rgbs = Array.isArray(scene?.rgb_colors) ? scene.rgb_colors.filter((c) => Array.isArray(c) && c.length >= 3) : [];
+    const bris = Array.isArray(scene?.brightness) ? scene.brightness : [];
+    const xys = Array.isArray(scene?.xy_colors) ? scene.xy_colors : [];
+    let stops = rgbs.slice(0, 9).map((rgb, i) => {
+      const stop = {
+        rgb: [Number(rgb[0]) || 0, Number(rgb[1]) || 0, Number(rgb[2]) || 0],
+        brightness: Math.min(100, Math.max(1, Math.round(Number(bris[i]) || 70))),
+      };
+      if (Array.isArray(xys[i]) && xys[i].length === 2) {
+        const [x, y] = xys[i];
+        if (typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y)) stop.xy = [x, y];
+      }
+      return stop;
+    });
+    if (stops.length === 0) {
+      stops = [
+        { rgb: [255, 170, 90], brightness: 70 },
+        { rgb: [255, 110, 60], brightness: 70 },
+      ];
+    } else if (stops.length === 1) {
+      stops.push({
+        rgb: [...stops[0].rgb],
+        brightness: stops[0].brightness,
+        ...(stops[0].xy ? { xy: [...stops[0].xy] } : {}),
+      });
+    }
+    return stops;
+  }
+
+  function editorErrorText(err) {
+    const code = err?.code;
+    if (code === "name_taken") return "A scene with that name already exists in this zone.";
+    if (code === "too_many") return "There are too many custom scenes in this zone: delete one first.";
+    if (code === "scene_in_use") return "This scene is in use and can't be deleted right now.";
+    if (code === "unauthorized") return "You don't have permission to edit scenes in this zone.";
+    if (code === "not_found") return "That zone or scene couldn't be found.";
+    if (code === "not_loaded") return "ZHA Scenes isn't loaded right now.";
+    if (code === "invalid") return err?.message || "Please check the scene details and try again.";
+    return `Couldn't do that: ${err?.message || code || err}`;
+  }
+
+  function openSceneEditor(hass, zoneId, config = null, zoneHasLights = null, context = null) {
+    const scene = config?.scene ?? (config?.key ? config : null);
+    if (scene && !canEditScene(scene)) return;
+    const editor = document.createElement("zha-scenes-scene-editor");
+    document.body.appendChild(editor);
+    editor.open(hass, zoneId, config, zoneHasLights, context);
+  }
+
+  class ZhaScenesSceneEditor extends HTMLElement {
+    open(hass, zoneId, config = null, zoneHasLights = null, context = null) {
+      const scene = config?.scene ?? (config?.key ? config : null);
+      if (scene && !canEditScene(scene)) {
+        this.remove();
+        return;
+      }
+      this._hass = hass;
+      this._zoneId = String(zoneId);
+      const zone = findZone(lastSetup, { zone_id: this._zoneId });
+      const zoneLights = zone?.lamps?.length
+        ? zone.lamps.map((l) => l.entity_id).filter(Boolean)
+        : (zone?.light_entity_id ? [zone.light_entity_id] : []);
+      this._lights = Array.isArray(context?.lights) && context.lights.length ? context.lights : zoneLights;
+      this._hasLights = zoneHasLights != null ? Boolean(zoneHasLights) : this._lights.length > 0;
+      this._selectEntityId = context?.selectEntityId || config?.select_entity_id || zone?.select_entity_id || null;
+
+      const isCreate = !scene;
+      const isEditCustomPalette = Boolean(scene && scene.kind === "palette" && scene.source === "custom");
+      const isCopyBuiltIn = Boolean(scene && scene.kind === "palette" && scene.source !== "custom");
+      const isEditSaved = Boolean(scene && scene.kind === "saved");
+      this._sceneEntityId = (isEditCustomPalette || isEditSaved) ? (scene?.scene_entity_id || null) : null;
+
+      this._isCreate = isCreate;
+      this._mode = isEditSaved ? "saved" : "palette";
+      this._paletteId = isEditCustomPalette ? scene.key : null;
+      this._sceneKey = isEditSaved ? scene.key : null;
+      this._existingRgbs = isEditSaved && Array.isArray(scene.rgb_colors) ? scene.rgb_colors : [];
+      this._name = isCopyBuiltIn
+        ? `Copy of ${scene.name || scene.key}`.slice(0, 50)
+        : (scene ? String(scene.name || scene.key || "").slice(0, 50) : "");
+      this._colours = paletteStopsFromScene(isEditCustomPalette || isCopyBuiltIn ? scene : null);
+      this._speed = typeof scene?.speed === "number" && Number.isFinite(scene.speed)
+        ? Math.min(1, Math.max(0, Math.round(scene.speed * 100) / 100))
+        : DEFAULT_SPEED;
+      this._replace = false;
+      this._trying = false;
+      this._previewed = false;
+      this._saved = false;
+      this._sending = false;
+      this._tried = null;
+      this._trial = null;
+      this._endingPreview = null;
+      this._scaling = null;
+      openEditors.add(this);
+
+      const root = this.attachShadow({ mode: "open" });
+      root.innerHTML = `
+        <style>
+          ${FOCUS_CSS}
+          dialog { border: none; border-radius: var(--ha-dialog-border-radius, 24px); padding: 24px; box-sizing: border-box;
+                   width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto;
+                   background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color);
+                   font-family: var(--paper-font-body1_-_font-family, inherit); }
+          dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+          header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+          h2 { margin: 0; font-size: 20px; font-weight: 500; }
+          .swatch { width: 40px; height: 40px; border-radius: 50%; background: var(--swatch); flex: none; }
+          .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 16px; border-radius: 12px;
+                  background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
+          .tab { justify-content: center; border-radius: 9px; padding: 8px 10px; font-weight: 500;
+                 color: var(--secondary-text-color); }
+          .tab.active { background: var(--ha-card-background, var(--card-background-color, #fff));
+                        color: var(--primary-text-color); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
+          .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
+          .field-label, .label { font-size: 13px; font-weight: 500; color: var(--secondary-text-color); }
+          .label { margin: 16px 0 6px; }
+          .name-input { box-sizing: border-box; width: 100%; font: inherit; font-size: 15px; padding: 10px 12px;
+                        border-radius: 10px; border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.24));
+                        background: transparent; color: var(--primary-text-color); }
+          .name-input:focus { outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
+          .colours { display: grid; gap: 8px; }
+          .row { display: flex; align-items: center; gap: 8px; height: 40px; }
+          input[type="color"] { width: 40px; height: 32px; padding: 0; border: none; background: none; cursor: pointer; flex: none; }
+          input[type="range"] { flex: 1; min-width: 0; accent-color: var(--primary-color); }
+          .value { width: 48px; font-size: 13px; color: var(--secondary-text-color); text-align: right; flex: none;
+                   font-variant-numeric: tabular-nums; }
+          button { border: none; background: none; font: inherit; font-size: 14px; cursor: pointer; color: var(--primary-color);
+                   display: inline-flex; align-items: center; gap: 4px; padding: 8px 12px; border-radius: 18px; --mdc-icon-size: 20px; }
+          button:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
+          button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+          .more { margin-top: 4px; }
+          [hidden] { display: none !important; }
+          button:disabled { opacity: 0.5; cursor: default; }
+          .check-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 14px; cursor: pointer; }
+          .check-row input { width: 18px; height: 18px; margin: 0; accent-color: var(--primary-color); }
+          .check-row span { font-size: 12px; color: var(--secondary-text-color); }
+          .subtitle { margin: 12px 0; font-size: 13px; line-height: 18px; color: var(--secondary-text-color); }
+          .live-preview { margin-top: 12px; padding: 12px; border-radius: 12px;
+                          background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04); }
+          .live-summary { font-size: 12px; font-weight: 500; color: var(--secondary-text-color); margin-bottom: 8px; }
+          .live-lamps { display: flex; flex-wrap: wrap; gap: 6px; }
+          .lamp-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 6px; border-radius: 14px;
+                       font-size: 12px; color: var(--primary-text-color);
+                       background: var(--ha-card-background, var(--card-background-color, #fff));
+                       box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+          .lamp-dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+          .remove { padding: 6px; color: var(--secondary-text-color); }
+          .error { color: var(--error-color, #db4437); font-size: 13px; min-height: 18px; margin-top: 10px; }
+          .actions { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
+          .actions .space { flex: 1; }
+          .delete { color: var(--error-color, #db4437); }
+          .save { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+          .save:hover { background: var(--primary-color); filter: brightness(1.08); }
+        </style>
+        <dialog aria-labelledby="editor-title">
+          <header><div class="swatch"></div><h2 id="editor-title"></h2></header>
+          <div class="tabs" role="tablist">
+            <button type="button" class="tab" role="tab" data-mode="palette">Dynamic palette</button>
+            <button type="button" class="tab" role="tab" data-mode="saved">Save current lights</button>
+          </div>
+          <label class="field">
+            <span class="field-label">Name</span>
+            <input class="name-input" type="text" maxlength="50" autocomplete="off" placeholder="Scene name">
+          </label>
+          <div class="palette-section">
+            <div class="label">Colours</div>
+            <div class="colours"></div>
+            <button type="button" class="more"><ha-icon icon="mdi:plus"></ha-icon><span>Add a colour</span></button>
+            <div class="label">Brightness</div>
+            <div class="row"><input class="all" type="range" min="1" max="100" step="1" aria-label="Brightness of every colour"><span class="value all-value"></span></div>
+            <div class="label">Speed</div>
+            <div class="row"><input class="speed" type="range" min="0" max="1" step="0.01" aria-label="Transition speed"><span class="value speed-value"></span></div>
+            <label class="check-row try"><input type="checkbox">Try on the lights<span>· previews colours live</span></label>
+          </div>
+          <div class="saved-section">
+            <p class="subtitle"></p>
+            <label class="check-row replace"><input type="checkbox">Replace with current lights</label>
+            <div class="live-preview">
+              <div class="live-summary"></div>
+              <div class="live-lamps"></div>
+            </div>
+          </div>
+          <div class="error" role="alert"></div>
+          <div class="actions">
+            <button type="button" class="delete"></button><span class="space"></span>
+            <button type="button" class="cancel">Cancel</button><button type="button" class="save">Save</button>
+          </div>
+        </dialog>`;
+
+      const $ = (sel) => root.querySelector(sel);
+      this._dialog = $("dialog");
+      $("#editor-title").textContent = isEditCustomPalette
+        ? "Edit palette"
+        : isEditSaved
+          ? "Edit saved scene"
+          : "New scene";
+
+      $(".tabs").hidden = !isCreate;
+      for (const tab of root.querySelectorAll(".tab")) {
+        onActivate(tab, () => this._setMode(tab.dataset.mode));
+      }
+
+      const nameInput = $(".name-input");
+      nameInput.value = this._name;
+      nameInput.addEventListener("input", () => {
+        this._name = nameInput.value;
+        this._clearError();
+        this._resetDelete();
+      });
+      nameInput.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          this._save();
+        }
+      });
+
+      const all = $(".all");
+      all.addEventListener("input", () => {
+        this._scaling = this._scaling || this._colours.map((c) => c.brightness);
+        const top = Math.max(...this._scaling, 1);
+        this._colours.forEach((c, i) => {
+          c.brightness = Math.min(Math.max(Math.round((this._scaling[i] * Number(all.value)) / top), 1), 100);
+        });
+        this._clearError();
+        this._resetDelete();
+        this._showValues();
+      });
+      all.addEventListener("change", () => { this._scaling = null; });
+
+      const speed = $(".speed");
+      speed.value = String(this._speed);
+      speed.addEventListener("input", () => {
+        this._speed = Math.round(Number(speed.value) * 100) / 100;
+        this._clearError();
+        this._resetDelete();
+        this._showValues();
+      });
+
+      onActivate($(".more"), () => {
+        if (this._colours.length >= 9) return;
+        const last = this._colours.at(-1);
+        this._colours.push({
+          rgb: [...last.rgb],
+          brightness: last.brightness,
+          ...(last.xy ? { xy: [...last.xy] } : {}),
+        });
+        this._clearError();
+        this._resetDelete();
+        this._rows();
+      });
+
+      $(".try").hidden = !this._hasLights;
+      $(".try input").addEventListener("change", (ev) => {
+        this._trying = ev.target.checked;
+        if (!this._trying) {
+          this._stopPreview(true);
+        } else {
+          this._try();
+        }
+      });
+
+      $(".subtitle").textContent = isEditSaved
+        ? "Rename this saved scene, or replace its stored lamp states with how the lights look right now."
+        : "Saves each lamp's current state (on/off, brightness, and colour) as a static scene in this zone.";
+
+      const replaceRow = $(".replace");
+      replaceRow.hidden = !isEditSaved;
+      $(".replace input").addEventListener("change", (ev) => {
+        this._replace = ev.target.checked;
+        this._clearError();
+        this._resetDelete();
+        this._updateSavedPreview();
+      });
+
+      const remove = $(".delete");
+      remove.hidden = !isEditCustomPalette && !isEditSaved;
+      remove.textContent = "Delete";
+      onActivate(remove, () => {
+        if (remove.textContent === "Delete") {
+          remove.textContent = "Tap again to delete";
+        } else if (this._paletteId) {
+          this._send({ type: `${DOMAIN}/delete_palette`, zone_id: this._zoneId, palette_id: this._paletteId });
+        } else if (this._sceneKey) {
+          this._send({ type: `${DOMAIN}/delete_captured_scene`, zone_id: this._zoneId, scene_key: this._sceneKey });
+        }
+      });
+
+      onActivate($(".cancel"), () => { if (this._mayDiscard()) this._dialog.close(); });
+      this._dialog.addEventListener("cancel", (ev) => { if (this._sending || !this._mayDiscard()) ev.preventDefault(); });
+      onActivate($(".save"), () => this._save());
+      this._dialog.addEventListener("close", () => {
+        openEditors.delete(this);
+        clearTimeout(this._trial);
+        if (this._previewed) {
+          this._previewed = false;
+          this._hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this._zoneId, restore: !this._saved })
+            .catch((err) => toast(`Couldn't put the lights back: ${err?.message || err?.code || err}`));
+        }
+        this.remove();
+      });
+
+      this._rows();
+      this._setMode(this._mode);
+      this._opened = this._snapshot();
+      this._dialog.showModal();
+    }
+
+    updateHass(hass) {
+      if (!hass || this._hass === hass) return;
+      this._hass = hass;
+      if (this._mode === "saved" && !this._sending && this.shadowRoot) this._updateSavedPreview();
+    }
+
+    disconnectedCallback() {
+      openEditors.delete(this);
+      clearTimeout(this._trial);
+      this._trial = null;
+      if (this._previewed) {
+        this._previewed = false;
+        this._hass?.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this._zoneId, restore: !this._saved })
+          ?.catch(() => {});
+      }
+    }
+
+    _clearError() {
+      const el = this.shadowRoot?.querySelector(".error");
+      if (el) el.textContent = "";
+    }
+
+    _resetDelete() {
+      const btn = this.shadowRoot?.querySelector(".delete");
+      if (btn && !btn.hidden) btn.textContent = "Delete";
+    }
+
+    _stopPreview(restore) {
+      clearTimeout(this._trial);
+      this._trying = false;
+      this._tried = null;
+      const checkbox = this.shadowRoot?.querySelector(".try input");
+      if (checkbox) checkbox.checked = false;
+      if (this._previewed) {
+        this._previewed = false;
+        const p = this._hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this._zoneId, restore })
+          .catch((err) => toast(`Couldn't put the lights back: ${err?.message || err?.code || err}`))
+          .finally(() => { if (this._endingPreview === p) this._endingPreview = null; });
+        this._endingPreview = p;
+      }
+    }
+
+    _setMode(mode) {
+      if (mode !== "palette" && mode !== "saved") return;
+      if (this._mode === "palette" && mode !== "palette" && (this._trying || this._previewed)) {
+        this._stopPreview(true);
+      }
+      this._mode = mode;
+      this._clearError();
+      const root = this.shadowRoot;
+      for (const tab of root.querySelectorAll(".tab")) {
+        const active = tab.dataset.mode === mode;
+        tab.classList.toggle("active", active);
+        tab.setAttribute("aria-selected", String(active));
+      }
+      root.querySelector(".palette-section").hidden = mode !== "palette";
+      root.querySelector(".saved-section").hidden = mode !== "saved";
+      if (mode === "palette") this._showValues();
+      else this._updateSavedPreview();
+    }
+
+    _liveLamps() {
+      const states = this._hass?.states || {};
+      const entries = this._lights
+        .map((id) => ({ id, state: states[id] }))
+        .filter((x) => x.state);
+      const onLamps = entries.filter((x) => x.state.state === "on").map(({ id, state }) => {
+        const rgb = Array.isArray(state.attributes?.rgb_color) ? state.attributes.rgb_color : AMBER;
+        const bri = typeof state.attributes?.brightness === "number"
+          ? Math.max(1, Math.round((state.attributes.brightness / 255) * 100))
+          : null;
+        return {
+          id,
+          name: state.attributes?.friendly_name || id,
+          rgb,
+          brightness: bri,
+        };
+      });
+      return { total: entries.length, onLamps };
+    }
+
+    _updateSavedPreview() {
+      const root = this.shadowRoot;
+      const { total, onLamps } = this._liveLamps();
+      const liveRgbs = onLamps.map((l) => l.rgb);
+      const swatchRgbs = (!this._sceneKey || this._replace)
+        ? liveRgbs
+        : (this._existingRgbs.length ? this._existingRgbs : liveRgbs);
+      for (const [name, value] of Object.entries(sceneLook(swatchRgbs))) this._dialog.style.setProperty(name, value);
+
+      const summary = root.querySelector(".live-summary");
+      const container = root.querySelector(".live-lamps");
+      container.replaceChildren();
+      if (!total) {
+        summary.textContent = "No lights found in this zone";
+        return;
+      }
+      if (!onLamps.length) {
+        summary.textContent = `0 of ${total} lights on`;
+        return;
+      }
+      summary.textContent = `${onLamps.length} of ${total} light${total === 1 ? "" : "s"} currently on`;
+      for (const lamp of onLamps) {
+        const chip = document.createElement("span");
+        chip.className = "lamp-chip";
+        const dot = document.createElement("span");
+        dot.className = "lamp-dot";
+        dot.style.background = `rgb(${shownColour(lamp.rgb).join(", ")})`;
+        const label = document.createElement("span");
+        label.textContent = lamp.brightness != null ? `${lamp.name} · ${lamp.brightness}%` : lamp.name;
+        chip.append(dot, label);
+        container.appendChild(chip);
+      }
+    }
+
+    _snapshot() {
+      return JSON.stringify([this._name, this._colours, this._speed, this._replace]);
+    }
+
+    _mayDiscard() {
+      return this._snapshot() === this._opened || window.confirm("Discard your changes to this scene?");
+    }
+
+    _rows() {
+      const container = this.shadowRoot.querySelector(".colours");
+      container.replaceChildren();
+      this._colours.forEach((colour, i) => {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.innerHTML = `<input type="color"><input type="range" min="1" max="100" step="1"><span class="value"></span>
+          <button type="button" class="remove"><ha-icon icon="mdi:close"></ha-icon></button>`;
+        const [picker, slider] = row.querySelectorAll("input");
+        picker.value = hex(colour.rgb);
+        picker.setAttribute("aria-label", `Colour ${i + 1}`);
+        picker.addEventListener("input", () => {
+          colour.rgb = rgbOf(picker.value);
+          delete colour.xy;
+          this._clearError();
+          this._resetDelete();
+          this._showValues();
+        });
+        slider.setAttribute("aria-label", `Brightness of colour ${i + 1}`);
+        slider.addEventListener("input", () => {
+          colour.brightness = Number(slider.value);
+          this._clearError();
+          this._resetDelete();
+          this._showValues();
+        });
+        const remove = row.querySelector(".remove");
+        remove.setAttribute("aria-label", `Remove colour ${i + 1}`);
+        remove.hidden = this._colours.length <= 2;
+        onActivate(remove, () => {
+          if (this._colours.length <= 2) return;
+          this._colours.splice(i, 1);
+          this._clearError();
+          this._resetDelete();
+          this._rows();
+        });
+        container.appendChild(row);
+      });
+      this.shadowRoot.querySelector(".more").hidden = this._colours.length >= 9;
+      if (this._mode === "palette") this._showValues();
+    }
+
+    _showValues() {
+      const root = this.shadowRoot;
+      for (const [name, value] of Object.entries(sceneLook(this._colours.map((c) => c.rgb)))) this._dialog.style.setProperty(name, value);
+      root.querySelectorAll(".colours .row").forEach((row, i) => {
+        const { rgb, brightness } = this._colours[i];
+        const slider = row.querySelector('input[type="range"]');
+        slider.value = brightness;
+        slider.style.accentColor = hex(shownColour(rgb));
+        row.querySelector(".value").textContent = `${brightness}%`;
+      });
+      const top = Math.max(...this._colours.map((c) => c.brightness));
+      const all = root.querySelector(".all");
+      if (!this._scaling) all.value = top;
+      root.querySelector(".all-value").textContent = `${this._scaling ? all.value : top}%`;
+      root.querySelector(".speed").value = String(this._speed);
+      root.querySelector(".speed-value").textContent = `${Math.round(this._speed * 100)}%`;
+      this._try();
+    }
+
+    _serializeColors() {
+      return this._colours.map((c) => (
+        c.xy
+          ? { rgb: [...c.rgb], brightness: c.brightness, xy: [...c.xy] }
+          : { rgb: [...c.rgb], brightness: c.brightness }
+      ));
+    }
+
+    _try() {
+      clearTimeout(this._trial);
+      if (this._mode !== "palette" || !this._trying || this._sending) {
+        if (!this._trying) this._tried = null;
+        return;
+      }
+      const colors = this._serializeColors();
+      const key = JSON.stringify(colors);
+      if (key === this._tried) return;
+      this._trial = setTimeout(() => {
+        this._tried = key;
+        this._previewed = true;
+        this._hass.callWS({ type: `${DOMAIN}/preview_palette`, zone_id: this._zoneId, colors })
+          .catch((err) => toast(`Couldn't try the colours on the lights: ${err?.message || err?.code || err}`));
+      }, 300);
+    }
+
+    _save() {
+      const name = String(this._name || "").trim();
+      if (!name || name.length > 50) {
+        this.shadowRoot.querySelector(".error").textContent = name
+          ? "Keep the name to 50 characters."
+          : "Give it a name.";
+        return;
+      }
+      if (this._mode === "saved") {
+        const message = { type: `${DOMAIN}/save_captured_scene`, zone_id: this._zoneId, name };
+        if (this._sceneKey) {
+          message.scene_key = this._sceneKey;
+          message.replace = Boolean(this._replace);
+        }
+        this._send(message);
+        return;
+      }
+      const colors = this._serializeColors();
+      const message = {
+        type: `${DOMAIN}/save_palette`,
+        zone_id: this._zoneId,
+        name,
+        colors,
+        speed: this._speed,
+      };
+      if (this._paletteId) message.palette_id = this._paletteId;
+      this._send(message);
+    }
+
+    async _activateSavedPalette(paletteId, name) {
+      let entityId = this._paletteId ? this._sceneEntityId : null;
+      if (!entityId && paletteId) {
+        const synced = await waitForZoneScene(this._zoneId, paletteId, 1500);
+        entityId = synced?.scene_entity_id || null;
+      }
+      try {
+        if (entityId) {
+          await this._hass.callService("scene", "turn_on", {}, { entity_id: entityId });
+        } else if (this._selectEntityId) {
+          await this._hass.callService("select", "select_option", { option: name }, { entity_id: this._selectEntityId });
+        }
+      } catch (err) {
+        toast(`Saved, but couldn't start the scene: ${err?.message || err?.code || err}`);
+      }
+    }
+
+    async _send(message) {
+      if (this._sending) return;
+      this._sending = true;
+      this._clearError();
+      clearTimeout(this._trial);
+      const buttons = this.shadowRoot.querySelectorAll(".save, .delete, .cancel");
+      for (const b of buttons) b.disabled = true;
+      try {
+        if (message.type === `${DOMAIN}/save_captured_scene` && this._endingPreview) {
+          await this._endingPreview;
+        }
+        const result = await this._hass.callWS(message);
+        if (message.type === `${DOMAIN}/save_palette`) {
+          this._saved = true;
+          if (this._previewed) {
+            this._previewed = false;
+            await this._hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this._zoneId, restore: false }).catch(() => {});
+          }
+          if (this._trying) {
+            await this._activateSavedPalette(result?.palette_id || this._paletteId, message.name);
+          }
+        } else if (message.type === `${DOMAIN}/save_captured_scene`) {
+          this._saved = true;
+        }
+        this._dialog.close();
+      } catch (err) {
+        this._resetDelete();
+        this.shadowRoot.querySelector(".error").textContent = editorErrorText(err);
+      } finally {
+        this._sending = false;
+        for (const b of buttons) b.disabled = false;
+      }
     }
   }
 
@@ -1645,6 +2385,7 @@
     ["zha-scenes-light-bar", ZhaScenesLightBar],
     ["zha-scenes-scene-tile", ZhaScenesSceneTile],
     ["zha-scenes-rooms", ZhaScenesRooms],
+    ["zha-scenes-scene-editor", ZhaScenesSceneEditor],
   ]) {
     if (!customElements.get(tag)) customElements.define(tag, cls);
   }

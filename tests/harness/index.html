@@ -4,7 +4,7 @@
   callWS, callService, subscribeMessage) and stand-ins for ha-card, ha-icon,
   and ha-form. Serve the repo root and open /tests/harness/
   (e.g. python3 -m http.server --bind 127.0.0.1).
-  Query flags: ?dark (dark theme), ?readonly (non-admin), ?empty (no zones).
+  Query flags: ?dark (dark theme), ?readonly (non-admin), ?empty (no zones), ?editor (open scene editor).
   window.dash is the generated dashboard and window.calls the actions called.
 -->
 <html lang="en">
@@ -130,6 +130,14 @@
       { entity_id: "select.office_scene", state: "Galaxy", attributes: {} },
     ].map((s) => [s.entity_id, s]));
 
+    const rgbToMockXy = ([r, g, b]) => {
+      const x = 0.4124 * r + 0.3576 * g + 0.1805 * b;
+      const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const z = 0.0193 * r + 0.1192 * g + 0.9505 * b;
+      const sum = x + y + z;
+      return sum > 0 ? [Number((x / sum).toFixed(4)), Number((y / sum).toFixed(4))] : [0.3127, 0.329];
+    };
+
     function makeScenes(prefix, includeSmart = true) {
       const list = [];
       if (includeSmart) {
@@ -205,10 +213,26 @@
       ];
       for (const [key, name, icon, rgb_colors] of palettes) {
         list.push({
-          key, kind: "palette", name, icon,
+          key, kind: "palette", source: "builtin", name, icon,
           scene_entity_id: `scene.${prefix}_${key}`,
           rgb_colors,
+          xy_colors: rgb_colors.map(rgbToMockXy),
           brightness: rgb_colors.map(() => 65),
+          speed: 0.63,
+        });
+      }
+      if (prefix === "living_room") {
+        list.push({
+          key: "custom_neon",
+          kind: "palette",
+          source: "custom",
+          name: "Neon glow",
+          icon: "mdi:palette",
+          scene_entity_id: `scene.${prefix}_neon_glow`,
+          rgb_colors: [[255, 50, 160], [60, 180, 255]],
+          xy_colors: [[0.4512, 0.1934], [0.1681, 0.2375]],
+          brightness: [80, 65],
+          speed: 0.55,
         });
       }
       return list;
@@ -343,13 +367,53 @@
         "56722": { natural_light: { slot_key: "energize", slot_label: "Energize", rgb_colors: [[214, 232, 255]] } },
         "1001": { natural_light: { slot_key: "relax", slot_label: "Relax", rgb_colors: [[255, 165, 80]] } },
       },
+      zone_scenes: Object.fromEntries(zones.map((z) => [String(z.zone_id), JSON.parse(JSON.stringify(z.scenes))])),
     };
+    const syncZoneScenes = (zone) => {
+      window.sharedData.zone_scenes[String(zone.zone_id)] = JSON.parse(JSON.stringify(zone.scenes));
+    };
+    const forgetFromLayout = (zoneId, sceneKey) => {
+      const layout = window.sharedData.layouts[String(zoneId)];
+      if (!layout) return;
+      window.sharedData.layouts[String(zoneId)] = {
+        order: (layout.order || []).filter((k) => k !== sceneKey),
+        hidden: (layout.hidden || []).filter((k) => k !== sceneKey),
+        ...(Array.isArray(layout.more) ? { more: layout.more.filter((k) => k !== sceneKey) } : {}),
+      };
+    };
+    const captureZoneLights = (zone) => {
+      const lampIds = zone.lamps?.length ? zone.lamps.map((l) => l.entity_id) : [zone.light_entity_id];
+      const onStates = lampIds.map((id) => states[id]).filter((s) => s && s.state === "on");
+      if (!onStates.length) return { rgb_colors: [[255, 193, 7]], brightness: [70] };
+      return {
+        rgb_colors: onStates.map((s) => (Array.isArray(s.attributes?.rgb_color) ? [...s.attributes.rgb_color] : [255, 193, 7])),
+        brightness: onStates.map((s) => (typeof s.attributes?.brightness === "number" ? Math.max(1, Math.round((s.attributes.brightness / 255) * 100)) : 70)),
+      };
+    };
+    const slugify = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "scene";
     const subscribers = new Set();
     window.publishShared = () => {
       for (const cb of subscribers) cb(JSON.parse(JSON.stringify(window.sharedData)));
     };
     window.userData = {};
     window.calls = [];
+    window.sceneInUse = null;
+    const isSceneInUse = (key) => (
+      window.sceneInUse === true
+      || window.sceneInUse === key
+      || (Array.isArray(window.sceneInUse) && window.sceneInUse.includes(key))
+      || (window.sceneInUse instanceof Set && window.sceneInUse.has(key))
+    );
+    const NOT_LOADED_OPS = new Set([
+      "zha_scenes/config",
+      "zha_scenes/set_scenes",
+      "zha_scenes/save_palette",
+      "zha_scenes/delete_palette",
+      "zha_scenes/preview_palette",
+      "zha_scenes/end_preview",
+      "zha_scenes/save_captured_scene",
+      "zha_scenes/delete_captured_scene",
+    ]);
 
     window.hass = {
       config: { state: "RUNNING" },
@@ -365,8 +429,8 @@
       },
       async callWS(msg) {
         window.calls.push({ ws: msg });
+        if (window.notSetUp && NOT_LOADED_OPS.has(msg.type)) throw { code: "not_loaded" };
         if (msg.type === "zha_scenes/config") {
-          if (window.notSetUp) throw { code: "not_loaded" };
           return setup;
         }
         if (msg.type === "zha_scenes/set_scenes") {
@@ -381,6 +445,108 @@
           } else {
             delete window.sharedData.layouts[msg.zone_id];
           }
+          setTimeout(window.publishShared, 0);
+          return null;
+        }
+        if (msg.type === "zha_scenes/save_palette") {
+          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
+          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
+          if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          const name = String(msg.name || "").trim();
+          if (!name || name.length > 50 || !Array.isArray(msg.colors) || msg.colors.length < 2 || msg.colors.length > 9) {
+            throw { code: "invalid", message: "Invalid palette payload" };
+          }
+          const dup = zone.scenes.find((s) => s.key !== msg.palette_id && s.name.toLowerCase() === name.toLowerCase());
+          if (dup) throw { code: "name_taken", message: "A scene with that name already exists" };
+          const rgb_colors = msg.colors.map((c) => [...c.rgb]);
+          const xy_colors = msg.colors.map((c) => (Array.isArray(c.xy) && c.xy.length === 2 ? [...c.xy] : rgbToMockXy(c.rgb)));
+          const brightness = msg.colors.map((c) => Math.min(100, Math.max(1, Math.round(Number(c.brightness) || 70))));
+          const speed = typeof msg.speed === "number" ? Math.min(1, Math.max(0, msg.speed)) : 0.63;
+          let paletteId = msg.palette_id;
+          if (paletteId) {
+            const existing = zone.scenes.find((s) => s.key === paletteId && s.kind === "palette" && s.source === "custom");
+            if (!existing) throw { code: "not_found", message: "Custom palette not found" };
+            existing.name = name;
+            existing.rgb_colors = rgb_colors;
+            existing.xy_colors = xy_colors;
+            existing.brightness = brightness;
+            existing.speed = speed;
+          } else {
+            const customCount = zone.scenes.filter((s) => s.kind === "palette" && s.source === "custom").length;
+            if (customCount >= (window.maxPalettes ?? 50)) throw { code: "too_many", message: "Too many custom palettes" };
+            paletteId = `custom_${Math.random().toString(16).slice(2, 8)}`;
+            zone.scenes.push({
+              key: paletteId,
+              kind: "palette",
+              source: "custom",
+              name,
+              icon: "mdi:palette",
+              scene_entity_id: `scene.${slugify(zone.name)}_${slugify(name)}`,
+              rgb_colors,
+              xy_colors,
+              brightness,
+              speed,
+            });
+          }
+          syncZoneScenes(zone);
+          setTimeout(window.publishShared, 0);
+          return { palette_id: paletteId };
+        }
+        if (msg.type === "zha_scenes/delete_palette") {
+          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
+          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
+          if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          const idx = zone.scenes.findIndex((s) => s.key === msg.palette_id && s.kind === "palette" && s.source === "custom");
+          if (idx < 0) throw { code: "not_found", message: "Custom palette not found" };
+          if (isSceneInUse(msg.palette_id)) throw { code: "scene_in_use", message: "Palette is used in a smart scene schedule" };
+          zone.scenes.splice(idx, 1);
+          forgetFromLayout(zone.zone_id, msg.palette_id);
+          syncZoneScenes(zone);
+          setTimeout(window.publishShared, 0);
+          return null;
+        }
+        if (msg.type === "zha_scenes/preview_palette" || msg.type === "zha_scenes/end_preview") {
+          return null;
+        }
+        if (msg.type === "zha_scenes/save_captured_scene") {
+          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
+          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
+          if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          const name = String(msg.name || "").trim();
+          if (!name || name.length > 50) throw { code: "invalid", message: "Invalid scene name" };
+          const dup = zone.scenes.find((s) => s.key !== msg.scene_key && s.name.toLowerCase() === name.toLowerCase());
+          if (dup) throw { code: "name_taken", message: "A scene with that name already exists" };
+          let key = msg.scene_key;
+          if (key) {
+            const existing = zone.scenes.find((s) => s.key === key && s.kind === "saved");
+            if (!existing) throw { code: "not_found", message: "Saved scene not found" };
+            existing.name = name;
+            if (msg.replace) Object.assign(existing, captureZoneLights(zone));
+          } else {
+            key = `saved_${Math.random().toString(16).slice(2, 8)}`;
+            zone.scenes.push({
+              key,
+              kind: "saved",
+              name,
+              icon: "mdi:lightbulb-group",
+              scene_entity_id: `scene.${slugify(zone.name)}_${slugify(name)}`,
+              ...captureZoneLights(zone),
+            });
+          }
+          syncZoneScenes(zone);
+          setTimeout(window.publishShared, 0);
+          return { key };
+        }
+        if (msg.type === "zha_scenes/delete_captured_scene") {
+          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
+          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
+          if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          const idx = zone.scenes.findIndex((s) => s.key === msg.scene_key && s.kind === "saved");
+          if (idx < 0) throw { code: "not_found", message: "Saved scene not found" };
+          if (isSceneInUse(msg.scene_key)) throw { code: "scene_in_use", message: "Saved scene is used in a smart scene schedule" };
+          zone.scenes.splice(idx, 1);
+          forgetFromLayout(zone.zone_id, msg.scene_key);
+          syncZoneScenes(zone);
           setTimeout(window.publishShared, 0);
           return null;
         }
@@ -413,6 +579,7 @@
       },
       callService(domain, service, data, target) {
         window.calls.push({ domain, service, data, target });
+        return Promise.resolve();
       },
     };
 
@@ -470,6 +637,14 @@
         document.getElementById("cards-heading").hidden = true;
       }
     })();
+
+    if (params.has("editor") && !isEmpty) {
+      window.ready.then(() => setTimeout(() => {
+        const editor = document.createElement("zha-scenes-scene-editor");
+        document.body.appendChild(editor);
+        editor.open(window.hass, "1001", null, true);
+      }, 150));
+    }
   </script>
 </body>
 </html>
