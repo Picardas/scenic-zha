@@ -3,7 +3,9 @@
 from datetime import UTC, date, datetime
 from typing import Any
 
+from homeassistant.auth.models import Credentials
 from homeassistant.core import HomeAssistant
+from pytest_homeassistant.common import MockUser
 
 from custom_components.zha_scenes.const import DOMAIN
 from custom_components.zha_scenes.engine import TransportError
@@ -41,6 +43,36 @@ def fake_astral(
     target = day.date() if isinstance(day, datetime) else (day or date(2026, 4, 15))
     hour = 6 if event == "sunrise" else 18
     return datetime(target.year, target.month, target.day, hour, 0, tzinfo=UTC)
+
+
+async def ws_token(hass: HomeAssistant, user: MockUser) -> str:
+    """Issue a real Home Assistant access token for `user`."""
+    credential = Credentials(
+        id=f"credential-{user.id}",
+        auth_provider_type="homeassistant",
+        auth_provider_id=None,
+        data={"username": user.id},
+        is_new=False,
+    )
+    user.credentials.append(credential)
+    refresh = await hass.auth.async_create_refresh_token(
+        user, "https://example.com/app", credential=credential
+    )
+    return hass.auth.async_create_access_token(refresh)
+
+
+async def ws_send(client: Any, **msg: Any) -> dict[str, Any]:
+    """Send a websocket command and return its direct result reply, skipping events."""
+    await client.send_json_auto_id(msg)
+    while True:
+        reply: dict[str, Any] = await client.receive_json()
+        if reply["type"] == "result":
+            return reply
+
+
+def ws_error(reply: dict[str, Any]) -> str | None:
+    """Return the error code from a websocket reply, or None when successful."""
+    return None if reply["success"] else str(reply["error"]["code"])
 
 
 def lamp(

@@ -6,7 +6,6 @@ from typing import Any
 from unittest.mock import patch
 
 from homeassistant.auth.const import GROUP_ID_USER
-from homeassistant.auth.models import Credentials
 from homeassistant.components import websocket_api
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, UrlManager
 from homeassistant.core import HomeAssistant
@@ -22,6 +21,7 @@ from custom_components.zha_scenes.dashboard import (
     ERR_UNKNOWN_SCENE,
 )
 
+from .common import ws_error as _error, ws_send as _send, ws_token as _token
 from .conftest import ZONE_ID
 
 
@@ -31,22 +31,6 @@ async def no_frontend(hass: HomeAssistant) -> None:
     assert await async_setup_component(hass, "http", {})
     hass.config.components.add("frontend")
     hass.data[DATA_EXTRA_MODULE_URL] = UrlManager(lambda *_: None, [])
-
-
-async def _token(hass: HomeAssistant, user: MockUser) -> str:
-    """Issue a real access token for `user`."""
-    credential = Credentials(
-        id=f"credential-{user.id}",
-        auth_provider_type="homeassistant",
-        auth_provider_id=None,
-        data={"username": user.id},
-        is_new=False,
-    )
-    user.credentials.append(credential)
-    refresh = await hass.auth.async_create_refresh_token(
-        user, "https://example.com/app", credential=credential
-    )
-    return hass.auth.async_create_access_token(refresh)
 
 
 @pytest.fixture
@@ -73,18 +57,6 @@ async def clients(
     return {
         role: await hass_ws_client(hass, await _token(hass, user)) for role, user in users.items()
     }
-
-
-async def _send(client: Any, **msg: Any) -> dict[str, Any]:
-    """Send a websocket command and return its reply."""
-    await client.send_json_auto_id(msg)
-    reply: dict[str, Any] = await client.receive_json()
-    return reply
-
-
-def _error(reply: dict[str, Any]) -> str | None:
-    """Return the error code from a websocket reply, or None when successful."""
-    return None if reply["success"] else str(reply["error"]["code"])
 
 
 async def test_config_and_subscribe_allowed_for_all_authenticated_users(
@@ -198,7 +170,7 @@ async def test_set_scenes_error_codes(loaded: MockConfigEntry, clients: dict[str
         reply = await _send(admin, type=f"{DOMAIN}/set_scenes", zone_id=ZONE_ID, scenes=bad_layout)
         assert _error(reply) == ERR_UNKNOWN_SCENE
 
-    # Invalid format caught by schema (including string coerced/rejected and trailing fields).
+    # Invalid format caught by schema (empty zone_id and non-list order).
     reply = await _send(
         admin, type=f"{DOMAIN}/set_scenes", zone_id="", scenes={"order": [], "hidden": []}
     )
@@ -213,6 +185,7 @@ async def test_set_scenes_error_codes(loaded: MockConfigEntry, clients: dict[str
 
     # Too many layouts blocks adding a new zone layout, while updating/clearing still works.
     manager = loaded.runtime_data
+    # Deliberate filler entry so MAX_LAYOUTS=1 hits capacity before ZONE_ID is added.
     manager.set_dashboard_layout("other_zone", {"order": [], "hidden": []})
     with patch("custom_components.zha_scenes.dashboard.MAX_LAYOUTS", 1):
         reply = await _send(
@@ -223,23 +196,38 @@ async def test_set_scenes_error_codes(loaded: MockConfigEntry, clients: dict[str
         )
         assert _error(reply) == ERR_TOO_MANY
 
-    # Resetting with None still succeeds even at MAX_LAYOUTS.
-    reply = await _send(admin, type=f"{DOMAIN}/set_scenes", zone_id=ZONE_ID, scenes=None)
-    assert _error(reply) is None
+        manager.set_dashboard_layout("other_zone", None)
+        manager.set_dashboard_layout(ZONE_ID, {"order": ["bright"], "hidden": []})
+        reply = await _send(
+            admin,
+            type=f"{DOMAIN}/set_scenes",
+            zone_id=ZONE_ID,
+            scenes={"order": ["relax"], "hidden": []},
+        )
+        assert _error(reply) is None
+        reply = await _send(admin, type=f"{DOMAIN}/set_scenes", zone_id=ZONE_ID, scenes=None)
+        assert _error(reply) is None
 
 
 async def test_commands_return_not_loaded_when_entry_unloaded(
     hass: HomeAssistant, loaded: MockConfigEntry, clients: dict[str, Any]
 ) -> None:
-    """All four websocket commands return not_loaded after the config entry unloads."""
+    """All ten dashboard and editor commands return not_loaded after the entry unloads."""
     assert await hass.config_entries.async_unload(loaded.entry_id)
     admin = clients["admin"]
+    colors = [{"rgb": [255, 100, 50], "brightness": 80}, {"rgb": [50, 100, 255], "brightness": 60}]
 
     for msg in (
         {"type": f"{DOMAIN}/config"},
         {"type": f"{DOMAIN}/subscribe"},
         {"type": f"{DOMAIN}/claim_dashboard"},
         {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": None},
+        {"type": f"{DOMAIN}/save_palette", "zone_id": ZONE_ID, "name": "Test", "colors": colors},
+        {"type": f"{DOMAIN}/delete_palette", "zone_id": ZONE_ID, "palette_id": "custom:a"},
+        {"type": f"{DOMAIN}/preview_palette", "zone_id": ZONE_ID, "colors": colors},
+        {"type": f"{DOMAIN}/end_preview", "zone_id": ZONE_ID, "restore": False},
+        {"type": f"{DOMAIN}/save_captured_scene", "zone_id": ZONE_ID, "name": "Test"},
+        {"type": f"{DOMAIN}/delete_captured_scene", "zone_id": ZONE_ID, "scene_key": "captured:1"},
     ):
         reply = await _send(admin, **msg)
-        assert _error(reply) == ERR_NOT_LOADED
+        assert _error(reply) == ERR_NOT_LOADED, msg["type"]

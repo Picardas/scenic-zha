@@ -7,7 +7,6 @@ from typing import Any
 from unittest.mock import patch
 
 from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
-from homeassistant.auth.models import Credentials
 from homeassistant.components import websocket_api
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, UrlManager
 from homeassistant.components.light import (
@@ -32,7 +31,6 @@ from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
 from custom_components.zha_scenes.dashboard import (
     ERR_INVALID,
     ERR_NAME_TAKEN,
-    ERR_NOT_LOADED,
     ERR_SCENE_IN_USE,
     ERR_TOO_MANY,
     _validate_speed,
@@ -56,7 +54,15 @@ from custom_components.zha_scenes.models import (
 )
 from custom_components.zha_scenes.protocol import CMD_REMOVE_SCENE, StaticSceneContent
 
-from .common import FEATURES_GRADIENT, FakeTransport, lamp, palette
+from .common import (
+    FEATURES_GRADIENT,
+    FakeTransport,
+    lamp,
+    palette,
+    ws_error as _error,
+    ws_send as _send,
+    ws_token as _token,
+)
 from .conftest import GROUP, INTEGRATION, ZONE_ID
 
 COLORS_TWO = [
@@ -71,22 +77,6 @@ async def no_frontend(hass: HomeAssistant) -> None:
     assert await async_setup_component(hass, "http", {})
     hass.config.components.add("frontend")
     hass.data[DATA_EXTRA_MODULE_URL] = UrlManager(lambda *_: None, [])
-
-
-async def _token(hass: HomeAssistant, user: MockUser) -> str:
-    """Issue an access token for `user`."""
-    credential = Credentials(
-        id=f"credential-{user.id}",
-        auth_provider_type="homeassistant",
-        auth_provider_id=None,
-        data={"username": user.id},
-        is_new=False,
-    )
-    user.credentials.append(credential)
-    refresh = await hass.auth.async_create_refresh_token(
-        user, "https://example.com/app", credential=credential
-    )
-    return hass.auth.async_create_access_token(refresh)
 
 
 @pytest.fixture
@@ -113,20 +103,6 @@ async def clients(
     return {
         role: await hass_ws_client(hass, await _token(hass, user)) for role, user in users.items()
     }
-
-
-async def _send(client: Any, **msg: Any) -> dict[str, Any]:
-    """Send a websocket command and return its direct result reply."""
-    await client.send_json_auto_id(msg)
-    while True:
-        reply: dict[str, Any] = await client.receive_json()
-        if reply["type"] == "result":
-            return reply
-
-
-def _error(reply: dict[str, Any]) -> str | None:
-    """Return the error code from a websocket reply, or None when successful."""
-    return None if reply["success"] else str(reply["error"]["code"])
 
 
 async def _drain_events(client: Any) -> list[dict[str, Any]]:
@@ -406,44 +382,13 @@ async def test_save_palette_validation_limits_and_collisions(
     admin = clients["admin"]
 
     # Unknown zone / unknown palette / builtin palette -> not_found.
-    assert (
-        _error(
-            await _send(
-                admin,
-                type=f"{DOMAIN}/save_palette",
-                zone_id="999999",
-                name="Test",
-                colors=COLORS_TWO,
-            )
-        )
-        == websocket_api.ERR_NOT_FOUND
-    )
-    assert (
-        _error(
-            await _send(
-                admin,
-                type=f"{DOMAIN}/save_palette",
-                zone_id=ZONE_ID,
-                palette_id="custom:missing",
-                name="Test",
-                colors=COLORS_TWO,
-            )
-        )
-        == websocket_api.ERR_NOT_FOUND
-    )
-    assert (
-        _error(
-            await _send(
-                admin,
-                type=f"{DOMAIN}/save_palette",
-                zone_id=ZONE_ID,
-                palette_id="savanna_sunset",
-                name="Test",
-                colors=COLORS_TWO,
-            )
-        )
-        == websocket_api.ERR_NOT_FOUND
-    )
+    for msg in (
+        {"zone_id": "999999", "name": "Test", "colors": COLORS_TWO},
+        {"zone_id": ZONE_ID, "palette_id": "custom:missing", "name": "Test", "colors": COLORS_TWO},
+        {"zone_id": ZONE_ID, "palette_id": "savanna_sunset", "name": "Test", "colors": COLORS_TWO},
+    ):
+        reply = await _send(admin, type=f"{DOMAIN}/save_palette", **msg)
+        assert _error(reply) == websocket_api.ERR_NOT_FOUND, msg
 
     # Whitespace-only name -> invalid.
     assert (
@@ -1196,40 +1141,21 @@ async def test_captured_scene_errors_limits_and_permissions(
     )
 
     # Unknown zone / unknown scene_key -> not_found.
-    assert (
-        _error(
-            await _send(
-                admin,
-                type=f"{DOMAIN}/save_captured_scene",
-                zone_id="999999",
-                name="Test",
-            )
-        )
-        == websocket_api.ERR_NOT_FOUND
-    )
-    assert (
-        _error(
-            await _send(
-                admin,
-                type=f"{DOMAIN}/save_captured_scene",
-                zone_id=ZONE_ID,
-                scene_key="captured:missing",
-                name="Test",
-            )
-        )
-        == websocket_api.ERR_NOT_FOUND
-    )
-    assert (
-        _error(
-            await _send(
-                admin,
-                type=f"{DOMAIN}/delete_captured_scene",
-                zone_id=ZONE_ID,
-                scene_key="captured:missing",
-            )
-        )
-        == websocket_api.ERR_NOT_FOUND
-    )
+    for msg in (
+        {"type": f"{DOMAIN}/save_captured_scene", "zone_id": "999999", "name": "Test"},
+        {
+            "type": f"{DOMAIN}/save_captured_scene",
+            "zone_id": ZONE_ID,
+            "scene_key": "captured:missing",
+            "name": "Test",
+        },
+        {
+            "type": f"{DOMAIN}/delete_captured_scene",
+            "zone_id": ZONE_ID,
+            "scene_key": "captured:missing",
+        },
+    ):
+        assert _error(await _send(admin, **msg)) == websocket_api.ERR_NOT_FOUND, msg
 
     # Exhaust CAPTURED_SCENE_IDS -> too_many.
     zone.captured_scenes = [
@@ -1260,52 +1186,6 @@ async def test_captured_scene_errors_limits_and_permissions(
         )
         == websocket_api.ERR_UNAUTHORIZED
     )
-
-
-async def test_editor_commands_return_not_loaded_when_unloaded(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    clients: dict[str, Any],
-) -> None:
-    """All six editor websocket commands return not_loaded after config entry unloads."""
-    assert await hass.config_entries.async_unload(loaded.entry_id)
-    admin = clients["admin"]
-
-    for msg in (
-        {
-            "type": f"{DOMAIN}/save_palette",
-            "zone_id": ZONE_ID,
-            "name": "Test",
-            "colors": COLORS_TWO,
-        },
-        {
-            "type": f"{DOMAIN}/delete_palette",
-            "zone_id": ZONE_ID,
-            "palette_id": "custom:a",
-        },
-        {
-            "type": f"{DOMAIN}/preview_palette",
-            "zone_id": ZONE_ID,
-            "colors": COLORS_TWO,
-        },
-        {
-            "type": f"{DOMAIN}/end_preview",
-            "zone_id": ZONE_ID,
-            "restore": False,
-        },
-        {
-            "type": f"{DOMAIN}/save_captured_scene",
-            "zone_id": ZONE_ID,
-            "name": "Test",
-        },
-        {
-            "type": f"{DOMAIN}/delete_captured_scene",
-            "zone_id": ZONE_ID,
-            "scene_key": "captured:1",
-        },
-    ):
-        reply = await _send(admin, **msg)
-        assert _error(reply) == ERR_NOT_LOADED, msg["type"]
 
 
 async def test_active_rename_keeps_select_current_option(
@@ -1464,6 +1344,46 @@ async def test_preview_snapshot_discarded_on_activation_and_ws_close(
         is None
     )
     assert not manager.has_preview(ZONE_ID)
+
+    # 4. Toggling dynamic preference while previewing preserves the snapshot.
+    await manager.async_activate(ZONE_ID, "custom:a")
+    assert (
+        _error(
+            await _send(
+                admin2,
+                type=f"{DOMAIN}/preview_palette",
+                zone_id=ZONE_ID,
+                colors=COLORS_TWO,
+            )
+        )
+        is None
+    )
+    await manager.async_toggle_dynamic(ZONE_ID, enabled=False)
+    assert manager.has_preview(ZONE_ID)
+    assert manager.zone_record(ZONE_ID).dynamic_preference is False
+    assert (
+        _error(await _send(admin2, type=f"{DOMAIN}/end_preview", zone_id=ZONE_ID, restore=True))
+        is None
+    )
+    assert not manager.has_preview(ZONE_ID)
+    assert manager.zone_record(ZONE_ID).active_key == "custom:a"
+
+    # 5. Closing socket mid-preview (before snapshot creation finishes) still restores on exit.
+    await manager.async_activate(ZONE_ID, "custom:a")
+    orig_preview = manager.async_preview_palette
+
+    async def close_mid_preview(*args: Any, **kwargs: Any) -> None:
+        await admin2.close()
+        await hass.async_block_till_done()
+        await orig_preview(*args, **kwargs)
+
+    with patch.object(manager, "async_preview_palette", side_effect=close_mid_preview):
+        await admin2.send_json_auto_id(
+            {"type": f"{DOMAIN}/preview_palette", "zone_id": ZONE_ID, "colors": COLORS_TWO}
+        )
+        await hass.async_block_till_done()
+    assert not manager.has_preview(ZONE_ID)
+    assert manager.zone_record(ZONE_ID).active_key == "custom:a"
 
 
 async def test_preview_restore_smart_scene(
