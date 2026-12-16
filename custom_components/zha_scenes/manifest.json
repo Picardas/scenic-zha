@@ -4,7 +4,7 @@
   "categories": ["lighting"],
   "codeowners": ["@marcelveldt"],
   "config_flow": true,
-  "dependencies": ["zha"],
+  "dependencies": ["frontend", "http", "zha"],
   "documentation": "https://github.com/marcelveldt/zha-scenes",
   "integration_type": "service",
   "iot_class": "assumed_state",

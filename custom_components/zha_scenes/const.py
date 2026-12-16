@@ -10,6 +10,7 @@ DOMAIN: Final = "zha_scenes"
 CONF_ZONES: Final = "zones"
 # per lamp IEEE, the warmest white in Kelvin the lamp really shows
 CONF_CORRECTIONS: Final = "corrections"
+CONF_USE_DASHBOARD: Final = "use_dashboard"
 
 ATTR_COLOR_PRESET: Final = "color_preset"
 ATTR_DYNAMIC: Final = "dynamic"
@@ -19,6 +20,7 @@ SERVICE_ACTIVATE: Final = "activate"
 SERVICE_REWRITE_SCENES: Final = "rewrite_scenes"
 
 SIGNAL_LIBRARY_UPDATED: Final = f"{DOMAIN}_library_updated"
+SIGNAL_DASHBOARD_UPDATED: Final = f"{DOMAIN}_dashboard_updated"
 # per zone (zone id), with the key of the started scene and the context that started it
 SIGNAL_ZONE_ACTIVATED: Final = SignalTypeFormat[str, Context | None](
     f"{DOMAIN}_zone_activated_{{}}"

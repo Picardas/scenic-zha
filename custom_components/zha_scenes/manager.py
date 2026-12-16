@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
 from functools import partial
 import logging
+from types import MappingProxyType
 from typing import Any
 
 from homeassistant.components.light import (
@@ -30,6 +32,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import Context, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
@@ -47,8 +50,10 @@ from .builtin import (
 )
 from .const import (
     CONF_CORRECTIONS,
+    CONF_USE_DASHBOARD,
     CONF_ZONES,
     DOMAIN,
+    SIGNAL_DASHBOARD_UPDATED,
     SIGNAL_LIBRARY_UPDATED,
     SIGNAL_SMART_SCENE_SLOT,
     SIGNAL_ZONE_ACTIVATED,
@@ -56,6 +61,7 @@ from .const import (
     STORAGE_MINOR_VERSION,
     STORAGE_VERSION,
 )
+from .dashboard import parse_dashboard_store
 from .engine import (
     CAPTURED_SCENE_IDS,
     SCENE_GROUP,
@@ -114,6 +120,8 @@ ZONE_SCENE_IDS = [*(scene.scene_id for scene in STANDARD_SCENES.values()), *CAPT
 STORE_KEY_ZONES = "fork_zones"
 # lamp IEEE -> zone id for lamps currently running a native Hue effect (0xFC03)
 STORE_KEY_EFFECT_LAMPS = "fork_effect_lamps"
+# dashboard creation flag and per-zone scene layouts; optional and additive
+STORE_KEY_DASHBOARD = "fork_dashboard"
 
 
 def _ha_brightness(level: int) -> int:
@@ -224,6 +232,7 @@ class ZhaScenesManager:
             Home Assistant's language.
         """
         self.hass = hass
+        self._entry = entry
         self.palettes: dict[str, Palette] = {
             **builtin,
             **{item["palette_id"]: Palette.from_dict(item) for item in data.get("palettes", [])},
@@ -258,6 +267,9 @@ class ZhaScenesManager:
         }
         # zones whose running effect lamps were stopped by an activation in progress
         self._stopped_effect_zones: dict[str, set[str]] = {}
+        self._dashboard_added, self._dashboard_layouts = parse_dashboard_store(
+            data.get(STORE_KEY_DASHBOARD), self.zones
+        )
 
     @classmethod
     async def async_load(cls, hass: HomeAssistant, entry: ConfigEntry) -> ZhaScenesManager:
@@ -313,6 +325,92 @@ class ZhaScenesManager:
     def zone_lamps(self, zone: ZoneConfig, *, include_unavailable: bool = False) -> list[Lamp]:
         """Return the lamps of a zone through ZHA."""
         return async_zone_lamps(self.hass, zone, include_unavailable=include_unavailable)
+
+    @property
+    def use_dashboard(self) -> bool:
+        """Return whether the integration should add its Lights dashboard."""
+        return bool(self._entry.options.get(CONF_USE_DASHBOARD, True))
+
+    @property
+    def dashboard_added(self) -> bool:
+        """Return whether the Lights dashboard has already been claimed."""
+        return self._dashboard_added
+
+    @property
+    def dashboard_layouts(self) -> Mapping[str, dict[str, list[str]]]:
+        """Return a read-only view of stored dashboard scene layouts by zone id."""
+        return MappingProxyType(self._dashboard_layouts)
+
+    @callback
+    def claim_dashboard(self, *, release: bool = False) -> bool:
+        """Claim (or release) the one-time auto-dashboard creation lock."""
+        if release:
+            if self._dashboard_added:
+                self._dashboard_added = False
+                self._schedule_save()
+            return False
+        claimed = self.use_dashboard and not self._dashboard_added
+        if claimed:
+            self._dashboard_added = True
+            self._schedule_save()
+        return claimed
+
+    @callback
+    def reset_dashboard_added(self) -> None:
+        """Clear the dashboard-added flag so re-enabling the option can add it again."""
+        if self._dashboard_added:
+            self._dashboard_added = False
+            self._schedule_save()
+
+    @callback
+    def set_dashboard_layout(self, zone_id: str, layout: dict[str, list[str]] | None) -> None:
+        """Store a zone's dashboard scene layout, or reset it to defaults with None."""
+        if layout is None:
+            self._dashboard_layouts.pop(zone_id, None)
+        else:
+            self._dashboard_layouts[zone_id] = layout
+        self._schedule_save()
+        async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+
+    @callback
+    def smart_scene_current_slot(
+        self, zone: ZoneConfig, smart_key: str
+    ) -> tuple[str | None, str | None]:
+        """Return `(slot_key, slot_label)` for `smart_key` on `zone` right now."""
+        record = self.zone_record(zone.zone_id)
+        if (
+            record.active_kind is SceneKind.SMART
+            and record.active_key == smart_key
+            and record.smart_slot_scene is not None
+        ):
+            slot_key = record.smart_slot_scene
+        else:
+            try:
+                slot_key = self._smart_scenes.current_window(zone, smart_key).current_slot.scene_key
+            except KeyError, ValueError:
+                return None, None
+        return slot_key, self.scene_label(zone, slot_key)
+
+    @callback
+    def next_smart_slot_boundary(self) -> datetime | None:
+        """Return the earliest upcoming UTC smart scene transition across all zones."""
+        earliest: datetime | None = None
+        for zone in self.zones.values():
+            for smart_key in zone.smart_scenes:
+                if smart_key not in SMART_SCENES:
+                    continue
+                try:
+                    next_utc = self._smart_scenes.current_window(zone, smart_key).next_fire_utc
+                except KeyError, ValueError:
+                    continue
+                if next_utc is not None and (earliest is None or next_utc < earliest):
+                    earliest = next_utc
+        return earliest
+
+    @callback
+    def zone_light_entity_id(self, zone: ZoneConfig) -> str | None:
+        """Resolve the entity id of a zone's group or single light."""
+        return er.async_resolve_entity_id(er.async_get(self.hass), zone.entity_id)
 
     @callback
     def zone_palettes(self, zone: ZoneConfig) -> list[Palette]:
@@ -870,6 +968,14 @@ class ZhaScenesManager:
             data[STORE_KEY_ZONES] = saved_zones
         if self._active_effect_lamps:
             data[STORE_KEY_EFFECT_LAMPS] = dict(self._active_effect_lamps)
+        if self._dashboard_added or self._dashboard_layouts:
+            data[STORE_KEY_DASHBOARD] = {
+                "added": self._dashboard_added,
+                "layouts": {
+                    zone_id: {key: list(values) for key, values in layout.items()}
+                    for zone_id, layout in self._dashboard_layouts.items()
+                },
+            }
         return data
 
     async def _async_activate_locked(

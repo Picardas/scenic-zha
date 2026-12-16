@@ -19,7 +19,8 @@
           "remove_palettes": "Remove custom dynamic scenes",
           "add_zone": "Add a zone",
           "edit_zone": "Edit a zone",
-          "lamp_correction": "Lamp correction"
+          "lamp_correction": "Lamp correction",
+          "dashboard": "Dashboard"
         }
       },
       "add_palette": {
@@ -212,6 +213,16 @@
         "description": "Enter the warmest white {light} really shows, from {min} K to {max} K. Leave it empty to remove the correction.",
         "data": {
           "warmest_white": "Warmest white"
+        }
+      },
+      "dashboard": {
+        "title": "Lights dashboard",
+        "description": "Manage the ZHA Scenes dashboard shown in the Home Assistant sidebar.",
+        "data": {
+          "use_dashboard": "Add Lights dashboard"
+        },
+        "data_description": {
+          "use_dashboard": "Add the ZHA Scenes Lights dashboard to the sidebar the next time an admin opens Home Assistant. Once added, deleting it keeps it deleted; turn this off and on again to add it again."
         }
       }
     },

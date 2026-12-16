@@ -19,7 +19,8 @@
           "remove_palettes": "Eigen dynamische scènes verwijderen",
           "add_zone": "Zone toevoegen",
           "edit_zone": "Zone bewerken",
-          "lamp_correction": "Lampcorrectie"
+          "lamp_correction": "Lampcorrectie",
+          "dashboard": "Dashboard"
         }
       },
       "add_palette": {
@@ -212,6 +213,16 @@
         "description": "Geef het warmste wit dat {light} echt toont, van {min} K tot {max} K. Laat het leeg om de correctie te verwijderen.",
         "data": {
           "warmest_white": "Warmste wit"
+        }
+      },
+      "dashboard": {
+        "title": "Verlichtingsdashboard",
+        "description": "Beheer het ZHA Scenes-dashboard in de zijbalk van Home Assistant.",
+        "data": {
+          "use_dashboard": "Verlichtingsdashboard toevoegen"
+        },
+        "data_description": {
+          "use_dashboard": "Voegt het ZHA Scenes-verlichtingsdashboard toe aan de zijbalk zodra een beheerder Home Assistant opent. Als je het verwijdert blijft het verwijderd; zet dit uit en weer aan om het opnieuw toe te voegen."
         }
       }
     },

@@ -140,7 +140,7 @@ async def test_remove_custom_palettes(hass: HomeAssistant, empty_entry: MockConf
     manager = empty_entry.runtime_data
     result = await hass.config_entries.options.async_init(empty_entry.entry_id)
     # built-in palettes can be neither edited nor removed
-    assert result["menu_options"] == ["add_palette", "add_zone", "lamp_correction"]
+    assert result["menu_options"] == ["add_palette", "add_zone", "lamp_correction", "dashboard"]
 
     manager.async_update_palettes([palette("custom:a", name="Mine"), palette("custom:b")])
     result = await _menu(hass, empty_entry, "remove_palettes")

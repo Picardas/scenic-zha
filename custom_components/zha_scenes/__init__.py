@@ -12,6 +12,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
+from . import dashboard
 from .const import DOMAIN, STORAGE_VERSION
 from .manager import ZhaScenesManager
 from .services import async_setup_services
@@ -25,8 +26,9 @@ type ZhaScenesConfigEntry = ConfigEntry[ZhaScenesManager]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the services."""
+    """Register the services and dashboard endpoints."""
     async_setup_services(hass)
+    await dashboard.async_register(hass)
     return True
 
 
@@ -38,6 +40,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZhaScenesConfigEntry) ->
     manager = entry.runtime_data
     # the zones' records must fit the zones and the library before the entities read them
     entry.async_on_unload(manager.async_stop_tracking)
+    entry.async_on_unload(dashboard.async_add_script(hass))
     await manager.async_restore()
     entry.async_on_unload(
         async_listen_scene_losses(hass, manager.forget_lamp, manager.forget_group)

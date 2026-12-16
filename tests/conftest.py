@@ -1,8 +1,9 @@
 """Fixtures for ZHA Scenes."""
 
 from collections.abc import Generator
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
+from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, UrlManager
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -18,6 +19,14 @@ from .common import FakeTransport, lamp, palette
 INTEGRATION = "custom_components.zha_scenes"
 GROUP = 0xDD92
 ZONE_ID = str(GROUP)
+
+
+@pytest.fixture(autouse=True)
+def no_frontend(hass: HomeAssistant) -> None:
+    """Stand in for http and frontend so tests do not need the frontend package."""
+    hass.config.components.update({"http", "frontend"})
+    hass.http = Mock(async_register_static_paths=AsyncMock())
+    hass.data[DATA_EXTRA_MODULE_URL] = UrlManager(lambda *_: None, [])
 
 
 @pytest.fixture

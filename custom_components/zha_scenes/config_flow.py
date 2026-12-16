@@ -38,7 +38,14 @@ from homeassistant.util.ulid import ulid_now
 import probatio
 
 from .builtin import HUE_EFFECTS, SMART_SCENES, STANDARD_SCENES
-from .const import CONF_CORRECTIONS, CONF_ZONES, DEFAULT_SPEED, DOMAIN, MIN_PALETTE_COLORS
+from .const import (
+    CONF_CORRECTIONS,
+    CONF_USE_DASHBOARD,
+    CONF_ZONES,
+    DEFAULT_SPEED,
+    DOMAIN,
+    MIN_PALETTE_COLORS,
+)
 from .engine import CAPTURED_SCENE_IDS, CORRECTION_PIVOT
 from .models import (
     MIN_SMART_SCENE_SLOTS,
@@ -172,6 +179,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         if self._zones:
             menu.append("edit_zone")
         menu.append("lamp_correction")
+        menu.append("dashboard")
         return self.async_show_menu(step_id="init", menu_options=menu)
 
     async def async_step_add_palette(
@@ -702,6 +710,27 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                 "min": str(math.floor(1_000_000 / lamp.max_mireds) + 1),
                 "max": str(math.ceil(1_000_000 / CORRECTION_PIVOT) - 1),
             },
+        )
+
+    async def async_step_dashboard(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure whether ZHA Scenes adds its Lights dashboard."""
+        if user_input is not None:
+            use_dashboard = bool(user_input[CONF_USE_DASHBOARD])
+            self._options[CONF_USE_DASHBOARD] = use_dashboard
+            if not use_dashboard:
+                self._manager.reset_dashboard_added()
+            return self._async_save()
+        schema = probatio.Schema(
+            {probatio.Required(CONF_USE_DASHBOARD, default=True): BooleanSelector()}
+        )
+        return self.async_show_form(
+            step_id="dashboard",
+            data_schema=self.add_suggested_values_to_schema(
+                schema,
+                {CONF_USE_DASHBOARD: bool(self._options.get(CONF_USE_DASHBOARD, True))},
+            ),
         )
 
     @property
