@@ -126,6 +126,8 @@ STORE_KEY_ZONES = "fork_zones"
 STORE_KEY_EFFECT_LAMPS = "fork_effect_lamps"
 # dashboard creation flag and per-zone scene layouts; optional and additive
 STORE_KEY_DASHBOARD = "fork_dashboard"
+# empty zone used to evaluate built-in smart scene schedules without zone overrides
+_DEFAULT_ZONE = ZoneConfig(group_id=None, entity_id="")
 
 
 def _ha_brightness(level: int) -> int:
@@ -324,18 +326,19 @@ class ZhaScenesManager:
         return self._names.get(palette.palette_id, palette.name)
 
     @callback
-    def scene_label(self, zone: ZoneConfig, key: str) -> str | None:
+    def scene_label(self, zone: ZoneConfig | None, key: str) -> str | None:
         """
-        Return the display name of any scene key on `zone`.
+        Return the display name of any scene key on `zone` (or the shared library when None).
 
         Resolves smart scenes, standard scenes, saved scenes, Hue effects and palettes even when
         the scene is not individually offered on `zone` (such as a smart scene's slot target).
         """
         if key in SMART_SCENES or key in STANDARD_SCENES or key in HUE_EFFECTS:
             return self._names.get(key, key)
-        for captured in zone.captured_scenes:
-            if captured.key == key:
-                return captured.name
+        if zone is not None:
+            for captured in zone.captured_scenes:
+                if captured.key == key:
+                    return captured.name
         if (palette := self.palettes.get(key)) is not None:
             return self.palette_name(palette)
         return None
@@ -537,6 +540,53 @@ class ZhaScenesManager:
             )
             self._cache.forget_scenes(group_id, [scene.scene_id], zone.ieee)
 
+    async def async_set_zone_scenes(
+        self,
+        zone_id: str,
+        chosen: Sequence[str],
+        *,
+        context: Context | None = None,
+    ) -> None:
+        """Replace the library scenes offered by `zone_id` without reloading the entry."""
+        async with self._locks[zone_id]:
+            zone = self.zones[zone_id]
+            deduped = list(dict.fromkeys(chosen))
+            old_stored_ids = zone_stored_scene_ids(zone)
+            old_keys = {*zone.smart_scenes, *zone.standard_scenes, *zone.effects, *zone.palettes}
+            self.partition_zone_scenes(zone, deduped)
+            zone.smart_scene_schedules = {
+                smart_key: schedule
+                for smart_key, schedule in zone.smart_scene_schedules.items()
+                if smart_key in zone.smart_scenes
+            }
+            new_keys = {*zone.smart_scenes, *zone.standard_scenes, *zone.effects, *zone.palettes}
+            removed_keys = old_keys - new_keys
+            if self.zone_record(zone_id).active_key in removed_keys:
+                self.async_clear_zone(zone_id, context)
+            if (layout := self._dashboard_layouts.get(zone_id)) is not None:
+                for key in removed_keys:
+                    layout = _drop_from_layout(layout, key)
+                for key in (key for key in deduped if key not in old_keys):
+                    layout = _append_visible_to_layout(layout, key)
+                self._dashboard_layouts[zone_id] = layout
+                self._schedule_save()
+            self._persist_zones()
+            async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
+            async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+            removed_ids = old_stored_ids - zone_stored_scene_ids(zone)
+            group_id = SCENE_GROUP if zone.group_id is None else zone.group_id
+        if removed_ids:
+            try:
+                await self.async_remove_scenes(zone, removed_ids)
+            except HomeAssistantError as err:
+                _LOGGER.warning(
+                    "Could not remove scenes %s from lamps of zone %s: %s",
+                    sorted(removed_ids),
+                    zone_id,
+                    err,
+                )
+                self._cache.forget_scenes(group_id, list(removed_ids), zone.ieee)
+
     async def async_preview_palette(
         self,
         zone_id: str,
@@ -696,21 +746,25 @@ class ZhaScenesManager:
 
     @callback
     def smart_scene_current_slot(
-        self, zone: ZoneConfig, smart_key: str
+        self, zone: ZoneConfig | None, smart_key: str
     ) -> tuple[str | None, str | None]:
-        """Return `(slot_key, slot_label)` for `smart_key` on `zone` right now."""
-        record = self.zone_record(zone.zone_id)
-        if (
-            record.active_kind is SceneKind.SMART
-            and record.active_key == smart_key
-            and record.smart_slot_scene is not None
-        ):
-            slot_key = record.smart_slot_scene
-        else:
-            try:
-                slot_key = self._smart_scenes.current_window(zone, smart_key).current_slot.scene_key
-            except KeyError, ValueError:
-                return None, None
+        """Return `(slot_key, slot_label)` for `smart_key` on `zone` or its default schedule."""
+        if zone is not None:
+            record = self.zone_record(zone.zone_id)
+            if (
+                record.active_kind is SceneKind.SMART
+                and record.active_key == smart_key
+                and record.smart_slot_scene is not None
+            ):
+                slot_key = record.smart_slot_scene
+                return slot_key, self.scene_label(zone, slot_key)
+        effective_zone = _DEFAULT_ZONE if zone is None else zone
+        try:
+            slot_key = self._smart_scenes.current_window(
+                effective_zone, smart_key
+            ).current_slot.scene_key
+        except KeyError, ValueError:
+            return None, None
         return slot_key, self.scene_label(zone, slot_key)
 
     @callback
@@ -757,9 +811,9 @@ class ZhaScenesManager:
         return self._zone_records.setdefault(zone_id, ZoneStateRecord())
 
     @callback
-    def resolve_scene_kind(self, zone: ZoneConfig, key: str) -> SceneKind | None:
+    def resolve_scene_kind(self, zone: ZoneConfig | None, key: str) -> SceneKind | None:
         """
-        Return what kind of scene a key names in a zone.
+        Return what kind of scene a key names in a zone (or the shared library when None).
 
         :return: None for a key that names no scene, like a deleted saved scene or palette.
         """
@@ -767,7 +821,7 @@ class ZhaScenesManager:
             return SceneKind.SMART
         if key in STANDARD_SCENES:
             return SceneKind.STANDARD
-        if any(captured.key == key for captured in zone.captured_scenes):
+        if zone is not None and any(captured.key == key for captured in zone.captured_scenes):
             return SceneKind.SAVED
         if key in HUE_EFFECTS:
             return SceneKind.EFFECT
@@ -1946,6 +2000,23 @@ def _scene_content(target: LampTarget, gradient: bool) -> PaletteContent:
             target.gradient.points, target.gradient.mode, target.brightness
         )
     return SceneContent.from_xy(target.xy, target.brightness)
+
+
+def zone_stored_scene_ids(zone: ZoneConfig) -> set[int]:
+    """Return the ZCL scene ids of the standard and saved scenes a zone stores in its lamps."""
+    smart_standard_ids = {
+        STANDARD_SCENES[slot.scene_key].scene_id
+        for smart_key in zone.smart_scenes
+        if (schedule := zone.smart_scene_schedules.get(smart_key, SMART_SCENES.get(smart_key)))
+        is not None
+        for slot in schedule.slots
+        if slot.scene_key in STANDARD_SCENES
+    }
+    return (
+        {STANDARD_SCENES[key].scene_id for key in zone.standard_scenes if key in STANDARD_SCENES}
+        | smart_standard_ids
+        | {scene.scene_id for scene in zone.captured_scenes}
+    )
 
 
 def _append_visible_to_layout(layout: dict[str, list[str]], key: str) -> dict[str, list[str]]:

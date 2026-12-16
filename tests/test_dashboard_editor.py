@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import struct
 from typing import Any
 from unittest.mock import patch
 
@@ -28,18 +29,22 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser, async_mock_service
 from pytest_homeassistant.typing import WebSocketGenerator
 
+from custom_components.zha_scenes.builtin import HUE_EFFECTS, STANDARD_SCENES
 from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
 from custom_components.zha_scenes.dashboard import (
     ERR_INVALID,
     ERR_NAME_TAKEN,
     ERR_SCENE_IN_USE,
     ERR_TOO_MANY,
+    ERR_UNKNOWN_SCENE,
     _validate_speed,
     _validate_xy,
     _xy_to_rgb,
 )
 from custom_components.zha_scenes.engine import CAPTURED_SCENE_IDS
 from custom_components.zha_scenes.models import (
+    EFFECT_KEYS,
+    SMART_SCENE_KEYS,
     CapturedScene,
     ColorTemperature,
     Lamp,
@@ -1571,3 +1576,443 @@ async def test_unassigned_palette_requires_admin(
         is None
     )
     assert "custom:orphan" not in manager.palettes
+
+
+# ---- library & set_zone_scenes ----------------------------------------------
+
+
+async def test_library_catalog_order_fields_and_smart_slots(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    clients: dict[str, Any],
+) -> None:
+    """library returns full catalog in order with kind metadata and zone-aware smart slots."""
+    reader = clients["reader"]
+    manager = loaded.runtime_data
+    zone = manager.zones[ZONE_ID]
+
+    manager.palettes["custom:hd"] = Palette(
+        palette_id="custom:hd",
+        name="High Precision",
+        source=PaletteSource.CUSTOM,
+        colors=[
+            PaletteColor(0.6712345, 0.3189123, 80.0),
+            PaletteColor(0.1512345, 0.0612345, 50.0),
+        ],
+        speed=0.6,
+    )
+    manager.palettes["custom:ct"] = Palette(
+        palette_id="custom:ct",
+        name="CT Only",
+        source=PaletteSource.CUSTOM,
+        colors=[],
+        speed=0.45,
+        color_temperature=ColorTemperature(mirek=350, brightness=70.0),
+    )
+    zone.captured_scenes.append(
+        CapturedScene(
+            key="captured:saved1",
+            name="Saved Only",
+            scene_id=CAPTURED_SCENE_IDS.start,
+            lamps={},
+        )
+    )
+    zone.smart_scene_schedules["natural_light"] = SmartSceneSchedule(
+        key="natural_light",
+        slots=(
+            SmartSceneSlot(TimeSlotKind.TIME, "custom:hd", 0, 0),
+            SmartSceneSlot(TimeSlotKind.TIME, "custom:hd", 12, 0),
+        ),
+    )
+
+    # Read-only user can fetch catalog without zone_id (uses built-in smart schedule defaults).
+    reply_default = await _send(reader, type=f"{DOMAIN}/library")
+    assert _error(reply_default) is None
+    scenes = reply_default["result"]["scenes"]
+    assert [(item["kind"], item["key"]) for item in scenes] == [
+        (kind.value, key) for kind, key, _ in manager.available_scene_options()
+    ]
+
+    # Verify strict section order: SMART -> STANDARD -> EFFECT -> sorted PALETTE; never SAVED.
+    smart_end = len(SMART_SCENE_KEYS)
+    std_end = smart_end + len(STANDARD_SCENES)
+    eff_end = std_end + len(EFFECT_KEYS)
+    assert [item["key"] for item in scenes[:smart_end]] == list(SMART_SCENE_KEYS)
+    assert [item["key"] for item in scenes[smart_end:std_end]] == list(STANDARD_SCENES)
+    assert [item["key"] for item in scenes[std_end:eff_end]] == list(EFFECT_KEYS)
+    palette_items = scenes[eff_end:]
+    assert all(item["kind"] == "palette" for item in palette_items)
+    assert [item["name"].casefold() for item in palette_items] == sorted(
+        item["name"].casefold() for item in palette_items
+    )
+    assert all(
+        item["kind"] != "saved"
+        and item["key"] != "captured:saved1"
+        and "scene_entity_id" not in item
+        for item in scenes
+    )
+
+    by_key = {item["key"]: item for item in scenes}
+    assert by_key["relax"]["icon"] == "mdi:sofa"
+    assert len(by_key["relax"]["rgb_colors"]) == 1
+    assert len(by_key["relax"]["brightness"]) == 1
+    assert by_key["candle"]["chips"] == len(HUE_EFFECTS["candle"].chips)
+    assert len(by_key["candle"]["rgb_colors"]) == len(HUE_EFFECTS["candle"].chips)
+
+    # Palette metadata: unrounded xy_colors when colors non-empty, omitted on CT-only palette.
+    assert by_key["custom:hd"]["source"] == "custom"
+    assert by_key["custom:hd"]["speed"] == 0.6
+    assert by_key["custom:hd"]["xy_colors"] == [[0.6712345, 0.3189123], [0.1512345, 0.0612345]]
+    assert by_key["savanna_sunset"]["source"] == "builtin"
+    assert by_key["savanna_sunset"]["xy_colors"]
+    assert by_key["custom:ct"]["source"] == "custom"
+    assert by_key["custom:ct"]["speed"] == 0.45
+    assert "xy_colors" not in by_key["custom:ct"]
+    assert len(by_key["custom:ct"]["rgb_colors"]) == 1
+
+    # Without zone_id, natural_light reflects the default built-in schedule (not zone custom slot).
+    default_smart = by_key["natural_light"]
+    assert default_smart["slot_key"] in STANDARD_SCENES
+    assert default_smart["slot_label"] == manager.scene_label(None, default_smart["slot_key"])
+    assert default_smart["rgb_colors"]
+    assert default_smart["brightness"]
+
+    # With zone_id, natural_light reflects the zone's custom schedule slot and swatch.
+    reply_zone = await _send(reader, type=f"{DOMAIN}/library", zone_id=ZONE_ID)
+    assert _error(reply_zone) is None
+    zone_smart = next(s for s in reply_zone["result"]["scenes"] if s["key"] == "natural_light")
+    assert zone_smart["slot_key"] == "custom:hd"
+    assert zone_smart["slot_label"] == "High Precision"
+    assert zone_smart["rgb_colors"] == by_key["custom:hd"]["rgb_colors"]
+    assert zone_smart["brightness"] == by_key["custom:hd"]["brightness"]
+
+    # Unknown zone_id returns not_found.
+    assert (
+        _error(await _send(reader, type=f"{DOMAIN}/library", zone_id="999999"))
+        == websocket_api.ERR_NOT_FOUND
+    )
+
+
+async def test_set_zone_scenes_errors_and_smart_schedule_guard(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    clients: dict[str, Any],
+) -> None:
+    """set_zone_scenes enforces permissions, unknown zone/scene, and smart schedule guard."""
+    admin = clients["admin"]
+    reader = clients["reader"]
+    zone = loaded.runtime_data.zones[ZONE_ID]
+
+    zone.captured_scenes.append(
+        CapturedScene(
+            key="captured:keep",
+            name="Keep Me",
+            scene_id=CAPTURED_SCENE_IDS.start,
+            lamps={},
+        )
+    )
+
+    assert (
+        _error(
+            await _send(
+                reader, type=f"{DOMAIN}/set_zone_scenes", zone_id="999999", scenes=["relax"]
+            )
+        )
+        == websocket_api.ERR_NOT_FOUND
+    )
+    assert (
+        _error(
+            await _send(
+                reader,
+                type=f"{DOMAIN}/set_zone_scenes",
+                zone_id=ZONE_ID,
+                scenes=["does_not_exist"],
+            )
+        )
+        == websocket_api.ERR_UNAUTHORIZED
+    )
+    assert (
+        _error(
+            await _send(reader, type=f"{DOMAIN}/set_zone_scenes", zone_id=ZONE_ID, scenes=["relax"])
+        )
+        == websocket_api.ERR_UNAUTHORIZED
+    )
+    assert (
+        _error(
+            await _send(admin, type=f"{DOMAIN}/set_zone_scenes", zone_id="999999", scenes=["relax"])
+        )
+        == websocket_api.ERR_NOT_FOUND
+    )
+    for bad_key in ("does_not_exist", "captured:keep"):
+        assert (
+            _error(
+                await _send(
+                    admin,
+                    type=f"{DOMAIN}/set_zone_scenes",
+                    zone_id=ZONE_ID,
+                    scenes=["relax", bad_key],
+                )
+            )
+            == ERR_UNKNOWN_SCENE
+        ), bad_key
+
+    # Custom smart schedule guard blocks removing a referenced scene while smart scene stays on.
+    zone.smart_scenes = ["natural_light"]
+    zone.smart_scene_schedules["natural_light"] = SmartSceneSchedule(
+        key="natural_light",
+        slots=(
+            SmartSceneSlot(TimeSlotKind.TIME, "custom:a", 7, 0),
+            SmartSceneSlot(TimeSlotKind.TIME, "relax", 19, 0),
+        ),
+    )
+    assert (
+        _error(
+            await _send(
+                admin,
+                type=f"{DOMAIN}/set_zone_scenes",
+                zone_id=ZONE_ID,
+                scenes=["natural_light", "relax"],
+            )
+        )
+        == ERR_SCENE_IN_USE
+    )
+
+    # Unchecking BOTH the smart scene and its target scene together succeeds and prunes schedule.
+    both_off = await _send(
+        admin,
+        type=f"{DOMAIN}/set_zone_scenes",
+        zone_id=ZONE_ID,
+        scenes=["relax", "custom:b"],
+    )
+    assert _error(both_off) is None
+    assert zone.smart_scenes == []
+    assert zone.smart_scene_schedules == {}
+    assert zone.standard_scenes == ["relax"]
+    assert zone.palettes == ["custom:b"]
+
+    # Best-effort lamp removal failure forgets cached scene ids and still succeeds.
+    manager = loaded.runtime_data
+    relax_id = STANDARD_SCENES["relax"].scene_id
+    manager._cache.set_stored(lamp(1).ieee, GROUP, relax_id, StaticSceneContent(254, 447))
+    with patch(
+        f"{INTEGRATION}.manager.async_zone_lamps",
+        side_effect=HomeAssistantError("group temporarily unavailable"),
+    ):
+        drop_relax = await _send(
+            admin, type=f"{DOMAIN}/set_zone_scenes", zone_id=ZONE_ID, scenes=["custom:b"]
+        )
+    assert _error(drop_relax) is None
+    assert manager._cache.stored(lamp(1).ieee, GROUP, relax_id) is None
+
+
+async def test_set_zone_scenes_updates_ha_entities_select_layout_and_lamps(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    transport: FakeTransport,
+    clients: dict[str, Any],
+) -> None:
+    """set_zone_scenes syncs HA entities, select, layout, options, subscriber and lamp scenes."""
+    admin, user, reader = clients["admin"], clients["user"], clients["reader"]
+    manager = loaded.runtime_data
+    zone = manager.zones[ZONE_ID]
+    select_entity_id = entity_registry.async_get_entity_id("select", DOMAIN, f"{GROUP:04x}")
+    assert select_entity_id is not None
+
+    # Create a saved scene to confirm set_zone_scenes preserves saved scenes untouched.
+    hass.states.async_set(
+        "light.lamp_01",
+        "on",
+        {ATTR_BRIGHTNESS: 200, ATTR_COLOR_MODE: ColorMode.XY, ATTR_XY_COLOR: (0.68, 0.31)},
+    )
+    cap = await _send(admin, type=f"{DOMAIN}/save_captured_scene", zone_id=ZONE_ID, name="Keep Me")
+    assert _error(cap) is None
+    saved_key = cap["result"]["key"]
+    await hass.async_block_till_done()
+
+    assert _error(await _send(reader, type=f"{DOMAIN}/subscribe")) is None
+    await reader.receive_json()
+
+    # Activate dimmed (will be removed) and set a custom dashboard layout.
+    await manager.async_activate(ZONE_ID, "dimmed")
+    assert manager.zone_record(ZONE_ID).active_key == "dimmed"
+    manager.set_dashboard_layout(
+        ZONE_ID,
+        {"order": ["relax", "dimmed", "bright"], "hidden": ["read"], "more": ["bright"]},
+    )
+    await _drain_events(reader)
+    transport.clear()
+
+    # Update scenes as ordinary user: natural_light keeps relax/read/nightlight/concentrate/
+    # energize/rest stored on lamps, while dimmed/cool_bright/daylight_bright are removed.
+    chosen = ["natural_light", "natural_light", "bright", "candle", "savanna_sunset", "custom:b"]
+    reply = await _send(user, type=f"{DOMAIN}/set_zone_scenes", zone_id=ZONE_ID, scenes=chosen)
+    assert _error(reply) is None
+    assert reply["result"] is None
+    await hass.async_block_till_done()
+
+    # Same manager instance proves no config entry reload; persisted options & saved scenes intact.
+    assert loaded.runtime_data is manager
+    persisted = loaded.options[CONF_ZONES][0]
+    assert persisted["smart_scenes"] == zone.smart_scenes == ["natural_light"]
+    assert persisted["standard_scenes"] == zone.standard_scenes == ["bright"]
+    assert persisted["effects"] == zone.effects == ["candle"]
+    assert persisted["palettes"] == zone.palettes == ["savanna_sunset", "custom:b"]
+    assert any(s.key == saved_key for s in zone.captured_scenes)
+    assert any(s["key"] == saved_key for s in persisted["captured_scenes"])
+    assert manager.zone_record(ZONE_ID).active_key is None
+    assert manager.dashboard_layouts[ZONE_ID] == {
+        "order": ["natural_light", "candle", "savanna_sunset", "bright"],
+        "hidden": [],
+        "more": ["bright"],
+    }
+
+    # HA scene.* entities created for additions, kept for kept+saved, removed for removals.
+    expected_keys = ("natural_light", "bright", "candle", "savanna_sunset", "custom:b", saved_key)
+    for key in expected_keys:
+        eid = entity_registry.async_get_entity_id("scene", DOMAIN, f"{GROUP:04x}_{key}")
+        assert eid is not None, key
+        assert hass.states.get(eid) is not None, key
+    for removed in ("dimmed", "relax", "read", "custom:a"):
+        assert (
+            entity_registry.async_get_entity_id("scene", DOMAIN, f"{GROUP:04x}_{removed}") is None
+        ), removed
+
+    # Select entity options updated live.
+    select_state = hass.states.get(select_entity_id)
+    assert select_state is not None
+    assert select_state.attributes["options"] == [
+        "Natural light",
+        "Bright",
+        "Keep Me",
+        "Candle",
+        "custom:b",
+        "Savanna sunset",
+    ]
+
+    # Subscriber received live zone_scenes with non-null scene_entity_id for newly added scenes.
+    events = await _drain_events(reader)
+    pushed_by_key = {scene["key"]: scene for scene in events[-1]["zone_scenes"][ZONE_ID]}
+    assert set(pushed_by_key) == set(expected_keys)
+    for added in ("natural_light", "candle", "savanna_sunset"):
+        assert str(pushed_by_key[added]["scene_entity_id"]).startswith("scene.")
+
+    # CMD_REMOVE_SCENE sent ONLY for dropped standard scenes NOT referenced by natural_light.
+    removed_scene_ids = {
+        struct.unpack("<HB", payload)[1]
+        for _, cmd, payload in transport.requests
+        if cmd == CMD_REMOVE_SCENE
+    }
+    assert removed_scene_ids == {
+        STANDARD_SCENES["dimmed"].scene_id,
+        STANDARD_SCENES["cool_bright"].scene_id,
+        STANDARD_SCENES["daylight_bright"].scene_id,
+    }
+
+
+async def test_set_zone_scenes_unassigned_custom_palette_requires_admin(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    clients: dict[str, Any],
+) -> None:
+    """Non-admins cannot use set_zone_scenes to attach unassigned custom palettes."""
+    admin, user = clients["admin"], clients["user"]
+    manager = loaded.runtime_data
+    manager.palettes["custom:orphan"] = Palette(
+        palette_id="custom:orphan",
+        name="Orphan Palette",
+        source=PaletteSource.CUSTOM,
+        colors=[PaletteColor(0.5, 0.4, 70.0), PaletteColor(0.2, 0.3, 70.0)],
+        speed=0.5,
+    )
+
+    assert (
+        _error(
+            await _send(
+                user,
+                type=f"{DOMAIN}/set_zone_scenes",
+                zone_id=ZONE_ID,
+                scenes=["relax", "custom:orphan"],
+            )
+        )
+        == websocket_api.ERR_UNAUTHORIZED
+    )
+    assert "custom:orphan" not in manager.zones[ZONE_ID].palettes
+
+    assert (
+        _error(
+            await _send(
+                admin,
+                type=f"{DOMAIN}/set_zone_scenes",
+                zone_id=ZONE_ID,
+                scenes=["relax", "custom:orphan"],
+            )
+        )
+        is None
+    )
+    assert manager.zones[ZONE_ID].palettes == ["custom:orphan"]
+
+
+async def test_set_zone_scenes_serializes_with_activation_and_stops_smart_timer(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    clients: dict[str, Any],
+) -> None:
+    """set_zone_scenes waits for in-flight activation, reports smart slots, and stops timers."""
+    admin = clients["admin"]
+    manager = loaded.runtime_data
+    zone = manager.zones[ZONE_ID]
+    orig_dispatch = manager._dispatch_activation
+    entered = asyncio.Event()
+    proceed = asyncio.Event()
+
+    async def slow_dispatch(activation: Any, **kwargs: Any) -> Any:
+        entered.set()
+        await proceed.wait()
+        return await orig_dispatch(activation, **kwargs)
+
+    with patch.object(manager, "_dispatch_activation", side_effect=slow_dispatch):
+        activate_task = asyncio.create_task(manager.async_activate(ZONE_ID, "relax"))
+        await entered.wait()
+        set_task = asyncio.create_task(
+            _send(admin, type=f"{DOMAIN}/set_zone_scenes", zone_id=ZONE_ID, scenes=["bright"])
+        )
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert not set_task.done()
+        proceed.set()
+        await activate_task
+        assert _error(await set_task) is None
+
+    assert "relax" not in zone.standard_scenes
+    assert manager.zone_record(ZONE_ID).active_key is None
+
+    async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
+    assert (
+        _error(
+            await _send(
+                admin,
+                type=f"{DOMAIN}/set_zone_scenes",
+                zone_id=ZONE_ID,
+                scenes=["natural_light", "bright"],
+            )
+        )
+        is None
+    )
+    await manager.async_activate(ZONE_ID, "natural_light")
+    record = manager.zone_record(ZONE_ID)
+    assert record.active_key == "natural_light"
+    assert ZONE_ID in manager._smart_scenes._unsub_timers
+
+    lib_reply = await _send(admin, type=f"{DOMAIN}/library", zone_id=ZONE_ID)
+    assert _error(lib_reply) is None
+    smart_entry = next(s for s in lib_reply["result"]["scenes"] if s["key"] == "natural_light")
+    assert smart_entry["slot_key"] == record.smart_slot_scene
+    assert smart_entry["slot_label"]
+
+    drop_smart = await _send(
+        admin, type=f"{DOMAIN}/set_zone_scenes", zone_id=ZONE_ID, scenes=["bright"]
+    )
+    assert _error(drop_smart) is None
+    assert record.active_key is None
+    assert ZONE_ID not in manager._smart_scenes._unsub_timers

@@ -37,7 +37,7 @@ from homeassistant.util.color import color_RGB_to_xy, color_xy_to_RGB
 from homeassistant.util.ulid import ulid_now
 import probatio
 
-from .builtin import HUE_EFFECTS, SMART_SCENES, STANDARD_SCENES
+from .builtin import HUE_EFFECTS, SMART_SCENES
 from .const import (
     CONF_CORRECTIONS,
     CONF_USE_DASHBOARD,
@@ -47,6 +47,7 @@ from .const import (
     MIN_PALETTE_COLORS,
 )
 from .engine import CAPTURED_SCENE_IDS, CORRECTION_PIVOT
+from .manager import zone_stored_scene_ids
 from .models import (
     MIN_SMART_SCENE_SLOTS,
     CapturedScene,
@@ -640,7 +641,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         removed: set[int] = set()
         for saved in map(ZoneConfig.from_dict, self.config_entry.options.get(CONF_ZONES, [])):
             if saved.zone_id == zone.zone_id:
-                removed = _stored_scene_ids(saved) - _stored_scene_ids(zone)
+                removed = zone_stored_scene_ids(saved) - zone_stored_scene_ids(zone)
         if removed:
             await self._manager.async_remove_scenes(zone, removed)
         return self._async_save()
@@ -1129,23 +1130,6 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             ),
             key=lambda option: option["label"].casefold(),
         )
-
-
-def _stored_scene_ids(zone: ZoneConfig) -> set[int]:
-    """Return the ids of the standard and saved scenes a zone stores in its lamps."""
-    smart_standard_ids = {
-        STANDARD_SCENES[slot.scene_key].scene_id
-        for smart_key in zone.smart_scenes
-        if (schedule := zone.smart_scene_schedules.get(smart_key, SMART_SCENES.get(smart_key)))
-        is not None
-        for slot in schedule.slots
-        if slot.scene_key in STANDARD_SCENES
-    }
-    return (
-        {STANDARD_SCENES[key].scene_id for key in zone.standard_scenes}
-        | smart_standard_ids
-        | {scene.scene_id for scene in zone.captured_scenes}
-    )
 
 
 def _zone_smart_schedule_scene_keys(zone: ZoneConfig) -> set[str]:

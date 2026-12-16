@@ -62,11 +62,19 @@ async def clients(
 async def test_config_and_subscribe_allowed_for_all_authenticated_users(
     clients: dict[str, Any],
 ) -> None:
-    """Admin, ordinary, and read-only users can read config and subscribe."""
+    """Admin, ordinary, and read-only users can read config, library and subscribe."""
     for role, client in clients.items():
         config_reply = await _send(client, type=f"{DOMAIN}/config")
         assert _error(config_reply) is None, role
         assert len(config_reply["result"]["zones"]) == 1
+
+        library_reply = await _send(client, type=f"{DOMAIN}/library")
+        assert _error(library_reply) is None, role
+        assert library_reply["result"]["scenes"]
+
+        zone_library_reply = await _send(client, type=f"{DOMAIN}/library", zone_id=ZONE_ID)
+        assert _error(zone_library_reply) is None, role
+        assert zone_library_reply["result"]["scenes"]
 
         sub_reply = await _send(client, type=f"{DOMAIN}/subscribe")
         assert _error(sub_reply) is None, role
@@ -212,16 +220,18 @@ async def test_set_scenes_error_codes(loaded: MockConfigEntry, clients: dict[str
 async def test_commands_return_not_loaded_when_entry_unloaded(
     hass: HomeAssistant, loaded: MockConfigEntry, clients: dict[str, Any]
 ) -> None:
-    """All ten dashboard and editor commands return not_loaded after the entry unloads."""
+    """All twelve dashboard and editor commands return not_loaded after the entry unloads."""
     assert await hass.config_entries.async_unload(loaded.entry_id)
     admin = clients["admin"]
     colors = [{"rgb": [255, 100, 50], "brightness": 80}, {"rgb": [50, 100, 255], "brightness": 60}]
 
     for msg in (
         {"type": f"{DOMAIN}/config"},
+        {"type": f"{DOMAIN}/library"},
         {"type": f"{DOMAIN}/subscribe"},
         {"type": f"{DOMAIN}/claim_dashboard"},
         {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": None},
+        {"type": f"{DOMAIN}/set_zone_scenes", "zone_id": ZONE_ID, "scenes": ["relax"]},
         {"type": f"{DOMAIN}/save_palette", "zone_id": ZONE_ID, "name": "Test", "colors": colors},
         {"type": f"{DOMAIN}/delete_palette", "zone_id": ZONE_ID, "palette_id": "custom:a"},
         {"type": f"{DOMAIN}/preview_palette", "zone_id": ZONE_ID, "colors": colors},

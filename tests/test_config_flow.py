@@ -13,8 +13,8 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 
 from custom_components.zha_scenes.builtin import PALETTES_FILE, STANDARD_SCENES
-from custom_components.zha_scenes.config_flow import _stored_scene_ids
 from custom_components.zha_scenes.const import CONF_CORRECTIONS, CONF_ZONES, DOMAIN
+from custom_components.zha_scenes.manager import zone_stored_scene_ids
 from custom_components.zha_scenes.models import (
     EFFECT_KEYS,
     SMART_SCENE_KEYS,
@@ -485,7 +485,7 @@ def test_stored_scene_ids_keeps_standard_scenes_used_by_smart_scenes() -> None:
         smart_scenes=["natural_light"],
     )
     expected_keys = ("dimmed", "nightlight", "energize", "concentrate", "read", "relax", "rest")
-    assert _stored_scene_ids(zone) == {STANDARD_SCENES[key].scene_id for key in expected_keys}
+    assert zone_stored_scene_ids(zone) == {STANDARD_SCENES[key].scene_id for key in expected_keys}
 
 
 def _field(result: dict, key: str) -> Any:

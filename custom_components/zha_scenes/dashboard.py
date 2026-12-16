@@ -228,9 +228,11 @@ async def async_register(hass: HomeAssistant) -> None:
     )
     for command in (
         websocket_config,
+        websocket_library,
         websocket_subscribe,
         websocket_claim_dashboard,
         websocket_set_scenes,
+        websocket_set_zone_scenes,
         websocket_save_palette,
         websocket_delete_palette,
         websocket_preview_palette,
@@ -369,6 +371,27 @@ def websocket_config(
 ) -> None:
     """Return dashboard configuration: auto-add flag, zones, lamps and scenes."""
     connection.send_result(msg["id"], _build_config(hass, manager))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/library",
+        vol.Optional("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+    }
+)
+@_with_manager
+def websocket_library(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+) -> None:
+    """Return the selectable scene library with swatches and kind-specific metadata."""
+    zone: ZoneConfig | None = None
+    if (zone_id := msg.get("zone_id")) is not None and (zone := manager.zones.get(zone_id)) is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown zone")
+        return
+    connection.send_result(msg["id"], _build_library(manager, zone))
 
 
 @dataclass(frozen=True, slots=True)
@@ -554,6 +577,76 @@ def websocket_set_scenes(
         return
     normalized = None if raw_scenes is None else sanitize_scene_layout(raw_scenes, valid_keys)
     manager.set_dashboard_layout(zone_id, normalized)
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_zone_scenes",
+        vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+        vol.Required("scenes"): SCENE_IDS,
+    }
+)
+@websocket_api.async_response
+@_with_async_manager
+async def websocket_set_zone_scenes(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+) -> None:
+    """Replace the library scenes offered by a zone, syncing entities, layout and lamps."""
+    zone_id: str = msg["zone_id"]
+    if (zone := manager.zones.get(zone_id)) is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown zone")
+        return
+    if not _may_control_zone(connection, manager, zone):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNAUTHORIZED,
+            "You cannot control this zone's lights",
+        )
+        return
+    chosen = list(dict.fromkeys(msg["scenes"]))
+    if any(
+        key not in SMART_SCENES
+        and key not in STANDARD_SCENES
+        and key not in HUE_EFFECTS
+        and key not in manager.palettes
+        for key in chosen
+    ):
+        connection.send_error(msg["id"], ERR_UNKNOWN_SCENE, "Unknown scene")
+        return
+    chosen_set = set(chosen)
+    if not connection.user.is_admin:
+        assigned_custom_palettes = {
+            key for other in manager.zones.values() for key in other.palettes
+        }
+        if any(
+            key not in assigned_custom_palettes
+            and (palette := manager.palettes.get(key)) is not None
+            and palette.source is PaletteSource.CUSTOM
+            for key in chosen_set
+        ):
+            connection.send_error(
+                msg["id"],
+                websocket_api.ERR_UNAUTHORIZED,
+                "Only administrators can attach unassigned custom palettes",
+            )
+            return
+    old_keys = {*zone.smart_scenes, *zone.standard_scenes, *zone.effects, *zone.palettes}
+    removed_keys = old_keys - chosen_set
+    if removed_keys and any(
+        slot.scene_key in removed_keys
+        for smart_key, schedule in zone.smart_scene_schedules.items()
+        if smart_key in chosen_set and smart_key in SMART_SCENES
+        for slot in schedule.slots
+    ):
+        connection.send_error(
+            msg["id"], ERR_SCENE_IN_USE, "Scene is used in a smart scene schedule"
+        )
+        return
+    await manager.async_set_zone_scenes(zone_id, chosen, context=connection.context(msg))
     connection.send_result(msg["id"])
 
 
@@ -1283,7 +1376,7 @@ def _saved_scene_swatch(zone: ZoneConfig, key: str) -> tuple[list[list[int]], li
 
 
 def _non_smart_swatch(
-    manager: ZhaScenesManager, zone: ZoneConfig, kind: SceneKind, key: str
+    manager: ZhaScenesManager, zone: ZoneConfig | None, kind: SceneKind, key: str
 ) -> tuple[list[list[int]], list[int]]:
     """Compute RGB swatches and brightness percentages for any non-smart scene."""
     if kind is SceneKind.STANDARD and (standard := STANDARD_SCENES.get(key)) is not None:
@@ -1312,13 +1405,13 @@ def _non_smart_swatch(
         if rgb_colors:
             pct = _clamp_brightness(effect.default_brightness)
             return rgb_colors, [pct] * len(rgb_colors)
-    if kind is SceneKind.SAVED:
+    if kind is SceneKind.SAVED and zone is not None:
         return _saved_scene_swatch(zone, key)
     return _default_swatch()
 
 
 def _smart_slot_swatch(
-    manager: ZhaScenesManager, zone: ZoneConfig, slot_key: str | None
+    manager: ZhaScenesManager, zone: ZoneConfig | None, slot_key: str | None
 ) -> tuple[list[list[int]], list[int]]:
     """Compute RGB swatches and brightness percentages for a smart scene's active slot."""
     if slot_key is None:
@@ -1329,24 +1422,22 @@ def _smart_slot_swatch(
     return _non_smart_swatch(manager, zone, slot_kind, slot_key)
 
 
-def _scene_payload(
+def _scene_entry(
     manager: ZhaScenesManager,
-    zone: ZoneConfig,
-    scene: OfferedScene,
-    entities: er.EntityRegistry,
+    zone: ZoneConfig | None,
+    kind: SceneKind,
+    key: str,
+    name: str,
 ) -> dict[str, Any]:
-    """Build one scene entry for `zha_scenes/config`."""
+    """Build scene metadata shared by `zha_scenes/config`, `subscribe` and `library`."""
     payload: dict[str, Any] = {
-        "key": scene.key,
-        "kind": scene.kind.value,
-        "name": scene.label,
-        "icon": _scene_icon(scene.kind, scene.key),
-        "scene_entity_id": entities.async_get_entity_id(
-            "scene", DOMAIN, f"{zone.unique_id}_{scene.key}"
-        ),
+        "key": key,
+        "kind": kind.value,
+        "name": name,
+        "icon": _scene_icon(kind, key),
     }
-    if scene.kind is SceneKind.SMART:
-        slot_key, slot_label = manager.smart_scene_current_slot(zone, scene.key)
+    if kind is SceneKind.SMART:
+        slot_key, slot_label = manager.smart_scene_current_slot(zone, key)
         rgb_colors, brightness = _smart_slot_swatch(manager, zone, slot_key)
         payload["rgb_colors"] = rgb_colors
         payload["brightness"] = brightness
@@ -1354,16 +1445,39 @@ def _scene_payload(
         payload["slot_label"] = slot_label
         return payload
 
-    rgb_colors, brightness = _non_smart_swatch(manager, zone, scene.kind, scene.key)
+    rgb_colors, brightness = _non_smart_swatch(manager, zone, kind, key)
     payload["rgb_colors"] = rgb_colors
     payload["brightness"] = brightness
-    if scene.kind is SceneKind.EFFECT and (effect := HUE_EFFECTS.get(scene.key)) is not None:
+    if kind is SceneKind.EFFECT and (effect := HUE_EFFECTS.get(key)) is not None:
         payload["chips"] = len(effect.chips)
-    elif (
-        scene.kind is SceneKind.PALETTE and (palette := manager.palettes.get(scene.key)) is not None
-    ):
+    elif kind is SceneKind.PALETTE and (palette := manager.palettes.get(key)) is not None:
         payload["source"] = palette.source.value
         payload["speed"] = palette.speed
         if palette.colors:
             payload["xy_colors"] = [[color.x, color.y] for color in palette.colors]
+    return payload
+
+
+@callback
+def _build_library(manager: ZhaScenesManager, zone: ZoneConfig | None) -> dict[str, Any]:
+    """Assemble the `zha_scenes/library` response payload."""
+    return {
+        "scenes": [
+            _scene_entry(manager, zone, kind, key, label)
+            for kind, key, label in manager.available_scene_options()
+        ]
+    }
+
+
+def _scene_payload(
+    manager: ZhaScenesManager,
+    zone: ZoneConfig,
+    scene: OfferedScene,
+    entities: er.EntityRegistry,
+) -> dict[str, Any]:
+    """Build one scene entry for `zha_scenes/config`."""
+    payload = _scene_entry(manager, zone, scene.kind, scene.key, scene.label)
+    payload["scene_entity_id"] = entities.async_get_entity_id(
+        "scene", DOMAIN, f"{zone.unique_id}_{scene.key}"
+    )
     return payload
