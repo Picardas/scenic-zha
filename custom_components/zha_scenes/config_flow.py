@@ -5,9 +5,9 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 import math
-import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
+from homeassistant import data_entry_flow
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigEntryState,
@@ -19,21 +19,40 @@ from homeassistant.config_entries import (
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers.field_visibility import ConditionOperator, FieldCondition
 from homeassistant.helpers.selector import (
     BooleanSelector,
+    ChooseSelector,
+    ChooseSelectorChoiceConfig,
+    ChooseSelectorConfig,
+    ColorRGBSelector,
+    ColorTempSelector,
+    ColorTempSelectorConfig,
+    ColorTempSelectorUnit,
     EntitySelector,
     EntitySelectorConfig,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    ObjectSelector,
+    ObjectSelectorConfig,
+    ObjectSelectorField,
     SelectOptionDict,
+    Selector,
     SelectSelector,
     SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TimeSelector,
 )
 from homeassistant.helpers.translation import async_get_translations
-from homeassistant.util.color import color_RGB_to_xy, color_xy_to_RGB
+from homeassistant.util.color import (
+    color_RGB_to_xy,
+    color_temperature_kelvin_to_mired,
+    color_temperature_mired_to_kelvin,
+    color_temperature_to_rgb,
+    color_xy_to_RGB,
+)
 from homeassistant.util.ulid import ulid_now
 import probatio
 
@@ -46,17 +65,20 @@ from .const import (
     DEFAULT_SPEED,
     DOMAIN,
     MAX_CUSTOM_PALETTES,
-    MIN_PALETTE_COLORS,
+    MAX_CUSTOM_SMART_SCENES,
 )
 from .engine import CORRECTION_PIVOT
 from .manager import zone_stored_scene_ids
 from .models import (
+    DEFAULT_SMART_TRANSITION,
     DEFAULT_ZONE_SCENES,
     MAX_NAME_LENGTH,
     MAX_SMART_SCENE_SLOTS,
+    MAX_SMART_TRANSITION,
     MAX_SOLAR_OFFSET_MINUTES,
     MIN_SMART_SCENE_SLOTS,
     CapturedScene,
+    ColorTemperature,
     Lamp,
     Palette,
     PaletteColor,
@@ -89,6 +111,7 @@ CONF_AFTER_SCENE = "after_scene"
 CONF_AFTER_SLOT = "after_slot"
 CONF_BRIGHTNESS = "brightness"
 CONF_CLUSTERS = "clusters"
+CONF_COLOR = "color"
 CONF_COLORS = "colors"
 CONF_DELETE = "delete"
 CONF_KIND = "kind"
@@ -100,14 +123,29 @@ CONF_PALETTE = "palette"
 CONF_PALETTES = "palettes"
 CONF_REPLACE = "replace"
 CONF_SCENE = "scene"
+CONF_SCENE_TYPE = "scene_type"
 CONF_SCENES = "scenes"
 CONF_SLOT = "slot"
+CONF_SLOTS = "slots"
 CONF_SPEED = "speed"
 CONF_TIME = "time"
 CONF_TRACK_MANUAL_CHANGES = "track_manual_changes"
 CONF_TRANSITION = "transition"
 CONF_WARMEST_WHITE = "warmest_white"
 CONF_ZONE = "zone"
+
+SCENE_TYPE_STATIC = "static"
+SCENE_TYPE_DYNAMIC = "dynamic"
+SCENE_TYPE_SMART = "smart"
+MIN_KELVIN = 2000
+MAX_KELVIN = 6500
+MIN_DYNAMIC_COLORS = 2
+STATIC_DEFAULT_BRIGHTNESS = 75
+_DEFAULT_STATIC_RGB = [255, 178, 94]
+_DEFAULT_DYNAMIC_COLORS = [
+    {CONF_COLOR: [255, 122, 47], CONF_BRIGHTNESS: 90},
+    {CONF_COLOR: [138, 77, 255], CONF_BRIGHTNESS: 75},
+]
 
 AFTER_SCENE_START = "__start__"
 AFTER_SLOT_START = "start"
@@ -120,23 +158,25 @@ _NOMINAL_SOLAR_MINUTES = {
     TimeSlotKind.SUNSET: 18 * 60,
 }
 
-_HEX_COLOR = re.compile(r"#?([0-9a-fA-F]{6})")
-
-PALETTE_SCHEMA = probatio.Schema(
-    {
-        probatio.Required(CONF_NAME): TextSelector(),
-        probatio.Required(CONF_COLORS): TextSelector(),
-        probatio.Required(CONF_SPEED): NumberSelector(
-            NumberSelectorConfig(min=0, max=1, step=0.01, mode=NumberSelectorMode.SLIDER)
-        ),
-        probatio.Required(CONF_BRIGHTNESS): NumberSelector(
-            NumberSelectorConfig(
-                min=1, max=100, unit_of_measurement="%", mode=NumberSelectorMode.SLIDER
-            )
-        ),
-    }
-)
 CAPTURED_SCENE_SCHEMA = probatio.Schema({probatio.Required(CONF_NAME): TextSelector()})
+_BRIGHTNESS_SELECTOR = NumberSelector(
+    NumberSelectorConfig(
+        min=1,
+        max=100,
+        step=1,
+        unit_of_measurement="%",
+        mode=NumberSelectorMode.SLIDER,
+    )
+)
+_TRANSITION_SELECTOR = NumberSelector(
+    NumberSelectorConfig(
+        min=0,
+        max=MAX_SMART_TRANSITION,
+        step=1,
+        unit_of_measurement="s",
+        mode=NumberSelectorMode.BOX,
+    )
+)
 
 
 class ZhaScenesConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -170,6 +210,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         self._deleted_zone_ids: set[str] = set()
         self._zone: ZoneConfig | None = None
         self._palette_id: str | None = None
+        self._custom_smart_key: str | None = None
         self._scene_key: str | None = None
         self._smart_scene_key: str | None = None
         self._slot_index: int | None = None
@@ -187,7 +228,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         self._deleted_zone_ids = set()
         self._default_scenes = None
         menu = ["add_palette"]
-        if self._custom_palettes:
+        if self._custom_palettes or self._custom_smart_scenes:
             menu += ["edit_palette", "remove_palettes"]
         menu.append("add_zone")
         if self._zones:
@@ -200,50 +241,110 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
     async def async_step_add_palette(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Add a custom palette."""
-        return self._async_palette_form("add_palette", None, user_input)
+        """Add a custom static, dynamic, or 24-hour scene."""
+        return await self._async_custom_scene_form("add_palette", None, user_input)
 
     async def async_step_edit_palette(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Choose the custom palette to edit."""
+        """Choose the custom scene to edit."""
         if user_input is not None:
-            self._palette_id = user_input[CONF_PALETTE]
+            selected = user_input[CONF_PALETTE]
+            if selected in self._manager.custom_smart_scenes:
+                self._custom_smart_key = selected
+                return await self.async_step_custom_smart_scene()
+            self._palette_id = selected
             return await self.async_step_palette()
         return self.async_show_form(
             step_id="edit_palette",
             data_schema=probatio.Schema(
-                {probatio.Required(CONF_PALETTE): self._palette_selector(self._custom_palettes)}
+                {
+                    probatio.Required(CONF_PALETTE): SelectSelector(
+                        SelectSelectorConfig(options=self._custom_scene_options())
+                    )
+                }
             ),
         )
 
     async def async_step_palette(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Edit or delete a custom palette."""
+        """Edit or delete a custom static or dynamic scene."""
         assert self._palette_id is not None
-        return self._async_palette_form(
+        return await self._async_custom_scene_form(
             "palette", self._manager.palettes[self._palette_id], user_input
+        )
+
+    async def async_step_custom_smart_scene(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Edit or delete a custom 24-hour smart scene."""
+        assert self._custom_smart_key is not None
+        schedule = self._manager.custom_smart_scenes[self._custom_smart_key]
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input.get(CONF_DELETE):
+                self._refresh_zones()
+                await self._async_delete_custom_smart_scenes([schedule.key])
+                return self._async_save()
+            if result := await self._async_save_smart_scene_input(schedule, user_input, errors):
+                return result
+        else:
+            self._refresh_zones()
+        slot_labels = await self._async_slot_translations()
+        schema_fields: dict[Any, Any] = {
+            probatio.Required(CONF_NAME): TextSelector(),
+            probatio.Required(CONF_SLOTS): self._smart_slots_selector(slot_labels),
+            probatio.Required(CONF_TRANSITION): _TRANSITION_SELECTOR,
+        }
+        values: dict[str, Any] = {
+            CONF_NAME: schedule.name or schedule.key,
+            CONF_SLOTS: [_serialize_slot_for_form(slot) for slot in schedule.slots],
+            CONF_TRANSITION: schedule.transition,
+        }
+        if entity_to_zone := self._zone_light_entities():
+            schema_fields[probatio.Optional(CONF_ZONES)] = EntitySelector(
+                EntitySelectorConfig(include_entities=list(entity_to_zone), multiple=True)
+            )
+            values[CONF_ZONES] = [
+                entity_id
+                for entity_id, zid in entity_to_zone.items()
+                if schedule.key in self._zones[zid].smart_scenes
+            ]
+        schema_fields[probatio.Optional(CONF_DELETE)] = BooleanSelector()
+        suggested = values if user_input is None else {**values, **user_input}
+        return self.async_show_form(
+            step_id="custom_smart_scene",
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema(schema_fields), suggested
+            ),
+            errors=errors,
         )
 
     async def async_step_remove_palettes(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Remove custom palettes from the library."""
+        """Remove custom scenes from the library."""
         errors: dict[str, str] = {}
         if user_input is not None:
+            selected = list(user_input[CONF_PALETTES])
+            smart_ids = [sid for sid in selected if sid in self._manager.custom_smart_scenes]
+            palette_ids = [pid for pid in selected if pid in self._manager.palettes]
+            excluded_smart = set(smart_ids)
             if any(
-                self._manager.is_scene_in_smart_schedules(palette_id)
-                for palette_id in user_input[CONF_PALETTES]
+                self._is_palette_in_remaining_smart_schedules(palette_id, excluded_smart)
+                for palette_id in palette_ids
             ):
                 errors[CONF_PALETTES] = "scene_in_use"
             else:
-                self._delete_custom_palettes(user_input[CONF_PALETTES])
+                self._refresh_zones()
+                await self._async_delete_custom_smart_scenes(smart_ids)
+                self._delete_custom_palettes(palette_ids)
                 return self._async_save()
         schema = probatio.Schema(
             {
-                probatio.Required(CONF_PALETTES): self._palette_selector(
-                    self._custom_palettes, multiple=True
+                probatio.Required(CONF_PALETTES): SelectSelector(
+                    SelectSelectorConfig(options=self._custom_scene_options(), multiple=True)
                 )
             }
         )
@@ -916,6 +1017,17 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         for zone in self._zones.values():
             zone.palettes = [pid for pid in zone.palettes if pid not in removed]
 
+    async def _async_delete_custom_smart_scenes(self, smart_ids: Iterable[str]) -> None:
+        """Delete custom smart scenes via the manager and strip them from local zone copies."""
+        ids = list(smart_ids)
+        if not ids:
+            return
+        removed = set(ids)
+        for smart_id in ids:
+            await self._manager.async_delete_custom_smart_scene(smart_id)
+        for zone in self._zones.values():
+            zone.smart_scenes = [key for key in zone.smart_scenes if key not in removed]
+
     @property
     def _custom_palettes(self) -> list[Palette]:
         """Return the custom palettes of the library."""
@@ -924,6 +1036,44 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             for palette in self._manager.palettes.values()
             if palette.source is PaletteSource.CUSTOM
         ]
+
+    @property
+    def _custom_smart_scenes(self) -> list[SmartSceneSchedule]:
+        """Return the custom 24-hour smart scenes of the library."""
+        return list(self._manager.custom_smart_scenes.values())
+
+    @callback
+    def _custom_scene_options(self) -> list[SelectOptionDict]:
+        """Return all custom palettes and custom 24-hour scenes sorted by display label."""
+        options = [
+            SelectOptionDict(value=palette.palette_id, label=self._manager.palette_name(palette))
+            for palette in self._custom_palettes
+        ]
+        options.extend(
+            SelectOptionDict(value=schedule.key, label=schedule.name or schedule.key)
+            for schedule in self._custom_smart_scenes
+        )
+        return sorted(options, key=lambda option: option["label"].casefold())
+
+    @callback
+    def _is_palette_in_remaining_smart_schedules(
+        self, palette_id: str, excluded_smart_ids: set[str]
+    ) -> bool:
+        """Return whether `palette_id` is used in any schedule outside `excluded_smart_ids`."""
+        if any(
+            slot.scene_key == palette_id
+            for key, schedule in self._manager.custom_smart_scenes.items()
+            if key not in excluded_smart_ids
+            for slot in schedule.slots
+        ):
+            return True
+        return any(
+            slot.scene_key == palette_id
+            for zone in self._manager.zones.values()
+            for smart_key, schedule in zone.smart_scene_schedules.items()
+            if smart_key in zone.smart_scenes and smart_key not in excluded_smart_ids
+            for slot in schedule.slots
+        )
 
     @callback
     def _name_error(
@@ -937,23 +1087,60 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         return None
 
     @callback
+    def _sync_zone_assignment(
+        self,
+        key: str,
+        attr: Literal["palettes", "smart_scenes"],
+        user_input: dict[str, Any],
+    ) -> None:
+        """Update zones' `attr` list from `CONF_ZONES` in `user_input`."""
+        if CONF_ZONES not in user_input:
+            return
+        self._refresh_zones()
+        entity_to_zone = self._zone_light_entities()
+        selected_zones = {
+            entity_to_zone[eid] for eid in user_input[CONF_ZONES] if eid in entity_to_zone
+        }
+        for zone_id in entity_to_zone.values():
+            zone = self._zones[zone_id]
+            offered: list[str] = getattr(zone, attr)
+            if zone_id in selected_zones and key not in offered:
+                offered.append(key)
+                self._dirty_zone_ids.add(zone_id)
+            elif zone_id not in selected_zones and key in offered:
+                setattr(zone, attr, [item for item in offered if item != key])
+                self._dirty_zone_ids.add(zone_id)
+
+    @callback
     def _save_palette_input(
         self, palette: Palette | None, user_input: dict[str, Any], errors: dict[str, str]
     ) -> ConfigFlowResult | None:
-        """Validate and persist a custom palette submission, populating `errors` on failure."""
+        """Validate and persist a static or dynamic custom palette submission."""
         if palette is None and len(self._custom_palettes) >= MAX_CUSTOM_PALETTES:
             errors["base"] = "too_many_palettes"
         name = user_input[CONF_NAME].strip()
         own_id = None if palette is None else palette.palette_id
         if name_err := self._name_error(name, own_id, self._manager.zones.values()):
             errors[CONF_NAME] = name_err
-        try:
-            colors = _resolve_palette_colors(
-                palette, user_input[CONF_COLORS], user_input[CONF_BRIGHTNESS]
+
+        scene_type: str = user_input[CONF_SCENE_TYPE]
+        if scene_type == SCENE_TYPE_STATIC:
+            colors, color_temperature = _resolve_static_palette(
+                palette, user_input[CONF_COLOR], float(user_input[CONF_BRIGHTNESS])
             )
-        except ValueError:
-            errors[CONF_COLORS] = "invalid_colors"
-            colors = []
+            speed = palette.speed if palette is not None else DEFAULT_SPEED
+        else:
+            raw_colors: list[dict[str, Any]] = user_input[CONF_COLORS]
+            if not MIN_DYNAMIC_COLORS <= len(raw_colors) <= MAX_PALETTE_COLORS:
+                errors[CONF_COLORS] = "invalid_dynamic_colors"
+                colors = []
+            else:
+                colors = _resolve_dynamic_palette_colors(palette, raw_colors)
+            color_temperature = (
+                None if palette is None or len(palette.colors) <= 1 else palette.color_temperature
+            )
+            speed = float(user_input[CONF_SPEED])
+
         if errors:
             return None
         palette_id = palette.palette_id if palette else f"custom:{ulid_now()}"
@@ -964,32 +1151,197 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                     name=name,
                     source=PaletteSource.CUSTOM,
                     colors=colors,
-                    speed=user_input[CONF_SPEED],
-                    color_temperature=None if palette is None else palette.color_temperature,
+                    speed=speed,
+                    color_temperature=color_temperature,
                 )
             ]
         )
-        if CONF_ZONES in user_input:
-            self._refresh_zones()
-            entity_to_zone = self._zone_light_entities()
-            selected_zones = {
-                entity_to_zone[eid] for eid in user_input[CONF_ZONES] if eid in entity_to_zone
-            }
-            for zone_id in entity_to_zone.values():
-                zone = self._zones[zone_id]
-                if zone_id in selected_zones and palette_id not in zone.palettes:
-                    zone.palettes.append(palette_id)
-                    self._dirty_zone_ids.add(zone_id)
-                elif zone_id not in selected_zones and palette_id in zone.palettes:
-                    zone.palettes = [pid for pid in zone.palettes if pid != palette_id]
-                    self._dirty_zone_ids.add(zone_id)
+        self._sync_zone_assignment(palette_id, "palettes", user_input)
+        return self._async_save()
+
+    async def _async_save_smart_scene_input(
+        self,
+        schedule: SmartSceneSchedule | None,
+        user_input: dict[str, Any],
+        errors: dict[str, str],
+    ) -> ConfigFlowResult | None:
+        """Validate and persist a custom 24-hour smart scene submission."""
+        if schedule is None and len(self._manager.custom_smart_scenes) >= MAX_CUSTOM_SMART_SCENES:
+            errors["base"] = "too_many_smart_scenes"
+        name = user_input[CONF_NAME].strip()
+        own_key = None if schedule is None else schedule.key
+        if name_err := self._name_error(name, own_key, self._manager.zones.values()):
+            errors[CONF_NAME] = name_err
+
+        transition = _validate_smart_transition_value(user_input[CONF_TRANSITION])
+        if transition is None:
+            errors[CONF_TRANSITION] = "invalid_transition"
+
+        allowed_scenes = {option["value"] for option in self._shared_slot_scene_options()}
+        slots, slot_err = _parse_smart_slots_input(
+            user_input[CONF_SLOTS],
+            allowed_scenes,
+            0 if transition is None else transition,
+            transition_valid=transition is not None,
+        )
+        if slot_err is not None:
+            errors[CONF_SLOTS] = slot_err
+
+        if errors or transition is None or slots is None:
+            return None
+
+        new_schedule = SmartSceneSchedule(
+            key=schedule.key if schedule is not None else f"smart:{ulid_now()}",
+            slots=slots,
+            transition=transition,
+            name=name,
+        )
+        await self._manager.async_save_custom_smart_scene(
+            "", new_schedule, add_to_zone=False, add_to_all_zones=False
+        )
+        self._sync_zone_assignment(new_schedule.key, "smart_scenes", user_input)
         return self._async_save()
 
     @callback
-    def _async_palette_form(
+    def _smart_slots_selector(self, slot_labels: dict[str, str]) -> ObjectSelector:
+        """Return the `ObjectSelector` for editing custom 24-hour schedule slots."""
+        return ObjectSelector(
+            ObjectSelectorConfig(
+                multiple=True,
+                translation_key="smart_slot",
+                label_field=CONF_SCENE,
+                description_field=CONF_KIND,
+                fields={
+                    CONF_KIND: ObjectSelectorField(
+                        selector=SelectSelector(
+                            SelectSelectorConfig(
+                                options=[
+                                    SelectOptionDict(
+                                        value=kind.value, label=slot_labels[kind.value]
+                                    )
+                                    for kind in TimeSlotKind
+                                ],
+                                translation_key="slot_kind",
+                            )
+                        ),
+                        required=True,
+                        default=TimeSlotKind.TIME.value,
+                    ),
+                    CONF_TIME: ObjectSelectorField(selector=TimeSelector(), required=False),
+                    CONF_OFFSET_MINUTES: ObjectSelectorField(
+                        selector=NumberSelector(
+                            NumberSelectorConfig(
+                                min=-MAX_SOLAR_OFFSET_MINUTES,
+                                max=MAX_SOLAR_OFFSET_MINUTES,
+                                step=1,
+                                unit_of_measurement="min",
+                                mode=NumberSelectorMode.BOX,
+                            )
+                        ),
+                        required=False,
+                        default=0,
+                    ),
+                    CONF_SCENE: ObjectSelectorField(
+                        selector=SelectSelector(
+                            SelectSelectorConfig(options=self._shared_slot_scene_options())
+                        ),
+                        required=True,
+                    ),
+                },
+            )
+        )
+
+    @callback
+    def _custom_scene_schema(
+        self, palette: Palette | None, *, slot_labels: dict[str, str] | None = None
+    ) -> probatio.Schema:
+        """Build the conditional custom scene schema for `add_palette` or `palette`."""
+        type_options = (
+            [SCENE_TYPE_STATIC, SCENE_TYPE_DYNAMIC, SCENE_TYPE_SMART]
+            if slot_labels is not None
+            else [SCENE_TYPE_STATIC, SCENE_TYPE_DYNAMIC]
+        )
+        initial_type = (
+            SCENE_TYPE_STATIC if palette is None or len(palette.colors) <= 1 else SCENE_TYPE_DYNAMIC
+        )
+        static_visible: FieldCondition = {"field": CONF_SCENE_TYPE, "value": SCENE_TYPE_STATIC}
+        dynamic_visible: FieldCondition = {"field": CONF_SCENE_TYPE, "value": SCENE_TYPE_DYNAMIC}
+        fields: dict[Any, Any] = {
+            data_entry_flow.Required(CONF_SCENE_TYPE, default=initial_type): SelectSelector(
+                SelectSelectorConfig(
+                    options=type_options,
+                    mode=SelectSelectorMode.LIST,
+                    translation_key="scene_type",
+                )
+            ),
+            probatio.Required(CONF_NAME): TextSelector(),
+            data_entry_flow.Required(CONF_COLOR, visible=static_visible): _static_color_selector(),
+            data_entry_flow.Required(CONF_BRIGHTNESS, visible=static_visible): _BRIGHTNESS_SELECTOR,
+            data_entry_flow.Required(
+                CONF_COLORS, visible=dynamic_visible
+            ): _dynamic_colors_selector(),
+            data_entry_flow.Required(CONF_SPEED, visible=dynamic_visible): NumberSelector(
+                NumberSelectorConfig(min=0, max=1, step=0.01, mode=NumberSelectorMode.SLIDER)
+            ),
+        }
+        if slot_labels is not None:
+            smart_visible: FieldCondition = {"field": CONF_SCENE_TYPE, "value": SCENE_TYPE_SMART}
+            fields[data_entry_flow.Required(CONF_SLOTS, visible=smart_visible)] = (
+                self._smart_slots_selector(slot_labels)
+            )
+            fields[data_entry_flow.Required(CONF_TRANSITION, visible=smart_visible)] = (
+                _TRANSITION_SELECTOR
+            )
+        if entity_to_zone := self._zone_light_entities():
+            fields[probatio.Optional(CONF_ZONES)] = EntitySelector(
+                EntitySelectorConfig(include_entities=list(entity_to_zone), multiple=True)
+            )
+        if palette is not None:
+            fields[probatio.Optional(CONF_DELETE)] = BooleanSelector()
+        return probatio.Schema(fields)
+
+    @callback
+    def _custom_scene_defaults(self, palette: Palette | None) -> dict[str, Any]:
+        """Return suggested values for all branches of `add_palette` or `palette`."""
+        entity_to_zone = self._zone_light_entities()
+        if palette is None:
+            defaults: dict[str, Any] = {
+                CONF_SCENE_TYPE: SCENE_TYPE_STATIC,
+                CONF_COLOR: list(_DEFAULT_STATIC_RGB),
+                CONF_BRIGHTNESS: STATIC_DEFAULT_BRIGHTNESS,
+                CONF_COLORS: [dict(item) for item in _DEFAULT_DYNAMIC_COLORS],
+                CONF_SPEED: DEFAULT_SPEED,
+                CONF_SLOTS: [
+                    _serialize_slot_for_form(slot) for slot in SMART_SCENES["natural_light"].slots
+                ],
+                CONF_TRANSITION: DEFAULT_SMART_TRANSITION,
+            }
+            if entity_to_zone:
+                defaults[CONF_ZONES] = []
+            return defaults
+
+        defaults = {
+            CONF_SCENE_TYPE: (
+                SCENE_TYPE_STATIC if len(palette.colors) <= 1 else SCENE_TYPE_DYNAMIC
+            ),
+            CONF_NAME: palette.name,
+            CONF_COLOR: _static_color_suggested_value(palette),
+            CONF_BRIGHTNESS: palette.colors[0].brightness,
+            CONF_COLORS: _dynamic_colors_suggested_value(palette),
+            CONF_SPEED: palette.speed,
+        }
+        if entity_to_zone:
+            defaults[CONF_ZONES] = [
+                entity_id
+                for entity_id, zid in entity_to_zone.items()
+                if palette.palette_id in self._zones[zid].palettes
+            ]
+        return defaults
+
+    async def _async_custom_scene_form(
         self, step_id: str, palette: Palette | None, user_input: dict[str, Any] | None
     ) -> ConfigFlowResult:
-        """Show and handle the form of a custom palette."""
+        """Show and handle the unified form for adding or editing a custom scene."""
         errors: dict[str, str] = {}
         if user_input is not None:
             if palette is not None and user_input.get(CONF_DELETE):
@@ -998,43 +1350,21 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                 else:
                     self._delete_custom_palettes([palette.palette_id])
                     return self._async_save()
+            elif palette is None and user_input.get(CONF_SCENE_TYPE) == SCENE_TYPE_SMART:
+                if result := await self._async_save_smart_scene_input(None, user_input, errors):
+                    return result
             elif result := self._save_palette_input(palette, user_input, errors):
                 return result
         else:
             self._refresh_zones()
-        schema = PALETTE_SCHEMA
-        values: dict[str, Any] = {
-            CONF_SPEED: DEFAULT_SPEED,
-            CONF_BRIGHTNESS: DEFAULT_BRIGHTNESS,
-        }
-        if palette is not None:
-            schema = schema.extend({probatio.Optional(CONF_DELETE): BooleanSelector()})
-            values = {
-                CONF_NAME: palette.name,
-                CONF_COLORS: _colors_text(palette),
-                CONF_SPEED: palette.speed,
-                CONF_BRIGHTNESS: palette.colors[0].brightness,
-            }
-        if entity_to_zone := self._zone_light_entities():
-            schema = schema.extend(
-                {
-                    probatio.Optional(CONF_ZONES): EntitySelector(
-                        EntitySelectorConfig(include_entities=list(entity_to_zone), multiple=True)
-                    )
-                }
-            )
-            values[CONF_ZONES] = (
-                []
-                if palette is None
-                else [
-                    entity_id
-                    for entity_id, zid in entity_to_zone.items()
-                    if palette.palette_id in self._zones[zid].palettes
-                ]
-            )
+
+        slot_labels = await self._async_slot_translations() if palette is None else None
+        schema = self._custom_scene_schema(palette, slot_labels=slot_labels)
+        defaults = self._custom_scene_defaults(palette)
+        suggested = defaults if user_input is None else {**defaults, **user_input}
         return self.async_show_form(
             step_id=step_id,
-            data_schema=self.add_suggested_values_to_schema(schema, user_input or values),
+            data_schema=self.add_suggested_values_to_schema(schema, suggested),
             errors=errors,
         )
 
@@ -1142,8 +1472,17 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                         translation_key="slot_kind",
                     )
                 ),
-                probatio.Optional(CONF_TIME): TimeSelector(),
-                probatio.Optional(CONF_OFFSET_MINUTES): NumberSelector(
+                data_entry_flow.Optional(
+                    CONF_TIME, visible={"field": CONF_KIND, "value": TimeSlotKind.TIME.value}
+                ): TimeSelector(),
+                data_entry_flow.Optional(
+                    CONF_OFFSET_MINUTES,
+                    visible={
+                        "field": CONF_KIND,
+                        "operator": ConditionOperator.NOT_EQ,
+                        "value": TimeSlotKind.TIME.value,
+                    },
+                ): NumberSelector(
                     NumberSelectorConfig(
                         min=-MAX_SOLAR_OFFSET_MINUTES,
                         max=MAX_SOLAR_OFFSET_MINUTES,
@@ -1152,9 +1491,14 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                         mode=NumberSelectorMode.BOX,
                     )
                 ),
-                probatio.Optional(CONF_AFTER_SLOT): SelectSelector(
-                    SelectSelectorConfig(options=after_options)
-                ),
+                data_entry_flow.Optional(
+                    CONF_AFTER_SLOT,
+                    visible={
+                        "field": CONF_KIND,
+                        "operator": ConditionOperator.NOT_EQ,
+                        "value": TimeSlotKind.TIME.value,
+                    },
+                ): SelectSelector(SelectSelectorConfig(options=after_options)),
                 probatio.Required(CONF_SCENE): SelectSelector(
                     SelectSelectorConfig(options=scene_options)
                 ),
@@ -1220,6 +1564,16 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         return values
 
     @callback
+    def _shared_slot_scene_options(self) -> list[SelectOptionDict]:
+        """Return shared standard whites and palettes allowed in custom 24-hour slots."""
+        standard = [
+            SelectOptionDict(value=key, label=label)
+            for key, label in self._manager.standard_scene_names().items()
+        ]
+        palettes = self._palette_options(self._manager.palettes.values())
+        return [*standard, *palettes]
+
+    @callback
     def _slot_scene_options(self, zone: ZoneConfig) -> list[SelectOptionDict]:
         """Return the closed union of scenes allowed as smart scene slot targets."""
         standard = [
@@ -1240,6 +1594,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             )
             prefix = f"component.{DOMAIN}.selector."
             self._slot_translations = {
+                "time": translations.get(f"{prefix}slot_kind.options.time", "Fixed time"),
                 "sunrise": translations.get(f"{prefix}slot_kind.options.sunrise", "Sunrise"),
                 "sunset": translations.get(f"{prefix}slot_kind.options.sunset", "Sunset"),
                 "start": translations.get(f"{prefix}after_slot.options.start", "Start of day"),
@@ -1476,38 +1831,228 @@ def _place_slot(
     return (*remaining[:index], slot, *remaining[index:])
 
 
-def _resolve_palette_colors(
-    palette: Palette | None, colors_text: str, brightness: float
-) -> list[PaletteColor]:
-    """Return palette colours, preserving exact xy and per-colour brightness when unchanged."""
-    if palette is not None and colors_text == _colors_text(palette):
-        if brightness == palette.colors[0].brightness:
-            return list(palette.colors)
-        return [PaletteColor(color.x, color.y, brightness) for color in palette.colors]
-    return [PaletteColor(x, y, brightness) for x, y in _parse_colors(colors_text)]
+def _serialized_selector(selector: Selector[Any]) -> dict[str, Any]:
+    """Return the serialized inner selector dict for `ChooseSelectorChoiceConfig`."""
+    return dict(selector.serialize()["selector"])
 
 
-def _parse_colors(text: str) -> list[tuple[float, float]]:
-    """
-    Return the CIE xy of a list of hex RGB colours.
+def _static_color_selector() -> ChooseSelector:
+    """Return the RGB or Kelvin colour selector for static custom scenes."""
+    return ChooseSelector(
+        ChooseSelectorConfig(
+            translation_key="static_color",
+            choices={
+                "color": ChooseSelectorChoiceConfig(
+                    selector=_serialized_selector(ColorRGBSelector())
+                ),
+                "color_temp": ChooseSelectorChoiceConfig(
+                    selector=_serialized_selector(
+                        ColorTempSelector(
+                            ColorTempSelectorConfig(
+                                unit=ColorTempSelectorUnit.KELVIN,
+                                min=MIN_KELVIN,
+                                max=MAX_KELVIN,
+                            )
+                        )
+                    )
+                ),
+            },
+        )
+    )
 
-    :param text: 1..9 colours (2+ animate) like `#ff8800`, separated by commas or spaces.
-    :raises ValueError: The text is not such a list.
-    """
-    tokens = [token for token in re.split(r"[,\s]+", text) if token]
-    matches = [_HEX_COLOR.fullmatch(token) for token in tokens]
-    if not MIN_PALETTE_COLORS <= len(tokens) <= MAX_PALETTE_COLORS or not all(matches):
-        raise ValueError(text)
+
+def _dynamic_colors_selector() -> ObjectSelector:
+    """Return the repeatable RGB + brightness selector for dynamic custom scenes."""
+    return ObjectSelector(
+        ObjectSelectorConfig(
+            multiple=True,
+            translation_key="palette_color",
+            fields={
+                CONF_COLOR: ObjectSelectorField(
+                    selector=ColorRGBSelector(),
+                    required=True,
+                    default=[255, 178, 94],
+                ),
+                CONF_BRIGHTNESS: ObjectSelectorField(
+                    selector=_BRIGHTNESS_SELECTOR,
+                    required=True,
+                    default=DEFAULT_BRIGHTNESS,
+                ),
+            },
+        )
+    )
+
+
+def _serialize_slot_for_form(slot: SmartSceneSlot) -> dict[str, Any]:
+    """Serialize one `SmartSceneSlot` into a form dict for `ObjectSelector`."""
+    data: dict[str, Any] = {
+        CONF_KIND: slot.kind.value,
+        CONF_SCENE: slot.scene_key,
+    }
+    if slot.kind is TimeSlotKind.TIME:
+        data[CONF_TIME] = f"{slot.hour:02d}:{slot.minute:02d}:00"
+    else:
+        data[CONF_OFFSET_MINUTES] = slot.offset_minutes
+    return data
+
+
+def _static_color_suggested_value(palette: Palette) -> int | list[int]:
+    """Return the initial Kelvin or RGB suggested value for editing a palette in static mode."""
+    if (
+        palette.color_temperature is not None
+        and len(palette.colors) == 1
+        and MIN_KELVIN
+        <= (kelvin := color_temperature_mired_to_kelvin(palette.color_temperature.mirek))
+        <= MAX_KELVIN
+    ):
+        return kelvin
+    return list(color_xy_to_RGB(palette.colors[0].x, palette.colors[0].y))
+
+
+def _dynamic_colors_suggested_value(palette: Palette) -> list[dict[str, Any]]:
+    """Return the initial `ObjectSelector` rows for editing a palette in dynamic mode."""
+    if len(palette.colors) >= MIN_DYNAMIC_COLORS:
+        return [
+            {
+                CONF_COLOR: list(color_xy_to_RGB(color.x, color.y)),
+                CONF_BRIGHTNESS: color.brightness,
+            }
+            for color in palette.colors
+        ]
+    first = palette.colors[0]
     return [
-        color_RGB_to_xy(*bytes.fromhex(match.group(1))) for match in matches if match is not None
+        {
+            CONF_COLOR: list(color_xy_to_RGB(first.x, first.y)),
+            CONF_BRIGHTNESS: first.brightness,
+        },
+        {CONF_COLOR: [138, 77, 255], CONF_BRIGHTNESS: STATIC_DEFAULT_BRIGHTNESS},
     ]
 
 
-def _colors_text(palette: Palette) -> str:
-    """Return the colours of a palette as the hex RGB list shown in the form."""
-    return ", ".join(_hex(color) for color in palette.colors)
+def _resolve_static_palette(
+    palette: Palette | None,
+    raw_color: list[int] | float,
+    brightness: float,
+) -> tuple[list[PaletteColor], ColorTemperature | None]:
+    """Resolve a static RGB or Kelvin selection into `(colors, color_temperature)`."""
+    if isinstance(raw_color, list):
+        if (
+            palette is not None
+            and palette.colors
+            and list(color_xy_to_RGB(palette.colors[0].x, palette.colors[0].y)) == raw_color
+        ):
+            x, y = palette.colors[0].x, palette.colors[0].y
+            color_temp = (
+                ColorTemperature(mirek=palette.color_temperature.mirek, brightness=brightness)
+                if palette.color_temperature is not None
+                else None
+            )
+        else:
+            x, y = color_RGB_to_xy(raw_color[0], raw_color[1], raw_color[2])
+            color_temp = None
+    else:
+        kelvin = round(raw_color)
+        red, green, blue = color_temperature_to_rgb(kelvin)
+        x, y = color_RGB_to_xy(round(red), round(green), round(blue))
+        color_temp = ColorTemperature(
+            mirek=color_temperature_kelvin_to_mired(kelvin),
+            brightness=brightness,
+        )
+    return [PaletteColor(x, y, brightness)], color_temp
 
 
-def _hex(color: PaletteColor) -> str:
-    """Return a palette colour as hex RGB."""
-    return "#{:02x}{:02x}{:02x}".format(*color_xy_to_RGB(color.x, color.y))
+def _resolve_dynamic_palette_colors(
+    palette: Palette | None,
+    raw_colors: list[dict[str, Any]],
+) -> list[PaletteColor]:
+    """Resolve dynamic `ObjectSelector` colour rows, preserving exact xy when RGB is unchanged."""
+    colors: list[PaletteColor] = []
+    for index, item in enumerate(raw_colors):
+        rgb: list[int] = item[CONF_COLOR]
+        brightness = float(item[CONF_BRIGHTNESS])
+        if (
+            palette is not None
+            and index < len(palette.colors)
+            and list(color_xy_to_RGB(palette.colors[index].x, palette.colors[index].y)) == rgb
+        ):
+            x, y = palette.colors[index].x, palette.colors[index].y
+        else:
+            x, y = color_RGB_to_xy(rgb[0], rgb[1], rgb[2])
+        colors.append(PaletteColor(x, y, brightness))
+    return colors
+
+
+def _validate_smart_transition_value(raw_transition: object) -> int | None:
+    """Return an integer transition in `0..MAX_SMART_TRANSITION`, or None if invalid."""
+    if (
+        isinstance(raw_transition, bool)
+        or not isinstance(raw_transition, int | float)
+        or not math.isfinite(raw_transition)
+        or not float(raw_transition).is_integer()
+    ):
+        return None
+    transition = round(raw_transition)
+    return transition if 0 <= transition <= MAX_SMART_TRANSITION else None
+
+
+def _parse_one_smart_slot(
+    item: dict[str, Any], allowed_scenes: set[str]
+) -> tuple[SmartSceneSlot | None, str | None]:
+    """Parse and validate a single `ObjectSelector` slot row."""
+    slot: SmartSceneSlot | None = None
+    error: str | None = None
+    try:
+        kind = TimeSlotKind(item[CONF_KIND])
+    except ValueError:
+        return None, "invalid_slot"
+
+    scene_key = str(item.get(CONF_SCENE, ""))
+    if scene_key not in allowed_scenes:
+        error = "invalid_scene"
+    elif kind is TimeSlotKind.TIME:
+        raw_time = item.get(CONF_TIME)
+        if not raw_time:
+            error = "invalid_time"
+        else:
+            try:
+                parsed_time = cv.time(raw_time)
+            except probatio.Invalid:
+                error = "invalid_time"
+            else:
+                slot = SmartSceneSlot(
+                    TimeSlotKind.TIME, scene_key, parsed_time.hour, parsed_time.minute
+                )
+    else:
+        raw_offset = item.get(CONF_OFFSET_MINUTES, 0)
+        if (
+            isinstance(raw_offset, bool)
+            or not isinstance(raw_offset, int | float)
+            or not -MAX_SOLAR_OFFSET_MINUTES
+            <= (offset := round(raw_offset))
+            <= MAX_SOLAR_OFFSET_MINUTES
+        ):
+            error = "invalid_slot"
+        else:
+            slot = SmartSceneSlot(kind, scene_key, offset_minutes=offset)
+    return slot, error
+
+
+def _parse_smart_slots_input(
+    raw_slots: list[dict[str, Any]],
+    allowed_scenes: set[str],
+    transition: int,
+    *,
+    transition_valid: bool = True,
+) -> tuple[tuple[SmartSceneSlot, ...] | None, str | None]:
+    """Parse and validate `ObjectSelector` slot rows against schedule rules."""
+    parsed: list[SmartSceneSlot] = []
+    for item in raw_slots:
+        slot, err = _parse_one_smart_slot(item, allowed_scenes)
+        if err is not None or slot is None:
+            return None, err
+        parsed.append(slot)
+    slots = tuple(parsed)
+    effective_transition = transition if transition_valid else 0
+    if (err := smart_schedule_error(slots, effective_transition)) is not None:
+        return None, err
+    return slots, None

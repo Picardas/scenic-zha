@@ -349,7 +349,15 @@ async def test_names_are_unique(hass: HomeAssistant, loaded: MockConfigEntry) ->
     )
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {"name": "Evening", "colors": "#ff0000 #00ff00", "speed": 0.4, "brightness": 50},
+        {
+            "scene_type": "dynamic",
+            "name": "Evening",
+            "colors": [
+                {"color": [255, 0, 0], "brightness": 50},
+                {"color": [0, 255, 0], "brightness": 50},
+            ],
+            "speed": 0.4,
+        },
     )
     assert result["errors"] == {"name": "name_taken"}
 

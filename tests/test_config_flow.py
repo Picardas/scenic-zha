@@ -6,10 +6,19 @@ from unittest.mock import patch
 
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import (
+    FlowResultType,
+    InvalidData,
+    add_visible_conditions_to_serialized_schema,
+)
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.selector import EntitySelector
+from homeassistant.util.color import (
+    color_temperature_kelvin_to_mired,
+    color_temperature_mired_to_kelvin,
+)
+import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 
@@ -19,18 +28,24 @@ from custom_components.zha_scenes.const import (
     CONF_CORRECTIONS,
     CONF_DEFAULT_SCENES,
     CONF_ZONES,
+    DEFAULT_SPEED,
     DOMAIN,
 )
 from custom_components.zha_scenes.manager import zone_stored_scene_ids
 from custom_components.zha_scenes.models import (
+    DEFAULT_SMART_TRANSITION,
     DEFAULT_ZONE_SCENES,
     DEFAULT_ZONE_STANDARD_SCENES,
     EFFECT_KEYS,
     SMART_SCENE_KEYS,
     STANDARD_SCENE_KEYS,
     CapturedScene,
+    ColorTemperature,
     LampKind,
     PaletteSource,
+    SmartSceneSchedule,
+    SmartSceneSlot,
+    TimeSlotKind,
     ZoneConfig,
 )
 
@@ -69,10 +84,14 @@ async def test_custom_palette_add_edit_delete(
     hass: HomeAssistant, empty_entry: MockConfigEntry
 ) -> None:
     manager = empty_entry.runtime_data
+    two_colors = [
+        {"color": [255, 0, 0], "brightness": 50},
+        {"color": [0, 255, 0], "brightness": 50},
+    ]
     result = await _menu(hass, empty_entry, "add_palette")
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {"name": "Mine", "colors": "#ff0000 #00ff00", "speed": 0.4, "brightness": 50},
+        {"scene_type": "dynamic", "name": "Mine", "colors": two_colors, "speed": 0.4},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     (created,) = (p for p in manager.palettes.values() if p.source is PaletteSource.CUSTOM)
@@ -87,43 +106,47 @@ async def test_custom_palette_add_edit_delete(
     assert result["step_id"] == "palette"
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {"name": "Mine", "colors": "bad", "speed": 0.4, "brightness": 50},
+        {
+            "scene_type": "dynamic",
+            "name": "Mine",
+            "colors": [{"color": [255, 0, 0], "brightness": 50}],
+            "speed": 0.4,
+        },
     )
-    assert result["errors"] == {"colors": "invalid_colors"}
-    # zones list palettes by name, so the name of another palette is refused
+    assert result["errors"] == {"colors": "invalid_dynamic_colors"}
+    # zones list palettes by name, so taken palette, standard or effect names are refused
+    for taken in ("blossom", "relax", "candle"):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {"scene_type": "dynamic", "name": taken, "colors": two_colors, "speed": 0.4},
+        )
+        assert result["errors"] == {"name": "name_taken"}
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {"name": "blossom", "colors": "#ff0000,#0000ff", "speed": 0.4, "brightness": 50},
-    )
-    assert result["errors"] == {"name": "name_taken"}
-    # nor the name of a standard scene
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {"name": "relax", "colors": "#ff0000,#0000ff", "speed": 0.4, "brightness": 50},
-    )
-    assert result["errors"] == {"name": "name_taken"}
-    # nor the name of a Hue effect
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {"name": "candle", "colors": "#ff0000,#0000ff", "speed": 0.4, "brightness": 50},
-    )
-    assert result["errors"] == {"name": "name_taken"}
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {"name": "Renamed", "colors": "#ff0000,#0000ff,#00ff00", "speed": 1, "brightness": 20},
+        {
+            "scene_type": "dynamic",
+            "name": "Renamed",
+            "colors": [
+                {"color": [255, 0, 0], "brightness": 20},
+                {"color": [0, 0, 255], "brightness": 20},
+                {"color": [0, 255, 0], "brightness": 20},
+            ],
+            "speed": 1,
+        },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     edited = manager.palettes[created.palette_id]
     assert (edited.name, len(edited.colors), edited.speed) == ("Renamed", 3, 1)
 
-    # saving the colours as shown keeps them exactly; hex RGB would shift them
+    # saving the colours as shown keeps them exactly; RGB conversion would shift them
     result = await _menu(hass, empty_entry, "edit_palette")
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"palette": created.palette_id}
     )
     shown = get_schema_suggested_value(result["data_schema"].schema, "colors")
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"name": "Renamed", "colors": shown, "speed": 0.5, "brightness": 20}
+        result["flow_id"],
+        {"scene_type": "dynamic", "name": "Renamed", "colors": shown, "speed": 0.5},
     )
     assert [c.xy for c in manager.palettes[created.palette_id].colors] == [
         c.xy for c in edited.colors
@@ -136,10 +159,10 @@ async def test_custom_palette_add_edit_delete(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
+            "scene_type": "dynamic",
             "name": "Renamed",
-            "colors": "#ff0000,#0000ff",
+            "colors": two_colors,
             "speed": 1,
-            "brightness": 20,
             "delete": True,
         },
     )
@@ -474,6 +497,10 @@ def test_menu_titles_take_no_placeholders(language: str) -> None:
         for step_id, step in steps
         if "menu_options" in step and "{" in step.get("title", "")
     ]
+    for sel in translations.get("selector", {}).values():
+        for field_meta in sel.get("fields", {}).values():
+            assert isinstance(field_meta, dict)
+            assert isinstance(field_meta.get("name"), str)
 
 
 def test_stored_scene_ids_keeps_standard_scenes_used_by_smart_scenes() -> None:
@@ -553,30 +580,29 @@ async def test_palette_edit_preserves_per_colour_brightness_and_ct(
         result["flow_id"], {"palette": original.palette_id}
     )
     shown_colors = get_schema_suggested_value(result["data_schema"].schema, "colors")
-    shown_brightness = get_schema_suggested_value(result["data_schema"].schema, "brightness")
-    assert shown_brightness == original.colors[0].brightness
+    assert [row["brightness"] for row in shown_colors] == [c.brightness for c in original.colors]
 
     # empty/whitespace and over-length names are rejected
     for bad_name in ("   ", "x" * 51):
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
             {
+                "scene_type": "dynamic",
                 "name": bad_name,
                 "colors": shown_colors,
                 "speed": original.speed,
-                "brightness": shown_brightness,
             },
         )
         assert result["errors"] == {"name": "invalid_name"}
 
-    # unchanged colour text and brightness preserve per-colour brightness and color_temperature
+    # unchanged colour rows preserve per-colour brightness, exact xy and color_temperature
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
+            "scene_type": "dynamic",
             "name": "  Warm Glow  ",
             "colors": shown_colors,
             "speed": 0.7,
-            "brightness": shown_brightness,
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -587,20 +613,24 @@ async def test_palette_edit_preserves_per_colour_brightness_and_ct(
     assert edited.color_temperature == original.color_temperature
     assert edited.speed == 0.7
 
-    # changing brightness updates colours uniformly while still keeping exact xy and ct
+    # updating per-colour brightness still keeps exact xy and color_temperature
     result = await _menu(hass, empty_entry, "edit_palette")
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"palette": original.palette_id}
     )
+    updated_rows = [
+        {"color": row["color"], "brightness": bri}
+        for row, bri in zip(shown_colors, (45, 55, 65), strict=True)
+    ]
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {"name": "Warm Glow", "colors": shown_colors, "speed": 0.7, "brightness": 45},
+        {"scene_type": "dynamic", "name": "Warm Glow", "colors": updated_rows, "speed": 0.7},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     recolored = empty_entry.runtime_data.palettes[original.palette_id]
     assert [c.xy for c in recolored.colors] == [c.xy for c in original.colors]
-    assert [c.brightness for c in recolored.colors] == [45, 45, 45]
+    assert [c.brightness for c in recolored.colors] == [45, 55, 65]
     assert recolored.color_temperature == original.color_temperature
 
     # creating another palette when at MAX_CUSTOM_PALETTES is rejected
@@ -608,7 +638,15 @@ async def test_palette_edit_preserves_per_colour_brightness_and_ct(
         result = await _menu(hass, empty_entry, "add_palette")
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
-            {"name": "Extra", "colors": "#ff0000,#00ff00", "speed": 0.5, "brightness": 80},
+            {
+                "scene_type": "dynamic",
+                "name": "Extra",
+                "colors": [
+                    {"color": [255, 0, 0], "brightness": 80},
+                    {"color": [0, 255, 0], "brightness": 80},
+                ],
+                "speed": 0.5,
+            },
         )
     assert result["errors"] == {"base": "too_many_palettes"}
 
@@ -662,10 +700,13 @@ async def test_custom_palette_zone_assignment(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
+            "scene_type": "dynamic",
             "name": "Mine",
-            "colors": "#ff0000,#00ff00",
+            "colors": [
+                {"color": [255, 0, 0], "brightness": 50},
+                {"color": [0, 255, 0], "brightness": 50},
+            ],
             "speed": 0.4,
-            "brightness": 50,
             "zones": ["light.zone_two"],
         },
     )
@@ -692,10 +733,10 @@ async def test_custom_palette_zone_assignment(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
+            "scene_type": "dynamic",
             "name": "Mine",
             "colors": shown_colors,
             "speed": 0.4,
-            "brightness": 50,
             "zones": ["light.zone_group"],
         },
     )
@@ -860,3 +901,337 @@ async def _default_flow(
     hass: HomeAssistant, entry: MockConfigEntry, *inputs: dict[str, object]
 ) -> dict:
     return await _flow_steps(await _menu(hass, entry, "default_scenes"), hass, *inputs)
+
+
+def _serialized_visible_map(result: dict) -> dict[str, object]:
+    schema = result["data_schema"]
+    serialized = probatio.to_field_list(schema, custom_serializer=cv.custom_serializer)
+    add_visible_conditions_to_serialized_schema(schema, serialized)
+    return {field["name"]: field["visible"] for field in serialized if "visible" in field}
+
+
+async def test_static_rgb_kelvin_and_static_dynamic_conversion(
+    hass: HomeAssistant, empty_entry: MockConfigEntry
+) -> None:
+    manager = empty_entry.runtime_data
+    result = await _menu(hass, empty_entry, "add_palette")
+    assert _serialized_visible_map(result) == {
+        "color": {"field": "scene_type", "value": "static"},
+        "brightness": {"field": "scene_type", "value": "static"},
+        "colors": {"field": "scene_type", "value": "dynamic"},
+        "speed": {"field": "scene_type", "value": "dynamic"},
+        "slots": {"field": "scene_type", "value": "smart"},
+        "transition": {"field": "scene_type", "value": "smart"},
+    }
+    await _finish_flow(
+        result,
+        hass,
+        {
+            "scene_type": "static",
+            "name": "Amber",
+            "color": {"active_choice": "color", "color": [255, 120, 40]},
+            "brightness": 60,
+        },
+    )
+    (created,) = (p for p in manager.palettes.values() if p.source is PaletteSource.CUSTOM)
+    assert (len(created.colors), created.colors[0].brightness, created.speed) == (
+        1,
+        60.0,
+        DEFAULT_SPEED,
+    )
+    assert created.color_temperature is None
+    orig_xy = created.colors[0].xy
+
+    # Editing static RGB keeping shown RGB preserves exact xy; switching to Kelvin stores CT
+    edit_res = await _flow_steps(
+        await _menu(hass, empty_entry, "edit_palette"), hass, {"palette": created.palette_id}
+    )
+    assert _serialized_visible_map(edit_res) == {
+        "color": {"field": "scene_type", "value": "static"},
+        "brightness": {"field": "scene_type", "value": "static"},
+        "colors": {"field": "scene_type", "value": "dynamic"},
+        "speed": {"field": "scene_type", "value": "dynamic"},
+    }
+    schema = edit_res["data_schema"].schema
+    assert get_schema_suggested_value(schema, "scene_type") == "static"
+    shown_rgb = get_schema_suggested_value(schema, "color")
+    await _finish_flow(
+        edit_res,
+        hass,
+        {"scene_type": "static", "name": "Amber", "color": shown_rgb, "brightness": 40},
+    )
+    assert manager.palettes[created.palette_id].colors[0].xy == orig_xy
+    assert manager.palettes[created.palette_id].colors[0].brightness == 40.0
+
+    await _finish_flow(
+        await _flow_steps(
+            await _menu(hass, empty_entry, "edit_palette"), hass, {"palette": created.palette_id}
+        ),
+        hass,
+        {
+            "scene_type": "static",
+            "name": "Amber",
+            "color": {"active_choice": "color_temp", "color_temp": 2700},
+            "brightness": 85,
+        },
+    )
+    kelvin_palette = manager.palettes[created.palette_id]
+    expected_mirek = color_temperature_kelvin_to_mired(2700)
+    assert kelvin_palette.color_temperature == ColorTemperature(
+        mirek=expected_mirek, brightness=85.0
+    )
+
+    # Re-opening Kelvin static pre-populates Kelvin + 2-row seed; converting -> Dynamic clears CT
+    reopen = await _flow_steps(
+        await _menu(hass, empty_entry, "edit_palette"), hass, {"palette": created.palette_id}
+    )
+    assert get_schema_suggested_value(
+        reopen["data_schema"].schema, "color"
+    ) == color_temperature_mired_to_kelvin(expected_mirek)
+    assert len(get_schema_suggested_value(reopen["data_schema"].schema, "colors")) == 2
+    await _finish_flow(
+        reopen,
+        hass,
+        {
+            "scene_type": "dynamic",
+            "name": "Amber",
+            "colors": [
+                {"color": [255, 0, 0], "brightness": 70},
+                {"color": [0, 0, 255], "brightness": 90},
+            ],
+            "speed": 0.45,
+        },
+    )
+    dyn = manager.palettes[created.palette_id]
+    assert (len(dyn.colors), dyn.speed, dyn.color_temperature) == (2, 0.45, None)
+
+    # Convert back Dynamic -> Static preserving exact first xy
+    first_xy = dyn.colors[0].xy
+    back = await _flow_steps(
+        await _menu(hass, empty_entry, "edit_palette"), hass, {"palette": created.palette_id}
+    )
+    assert get_schema_suggested_value(back["data_schema"].schema, "scene_type") == "dynamic"
+    shown_first_rgb = get_schema_suggested_value(back["data_schema"].schema, "color")
+    await _finish_flow(
+        back,
+        hass,
+        {"scene_type": "static", "name": "Amber", "color": shown_first_rgb, "brightness": 55},
+    )
+    back_static = manager.palettes[created.palette_id]
+    assert (
+        len(back_static.colors),
+        back_static.colors[0].xy,
+        back_static.colors[0].brightness,
+    ) == (
+        1,
+        first_xy,
+        55.0,
+    )
+
+
+async def test_custom_smart_scene_configure_crud_and_validation(
+    hass: HomeAssistant, loaded: MockConfigEntry
+) -> None:
+    manager = loaded.runtime_data
+    manager.zones[ZONE_ID].captured_scenes.append(
+        CapturedScene(key="captured:local", name="Local", scene_id=0x20, lamps={})
+    )
+    result = await _menu(hass, loaded, "add_palette")
+    slots_sel = schema_field(result, "slots")
+    slot_scenes = {
+        opt["value"] for opt in slots_sel.config["fields"]["scene"]["selector"].config["options"]
+    }
+    assert {"captured:local", "custom:a", "relax"} & slot_scenes == {"custom:a", "relax"}
+    kind_options = slots_sel.config["fields"]["kind"]["selector"].config["options"]
+    assert kind_options[0] == {"value": "time", "label": "Fixed time"}
+
+    t_08 = {"kind": "time", "time": "08:00", "scene": "relax"}
+    t_20 = {"kind": "time", "time": "20:00", "scene": "read"}
+    with patch(f"{INTEGRATION}.config_flow.MAX_CUSTOM_SMART_SCENES", 0):
+        blocked = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {"scene_type": "smart", "name": "Day", "slots": [t_08, t_20], "transition": 60},
+        )
+        assert blocked["errors"] == {"base": "too_many_smart_scenes"}
+        assert get_schema_suggested_value(blocked["data_schema"].schema, "color") == [255, 178, 94]
+
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                "scene_type": "smart",
+                "name": "Day",
+                "slots": [{"kind": "time", "time": "08:00", "scene": "captured:local"}, t_20],
+                "transition": 60,
+            },
+        )
+
+    bad_cases: list[tuple[list[dict[str, object]], float, dict[str, str]]] = [
+        ([{"kind": "time", "scene": "relax"}, t_20], 60, {"slots": "invalid_time"}),
+        ([t_08], 60, {"slots": "slot_count"}),
+        (
+            [
+                {"kind": "sunrise", "offset_minutes": 0, "scene": "energize"},
+                {"kind": "sunset", "offset_minutes": 0, "scene": "relax"},
+            ],
+            60,
+            {"slots": "no_fixed_slot"},
+        ),
+        (
+            [t_08, {"kind": "time", "time": "08:00", "scene": "read"}],
+            60,
+            {"slots": "duplicate_slot_time"},
+        ),
+        ([t_20, t_08], 60, {"slots": "slots_not_ascending"}),
+        (
+            [t_08, {"kind": "time", "time": "08:05", "scene": "read"}],
+            600,
+            {"slots": "slot_gap_too_small"},
+        ),
+        ([t_08, t_20], 30.5, {"transition": "invalid_transition"}),
+    ]
+    for slots_in, transition_in, expected_errors in bad_cases:
+        err_res = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {"scene_type": "smart", "name": "Day", "slots": slots_in, "transition": transition_in},
+        )
+        assert err_res["errors"] == expected_errors
+
+    await _finish_flow(
+        result,
+        hass,
+        {
+            "scene_type": "smart",
+            "name": "All Day",
+            "slots": [
+                {"kind": "time", "time": "08:00", "scene": "custom:a"},
+                {"kind": "sunset", "offset_minutes": -15, "scene": "relax"},
+            ],
+            "transition": DEFAULT_SMART_TRANSITION,
+            "zones": ["light.zone_group"],
+        },
+    )
+    (smart_key,) = manager.custom_smart_scenes
+    assert manager.custom_smart_scenes[smart_key] == SmartSceneSchedule(
+        key=smart_key,
+        name="All Day",
+        transition=DEFAULT_SMART_TRANSITION,
+        slots=(
+            SmartSceneSlot(TimeSlotKind.TIME, "custom:a", 8, 0),
+            SmartSceneSlot(TimeSlotKind.SUNSET, "relax", offset_minutes=-15),
+        ),
+    )
+    assert smart_key in loaded.options[CONF_ZONES][0]["smart_scenes"]
+
+    edit_menu = await _menu(hass, loaded, "edit_palette")
+    assert [opt["label"] for opt in schema_field(edit_menu, "palette").config["options"]] == [
+        "All Day",
+        "custom:a",
+        "custom:b",
+    ]
+    edit_smart = await _flow_steps(edit_menu, hass, {"palette": smart_key})
+    assert edit_smart["step_id"] == "custom_smart_scene"
+    assert get_schema_suggested_value(edit_smart["data_schema"].schema, "name") == "All Day"
+    assert get_schema_suggested_value(edit_smart["data_schema"].schema, "zones") == [
+        "light.zone_group"
+    ]
+    await _finish_flow(
+        edit_smart,
+        hass,
+        {
+            "name": "Weekday",
+            "slots": [
+                {"kind": "time", "time": "07:30", "scene": "custom:a"},
+                {"kind": "sunset", "offset_minutes": 0, "scene": "relax"},
+            ],
+            "transition": 90,
+            "zones": [],
+        },
+    )
+    assert loaded.runtime_data.custom_smart_scenes[smart_key].name == "Weekday"
+    assert smart_key not in loaded.options[CONF_ZONES][0].get("smart_scenes", [])
+
+
+async def test_custom_smart_scene_removal_and_delete(
+    hass: HomeAssistant, loaded: MockConfigEntry
+) -> None:
+    manager = loaded.runtime_data
+    await manager.async_save_custom_smart_scene(
+        ZONE_ID,
+        SmartSceneSchedule(
+            key="smart:day",
+            name="All Day",
+            slots=(
+                SmartSceneSlot(TimeSlotKind.TIME, "custom:a", 8, 0),
+                SmartSceneSlot(TimeSlotKind.TIME, "relax", 22, 0),
+            ),
+        ),
+        add_to_zone=True,
+    )
+
+    rem = await _menu(hass, loaded, "remove_palettes")
+    blocked_rem = await _flow_steps(rem, hass, {"palettes": ["custom:a"]})
+    assert blocked_rem["errors"] == {"palettes": "scene_in_use"}
+    await _finish_flow(rem, hass, {"palettes": ["smart:day", "custom:a"]})
+    assert "smart:day" not in loaded.runtime_data.custom_smart_scenes
+    assert "custom:a" not in loaded.runtime_data.palettes
+    assert "custom:a" not in loaded.options[CONF_ZONES][0]["palettes"]
+    assert "smart:day" not in loaded.options[CONF_ZONES][0].get("smart_scenes", [])
+
+    # Deleting via custom_smart_scene (delete=True) preserves concurrent captured_scene additions
+    await loaded.runtime_data.async_save_custom_smart_scene(
+        ZONE_ID,
+        SmartSceneSchedule(
+            key="smart:temp",
+            name="Temp",
+            slots=(
+                SmartSceneSlot(TimeSlotKind.TIME, "relax", 8, 0),
+                SmartSceneSlot(TimeSlotKind.TIME, "rest", 22, 0),
+            ),
+        ),
+        add_to_zone=True,
+    )
+    del_flow = await _flow_steps(
+        await _menu(hass, loaded, "edit_palette"), hass, {"palette": "smart:temp"}
+    )
+    loaded.runtime_data.async_save_captured_scene(
+        ZONE_ID,
+        CapturedScene(key="captured:live", name="Live", scene_id=0x22, lamps={}),
+        is_new=True,
+    )
+    await _finish_flow(
+        del_flow,
+        hass,
+        {
+            "name": "Temp",
+            "slots": [
+                {"kind": "time", "time": "08:00", "scene": "relax"},
+                {"kind": "time", "time": "22:00", "scene": "rest"},
+            ],
+            "transition": 60,
+            "delete": True,
+        },
+    )
+    assert "smart:temp" not in loaded.runtime_data.custom_smart_scenes
+    assert "smart:temp" not in loaded.options[CONF_ZONES][0].get("smart_scenes", [])
+    assert [s["key"] for s in loaded.options[CONF_ZONES][0]["captured_scenes"]] == ["captured:live"]
+
+
+@pytest.mark.usefixtures("zha")
+async def test_slot_form_visible_conditions(
+    hass: HomeAssistant, make_entry: Callable[..., MockConfigEntry]
+) -> None:
+    entry = make_entry(smart_scenes=["natural_light"])
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    result = await _flow_steps(
+        await open_zone_flow(hass, entry, "edit_smart_scene"),
+        hass,
+        {"scene": "natural_light"},
+        {"next_step_id": "edit_slot"},
+        {"slot": "0"},
+    )
+    assert _serialized_visible_map(result) == {
+        "time": {"field": "kind", "value": "time"},
+        "offset_minutes": {"field": "kind", "operator": "not_eq", "value": "time"},
+        "after_slot": {"field": "kind", "operator": "not_eq", "value": "time"},
+    }

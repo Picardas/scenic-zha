@@ -581,10 +581,13 @@ async def test_delete_guards_block_palette_and_saved_scene_in_use(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
+            "scene_type": "dynamic",
             "name": "Warm Glow",
-            "colors": "#ff0000, #0000ff",
+            "colors": [
+                {"color": [255, 0, 0], "brightness": 80},
+                {"color": [0, 0, 255], "brightness": 80},
+            ],
             "speed": 0.5,
-            "brightness": 80,
             "delete": True,
         },
     )

@@ -14,9 +14,9 @@
     "step": {
       "init": {
         "menu_options": {
-          "add_palette": "Eigen dynamische scène toevoegen",
-          "edit_palette": "Eigen dynamische scène bewerken",
-          "remove_palettes": "Eigen dynamische scènes verwijderen",
+          "add_palette": "Aangepaste scène toevoegen",
+          "edit_palette": "Aangepaste scène bewerken",
+          "remove_palettes": "Aangepaste scènes verwijderen",
           "add_zone": "Zone toevoegen",
           "edit_zone": "Zone bewerken",
           "default_scenes": "Standaardscènes",
@@ -25,44 +25,67 @@
         }
       },
       "add_palette": {
-        "title": "Eigen dynamische scène toevoegen",
+        "title": "Aangepaste scène toevoegen",
         "data": {
+          "scene_type": "Scènetype",
           "name": "Naam",
+          "color": "Kleur",
+          "brightness": "Helderheid",
           "colors": "Kleuren",
           "speed": "Snelheid",
-          "brightness": "Helderheid",
+          "slots": "Schema",
+          "transition": "Overgang",
           "zones": "Zones"
         },
         "data_description": {
-          "colors": "1 tot 9 kleuren als hex RGB, gescheiden door komma's, bijvoorbeeld #ff8800, #ffd000, #00a0ff.",
+          "colors": "2 tot 9 kleuren met eigen helderheid.",
           "speed": "Hoe snel de lampen door de kleuren gaan. Hue-scènes gebruiken ongeveer 0,63.",
+          "slots": "2 tot 24 vaste tijd- of zontijdvakken met standaard wittinten of dynamische scènes.",
+          "transition": "Aanloopovergang vóór elke tijdvakgrens, van 0 tot 1800 seconden.",
           "zones": "Bied deze scène optioneel aan in de geselecteerde zones."
         }
       },
       "edit_palette": {
-        "title": "Eigen dynamische scène bewerken",
+        "title": "Aangepaste scène bewerken",
         "data": {
           "palette": "Scène"
         }
       },
       "palette": {
-        "title": "Eigen dynamische scène bewerken",
+        "title": "Aangepaste scène bewerken",
         "data": {
+          "scene_type": "Scènetype",
           "name": "Naam",
+          "color": "Kleur",
+          "brightness": "Helderheid",
           "colors": "Kleuren",
           "speed": "Snelheid",
-          "brightness": "Helderheid",
           "zones": "Zones",
           "delete": "Deze scène verwijderen"
         },
         "data_description": {
-          "colors": "1 tot 9 kleuren als hex RGB, gescheiden door komma's, bijvoorbeeld #ff8800, #ffd000, #00a0ff.",
+          "colors": "2 tot 9 kleuren met eigen helderheid.",
           "speed": "Hoe snel de lampen door de kleuren gaan. Hue-scènes gebruiken ongeveer 0,63.",
           "zones": "Bied deze scène optioneel aan in de geselecteerde zones."
         }
       },
+      "custom_smart_scene": {
+        "title": "24-uursscène bewerken",
+        "data": {
+          "name": "Naam",
+          "slots": "Schema",
+          "transition": "Overgang",
+          "zones": "Zones",
+          "delete": "Deze scène verwijderen"
+        },
+        "data_description": {
+          "slots": "2 tot 24 vaste tijd- of zontijdvakken met standaard wittinten of dynamische scènes.",
+          "transition": "Aanloopovergang vóór elke tijdvakgrens, van 0 tot 1800 seconden.",
+          "zones": "Bied deze scène optioneel aan in de geselecteerde zones."
+        }
+      },
       "remove_palettes": {
-        "title": "Eigen dynamische scènes verwijderen",
+        "title": "Aangepaste scènes verwijderen",
         "data": {
           "palettes": "Scènes"
         }
@@ -270,10 +293,11 @@
     "error": {
       "name_taken": "Een andere scène heeft deze naam al.",
       "invalid_name": "Geef een naam van 1 tot 50 tekens op.",
-      "too_many_palettes": "Het maximale aantal eigen dynamische scènes is bereikt.",
+      "too_many_palettes": "Het maximale aantal aangepaste scènes is bereikt.",
+      "too_many_smart_scenes": "Het maximale aantal eigen 24-uursscènes is bereikt.",
       "too_many_scenes": "Deze zone heeft het maximale aantal opgeslagen scènes bereikt.",
       "capture_failed": "De huidige status van de lampen in deze zone kon niet worden gelezen.",
-      "invalid_colors": "Geef 1 tot 9 kleuren op als hex RGB, bijvoorbeeld #ff8800.",
+      "invalid_dynamic_colors": "Voeg 2 tot 9 kleuren toe voor een dynamische scène.",
       "cluster_too_small": "Een cluster heeft minstens twee lampen nodig.",
       "invalid_warmest_white": "Geef een waarde uit het bereik hierboven.",
       "invalid_transition": "Geef een geheel aantal seconden van 0 tot 1800 op, korter dan de kleinste tussenruimte tussen vaste tijdvakken.",
@@ -295,6 +319,45 @@
     }
   },
   "selector": {
+    "scene_type": {
+      "options": {
+        "static": "Statisch",
+        "dynamic": "Dynamisch",
+        "smart": "24-uurs"
+      }
+    },
+    "static_color": {
+      "choices": {
+        "color": "Kleur",
+        "color_temp": "Wit"
+      }
+    },
+    "palette_color": {
+      "fields": {
+        "color": {
+          "name": "Kleur"
+        },
+        "brightness": {
+          "name": "Helderheid"
+        }
+      }
+    },
+    "smart_slot": {
+      "fields": {
+        "kind": {
+          "name": "Start"
+        },
+        "time": {
+          "name": "Tijd"
+        },
+        "offset_minutes": {
+          "name": "Zon-offset"
+        },
+        "scene": {
+          "name": "Scène"
+        }
+      }
+    },
     "slot_kind": {
       "options": {
         "time": "Vaste tijd",

@@ -14,9 +14,9 @@
     "step": {
       "init": {
         "menu_options": {
-          "add_palette": "Add a custom dynamic scene",
-          "edit_palette": "Edit a custom dynamic scene",
-          "remove_palettes": "Remove custom dynamic scenes",
+          "add_palette": "Add a custom scene",
+          "edit_palette": "Edit a custom scene",
+          "remove_palettes": "Remove custom scenes",
           "add_zone": "Add a zone",
           "edit_zone": "Edit a zone",
           "default_scenes": "Default scenes",
@@ -25,44 +25,67 @@
         }
       },
       "add_palette": {
-        "title": "Add a custom dynamic scene",
+        "title": "Add a custom scene",
         "data": {
+          "scene_type": "Scene type",
           "name": "Name",
+          "color": "Colour",
+          "brightness": "Brightness",
           "colors": "Colours",
           "speed": "Speed",
-          "brightness": "Brightness",
+          "slots": "Schedule",
+          "transition": "Transition",
           "zones": "Zones"
         },
         "data_description": {
-          "colors": "1 to 9 colours as hex RGB, separated by commas, for example #ff8800, #ffd000, #00a0ff.",
+          "colors": "2 to 9 colours with individual brightness.",
           "speed": "How fast the lamps move through the colours. Hue scenes use about 0.63.",
+          "slots": "2 to 24 time or solar slots using standard whites or dynamic scenes.",
+          "transition": "Lead-in transition before each slot boundary, from 0 to 1800 seconds.",
           "zones": "Optionally offer this scene on the selected zones."
         }
       },
       "edit_palette": {
-        "title": "Edit a custom dynamic scene",
+        "title": "Edit a custom scene",
         "data": {
           "palette": "Scene"
         }
       },
       "palette": {
-        "title": "Edit a custom dynamic scene",
+        "title": "Edit a custom scene",
         "data": {
+          "scene_type": "Scene type",
           "name": "Name",
+          "color": "Colour",
+          "brightness": "Brightness",
           "colors": "Colours",
           "speed": "Speed",
-          "brightness": "Brightness",
           "zones": "Zones",
           "delete": "Delete this scene"
         },
         "data_description": {
-          "colors": "1 to 9 colours as hex RGB, separated by commas, for example #ff8800, #ffd000, #00a0ff.",
+          "colors": "2 to 9 colours with individual brightness.",
           "speed": "How fast the lamps move through the colours. Hue scenes use about 0.63.",
           "zones": "Optionally offer this scene on the selected zones."
         }
       },
+      "custom_smart_scene": {
+        "title": "Edit a 24hr scene",
+        "data": {
+          "name": "Name",
+          "slots": "Schedule",
+          "transition": "Transition",
+          "zones": "Zones",
+          "delete": "Delete this scene"
+        },
+        "data_description": {
+          "slots": "2 to 24 time or solar slots using standard whites or dynamic scenes.",
+          "transition": "Lead-in transition before each slot boundary, from 0 to 1800 seconds.",
+          "zones": "Optionally offer this scene on the selected zones."
+        }
+      },
       "remove_palettes": {
-        "title": "Remove custom dynamic scenes",
+        "title": "Remove custom scenes",
         "data": {
           "palettes": "Scenes"
         }
@@ -270,10 +293,11 @@
     "error": {
       "name_taken": "Another scene already has this name.",
       "invalid_name": "Enter a name of 1 to 50 characters.",
-      "too_many_palettes": "The maximum number of custom dynamic scenes has been reached.",
+      "too_many_palettes": "The maximum number of custom scenes has been reached.",
+      "too_many_smart_scenes": "The maximum number of custom 24hr scenes has been reached.",
       "too_many_scenes": "This zone has reached the maximum number of saved scenes.",
       "capture_failed": "Could not read the current state of this zone's lights.",
-      "invalid_colors": "Enter 1 to 9 colours as hex RGB, for example #ff8800.",
+      "invalid_dynamic_colors": "Add 2 to 9 colours for a dynamic scene.",
       "cluster_too_small": "A cluster needs at least two lights.",
       "invalid_warmest_white": "Enter a value from the range above.",
       "invalid_transition": "Enter a whole number of seconds from 0 to 1800, shorter than the smallest gap between fixed slots.",
@@ -295,6 +319,45 @@
     }
   },
   "selector": {
+    "scene_type": {
+      "options": {
+        "static": "Static",
+        "dynamic": "Dynamic",
+        "smart": "24hr"
+      }
+    },
+    "static_color": {
+      "choices": {
+        "color": "Colour",
+        "color_temp": "White"
+      }
+    },
+    "palette_color": {
+      "fields": {
+        "color": {
+          "name": "Colour"
+        },
+        "brightness": {
+          "name": "Brightness"
+        }
+      }
+    },
+    "smart_slot": {
+      "fields": {
+        "kind": {
+          "name": "Start"
+        },
+        "time": {
+          "name": "Time"
+        },
+        "offset_minutes": {
+          "name": "Solar offset"
+        },
+        "scene": {
+          "name": "Scene"
+        }
+      }
+    },
     "slot_kind": {
       "options": {
         "time": "Fixed time",
