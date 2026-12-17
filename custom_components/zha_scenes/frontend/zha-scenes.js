@@ -2048,15 +2048,17 @@
     .edit-row .hint { flex: 1; padding-left: 4px; }
     .scenes:not(.editing) > .edit-row :is(.hint, .reset), .edit-row[hidden] { display: none; }`;
 
+  const EDITABLE_SCENE_KINDS = new Set(["smart", "standard", "saved", "effect", "palette"]);
+
   function canEditScene(scene) {
-    return Boolean(scene && (scene.kind === "effect" || scene.kind === "palette" || scene.kind === "saved"));
+    return Boolean(scene && EDITABLE_SCENE_KINDS.has(scene.kind));
   }
 
   function editSceneLabel(scene) {
     const name = scene?.name || scene?.key || "scene";
     if (scene?.kind === "effect") return `Adjust ${name}`;
     if (scene?.kind === "saved") return `Edit ${name}`;
-    if (scene?.kind === "palette" && scene?.source === "custom") return `Edit ${name}`;
+    if ((scene?.kind === "palette" || scene?.kind === "smart") && scene?.source === "custom") return `Edit ${name}`;
     return `Make a copy of ${name}`;
   }
 
@@ -4095,16 +4097,152 @@
     return stops;
   }
 
+  const DEFAULT_SMART_TRANSITION = 60;
+
+  const BUILTIN_SMART_TEMPLATES = [
+    {
+      key: "natural_light",
+      name: "Natural light",
+      transition: 60,
+      slots: [
+        { kind: "time", scene_key: "nightlight", hour: 0, minute: 0 },
+        { kind: "time", scene_key: "energize", hour: 7, minute: 0 },
+        { kind: "time", scene_key: "concentrate", hour: 10, minute: 0 },
+        { kind: "sunset", scene_key: "read", offset_minutes: 0 },
+        { kind: "time", scene_key: "relax", hour: 20, minute: 0 },
+        { kind: "time", scene_key: "rest", hour: 22, minute: 0 },
+      ],
+    },
+    {
+      key: "golden_hours",
+      name: "Golden hours",
+      transition: 60,
+      slots: [
+        { kind: "time", scene_key: "nighttime", hour: 0, minute: 0 },
+        { kind: "time", scene_key: "arise", hour: 7, minute: 0 },
+        { kind: "time", scene_key: "shine", hour: 16, minute: 0 },
+        { kind: "sunset", scene_key: "storybook", offset_minutes: 0 },
+        { kind: "time", scene_key: "unwind", hour: 20, minute: 0 },
+        { kind: "time", scene_key: "sleepy", hour: 22, minute: 0 },
+      ],
+    },
+    {
+      key: "natures_colours",
+      name: "Nature's colours",
+      transition: 60,
+      slots: [
+        { kind: "time", scene_key: "nighttime", hour: 0, minute: 0 },
+        { kind: "time", scene_key: "babys_breath", hour: 7, minute: 0 },
+        { kind: "time", scene_key: "blossom", hour: 10, minute: 0 },
+        { kind: "sunset", scene_key: "amber_bloom", offset_minutes: 0 },
+        { kind: "time", scene_key: "pensive", hour: 20, minute: 0 },
+        { kind: "time", scene_key: "dreamy_dusk", hour: 22, minute: 0 },
+      ],
+    },
+  ];
+
+  function defaultSmartSlots() {
+    return [
+      { kind: "time", scene_key: "energize", hour: 7, minute: 0 },
+      { kind: "sunset", scene_key: "relax", offset_minutes: 0 },
+    ];
+  }
+
+  function normalizeSmartSlot(raw) {
+    const kind = raw?.kind === "sunrise" || raw?.kind === "sunset" ? raw.kind : "time";
+    const scene_key = typeof raw?.scene_key === "string" && raw.scene_key.trim() ? raw.scene_key.trim() : "relax";
+    if (kind === "time") {
+      const hour = Math.max(0, Math.min(23, Math.trunc(Number(raw?.hour) || 0)));
+      const minute = Math.max(0, Math.min(59, Math.trunc(Number(raw?.minute) || 0)));
+      return { kind: "time", scene_key, hour, minute };
+    }
+    const offset_minutes = Math.max(-720, Math.min(720, Math.trunc(Number(raw?.offset_minutes) || 0)));
+    return { kind, scene_key, offset_minutes };
+  }
+
+  function smartSlotsFromScene(scene) {
+    if (Array.isArray(scene?.slots) && scene.slots.length >= 2) {
+      return scene.slots.slice(0, 24).map(normalizeSmartSlot);
+    }
+    const fallback = BUILTIN_SMART_TEMPLATES.find((t) => t.key === scene?.key);
+    if (fallback) return fallback.slots.map(normalizeSmartSlot);
+    return defaultSmartSlots();
+  }
+
+  function formatSlotTime(hour, minute) {
+    const h = Math.max(0, Math.min(23, Math.trunc(Number(hour) || 0)));
+    const m = Math.max(0, Math.min(59, Math.trunc(Number(minute) || 0)));
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  }
+
+  function parseSlotTime(value) {
+    const match = /^(\d{1,2}):(\d{2})$/.exec(String(value || "").trim());
+    if (!match) return null;
+    const hour = Number(match[1]);
+    const minute = Number(match[2]);
+    if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+      return null;
+    }
+    return { hour, minute };
+  }
+
+  function formatSolarOffset(kind, offsetMinutes) {
+    const event = kind === "sunrise" ? "sunrise" : "sunset";
+    if (!Number.isFinite(offsetMinutes)) return "Enter offset (-720 to 720 min)";
+    const n = Math.trunc(offsetMinutes);
+    if (n === 0) return `At ${event}`;
+    if (n < 0) return `${Math.abs(n)} min before ${event}`;
+    return `${n} min after ${event}`;
+  }
+
+  function isValidFixedSlotTime(slot) {
+    return slot?.kind === "time"
+      && Number.isInteger(slot.hour) && slot.hour >= 0 && slot.hour <= 23
+      && Number.isInteger(slot.minute) && slot.minute >= 0 && slot.minute <= 59;
+  }
+
+  function smartFixedMinGapSeconds(slots) {
+    const mins = (slots || [])
+      .filter((s) => isValidFixedSlotTime(s))
+      .map((s) => s.hour * 60 + s.minute)
+      .sort((a, b) => a - b);
+    if (mins.length < 2) return null;
+    let minGap = Infinity;
+    for (let i = 1; i < mins.length; i++) {
+      const gap = mins[i] - mins[i - 1];
+      if (gap < minGap) minGap = gap;
+    }
+    const wrap = 1440 - mins[mins.length - 1] + mins[0];
+    if (wrap < minGap) minGap = wrap;
+    return minGap * 60;
+  }
+
+  function smartMaxTransition(slots) {
+    const minGap = smartFixedMinGapSeconds(slots);
+    if (minGap == null) return 1800;
+    if (minGap <= 0) return 0;
+    return Math.min(1800, minGap - 1);
+  }
+
+  function truncateName(text, max = 50) {
+    return Array.from(String(text || "")).slice(0, max).join("");
+  }
+
+  function humanizeSceneKey(key) {
+    const text = String(key || "").replace(/^(?:custom|smart)[:_]/, "").replace(/_/g, " ").trim();
+    return text ? text[0].toUpperCase() + text.slice(1) : "Scene";
+  }
+
   function editorErrorText(err) {
     const code = err?.code;
-    if (code === "name_taken") return "A scene with that name already exists in this zone.";
-    if (code === "too_many") return "There are too many custom scenes in this zone: delete one first.";
+    if (code === "name_taken") return "A scene with that name already exists.";
+    if (code === "too_many") return "There are too many custom scenes: delete one first.";
     if (code === "scene_in_use") return "This scene is in use and can't be removed right now.";
     if (code === "unknown_scene") return "One of the selected scenes is no longer available.";
-    if (code === "unauthorized") return "You don't have permission to edit scenes in this zone.";
+    if (code === "unauthorized") return "You don't have permission to edit these scenes.";
     if (code === "not_found") return "That zone or scene couldn't be found.";
     if (code === "not_loaded") return "ZHA Scenes isn't loaded right now.";
-    if (code === "invalid") return err?.message || "Please check the scene details and try again.";
+    if (code === "invalid" || code === "invalid_format") return err?.message || "Please check the scene details and try again.";
     return `Couldn't do that: ${err?.message || code || err}`;
   }
 
@@ -4157,6 +4295,9 @@
   function librarySceneSubtitle(scene) {
     if (!scene) return "";
     if (scene.kind === "smart") {
+      if (scene.source === "custom") {
+        return scene.slot_label ? `Custom · ${scene.slot_label}` : "Custom";
+      }
       return scene.slot_label ? `24hr · ${scene.slot_label}` : "24hr scene";
     }
     if (scene.kind === "standard") return "Standard";
@@ -4184,8 +4325,10 @@
     }
     const split = librarySceneSplit(scene);
     const kindSynonyms = [librarySplitLabel(split), librarySceneSubtitle(scene)];
-    if (scene.kind === "smart") kindSynonyms.push("smart", "24-hour", "24 hour");
-    else if (scene.kind === "standard") kindSynonyms.push("standard", "white");
+    if (scene.kind === "smart") {
+      kindSynonyms.push("smart", "24hr", "24-hour", "24 hour");
+      if (scene.source === "custom") kindSynonyms.push("custom", "custom 24hr", "custom smart");
+    } else if (scene.kind === "standard") kindSynonyms.push("standard", "white");
     else if (scene.kind === "saved" || scene.kind === "captured") kindSynonyms.push("saved", "saved scene");
     else if (scene.kind === "effect") kindSynonyms.push("effect", "effects", "hue effect");
     else if (isCustomLibraryScene(scene)) kindSynonyms.push("custom", "custom palette");
@@ -4221,22 +4364,38 @@
       const isCreate = !scene;
       const isEditEffect = Boolean(scene && scene.kind === "effect");
       const isEditCustomPalette = Boolean(scene && scene.kind === "palette" && scene.source === "custom");
-      const isCopyBuiltIn = Boolean(scene && scene.kind === "palette" && scene.source !== "custom");
+      const isEditCustomSmart = Boolean(scene && scene.kind === "smart" && scene.source === "custom");
+      const isCopyBuiltInSmart = Boolean(scene && scene.kind === "smart" && scene.source !== "custom");
+      const isCopyStandard = Boolean(scene && scene.kind === "standard");
+      const isCopyBuiltInPalette = Boolean(scene && scene.kind === "palette" && scene.source !== "custom");
+      const isCopyBuiltIn = isCopyBuiltInPalette || isCopyStandard || isCopyBuiltInSmart;
       const isEditSaved = Boolean(scene && scene.kind === "saved");
+      this._sourceScene = scene || null;
       this._sceneEntityId = (isEditCustomPalette || isEditSaved) ? (scene?.scene_entity_id || null) : null;
 
       this._isCreate = isCreate;
       this._isEditEffect = isEditEffect;
       this._isEditCustomPalette = isEditCustomPalette;
+      this._isEditCustomSmart = isEditCustomSmart;
       this._isCopyBuiltIn = isCopyBuiltIn;
       this._isEditSaved = isEditSaved;
-      this._mode = isCreate ? "library" : (isEditSaved ? "saved" : (isEditEffect ? "effect" : "palette"));
+      this._mode = isCreate
+        ? "library"
+        : (isEditSaved
+          ? "saved"
+          : (isEditEffect
+            ? "effect"
+            : ((isEditCustomSmart || isCopyBuiltInSmart) ? "smart" : "palette")));
       this._paletteId = isEditCustomPalette ? scene.key : null;
+      this._smartKey = isEditCustomSmart ? scene.key : null;
+      this._smartIcon = (isEditCustomSmart || isCopyBuiltInSmart)
+        ? (scene.icon || "mdi:theme-light-dark")
+        : "mdi:theme-light-dark";
       this._sceneKey = isEditSaved ? scene.key : null;
       this._existingRgbs = isEditSaved && Array.isArray(scene.rgb_colors) ? scene.rgb_colors : [];
       this._name = isCopyBuiltIn
-        ? `Copy of ${scene.name || scene.key}`.slice(0, 50)
-        : (scene ? String(scene.name || scene.key || "").slice(0, 50) : "");
+        ? truncateName(`Copy of ${scene.name || scene.key}`)
+        : (scene ? truncateName(scene.name || scene.key || "") : "");
       this._effectKey = isEditEffect ? scene.key : null;
       this._effectIcon = isEditEffect ? (scene.icon || "mdi:shimmer") : null;
       this._effectChips = isEditEffect && Array.isArray(scene.rgb_colors)
@@ -4254,10 +4413,27 @@
         ? activeZoneScene(this._hass, this._zoneId, this._selectEntityId, zone?.scenes || (scene ? [scene] : null))
         : null;
       this._effectApply = Boolean(this._hasLights && isEditEffect && activeSceneNow?.key === scene.key);
-      this._colours = paletteStopsFromScene(isEditCustomPalette || isCopyBuiltIn ? scene : null);
-      this._speed = typeof scene?.speed === "number" && Number.isFinite(scene.speed)
+      if (isCopyStandard) {
+        this._colours = paletteStopsFromScene({
+          ...scene,
+          rgb_colors: Array.isArray(scene.rgb_colors) ? scene.rgb_colors.slice(0, 1) : [],
+          brightness: Array.isArray(scene.brightness) ? scene.brightness.slice(0, 1) : [],
+          xy_colors: Array.isArray(scene.xy_colors) ? scene.xy_colors.slice(0, 1) : [],
+        });
+      } else {
+        this._colours = paletteStopsFromScene(isEditCustomPalette || isCopyBuiltInPalette ? scene : null);
+      }
+      this._speed = (isEditCustomPalette || isCopyBuiltInPalette) && typeof scene?.speed === "number" && Number.isFinite(scene.speed)
         ? Math.min(1, Math.max(0, Math.round(scene.speed * 100) / 100))
         : DEFAULT_SPEED;
+      this._smartSlots = (isEditCustomSmart || isCopyBuiltInSmart)
+        ? smartSlotsFromScene(scene)
+        : defaultSmartSlots();
+      this._smartTransition = (isEditCustomSmart || isCopyBuiltInSmart)
+        && typeof scene?.transition === "number" && Number.isFinite(scene.transition)
+        ? Math.max(0, Math.min(1800, Math.round(scene.transition)))
+        : DEFAULT_SMART_TRANSITION;
+      this._applyToAllZones = false;
       const offeredKeys = (shared.data?.zone_scenes?.[this._zoneId] || zone?.scenes || [])
         .filter((s) => s.kind !== "saved")
         .map((s) => s.key);
@@ -4265,7 +4441,7 @@
       this._selectedKeys = new Set(offeredKeys);
       this._libraryScenes = [];
       this._paletteCategories = DEFAULT_PALETTE_CATEGORIES;
-      this._libraryStatus = isCreate ? "loading" : "idle";
+      this._libraryStatus = (isCreate || this._mode === "smart") ? "loading" : "idle";
       this._libraryError = "";
       this._librarySearch = "";
       this._librarySplit = "dynamic";
@@ -4282,6 +4458,9 @@
       this._trial = null;
       this._endingPreview = null;
       this._scaling = null;
+      this._smartSlotIds = new WeakMap();
+      this._smartSlotUidCounter = 0;
+      this._renderedSmartTemplatesKey = null;
       openEditors.add(this);
 
       const root = this.attachShadow({ mode: "open" });
@@ -4297,10 +4476,11 @@
           h2 { margin: 0; font-size: 20px; font-weight: 500; }
           .swatch { width: 40px; height: 40px; border-radius: 50%; background: var(--swatch); flex: none;
                     display: flex; align-items: center; justify-content: center; color: var(--ink); --mdc-icon-size: 20px; }
-          .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; margin-bottom: 16px; border-radius: 12px;
+          .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 4px; margin-bottom: 16px; border-radius: 12px;
                   background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
-          .tab { justify-content: center; border-radius: 9px; padding: 8px 6px; font-weight: 500; font-size: 13px;
-                 color: var(--secondary-text-color); text-align: center; }
+          .tab { justify-content: center; border-radius: 9px; padding: 8px 4px; font-weight: 500; font-size: 12px; line-height: 15px;
+                 color: var(--secondary-text-color); text-align: center; min-width: 0; }
+          @media (max-width: 420px) { .tabs { grid-template-columns: repeat(2, 1fr); } }
           .tab.active { background: var(--ha-card-background, var(--card-background-color, #fff));
                         color: var(--primary-text-color); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
           .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
@@ -4395,10 +4575,42 @@
           ${EFFECT_CHIPS_CSS}
           .effect-default { font-weight: 400; color: var(--secondary-text-color); }
           .effect-reset { margin-top: 8px; }
+          .smart-quickstart { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
+          .qs-label { font-size: 12px; font-weight: 500; color: var(--secondary-text-color); }
+          .smart-templates { display: flex; flex-wrap: wrap; gap: 6px; }
+          .smart-slots { display: flex; flex-direction: column; gap: 8px; }
+          .smart-slot { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 12px;
+                        background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04); }
+          .smart-slot-top, .smart-slot-bottom { display: flex; align-items: center; gap: 6px; }
+          .smart-slot select, .smart-slot input[type="time"], .smart-slot input[type="number"], .smart-transition {
+            box-sizing: border-box; font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px;
+            border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.24));
+            background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color); }
+          .smart-slot select:focus, .smart-slot input:focus, .smart-transition:focus {
+            outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
+          .slot-kind { flex: 0 0 96px; }
+          .slot-time { flex: 1; min-width: 96px; }
+          .slot-offset-wrap { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+          .slot-offset { width: 76px; }
+          .slot-offset-unit, .unit { font-size: 12px; color: var(--secondary-text-color); flex: none; }
+          .slot-offset-hint { font-size: 12px; color: var(--secondary-text-color); padding-left: 2px; }
+          .slot-scene { flex: 1; min-width: 0; }
+          .slot-actions { display: inline-flex; align-items: center; gap: 2px; flex: none; margin-left: auto; }
+          .slot-btn { padding: 5px; border-radius: 50%; color: var(--secondary-text-color); --mdc-icon-size: 18px; }
+          .slot-btn:disabled { opacity: 0.35; }
+          .smart-add { margin-top: 6px; }
+          .smart-library-status { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+                                  margin-bottom: 8px; padding: 8px 10px; border-radius: 10px; font-size: 12px;
+                                  color: var(--secondary-text-color);
+                                  background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.05); }
+          .smart-library-retry { flex: none; padding: 4px 10px; font-size: 12px; }
+          .smart-transition { width: 96px; }
+          .smart-transition-hint { font-weight: 400; color: var(--secondary-text-color); }
           .error { color: var(--error-color, #db4437); font-size: 13px; min-height: 18px; margin-top: 10px; }
-          .actions { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
+          .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 8px; }
           .actions .space { flex: 1; }
           .delete { color: var(--error-color, #db4437); }
+          .copy-scene { color: var(--primary-color); }
           .save { background: var(--primary-color); color: var(--text-primary-color, #fff); }
           .save:hover { background: var(--primary-color); filter: brightness(1.08); }
         </style>
@@ -4406,7 +4618,8 @@
           <header><div class="swatch"><ha-icon class="swatch-icon" icon="mdi:palette-swatch-variant" hidden></ha-icon></div><h2 id="editor-title"></h2></header>
           <div class="tabs" role="tablist">
             <button type="button" class="tab" role="tab" data-mode="library">Hue scenes</button>
-            <button type="button" class="tab" role="tab" data-mode="palette">Custom palette</button>
+            <button type="button" class="tab" role="tab" data-mode="palette">Custom scene</button>
+            <button type="button" class="tab" role="tab" data-mode="smart">24hr scene</button>
             <button type="button" class="tab" role="tab" data-mode="saved">Save lights</button>
           </div>
           <label class="field">
@@ -4429,7 +4642,8 @@
               <p class="library-empty-text"></p>
               <div class="library-empty-actions">
                 <button type="button" class="empty-clear" hidden>Clear filter</button>
-                <button type="button" class="empty-palette">Custom palette</button>
+                <button type="button" class="empty-palette">Custom scene</button>
+                <button type="button" class="empty-smart">24hr scene</button>
                 <button type="button" class="empty-saved">Save lights</button>
               </div>
             </div>
@@ -4447,6 +4661,28 @@
               <div class="row"><input class="speed" type="range" min="0" max="1" step="0.01" aria-label="Transition speed"><span class="value speed-value"></span></div>
             </div>
             <label class="check-row try"><input type="checkbox">Try on the lights<span>· previews colours live</span></label>
+            <label class="check-row apply-all palette-apply-all"><input type="checkbox">Add to all zones<span>· include this scene in every room</span></label>
+          </div>
+          <div class="smart-section">
+            <div class="smart-quickstart" hidden>
+              <span class="qs-label">Start from:</span>
+              <div class="smart-templates" role="group" aria-label="24hr scene templates"></div>
+            </div>
+            <div class="label">Schedule</div>
+            <div class="smart-library-status" hidden>
+              <span class="smart-library-msg"></span>
+              <button type="button" class="smart-library-retry">Retry</button>
+            </div>
+            <div class="smart-slots"></div>
+            <button type="button" class="smart-add"><ha-icon icon="mdi:plus"></ha-icon><span>Add slot</span></button>
+            <div class="smart-transition-wrap">
+              <div class="label">Transition <span class="smart-transition-hint"></span></div>
+              <div class="row">
+                <input class="smart-transition" type="number" min="0" max="1800" step="1" aria-label="Transition in seconds">
+                <span class="unit">sec</span>
+              </div>
+            </div>
+            <label class="check-row apply-all smart-apply-all"><input type="checkbox">Add to all zones<span>· include this scene in every room</span></label>
           </div>
           <div class="saved-section">
             <p class="subtitle"></p>
@@ -4469,7 +4705,9 @@
           </div>
           <div class="error" role="alert"></div>
           <div class="actions">
-            <button type="button" class="delete"></button><span class="space"></span>
+            <button type="button" class="delete"></button>
+            <button type="button" class="copy-scene" hidden><ha-icon icon="mdi:content-copy"></ha-icon><span>Make a copy</span></button>
+            <span class="space"></span>
             <button type="button" class="cancel">Cancel</button><button type="button" class="save">Save</button>
           </div>
         </dialog>`;
@@ -4530,11 +4768,12 @@
         const query = this._librarySearch.trim();
         if (!this._setMode(targetMode)) return;
         if (query && !this._name.trim()) {
-          this._name = query.slice(0, 50);
+          this._name = truncateName(query);
           nameInput.value = this._name;
         }
       };
       onActivate($(".empty-palette"), () => switchFromEmpty("palette"));
+      onActivate($(".empty-smart"), () => switchFromEmpty("smart"));
       onActivate($(".empty-saved"), () => switchFromEmpty("saved"));
 
       const all = $(".all");
@@ -4582,6 +4821,52 @@
         }
       });
 
+      for (const checkbox of root.querySelectorAll(".apply-all input")) {
+        checkbox.addEventListener("change", (ev) => {
+          this._applyToAllZones = Boolean(ev.target.checked);
+          this._syncApplyAllCheckboxes();
+          this._clearError();
+          this._resetDelete();
+        });
+      }
+
+      onActivate($(".smart-library-retry"), () => this._loadLibrary());
+
+      onActivate($(".smart-add"), () => {
+        if (this._smartSlots.length >= 24) return;
+        const nextTime = this._nextAvailableSmartTime();
+        const fallbackScene = this._smartSlots.at(-1)?.scene_key || "relax";
+        const added = {
+          kind: "time",
+          scene_key: fallbackScene,
+          hour: nextTime.hour,
+          minute: nextTime.minute,
+        };
+        this._smartSlots.push(added);
+        this._placeFixedSmartSlot(this._smartSlots.length - 1);
+        this._clearError();
+        this._resetDelete();
+        this._renderSmart({ uid: this._slotUid(added), selector: ".slot-time", fallback: ".slot-kind" });
+      });
+
+      const smartTransitionInput = $(".smart-transition");
+      smartTransitionInput.value = String(this._smartTransition);
+      smartTransitionInput.addEventListener("input", () => {
+        const raw = smartTransitionInput.value.trim();
+        this._smartTransition = raw !== "" && /^-?\d+$/.test(raw) ? Number(raw) : NaN;
+        this._clearError();
+        this._resetDelete();
+      });
+      smartTransitionInput.addEventListener("change", () => {
+        const raw = smartTransitionInput.value.trim();
+        if (raw === "") {
+          this._smartTransition = DEFAULT_SMART_TRANSITION;
+          smartTransitionInput.value = String(this._smartTransition);
+        } else if (/^-?\d+$/.test(raw)) {
+          this._smartTransition = Number(raw);
+        }
+      });
+
       $(".subtitle").textContent = isEditSaved
         ? "Rename this saved scene, or replace its stored lamp states with how the lights look right now."
         : "Saves each lamp's current state (on/off, brightness, and colour) as a static scene in this zone.";
@@ -4615,17 +4900,19 @@
       });
 
       const remove = $(".delete");
-      remove.hidden = !isEditCustomPalette && !isEditSaved;
-      remove.textContent = "Delete";
       onActivate(remove, () => {
         if (remove.textContent === "Delete") {
-          remove.textContent = "Tap again to delete";
+          remove.textContent = this._smartKey ? "Delete everywhere?" : "Tap again to delete";
+        } else if (this._smartKey) {
+          this._send({ type: `${DOMAIN}/delete_smart_scene`, zone_id: this._zoneId, scene_key: this._smartKey });
         } else if (this._paletteId) {
           this._send({ type: `${DOMAIN}/delete_palette`, zone_id: this._zoneId, palette_id: this._paletteId });
         } else if (this._sceneKey) {
           this._send({ type: `${DOMAIN}/delete_captured_scene`, zone_id: this._zoneId, scene_key: this._sceneKey });
         }
       });
+
+      onActivate($(".copy-scene"), () => this._copyCurrentScene());
 
       onActivate($(".cancel"), () => { if (this._mayDiscard()) this._dialog.close(); });
       this._dialog.addEventListener("cancel", (ev) => { if (this._sending || !this._mayDiscard()) ev.preventDefault(); });
@@ -4642,12 +4929,17 @@
         this.remove();
       });
 
+      this._syncActionButtons();
+      this._syncApplyAllCheckboxes();
       this._rows();
-      this._initialPaletteSnap = JSON.stringify([this._name, this._colours, this._speed]);
-      this._initialPaletteBodySnap = JSON.stringify([this._colours, this._speed]);
+      this._renderSmart();
+      this._initialPaletteSnap = JSON.stringify([this._name, this._colours, this._speed, this._applyToAllZones]);
+      this._initialPaletteBodySnap = JSON.stringify([this._colours, this._speed, this._applyToAllZones]);
+      this._initialSmartSnap = JSON.stringify([this._name, this._smartSlots, this._smartTransition, this._applyToAllZones]);
+      this._initialSmartBodySnap = JSON.stringify([this._smartSlots, this._smartTransition, this._applyToAllZones]);
       this._setMode(this._mode, { force: true });
       this._opened = this._snapshot();
-      if (isCreate) this._loadLibrary();
+      if (isCreate || this._mode === "smart") this._loadLibrary();
       this._dialog.showModal();
     }
 
@@ -4669,30 +4961,137 @@
       }
     }
 
+    _syncActionButtons() {
+      const root = this.shadowRoot;
+      if (!root) return;
+      const remove = root.querySelector(".delete");
+      const canDelete = this._isEditCustomPalette || this._isEditSaved || this._isEditCustomSmart;
+      remove.hidden = !canDelete;
+      remove.textContent = "Delete";
+
+      const copyBtn = root.querySelector(".copy-scene");
+      const canCopy = this._isEditCustomSmart || this._isEditCustomPalette || this._isEditSaved || this._isEditEffect;
+      copyBtn.hidden = !canCopy;
+      const copyLabel = copyBtn.querySelector("span");
+      if (copyLabel) copyLabel.textContent = this._isEditEffect ? "Copy as custom scene" : "Make a copy";
+    }
+
+    _syncApplyAllCheckboxes() {
+      const root = this.shadowRoot;
+      if (!root) return;
+      const show = (lastSetup?.zones?.length || 0) > 1;
+      for (const row of root.querySelectorAll(".apply-all")) {
+        row.hidden = !show;
+        const input = row.querySelector("input");
+        if (input) input.checked = Boolean(this._applyToAllZones);
+      }
+    }
+
+    _copyCurrentScene() {
+      if (this._sending) return;
+      const root = this.shadowRoot;
+      if (!root) return;
+      if (this._isEditCustomSmart) {
+        const baseName = this._name.trim() || this._sourceScene?.name || this._smartKey || "scene";
+        this._name = truncateName(`Copy of ${baseName}`);
+        this._smartKey = null;
+        this._isEditCustomSmart = false;
+        this._isCopyBuiltIn = true;
+        root.querySelector(".name-input").value = this._name;
+        this._syncActionButtons();
+        this._syncApplyAllCheckboxes();
+        this._updateTitle();
+        this._clearError();
+        return;
+      }
+      if (this._isEditCustomPalette) {
+        const baseName = this._name.trim() || this._sourceScene?.name || this._paletteId || "scene";
+        this._name = truncateName(`Copy of ${baseName}`);
+        this._paletteId = null;
+        this._sceneEntityId = null;
+        this._isEditCustomPalette = false;
+        this._isCopyBuiltIn = true;
+        root.querySelector(".name-input").value = this._name;
+        this._syncActionButtons();
+        this._syncApplyAllCheckboxes();
+        this._updateTitle();
+        this._clearError();
+        return;
+      }
+      if (this._isEditSaved) {
+        const baseName = this._name.trim() || this._sourceScene?.name || this._sceneKey || "scene";
+        this._name = truncateName(`Copy of ${baseName}`);
+        this._colours = paletteStopsFromScene(this._sourceScene);
+        this._speed = DEFAULT_SPEED;
+        this._sceneKey = null;
+        this._sceneEntityId = null;
+        this._replace = false;
+        this._isEditSaved = false;
+        this._paletteId = null;
+        this._isCopyBuiltIn = true;
+        this._applyToAllZones = false;
+        root.querySelector(".name-input").value = this._name;
+        const replaceInput = root.querySelector(".replace input");
+        if (replaceInput) replaceInput.checked = false;
+        root.querySelector(".speed").value = String(this._speed);
+        this._syncActionButtons();
+        this._syncApplyAllCheckboxes();
+        this._rows();
+        this._setMode("palette", { force: true });
+        return;
+      }
+      if (this._isEditEffect) {
+        const baseName = this._sourceScene?.name || this._effectKey || "effect";
+        const idx = Math.max(0, this._effectPreset - 1);
+        const rgb = this._effectChips[idx] || this._sourceScene?.rgb_colors?.[0] || [255, 170, 90];
+        const rawBri = Array.isArray(this._sourceScene?.brightness) ? this._sourceScene.brightness[idx] : null;
+        const brightness = Math.min(100, Math.max(1, Math.round(Number(rawBri) || 70)));
+        this._name = truncateName(`Copy of ${baseName}`);
+        this._colours = [{ rgb: [Number(rgb[0]) || 0, Number(rgb[1]) || 0, Number(rgb[2]) || 0], brightness }];
+        this._speed = Math.min(1, Math.max(0, Math.round(this._effectSpeed * 100) / 100));
+        this._isEditEffect = false;
+        this._effectKey = null;
+        this._paletteId = null;
+        this._isCopyBuiltIn = true;
+        this._applyToAllZones = false;
+        root.querySelector(".name-input").value = this._name;
+        root.querySelector(".speed").value = String(this._speed);
+        this._syncActionButtons();
+        this._syncApplyAllCheckboxes();
+        this._rows();
+        this._setMode("palette", { force: true });
+      }
+    }
+
     _updateTitle() {
       const title = this.shadowRoot?.querySelector("#editor-title");
       if (!title) return;
-      if (this._isEditCustomPalette) title.textContent = "Edit palette";
+      if (this._isEditCustomSmart) title.textContent = "Edit 24hr scene";
+      else if (this._isEditCustomPalette) title.textContent = "Edit custom scene";
       else if (this._isEditSaved) title.textContent = "Edit saved scene";
       else if (this._isEditEffect) title.textContent = `Adjust ${this._name || "effect"}`;
-      else if (this._isCopyBuiltIn) title.textContent = "Copy palette";
+      else if (this._isCopyBuiltIn && this._mode === "smart") title.textContent = "Copy 24hr scene";
+      else if (this._isCopyBuiltIn) title.textContent = "Copy scene";
       else if (this._mode === "library") title.textContent = "Add Hue scenes";
+      else if (this._mode === "smart") title.textContent = "New 24hr scene";
       else if (this._mode === "saved") title.textContent = "Save current lights";
-      else title.textContent = "New custom palette";
+      else title.textContent = "New custom scene";
     }
 
     async _loadLibrary() {
-      if (!this._isCreate) return;
+      if (!this._isCreate && this._mode !== "smart" && !this._isEditCustomSmart) return;
       if (!this._hass?.callWS) {
         this._libraryStatus = "error";
         this._libraryError = "Home Assistant connection unavailable.";
-        this._renderLibrary();
+        if (this._isCreate) this._renderLibrary();
+        if (this._mode === "smart" || this._isCreate || this._isEditCustomSmart) this._renderSmartLibraryStatus();
         return;
       }
       const token = (this._libraryToken = {});
       this._libraryStatus = "loading";
       this._libraryError = "";
-      this._renderLibrary();
+      if (this._isCreate) this._renderLibrary();
+      this._renderSmartLibraryStatus();
       try {
         const res = await this._hass.callWS({ type: `${DOMAIN}/library`, zone_id: this._zoneId });
         if (token !== this._libraryToken) return;
@@ -4702,22 +5101,26 @@
           ? res.palette_categories.filter((c) => typeof c === "string" && c.trim()).map((c) => c.trim())
           : [];
         this._paletteCategories = rawCats.length ? rawCats : DEFAULT_PALETTE_CATEGORIES;
-        const validKeys = new Set(this._libraryScenes.map((s) => s.key));
-        for (const key of [...this._initialLibraryKeys]) {
-          if (!validKeys.has(key)) this._initialLibraryKeys.delete(key);
-        }
-        for (const key of [...this._selectedKeys]) {
-          if (!validKeys.has(key)) this._selectedKeys.delete(key);
+        if (this._isCreate) {
+          const validKeys = new Set(this._libraryScenes.map((s) => s.key));
+          for (const key of [...this._initialLibraryKeys]) {
+            if (!validKeys.has(key)) this._initialLibraryKeys.delete(key);
+          }
+          for (const key of [...this._selectedKeys]) {
+            if (!validKeys.has(key)) this._selectedKeys.delete(key);
+          }
         }
         if (wasClean) this._opened = this._snapshot();
         this._libraryStatus = "ready";
         this._libraryError = "";
-        this._renderLibrary();
+        if (this._isCreate) this._renderLibrary();
+        if (this._mode === "smart" || this._isCreate || this._isEditCustomSmart) this._refreshSmartSceneOptions();
       } catch (err) {
         if (token !== this._libraryToken) return;
         this._libraryStatus = "error";
         this._libraryError = editorErrorText(err);
-        this._renderLibrary();
+        if (this._isCreate) this._renderLibrary();
+        if (this._mode === "smart" || this._isCreate || this._isEditCustomSmart) this._renderSmartLibraryStatus();
       }
     }
 
@@ -5016,6 +5419,18 @@
           }
           if (list.length) sections = [{ title: "", scenes: list, showHeader: false }];
         }
+      } else if (this._librarySplit === "smart") {
+        const list = splitBuckets.smart;
+        const customSmart = list.filter((s) => s.source === "custom");
+        const builtinSmart = list.filter((s) => s.source !== "custom");
+        if (customSmart.length && builtinSmart.length) {
+          sections = [
+            { title: "Custom", scenes: customSmart, showHeader: true },
+            { title: "Built-in", scenes: builtinSmart, showHeader: true },
+          ];
+        } else if (list.length) {
+          sections = [{ title: "", scenes: list, showHeader: false }];
+        }
       } else {
         const list = splitBuckets[this._librarySplit];
         if (list.length) sections = [{ title: "", scenes: list, showHeader: false }];
@@ -5090,11 +5505,23 @@
     }
 
     _isPaletteDirty() {
-      return JSON.stringify([this._name, this._colours, this._speed]) !== this._initialPaletteSnap;
+      return JSON.stringify([this._name, this._colours, this._speed, this._applyToAllZones]) !== this._initialPaletteSnap;
     }
 
     _isPaletteBodyDirty() {
-      return JSON.stringify([this._colours, this._speed]) !== this._initialPaletteBodySnap;
+      return JSON.stringify([this._colours, this._speed, this._applyToAllZones]) !== this._initialPaletteBodySnap;
+    }
+
+    _isSmartDirty() {
+      return JSON.stringify([this._name, this._smartSlots, this._smartTransition, this._applyToAllZones]) !== this._initialSmartSnap;
+    }
+
+    _isSmartBodyDirty() {
+      return JSON.stringify([this._smartSlots, this._smartTransition, this._applyToAllZones]) !== this._initialSmartBodySnap;
+    }
+
+    _isDirty() {
+      return this._snapshot() !== this._opened;
     }
 
     _resetLibraryDraft() {
@@ -5106,7 +5533,11 @@
       this._stopPreview(true);
       this._colours = paletteStopsFromScene(null);
       this._speed = DEFAULT_SPEED;
+      this._applyToAllZones = false;
       this._scaling = null;
+      this._smartSlotIds = new WeakMap();
+      this._smartSlotUidCounter = 0;
+      this._renderedSmartTemplatesKey = null;
       const root = this.shadowRoot;
       if (!keepName) {
         this._name = "";
@@ -5115,7 +5546,24 @@
       }
       const speed = root?.querySelector(".speed");
       if (speed) speed.value = String(this._speed);
+      this._syncApplyAllCheckboxes();
       this._rows();
+    }
+
+    _resetSmartDraft({ keepName = false } = {}) {
+      this._smartSlots = defaultSmartSlots();
+      this._smartTransition = DEFAULT_SMART_TRANSITION;
+      this._applyToAllZones = false;
+      const root = this.shadowRoot;
+      if (!keepName) {
+        this._name = "";
+        const nameInput = root?.querySelector(".name-input");
+        if (nameInput) nameInput.value = "";
+      }
+      const transInput = root?.querySelector(".smart-transition");
+      if (transInput) transInput.value = String(this._smartTransition);
+      this._syncApplyAllCheckboxes();
+      this._renderSmart();
     }
 
     _resetSavedDraft() {
@@ -5124,27 +5572,37 @@
       if (nameInput) nameInput.value = "";
     }
 
+    _confirmDiscardModeSwitch(targetMode) {
+      if (!this._isCreate) return true;
+      if (this._mode === "library" && this._isLibraryDirty()) {
+        if (!window.confirm("Discard your Hue scene selection changes?")) return false;
+        this._resetLibraryDraft();
+      } else if (this._mode === "palette" && targetMode === "library" && this._isPaletteDirty()) {
+        if (!window.confirm("Discard your custom scene draft?")) return false;
+        this._resetPaletteDraft({ keepName: false });
+      } else if (this._mode === "palette" && (targetMode === "smart" || targetMode === "saved") && this._isPaletteBodyDirty()) {
+        if (!window.confirm("Discard your custom scene colours?")) return false;
+        this._resetPaletteDraft({ keepName: true });
+      } else if (this._mode === "smart" && targetMode === "library" && this._isSmartDirty()) {
+        if (!window.confirm("Discard your 24hr scene draft?")) return false;
+        this._resetSmartDraft({ keepName: false });
+      } else if (this._mode === "smart" && (targetMode === "palette" || targetMode === "saved") && this._isSmartBodyDirty()) {
+        if (!window.confirm("Discard your 24hr schedule changes?")) return false;
+        this._resetSmartDraft({ keepName: true });
+      } else if (this._mode === "saved" && targetMode === "library" && this._name.trim()) {
+        if (!window.confirm("Discard your saved scene draft?")) return false;
+        this._resetSavedDraft();
+      }
+      return true;
+    }
+
     _setMode(mode, { force = false } = {}) {
       if (this._sending) return false;
-      if (mode !== "library" && mode !== "palette" && mode !== "saved" && mode !== "effect") return false;
+      if (mode !== "library" && mode !== "palette" && mode !== "smart" && mode !== "saved" && mode !== "effect") return false;
       if (mode === "library" && !this._isCreate) return false;
       if (mode === "effect" && !this._isEditEffect) return false;
       if (!force && mode === this._mode) return true;
-      if (!force && this._isCreate) {
-        if (this._mode === "library" && this._isLibraryDirty()) {
-          if (!window.confirm("Discard your Hue scene selection changes?")) return false;
-          this._resetLibraryDraft();
-        } else if (this._mode === "palette" && mode === "library" && this._isPaletteDirty()) {
-          if (!window.confirm("Discard your custom palette draft?")) return false;
-          this._resetPaletteDraft({ keepName: false });
-        } else if (this._mode === "palette" && mode === "saved" && this._isPaletteBodyDirty()) {
-          if (!window.confirm("Discard your custom palette colours?")) return false;
-          this._resetPaletteDraft({ keepName: true });
-        } else if (this._mode === "saved" && mode === "library" && this._name.trim()) {
-          if (!window.confirm("Discard your saved scene draft?")) return false;
-          this._resetSavedDraft();
-        }
-      }
+      if (!force && !this._confirmDiscardModeSwitch(mode)) return false;
       if (this._mode === "palette" && mode !== "palette" && (this._trying || this._previewed)) {
         this._stopPreview(true);
       }
@@ -5164,25 +5622,615 @@
       } else if (mode === "effect") {
         swatchIcon.setAttribute("icon", this._effectIcon || "mdi:shimmer");
         swatchIcon.hidden = false;
+      } else if (mode === "smart") {
+        swatchIcon.setAttribute("icon", this._smartIcon || "mdi:theme-light-dark");
+        swatchIcon.hidden = false;
       } else {
         swatchIcon.hidden = true;
       }
       root.querySelector(".field").hidden = mode === "library" || mode === "effect";
       root.querySelector(".library-section").hidden = mode !== "library";
       root.querySelector(".palette-section").hidden = mode !== "palette";
+      root.querySelector(".smart-section").hidden = mode !== "smart";
       root.querySelector(".saved-section").hidden = mode !== "saved";
       root.querySelector(".effect-section").hidden = mode !== "effect";
+      this._syncApplyAllCheckboxes();
       if (mode === "library") {
         this._updateLibrarySummary();
         this._updateLibrarySwatch();
       } else if (mode === "palette") {
         this._showValues();
+      } else if (mode === "smart") {
+        this._renderSmart();
       } else if (mode === "effect") {
         this._renderEffect();
       } else {
         this._updateSavedPreview();
       }
       return true;
+    }
+
+    _smartTemplates() {
+      const libByKey = new Map(
+        this._libraryScenes
+          .filter((s) => s.kind === "smart" && s.source !== "custom" && Array.isArray(s.slots) && s.slots.length >= 2)
+          .map((s) => [s.key, s]),
+      );
+      return BUILTIN_SMART_TEMPLATES.map((tpl) => {
+        const live = libByKey.get(tpl.key);
+        if (live) {
+          return {
+            key: live.key,
+            name: live.name || tpl.name,
+            transition: typeof live.transition === "number" && Number.isFinite(live.transition) ? live.transition : tpl.transition,
+            slots: live.slots.map(normalizeSmartSlot),
+          };
+        }
+        return {
+          key: tpl.key,
+          name: tpl.name,
+          transition: tpl.transition,
+          slots: tpl.slots.map(normalizeSmartSlot),
+        };
+      });
+    }
+
+    _smartSlotSceneOptions() {
+      const whites = [];
+      const palettes = [];
+      const byKey = new Map();
+      const zone = findZone(lastSetup, { zone_id: this._zoneId });
+      const sources = [
+        this._libraryScenes,
+        shared.data?.zone_scenes?.[this._zoneId] || [],
+        zone?.scenes || [],
+        ...(lastSetup?.zones || []).map((z) => z.scenes || []),
+      ];
+      for (const list of sources) {
+        for (const scene of list || []) {
+          if (!scene?.key || byKey.has(scene.key)) continue;
+          if (scene.kind !== "standard" && scene.kind !== "palette") continue;
+          byKey.set(scene.key, scene);
+          if (scene.kind === "standard") whites.push(scene);
+          else palettes.push(scene);
+        }
+      }
+      return { whites, palettes, byKey };
+    }
+
+    _slotUid(slot) {
+      if (!slot || typeof slot !== "object") return 0;
+      let id = this._smartSlotIds.get(slot);
+      if (!id) {
+        id = ++this._smartSlotUidCounter;
+        this._smartSlotIds.set(slot, id);
+      }
+      return id;
+    }
+
+    _smartControlFocusHint(el) {
+      const container = this.shadowRoot?.querySelector(".smart-slots");
+      if (!el || !container || !container.contains(el)) return null;
+      const card = el.closest?.(".smart-slot");
+      const uid = Number(card?.dataset?.uid);
+      if (!uid) return null;
+      for (const selector of [".slot-kind", ".slot-time", ".slot-offset", ".slot-scene", ".slot-up", ".slot-down", ".slot-remove"]) {
+        if (el.matches?.(selector) || el.classList?.contains(selector.slice(1))) {
+          return { uid, selector, fallback: ".slot-kind" };
+        }
+      }
+      return null;
+    }
+
+    _nextAvailableSmartTime() {
+      const used = new Set(
+        this._smartSlots
+          .filter((s) => isValidFixedSlotTime(s))
+          .map((s) => s.hour * 60 + s.minute),
+      );
+      const fixedMins = [...used].sort((a, b) => a - b);
+      const base = fixedMins.length ? fixedMins[fixedMins.length - 1] : 7 * 60;
+      for (const step of [60, 30, 15, 5, 1]) {
+        for (let offset = step; offset < 1440; offset += step) {
+          const candidate = (base + offset) % 1440;
+          if (!used.has(candidate)) {
+            return { hour: Math.floor(candidate / 60), minute: candidate % 60 };
+          }
+        }
+      }
+      return { hour: 12, minute: 0 };
+    }
+
+    _nominalSmartMinutes(slot) {
+      if (isValidFixedSlotTime(slot)) return slot.hour * 60 + slot.minute;
+      if (slot?.kind === "sunrise") {
+        const off = Number.isFinite(slot.offset_minutes) ? Math.trunc(slot.offset_minutes) : 0;
+        return Math.max(0, Math.min(1439, 360 + off));
+      }
+      if (slot?.kind === "sunset") {
+        const off = Number.isFinite(slot.offset_minutes) ? Math.trunc(slot.offset_minutes) : 0;
+        return Math.max(0, Math.min(1439, 1080 + off));
+      }
+      return 720;
+    }
+
+    _placeFixedSmartSlot(slotIndex, { preferred = null } = {}) {
+      const slot = this._smartSlots[slotIndex];
+      if (!isValidFixedSlotTime(slot)) return false;
+      const remaining = this._smartSlots.filter((_, idx) => idx !== slotIndex);
+      const target = slot.hour * 60 + slot.minute;
+      let lastBefore = -1;
+      let firstAfter = -1;
+      remaining.forEach((other, idx) => {
+        if (!isValidFixedSlotTime(other)) return;
+        const mins = other.hour * 60 + other.minute;
+        if (mins < target) lastBefore = idx;
+        else if (mins > target && firstAfter === -1) firstAfter = idx;
+      });
+      const minIndex = lastBefore === -1 ? 0 : lastBefore + 1;
+      const maxIndex = firstAfter === -1 ? remaining.length : firstAfter;
+      const clampedPreferred = preferred !== null ? Math.min(preferred, remaining.length) : null;
+      let pos = maxIndex;
+      if (clampedPreferred !== null && minIndex <= clampedPreferred && clampedPreferred <= maxIndex) {
+        pos = clampedPreferred;
+      } else {
+        for (let idx = minIndex; idx < maxIndex; idx++) {
+          if (this._nominalSmartMinutes(remaining[idx]) > target) {
+            pos = idx;
+            break;
+          }
+        }
+      }
+      remaining.splice(pos, 0, slot);
+      const changed = remaining.some((item, idx) => item !== this._smartSlots[idx]);
+      if (changed) this._smartSlots = remaining;
+      return changed;
+    }
+
+    _sortFixedSmartSlots() {
+      if (this._smartSlots.some((s) => s.kind === "time" && !isValidFixedSlotTime(s))) {
+        return false;
+      }
+      const leading = [];
+      const groups = [];
+      for (const slot of this._smartSlots) {
+        if (slot.kind === "time") {
+          groups.push([slot]);
+        } else if (groups.length) {
+          groups[groups.length - 1].push(slot);
+        } else {
+          leading.push(slot);
+        }
+      }
+      groups.sort((a, b) => (a[0].hour * 60 + a[0].minute) - (b[0].hour * 60 + b[0].minute));
+      const sorted = [...leading, ...groups.flat()];
+      const changed = sorted.some((slot, idx) => slot !== this._smartSlots[idx]);
+      if (changed) this._smartSlots = sorted;
+      return changed;
+    }
+
+    _canMoveSmartSlot(index, delta) {
+      const target = index + delta;
+      if (target < 0 || target >= this._smartSlots.length) return false;
+      const slot = this._smartSlots[index];
+      const other = this._smartSlots[target];
+      if (slot.kind === "time" && other.kind === "time") return false;
+      return true;
+    }
+
+    _updateSmartSwatch(byKey = null) {
+      if (this._mode !== "smart" || !this._dialog) return;
+      const lookup = byKey || this._smartSlotSceneOptions().byKey;
+      const rgbs = [];
+      for (const slot of this._smartSlots) {
+        const scene = lookup.get(slot.scene_key);
+        const first = scene?.rgb_colors?.find((c) => Array.isArray(c) && c.length >= 3);
+        if (first) rgbs.push(first);
+        if (rgbs.length >= 4) break;
+      }
+      const palette = rgbs.length ? rgbs : [[214, 232, 255], [255, 165, 80]];
+      for (const [name, value] of Object.entries(sceneLook(palette))) {
+        this._dialog.style.setProperty(name, value);
+      }
+    }
+
+    _updateSmartTransitionHint() {
+      const hint = this.shadowRoot?.querySelector(".smart-transition-hint");
+      if (!hint) return;
+      const minGap = smartFixedMinGapSeconds(this._smartSlots);
+      if (minGap === 0) {
+        hint.textContent = "· fixed slot times must be unique";
+      } else if (minGap != null && minGap <= 1800) {
+        const maxSec = smartMaxTransition(this._smartSlots);
+        const mins = Math.round(minGap / 60);
+        hint.textContent = `· max ${maxSec} s (${mins} min between closest fixed slots)`;
+      } else {
+        hint.textContent = "· 0–1800 s";
+      }
+    }
+
+    _renderSmartLibraryStatus() {
+      const root = this.shadowRoot;
+      if (!root) return;
+      const box = root.querySelector(".smart-library-status");
+      if (!box) return;
+      const showError = this._libraryStatus === "error";
+      const hadFocus = !showError && root.activeElement && box.contains(root.activeElement);
+      box.hidden = !showError;
+      if (showError) {
+        const msg = box.querySelector(".smart-library-msg");
+        if (msg) {
+          msg.textContent = `Couldn't load the full Hue scene library (${this._libraryError || "unknown error"}) — showing scenes already in your zones.`;
+        }
+      } else if (hadFocus) {
+        const target = root.querySelector(".smart-slot .slot-kind") || root.querySelector(".smart-add");
+        if (target && !target.disabled && typeof target.focus === "function") {
+          target.focus();
+        }
+      }
+    }
+
+    _allKnownSceneMap() {
+      const known = new Map();
+      const zone = findZone(lastSetup, { zone_id: this._zoneId });
+      for (const list of [
+        this._libraryScenes,
+        shared.data?.zone_scenes?.[this._zoneId] || [],
+        zone?.scenes || [],
+        ...(lastSetup?.zones || []).map((z) => z.scenes || []),
+      ]) {
+        for (const s of list || []) {
+          if (s?.key && !known.has(s.key)) known.set(s.key, s);
+        }
+      }
+      return known;
+    }
+
+    _populateSmartSceneSelect(sceneSelect, sceneKey, whites, palettes, byKey, knownByKey = null) {
+      const children = [];
+      if (whites.length) {
+        const group = document.createElement("optgroup");
+        group.label = "Static whites";
+        for (const s of whites) {
+          const opt = document.createElement("option");
+          opt.value = s.key;
+          opt.textContent = s.name || s.key;
+          group.appendChild(opt);
+        }
+        children.push(group);
+      }
+      if (palettes.length) {
+        const group = document.createElement("optgroup");
+        group.label = "Dynamic palettes";
+        for (const s of palettes) {
+          const opt = document.createElement("option");
+          opt.value = s.key;
+          opt.textContent = s.name || s.key;
+          group.appendChild(opt);
+        }
+        children.push(group);
+      }
+      if (sceneKey && !byKey.has(sceneKey)) {
+        const known = knownByKey?.get(sceneKey);
+        const fallbackOpt = document.createElement("option");
+        fallbackOpt.value = sceneKey;
+        fallbackOpt.textContent = known
+          ? `${known.name || humanizeSceneKey(sceneKey)} (${known.kind} — choose another)`
+          : humanizeSceneKey(sceneKey);
+        children.push(fallbackOpt);
+      }
+      sceneSelect.replaceChildren(...children);
+      sceneSelect.value = sceneKey;
+    }
+
+    _refreshSmartSceneOptions() {
+      const root = this.shadowRoot;
+      if (!root) return;
+      this._renderSmartLibraryStatus();
+      this._renderSmartQuickstart();
+      const container = root.querySelector(".smart-slots");
+      const cards = container ? [...container.querySelectorAll(".smart-slot")] : [];
+      if (cards.length !== this._smartSlots.length) {
+        this._renderSmart();
+        return;
+      }
+      const { whites, palettes, byKey } = this._smartSlotSceneOptions();
+      const knownByKey = this._allKnownSceneMap();
+      this._smartSlots.forEach((slot, i) => {
+        const sceneSelect = cards[i]?.querySelector(".slot-scene");
+        if (sceneSelect) {
+          this._populateSmartSceneSelect(sceneSelect, slot.scene_key, whites, palettes, byKey, knownByKey);
+        }
+      });
+      this._updateSmartSwatch(byKey);
+    }
+
+    _renderSmartQuickstart() {
+      const root = this.shadowRoot;
+      if (!root) return;
+      const wrap = root.querySelector(".smart-quickstart");
+      const host = root.querySelector(".smart-templates");
+      wrap.hidden = !this._isCreate;
+      if (!this._isCreate) return;
+      const templates = this._smartTemplates();
+      const sig = JSON.stringify(templates.map((t) => [t.key, t.name]));
+      if (this._renderedSmartTemplatesKey === sig && host.children.length === templates.length) {
+        return;
+      }
+      this._renderedSmartTemplatesKey = sig;
+      host.replaceChildren();
+      for (const tpl of templates) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "chip";
+        chip.dataset.template = tpl.key;
+        chip.textContent = tpl.name;
+        onActivate(chip, () => {
+          const latest = this._smartTemplates().find((t) => t.key === tpl.key) || tpl;
+          this._smartSlots = latest.slots.map(normalizeSmartSlot);
+          this._smartTransition = latest.transition;
+          const transInput = root.querySelector(".smart-transition");
+          if (transInput) transInput.value = String(this._smartTransition);
+          this._clearError();
+          this._resetDelete();
+          this._renderSmart(false);
+        });
+        host.appendChild(chip);
+      }
+    }
+
+    _renderSmart(focusHint = undefined) {
+      const root = this.shadowRoot;
+      if (!root) return;
+      this._renderSmartQuickstart();
+      this._renderSmartLibraryStatus();
+      const container = root.querySelector(".smart-slots");
+      const targetFocus = focusHint === undefined
+        ? this._smartControlFocusHint(root.activeElement)
+        : (focusHint || null);
+      container.replaceChildren();
+      const { whites, palettes, byKey } = this._smartSlotSceneOptions();
+      const knownByKey = this._allKnownSceneMap();
+
+      this._smartSlots.forEach((slot, i) => {
+        const uid = this._slotUid(slot);
+        const card = document.createElement("div");
+        card.className = "smart-slot";
+        card.dataset.index = String(i);
+        card.dataset.uid = String(uid);
+
+        const top = document.createElement("div");
+        top.className = "smart-slot-top";
+
+        const kindSelect = document.createElement("select");
+        kindSelect.className = "slot-kind";
+        kindSelect.setAttribute("aria-label", `Slot ${i + 1} trigger`);
+        for (const [val, label] of [["time", "Time"], ["sunrise", "Sunrise"], ["sunset", "Sunset"]]) {
+          const opt = document.createElement("option");
+          opt.value = val;
+          opt.textContent = label;
+          kindSelect.appendChild(opt);
+        }
+        kindSelect.value = slot.kind;
+        kindSelect.addEventListener("change", () => {
+          const nextKind = kindSelect.value;
+          const slotId = this._slotUid(slot);
+          if (nextKind === "time") {
+            const nextTime = this._nextAvailableSmartTime();
+            const nextSlot = {
+              kind: "time",
+              scene_key: slot.scene_key,
+              hour: nextTime.hour,
+              minute: nextTime.minute,
+            };
+            this._smartSlotIds.set(nextSlot, slotId);
+            this._smartSlots[i] = nextSlot;
+            this._placeFixedSmartSlot(i);
+          } else {
+            const nextSlot = {
+              kind: nextKind,
+              scene_key: slot.scene_key,
+              offset_minutes: slot.kind === "time" ? 0 : (Number.isFinite(slot.offset_minutes) ? slot.offset_minutes : 0),
+            };
+            this._smartSlotIds.set(nextSlot, slotId);
+            this._smartSlots[i] = nextSlot;
+          }
+          this._clearError();
+          this._resetDelete();
+          this._renderSmart({ uid: slotId, selector: ".slot-kind" });
+        });
+        top.appendChild(kindSelect);
+
+        let solarHint = null;
+        if (slot.kind === "time") {
+          const timeInput = document.createElement("input");
+          timeInput.type = "time";
+          timeInput.className = "slot-time";
+          timeInput.value = isValidFixedSlotTime(slot) ? formatSlotTime(slot.hour, slot.minute) : "";
+          timeInput.setAttribute("aria-label", `Slot ${i + 1} time`);
+          let focusedValue = timeInput.value;
+          const syncSlotTime = () => {
+            if (timeInput.value.trim() === "") {
+              slot.hour = NaN;
+              slot.minute = NaN;
+              this._clearError();
+              this._resetDelete();
+              this._updateSmartTransitionHint();
+              return;
+            }
+            const parsed = parseSlotTime(timeInput.value);
+            if (parsed) {
+              slot.hour = parsed.hour;
+              slot.minute = parsed.minute;
+              this._clearError();
+              this._resetDelete();
+              this._updateSmartTransitionHint();
+            }
+          };
+          timeInput.addEventListener("focus", () => {
+            focusedValue = timeInput.value;
+          });
+          timeInput.addEventListener("input", syncSlotTime);
+          timeInput.addEventListener("change", syncSlotTime);
+          timeInput.addEventListener("blur", (ev) => {
+            const currentValue = timeInput.value;
+            if (currentValue === focusedValue) return;
+            focusedValue = currentValue;
+            if (!isValidFixedSlotTime(slot)) return;
+            const idx = this._smartSlots.indexOf(slot);
+            if (idx < 0) return;
+            const relatedFocus = this._smartControlFocusHint(ev.relatedTarget);
+            if (this._placeFixedSmartSlot(idx, { preferred: idx })) {
+              this._renderSmart(relatedFocus || false);
+            }
+          });
+          top.appendChild(timeInput);
+        } else {
+          const offsetWrap = document.createElement("div");
+          offsetWrap.className = "slot-offset-wrap";
+          const offsetInput = document.createElement("input");
+          offsetInput.type = "number";
+          offsetInput.className = "slot-offset";
+          offsetInput.min = "-720";
+          offsetInput.max = "720";
+          offsetInput.step = "1";
+          offsetInput.value = Number.isFinite(slot.offset_minutes) ? String(slot.offset_minutes) : "";
+          offsetInput.setAttribute("aria-label", `Slot ${i + 1} offset in minutes`);
+          const unit = document.createElement("span");
+          unit.className = "slot-offset-unit";
+          unit.textContent = "min";
+          offsetWrap.append(offsetInput, unit);
+          top.appendChild(offsetWrap);
+
+          solarHint = document.createElement("div");
+          solarHint.className = "slot-offset-hint";
+          solarHint.textContent = formatSolarOffset(slot.kind, slot.offset_minutes);
+
+          offsetInput.addEventListener("input", () => {
+            const raw = offsetInput.value.trim();
+            if (raw === "" || raw === "-") {
+              slot.offset_minutes = NaN;
+            } else if (/^-?\d+$/.test(raw)) {
+              slot.offset_minutes = Number(raw);
+            } else {
+              slot.offset_minutes = NaN;
+            }
+            solarHint.textContent = formatSolarOffset(slot.kind, slot.offset_minutes);
+            this._clearError();
+            this._resetDelete();
+          });
+          offsetInput.addEventListener("change", () => {
+            const raw = offsetInput.value.trim();
+            const parsed = raw !== "" && /^-?\d+$/.test(raw) ? Number(raw) : 0;
+            slot.offset_minutes = Math.max(-720, Math.min(720, parsed));
+            offsetInput.value = String(slot.offset_minutes);
+            solarHint.textContent = formatSolarOffset(slot.kind, slot.offset_minutes);
+          });
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "slot-actions";
+
+        const upBtn = document.createElement("button");
+        upBtn.type = "button";
+        upBtn.className = "slot-btn slot-up";
+        upBtn.title = "Move slot up";
+        upBtn.setAttribute("aria-label", `Move slot ${i + 1} up`);
+        upBtn.disabled = !this._canMoveSmartSlot(i, -1);
+        upBtn.innerHTML = `<ha-icon icon="mdi:arrow-up"></ha-icon>`;
+        onActivate(upBtn, () => {
+          if (!this._canMoveSmartSlot(i, -1)) return;
+          const movedSlot = this._smartSlots[i];
+          [this._smartSlots[i - 1], this._smartSlots[i]] = [this._smartSlots[i], this._smartSlots[i - 1]];
+          this._clearError();
+          this._resetDelete();
+          const nextIdx = i - 1;
+          const nextSel = this._canMoveSmartSlot(nextIdx, -1)
+            ? ".slot-up"
+            : (this._canMoveSmartSlot(nextIdx, 1) ? ".slot-down" : ".slot-kind");
+          this._renderSmart({ uid: this._slotUid(movedSlot), selector: nextSel, fallback: ".slot-kind" });
+        });
+
+        const downBtn = document.createElement("button");
+        downBtn.type = "button";
+        downBtn.className = "slot-btn slot-down";
+        downBtn.title = "Move slot down";
+        downBtn.setAttribute("aria-label", `Move slot ${i + 1} down`);
+        downBtn.disabled = !this._canMoveSmartSlot(i, 1);
+        downBtn.innerHTML = `<ha-icon icon="mdi:arrow-down"></ha-icon>`;
+        onActivate(downBtn, () => {
+          if (!this._canMoveSmartSlot(i, 1)) return;
+          const movedSlot = this._smartSlots[i];
+          [this._smartSlots[i], this._smartSlots[i + 1]] = [this._smartSlots[i + 1], this._smartSlots[i]];
+          this._clearError();
+          this._resetDelete();
+          const nextIdx = i + 1;
+          const nextSel = this._canMoveSmartSlot(nextIdx, 1)
+            ? ".slot-down"
+            : (this._canMoveSmartSlot(nextIdx, -1) ? ".slot-up" : ".slot-kind");
+          this._renderSmart({ uid: this._slotUid(movedSlot), selector: nextSel, fallback: ".slot-kind" });
+        });
+
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "slot-btn slot-remove";
+        removeBtn.title = "Remove slot";
+        removeBtn.setAttribute("aria-label", `Remove slot ${i + 1}`);
+        removeBtn.disabled = this._smartSlots.length <= 2;
+        removeBtn.innerHTML = `<ha-icon icon="mdi:close"></ha-icon>`;
+        onActivate(removeBtn, () => {
+          if (this._smartSlots.length <= 2) return;
+          this._smartSlots.splice(i, 1);
+          const neighbor = this._smartSlots[Math.min(i, this._smartSlots.length - 1)];
+          this._clearError();
+          this._resetDelete();
+          const nextSel = this._smartSlots.length > 2 ? ".slot-remove" : ".slot-kind";
+          this._renderSmart(neighbor ? { uid: this._slotUid(neighbor), selector: nextSel, fallback: ".slot-kind" } : false);
+        });
+
+        actions.append(upBtn, downBtn, removeBtn);
+        top.appendChild(actions);
+
+        const bottom = document.createElement("div");
+        bottom.className = "smart-slot-bottom";
+        const sceneSelect = document.createElement("select");
+        sceneSelect.className = "slot-scene";
+        sceneSelect.setAttribute("aria-label", `Slot ${i + 1} scene`);
+        this._populateSmartSceneSelect(sceneSelect, slot.scene_key, whites, palettes, byKey, knownByKey);
+        sceneSelect.addEventListener("change", () => {
+          slot.scene_key = sceneSelect.value;
+          this._clearError();
+          this._resetDelete();
+          this._updateSmartSwatch();
+        });
+        bottom.appendChild(sceneSelect);
+
+        card.appendChild(top);
+        if (solarHint) card.appendChild(solarHint);
+        card.appendChild(bottom);
+        container.appendChild(card);
+      });
+
+      const addBtn = root.querySelector(".smart-add");
+      if (addBtn) addBtn.disabled = this._smartSlots.length >= 24;
+      const transInput = root.querySelector(".smart-transition");
+      if (transInput && root.activeElement !== transInput && Number.isFinite(this._smartTransition)) {
+        transInput.value = String(this._smartTransition);
+      }
+      this._updateSmartTransitionHint();
+      this._updateSmartSwatch(byKey);
+
+      if (targetFocus?.uid) {
+        const card = [...container.children].find((c) => Number(c.dataset?.uid) === targetFocus.uid);
+        if (card) {
+          const primary = targetFocus.selector ? card.querySelector(targetFocus.selector) : null;
+          const fallback = targetFocus.fallback ? card.querySelector(targetFocus.fallback) : null;
+          const targetEl = (primary && !primary.disabled) ? primary : ((fallback && !fallback.disabled) ? fallback : null);
+          if (targetEl && typeof targetEl.focus === "function") {
+            targetEl.focus();
+          }
+        }
+      }
     }
 
     _renderEffect() {
@@ -5274,13 +6322,17 @@
         this._colours,
         this._speed,
         this._replace,
+        this._applyToAllZones,
         this._isCreate ? [...this._selectedKeys].sort() : null,
         this._isEditEffect ? [this._effectPreset, this._effectSpeed] : null,
+        (this._isCreate || this._mode === "smart" || this._isEditCustomSmart)
+          ? [this._smartSlots, this._smartTransition]
+          : null,
       ]);
     }
 
     _mayDiscard() {
-      if (this._snapshot() === this._opened) return true;
+      if (!this._isDirty()) return true;
       return window.confirm(
         this._mode === "library"
           ? "Discard your scene selection changes?"
@@ -5408,10 +6460,96 @@
         return;
       }
       const name = String(this._name || "").trim();
-      if (!name || name.length > 50) {
+      if (!name || Array.from(name).length > 50) {
         this.shadowRoot.querySelector(".error").textContent = name
           ? "Keep the name to 50 characters."
           : "Give it a name.";
+        return;
+      }
+      if (this._mode === "smart") {
+        if (this._smartSlots.length < 2 || this._smartSlots.length > 24) {
+          this.shadowRoot.querySelector(".error").textContent = "A 24hr scene must have between 2 and 24 slots.";
+          return;
+        }
+        if (!this._smartSlots.some((s) => s.kind === "time")) {
+          this.shadowRoot.querySelector(".error").textContent = "Include at least one fixed time slot.";
+          return;
+        }
+        if (this._smartSlots.some((s) => s.kind === "time" && !isValidFixedSlotTime(s))) {
+          this.shadowRoot.querySelector(".error").textContent = "Enter a valid time for every fixed time slot.";
+          return;
+        }
+        if (this._sortFixedSmartSlots()) {
+          this._renderSmart(false);
+        }
+        const seenTimes = new Set();
+        const seenSolar = new Set();
+        const knownScenes = this._allKnownSceneMap();
+        const serializedSlots = [];
+        for (let idx = 0; idx < this._smartSlots.length; idx++) {
+          const slot = this._smartSlots[idx];
+          if (!slot.scene_key) {
+            this.shadowRoot.querySelector(".error").textContent = "Choose a scene for every slot.";
+            return;
+          }
+          const knownScene = knownScenes.get(slot.scene_key);
+          if (knownScene && knownScene.kind !== "standard" && knownScene.kind !== "palette") {
+            this.shadowRoot.querySelector(".error").textContent =
+              `Slot ${idx + 1} uses "${knownScene.name || slot.scene_key}" (${knownScene.kind}), which can't be used in a shared 24hr scene — pick a static white or dynamic palette.`;
+            return;
+          }
+          if (slot.kind === "time") {
+            const mins = slot.hour * 60 + slot.minute;
+            if (seenTimes.has(mins)) {
+              this.shadowRoot.querySelector(".error").textContent = `Two fixed time slots can't use the same time (${formatSlotTime(slot.hour, slot.minute)}).`;
+              return;
+            }
+            seenTimes.add(mins);
+            serializedSlots.push({
+              kind: "time",
+              scene_key: slot.scene_key,
+              hour: slot.hour,
+              minute: slot.minute,
+            });
+          } else {
+            if (!Number.isInteger(slot.offset_minutes) || slot.offset_minutes < -720 || slot.offset_minutes > 720) {
+              this.shadowRoot.querySelector(".error").textContent = "Solar offsets must be whole minutes between -720 and 720.";
+              return;
+            }
+            const solarKey = `${slot.kind}:${slot.offset_minutes}`;
+            if (seenSolar.has(solarKey)) {
+              this.shadowRoot.querySelector(".error").textContent =
+                `Two ${slot.kind} slots can't use the same offset (${formatSolarOffset(slot.kind, slot.offset_minutes)}).`;
+              return;
+            }
+            seenSolar.add(solarKey);
+            serializedSlots.push({
+              kind: slot.kind,
+              scene_key: slot.scene_key,
+              offset_minutes: slot.offset_minutes,
+            });
+          }
+        }
+        const transition = this._smartTransition;
+        if (!Number.isInteger(transition) || transition < 0 || transition > 1800) {
+          this.shadowRoot.querySelector(".error").textContent = "Transition must be a whole number of seconds between 0 and 1800.";
+          return;
+        }
+        const minGap = smartFixedMinGapSeconds(serializedSlots);
+        if (minGap != null && transition >= minGap) {
+          this.shadowRoot.querySelector(".error").textContent = `Transition must be less than ${minGap} seconds (max ${Math.max(0, minGap - 1)} s) for your closest fixed slots.`;
+          return;
+        }
+        const message = {
+          type: `${DOMAIN}/save_smart_scene`,
+          zone_id: this._zoneId,
+          ...(this._smartKey ? { scene_key: this._smartKey } : {}),
+          name,
+          slots: serializedSlots,
+          transition,
+          apply_to_all_zones: Boolean(this._applyToAllZones),
+        };
+        this._send(message);
         return;
       }
       if (this._mode === "saved") {
@@ -5430,6 +6568,7 @@
         name,
         colors,
         speed: this._speed,
+        apply_to_all_zones: Boolean(this._applyToAllZones),
       };
       if (this._paletteId) message.palette_id = this._paletteId;
       this._send(message);
@@ -5457,8 +6596,11 @@
       this._sending = true;
       this._clearError();
       clearTimeout(this._trial);
-      const buttons = this.shadowRoot.querySelectorAll(".save, .delete, .cancel, .tab, .effect-reset");
+      const buttons = this.shadowRoot.querySelectorAll(
+        ".save, .delete, .cancel, .tab, .effect-reset, .copy-scene, .smart-add, .smart-library-retry, .smart-templates .chip, .smart-transition, .smart-slots input, .smart-slots select, .smart-slots button, .apply-all input",
+      );
       for (const b of buttons) b.disabled = true;
+      let sentOk = false;
       try {
         if (message.type === `${DOMAIN}/save_captured_scene` && this._endingPreview) {
           await this._endingPreview;
@@ -5474,13 +6616,15 @@
             await this._activateSavedPalette(result?.palette_id || this._paletteId, message.name);
           }
         } else if (
-          message.type === `${DOMAIN}/save_captured_scene`
+          message.type === `${DOMAIN}/save_smart_scene`
+          || message.type === `${DOMAIN}/save_captured_scene`
           || message.type === `${DOMAIN}/set_zone_scenes`
           || message.type === `${DOMAIN}/save_effect_settings`
         ) {
           this._saved = true;
         }
         this._dialog.close();
+        sentOk = true;
       } catch (err) {
         this._resetDelete();
         this.shadowRoot.querySelector(".error").textContent = editorErrorText(err);
@@ -5491,6 +6635,13 @@
         this._sending = false;
         for (const b of buttons) b.disabled = false;
         if (this._isEditEffect) this._renderEffect();
+        if (this._mode === "smart") this._renderSmart(false);
+        if (!sentOk && !this.shadowRoot.activeElement) {
+          const saveBtn = this.shadowRoot.querySelector(".save");
+          if (saveBtn && !saveBtn.disabled && typeof saveBtn.focus === "function") {
+            saveBtn.focus();
+          }
+        }
       }
     }
   }

@@ -143,8 +143,12 @@ class ZoneScene(BaseScene):
 
     @callback
     def _handle_library_updated(self) -> None:
-        """Show the current name of a custom palette or saved scene."""
-        # a removed palette's or saved scene's entity is being removed by the platform
+        """Show the current name of a custom smart scene, custom palette or saved scene."""
+        # a removed scene's entity is being removed by the platform
+        if (schedule := self._manager.custom_smart_scenes.get(self._key)) is not None:
+            self._attr_name = schedule.name
+            self.async_write_ha_state()
+            return
         palette = self._manager.palettes.get(self._key)
         if palette is not None and palette.source is PaletteSource.CUSTOM:
             self._attr_name = palette.name

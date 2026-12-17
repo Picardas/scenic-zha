@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Coroutine
+from collections.abc import Callable, Collection, Coroutine, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime
 import functools
@@ -49,6 +49,11 @@ from .const import (
 from .engine import CAPTURED_SCENE_IDS
 from .models import (
     MAX_EFFECT_COLOR_PRESETS,
+    MAX_NAME_LENGTH,
+    MAX_SMART_SCENE_SLOTS,
+    MAX_SMART_TRANSITION,
+    MAX_SOLAR_OFFSET_MINUTES,
+    MIN_SMART_SCENE_SLOTS,
     CapturedScene,
     HueEffect,
     Lamp,
@@ -57,8 +62,15 @@ from .models import (
     PaletteColor,
     PaletteSource,
     SceneKind,
+    SmartSceneSchedule,
+    SmartSceneSlot,
+    TimeSlotKind,
     ZoneConfig,
+    fixed_slots_ascending,
+    has_fixed_time_slot,
+    has_unique_slot_times,
     resolve_effect_settings,
+    valid_smart_transition,
 )
 from .protocol import MAX_PALETTE_COLORS
 from .smart_scenes import ALLOWED_SMART_SLOT_KINDS
@@ -76,7 +88,7 @@ ERR_SCENE_IN_USE = "scene_in_use"
 MAX_LAYOUTS = 500
 MAX_SCENE_IDS = 500
 MAX_CUSTOM_PALETTES = 50
-MAX_NAME_LENGTH = 50
+MAX_CUSTOM_SMART_SCENES = 50
 MAX_AUTOMATIONS = 50
 MAX_AUTOMATION_CONTROLS = 8
 AUTOMATION_ENTITY_DOMAINS = frozenset({"automation", "script"})
@@ -113,6 +125,10 @@ _MAX_SCENE_ID_LENGTH = 128
 _RGB_LEN = 3
 _XY_LEN = 2
 _XY_DECIMALS = 4
+_MAX_HOUR = 23
+_MAX_MINUTE = 59
+_DEFAULT_SMART_TRANSITION = 60
+_SHARED_SMART_SLOT_KINDS = frozenset({SceneKind.STANDARD, SceneKind.PALETTE})
 
 _SMART_ICONS: dict[str, str] = {
     "natural_light": "mdi:theme-light-dark",
@@ -238,6 +254,20 @@ _PALETTE_COLORS_SCHEMA = vol.All(
     vol.Length(min=MIN_PALETTE_COLORS, max=MAX_PALETTE_COLORS),
     [_COLOR_STOP_SCHEMA],
 )
+_SMART_SLOT_SCHEMA = {
+    vol.Required("kind"): vol.In([kind.value for kind in TimeSlotKind]),
+    vol.Required("scene_key"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
+    vol.Optional("hour"): vol.All(_strict_int, vol.Range(0, _MAX_HOUR)),
+    vol.Optional("minute"): vol.All(_strict_int, vol.Range(0, _MAX_MINUTE)),
+    vol.Optional("offset_minutes"): vol.All(
+        _strict_int, vol.Range(-MAX_SOLAR_OFFSET_MINUTES, MAX_SOLAR_OFFSET_MINUTES)
+    ),
+}
+_SMART_SLOTS_SCHEMA = vol.All(
+    list,
+    vol.Length(min=MIN_SMART_SCENE_SLOTS, max=MAX_SMART_SCENE_SLOTS),
+    [_SMART_SLOT_SCHEMA],
+)
 
 type _Handler = Callable[
     [HomeAssistant, websocket_api.ActiveConnection, dict[str, Any], ZhaScenesManager],
@@ -278,6 +308,8 @@ async def async_register(hass: HomeAssistant) -> None:
         websocket_reset_zone_scenes,
         websocket_save_palette,
         websocket_delete_palette,
+        websocket_save_smart_scene,
+        websocket_delete_smart_scene,
         websocket_preview_palette,
         websocket_end_preview,
         websocket_save_captured_scene,
@@ -742,6 +774,7 @@ async def websocket_set_zone_scenes(
     chosen = list(dict.fromkeys(msg["scenes"]))
     if any(
         key not in SMART_SCENES
+        and key not in manager.custom_smart_scenes
         and key not in STANDARD_SCENES
         and key not in HUE_EFFECTS
         and key not in manager.palettes
@@ -764,6 +797,19 @@ async def websocket_set_zone_scenes(
                 msg["id"],
                 websocket_api.ERR_UNAUTHORIZED,
                 "Only administrators can attach unassigned custom palettes",
+            )
+            return
+        assigned_custom_smart_scenes = {
+            key for other in manager.zones.values() for key in other.smart_scenes
+        }
+        if any(
+            key not in assigned_custom_smart_scenes and key in manager.custom_smart_scenes
+            for key in chosen_set
+        ):
+            connection.send_error(
+                msg["id"],
+                websocket_api.ERR_UNAUTHORIZED,
+                "Only administrators can attach unassigned custom smart scenes",
             )
             return
     old_keys = {*zone.smart_scenes, *zone.standard_scenes, *zone.effects, *zone.palettes}
@@ -910,6 +956,7 @@ async def websocket_save_effect_settings(
         vol.Required("name"): vol.All(str, vol.Length(1, MAX_NAME_LENGTH)),
         vol.Required("colors"): _PALETTE_COLORS_SCHEMA,
         vol.Optional("speed"): _validate_speed,
+        vol.Optional("apply_to_all_zones", default=False): bool,
     }
 )
 @_with_manager
@@ -931,7 +978,13 @@ def websocket_save_palette(
         if existing is None or existing.source is not PaletteSource.CUSTOM:
             connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown custom palette")
             return
-    if not _may_modify_palette(connection, manager, zone, palette_id):
+    apply_to_all: bool = msg["apply_to_all_zones"]
+    if not _may_modify_palette(connection, manager, zone, palette_id) or (
+        apply_to_all
+        and not all(
+            _may_control_zone(connection, manager, other) for other in manager.zones.values()
+        )
+    ):
         connection.send_error(
             msg["id"],
             websocket_api.ERR_UNAUTHORIZED,
@@ -949,11 +1002,16 @@ def websocket_save_palette(
     if not name:
         connection.send_error(msg["id"], ERR_INVALID, "Palette name must not be empty")
         return
-    check_zones = (
-        [zone]
-        if palette_id is None
-        else [zone, *(other for other in manager.zones.values() if palette_id in other.palettes)]
-    )
+    check_zones: Iterable[ZoneConfig]
+    if apply_to_all:
+        check_zones = manager.zones.values()
+    elif palette_id is None:
+        check_zones = [zone]
+    else:
+        check_zones = [
+            zone,
+            *(other for other in manager.zones.values() if palette_id in other.palettes),
+        ]
     if manager.is_name_taken(name, palette_id, check_zones):
         connection.send_error(msg["id"], ERR_NAME_TAKEN, "A scene with that name already exists")
         return
@@ -965,7 +1023,12 @@ def websocket_save_palette(
         speed=msg.get("speed", existing.speed if existing is not None else DEFAULT_SPEED),
         color_temperature=existing.color_temperature if existing is not None else None,
     )
-    manager.async_save_custom_palette(zone_id, new_palette, add_to_zone=(palette_id is None))
+    manager.async_save_custom_palette(
+        zone_id,
+        new_palette,
+        add_to_zone=(palette_id is None),
+        add_to_all_zones=apply_to_all,
+    )
     connection.send_result(msg["id"], {"palette_id": new_palette.palette_id})
 
 
@@ -1006,6 +1069,209 @@ def websocket_delete_palette(
         )
         return
     manager.async_delete_custom_palette(palette_id, context=connection.context(msg))
+    connection.send_result(msg["id"])
+
+
+def _validate_smart_slots_rules(slots: tuple[SmartSceneSlot, ...], transition: int) -> str | None:
+    """Validate structural and transition rules for smart scene slots, returning error text."""
+    if not has_fixed_time_slot(slots):
+        return "Schedule must include at least one fixed-time slot"
+    if not has_unique_slot_times(slots):
+        return "Schedule slots must have unique start times"
+    if not fixed_slots_ascending(slots):
+        return "Fixed-time slots must be in strictly ascending order"
+    if not valid_smart_transition(transition, slots):
+        return "Transition duration must be shorter than the smallest gap between fixed slots"
+    return None
+
+
+def _parse_ws_smart_slots(
+    manager: ZhaScenesManager,
+    raw_slots: list[dict[str, Any]],
+    transition: int,
+) -> tuple[tuple[SmartSceneSlot, ...] | None, str | None]:
+    """Validate and convert websocket smart scene slots and transition duration."""
+    parsed: list[SmartSceneSlot] = []
+    for raw in raw_slots:
+        kind = TimeSlotKind(raw["kind"])
+        slot_scene_key: str = raw["scene_key"]
+        if manager.resolve_scene_kind(None, slot_scene_key) not in _SHARED_SMART_SLOT_KINDS:
+            return None, f"Slot scene {slot_scene_key!r} is not a shared standard or palette scene"
+        if kind is TimeSlotKind.TIME:
+            if "hour" not in raw or "minute" not in raw:
+                return None, "Fixed-time slots require hour and minute"
+            parsed.append(
+                SmartSceneSlot(
+                    TimeSlotKind.TIME, slot_scene_key, hour=raw["hour"], minute=raw["minute"]
+                )
+            )
+        else:
+            parsed.append(
+                SmartSceneSlot(kind, slot_scene_key, offset_minutes=raw.get("offset_minutes", 0))
+            )
+    slots = tuple(parsed)
+    if (err := _validate_smart_slots_rules(slots, transition)) is not None:
+        return None, err
+    return slots, None
+
+
+def _smart_scene_target_and_access(
+    connection: websocket_api.ActiveConnection,
+    manager: ZhaScenesManager,
+    msg: dict[str, Any],
+) -> tuple[ZoneConfig | None, SmartSceneSchedule | None, tuple[str, str] | None]:
+    """Validate target zone, optional existing custom smart scene, permissions and capacity."""
+    zone_id: str = msg["zone_id"]
+    if (zone := manager.zones.get(zone_id)) is None:
+        return None, None, (websocket_api.ERR_NOT_FOUND, "Unknown zone")
+    scene_key: str | None = msg.get("scene_key")
+    existing: SmartSceneSchedule | None = None
+    if scene_key is not None and (existing := manager.custom_smart_scenes.get(scene_key)) is None:
+        return None, None, (websocket_api.ERR_NOT_FOUND, "Unknown custom smart scene")
+    apply_to_all: bool = msg["apply_to_all_zones"]
+    if not _may_modify_smart_scene(connection, manager, zone, scene_key) or (
+        apply_to_all
+        and not all(
+            _may_control_zone(connection, manager, other) for other in manager.zones.values()
+        )
+    ):
+        return (
+            None,
+            None,
+            (websocket_api.ERR_UNAUTHORIZED, "You cannot control all zones using this smart scene"),
+        )
+    if scene_key is None and len(manager.custom_smart_scenes) >= MAX_CUSTOM_SMART_SCENES:
+        return None, None, (ERR_TOO_MANY, "Too many custom smart scenes")
+    return zone, existing, None
+
+
+def _validate_save_smart_scene(
+    connection: websocket_api.ActiveConnection,
+    manager: ZhaScenesManager,
+    msg: dict[str, Any],
+) -> tuple[SmartSceneSchedule | None, tuple[str, str] | None]:
+    """Validate `save_smart_scene` input and return `(schedule, None)` or `(None, error)`."""
+    zone, existing, err = _smart_scene_target_and_access(connection, manager, msg)
+    if err is not None or zone is None:
+        assert err is not None
+        return None, err
+    if not connection.user.is_admin:
+        assigned_custom_palettes = {
+            key for other in manager.zones.values() for key in other.palettes
+        }
+        if any(
+            raw["scene_key"] not in assigned_custom_palettes
+            and (palette := manager.palettes.get(raw["scene_key"])) is not None
+            and palette.source is PaletteSource.CUSTOM
+            for raw in msg["slots"]
+        ):
+            return (
+                None,
+                (
+                    websocket_api.ERR_UNAUTHORIZED,
+                    "Only administrators can reference unassigned custom palettes",
+                ),
+            )
+    scene_key: str | None = msg.get("scene_key")
+    name = msg["name"].strip()
+    if not name:
+        return None, (ERR_INVALID, "Smart scene name must not be empty")
+    check_zones: Iterable[ZoneConfig]
+    if msg["apply_to_all_zones"]:
+        check_zones = manager.zones.values()
+    elif scene_key is None:
+        check_zones = [zone]
+    else:
+        check_zones = [
+            zone,
+            *(other for other in manager.zones.values() if scene_key in other.smart_scenes),
+        ]
+    if manager.is_name_taken(name, scene_key, check_zones):
+        return None, (ERR_NAME_TAKEN, "A scene with that name already exists")
+    transition: int = msg.get(
+        "transition", existing.transition if existing is not None else _DEFAULT_SMART_TRANSITION
+    )
+    slots, slot_err = _parse_ws_smart_slots(manager, msg["slots"], transition)
+    if slot_err is not None or slots is None:
+        assert slot_err is not None
+        return None, (ERR_INVALID, slot_err)
+    return (
+        SmartSceneSchedule(
+            key=existing.key if existing is not None else f"smart:{ulid_now()}",
+            slots=slots,
+            transition=transition,
+            name=name,
+        ),
+        None,
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/save_smart_scene",
+        vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+        vol.Optional("scene_key"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
+        vol.Required("name"): vol.All(str, vol.Length(1, MAX_NAME_LENGTH)),
+        vol.Required("slots"): _SMART_SLOTS_SCHEMA,
+        vol.Optional("transition"): vol.All(_strict_int, vol.Range(0, MAX_SMART_TRANSITION)),
+        vol.Optional("apply_to_all_zones", default=False): bool,
+    }
+)
+@websocket_api.async_response
+@_with_async_manager
+async def websocket_save_smart_scene(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+) -> None:
+    """Create or edit a custom shared 24-hour smart scene."""
+    new_schedule, error = _validate_save_smart_scene(connection, manager, msg)
+    if error is not None or new_schedule is None:
+        assert error is not None
+        connection.send_error(msg["id"], error[0], error[1])
+        return
+    await manager.async_save_custom_smart_scene(
+        msg["zone_id"],
+        new_schedule,
+        add_to_zone=("scene_key" not in msg),
+        add_to_all_zones=msg["apply_to_all_zones"],
+    )
+    connection.send_result(msg["id"], {"scene_key": new_schedule.key})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/delete_smart_scene",
+        vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+        vol.Required("scene_key"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
+    }
+)
+@websocket_api.async_response
+@_with_async_manager
+async def websocket_delete_smart_scene(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+) -> None:
+    """Delete a custom shared smart scene from the library and all zones."""
+    zone_id: str = msg["zone_id"]
+    if (zone := manager.zones.get(zone_id)) is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown zone")
+        return
+    scene_key: str = msg["scene_key"]
+    if scene_key not in manager.custom_smart_scenes:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown custom smart scene")
+        return
+    if not _may_modify_smart_scene(connection, manager, zone, scene_key):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNAUTHORIZED,
+            "You cannot control all zones using this smart scene",
+        )
+        return
+    await manager.async_delete_custom_smart_scene(scene_key, context=connection.context(msg))
     connection.send_result(msg["id"])
 
 
@@ -1272,6 +1538,24 @@ def _may_modify_palette(
     return all(_may_control_zone(connection, manager, other) for other in offering)
 
 
+@callback
+def _may_modify_smart_scene(
+    connection: websocket_api.ActiveConnection,
+    manager: ZhaScenesManager,
+    zone: ZoneConfig,
+    scene_key: str | None,
+) -> bool:
+    """Return whether the caller may create, edit or delete a custom smart scene."""
+    if not _may_control_zone(connection, manager, zone):
+        return False
+    if scene_key is None:
+        return True
+    offering = [other for other in manager.zones.values() if scene_key in other.smart_scenes]
+    if not offering:
+        return connection.user.is_admin
+    return all(_may_control_zone(connection, manager, other) for other in offering)
+
+
 def _build_palette_colors(
     stops: list[dict[str, Any]], existing: Palette | None = None
 ) -> list[PaletteColor]:
@@ -1465,7 +1749,7 @@ def _subscribe_payload(manager: ZhaScenesManager) -> dict[str, Any]:
     for zone_id, zone in manager.zones.items():
         zone_slots: dict[str, dict[str, Any]] = {}
         for smart_key in zone.smart_scenes:
-            if smart_key not in SMART_SCENES:
+            if smart_key not in SMART_SCENES and smart_key not in manager.custom_smart_scenes:
                 continue
             slot_key, slot_label = manager.smart_scene_current_slot(zone, smart_key)
             rgb_colors, _ = _smart_slot_swatch(manager, zone, slot_key)
@@ -1707,6 +1991,20 @@ def _smart_slot_swatch(
     return _non_smart_swatch(manager, zone, slot_kind, slot_key)
 
 
+def _serialize_smart_slot(slot: SmartSceneSlot) -> dict[str, Any]:
+    """Serialize a smart scene slot for dashboard payloads, always including solar offsets."""
+    data: dict[str, Any] = {
+        "kind": str(slot.kind),
+        "scene_key": slot.scene_key,
+    }
+    if slot.kind is TimeSlotKind.TIME:
+        data["hour"] = slot.hour
+        data["minute"] = slot.minute
+    else:
+        data["offset_minutes"] = slot.offset_minutes
+    return data
+
+
 def _scene_entry(
     manager: ZhaScenesManager,
     zone: ZoneConfig | None,
@@ -1728,12 +2026,22 @@ def _scene_entry(
         payload["brightness"] = brightness
         payload["slot_key"] = slot_key
         payload["slot_label"] = slot_label
+        payload["source"] = "custom" if key in manager.custom_smart_scenes else "builtin"
+        if (schedule := manager.resolve_smart_schedule(zone, key)) is not None:
+            payload["transition"] = schedule.transition
+            payload["slots"] = [_serialize_smart_slot(slot) for slot in schedule.slots]
         return payload
 
     rgb_colors, brightness = _non_smart_swatch(manager, zone, kind, key)
     payload["rgb_colors"] = rgb_colors
     payload["brightness"] = brightness
-    if kind is SceneKind.EFFECT and (effect := HUE_EFFECTS.get(key)) is not None:
+    if (
+        kind is SceneKind.STANDARD
+        and (standard := STANDARD_SCENES.get(key)) is not None
+        and standard.xy is not None
+    ):
+        payload["xy_colors"] = [[standard.xy[0], standard.xy[1]]]
+    elif kind is SceneKind.EFFECT and (effect := HUE_EFFECTS.get(key)) is not None:
         preset, speed = resolve_effect_settings(zone, effect)
         payload["chips"] = len(effect.chips)
         payload["color_preset"] = preset

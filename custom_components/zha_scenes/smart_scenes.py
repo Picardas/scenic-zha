@@ -33,7 +33,6 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.sun import get_astral_event_date
 from homeassistant.util import dt as dt_util
 
-from .builtin import SMART_SCENES
 from .const import DOMAIN, SIGNAL_SMART_SCENE_SLOT
 from .engine import ActivationOutcome
 from .models import (
@@ -89,7 +88,10 @@ class SmartSceneRunner:
     @callback
     def resolve_schedule(self, zone: ZoneConfig, key: str) -> SmartSceneSchedule:
         """Return the schedule for a smart scene key on `zone`."""
-        return zone.smart_scene_schedules.get(key, SMART_SCENES[key])
+        schedule = self._manager.resolve_smart_schedule(zone, key)
+        if schedule is None:
+            raise KeyError(key)
+        return schedule
 
     @callback
     def current_window(
@@ -182,6 +184,33 @@ class SmartSceneRunner:
             self._hass, SIGNAL_SMART_SCENE_SLOT.format(zone.zone_id), window.current_slot.scene_key
         )
         return outcome
+
+    async def async_refresh_zone_locked(self, zone: ZoneConfig, smart_key: str) -> None:
+        """
+        Re-evaluate and re-arm an active smart scene after its schedule changes.
+
+        The caller must hold the zone's lock. Re-arms the next boundary timer and, when the
+        current slot scene changed, best-effort applies the new current slot without
+        propagating lamp errors.
+        """
+        record = self._manager.zone_record(zone.zone_id)
+        if record.active_kind is not SceneKind.SMART or record.active_key != smart_key:
+            return
+        try:
+            window = self.current_window(zone, smart_key)
+        except (KeyError, ValueError) as err:
+            _LOGGER.warning(
+                "Smart scene %s on zone %s could not resolve updated schedule: %s",
+                smart_key,
+                zone.zone_id,
+                err,
+            )
+            return
+        self._schedule_boundary(zone.zone_id, smart_key, window)
+        if window.current_slot.scene_key != record.smart_slot_scene:
+            if self._clear_if_untracked_zone_off(zone, force_check=record.smart_slot_scene is None):
+                return
+            await self._async_dispatch_slot(zone, smart_key, window.current_slot, transition=None)
 
     @callback
     def restore_zone(self, zone: ZoneConfig, record: ZoneStateRecord) -> None:

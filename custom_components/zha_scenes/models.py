@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
+from itertools import pairwise
 import math
 from typing import Any
 
@@ -16,9 +18,16 @@ SMART_SCENE_KEYS = (
     "natures_colours",
 )
 MIN_SMART_SCENE_SLOTS = 2
+MAX_SMART_SCENE_SLOTS = 24
+MAX_SMART_TRANSITION = 1800
+MAX_SOLAR_OFFSET_MINUTES = 720
+MAX_NAME_LENGTH = 50
 MAX_EFFECT_COLOR_PRESETS = 4
 _MAX_HOUR = 23
 _MAX_MINUTE = 59
+_MIN_GAP_FIXED_SLOTS = 2
+_MINUTES_PER_DAY = 24 * 60
+_SECONDS_PER_MINUTE = 60
 
 # keys of the standard scenes, in the order the zones offer them
 STANDARD_SCENE_KEYS = (
@@ -323,27 +332,34 @@ class SmartSceneSchedule:
     :param key: Stable id, also the translation key of its name for built-in schedules.
     :param slots: Time slots of the schedule, in canonical day order.
     :param transition: Lead-in transition duration in seconds before each slot boundary.
+    :param name: Display name for a custom shared smart scene; empty for built-in schedules.
     """
 
     key: str
     slots: tuple[SmartSceneSlot, ...]
     transition: int = 60
+    name: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON serializable dict."""
-        return {
+        data: dict[str, Any] = {
             "key": self.key,
             "slots": [slot.to_dict() for slot in self.slots],
             "transition": self.transition,
         }
+        if self.name:
+            data["name"] = self.name
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SmartSceneSchedule:
         """Create from the stored dict."""
+        name = raw if isinstance(raw := data.get("name"), str) else ""
         return cls(
             key=data["key"],
             slots=tuple(SmartSceneSlot.from_dict(slot) for slot in data["slots"]),
             transition=int(data.get("transition", 60)),
+            name=name,
         )
 
 
@@ -520,7 +536,11 @@ class ZoneConfig:
             smart_scenes=[
                 key
                 for key in dict.fromkeys(data.get("smart_scenes", []))
-                if key in SMART_SCENE_KEYS
+                if isinstance(key, str)
+                and (
+                    key in SMART_SCENE_KEYS
+                    or (key.startswith("smart:") and len(key) > len("smart:"))
+                )
             ],
             smart_scene_schedules=_parse_smart_scene_schedules(data.get("smart_scene_schedules")),
         )
@@ -581,13 +601,69 @@ def _parse_effect_settings(raw: object) -> dict[str, EffectSettings]:
     return parsed
 
 
-def _valid_smart_slot(slot: SmartSceneSlot) -> bool:
+def slot_minutes(slot: SmartSceneSlot) -> int:
+    """Return minutes since midnight for a fixed-time slot."""
+    return slot.hour * 60 + slot.minute
+
+
+def slot_time_key(slot: SmartSceneSlot) -> tuple[TimeSlotKind, int, int, int]:
+    """Return the uniqueness key of a slot's scheduled time."""
+    if slot.kind is TimeSlotKind.TIME:
+        return (slot.kind, slot.hour, slot.minute, 0)
+    return (slot.kind, 0, 0, slot.offset_minutes)
+
+
+def min_fixed_gap_seconds(slots: Sequence[SmartSceneSlot]) -> int | None:
+    """Return the smallest gap in seconds between fixed slots across midnight, or None."""
+    minutes = sorted(slot_minutes(slot) for slot in slots if slot.kind is TimeSlotKind.TIME)
+    if len(minutes) < _MIN_GAP_FIXED_SLOTS:
+        return None
+    gaps = [
+        *(minutes[index + 1] - minutes[index] for index in range(len(minutes) - 1)),
+        _MINUTES_PER_DAY - minutes[-1] + minutes[0],
+    ]
+    return min(gaps) * _SECONDS_PER_MINUTE
+
+
+def valid_smart_transition(transition: int, slots: Sequence[SmartSceneSlot]) -> bool:
+    """Return whether `transition` seconds is within `0..1800` and below the min fixed gap."""
+    if not 0 <= transition <= MAX_SMART_TRANSITION:
+        return False
+    min_gap = min_fixed_gap_seconds(slots)
+    return min_gap is None or transition < min_gap
+
+
+def max_valid_smart_transition(slots: Sequence[SmartSceneSlot]) -> int:
+    """Return the highest valid transition duration in seconds for `slots`."""
+    min_gap = min_fixed_gap_seconds(slots)
+    if min_gap is None:
+        return MAX_SMART_TRANSITION
+    return max(0, min(MAX_SMART_TRANSITION, min_gap - 1))
+
+
+def has_fixed_time_slot(slots: Sequence[SmartSceneSlot]) -> bool:
+    """Return whether `slots` contains at least one fixed-time slot."""
+    return any(slot.kind is TimeSlotKind.TIME for slot in slots)
+
+
+def has_unique_slot_times(slots: Sequence[SmartSceneSlot]) -> bool:
+    """Return whether every slot in `slots` has a distinct scheduled time key."""
+    return len({slot_time_key(slot) for slot in slots}) == len(slots)
+
+
+def fixed_slots_ascending(slots: Sequence[SmartSceneSlot]) -> bool:
+    """Return whether fixed-time slots appear in strictly ascending clock-time order."""
+    fixed = [slot_minutes(slot) for slot in slots if slot.kind is TimeSlotKind.TIME]
+    return all(earlier < later for earlier, later in pairwise(fixed))
+
+
+def valid_smart_slot(slot: SmartSceneSlot) -> bool:
     """Return whether a deserialized smart scene slot has valid basic field values."""
     if not isinstance(slot.scene_key, str) or not slot.scene_key:
         return False
     if slot.kind is TimeSlotKind.TIME:
         return 0 <= slot.hour <= _MAX_HOUR and 0 <= slot.minute <= _MAX_MINUTE
-    return True
+    return -MAX_SOLAR_OFFSET_MINUTES <= slot.offset_minutes <= MAX_SOLAR_OFFSET_MINUTES
 
 
 def _parse_smart_scene_schedules(raw: object) -> dict[str, SmartSceneSchedule]:
@@ -614,7 +690,7 @@ def _parse_smart_scene_schedules(raw: object) -> dict[str, SmartSceneSchedule]:
             schedule.key != key
             or len(schedule.slots) < MIN_SMART_SCENE_SLOTS
             or schedule.transition < 0
-            or not all(_valid_smart_slot(slot) for slot in schedule.slots)
+            or not all(valid_smart_slot(slot) for slot in schedule.slots)
         ):
             continue
         schedules[key] = schedule

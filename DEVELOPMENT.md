@@ -466,16 +466,18 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   `ZhaScenesLightCardEditor`).
 - **Storage & options:** `.storage/zha_scenes` gains the additive `fork_dashboard` key (`{"added": bool,
   "layouts": {zone_id: {"order": [...], "hidden": [...], "more"?: [...]}}}`), pruned to live zones on load
-  and omitted when empty. The `use_dashboard` entry option (`CONF_USE_DASHBOARD`, default `True`) toggles
-  auto-creation; toggling off calls `reset_dashboard_added()`.
+  and omitted when empty, plus the additive `fork_smart_scenes` list storing up to 50 shared custom
+  24-hour smart scene schedules (`key`, `name`, `transition`, `slots`). The `use_dashboard` entry option
+  (`CONF_USE_DASHBOARD`, default `True`) toggles auto-creation; toggling off calls `reset_dashboard_added()`.
 - **Umbrella detection:** a ZHA group zone is marked `umbrella: True` when it has at least 2 lamps
   spanning 2 or more distinct non-null areas, or its non-empty lamp IEEE set strictly contains another
   configured zone's non-empty IEEE set. Sole zones in an area inherit the area's name and icon.
 - **WebSocket API (`zha_scenes/*`):**
   - `zha_scenes/config` (any authenticated user): returns `add_dashboard` and per-zone metadata, lamps,
-    and scenes (including icon, `rgb_colors`, `xy_colors` on palettes with stops, built-in palette `category`,
-    `brightness`, `speed`, effect `chips`/`color_preset`/`speed`/`default_speed`/`min_speed`/`max_speed`, and
-    smart-scene `slot_key`/`slot_label`).
+    and scenes (including icon, `rgb_colors`, `xy_colors` on palettes with stops, standard `xy_colors`
+    when `standard.xy` is defined, built-in palette `category`, `brightness`, `speed`, effect
+    `chips`/`color_preset`/`speed`/`default_speed`/`min_speed`/`max_speed`, and smart-scene
+    `source`/`transition`/`slots`/`slot_key`/`slot_label`).
   - `zha_scenes/subscribe` (any authenticated user): pushes `layouts`, `smart_slots`, and `zone_scenes`,
     updating on layout changes, library/entry changes, `SIGNAL_SMART_SCENE_SLOT`, and a timer scheduled at
     the earliest inactive smart-scene boundary across zones.
@@ -487,18 +489,22 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     Philips Hue Scene Gallery categories) and the full `available_scene_options()` catalog in section order
     (`smart` -> `standard` -> `effect` -> sorted `palette`; never `saved`) with kind, icon, swatch,
     `xy_colors`, built-in palette `category`, effect `chips`/`min_speed`/`max_speed`, and zone-aware
-    smart-scene `slot_key`/`slot_label`.
-  - `zha_scenes/set_zone_scenes` (zone control; non-admins cannot attach unassigned custom palettes): updates
-    a zone's offered library scenes in `CONF_ZONES` options without reloading, preserving saved scenes,
-    syncing HA `scene.*` and `select.*` entities and dashboard layouts under `self._locks[zone_id]`, enforcing
-    smart-schedule `scene_in_use`, and best-effort removing dropped stored scenes from lamps outside the
-    lock.
-  - `zha_scenes/save_palette`, `zha_scenes/delete_palette`, `zha_scenes/preview_palette`,
-    `zha_scenes/end_preview`, `zha_scenes/save_captured_scene`, `zha_scenes/delete_captured_scene` (zone
-    control; multi-zone palettes require control of every offering zone, or admin when offered nowhere):
-    in-dashboard palette & saved-scene CRUD with live preview (connection-owned snapshots restored on
-    close and discarded on activation), CIE xy preservation, smart-schedule delete guards (`scene_in_use`),
-    and reload-free option persistence.
+    smart-scene `source`/`transition`/`slots`/`slot_key`/`slot_label`.
+  - `zha_scenes/set_zone_scenes` (zone control; non-admins cannot attach unassigned custom palettes or
+    unassigned custom smart scenes): updates a zone's offered library scenes in `CONF_ZONES` options without
+    reloading, preserving saved scenes, syncing HA `scene.*` and `select.*` entities and dashboard layouts
+    under `self._locks[zone_id]`, enforcing smart-schedule `scene_in_use`, and best-effort removing dropped
+    stored scenes from lamps outside the lock (keeping standard scenes referenced by offered custom smart
+    scenes).
+  - `zha_scenes/save_palette`, `zha_scenes/delete_palette`, `zha_scenes/save_smart_scene`,
+    `zha_scenes/delete_smart_scene`, `zha_scenes/preview_palette`, `zha_scenes/end_preview`,
+    `zha_scenes/save_captured_scene`, `zha_scenes/delete_captured_scene` (zone control; multi-zone palettes
+    and custom smart scenes require control of every offering zone, or admin when offered nowhere;
+    `save_palette` and `save_smart_scene` also accept `apply_to_all_zones` when the caller controls every
+    configured zone): in-dashboard palette, custom 24-hour smart scene, & saved-scene CRUD with live
+    preview (connection-owned snapshots restored on close and discarded on activation), CIE xy
+    preservation, live active smart-scene refresh under zone locks, smart-schedule delete guards
+    (`scene_in_use`), and reload-free option persistence.
   - `zha_scenes/save_effect_settings` (zone control via `_may_control_zone`): saves optional per-zone
     `color_preset` and `speed` overrides (or resets to defaults with `None`) in `CONF_ZONES` options under
     `self._locks[zone_id]` without reloading, pushes updated `zone_scenes`, and when `apply=True` starts

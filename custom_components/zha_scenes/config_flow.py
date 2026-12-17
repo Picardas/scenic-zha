@@ -50,6 +50,7 @@ from .engine import CAPTURED_SCENE_IDS, CORRECTION_PIVOT
 from .manager import zone_stored_scene_ids
 from .models import (
     DEFAULT_ZONE_SMART_SCENES,
+    MAX_SOLAR_OFFSET_MINUTES,
     MIN_SMART_SCENE_SLOTS,
     CapturedScene,
     Lamp,
@@ -60,6 +61,10 @@ from .models import (
     SmartSceneSlot,
     TimeSlotKind,
     ZoneConfig,
+    max_valid_smart_transition,
+    slot_minutes,
+    slot_time_key,
+    valid_smart_transition,
 )
 from .protocol import MAX_PALETTE_COLORS
 from .smart_scenes import ALLOWED_SMART_SLOT_KINDS
@@ -100,16 +105,12 @@ CONF_ZONE = "zone"
 
 AFTER_SLOT_START = "start"
 DEFAULT_BRIGHTNESS = 80
-MAX_SMART_TRANSITION = 1800
-MAX_SOLAR_OFFSET_MINUTES = 720
 MIN_CLUSTER_LIGHTS = 2
-_MIN_GAP_FIXED_SLOTS = 2
 _MINUTES_PER_DAY = 24 * 60
 _NOMINAL_SOLAR_MINUTES = {
     TimeSlotKind.SUNRISE: 6 * 60,
     TimeSlotKind.SUNSET: 18 * 60,
 }
-_SECONDS_PER_MINUTE = 60
 
 _HEX_COLOR = re.compile(r"#?([0-9a-fA-F]{6})")
 
@@ -313,7 +314,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         menu = ["zone_scenes", "capture_scene"]
         if zone.captured_scenes:
             menu.append("edit_captured_scene")
-        if zone.smart_scenes:
+        if any(key in SMART_SCENES for key in zone.smart_scenes):
             menu.append("edit_smart_scene")
         if zone.group_id is not None:  # a single light has nothing to cluster
             menu.append("add_cluster")
@@ -364,7 +365,11 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             }
         )
         chosen = [
-            *(smart_key for smart_key in zone.smart_scenes if smart_key in SMART_SCENES),
+            *(
+                smart_key
+                for smart_key in zone.smart_scenes
+                if smart_key in SMART_SCENES or smart_key in self._manager.custom_smart_scenes
+            ),
             *zone.standard_scenes,
             *(effect_key for effect_key in zone.effects if effect_key in HUE_EFFECTS),
             *(palette_id for palette_id in zone.palettes if palette_id in palettes),
@@ -425,6 +430,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         options = [
             SelectOptionDict(value=key, label=names.get(key, key))
             for key in self._current_zone.smart_scenes
+            if key in SMART_SCENES
         ]
         return self.async_show_form(
             step_id="edit_smart_scene",
@@ -473,7 +479,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             if (
                 math.isfinite(raw_transition)
                 and float(raw_transition).is_integer()
-                and _valid_transition(transition := round(raw_transition), schedule.slots)
+                and valid_smart_transition(transition := round(raw_transition), schedule.slots)
             ):
                 self._set_smart_schedule(replace(schedule, transition=transition))
                 return await self.async_step_smart_scene()
@@ -493,7 +499,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                 schema, user_input or {CONF_TRANSITION: schedule.transition}
             ),
             errors=errors,
-            description_placeholders={"max": str(_max_valid_transition(schedule.slots))},
+            description_placeholders={"max": str(max_valid_smart_transition(schedule.slots))},
         )
 
     async def async_step_edit_slot(
@@ -544,7 +550,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                 return await self.async_step_smart_scene()
             removed = int(user_input[CONF_SLOT])
             new_slots = tuple(slot for index, slot in enumerate(schedule.slots) if index != removed)
-            if _valid_transition(schedule.transition, new_slots):
+            if valid_smart_transition(schedule.transition, new_slots):
                 self._set_smart_schedule(replace(schedule, slots=new_slots))
                 return await self.async_step_smart_scene()
             errors[CONF_SLOT] = "slot_gap_too_small"
@@ -650,7 +656,9 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         removed: set[int] = set()
         for saved in map(ZoneConfig.from_dict, self.config_entry.options.get(CONF_ZONES, [])):
             if saved.zone_id == zone.zone_id:
-                removed = zone_stored_scene_ids(saved) - zone_stored_scene_ids(zone)
+                removed = zone_stored_scene_ids(
+                    saved, self._manager.custom_smart_scenes
+                ) - zone_stored_scene_ids(zone, self._manager.custom_smart_scenes)
         if removed:
             await self._manager.async_remove_scenes(zone, removed)
         return self._async_save()
@@ -759,25 +767,27 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
     def _current_smart_schedule(self) -> SmartSceneSchedule:
         """Return the effective schedule of the smart scene being edited."""
         assert self._smart_scene_key is not None
-        return self._current_zone.smart_scene_schedules.get(
-            self._smart_scene_key, SMART_SCENES[self._smart_scene_key]
-        )
+        schedule = self._manager.resolve_smart_schedule(self._current_zone, self._smart_scene_key)
+        if schedule is None:
+            raise KeyError(self._smart_scene_key)
+        return schedule
 
     @callback
     def _set_smart_schedule(self, schedule: SmartSceneSchedule) -> None:
         """Store a custom schedule on the current zone, dropping overrides equal to the default."""
         zone = self._current_zone
-        if schedule == SMART_SCENES[schedule.key]:
+        default = SMART_SCENES.get(schedule.key)
+        if default is None:
+            return
+        if schedule == default:
             zone.smart_scene_schedules.pop(schedule.key, None)
         else:
             zone.smart_scene_schedules[schedule.key] = schedule
 
     @callback
     def _palette_in_smart_schedules(self, palette_id: str) -> bool:
-        """Return whether any configured zone's custom smart scene schedule uses `palette_id`."""
-        return any(
-            palette_id in _zone_smart_schedule_scene_keys(zone) for zone in self._zones.values()
-        )
+        """Return whether any configured zone's or custom smart schedule uses `palette_id`."""
+        return self._manager.is_scene_in_smart_schedules(palette_id, self._zones.values())
 
     @property
     def _custom_palettes(self) -> list[Palette]:
@@ -791,7 +801,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
     @callback
     def _name_taken(self, name: str, key: str | None, zones: Iterable[ZoneConfig]) -> bool:
         """
-        Return whether a standard scene, palette or saved scene of `zones` already has this name.
+        Return whether a smart, standard, effect, palette or saved scene already has this name.
 
         Zones list their scenes by name.
 
@@ -799,18 +809,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             its name.
         :param zones: The zones whose saved scenes count.
         """
-        taken = [
-            *self._manager.smart_scene_names().values(),
-            *self._manager.standard_scene_names().values(),
-            *self._manager.effect_names().values(),
-            *(
-                self._manager.palette_name(palette)
-                for palette in self._manager.palettes.values()
-                if palette.palette_id != key
-            ),
-            *(scene.name for zone in zones for scene in zone.captured_scenes if scene.key != key),
-        ]
-        return name.casefold() in {other.casefold() for other in taken}
+        return self._manager.is_name_taken(name, key, zones)
 
     @callback
     def _async_palette_form(
@@ -938,7 +937,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         if user_input is not None:
             new_slot, errors = self._parse_slot_input(zone, user_input, allowed_scenes)
             if new_slot is not None and not errors:
-                if any(_slot_time_key(other) == _slot_time_key(new_slot) for other in remaining):
+                if any(slot_time_key(other) == slot_time_key(new_slot) for other in remaining):
                     error_field = (
                         CONF_TIME if new_slot.kind is TimeSlotKind.TIME else CONF_OFFSET_MINUTES
                     )
@@ -950,7 +949,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                         after_slot=user_input.get(CONF_AFTER_SLOT),
                         previous_index=slot_index,
                     )
-                    if not _valid_transition(schedule.transition, new_slots):
+                    if not valid_smart_transition(schedule.transition, new_slots):
                         gap_field = CONF_TIME if new_slot.kind is TimeSlotKind.TIME else "base"
                         errors[gap_field] = "slot_gap_too_small"
                     else:
@@ -1151,50 +1150,10 @@ def _zone_smart_schedule_scene_keys(zone: ZoneConfig) -> set[str]:
     }
 
 
-def _slot_minutes(slot: SmartSceneSlot) -> int:
-    """Return minutes since midnight for a fixed-time slot."""
-    return slot.hour * 60 + slot.minute
-
-
-def _slot_time_key(slot: SmartSceneSlot) -> tuple[TimeSlotKind, int, int, int]:
-    """Return the uniqueness key of a slot's scheduled time."""
-    if slot.kind is TimeSlotKind.TIME:
-        return (slot.kind, slot.hour, slot.minute, 0)
-    return (slot.kind, 0, 0, slot.offset_minutes)
-
-
-def _min_fixed_gap_seconds(slots: Sequence[SmartSceneSlot]) -> int | None:
-    """Return the smallest gap in seconds between fixed slots across midnight, or None."""
-    minutes = sorted(_slot_minutes(slot) for slot in slots if slot.kind is TimeSlotKind.TIME)
-    if len(minutes) < _MIN_GAP_FIXED_SLOTS:
-        return None
-    gaps = [
-        *(minutes[index + 1] - minutes[index] for index in range(len(minutes) - 1)),
-        _MINUTES_PER_DAY - minutes[-1] + minutes[0],
-    ]
-    return min(gaps) * _SECONDS_PER_MINUTE
-
-
-def _valid_transition(transition: int, slots: Sequence[SmartSceneSlot]) -> bool:
-    """Return whether `transition` seconds is within `0..1800` and below the min fixed gap."""
-    if not 0 <= transition <= MAX_SMART_TRANSITION:
-        return False
-    min_gap = _min_fixed_gap_seconds(slots)
-    return min_gap is None or transition < min_gap
-
-
-def _max_valid_transition(slots: Sequence[SmartSceneSlot]) -> int:
-    """Return the highest valid transition duration in seconds for `slots`."""
-    min_gap = _min_fixed_gap_seconds(slots)
-    if min_gap is None:
-        return MAX_SMART_TRANSITION
-    return max(0, min(MAX_SMART_TRANSITION, min_gap - 1))
-
-
 def _nominal_minutes(slot: SmartSceneSlot) -> int:
     """Return nominal chronological minutes for default slot placement."""
     if slot.kind is TimeSlotKind.TIME:
-        return _slot_minutes(slot)
+        return slot_minutes(slot)
     return max(
         0,
         min(_MINUTES_PER_DAY - 1, _NOMINAL_SOLAR_MINUTES[slot.kind] + slot.offset_minutes),
@@ -1232,12 +1191,12 @@ def _place_slot(
             )
         return (*remaining[:index], slot, *remaining[index:])
 
-    target = _slot_minutes(slot)
+    target = slot_minutes(slot)
     last_before = max(
         (
             index
             for index, other in enumerate(remaining)
-            if other.kind is TimeSlotKind.TIME and _slot_minutes(other) < target
+            if other.kind is TimeSlotKind.TIME and slot_minutes(other) < target
         ),
         default=None,
     )
@@ -1245,7 +1204,7 @@ def _place_slot(
         (
             index
             for index, other in enumerate(remaining)
-            if other.kind is TimeSlotKind.TIME and _slot_minutes(other) > target
+            if other.kind is TimeSlotKind.TIME and slot_minutes(other) > target
         ),
         default=None,
     )
