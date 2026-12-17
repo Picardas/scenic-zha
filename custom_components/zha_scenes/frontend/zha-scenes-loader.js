@@ -24,15 +24,19 @@ const ready = new Promise((resolve) => {
   markReady = resolve;
 });
 
+function done() {
+  loaded = true;
+  window.removeEventListener("online", tryNow);
+  document.removeEventListener("visibilitychange", tryNow);
+  markReady();
+}
+
 async function load() {
   clearTimeout(waiting);
   waiting = null;
   if (loading || loaded) return;
   if (customElements.get("zha-scenes-rooms")) {
-    loaded = true;
-    window.removeEventListener("online", tryNow);
-    document.removeEventListener("visibilitychange", tryNow);
-    markReady();
+    done();
     return;
   }
   loading = true;
@@ -43,10 +47,7 @@ async function load() {
   tries += 1;
   try {
     await import(url.href);
-    loaded = true;
-    window.removeEventListener("online", tryNow);
-    document.removeEventListener("visibilitychange", tryNow);
-    markReady();
+    done();
   } catch (err) {
     console.warn(`ZHA Scenes: couldn't load its dashboard script (try ${tries})`, err);
     if (tries <= WAITS.length) waiting = setTimeout(load, WAITS[tries - 1] * 1000);

@@ -120,6 +120,7 @@
       light("light.living_room_group", "Living Room", "on", relaxRgb),
       light("light.living_room_ceiling", "Ceiling Lamp", "on", relaxRgb),
       light("light.living_room_floor", "Floor Lamp", "on", warmWhite),
+      light("light.living_room_plug", "Accent Plug", "on", { supported_color_modes: ["onoff"] }),
       light("light.upstairs_hall", "Upstairs", "on", coolWhite),
       light("light.bedroom", "Bedroom", "off", { supported_color_modes: ["color_temp"] }),
       light("light.office", "Office", "on", purpleRgb),
@@ -348,7 +349,7 @@
         rgb_colors,
         xy_colors: rgb_colors.map(rgbToMockXy),
         brightness: rgb_colors.map(() => 65),
-        speed: 0.63,
+        speed: 0.627,
       })),
     ];
 
@@ -448,7 +449,7 @@
           rgb_colors,
           xy_colors: rgb_colors.map(rgbToMockXy),
           brightness: rgb_colors.map(() => 65),
-          speed: 0.63,
+          speed: 0.627,
         });
       }
       if (prefix === "living_room") {
@@ -489,8 +490,9 @@
         lamps: [
           { entity_id: "light.living_room_ceiling", ieee: "00:17:88:01:00:00:00:01", name: "Ceiling Lamp", area_id: "living_room", kind: "dynamic", signify: true },
           { entity_id: "light.living_room_floor", ieee: "00:17:88:01:00:00:00:02", name: "Floor Lamp", area_id: "living_room", kind: "dynamic", signify: true },
-          { entity_id: "light.upstairs_hall", ieee: "00:17:88:01:00:00:00:03", name: "Upstairs", area_id: "upstairs", kind: "standard", signify: false },
-          { entity_id: "light.bedroom", ieee: "00:17:88:01:00:00:00:04", name: "Bedroom", area_id: "bedroom", kind: "standard", signify: true },
+          { entity_id: "light.living_room_plug", ieee: "00:17:88:01:00:00:00:06", name: "Accent Plug", area_id: "living_room", kind: "on_off", signify: false },
+          { entity_id: "light.upstairs_hall", ieee: "00:17:88:01:00:00:00:03", name: "Upstairs", area_id: "upstairs", kind: "color_temp", signify: false },
+          { entity_id: "light.bedroom", ieee: "00:17:88:01:00:00:00:04", name: "Bedroom", area_id: "bedroom", kind: "color_temp", signify: true },
           { entity_id: "light.office", ieee: "00:17:88:01:00:00:00:05", name: "Office", area_id: "office", kind: "dynamic", signify: true },
         ],
         scenes: makeScenes("whole_house", true),
@@ -515,6 +517,7 @@
         lamps: [
           { entity_id: "light.living_room_ceiling", ieee: "00:17:88:01:00:00:00:01", name: "Ceiling Lamp", area_id: "living_room", kind: "dynamic", signify: true },
           { entity_id: "light.living_room_floor", ieee: "00:17:88:01:00:00:00:02", name: "Floor Lamp", area_id: "living_room", kind: "dynamic", signify: true },
+          { entity_id: "light.living_room_plug", ieee: "00:17:88:01:00:00:00:06", name: "Accent Plug", area_id: "living_room", kind: "on_off", signify: false },
         ],
         scenes: makeScenes("living_room", true),
       },
@@ -536,7 +539,7 @@
         has_dynamic: false,
         has_signify: false,
         lamps: [
-          { entity_id: "light.upstairs_hall", ieee: "00:17:88:01:00:00:00:03", name: "Upstairs", area_id: "upstairs", kind: "standard", signify: false },
+          { entity_id: "light.upstairs_hall", ieee: "00:17:88:01:00:00:00:03", name: "Upstairs", area_id: "upstairs", kind: "color_temp", signify: false },
         ],
         scenes: makeScenes("upstairs", false),
       },
@@ -558,7 +561,7 @@
         has_dynamic: false,
         has_signify: true,
         lamps: [
-          { entity_id: "light.bedroom", ieee: "00:17:88:01:00:00:00:04", name: "Bedroom", area_id: "bedroom", kind: "standard", signify: true },
+          { entity_id: "light.bedroom", ieee: "00:17:88:01:00:00:00:04", name: "Bedroom", area_id: "bedroom", kind: "color_temp", signify: true },
         ],
         scenes: makeScenes("bedroom", true),
       },
@@ -1196,7 +1199,7 @@
             if (!raw || typeof raw !== "object" || Object.keys(raw).some((k) => !ALLOWED_ROW_KEYS.has(k))) {
               throw { code: "invalid_format", message: "Unexpected keys on automation item" };
             }
-            const entityId = typeof raw?.entity_id === "string" ? raw.entity_id.trim() : "";
+            const entityId = typeof raw?.entity_id === "string" ? raw.entity_id : "";
             const domain = entityId.split(".")[0];
             if (!entityId || !AUTOMATION_ROW_DOMAINS.has(domain)) {
               throw { code: "invalid_format", message: `Invalid automation/script entity: ${entityId}` };
@@ -1210,7 +1213,7 @@
             const controls = [];
             const seenControls = new Set();
             for (const c of rawControls) {
-              const ctrlId = typeof c === "string" ? c.trim() : "";
+              const ctrlId = typeof c === "string" ? c : "";
               const ctrlDomain = ctrlId.split(".")[0];
               if (!ctrlId || !AUTOMATION_CONTROL_DOMAINS.has(ctrlDomain)) {
                 throw { code: "invalid_format", message: `Invalid control entity: ${ctrlId}` };

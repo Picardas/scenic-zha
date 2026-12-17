@@ -145,7 +145,15 @@
   const rgbLuminance = (rgb) =>
     rgb.reduce((sum, c, i) => sum + [0.2126, 0.7152, 0.0722][i] * (c / 255) ** 2.2, 0);
 
-  const chipInk = (rgb) => (rgbLuminance(shownColour(rgb)) < 0.18 ? "#fff" : "rgba(0, 0, 0, 0.87)");
+  const inkFor = (rgb) => (rgbLuminance(rgb) < 0.18 ? "#fff" : "rgba(0, 0, 0, 0.87)");
+  const chipInk = (rgb) => inkFor(shownColour(rgb));
+
+  function gradientStops(colours, alpha, upTo = 100) {
+    const last = colours.length - 1;
+    return colours
+      .map((c, i) => `rgba(${c}, ${alpha(i / last).toFixed(2)}) ${Math.round((i / last) * upTo)}%`)
+      .join(", ");
+  }
 
   // How a scene tile looks, from its scene's colours (as shown): a tint that
   // runs through them, a fill for while it's on, a swatch, and the ink that
@@ -153,15 +161,12 @@
   function sceneLook(rgbs) {
     const colours = (rgbs?.length ? rgbs : [null]).map(shownColour);
     if (colours.length === 1) colours.push(colours[0]);
-    const last = colours.length - 1;
-    const stops = (alpha, upTo) =>
-      colours.map((c, i) => `rgba(${c}, ${alpha(i / last).toFixed(2)}) ${Math.round((i / last) * upTo)}%`).join(", ");
     return {
-      "--tint": `linear-gradient(115deg, ${stops((f) => 0.32 - 0.28 * f, 85)})`,
-      "--fill": `linear-gradient(115deg, ${stops((f) => 1 - 0.25 * f, 100)})`,
+      "--tint": `linear-gradient(115deg, ${gradientStops(colours, (f) => 0.32 - 0.28 * f, 85)})`,
+      "--fill": `linear-gradient(115deg, ${gradientStops(colours, (f) => 1 - 0.25 * f, 100)})`,
       "--swatch": `radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.55), transparent 60%),
         conic-gradient(from 200deg, ${[...colours, colours[0]].map((c) => `rgb(${c})`).join(", ")})`,
-      "--ink": rgbLuminance(average(colours)) < 0.18 ? "#fff" : "rgba(0, 0, 0, 0.87)",
+      "--ink": inkFor(average(colours)),
     };
   }
 
@@ -453,6 +458,8 @@
     input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: -4px; border-radius: 50%;
       background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }
     input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; border: none; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }`;
+
+  const deferMicrotask = (fn) => (typeof queueMicrotask === "function" ? queueMicrotask(fn) : Promise.resolve().then(fn));
 
   const lightBars = new Set();
   const effectBars = new Set();
@@ -943,10 +950,15 @@
     }
 
     disconnectedCallback() {
-      lightBars.delete(this);
-      this._settle();
-      this._clearDragged();
-      this._propBase = null;
+      deferMicrotask(() => {
+        if (!this.isConnected) {
+          lightBars.delete(this);
+          this._settle();
+          this._clearDragged();
+          this._dragging = null;
+          this._propBase = null;
+        }
+      });
     }
 
     _syncPropBase() {
@@ -1041,15 +1053,11 @@
       card.style.setProperty("--light-rgb", rgb.join(", "));
       if (shownOn && !this._config.sub) {
         if (gradient.length >= 2) {
-          const last = gradient.length - 1;
-          const tintStops = gradient
-            .map((c, i) => `rgba(${c}, ${(0.28 - 0.14 * (i / last)).toFixed(2)}) ${Math.round((i / last) * 100)}%`)
-            .join(", ");
           const gradRgbs = gradient.map((c) => `rgb(${c})`).join(", ");
-          card.style.setProperty("--bar-tint", `linear-gradient(115deg, ${tintStops})`);
+          card.style.setProperty("--bar-tint", `linear-gradient(115deg, ${gradientStops(gradient, (f) => 0.28 - 0.14 * f)})`);
           card.style.setProperty("--slider-fill", `linear-gradient(90deg, ${gradRgbs})`);
           card.style.setProperty("--light-swatch", `linear-gradient(135deg, ${gradRgbs})`);
-          card.style.setProperty("--light-ink", rgbLuminance(average(gradient)) < 0.18 ? "#fff" : "rgba(0, 0, 0, 0.87)");
+          card.style.setProperty("--light-ink", inkFor(average(gradient)));
         } else {
           card.style.setProperty(
             "--bar-tint",
@@ -1113,6 +1121,9 @@
       }
     }
   }
+
+  const SPEED_EPS = 0.0005;
+  const sameSpeed = (a, b) => Math.abs(a - b) < SPEED_EPS;
 
   function effectSpeedRange(scene) {
     const num = (v, fallback) => (typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : fallback);
@@ -1377,7 +1388,7 @@
           if (this._pending.color_preset != null && confirmedPreset === this._pending.color_preset) {
             delete this._pending.color_preset;
           }
-          if (this._pending.speed != null && Math.abs(confirmedSpeed - this._pending.speed) < 0.0005) {
+          if (this._pending.speed != null && sameSpeed(confirmedSpeed, this._pending.speed)) {
             delete this._pending.speed;
           }
           if (this._pending.color_preset == null && this._pending.speed == null) {
@@ -1411,7 +1422,7 @@
       slider.style.setProperty("--pct", `${pct}%`);
       speedVal.textContent = `${pct}%`;
 
-      reset.hidden = activePreset === 1 && Math.abs(activeSpeed - defaultSpeed) < 0.0005;
+      reset.hidden = activePreset === 1 && sameSpeed(activeSpeed, defaultSpeed);
     }
   }
 
@@ -1539,7 +1550,9 @@
     }
 
     disconnectedCallback() {
-      this._settle();
+      deferMicrotask(() => {
+        if (!this.isConnected) this._settle();
+      });
     }
 
     _update() {
@@ -1867,7 +1880,7 @@
         shared.data = before.data;
         notifySharedCards();
       }
-      toast(`Couldn't save that: ${err?.message || err?.code || err}`);
+      toast(`Couldn't save that: ${errText(err)}`);
     });
   }
 
@@ -1898,6 +1911,8 @@
       timer = setTimeout(() => finish(null), timeoutMs);
     });
   }
+
+  const errText = (err) => err?.message || err?.code || String(err);
 
   function toast(message) {
     document.querySelector("home-assistant")?.dispatchEvent(
@@ -2652,6 +2667,45 @@
     return "missing";
   }
 
+  function parseNumState(st) {
+    const raw = st?.state;
+    const ok = raw != null && raw !== "" && raw !== "unknown" && raw !== "unavailable" && Number.isFinite(Number(raw));
+    return ok ? Number(raw) : null;
+  }
+
+  function pickerCandidates(states, domains, exclude, query) {
+    return Object.values(states || {})
+      .filter((st) => {
+        if (!st?.entity_id || exclude.has(st.entity_id)) return false;
+        if (!domains.includes(entityDomain(st.entity_id))) return false;
+        if (!query) return true;
+        const name = String(st.attributes?.friendly_name || "").toLowerCase();
+        return name.includes(query) || st.entity_id.toLowerCase().includes(query);
+      })
+      .sort((a, b) => (a.attributes?.friendly_name || a.entity_id).localeCompare(b.attributes?.friendly_name || b.entity_id));
+  }
+
+  function makePickerItem(st, iconName, onClick, disabled = false) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "picker-item";
+    if (disabled) btn.disabled = true;
+    const icon = document.createElement("ha-icon");
+    icon.setAttribute("icon", iconName);
+    const text = document.createElement("span");
+    text.className = "picker-item-text";
+    const nameEl = document.createElement("span");
+    nameEl.className = "picker-item-name";
+    nameEl.textContent = st.attributes?.friendly_name || st.entity_id;
+    const idEl = document.createElement("span");
+    idEl.className = "picker-item-id";
+    idEl.textContent = st.entity_id;
+    text.append(nameEl, idEl);
+    btn.append(icon, text);
+    btn.addEventListener("click", onClick);
+    return btn;
+  }
+
   const EDIT_CANDIDATE_DOMAINS = new Set([...AUTOMATION_ROW_DOMAINS, ...AUTOMATION_CONTROL_DOMAINS]);
 
   class ZhaScenesAutomations extends ZhaScenesCard {
@@ -3268,35 +3322,11 @@
       }
 
       if (entry.toggleBtn) {
-        entry.toggleBtn.addEventListener("click", () => {
-          if (!this._hass) return;
-          const st = this._hass.states?.[entityId];
-          if (!st || st.state === "unavailable" || st.state === "unknown") return;
-          const isOn = this._effectiveOn(entityId, st);
-          this._setPending(entityId, !isOn);
-          Promise.resolve(
-            this._hass.callService("automation", isOn ? "turn_off" : "turn_on", {}, { entity_id: entityId }),
-          ).catch(() => {
-            this._clearPending(entityId);
-            this._update();
-          });
-        });
+        entry.toggleBtn.addEventListener("click", () => this._optimisticToggle(entityId, "automation"));
       }
 
       if (entry.scriptBtn) {
-        entry.scriptBtn.addEventListener("click", () => {
-          if (!this._hass) return;
-          const st = this._hass.states?.[entityId];
-          if (!st || st.state === "unavailable" || st.state === "unknown") return;
-          const isOn = this._effectiveOn(entityId, st);
-          this._setPending(entityId, !isOn);
-          Promise.resolve(
-            this._hass.callService("script", isOn ? "turn_off" : "turn_on", {}, { entity_id: entityId }),
-          ).catch(() => {
-            this._clearPending(entityId);
-            this._update();
-          });
-        });
+        entry.scriptBtn.addEventListener("click", () => this._optimisticToggle(entityId, "script"));
       }
 
       entry.removeBtn.addEventListener("click", () => {
@@ -3503,6 +3533,20 @@
       };
     }
 
+    _optimisticToggle(entityId, domain, { allowUnknown = false } = {}) {
+      if (!this._hass) return;
+      const st = this._hass.states?.[entityId];
+      if (!st || st.state === "unavailable" || (!allowUnknown && st.state === "unknown")) return;
+      const isOn = this._effectiveOn(entityId, st);
+      this._setPending(entityId, !isOn);
+      Promise.resolve(
+        this._hass.callService(domain, isOn ? "turn_off" : "turn_on", {}, { entity_id: entityId }),
+      ).catch(() => {
+        this._clearPending(entityId);
+        this._update();
+      });
+    }
+
     _buildControlWidget(node, ctrlId, kind) {
       this._cleanupControlNode(node);
       node.kind = kind;
@@ -3511,6 +3555,12 @@
       node.optionsKey = "";
       node.widget.replaceChildren();
       const domain = entityDomain(ctrlId);
+      const resync = () => this._syncControlValue(node, ctrlId, { force: true });
+      const blurSync = () => this._syncControlValue(node, ctrlId, { ignoreFocus: true });
+      const send = (val, callFn) => {
+        this._setControlPending(node, ctrlId, val);
+        Promise.resolve(callFn()).catch(resync);
+      };
 
       if (kind === "missing") {
         const span = document.createElement("span");
@@ -3527,26 +3577,21 @@
         input.addEventListener("change", () => {
           if (!this._hass) return;
           const val = String(input.value || "").trim();
-          if (!/^\d{2}:\d{2}/.test(val)) {
-            this._syncControlValue(node, ctrlId, { force: true });
-            return;
-          }
+          if (!/^\d{2}:\d{2}/.test(val)) return resync();
           const hhmm = val.slice(0, 5);
           const timeStr = `${hhmm}:00`;
-          this._setControlPending(node, ctrlId, hhmm);
-          let call;
-          if (domain === "time") {
-            call = this._hass.callService("time", "set_value", { time: timeStr }, { entity_id: ctrlId });
-          } else if (kind === "datetime_time") {
-            const cur = this._hass.states?.[ctrlId];
-            const datePrefix = extractDateYYYYMMDD(cur?.state) || todayYYYYMMDD();
-            call = this._hass.callService("input_datetime", "set_datetime", { datetime: `${datePrefix} ${timeStr}` }, { entity_id: ctrlId });
-          } else {
-            call = this._hass.callService("input_datetime", "set_datetime", { time: timeStr }, { entity_id: ctrlId });
-          }
-          Promise.resolve(call).catch(() => this._syncControlValue(node, ctrlId, { force: true }));
+          send(hhmm, () => {
+            if (domain === "time") {
+              return this._hass.callService("time", "set_value", { time: timeStr }, { entity_id: ctrlId });
+            }
+            if (kind === "datetime_time") {
+              const datePrefix = extractDateYYYYMMDD(this._hass.states?.[ctrlId]?.state) || todayYYYYMMDD();
+              return this._hass.callService("input_datetime", "set_datetime", { datetime: `${datePrefix} ${timeStr}` }, { entity_id: ctrlId });
+            }
+            return this._hass.callService("input_datetime", "set_datetime", { time: timeStr }, { entity_id: ctrlId });
+          });
         });
-        input.addEventListener("blur", () => this._syncControlValue(node, ctrlId, { ignoreFocus: true }));
+        input.addEventListener("blur", blurSync);
         node.input = input;
         node.widget.appendChild(input);
         return;
@@ -3558,16 +3603,10 @@
         input.className = "ctrl-date";
         input.addEventListener("change", () => {
           if (!this._hass) return;
-          if (!input.value) {
-            this._syncControlValue(node, ctrlId, { force: true });
-            return;
-          }
-          this._setControlPending(node, ctrlId, input.value);
-          Promise.resolve(
-            this._hass.callService("input_datetime", "set_datetime", { date: input.value }, { entity_id: ctrlId }),
-          ).catch(() => this._syncControlValue(node, ctrlId, { force: true }));
+          if (!input.value) return resync();
+          send(input.value, () => this._hass.callService("input_datetime", "set_datetime", { date: input.value }, { entity_id: ctrlId }));
         });
-        input.addEventListener("blur", () => this._syncControlValue(node, ctrlId, { ignoreFocus: true }));
+        input.addEventListener("blur", blurSync);
         node.input = input;
         node.widget.appendChild(input);
         return;
@@ -3590,7 +3629,7 @@
           node.dragTimer = setTimeout(() => {
             node.dragTimer = null;
             node.dragging = false;
-            this._syncControlValue(node, ctrlId, { ignoreFocus: true });
+            blurSync();
           }, 0);
         };
         input.addEventListener("pointerdown", () => {
@@ -3608,19 +3647,13 @@
           node.dragging = false;
           if (!this._hass) return;
           const num = Number(input.value);
-          if (!Number.isFinite(num)) {
-            this._syncControlValue(node, ctrlId, { force: true });
-            return;
-          }
-          this._setControlPending(node, ctrlId, num);
-          Promise.resolve(
-            this._hass.callService(domain, "set_value", { value: num }, { entity_id: ctrlId }),
-          ).catch(() => this._syncControlValue(node, ctrlId, { force: true }));
+          if (!Number.isFinite(num)) return resync();
+          send(num, () => this._hass.callService(domain, "set_value", { value: num }, { entity_id: ctrlId }));
         });
         input.addEventListener("blur", () => {
           clearDragTimer();
           node.dragging = false;
-          this._syncControlValue(node, ctrlId, { ignoreFocus: true });
+          blurSync();
         });
         node.input = input;
         node.readout = valEl;
@@ -3637,10 +3670,7 @@
         input.addEventListener("change", () => {
           if (!this._hass) return;
           const raw = String(input.value ?? "").trim();
-          if (!raw) {
-            this._syncControlValue(node, ctrlId, { force: true });
-            return;
-          }
+          if (!raw) return resync();
           const num = Number(raw);
           const attrs = this._hass.states?.[ctrlId]?.attributes || {};
           const min = attrs.min != null ? Number(attrs.min) : null;
@@ -3650,15 +3680,11 @@
             || (min != null && Number.isFinite(min) && num < min)
             || (max != null && Number.isFinite(max) && num > max)
           ) {
-            this._syncControlValue(node, ctrlId, { force: true });
-            return;
+            return resync();
           }
-          this._setControlPending(node, ctrlId, num);
-          Promise.resolve(
-            this._hass.callService(domain, "set_value", { value: num }, { entity_id: ctrlId }),
-          ).catch(() => this._syncControlValue(node, ctrlId, { force: true }));
+          send(num, () => this._hass.callService(domain, "set_value", { value: num }, { entity_id: ctrlId }));
         });
-        input.addEventListener("blur", () => this._syncControlValue(node, ctrlId, { ignoreFocus: true }));
+        input.addEventListener("blur", blurSync);
         node.input = input;
         node.readout = unitEl;
         node.widget.append(input, unitEl);
@@ -3674,19 +3700,7 @@
         const thumb = document.createElement("span");
         thumb.className = "switch-thumb";
         btn.appendChild(thumb);
-        btn.addEventListener("click", () => {
-          if (!this._hass) return;
-          const st = this._hass.states?.[ctrlId];
-          if (!st || st.state === "unavailable") return;
-          const isOn = this._effectiveOn(ctrlId, st);
-          this._setPending(ctrlId, !isOn);
-          Promise.resolve(
-            this._hass.callService(domain, isOn ? "turn_off" : "turn_on", {}, { entity_id: ctrlId }),
-          ).catch(() => {
-            this._clearPending(ctrlId);
-            this._update();
-          });
-        });
+        btn.addEventListener("click", () => this._optimisticToggle(ctrlId, domain, { allowUnknown: true }));
         node.input = btn;
         node.widget.appendChild(btn);
         return;
@@ -3697,10 +3711,7 @@
         select.className = "ctrl-select";
         select.addEventListener("change", () => {
           if (!this._hass) return;
-          this._setControlPending(node, ctrlId, select.value);
-          Promise.resolve(
-            this._hass.callService(domain, "select_option", { option: select.value }, { entity_id: ctrlId }),
-          ).catch(() => this._syncControlValue(node, ctrlId, { force: true }));
+          send(select.value, () => this._hass.callService(domain, "select_option", { option: select.value }, { entity_id: ctrlId }));
         });
         node.input = select;
         node.widget.appendChild(select);
@@ -3717,8 +3728,8 @@
         this._clearControlPending(node);
       }
 
-      if (kind === "time" || kind === "datetime_time") {
-        const realVal = extractTimeHHMM(st.state);
+      if (kind === "time" || kind === "datetime_time" || kind === "date") {
+        const realVal = kind === "date" ? extractDateYYYYMMDD(st.state) : extractTimeHHMM(st.state);
         if (!force && node.pendingVal !== null) {
           if (realVal === node.pendingVal) this._clearControlPending(node);
           else return;
@@ -3726,54 +3737,42 @@
         if (force || ignoreFocus || !this._isFocused(node.input)) {
           node.input.value = realVal;
         }
-      } else if (kind === "date") {
-        const realVal = extractDateYYYYMMDD(st.state);
-        if (!force && node.pendingVal !== null) {
-          if (realVal === node.pendingVal) this._clearControlPending(node);
-          else return;
-        }
-        if (force || ignoreFocus || !this._isFocused(node.input)) {
-          node.input.value = realVal;
-        }
-      } else if (kind === "range") {
+      } else if (kind === "range" || kind === "box") {
         const unit = typeof attrs.unit_of_measurement === "string" ? attrs.unit_of_measurement : "";
-        const raw = st.state;
-        const validNum = raw != null && raw !== "" && raw !== "unknown" && raw !== "unavailable" && Number.isFinite(Number(raw));
-        const num = validNum ? Number(raw) : NaN;
-        if (!force && node.pendingVal !== null) {
-          if (validNum && num === node.pendingVal) {
-            this._clearControlPending(node);
-          } else {
-            if (node.readout) {
-              const shown = node.dragging ? String(node.input.value) : String(node.pendingVal);
-              node.readout.textContent = unit ? `${shown} ${unit}` : shown;
+        const num = parseNumState(st);
+        const validNum = num !== null;
+        if (kind === "range") {
+          if (!force && node.pendingVal !== null) {
+            if (validNum && num === node.pendingVal) {
+              this._clearControlPending(node);
+            } else {
+              if (node.readout) {
+                const shown = node.dragging ? String(node.input.value) : String(node.pendingVal);
+                node.readout.textContent = unit ? `${shown} ${unit}` : shown;
+              }
+              return;
             }
-            return;
           }
-        }
-        if (force || !node.dragging) {
-          node.input.value = validNum ? String(num) : "";
+          if (force || !node.dragging) {
+            node.input.value = validNum ? String(num) : "";
+            if (node.readout) {
+              node.readout.textContent = validNum ? (unit ? `${num} ${unit}` : String(num)) : "—";
+            }
+          } else if (node.readout) {
+            node.readout.textContent = unit ? `${node.input.value} ${unit}` : String(node.input.value);
+          }
+        } else {
           if (node.readout) {
-            node.readout.textContent = validNum ? (unit ? `${num} ${unit}` : String(num)) : "—";
+            node.readout.textContent = unit;
+            node.readout.hidden = !unit;
           }
-        } else if (node.readout) {
-          node.readout.textContent = unit ? `${node.input.value} ${unit}` : String(node.input.value);
-        }
-      } else if (kind === "box") {
-        const unit = typeof attrs.unit_of_measurement === "string" ? attrs.unit_of_measurement : "";
-        const raw = st.state;
-        const validNum = raw != null && raw !== "" && raw !== "unknown" && raw !== "unavailable" && Number.isFinite(Number(raw));
-        const num = validNum ? Number(raw) : null;
-        if (node.readout) {
-          node.readout.textContent = unit;
-          node.readout.hidden = !unit;
-        }
-        if (!force && node.pendingVal !== null) {
-          if (num === node.pendingVal) this._clearControlPending(node);
-          else return;
-        }
-        if (force || ignoreFocus || !this._isFocused(node.input)) {
-          node.input.value = validNum ? String(num) : "";
+          if (!force && node.pendingVal !== null) {
+            if (num === node.pendingVal) this._clearControlPending(node);
+            else return;
+          }
+          if (force || ignoreFocus || !this._isFocused(node.input)) {
+            node.input.value = validNum ? String(num) : "";
+          }
         }
       } else if (kind === "toggle") {
         const isOn = !unavailable && this._effectiveOn(ctrlId, st);
@@ -3894,21 +3893,7 @@
     _renderHelperPicker(entry) {
       const attached = new Set(entry.item?.controls || []);
       const query = (this._helperSearch || "").trim().toLowerCase();
-      const states = this._hass?.states || {};
-      const candidates = Object.values(states)
-        .filter((st) => {
-          if (!st?.entity_id || attached.has(st.entity_id)) return false;
-          if (!AUTOMATION_CONTROL_DOMAINS.includes(entityDomain(st.entity_id))) return false;
-          if (!query) return true;
-          const name = String(st.attributes?.friendly_name || "").toLowerCase();
-          return name.includes(query) || st.entity_id.toLowerCase().includes(query);
-        })
-        .sort((a, b) => {
-          const na = a.attributes?.friendly_name || a.entity_id;
-          const nb = b.attributes?.friendly_name || b.entity_id;
-          return na.localeCompare(nb);
-        });
-
+      const candidates = pickerCandidates(this._hass?.states, AUTOMATION_CONTROL_DOMAINS, attached, query);
       const pickerKey = JSON.stringify([
         query,
         [...attached],
@@ -3927,22 +3912,7 @@
       }
 
       for (const st of candidates) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "picker-item";
-        const icon = document.createElement("ha-icon");
-        icon.setAttribute("icon", controlIcon(st.entity_id, st));
-        const text = document.createElement("span");
-        text.className = "picker-item-text";
-        const nameEl = document.createElement("span");
-        nameEl.className = "picker-item-name";
-        nameEl.textContent = st.attributes?.friendly_name || st.entity_id;
-        const idEl = document.createElement("span");
-        idEl.className = "picker-item-id";
-        idEl.textContent = st.entity_id;
-        text.append(nameEl, idEl);
-        btn.append(icon, text);
-        btn.addEventListener("click", () => {
+        entry.pickerList.appendChild(makePickerItem(st, controlIcon(st.entity_id, st), () => {
           let nextCount = (entry.item?.controls || []).length;
           const next = this._items().map((a) => {
             if (a.entity_id !== entry.entityId) return a;
@@ -3957,8 +3927,7 @@
           } else {
             entry.pickerSearch.focus();
           }
-        });
-        entry.pickerList.appendChild(btn);
+        }));
       }
     }
 
@@ -3970,21 +3939,7 @@
 
       const linked = new Set(items.map((a) => a.entity_id));
       const query = (this._addSearch || "").trim().toLowerCase();
-      const states = this._hass?.states || {};
-      const candidates = Object.values(states)
-        .filter((st) => {
-          if (!st?.entity_id || linked.has(st.entity_id)) return false;
-          if (!AUTOMATION_ROW_DOMAINS.includes(entityDomain(st.entity_id))) return false;
-          if (!query) return true;
-          const name = String(st.attributes?.friendly_name || "").toLowerCase();
-          return name.includes(query) || st.entity_id.toLowerCase().includes(query);
-        })
-        .sort((a, b) => {
-          const na = a.attributes?.friendly_name || a.entity_id;
-          const nb = b.attributes?.friendly_name || b.entity_id;
-          return na.localeCompare(nb);
-        });
-
+      const candidates = pickerCandidates(this._hass?.states, AUTOMATION_ROW_DOMAINS, linked, query);
       const addKey = JSON.stringify([
         atLimit,
         query,
@@ -4004,30 +3959,13 @@
       }
 
       for (const st of candidates) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "picker-item";
-        btn.disabled = atLimit;
-        const icon = document.createElement("ha-icon");
-        icon.setAttribute("icon", automationIcon(st.entity_id, st));
-        const text = document.createElement("span");
-        text.className = "picker-item-text";
-        const nameEl = document.createElement("span");
-        nameEl.className = "picker-item-name";
-        nameEl.textContent = st.attributes?.friendly_name || st.entity_id;
-        const idEl = document.createElement("span");
-        idEl.className = "picker-item-id";
-        idEl.textContent = st.entity_id;
-        text.append(nameEl, idEl);
-        btn.append(icon, text);
-        btn.addEventListener("click", () => {
+        this._el.addList.appendChild(makePickerItem(st, automationIcon(st.entity_id, st), () => {
           const cur = this._items();
           if (cur.length >= MAX_AUTOMATION_ROWS || cur.some((a) => a.entity_id === st.entity_id)) return;
           const next = [...cur, { entity_id: st.entity_id, controls: [] }];
           this._saveList(next);
           (next.length >= MAX_AUTOMATION_ROWS ? this._el.editBtn : this._el.addSearch).focus();
-        });
-        this._el.addList.appendChild(btn);
+        }, atLimit));
       }
     }
 
@@ -4120,7 +4058,7 @@
 
   // ---- Scene editor --------------------------------------------------------
 
-  const DEFAULT_SPEED = 0.63;
+  const DEFAULT_SPEED = 0.627;
 
   function paletteStopsFromScene(scene) {
     const rgbs = Array.isArray(scene?.rgb_colors) ? scene.rgb_colors.filter((c) => Array.isArray(c) && c.length >= 3) : [];
@@ -4289,7 +4227,7 @@
     if (code === "not_found") return "That zone or scene couldn't be found.";
     if (code === "not_loaded") return "ZHA Scenes isn't loaded right now.";
     if (code === "invalid" || code === "invalid_format") return err?.message || "Please check the scene details and try again.";
-    return `Couldn't do that: ${err?.message || code || err}`;
+    return `Couldn't do that: ${errText(err)}`;
   }
 
   const DEFAULT_PALETTE_CATEGORIES = [
@@ -4321,21 +4259,17 @@
     ["static", "Static"],
     ["smart", "24hr"],
   ];
+  const LIBRARY_SPLIT_LABELS = Object.fromEntries(LIBRARY_SPLITS);
+  const librarySplitLabel = (split) => LIBRARY_SPLIT_LABELS[split] ?? "Dynamic";
 
   function isCustomLibraryScene(scene) {
-    return (scene?.kind === "palette" && scene?.source === "custom") || scene?.kind === "custom";
+    return scene?.kind === "palette" && scene?.source === "custom";
   }
 
   function librarySceneSplit(scene) {
     if (scene?.kind === "smart") return "smart";
-    if (scene?.kind === "standard" || scene?.kind === "saved" || scene?.kind === "captured") return "static";
+    if (scene?.kind === "standard" || scene?.kind === "saved") return "static";
     return "dynamic";
-  }
-
-  function librarySplitLabel(split) {
-    if (split === "static") return "Static";
-    if (split === "smart") return "24hr";
-    return "Dynamic";
   }
 
   function librarySceneSubtitle(scene) {
@@ -4347,10 +4281,10 @@
       return scene.slot_label ? `24hr · ${scene.slot_label}` : "24hr scene";
     }
     if (scene.kind === "standard") return "Standard";
-    if (scene.kind === "saved" || scene.kind === "captured") return "Saved scene";
+    if (scene.kind === "saved") return "Saved scene";
     if (scene.kind === "effect") return "Hue effect";
     if (isCustomLibraryScene(scene)) return "Custom palette";
-    if (scene.kind === "palette" || scene.kind === "builtin") {
+    if (scene.kind === "palette") {
       return typeof scene.category === "string" && scene.category.trim() ? scene.category.trim() : "Dynamic scene";
     }
     return scene.kind || "";
@@ -4375,7 +4309,7 @@
       kindSynonyms.push("smart", "24hr", "24-hour", "24 hour");
       if (scene.source === "custom") kindSynonyms.push("custom", "custom 24hr", "custom smart");
     } else if (scene.kind === "standard") kindSynonyms.push("standard", "white");
-    else if (scene.kind === "saved" || scene.kind === "captured") kindSynonyms.push("saved", "saved scene");
+    else if (scene.kind === "saved") kindSynonyms.push("saved", "saved scene");
     else if (scene.kind === "effect") kindSynonyms.push("effect", "effects", "hue effect");
     else if (isCustomLibraryScene(scene)) kindSynonyms.push("custom", "custom palette");
     else kindSynonyms.push("dynamic scene");
@@ -4470,7 +4404,7 @@
         this._colours = paletteStopsFromScene(isEditCustomPalette || isCopyBuiltInPalette ? scene : null);
       }
       this._speed = (isEditCustomPalette || isCopyBuiltInPalette) && typeof scene?.speed === "number" && Number.isFinite(scene.speed)
-        ? Math.min(1, Math.max(0, Math.round(scene.speed * 100) / 100))
+        ? Math.min(1, Math.max(0, scene.speed))
         : DEFAULT_SPEED;
       this._smartSlots = (isEditCustomSmart || isCopyBuiltInSmart)
         ? smartSlotsFromScene(scene)
@@ -4970,7 +4904,7 @@
         if (this._previewed) {
           this._previewed = false;
           this._hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this._zoneId, restore: !this._saved })
-            .catch((err) => toast(`Couldn't put the lights back: ${err?.message || err?.code || err}`));
+            .catch((err) => toast(`Couldn't put the lights back: ${errText(err)}`));
         }
         this.remove();
       });
@@ -4979,10 +4913,12 @@
       this._syncApplyAllCheckboxes();
       this._rows();
       this._renderSmart();
-      this._initialPaletteSnap = JSON.stringify([this._name, this._colours, this._speed, this._applyToAllZones]);
-      this._initialPaletteBodySnap = JSON.stringify([this._colours, this._speed, this._applyToAllZones]);
-      this._initialSmartSnap = JSON.stringify([this._name, this._smartSlots, this._smartTransition, this._applyToAllZones]);
-      this._initialSmartBodySnap = JSON.stringify([this._smartSlots, this._smartTransition, this._applyToAllZones]);
+      this._initialDrafts = {
+        palette: this._draftSnap("palette"),
+        paletteBody: this._draftSnap("palette", true),
+        smart: this._draftSnap("smart"),
+        smartBody: this._draftSnap("smart", true),
+      };
       this._setMode(this._mode, { force: true });
       this._opened = this._snapshot();
       if (isCreate || this._mode === "smart") this._loadLibrary();
@@ -5037,75 +4973,58 @@
       if (this._sending) return;
       const root = this.shadowRoot;
       if (!root) return;
+      let baseName = null;
+      let toPalette = false;
       if (this._isEditCustomSmart) {
-        const baseName = this._name.trim() || this._sourceScene?.name || this._smartKey || "scene";
-        this._name = truncateName(`Copy of ${baseName}`);
+        baseName = this._name.trim() || this._sourceScene?.name || this._smartKey || "scene";
         this._smartKey = null;
         this._isEditCustomSmart = false;
-        this._isCopyBuiltIn = true;
-        root.querySelector(".name-input").value = this._name;
-        this._syncActionButtons();
-        this._syncApplyAllCheckboxes();
-        this._updateTitle();
-        this._clearError();
-        return;
-      }
-      if (this._isEditCustomPalette) {
-        const baseName = this._name.trim() || this._sourceScene?.name || this._paletteId || "scene";
-        this._name = truncateName(`Copy of ${baseName}`);
+      } else if (this._isEditCustomPalette) {
+        baseName = this._name.trim() || this._sourceScene?.name || this._paletteId || "scene";
         this._paletteId = null;
         this._sceneEntityId = null;
         this._isEditCustomPalette = false;
-        this._isCopyBuiltIn = true;
-        root.querySelector(".name-input").value = this._name;
-        this._syncActionButtons();
-        this._syncApplyAllCheckboxes();
-        this._updateTitle();
-        this._clearError();
-        return;
-      }
-      if (this._isEditSaved) {
-        const baseName = this._name.trim() || this._sourceScene?.name || this._sceneKey || "scene";
-        this._name = truncateName(`Copy of ${baseName}`);
+      } else if (this._isEditSaved) {
+        baseName = this._name.trim() || this._sourceScene?.name || this._sceneKey || "scene";
         this._colours = paletteStopsFromScene(this._sourceScene);
         this._speed = DEFAULT_SPEED;
         this._sceneKey = null;
         this._sceneEntityId = null;
         this._replace = false;
         this._isEditSaved = false;
-        this._paletteId = null;
-        this._isCopyBuiltIn = true;
-        this._applyToAllZones = false;
-        root.querySelector(".name-input").value = this._name;
         const replaceInput = root.querySelector(".replace input");
         if (replaceInput) replaceInput.checked = false;
-        root.querySelector(".speed").value = String(this._speed);
-        this._syncActionButtons();
-        this._syncApplyAllCheckboxes();
-        this._rows();
-        this._setMode("palette", { force: true });
-        return;
-      }
-      if (this._isEditEffect) {
-        const baseName = this._sourceScene?.name || this._effectKey || "effect";
+        toPalette = true;
+      } else if (this._isEditEffect) {
+        baseName = this._sourceScene?.name || this._effectKey || "effect";
         const idx = Math.max(0, this._effectPreset - 1);
         const rgb = this._effectChips[idx] || this._sourceScene?.rgb_colors?.[0] || [255, 170, 90];
         const rawBri = Array.isArray(this._sourceScene?.brightness) ? this._sourceScene.brightness[idx] : null;
         const brightness = Math.min(100, Math.max(1, Math.round(Number(rawBri) || 70)));
-        this._name = truncateName(`Copy of ${baseName}`);
         this._colours = [{ rgb: [Number(rgb[0]) || 0, Number(rgb[1]) || 0, Number(rgb[2]) || 0], brightness }];
         this._speed = Math.min(1, Math.max(0, Math.round(this._effectSpeed * 100) / 100));
         this._isEditEffect = false;
         this._effectKey = null;
+        toPalette = true;
+      } else {
+        return;
+      }
+      this._name = truncateName(`Copy of ${baseName}`);
+      this._isCopyBuiltIn = true;
+      if (toPalette) {
         this._paletteId = null;
-        this._isCopyBuiltIn = true;
         this._applyToAllZones = false;
-        root.querySelector(".name-input").value = this._name;
+      }
+      root.querySelector(".name-input").value = this._name;
+      this._syncActionButtons();
+      this._syncApplyAllCheckboxes();
+      if (toPalette) {
         root.querySelector(".speed").value = String(this._speed);
-        this._syncActionButtons();
-        this._syncApplyAllCheckboxes();
         this._rows();
         this._setMode("palette", { force: true });
+      } else {
+        this._updateTitle();
+        this._clearError();
       }
     }
 
@@ -5537,7 +5456,7 @@
       if (this._previewed) {
         this._previewed = false;
         const p = this._hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this._zoneId, restore })
-          .catch((err) => toast(`Couldn't put the lights back: ${err?.message || err?.code || err}`))
+          .catch((err) => toast(`Couldn't put the lights back: ${errText(err)}`))
           .finally(() => { if (this._endingPreview === p) this._endingPreview = null; });
         this._endingPreview = p;
       }
@@ -5550,20 +5469,15 @@
       return before.length !== after.length || before.some((k, i) => k !== after[i]);
     }
 
-    _isPaletteDirty() {
-      return JSON.stringify([this._name, this._colours, this._speed, this._applyToAllZones]) !== this._initialPaletteSnap;
+    _draftSnap(kind, body = false) {
+      const fields = kind === "palette"
+        ? [this._colours, this._speed, this._applyToAllZones]
+        : [this._smartSlots, this._smartTransition, this._applyToAllZones];
+      return JSON.stringify(body ? fields : [this._name, ...fields]);
     }
 
-    _isPaletteBodyDirty() {
-      return JSON.stringify([this._colours, this._speed, this._applyToAllZones]) !== this._initialPaletteBodySnap;
-    }
-
-    _isSmartDirty() {
-      return JSON.stringify([this._name, this._smartSlots, this._smartTransition, this._applyToAllZones]) !== this._initialSmartSnap;
-    }
-
-    _isSmartBodyDirty() {
-      return JSON.stringify([this._smartSlots, this._smartTransition, this._applyToAllZones]) !== this._initialSmartBodySnap;
+    _isDraftDirty(kind, { body = false } = {}) {
+      return this._draftSnap(kind, body) !== this._initialDrafts[body ? `${kind}Body` : kind];
     }
 
     _isDirty() {
@@ -5581,9 +5495,6 @@
       this._speed = DEFAULT_SPEED;
       this._applyToAllZones = false;
       this._scaling = null;
-      this._smartSlotIds = new WeakMap();
-      this._smartSlotUidCounter = 0;
-      this._renderedSmartTemplatesKey = null;
       const root = this.shadowRoot;
       if (!keepName) {
         this._name = "";
@@ -5600,6 +5511,9 @@
       this._smartSlots = defaultSmartSlots();
       this._smartTransition = DEFAULT_SMART_TRANSITION;
       this._applyToAllZones = false;
+      this._smartSlotIds = new WeakMap();
+      this._smartSlotUidCounter = 0;
+      this._renderedSmartTemplatesKey = null;
       const root = this.shadowRoot;
       if (!keepName) {
         this._name = "";
@@ -5623,16 +5537,16 @@
       if (this._mode === "library" && this._isLibraryDirty()) {
         if (!window.confirm("Discard your Hue scene selection changes?")) return false;
         this._resetLibraryDraft();
-      } else if (this._mode === "palette" && targetMode === "library" && this._isPaletteDirty()) {
+      } else if (this._mode === "palette" && targetMode === "library" && this._isDraftDirty("palette")) {
         if (!window.confirm("Discard your custom scene draft?")) return false;
         this._resetPaletteDraft({ keepName: false });
-      } else if (this._mode === "palette" && (targetMode === "smart" || targetMode === "saved") && this._isPaletteBodyDirty()) {
+      } else if (this._mode === "palette" && (targetMode === "smart" || targetMode === "saved") && this._isDraftDirty("palette", { body: true })) {
         if (!window.confirm("Discard your custom scene colours?")) return false;
         this._resetPaletteDraft({ keepName: true });
-      } else if (this._mode === "smart" && targetMode === "library" && this._isSmartDirty()) {
+      } else if (this._mode === "smart" && targetMode === "library" && this._isDraftDirty("smart")) {
         if (!window.confirm("Discard your 24hr scene draft?")) return false;
         this._resetSmartDraft({ keepName: false });
-      } else if (this._mode === "smart" && (targetMode === "palette" || targetMode === "saved") && this._isSmartBodyDirty()) {
+      } else if (this._mode === "smart" && (targetMode === "palette" || targetMode === "saved") && this._isDraftDirty("smart", { body: true })) {
         if (!window.confirm("Discard your 24hr schedule changes?")) return false;
         this._resetSmartDraft({ keepName: true });
       } else if (this._mode === "saved" && targetMode === "library" && this._name.trim()) {
@@ -6176,65 +6090,44 @@
 
         const actions = document.createElement("div");
         actions.className = "slot-actions";
-
-        const upBtn = document.createElement("button");
-        upBtn.type = "button";
-        upBtn.className = "slot-btn slot-up";
-        upBtn.title = "Move slot up";
-        upBtn.setAttribute("aria-label", `Move slot ${i + 1} up`);
-        upBtn.disabled = !this._canMoveSmartSlot(i, -1);
-        upBtn.innerHTML = `<ha-icon icon="mdi:arrow-up"></ha-icon>`;
-        onActivate(upBtn, () => {
-          if (!this._canMoveSmartSlot(i, -1)) return;
+        const slotBtn = (cls, icon, title, ariaLabel, disabled, onClick) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = `slot-btn ${cls}`;
+          btn.title = title;
+          btn.setAttribute("aria-label", ariaLabel);
+          btn.disabled = disabled;
+          btn.innerHTML = `<ha-icon icon="${icon}"></ha-icon>`;
+          onActivate(btn, onClick);
+          return btn;
+        };
+        const moveSlot = (dir) => () => {
+          if (!this._canMoveSmartSlot(i, dir)) return;
           const movedSlot = this._smartSlots[i];
-          [this._smartSlots[i - 1], this._smartSlots[i]] = [this._smartSlots[i], this._smartSlots[i - 1]];
+          const nextIdx = i + dir;
+          [this._smartSlots[nextIdx], this._smartSlots[i]] = [this._smartSlots[i], this._smartSlots[nextIdx]];
           this._clearError();
           this._resetDelete();
-          const nextIdx = i - 1;
-          const nextSel = this._canMoveSmartSlot(nextIdx, -1)
-            ? ".slot-up"
-            : (this._canMoveSmartSlot(nextIdx, 1) ? ".slot-down" : ".slot-kind");
+          const sameSel = dir < 0 ? ".slot-up" : ".slot-down";
+          const oppSel = dir < 0 ? ".slot-down" : ".slot-up";
+          const nextSel = this._canMoveSmartSlot(nextIdx, dir)
+            ? sameSel
+            : (this._canMoveSmartSlot(nextIdx, -dir) ? oppSel : ".slot-kind");
           this._renderSmart({ uid: this._slotUid(movedSlot), selector: nextSel, fallback: ".slot-kind" });
-        });
-
-        const downBtn = document.createElement("button");
-        downBtn.type = "button";
-        downBtn.className = "slot-btn slot-down";
-        downBtn.title = "Move slot down";
-        downBtn.setAttribute("aria-label", `Move slot ${i + 1} down`);
-        downBtn.disabled = !this._canMoveSmartSlot(i, 1);
-        downBtn.innerHTML = `<ha-icon icon="mdi:arrow-down"></ha-icon>`;
-        onActivate(downBtn, () => {
-          if (!this._canMoveSmartSlot(i, 1)) return;
-          const movedSlot = this._smartSlots[i];
-          [this._smartSlots[i], this._smartSlots[i + 1]] = [this._smartSlots[i + 1], this._smartSlots[i]];
-          this._clearError();
-          this._resetDelete();
-          const nextIdx = i + 1;
-          const nextSel = this._canMoveSmartSlot(nextIdx, 1)
-            ? ".slot-down"
-            : (this._canMoveSmartSlot(nextIdx, -1) ? ".slot-up" : ".slot-kind");
-          this._renderSmart({ uid: this._slotUid(movedSlot), selector: nextSel, fallback: ".slot-kind" });
-        });
-
-        const removeBtn = document.createElement("button");
-        removeBtn.type = "button";
-        removeBtn.className = "slot-btn slot-remove";
-        removeBtn.title = "Remove slot";
-        removeBtn.setAttribute("aria-label", `Remove slot ${i + 1}`);
-        removeBtn.disabled = this._smartSlots.length <= 2;
-        removeBtn.innerHTML = `<ha-icon icon="mdi:close"></ha-icon>`;
-        onActivate(removeBtn, () => {
-          if (this._smartSlots.length <= 2) return;
-          this._smartSlots.splice(i, 1);
-          const neighbor = this._smartSlots[Math.min(i, this._smartSlots.length - 1)];
-          this._clearError();
-          this._resetDelete();
-          const nextSel = this._smartSlots.length > 2 ? ".slot-remove" : ".slot-kind";
-          this._renderSmart(neighbor ? { uid: this._slotUid(neighbor), selector: nextSel, fallback: ".slot-kind" } : false);
-        });
-
-        actions.append(upBtn, downBtn, removeBtn);
+        };
+        actions.append(
+          slotBtn("slot-up", "mdi:arrow-up", "Move slot up", `Move slot ${i + 1} up`, !this._canMoveSmartSlot(i, -1), moveSlot(-1)),
+          slotBtn("slot-down", "mdi:arrow-down", "Move slot down", `Move slot ${i + 1} down`, !this._canMoveSmartSlot(i, 1), moveSlot(1)),
+          slotBtn("slot-remove", "mdi:close", "Remove slot", `Remove slot ${i + 1}`, this._smartSlots.length <= 2, () => {
+            if (this._smartSlots.length <= 2) return;
+            this._smartSlots.splice(i, 1);
+            const neighbor = this._smartSlots[Math.min(i, this._smartSlots.length - 1)];
+            this._clearError();
+            this._resetDelete();
+            const nextSel = this._smartSlots.length > 2 ? ".slot-remove" : ".slot-kind";
+            this._renderSmart(neighbor ? { uid: this._slotUid(neighbor), selector: nextSel, fallback: ".slot-kind" } : false);
+          }),
+        );
         top.appendChild(actions);
 
         const bottom = document.createElement("div");
@@ -6304,7 +6197,7 @@
       root.querySelector(".effect-speed-value").textContent = `${pct}%`;
       root.querySelector(".effect-default").textContent = `· default ${defPct}%`;
       root.querySelector(".effect-reset").disabled = (
-        this._effectPreset === 1 && Math.abs(this._effectSpeed - this._effectDefaultSpeed) < 0.0005
+        this._effectPreset === 1 && sameSpeed(this._effectSpeed, this._effectDefaultSpeed)
       );
     }
 
@@ -6469,7 +6362,7 @@
         this._tried = key;
         this._previewed = true;
         this._hass.callWS({ type: `${DOMAIN}/preview_palette`, zone_id: this._zoneId, colors })
-          .catch((err) => toast(`Couldn't try the colours on the lights: ${err?.message || err?.code || err}`));
+          .catch((err) => toast(`Couldn't try the colours on the lights: ${errText(err)}`));
       }, 300);
     }
 
@@ -6633,7 +6526,7 @@
           await this._hass.callService("select", "select_option", { option: name }, { entity_id: this._selectEntityId });
         }
       } catch (err) {
-        toast(`Saved, but couldn't start the scene: ${err?.message || err?.code || err}`);
+        toast(`Saved, but couldn't start the scene: ${errText(err)}`);
       }
     }
 
