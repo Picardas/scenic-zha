@@ -11,7 +11,7 @@ import logging
 import math
 from typing import Any, Protocol
 
-from .models import Gradient, Lamp, LampKind, Palette, ZoneConfig
+from .models import Gradient, Lamp, LampKind, Palette, PaletteSource, ZoneConfig
 from .protocol import (
     CLUSTER_HUE_EFFECTS,
     CLUSTER_LEVEL,
@@ -42,6 +42,7 @@ from .protocol import (
     move_to_level_payload,
     recall_scene_payload,
     remove_scene_payload,
+    richer_xy,
     store_scene_payload,
 )
 
@@ -252,21 +253,30 @@ def assign_targets(
     palette_gradient = Gradient(
         points=_shortest_path([color.xy for color in palette.colors[:MAX_GRADIENT_POINTS]])
     )
+    boost_wide_gamut = palette.source is PaletteSource.CUSTOM
+    rich_gradient = (
+        Gradient(points=tuple(richer_xy(point) or point for point in palette_gradient.points))
+        if boost_wide_gamut
+        else palette_gradient
+    )
     mirek = palette.color_temperature.mirek if palette.color_temperature else None
     ct_brightness = palette.color_temperature.brightness if palette.color_temperature else None
+    by_ieee = {lamp.ieee: lamp for lamp in lamps}
     shows_color = {lamp.ieee: lamp.kind in (LampKind.DYNAMIC, LampKind.COLOR) for lamp in lamps}
     targets: dict[str, LampTarget] = {}
     for unit in units:
         # units without a colour lamp must not use up a colour stop
         color = next(spread) if any(shows_color[ieee] for ieee in unit) else palette.colors[0]
-        target = LampTarget(
-            xy=color.xy,
-            brightness=color.brightness,
-            gradient=palette_gradient,
-            mirek=mirek,
-            ct_brightness=ct_brightness,
-        )
-        targets.update(dict.fromkeys(unit, target))
+        rich_xy = richer_xy(color.xy) or color.xy if boost_wide_gamut else color.xy
+        for ieee in unit:
+            boost = boost_wide_gamut and by_ieee[ieee].wide_gamut
+            targets[ieee] = LampTarget(
+                xy=rich_xy if boost else color.xy,
+                brightness=color.brightness,
+                gradient=rich_gradient if boost else palette_gradient,
+                mirek=mirek,
+                ct_brightness=ct_brightness,
+            )
     return targets
 
 
@@ -501,15 +511,16 @@ class SceneEngine:
             failed = await self._async_write(zone_id, palette.palette_id, scene_id, pending, lamps)
             self._cache.touch(zone_id, palette.palette_id)
             if dynamic:
-                payload = dynamic_palette_payload(
-                    SCENE_GROUP,
+                await self._async_start_dynamic(
+                    zone,
+                    palette,
+                    lamps,
                     scene_id,
-                    [color.xy for color in palette.colors],
                     speed=speed,
                     brightness=brightness,
                     transition=transition,
+                    groupcast=groupcast,
                 )
-                await self._async_send_signify(zone, lamps, payload, groupcast=groupcast)
             elif brightness is not None:
                 payload = hue_recall_payload(
                     SCENE_GROUP, scene_id, brightness=brightness, transition=transition
@@ -631,10 +642,17 @@ class SceneEngine:
             pending = [
                 (lamp, content)
                 for lamp, content in dimmable
-                if self._cache.stored(lamp.ieee, group_id, scene_id) != content
+                if self._cache.stored(lamp.ieee, group_id, scene_id)
+                != _cached_static_content(lamp, content)
             ]
-            signify = [(lamp, content) for lamp, content in pending if lamp.signify]
-            other = [(lamp, content) for lamp, content in pending if not lamp.signify]
+            direct = [
+                (lamp, content) for lamp, content in pending if _direct_static_add(lamp, content)
+            ]
+            indirect = [
+                (lamp, content)
+                for lamp, content in pending
+                if not _direct_static_add(lamp, content)
+            ]
             added = await asyncio.gather(
                 *(
                     self._async_request(
@@ -650,7 +668,7 @@ class SceneEngine:
                             fill_xy=lamp.kind is LampKind.COLOR_TEMP,
                         ),
                     )
-                    for lamp, content in signify
+                    for lamp, content in direct
                 ),
                 *(
                     self._async_request(
@@ -658,15 +676,22 @@ class SceneEngine:
                         CMD_ENHANCED_ADD_SCENE,
                         add_empty_scene_payload(group_id, scene_id, SCENE_TRANSITION),
                     )
-                    for lamp, _ in other
+                    for lamp, _ in indirect
                 ),
             )
             missing: list[tuple[Lamp, StaticSceneContent]] = []
             to_store: list[tuple[Lamp, StaticSceneContent]] = []
-            for (lamp, content), status in zip([*signify, *other], added, strict=True):
-                if status == STATUS_SUCCESS and not lamp.signify:
+            for (lamp, content), status in zip([*direct, *indirect], added, strict=True):
+                if status == STATUS_SUCCESS and not _direct_static_add(lamp, content):
                     to_store.append((lamp, content))
-                elif not self._record(zone, lamp, group_id, scene_id, content, status=status):
+                elif not self._record(
+                    zone,
+                    lamp,
+                    group_id,
+                    scene_id,
+                    _cached_static_content(lamp, content),
+                    status=status,
+                ):
                     missing.append((lamp, content))
             missing += await self._async_store_state(zone, group_id, scene_id, to_store, set_lamp)
 
@@ -756,8 +781,9 @@ class SceneEngine:
         group_id = SCENE_GROUP if zone.group_id is None else zone.group_id
         async with self._locks[zone.zone_id]:
             stored = True
-            if self._cache.stored(lamp.ieee, group_id, scene_id) != content:
-                if lamp.signify:
+            expected_cached = _cached_static_content(lamp, content)
+            if self._cache.stored(lamp.ieee, group_id, scene_id) != expected_cached:
+                if _direct_static_add(lamp, content):
                     status = await self._async_request(
                         lamp,
                         CMD_ENHANCED_ADD_SCENE,
@@ -769,7 +795,9 @@ class SceneEngine:
                             fill_xy=lamp.kind is LampKind.COLOR_TEMP,
                         ),
                     )
-                    stored = self._record(zone, lamp, group_id, scene_id, content, status=status)
+                    stored = self._record(
+                        zone, lamp, group_id, scene_id, expected_cached, status=status
+                    )
                 else:
                     status = await self._async_request(
                         lamp,
@@ -780,9 +808,12 @@ class SceneEngine:
                         unset = await self._async_store_state(
                             zone, group_id, scene_id, [(lamp, content)], set_lamp
                         )
-                        stored = not unset
+                        stored = (
+                            not unset
+                            and self._cache.stored(lamp.ieee, group_id, scene_id) == expected_cached
+                        )
                     else:
-                        self._record(zone, lamp, group_id, scene_id, content, status=status)
+                        self._record(zone, lamp, group_id, scene_id, expected_cached, status=status)
                         stored = False
             if not stored:
                 fallback = content if brightness is None else replace(content, level=brightness)
@@ -987,8 +1018,69 @@ class SceneEngine:
             )
         )
         for (lamp, content), status in zip(to_store, statuses, strict=True):
-            self._record(zone, lamp, group_id, scene_id, content, status=status)
+            self._record(
+                zone,
+                lamp,
+                group_id,
+                scene_id,
+                _cached_static_content(lamp, content),
+                status=status,
+            )
         return unset
+
+    async def _async_start_dynamic(
+        self,
+        zone: ZoneConfig,
+        palette: Palette,
+        lamps: Sequence[Lamp],
+        scene_id: int,
+        *,
+        speed: float,
+        brightness: int | None,
+        transition: int | None,
+        groupcast: bool,
+    ) -> None:
+        """Send the dynamic palette command, boosting Gamut C colours for custom palettes."""
+        base_colors = [color.xy for color in palette.colors]
+        rich_colors = (
+            [richer_xy(xy) or xy for xy in base_colors]
+            if palette.source is PaletteSource.CUSTOM
+            else base_colors
+        )
+        if rich_colors != base_colors and any(lamp.wide_gamut for lamp in lamps):
+            rich_payload = dynamic_palette_payload(
+                SCENE_GROUP,
+                scene_id,
+                rich_colors,
+                speed=speed,
+                brightness=brightness,
+                transition=transition,
+            )
+            if all(lamp.wide_gamut for lamp in lamps):
+                await self._async_send_signify(zone, lamps, rich_payload, groupcast=groupcast)
+                return
+            base_payload = dynamic_palette_payload(
+                SCENE_GROUP,
+                scene_id,
+                base_colors,
+                speed=speed,
+                brightness=brightness,
+                transition=transition,
+            )
+            for lamp in lamps:
+                await self._transport.async_start_dynamic_lamp(
+                    lamp, rich_payload if lamp.wide_gamut else base_payload
+                )
+            return
+        payload = dynamic_palette_payload(
+            SCENE_GROUP,
+            scene_id,
+            base_colors,
+            speed=speed,
+            brightness=brightness,
+            transition=transition,
+        )
+        await self._async_send_signify(zone, lamps, payload, groupcast=groupcast)
 
     async def _async_send_signify(
         self,
@@ -1147,6 +1239,26 @@ class SceneEngine:
         self._cache.set_gradient(lamp.ieee, bool(features & FEATURE_GRADIENT))
 
 
+def _direct_static_add(lamp: Lamp, content: StaticSceneContent) -> bool:
+    """Return whether `lamp` can store `content` silently via Enhanced Add Scene."""
+    if not lamp.signify:
+        return False
+    return not (
+        lamp.zll
+        and lamp.kind is not LampKind.COLOR_TEMP
+        and content.on
+        and content.xy is None
+        and content.mireds is not None
+    )
+
+
+def _cached_static_content(lamp: Lamp, content: StaticSceneContent) -> StaticSceneContent:
+    """Return the cache entry recorded for `lamp` storing `content`."""
+    if lamp.signify and not _direct_static_add(lamp, content):
+        return replace(content, stored_state=True)
+    return content
+
+
 def _content_to_json(content: StoredContent) -> list[int] | dict[str, Any]:
     """Return scene content in the cache's JSON form."""
     if isinstance(content, GradientSceneContent):
@@ -1162,6 +1274,8 @@ def _content_to_json(content: StoredContent) -> list[int] | dict[str, Any]:
             data["xy"] = list(content.xy)
         if not content.on:
             data["on"] = False
+        if content.stored_state:
+            data["stored_state"] = True
         return data
     return [content.level, content.x, content.y]
 
@@ -1182,6 +1296,7 @@ def _content_from_json(data: list[int] | dict[str, Any]) -> StoredContent:
         mireds=data["mireds"],
         xy=None if xy is None else tuple(xy),
         on=data.get("on", True),
+        stored_state=bool(data.get("stored_state", False)),
     )
 
 

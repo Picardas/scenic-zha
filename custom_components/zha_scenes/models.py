@@ -712,6 +712,9 @@ class Lamp:
         temperature.
     :param min_mireds: Coolest colour temperature in mired; None for a lamp without colour
         temperature.
+    :param zll: Whether the lamp endpoint uses the Zigbee Light Link profile (`0xC05E`).
+    :param wide_gamut: Whether the lamp is a Signify XY colour bulb not in the older Gamut A/B
+        narrow-gamut list.
     """
 
     ieee: str
@@ -722,6 +725,8 @@ class Lamp:
     hue_effects: bool
     max_mireds: int | None
     min_mireds: int | None = None
+    zll: bool = False
+    wide_gamut: bool = False
 
 
 @dataclass(slots=True)

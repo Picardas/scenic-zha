@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 import math
 import struct
+from typing import Final
 
 MANUFACTURER_SIGNIFY = 0x100B
 CLUSTER_ON_OFF = 0x0006
@@ -86,6 +87,16 @@ _ZCL_MAX_XY = 0xFEFF
 _LOCUS_SPLIT = 4000
 _LOCUS_WARM_SPLIT = 2222
 
+# D65 white point and Philips Hue Gamut C triangle vertices (R, G, B)
+WHITE_D65: Final = (0.3127, 0.3290)
+GAMUT_C: Final = ((0.6915, 0.3083), (0.17, 0.7), (0.1532, 0.0475))
+_GAMUT_VERTICES = len(GAMUT_C)
+_GAMUT_EPS = 1e-6
+_GAMUT_DENOM_EPS = 1e-9
+_GAMUT_MIN_REACH = 0.85
+_GAMUT_MAX_REACH = 0.95
+_GAMUT_TARGET_REACH = 0.98
+
 
 @dataclass(frozen=True, slots=True)
 class SceneContent:
@@ -126,12 +137,15 @@ class StaticSceneContent:
         temperature, which stores on and level only.
     :param xy: Colour as CIE 1931 xy, stored instead of a colour temperature.
     :param on: Whether the lamp is on; a lamp that is off stores only that.
+    :param stored_state: Cache marker set when a Signify lamp stored the scene via `set_lamp`
+        and Store Scene instead of Enhanced Add Scene, so older ZLL cache entries rewrite.
     """
 
     level: int
     mireds: int | None
     xy: tuple[float, float] | None = None
     on: bool = True
+    stored_state: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +181,36 @@ class GradientSceneContent:
 def level_from_percent(brightness: float) -> int:
     """Return the level 1..254 for a brightness percentage, as the Hue bridge maps it."""
     return max(1, min(MAX_LEVEL, 1 + math.floor(brightness * 253 / 100 + 0.5)))
+
+
+def richer_xy(xy: tuple[float, float]) -> tuple[float, float] | None:
+    """
+    Return a vivid colour pushed to 98% of Hue's Gamut C edge along the same hue ray.
+
+    Applies only to colours between 85% and 95% of the way from D65 white to the Gamut C
+    boundary; returns None for softer colours, colours already near the edge, or white.
+
+    :param xy: CIE 1931 xy colour.
+    """
+    dx, dy = xy[0] - WHITE_D65[0], xy[1] - WHITE_D65[1]
+    if abs(dx) < _GAMUT_EPS and abs(dy) < _GAMUT_EPS:
+        return None
+    for i, a in enumerate(GAMUT_C):
+        b = GAMUT_C[(i + 1) % _GAMUT_VERTICES]
+        ex, ey = b[0] - a[0], b[1] - a[1]
+        denom = dx * ey - dy * ex
+        if abs(denom) < _GAMUT_DENOM_EPS:
+            continue
+        ax, ay = a[0] - WHITE_D65[0], a[1] - WHITE_D65[1]
+        t = (ax * ey - ay * ex) / denom
+        u = (ax * dy - ay * dx) / denom
+        if t > 0 and -_GAMUT_EPS <= u <= 1 + _GAMUT_EPS:
+            reach = 1.0 / t
+            if _GAMUT_MIN_REACH <= reach <= _GAMUT_MAX_REACH:
+                scale = _GAMUT_TARGET_REACH * t
+                return (round(WHITE_D65[0] + scale * dx, 4), round(WHITE_D65[1] + scale * dy, 4))
+            return None
+    return None
 
 
 def planckian_xy(mireds: float) -> tuple[float, float]:

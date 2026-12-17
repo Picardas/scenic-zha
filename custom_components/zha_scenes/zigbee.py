@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Collection
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from homeassistant.components.zha.helpers import (
     ZHAGatewayProxy,
@@ -28,7 +28,7 @@ from zha.application.const import (
 from zha.application.platforms.light import BaseLight, Light
 from zha.application.platforms.light.const import ColorMode
 from zigpy.exceptions import DeliveryError, ZigbeeException
-from zigpy.profiles import zha as zha_profile
+from zigpy.profiles import zha as zha_profile, zll as zll_profile
 from zigpy.types import EUI64
 from zigpy.zcl.clusters.general import LevelControl, OnOff
 from zigpy.zcl.foundation import ReadAttributesResponse, Status
@@ -55,6 +55,23 @@ _LOGGER = logging.getLogger(__name__)
 
 # manufacturer names of Signify lamps, as ZHA matches them for its Hue light
 SIGNIFY_MANUFACTURERS = frozenset({"Philips", "Signify Netherlands B.V."})
+# older Hue colour models limited to Gamut A or Gamut B rather than Hue's widest Gamut C
+NARROW_GAMUT_MODELS: Final = (
+    "LCT001",
+    "LCT002",
+    "LCT003",
+    "LCT007",
+    "LLM001",
+    "LST001",
+    "LLC005",
+    "LLC006",
+    "LLC007",
+    "LLC010",
+    "LLC011",
+    "LLC012",
+    "LLC013",
+    "LLC014",
+)
 # retries of a failed send and the seconds between them, long enough for a busy channel to clear
 SEND_RETRIES = 2
 SEND_RETRY_DELAY = 0.5
@@ -454,11 +471,17 @@ def _single_lamp(
 
 def _lamp(device: Device, endpoint_id: int, entity_id: str, light: BaseLight) -> Lamp:
     """Return a light on an endpoint of a device as a lamp."""
+    endpoint = device.device.endpoints[endpoint_id]
     signify = device.manufacturer in SIGNIFY_MANUFACTURERS
-    hue_effects = (
-        signify and CLUSTER_HUE_EFFECTS in device.device.endpoints[endpoint_id].in_clusters
-    )
+    hue_effects = signify and CLUSTER_HUE_EFFECTS in endpoint.in_clusters
     color_temp = ColorMode.COLOR_TEMP in light.supported_color_modes
+    zll = bool(getattr(endpoint, "profile_id", None) == zll_profile.PROFILE_ID)
+    model = device.model if isinstance(device.model, str) else ""
+    wide_gamut = (
+        signify
+        and ColorMode.XY in light.supported_color_modes
+        and not model.upper().startswith(NARROW_GAMUT_MODELS)
+    )
     return Lamp(
         ieee=str(device.ieee),
         endpoint_id=endpoint_id,
@@ -468,6 +491,8 @@ def _lamp(device: Device, endpoint_id: int, entity_id: str, light: BaseLight) ->
         hue_effects=hue_effects,
         max_mireds=light.max_mireds if color_temp else None,
         min_mireds=light.min_mireds if color_temp else None,
+        zll=zll,
+        wide_gamut=wide_gamut,
     )
 
 
