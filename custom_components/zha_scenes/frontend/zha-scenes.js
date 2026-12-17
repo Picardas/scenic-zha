@@ -4256,11 +4256,28 @@
     "Sports live",
   ];
 
+  const QUICK_WHITES = [
+    { name: "Candle", temp: "2200 K", hex: "#ffa257", rgb: [255, 162, 87] },
+    { name: "Warm", temp: "2700 K", hex: "#ffc18d", rgb: [255, 193, 141] },
+    { name: "Neutral", temp: "4000 K", hex: "#ffe4c6", rgb: [255, 228, 198] },
+    { name: "Daylight", temp: "6500 K", hex: "#f2f6ff", rgb: [242, 246, 255] },
+  ];
+
+  const defaultStaticColour = () => ({ rgb: [255, 178, 94], brightness: 75 });
+  const defaultDynamicStops = () => [
+    { rgb: [255, 122, 47], brightness: 90 },
+    { rgb: [138, 77, 255], brightness: 75 },
+  ];
+  const cloneColourStop = (stop) => ({
+    rgb: [...stop.rgb],
+    brightness: stop.brightness,
+    ...(stop.xy ? { xy: [...stop.xy] } : {}),
+  });
+
   const LIBRARY_SPLITS = [
     ["dynamic", "Dynamic"],
     ["static", "Static"],
     ["smart", "24hr"],
-    ["selected", "Selected"],
   ];
   const LIBRARY_SPLIT_LABELS = Object.fromEntries(LIBRARY_SPLITS);
   const librarySplitLabel = (split) => LIBRARY_SPLIT_LABELS[split] ?? "Dynamic";
@@ -4269,9 +4286,13 @@
     return scene?.kind === "palette" && scene?.source === "custom";
   }
 
+  function isStaticCustomScene(scene) {
+    return isCustomLibraryScene(scene) && Array.isArray(scene.rgb_colors) && scene.rgb_colors.length <= 1;
+  }
+
   function librarySceneSplit(scene) {
     if (scene?.kind === "smart") return "smart";
-    if (scene?.kind === "standard" || scene?.kind === "saved") return "static";
+    if (scene?.kind === "standard" || scene?.kind === "saved" || isStaticCustomScene(scene)) return "static";
     return "dynamic";
   }
 
@@ -4286,7 +4307,7 @@
     if (scene.kind === "standard") return "Standard";
     if (scene.kind === "saved") return "Saved scene";
     if (scene.kind === "effect") return "Hue effect";
-    if (isCustomLibraryScene(scene)) return "Custom palette";
+    if (isCustomLibraryScene(scene)) return isStaticCustomScene(scene) ? "Custom static" : "Custom palette";
     if (scene.kind === "palette") {
       return typeof scene.category === "string" && scene.category.trim() ? scene.category.trim() : "Dynamic scene";
     }
@@ -4314,8 +4335,10 @@
     } else if (scene.kind === "standard") kindSynonyms.push("standard", "white");
     else if (scene.kind === "saved") kindSynonyms.push("saved", "saved scene");
     else if (scene.kind === "effect") kindSynonyms.push("effect", "effects", "hue effect");
-    else if (isCustomLibraryScene(scene)) kindSynonyms.push("custom", "custom palette");
-    else kindSynonyms.push("dynamic scene");
+    else if (isCustomLibraryScene(scene)) {
+      if (isStaticCustomScene(scene)) kindSynonyms.push("custom", "static", "custom static");
+      else kindSynonyms.push("custom", "custom palette");
+    } else kindSynonyms.push("dynamic scene");
     return kindSynonyms.some((term) => matchesLibraryPrefix(term, query));
   }
 
@@ -4356,19 +4379,35 @@
       this._sourceScene = scene || null;
       this._sceneEntityId = (isEditCustomPalette || isEditSaved) ? (scene?.scene_entity_id || null) : null;
 
+      const rawPaletteStops = (isEditCustomPalette || isCopyBuiltInPalette || isCopyStandard)
+        ? paletteStopsFromScene(
+          isCopyStandard
+            ? {
+              ...scene,
+              rgb_colors: Array.isArray(scene.rgb_colors) ? scene.rgb_colors.slice(0, 1) : [],
+              brightness: Array.isArray(scene.brightness) ? scene.brightness.slice(0, 1) : [],
+              xy_colors: Array.isArray(scene.xy_colors) ? scene.xy_colors.slice(0, 1) : [],
+            }
+            : scene,
+        )
+        : null;
+      const startsStaticPalette = Boolean(rawPaletteStops && rawPaletteStops.length <= 1);
       this._isCreate = isCreate;
       this._isEditEffect = isEditEffect;
       this._isEditCustomPalette = isEditCustomPalette;
       this._isEditCustomSmart = isEditCustomSmart;
       this._isCopyBuiltIn = isCopyBuiltIn;
       this._isEditSaved = isEditSaved;
+      this._lastNewMode = "static";
       this._mode = isCreate
         ? "library"
         : (isEditSaved
           ? "saved"
           : (isEditEffect
             ? "effect"
-            : ((isEditCustomSmart || isCopyBuiltInSmart) ? "smart" : "palette")));
+            : ((isEditCustomSmart || isCopyBuiltInSmart)
+              ? "smart"
+              : (startsStaticPalette ? "static" : "dynamic"))));
       this._paletteId = isEditCustomPalette ? scene.key : null;
       this._smartKey = isEditCustomSmart ? scene.key : null;
       this._smartIcon = (isEditCustomSmart || isCopyBuiltInSmart)
@@ -4396,15 +4435,22 @@
         ? activeZoneScene(this._hass, this._zoneId, this._selectEntityId, zone?.scenes || (scene ? [scene] : null))
         : null;
       this._effectApply = Boolean(this._hasLights && isEditEffect && activeSceneNow?.key === scene.key);
-      if (isCopyStandard) {
-        this._colours = paletteStopsFromScene({
-          ...scene,
-          rgb_colors: Array.isArray(scene.rgb_colors) ? scene.rgb_colors.slice(0, 1) : [],
-          brightness: Array.isArray(scene.brightness) ? scene.brightness.slice(0, 1) : [],
-          xy_colors: Array.isArray(scene.xy_colors) ? scene.xy_colors.slice(0, 1) : [],
-        });
+      if (rawPaletteStops) {
+        this._staticColour = cloneColourStop(rawPaletteStops[0]);
+        if (rawPaletteStops.length >= 2) {
+          this._colours = rawPaletteStops.map(cloneColourStop);
+          this._seededDynamicFromStatic = false;
+        } else {
+          this._colours = [
+            cloneColourStop(rawPaletteStops[0]),
+            { rgb: shiftHue(rawPaletteStops[0].rgb, 45), brightness: rawPaletteStops[0].brightness },
+          ];
+          this._seededDynamicFromStatic = true;
+        }
       } else {
-        this._colours = paletteStopsFromScene(isEditCustomPalette || isCopyBuiltInPalette ? scene : null);
+        this._staticColour = defaultStaticColour();
+        this._colours = defaultDynamicStops();
+        this._seededDynamicFromStatic = false;
       }
       this._speed = (isEditCustomPalette || isCopyBuiltInPalette) && typeof scene?.speed === "number" && Number.isFinite(scene.speed)
         ? Math.min(1, Math.max(0, scene.speed))
@@ -4430,6 +4476,7 @@
       this._librarySplit = "dynamic";
       this._libraryCategory = "all";
       this._librarySearchSplit = null;
+      this._librarySelectedOnly = false;
       this._lastLibraryViewKey = null;
       this._libraryToken = null;
       this._replace = false;
@@ -4454,35 +4501,41 @@
                    width: min(500px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto;
                    background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color);
                    font-family: var(--paper-font-body1_-_font-family, inherit); }
+          @media (max-width: 420px) { dialog { padding: 18px; } }
           dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
           header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
-          h2 { margin: 0; font-size: 20px; font-weight: 500; }
+          .header-text { min-width: 0; }
+          h2 { margin: 0; font-size: 20px; font-weight: 500; line-height: 24px; }
+          .header-zone { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
           .swatch { width: 40px; height: 40px; border-radius: 50%; background: var(--swatch); flex: none;
                     display: flex; align-items: center; justify-content: center; color: var(--ink); --mdc-icon-size: 20px; }
-          .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 4px; margin-bottom: 16px; border-radius: 12px;
+          .tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; padding: 4px; margin-bottom: 16px; border-radius: 12px;
                   background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
-          .tab { justify-content: center; border-radius: 9px; padding: 8px 4px; font-weight: 500; font-size: 12px; line-height: 15px;
-                 color: var(--secondary-text-color); text-align: center; min-width: 0; }
-          @media (max-width: 420px) { .tabs, .library-splits { grid-template-columns: repeat(2, 1fr); } }
+          .tab { justify-content: center; gap: 6px; border-radius: 9px; padding: 9px 6px; font-weight: 500; font-size: 13px; line-height: 16px;
+                 color: var(--secondary-text-color); text-align: center; white-space: nowrap; min-width: 0; --mdc-icon-size: 16px; }
           .tab.active { background: var(--ha-card-background, var(--card-background-color, #fff));
                         color: var(--primary-text-color); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
           .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
           .field-label, .label { font-size: 13px; font-weight: 500; color: var(--secondary-text-color); }
-          .label { margin: 16px 0 6px; }
+          .label { margin: 16px 0 6px; display: flex; align-items: baseline; gap: 6px; }
+          .label .hint { margin-left: auto; font-weight: 400; font-size: 12px; }
           .name-input, .library-search { box-sizing: border-box; width: 100%; font: inherit; font-size: 15px; padding: 10px 12px;
                          border-radius: 10px; border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.24));
                          background: transparent; color: var(--primary-text-color); }
           .name-input:focus, .library-search:focus { outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
           .library-controls { display: flex; flex-direction: column; gap: 8px; }
-          .library-splits { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-          .split-pill { justify-content: center; gap: 6px; padding: 7px 6px; border-radius: 10px; font-size: 13px; font-weight: 500;
+          .library-splits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+          .new-kind-bar { margin-bottom: 14px; }
+          .new-kind-bar.two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .split-pill { min-width: 0; white-space: nowrap; justify-content: center; gap: 5px; padding: 7px 4px; border-radius: 10px;
+                        font-size: 13px; font-weight: 500; --mdc-icon-size: 16px;
                         color: var(--secondary-text-color); background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06);
                         border: 1.5px solid transparent; transition: background-color 140ms, border-color 140ms, color 140ms; }
           .split-pill:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.11); }
           .split-pill.active { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.14);
                                border-color: rgba(var(--rgb-primary-color, 3, 169, 244), 0.45);
                                color: var(--primary-color); }
-          .pill-count { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 10px; font-variant-numeric: tabular-nums;
+          .pill-count { font-size: 11px; font-weight: 600; padding: 1px 5px; border-radius: 10px; font-variant-numeric: tabular-nums;
                         background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); color: inherit; }
           .split-pill.active .pill-count { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.18); }
           .library-chips { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; padding: 2px 1px 4px;
@@ -4492,8 +4545,17 @@
           .chip:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.11); }
           .chip.active { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.16); color: var(--primary-color); }
           .chip-count { font-size: 11px; opacity: 0.72; font-variant-numeric: tabular-nums; }
-          .library-summary-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px;
-                                 margin: 10px 0 8px; min-height: 24px; }
+          .library-summary-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px;
+                                 margin: 12px 0 8px; min-height: 28px; }
+          .library-selected-chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 11px 4px 8px; border-radius: 16px;
+                                   font-size: 12px; font-weight: 600; line-height: 16px; color: var(--secondary-text-color);
+                                   background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06);
+                                   border: 1.5px solid transparent; white-space: nowrap; --mdc-icon-size: 15px;
+                                   transition: background-color 140ms, border-color 140ms, color 140ms; }
+          .library-selected-chip:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.11); }
+          .library-selected-chip.active { color: var(--primary-color); background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.14);
+                                          border-color: rgba(var(--rgb-primary-color, 3, 169, 244), 0.45); }
+          .library-summary-meta { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; min-width: 0; }
           .library-summary { font-size: 12px; font-weight: 500; color: var(--secondary-text-color); }
           .library-clear { padding: 3px 8px; font-size: 12px; }
           .library-status { padding: 20px 12px; text-align: center; font-size: 13px; color: var(--secondary-text-color);
@@ -4541,9 +4603,33 @@
           .more { margin-top: 4px; }
           [hidden] { display: none !important; }
           button:disabled { opacity: 0.5; cursor: default; }
-          .check-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 14px; cursor: pointer; }
-          .check-row input { width: 18px; height: 18px; margin: 0; accent-color: var(--primary-color); }
-          .check-row span { font-size: 12px; color: var(--secondary-text-color); }
+          .static-colour-card { position: relative; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px;
+                               background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04);
+                               border: 1px solid rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); cursor: pointer; }
+          .static-colour-card:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.07); }
+          .static-colour-card:has(.static-colour-input:focus-visible) { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+          .static-colour-card .static-colour-input { position: absolute; left: 12px; top: 10px; width: 44px; height: 44px; opacity: 0; cursor: pointer; }
+          .static-swatch { width: 44px; height: 44px; border-radius: 50%; flex: none;
+                           border: 1px solid rgba(255, 255, 255, 0.18);
+                           box-shadow: 0 0 18px var(--static-glow, rgba(255, 178, 94, 0.35)); }
+          .static-meta { flex: 1; min-width: 0; }
+          .static-label { display: block; font-size: 14px; font-weight: 500; color: var(--primary-text-color); }
+          .static-hex { display: block; font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+          .static-change { color: var(--primary-color); font-size: 13px; font-weight: 500; flex: none; }
+          .quick-whites { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+          .quick-white { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 7px 2px 6px; border-radius: 10px;
+                         background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04); border: 1.5px solid transparent;
+                         color: var(--primary-text-color); min-width: 0; }
+          .quick-white:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); }
+          .quick-white.active { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.14);
+                               border-color: rgba(var(--rgb-primary-color, 3, 169, 244), 0.45); }
+          .quick-white i { display: block; width: 22px; height: 22px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.2); }
+          .quick-white b { font-size: 11px; font-weight: 500; line-height: 13px; }
+          .quick-white span { font-size: 10px; color: var(--secondary-text-color); line-height: 12px; font-variant-numeric: tabular-nums; }
+          .check-row { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; font-size: 14px; cursor: pointer; }
+          .check-row input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--primary-color); flex: none; }
+          .check-text { font-size: 14px; line-height: 20px; }
+          .check-text span, .check-row > span { display: block; font-size: 12px; line-height: 15px; color: var(--secondary-text-color); }
           .subtitle { margin: 12px 0; font-size: 13px; line-height: 18px; color: var(--secondary-text-color); }
           .live-preview { margin-top: 12px; padding: 12px; border-radius: 12px;
                           background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04); }
@@ -4598,12 +4684,18 @@
           .save:hover { background: var(--primary-color); filter: brightness(1.08); }
         </style>
         <dialog aria-labelledby="editor-title">
-          <header><div class="swatch"><ha-icon class="swatch-icon" icon="mdi:palette-swatch-variant" hidden></ha-icon></div><h2 id="editor-title"></h2></header>
+          <header>
+            <div class="swatch"><ha-icon class="swatch-icon" icon="mdi:palette-swatch-variant" hidden></ha-icon></div>
+            <div class="header-text"><h2 id="editor-title"></h2><div class="header-zone" hidden></div></div>
+          </header>
           <div class="tabs" role="tablist">
-            <button type="button" class="tab" role="tab" data-mode="library">Hue scenes</button>
-            <button type="button" class="tab" role="tab" data-mode="palette">Custom scene</button>
-            <button type="button" class="tab" role="tab" data-mode="smart">24hr scene</button>
-            <button type="button" class="tab" role="tab" data-mode="saved">Save lights</button>
+            <button type="button" class="tab" role="tab" data-tab="library"><ha-icon icon="mdi:view-grid-outline"></ha-icon><span>Library</span></button>
+            <button type="button" class="tab" role="tab" data-tab="new"><ha-icon icon="mdi:plus"></ha-icon><span>New scene</span></button>
+          </div>
+          <div class="library-splits new-kind-bar" role="group" aria-label="Scene kind" hidden>
+            <button type="button" class="split-pill" data-kind="static"><ha-icon icon="mdi:lightbulb-outline"></ha-icon><span>Static</span></button>
+            <button type="button" class="split-pill" data-kind="dynamic"><ha-icon icon="mdi:palette-outline"></ha-icon><span>Dynamic</span></button>
+            <button type="button" class="split-pill" data-kind="smart"><ha-icon icon="mdi:clock-outline"></ha-icon><span>24hr</span></button>
           </div>
           <label class="field">
             <span class="field-label">Name</span>
@@ -4611,28 +4703,41 @@
           </label>
           <div class="library-section">
             <div class="library-controls">
-              <input class="library-search" type="search" autocomplete="off" placeholder="Search Hue scenes…" aria-label="Search Hue scenes">
+              <input class="library-search" type="search" autocomplete="off" placeholder="Search scenes…" aria-label="Search scenes">
               <div class="library-splits" role="group" aria-label="Scene type"></div>
               <div class="library-chips" role="group" aria-label="Filter dynamic scenes by category"></div>
             </div>
             <div class="library-summary-bar">
-              <span class="library-summary"></span>
-              <button type="button" class="library-clear" hidden>Clear search</button>
+              <button type="button" class="library-selected-chip" aria-pressed="false"><ha-icon icon="mdi:check"></ha-icon><span>Selected (0)</span></button>
+              <span class="library-summary-meta"><span class="library-summary"></span><button type="button" class="library-clear" hidden>Clear search</button></span>
             </div>
             <div class="library-status" hidden></div>
-            <div class="library-grid" role="group" aria-label="Hue scenes"></div>
+            <div class="library-grid" role="group" aria-label="Scenes"></div>
             <div class="library-empty" hidden>
               <p class="library-empty-text"></p>
               <div class="library-empty-actions">
                 <button type="button" class="empty-clear" hidden>Clear filter</button>
-                <button type="button" class="empty-palette">Custom scene</button>
-                <button type="button" class="empty-smart">24hr scene</button>
-                <button type="button" class="empty-saved">Save lights</button>
+                <button type="button" class="empty-static">New static</button>
+                <button type="button" class="empty-dynamic">New dynamic</button>
+                <button type="button" class="empty-smart">New 24hr</button>
               </div>
             </div>
           </div>
+          <div class="static-section">
+            <div class="label">Colour</div>
+            <label class="static-colour-card">
+              <input type="color" class="static-colour-input" aria-label="Scene colour">
+              <span class="static-swatch"></span>
+              <span class="static-meta"><span class="static-label"></span><span class="static-hex"></span></span>
+              <span class="static-change">Change</span>
+            </label>
+            <div class="label">Brightness</div>
+            <div class="row"><input class="static-brightness" type="range" min="1" max="100" step="1" aria-label="Scene brightness"><span class="value static-brightness-value"></span></div>
+            <div class="label">Quick whites <span class="hint">optional</span></div>
+            <div class="quick-whites" role="group" aria-label="Quick whites"></div>
+          </div>
           <div class="palette-section">
-            <div class="label">Colours</div>
+            <div class="label">Colours <span class="hint palette-count"></span></div>
             <div class="colours"></div>
             <button type="button" class="more"><ha-icon icon="mdi:plus"></ha-icon><span>Add a colour</span></button>
             <div class="palette-all-wrap">
@@ -4643,8 +4748,10 @@
               <div class="label">Speed</div>
               <div class="row"><input class="speed" type="range" min="0" max="1" step="0.01" aria-label="Transition speed"><span class="value speed-value"></span></div>
             </div>
-            <label class="check-row try"><input type="checkbox">Try on the lights<span>· previews colours live</span></label>
-            <label class="check-row apply-all palette-apply-all"><input type="checkbox">Add to all zones<span>· include this scene in every room</span></label>
+          </div>
+          <div class="colour-options" hidden>
+            <label class="check-row try"><input type="checkbox"><div class="check-text">Try on the lights<span class="try-hint">previews colour live</span></div></label>
+            <label class="check-row apply-all palette-apply-all"><input type="checkbox"><div class="check-text">Add to all zones<span>include this scene in every room</span></div></label>
           </div>
           <div class="smart-section">
             <div class="smart-quickstart" hidden>
@@ -4665,7 +4772,7 @@
                 <span class="unit">sec</span>
               </div>
             </div>
-            <label class="check-row apply-all smart-apply-all"><input type="checkbox">Add to all zones<span>· include this scene in every room</span></label>
+            <label class="check-row apply-all smart-apply-all"><input type="checkbox"><div class="check-text">Add to all zones<span>include this scene in every room</span></div></label>
           </div>
           <div class="saved-section">
             <p class="subtitle"></p>
@@ -4698,9 +4805,19 @@
       const $ = (sel) => root.querySelector(sel);
       this._dialog = $("dialog");
 
+      const zoneEl = $(".header-zone");
+      zoneEl.textContent = zone?.name || "";
+      zoneEl.hidden = !zoneEl.textContent;
+
       $(".tabs").hidden = !isCreate;
       for (const tab of root.querySelectorAll(".tab")) {
-        onActivate(tab, () => this._setMode(tab.dataset.mode));
+        onActivate(tab, () => {
+          if (tab.dataset.tab === "library") this._setMode("library");
+          else this._setMode(this._lastNewMode || "static");
+        });
+      }
+      for (const pill of root.querySelectorAll(".new-kind-bar .split-pill")) {
+        onActivate(pill, () => this._setMode(pill.dataset.kind));
       }
 
       const nameInput = $(".name-input");
@@ -4728,10 +4845,18 @@
         this._librarySearch = "";
         this._librarySearchSplit = null;
         this._libraryCategory = "all";
+        this._librarySelectedOnly = false;
         librarySearch.value = "";
         this._clearError();
         this._renderLibrary();
       };
+      onActivate($(".library-selected-chip"), () => {
+        if (this._sending) return;
+        this._librarySelectedOnly = !this._librarySelectedOnly;
+        this._librarySearchSplit = null;
+        this._clearError();
+        this._renderLibrary();
+      });
       onActivate($(".library-clear"), resetLibraryFilters);
       onActivate($(".empty-clear"), () => {
         const query = this._librarySearch.trim().toLowerCase();
@@ -4755,9 +4880,49 @@
           nameInput.value = this._name;
         }
       };
-      onActivate($(".empty-palette"), () => switchFromEmpty("palette"));
+      onActivate($(".empty-static"), () => switchFromEmpty("static"));
+      onActivate($(".empty-dynamic"), () => switchFromEmpty("dynamic"));
       onActivate($(".empty-smart"), () => switchFromEmpty("smart"));
-      onActivate($(".empty-saved"), () => switchFromEmpty("saved"));
+
+      const staticColourInput = $(".static-colour-input");
+      staticColourInput.addEventListener("input", () => {
+        this._staticColour.rgb = rgbOf(staticColourInput.value);
+        delete this._staticColour.xy;
+        this._clearError();
+        this._resetDelete();
+        this._renderStatic();
+      });
+      const staticBrightness = $(".static-brightness");
+      staticBrightness.addEventListener("input", () => {
+        this._staticColour.brightness = Number(staticBrightness.value);
+        this._clearError();
+        this._resetDelete();
+        this._renderStatic();
+      });
+      const quickWhitesHost = $(".quick-whites");
+      for (const white of QUICK_WHITES) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "quick-white";
+        btn.dataset.hex = white.hex;
+        btn.setAttribute("aria-pressed", "false");
+        const dot = document.createElement("i");
+        dot.style.background = white.hex;
+        const nameEl = document.createElement("b");
+        nameEl.textContent = white.name;
+        const tempEl = document.createElement("span");
+        tempEl.textContent = white.temp;
+        btn.append(dot, nameEl, tempEl);
+        onActivate(btn, () => {
+          if (this._sending) return;
+          this._staticColour.rgb = [...white.rgb];
+          delete this._staticColour.xy;
+          this._clearError();
+          this._resetDelete();
+          this._renderStatic();
+        });
+        quickWhitesHost.appendChild(btn);
+      }
 
       const all = $(".all");
       all.addEventListener("input", () => {
@@ -4914,13 +5079,13 @@
 
       this._syncActionButtons();
       this._syncApplyAllCheckboxes();
+      this._renderStatic();
       this._rows();
       this._renderSmart();
       this._initialDrafts = {
-        palette: this._draftSnap("palette"),
-        paletteBody: this._draftSnap("palette", true),
+        static: this._draftSnap("static"),
+        dynamic: this._draftSnap("dynamic"),
         smart: this._draftSnap("smart"),
-        smartBody: this._draftSnap("smart", true),
       };
       this._setMode(this._mode, { force: true });
       this._opened = this._snapshot();
@@ -4977,7 +5142,7 @@
       const root = this.shadowRoot;
       if (!root) return;
       let baseName = null;
-      let toPalette = false;
+      let targetMode = null;
       if (this._isEditCustomSmart) {
         baseName = this._name.trim() || this._sourceScene?.name || this._smartKey || "scene";
         this._smartKey = null;
@@ -4989,7 +5154,17 @@
         this._isEditCustomPalette = false;
       } else if (this._isEditSaved) {
         baseName = this._name.trim() || this._sourceScene?.name || this._sceneKey || "scene";
-        this._colours = paletteStopsFromScene(this._sourceScene);
+        const stops = paletteStopsFromScene(this._sourceScene);
+        this._staticColour = cloneColourStop(stops[0]);
+        if (stops.length <= 1) {
+          this._colours = [cloneColourStop(stops[0]), { rgb: shiftHue(stops[0].rgb, 45), brightness: stops[0].brightness }];
+          this._seededDynamicFromStatic = true;
+          targetMode = "static";
+        } else {
+          this._colours = stops.map(cloneColourStop);
+          this._seededDynamicFromStatic = false;
+          targetMode = "dynamic";
+        }
         this._speed = DEFAULT_SPEED;
         this._sceneKey = null;
         this._sceneEntityId = null;
@@ -4997,37 +5172,39 @@
         this._isEditSaved = false;
         const replaceInput = root.querySelector(".replace input");
         if (replaceInput) replaceInput.checked = false;
-        toPalette = true;
       } else if (this._isEditEffect) {
         baseName = this._sourceScene?.name || this._effectKey || "effect";
         const idx = Math.max(0, this._effectPreset - 1);
         const rgb = this._effectChips[idx] || this._sourceScene?.rgb_colors?.[0] || [255, 170, 90];
         const rawBri = Array.isArray(this._sourceScene?.brightness) ? this._sourceScene.brightness[idx] : null;
         const brightness = Math.min(100, Math.max(1, Math.round(Number(rawBri) || 70)));
-        this._colours = [{ rgb: [Number(rgb[0]) || 0, Number(rgb[1]) || 0, Number(rgb[2]) || 0], brightness }];
+        const stop = { rgb: [Number(rgb[0]) || 0, Number(rgb[1]) || 0, Number(rgb[2]) || 0], brightness };
+        this._staticColour = cloneColourStop(stop);
+        this._colours = [cloneColourStop(stop), { rgb: shiftHue(stop.rgb, 45), brightness }];
+        this._seededDynamicFromStatic = true;
         this._speed = Math.min(1, Math.max(0, Math.round(this._effectSpeed * 100) / 100));
         this._isEditEffect = false;
         this._effectKey = null;
-        toPalette = true;
+        targetMode = "static";
       } else {
         return;
       }
       this._name = truncateName(`Copy of ${baseName}`);
       this._isCopyBuiltIn = true;
-      if (toPalette) {
+      if (targetMode) {
         this._paletteId = null;
         this._applyToAllZones = false;
       }
       root.querySelector(".name-input").value = this._name;
       this._syncActionButtons();
       this._syncApplyAllCheckboxes();
-      if (toPalette) {
+      if (targetMode) {
         root.querySelector(".speed").value = String(this._speed);
+        this._renderStatic();
         this._rows();
-        this._setMode("palette", { force: true });
+        this._setMode(targetMode, { force: true });
       } else {
-        this._updateTitle();
-        this._clearError();
+        this._setMode(this._mode, { force: true });
       }
     }
 
@@ -5040,10 +5217,9 @@
       else if (this._isEditEffect) title.textContent = `Adjust ${this._name || "effect"}`;
       else if (this._isCopyBuiltIn && this._mode === "smart") title.textContent = "Copy 24hr scene";
       else if (this._isCopyBuiltIn) title.textContent = "Copy scene";
-      else if (this._mode === "library") title.textContent = "Manage scenes";
-      else if (this._mode === "smart") title.textContent = "New 24hr scene";
+      else if (this._isCreate) title.textContent = "Manage scenes";
       else if (this._mode === "saved") title.textContent = "Save current lights";
-      else title.textContent = "New custom scene";
+      else title.textContent = "Manage scenes";
     }
 
     async _loadLibrary() {
@@ -5119,25 +5295,27 @@
       if (!root) return;
       const summary = root.querySelector(".library-summary");
       const clearBtn = root.querySelector(".library-clear");
-      const count = this._selectedKeys.size;
       const added = [...this._selectedKeys].filter((k) => !this._initialLibraryKeys.has(k)).length;
       const removed = [...this._initialLibraryKeys].filter((k) => !this._selectedKeys.has(k)).length;
       const deltas = [];
       if (added) deltas.push(`+${added} added`);
       if (removed) deltas.push(`-${removed} removed`);
-      summary.textContent = deltas.length
-        ? `${count} selected · ${deltas.join(", ")}`
-        : `${count} selected · tap to add or remove`;
-      const selectedPillCount = root.querySelector('.split-pill[data-split="selected"] .pill-count');
-      if (selectedPillCount) {
+      summary.textContent = deltas.length ? deltas.join(", ") : "tap to add or remove";
+      const selectedChip = root.querySelector(".library-selected-chip");
+      if (selectedChip) {
         const q = this._librarySearch.trim().toLowerCase();
-        const selectedMatches = this._libraryScenes.filter(
-          (scene) => this._selectedKeys.has(scene.key) && (!q || matchesLibrarySearch(scene, q)),
-        ).length;
-        selectedPillCount.textContent = String(selectedMatches);
+        const selectedMatches = (this._libraryStatus === "ready" || q)
+          ? this._libraryScenes.filter(
+            (scene) => this._selectedKeys.has(scene.key) && (!q || matchesLibrarySearch(scene, q)),
+          ).length
+          : this._selectedKeys.size;
+        selectedChip.classList.toggle("active", Boolean(this._librarySelectedOnly));
+        selectedChip.setAttribute("aria-pressed", String(Boolean(this._librarySelectedOnly)));
+        const chipLabel = selectedChip.querySelector("span");
+        if (chipLabel) chipLabel.textContent = `Selected (${selectedMatches})`;
       }
       const hasQuery = Boolean(this._librarySearch.trim());
-      const hasCategory = this._librarySplit === "dynamic" && this._libraryCategory !== "all";
+      const hasCategory = !this._librarySelectedOnly && this._librarySplit === "dynamic" && this._libraryCategory !== "all";
       clearBtn.hidden = !hasQuery && !hasCategory;
       clearBtn.textContent = hasQuery ? "Clear search" : "Show all";
     }
@@ -5210,7 +5388,6 @@
         dynamic: [],
         static: [],
         smart: [],
-        selected: pool.filter((scene) => this._selectedKeys.has(scene.key)),
       };
       for (const scene of pool) splitBuckets[librarySceneSplit(scene)].push(scene);
 
@@ -5260,7 +5437,7 @@
         this._libraryCategory = "all";
       }
 
-      const splitsHost = root.querySelector(".library-splits");
+      const splitsHost = root.querySelector(".library-controls .library-splits");
       const splitKey = LIBRARY_SPLITS.map(([id]) => id).join(",");
       if (splitsHost.dataset.keys !== splitKey) {
         splitsHost.replaceChildren();
@@ -5278,6 +5455,7 @@
           countEl.textContent = "0";
           pill.append(textEl, countEl);
           pill.addEventListener("click", () => {
+            this._librarySelectedOnly = false;
             if (this._librarySearch.trim()) {
               this._librarySearchSplit = this._librarySearchSplit === id ? null : id;
             } else {
@@ -5291,14 +5469,14 @@
       }
       for (const pill of splitsHost.querySelectorAll(".split-pill")) {
         const id = pill.dataset.split;
-        const active = query ? this._librarySearchSplit === id : this._librarySplit === id;
+        const active = !this._librarySelectedOnly && (query ? this._librarySearchSplit === id : this._librarySplit === id);
         pill.classList.toggle("active", active);
         pill.setAttribute("aria-pressed", String(active));
         pill.querySelector(".pill-count").textContent = String(splitBuckets[id].length);
       }
 
       const chipsHost = root.querySelector(".library-chips");
-      const showCategories = this._libraryStatus === "ready" && !query && this._librarySplit === "dynamic";
+      const showCategories = this._libraryStatus === "ready" && !query && !this._librarySelectedOnly && this._librarySplit === "dynamic";
       chipsHost.hidden = !showCategories;
       if (showCategories) {
         const chipKey = JSON.stringify(categoryChips.map(([id]) => id));
@@ -5344,7 +5522,7 @@
 
       if (this._libraryStatus === "loading") {
         statusEl.replaceChildren();
-        statusEl.textContent = "Loading Hue scenes…";
+        statusEl.textContent = "Loading scenes…";
         statusEl.hidden = false;
         grid.hidden = true;
         emptyEl.hidden = true;
@@ -5354,7 +5532,7 @@
       if (this._libraryStatus === "error") {
         statusEl.replaceChildren();
         const msg = document.createElement("span");
-        msg.textContent = this._libraryError || "Couldn't load Hue scenes.";
+        msg.textContent = this._libraryError || "Couldn't load scenes.";
         const retry = document.createElement("button");
         retry.type = "button";
         retry.textContent = "Try again";
@@ -5367,9 +5545,8 @@
       }
 
       statusEl.hidden = true;
-      const activeSplit = query ? this._librarySearchSplit : this._librarySplit;
       let sections = [];
-      if (activeSplit === "selected") {
+      if (this._librarySelectedOnly) {
         const candidates = pool.filter(
           (scene) => this._selectedKeys.has(scene.key) || this._initialLibraryKeys.has(scene.key),
         );
@@ -5390,7 +5567,6 @@
           }
         } else {
           sections = LIBRARY_SPLITS
-            .filter(([id]) => id !== "selected")
             .map(([id, label]) => ({ title: label, scenes: splitBuckets[id], showHeader: true }))
             .filter((group) => group.scenes.length > 0);
         }
@@ -5427,6 +5603,18 @@
         } else if (list.length) {
           sections = [{ title: "", scenes: list, showHeader: false }];
         }
+      } else if (this._librarySplit === "static") {
+        const list = splitBuckets.static;
+        const customStatic = list.filter((s) => isCustomLibraryScene(s));
+        const builtinStatic = list.filter((s) => !isCustomLibraryScene(s));
+        if (customStatic.length && builtinStatic.length) {
+          sections = [
+            { title: "Custom", scenes: customStatic, showHeader: true },
+            { title: "Built-in", scenes: builtinStatic, showHeader: true },
+          ];
+        } else if (list.length) {
+          sections = [{ title: "", scenes: list, showHeader: false }];
+        }
       } else {
         const list = splitBuckets[this._librarySplit];
         if (list.length) sections = [{ title: "", scenes: list, showHeader: false }];
@@ -5436,21 +5624,21 @@
         grid.hidden = true;
         emptyEl.hidden = false;
         const emptyText = root.querySelector(".library-empty-text");
-        if (activeSplit === "selected") {
+        if (this._librarySelectedOnly) {
           emptyText.textContent = query
             ? `No scenes match "${this._librarySearch.trim()}".`
             : "No scenes selected for this room yet.";
         } else if (query) {
           emptyText.textContent = this._librarySearchSplit
             ? `No ${librarySplitLabel(this._librarySearchSplit)} scenes match "${this._librarySearch.trim()}".`
-            : `No Hue scenes match "${this._librarySearch.trim()}".`;
+            : `No scenes match "${this._librarySearch.trim()}".`;
         } else if (this._librarySplit === "dynamic" && this._libraryCategory !== "all") {
-          emptyText.textContent = "No Hue scenes in this category.";
+          emptyText.textContent = "No scenes in this category.";
         } else {
           emptyText.textContent = `No ${librarySplitLabel(this._librarySplit)} scenes available.`;
         }
         const emptyClear = root.querySelector(".empty-clear");
-        const canClear = Boolean(query) || (this._librarySplit === "dynamic" && this._libraryCategory !== "all");
+        const canClear = Boolean(query) || this._librarySelectedOnly || (this._librarySplit === "dynamic" && this._libraryCategory !== "all");
         emptyClear.hidden = !canClear;
         emptyClear.textContent = query
           ? (this._librarySearchSplit && pool.length ? "Show all matches" : "Clear search")
@@ -5460,7 +5648,7 @@
 
       emptyEl.hidden = true;
       grid.hidden = false;
-      const viewKey = JSON.stringify([query, this._librarySplit, this._librarySearchSplit, this._libraryCategory]);
+      const viewKey = JSON.stringify([query, this._librarySelectedOnly, this._librarySplit, this._librarySearchSplit, this._libraryCategory]);
       if (viewKey !== this._lastLibraryViewKey) {
         this._lastLibraryViewKey = viewKey;
         grid.scrollTop = 0;
@@ -5504,18 +5692,22 @@
       return before.length !== after.length || before.some((k, i) => k !== after[i]);
     }
 
-    _draftSnap(kind, body = false) {
-      const fields = kind === "palette"
-        ? [this._colours, this._speed, this._applyToAllZones]
-        : [this._smartSlots, this._smartTransition, this._applyToAllZones];
-      return JSON.stringify(body ? fields : [this._name, ...fields]);
+    _draftSnap(kind) {
+      if (kind === "static") return JSON.stringify([this._name, this._staticColour, this._applyToAllZones]);
+      if (kind === "dynamic") return JSON.stringify([this._name, this._colours, this._speed, this._applyToAllZones]);
+      if (kind === "smart") return JSON.stringify([this._name, this._smartSlots, this._smartTransition, this._applyToAllZones]);
+      return "";
     }
 
-    _isDraftDirty(kind, { body = false } = {}) {
-      return this._draftSnap(kind, body) !== this._initialDrafts[body ? `${kind}Body` : kind];
+    _isDraftDirty(kind) {
+      return this._draftSnap(kind) !== this._initialDrafts[kind];
     }
 
     _isDirty() {
+      if (this._mode === "library") return this._isLibraryDirty();
+      if (this._isCreate && (this._mode === "static" || this._mode === "dynamic" || this._mode === "smart")) {
+        return this._isDraftDirty(this._mode);
+      }
       return this._snapshot() !== this._opened;
     }
 
@@ -5524,9 +5716,21 @@
       this._renderLibrary();
     }
 
+    _resetStaticDraft({ keepName = false } = {}) {
+      this._staticColour = defaultStaticColour();
+      this._applyToAllZones = false;
+      const root = this.shadowRoot;
+      if (!keepName) {
+        this._name = "";
+        const nameInput = root?.querySelector(".name-input");
+        if (nameInput) nameInput.value = "";
+      }
+      this._syncApplyAllCheckboxes();
+      this._renderStatic();
+    }
+
     _resetPaletteDraft({ keepName = false } = {}) {
-      this._stopPreview(true);
-      this._colours = paletteStopsFromScene(null);
+      this._colours = defaultDynamicStops();
       this._speed = DEFAULT_SPEED;
       this._applyToAllZones = false;
       this._scaling = null;
@@ -5561,55 +5765,91 @@
       this._renderSmart();
     }
 
-    _resetSavedDraft() {
-      this._name = "";
-      const nameInput = this.shadowRoot?.querySelector(".name-input");
-      if (nameInput) nameInput.value = "";
-    }
-
     _confirmDiscardModeSwitch(targetMode) {
       if (!this._isCreate) return true;
       if (this._mode === "library" && this._isLibraryDirty()) {
-        if (!window.confirm("Discard your Hue scene selection changes?")) return false;
+        if (!window.confirm("Discard your scene selection changes?")) return false;
         this._resetLibraryDraft();
-      } else if (this._mode === "palette" && targetMode === "library" && this._isDraftDirty("palette")) {
-        if (!window.confirm("Discard your custom scene draft?")) return false;
+      } else if (
+        (this._mode === "static" || this._mode === "dynamic" || this._mode === "smart")
+        && targetMode === "library"
+        && (this._isDraftDirty("static") || this._isDraftDirty("dynamic") || this._isDraftDirty("smart"))
+      ) {
+        const msg = this._mode === "smart" ? "Discard your 24hr scene draft?" : "Discard your custom scene draft?";
+        if (!window.confirm(msg)) return false;
+        this._stopPreview(true);
+        this._resetStaticDraft({ keepName: false });
         this._resetPaletteDraft({ keepName: false });
-      } else if (this._mode === "palette" && (targetMode === "smart" || targetMode === "saved") && this._isDraftDirty("palette", { body: true })) {
-        if (!window.confirm("Discard your custom scene colours?")) return false;
-        this._resetPaletteDraft({ keepName: true });
-      } else if (this._mode === "smart" && targetMode === "library" && this._isDraftDirty("smart")) {
-        if (!window.confirm("Discard your 24hr scene draft?")) return false;
         this._resetSmartDraft({ keepName: false });
-      } else if (this._mode === "smart" && (targetMode === "palette" || targetMode === "saved") && this._isDraftDirty("smart", { body: true })) {
-        if (!window.confirm("Discard your 24hr schedule changes?")) return false;
-        this._resetSmartDraft({ keepName: true });
-      } else if (this._mode === "saved" && targetMode === "library" && this._name.trim()) {
-        if (!window.confirm("Discard your saved scene draft?")) return false;
-        this._resetSavedDraft();
       }
       return true;
     }
 
+    _canUseMode(mode) {
+      if (mode === "library") return this._isCreate;
+      if (mode === "saved") return this._isEditSaved;
+      if (mode === "effect") return this._isEditEffect;
+      if (mode === "smart") return this._isCreate || this._isEditCustomSmart || (this._isCopyBuiltIn && this._sourceScene?.kind === "smart");
+      if (mode === "static" || mode === "dynamic") {
+        return this._isCreate || this._isEditCustomPalette || (this._isCopyBuiltIn && this._sourceScene?.kind !== "smart");
+      }
+      return false;
+    }
+
+    _syncNewKindBar(mode = this._mode) {
+      const root = this.shadowRoot;
+      if (!root) return;
+      const bar = root.querySelector(".new-kind-bar");
+      if (!bar) return;
+      const showAll = this._isCreate && mode !== "library";
+      const showPaletteKinds = !this._isCreate && (
+        this._isEditCustomPalette || (this._isCopyBuiltIn && (mode === "static" || mode === "dynamic"))
+      );
+      bar.hidden = !showAll && !showPaletteKinds;
+      bar.classList.toggle("two-col", showPaletteKinds);
+      const smartPill = bar.querySelector('[data-kind="smart"]');
+      if (smartPill) smartPill.hidden = showPaletteKinds;
+      for (const pill of bar.querySelectorAll(".split-pill")) {
+        const active = pill.dataset.kind === mode;
+        pill.classList.toggle("active", active);
+        pill.setAttribute("aria-pressed", String(active));
+      }
+    }
+
     _setMode(mode, { force = false } = {}) {
       if (this._sending) return false;
-      if (mode !== "library" && mode !== "palette" && mode !== "smart" && mode !== "saved" && mode !== "effect") return false;
-      if (mode === "library" && !this._isCreate) return false;
-      if (mode === "effect" && !this._isEditEffect) return false;
+      if (!this._canUseMode(mode)) return false;
       if (!force && mode === this._mode) return true;
       if (!force && !this._confirmDiscardModeSwitch(mode)) return false;
-      if (this._mode === "palette" && mode !== "palette" && (this._trying || this._previewed)) {
+      const isColourMode = (m) => m === "static" || m === "dynamic";
+      if (isColourMode(this._mode) && !isColourMode(mode) && (this._trying || this._previewed)) {
         this._stopPreview(true);
       }
+      if (!this._isCreate && this._mode === "static" && mode === "dynamic") {
+        if (this._seededDynamicFromStatic || this._colours.length < 2) {
+          const first = cloneColourStop(this._staticColour);
+          const second = this._colours[1]
+            ? cloneColourStop(this._colours[1])
+            : { rgb: shiftHue(first.rgb, 45), brightness: first.brightness };
+          this._colours = [first, second];
+          this._seededDynamicFromStatic = false;
+          this._rows();
+        }
+      }
       this._mode = mode;
+      if (this._isCreate && (mode === "static" || mode === "dynamic" || mode === "smart")) {
+        this._lastNewMode = mode;
+      }
       this._clearError();
       const root = this.shadowRoot;
       this._updateTitle();
+      const isNewTab = mode === "static" || mode === "dynamic" || mode === "smart";
       for (const tab of root.querySelectorAll(".tab")) {
-        const active = tab.dataset.mode === mode;
+        const active = tab.dataset.tab === "library" ? mode === "library" : isNewTab;
         tab.classList.toggle("active", active);
         tab.setAttribute("aria-selected", String(active));
       }
+      this._syncNewKindBar(mode);
       const swatchIcon = root.querySelector(".swatch-icon");
       if (mode === "library") {
         swatchIcon.setAttribute("icon", "mdi:palette-swatch-variant");
@@ -5625,7 +5865,11 @@
       }
       root.querySelector(".field").hidden = mode === "library" || mode === "effect";
       root.querySelector(".library-section").hidden = mode !== "library";
-      root.querySelector(".palette-section").hidden = mode !== "palette";
+      root.querySelector(".static-section").hidden = mode !== "static";
+      root.querySelector(".palette-section").hidden = mode !== "dynamic";
+      root.querySelector(".colour-options").hidden = mode !== "static" && mode !== "dynamic";
+      const tryHint = root.querySelector(".try-hint");
+      if (tryHint) tryHint.textContent = mode === "static" ? "previews colour live" : "previews colours live";
       root.querySelector(".smart-section").hidden = mode !== "smart";
       root.querySelector(".saved-section").hidden = mode !== "saved";
       root.querySelector(".effect-section").hidden = mode !== "effect";
@@ -5633,7 +5877,9 @@
       if (mode === "library") {
         this._updateLibrarySummary();
         this._updateLibrarySwatch();
-      } else if (mode === "palette") {
+      } else if (mode === "static") {
+        this._renderStatic();
+      } else if (mode === "dynamic") {
         this._showValues();
       } else if (mode === "smart") {
         this._renderSmart();
@@ -6291,18 +6537,25 @@
     }
 
     _snapshot() {
-      return JSON.stringify([
-        this._name,
-        this._colours,
-        this._speed,
-        this._replace,
-        this._applyToAllZones,
-        this._isCreate ? [...this._selectedKeys].sort() : null,
-        this._isEditEffect ? [this._effectPreset, this._effectSpeed] : null,
-        (this._isCreate || this._mode === "smart" || this._isEditCustomSmart)
-          ? [this._smartSlots, this._smartTransition]
-          : null,
-      ]);
+      if (this._mode === "library") {
+        return JSON.stringify(["library", [...this._selectedKeys].sort()]);
+      }
+      if (this._mode === "static") {
+        return JSON.stringify(["static", this._name, this._staticColour, this._applyToAllZones]);
+      }
+      if (this._mode === "dynamic") {
+        return JSON.stringify(["dynamic", this._name, this._colours, this._speed, this._applyToAllZones]);
+      }
+      if (this._mode === "smart") {
+        return JSON.stringify(["smart", this._name, this._smartSlots, this._smartTransition, this._applyToAllZones]);
+      }
+      if (this._mode === "saved") {
+        return JSON.stringify(["saved", this._name, this._replace]);
+      }
+      if (this._mode === "effect") {
+        return JSON.stringify(["effect", this._effectPreset, this._effectSpeed]);
+      }
+      return "";
     }
 
     _mayDiscard() {
@@ -6312,6 +6565,45 @@
           ? "Discard your scene selection changes?"
           : "Discard your changes to this scene?",
       );
+    }
+
+    _renderStatic() {
+      const root = this.shadowRoot;
+      if (!root) return;
+      const { rgb, brightness } = this._staticColour;
+      const currentHex = hex(rgb).toLowerCase();
+      const shown = shownColour(rgb);
+      const shownHex = hex(shown);
+      const matchedWhite = QUICK_WHITES.find((w) => w.hex === currentHex);
+      if (this._mode === "static" && this._dialog) {
+        for (const [name, value] of Object.entries(sceneLook([rgb]))) {
+          this._dialog.style.setProperty(name, value);
+        }
+      }
+      const input = root.querySelector(".static-colour-input");
+      if (input) input.value = currentHex;
+      const swatch = root.querySelector(".static-swatch");
+      if (swatch) {
+        swatch.style.background = currentHex;
+        swatch.style.setProperty("--static-glow", `rgba(${shown.join(", ")}, 0.35)`);
+      }
+      const labelEl = root.querySelector(".static-label");
+      if (labelEl) labelEl.textContent = matchedWhite ? matchedWhite.name : "Custom colour";
+      const hexEl = root.querySelector(".static-hex");
+      if (hexEl) hexEl.textContent = currentHex.toUpperCase();
+      const slider = root.querySelector(".static-brightness");
+      if (slider) {
+        slider.value = String(brightness);
+        slider.style.accentColor = shownHex;
+      }
+      const valueEl = root.querySelector(".static-brightness-value");
+      if (valueEl) valueEl.textContent = `${brightness}%`;
+      for (const btn of root.querySelectorAll(".quick-white")) {
+        const active = btn.dataset.hex === currentHex;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", String(active));
+      }
+      this._try();
     }
 
     _rows() {
@@ -6341,9 +6633,9 @@
         });
         const remove = row.querySelector(".remove");
         remove.setAttribute("aria-label", `Remove colour ${i + 1}`);
-        remove.hidden = this._colours.length <= 1;
+        remove.hidden = this._colours.length <= 2;
         onActivate(remove, () => {
-          if (this._colours.length <= 1) return;
+          if (this._colours.length <= 2) return;
           this._colours.splice(i, 1);
           this._clearError();
           this._resetDelete();
@@ -6352,14 +6644,18 @@
         container.appendChild(row);
       });
       this.shadowRoot.querySelector(".more").hidden = this._colours.length >= 9;
-      this.shadowRoot.querySelector(".palette-all-wrap").hidden = this._colours.length < 2;
-      this.shadowRoot.querySelector(".palette-speed-wrap").hidden = this._colours.length < 2;
-      if (this._mode === "palette") this._showValues();
+      const countEl = this.shadowRoot.querySelector(".palette-count");
+      if (countEl) countEl.textContent = `${this._colours.length} of 9`;
+      if (this._mode === "dynamic") this._showValues();
     }
 
     _showValues() {
       const root = this.shadowRoot;
-      for (const [name, value] of Object.entries(sceneLook(this._colours.map((c) => c.rgb)))) this._dialog.style.setProperty(name, value);
+      if (this._mode === "dynamic" && this._dialog) {
+        for (const [name, value] of Object.entries(sceneLook(this._colours.map((c) => c.rgb)))) {
+          this._dialog.style.setProperty(name, value);
+        }
+      }
       root.querySelectorAll(".colours .row").forEach((row, i) => {
         const { rgb, brightness } = this._colours[i];
         const slider = row.querySelector('input[type="range"]');
@@ -6377,16 +6673,13 @@
     }
 
     _serializeColors() {
-      return this._colours.map((c) => (
-        c.xy
-          ? { rgb: [...c.rgb], brightness: c.brightness, xy: [...c.xy] }
-          : { rgb: [...c.rgb], brightness: c.brightness }
-      ));
+      if (this._mode === "static") return [cloneColourStop(this._staticColour)];
+      return this._colours.map(cloneColourStop);
     }
 
     _try() {
       clearTimeout(this._trial);
-      if (this._mode !== "palette" || !this._trying || this._sending) {
+      if ((this._mode !== "static" && this._mode !== "dynamic") || !this._trying || this._sending) {
         if (!this._trying) this._tried = null;
         return;
       }
@@ -6415,11 +6708,11 @@
       }
       if (this._mode === "library") {
         if (this._libraryStatus === "loading") {
-          this.shadowRoot.querySelector(".error").textContent = "Still loading Hue scenes — wait a moment and try again.";
+          this.shadowRoot.querySelector(".error").textContent = "Still loading scenes — wait a moment and try again.";
           return;
         }
         if (this._libraryStatus !== "ready") {
-          this.shadowRoot.querySelector(".error").textContent = "Hue scenes couldn't be loaded. Try again before saving.";
+          this.shadowRoot.querySelector(".error").textContent = "Scenes couldn't be loaded. Try again before saving.";
           return;
         }
         const before = [...this._initialLibraryKeys].sort();
@@ -6541,7 +6834,7 @@
         zone_id: this._zoneId,
         name,
         colors,
-        speed: this._speed,
+        speed: this._mode === "static" ? DEFAULT_SPEED : this._speed,
         apply_to_all_zones: Boolean(this._applyToAllZones),
       };
       if (this._paletteId) message.palette_id = this._paletteId;
@@ -6571,7 +6864,7 @@
       this._clearError();
       clearTimeout(this._trial);
       const buttons = this.shadowRoot.querySelectorAll(
-        ".save, .delete, .cancel, .tab, .effect-reset, .copy-scene, .smart-add, .smart-library-retry, .smart-templates .chip, .smart-transition, .smart-slots input, .smart-slots select, .smart-slots button, .apply-all input",
+        ".save, .delete, .cancel, .tab, .new-kind-bar .split-pill, .library-selected-chip, .static-colour-input, .static-brightness, .quick-white, .effect-reset, .copy-scene, .smart-add, .smart-library-retry, .smart-templates .chip, .smart-transition, .smart-slots input, .smart-slots select, .smart-slots button, .apply-all input",
       );
       for (const b of buttons) b.disabled = true;
       let sentOk = false;
