@@ -80,6 +80,7 @@ from .engine import (
     scene_key,
 )
 from .models import (
+    DEFAULT_ZONE_SCENES,
     EFFECT_KEYS,
     SMART_SCENE_KEYS,
     ActivationSource,
@@ -130,6 +131,8 @@ STORE_KEY_ZONES = "fork_zones"
 STORE_KEY_EFFECT_LAMPS = "fork_effect_lamps"
 # dashboard creation flag and per-zone scene layouts; optional and additive
 STORE_KEY_DASHBOARD = "fork_dashboard"
+# palettes with fewer than two colours recall statically instead of animating
+_MIN_ANIMATED_COLORS = 2
 # empty zone used to evaluate built-in smart scene schedules without zone overrides
 _DEFAULT_ZONE = ZoneConfig(group_id=None, entity_id="")
 
@@ -596,6 +599,56 @@ class ZhaScenesManager:
                 for key in (key for key in deduped if key not in old_keys):
                     layout = _append_visible_to_layout(layout, key)
                 self._dashboard_layouts[zone_id] = layout
+                self._schedule_save()
+            self._persist_zones()
+            async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
+            async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+            removed_ids = old_stored_ids - zone_stored_scene_ids(zone)
+            group_id = SCENE_GROUP if zone.group_id is None else zone.group_id
+        if removed_ids:
+            try:
+                await self.async_remove_scenes(zone, removed_ids)
+            except HomeAssistantError as err:
+                _LOGGER.warning(
+                    "Could not remove scenes %s from lamps of zone %s: %s",
+                    sorted(removed_ids),
+                    zone_id,
+                    err,
+                )
+                self._cache.forget_scenes(group_id, list(removed_ids), zone.ieee)
+
+    async def async_reset_zone_scenes(
+        self,
+        zone_id: str,
+        *,
+        context: Context | None = None,
+    ) -> None:
+        """Reset a zone's built-in scenes, effects and dashboard layout back to defaults."""
+        async with self._locks[zone_id]:
+            if self._closed or (zone := self.zones.get(zone_id)) is None:
+                return
+            old_stored_ids = zone_stored_scene_ids(zone)
+            old_keys = {*zone.smart_scenes, *zone.standard_scenes, *zone.effects, *zone.palettes}
+            custom_palettes = [
+                key
+                for key in zone.palettes
+                if (palette := self.palettes.get(key)) is not None
+                and palette.source is PaletteSource.CUSTOM
+            ]
+            chosen = [*DEFAULT_ZONE_SCENES, *custom_palettes]
+            self.partition_zone_scenes(zone, chosen)
+            new_keys = {*zone.smart_scenes, *zone.standard_scenes, *zone.effects, *zone.palettes}
+            removed_keys = old_keys - new_keys
+            zone.smart_scene_schedules = {
+                smart_key: schedule
+                for smart_key, schedule in zone.smart_scene_schedules.items()
+                if smart_key in zone.smart_scenes
+                and not any(slot.scene_key in removed_keys for slot in schedule.slots)
+            }
+            zone.effect_settings = {}
+            if self.zone_record(zone_id).active_key in removed_keys:
+                self.async_clear_zone(zone_id, context)
+            if self._dashboard_layouts.pop(zone_id, None) is not None:
                 self._schedule_save()
             self._persist_zones()
             async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
@@ -1131,6 +1184,10 @@ class ZhaScenesManager:
                 record.active_key is None
                 or record.active_kind is not SceneKind.PALETTE
                 or record.active_key not in self.palettes
+                or (
+                    len(self.palettes[record.active_key].colors) < _MIN_ANIMATED_COLORS
+                    and not (record.dynamic is True and not enabled)
+                )
             ):
                 if enabled != previous:
                     self._ensure_record(zone_id).dynamic_preference = enabled
@@ -1556,7 +1613,9 @@ class ZhaScenesManager:
         zone_lamps = async_zone_lamps(self.hass, zone) if lamps is None else lamps
         run_dynamic: bool | None = None
         if kind is SceneKind.PALETTE:
-            run_dynamic = (
+            palette = self.palettes.get(key)
+            can_animate = palette is None or len(palette.colors) >= _MIN_ANIMATED_COLORS
+            run_dynamic = can_animate and (
                 self.zone_record(zone_id).dynamic_preference if dynamic is None else dynamic
             )
         # one context for the lamps, the record and the entities that show the start
@@ -1785,7 +1844,9 @@ class ZhaScenesManager:
         if kind is SceneKind.PALETTE and (palette := self.palettes.get(key)) is not None:
             # dynamic lamps animate unless the start found none that could; smart scenes recall
             # palette slots statically unless a record explicitly states dynamic=True
-            animate = record.dynamic is True if is_smart else record.dynamic is not False
+            animate = len(palette.colors) >= _MIN_ANIMATED_COLORS and (
+                record.dynamic is True if is_smart else record.dynamic is not False
+            )
             return ActivationOutcome(
                 targets=assign_targets(lamps, zone.clusters, palette),
                 animating=frozenset(
@@ -2175,7 +2236,7 @@ def _effect_payload_for_lamp(
 
 def _scene_content(target: LampTarget, gradient: bool) -> PaletteContent:
     """Return what a dynamic lamp stores for its start state."""
-    if gradient:
+    if gradient and len(target.gradient.points) >= _MIN_ANIMATED_COLORS:
         return GradientSceneContent.from_gradient(
             target.gradient.points, target.gradient.mode, target.brightness
         )

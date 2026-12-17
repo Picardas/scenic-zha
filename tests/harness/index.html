@@ -601,6 +601,7 @@
       "zha_scenes/config",
       "zha_scenes/library",
       "zha_scenes/set_zone_scenes",
+      "zha_scenes/reset_zone_scenes",
       "zha_scenes/save_effect_settings",
       "zha_scenes/set_scenes",
       "zha_scenes/save_palette",
@@ -704,6 +705,49 @@
           setTimeout(window.publishShared, 0);
           return null;
         }
+        if (msg.type === "zha_scenes/reset_zone_scenes") {
+          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
+          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
+          if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          const defaultKeys = [
+            "natural_light",
+            "dimmed",
+            "relax",
+            "read",
+            "bright",
+            "nightlight",
+            "concentrate",
+            "energize",
+            "rest",
+            "cool_bright",
+            "daylight_bright",
+          ];
+          const catalogByKey = new Map(makeLibrary(zone).map((s) => [s.key, s]));
+          const existingByKey = new Map(zone.scenes.map((s) => [s.key, s]));
+          const defaults = defaultKeys.map((key) => {
+            const existing = existingByKey.get(key);
+            if (existing) return existing;
+            const entry = JSON.parse(JSON.stringify(catalogByKey.get(key)));
+            delete entry.chips;
+            entry.scene_entity_id = `scene.${slugify(zone.name)}_${slugify(entry.name)}`;
+            return entry;
+          });
+          const preserved = zone.scenes.filter(
+            (s) => s.kind === "saved" || (s.kind === "palette" && s.source === "custom"),
+          );
+          zone.scenes = [...defaults, ...preserved];
+          delete window.sharedData.layouts[String(zone.zone_id)];
+          const sel = zone.select_entity_id ? states[zone.select_entity_id] : null;
+          if (sel && sel.state !== "unknown" && sel.state !== "unavailable") {
+            const stillPresent = zone.scenes.some((s) => s.name === sel.state || s.key === sel.state);
+            if (!stillPresent) {
+              states[zone.select_entity_id] = { ...sel, state: "unknown" };
+            }
+          }
+          syncZoneScenes(zone);
+          setTimeout(window.publishShared, 0);
+          return null;
+        }
         if (msg.type === "zha_scenes/save_effect_settings") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
@@ -760,7 +804,7 @@
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
           if (!zone) throw { code: "not_found", message: "Unknown zone" };
           const name = String(msg.name || "").trim();
-          if (!name || name.length > 50 || !Array.isArray(msg.colors) || msg.colors.length < 2 || msg.colors.length > 9) {
+          if (!name || name.length > 50 || !Array.isArray(msg.colors) || msg.colors.length < 1 || msg.colors.length > 9) {
             throw { code: "invalid", message: "Invalid palette payload" };
           }
           const dup = zone.scenes.find((s) => s.key !== msg.palette_id && s.name.toLowerCase() === name.toLowerCase());

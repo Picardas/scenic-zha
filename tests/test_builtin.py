@@ -18,7 +18,7 @@ from custom_components.zha_scenes.builtin import (
     async_builtin_palettes,
     async_scene_names,
 )
-from custom_components.zha_scenes.const import DEFAULT_EFFECT_SPEED, MIN_PALETTE_COLORS
+from custom_components.zha_scenes.const import DEFAULT_EFFECT_SPEED
 from custom_components.zha_scenes.models import (
     EFFECT_KEYS,
     MAX_EFFECT_COLOR_PRESETS,
@@ -61,7 +61,7 @@ async def test_builtin_palettes(hass: HomeAssistant) -> None:
     for palette_id, palette in palettes.items():
         assert palette.palette_id == palette_id == slugify(palette.name.replace("'", ""))
         assert palette.source is PaletteSource.BUILTIN
-        assert MIN_PALETTE_COLORS <= len(palette.colors) <= MAX_PALETTE_COLORS
+        assert 2 <= len(palette.colors) <= MAX_PALETTE_COLORS
         assert 0 < palette.speed <= 1
         assert all(
             0 <= color.x <= 1 and 0 <= color.y <= 1 and 0 < color.brightness <= 100

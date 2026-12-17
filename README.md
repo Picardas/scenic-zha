@@ -117,7 +117,9 @@ administrator opening Home Assistant automatically gets a **Lights** dashboard i
   compact controls for each lamp; when the zone has dynamic Hue lamps and an active dynamic scene
   (palette), a **Dynamic playback** play/pause button also appears on the bar (defaulting to on; standalone
   `custom:zha-scenes-light-bar` cards configured with `dynamic_switch` and no `select_entity_id`, or zone
-  bars without a select entity, always show it). Single-light rooms show scenes directly under their bar.
+  bars without a select entity, always show it). When an effect or multi-colour scene is active in a room, the
+  room bar blends a Hue-style gradient across the room card tint, icon swatch, and brightness slider; single-light
+  rooms show scenes directly under their bar.
   Dragging the brightness slider on **Whole House** or any multi-lamp room scales currently-on dimmable
   lights proportionally (leaving off lights and on/off relays untouched), pinning any light that hits 100% or
   its 1% collar while continuing to scale the remaining lights to the target level and preserving the
@@ -133,8 +135,8 @@ administrator opening Home Assistant automatically gets a **Lights** dashboard i
   across all three, updating ZHA Scenes configuration, Home Assistant scene and select entities, dashboard
   tiles and stored lamp scenes without reloading), or switch
   to **Custom palette** or **Save lights**; click the pencil icon on a palette, Hue effect or saved scene to
-  adjust effect preset/speed or edit, copy, replace or delete a palette or saved scene (with 2 to 9 colour
-  stops, CIE xy preservation, brightness, speed and live **Try on the lights** preview).
+  adjust effect preset/speed or edit, copy, replace or delete a palette or saved scene (with 1 to 9 colour
+  stops, CIE xy preservation, brightness, speed for multi-colour palettes and live **Try on the lights** preview).
 - **Light card for any dashboard:** add the **ZHA Scenes light** card (`custom:zha-scenes-light-card`) from
   the Lovelace card picker to place a single zone's bar, sub-lights and scene grid on any view.
 
@@ -199,6 +201,16 @@ Remotes bound directly to a lamp or the zone's ZHA group switch and dim without 
 Assistant only sees their effect when the lamps report it, and a scene a remote recalls itself is not
 known to the integration. Turn **Track manual changes** off for a zone whose select should simply keep the
 last scene started.
+
+### Hue Dimmer Switch blueprint
+
+Pairs a Hue Dimmer Switch (`RWL020`, `RWL021` or `RWL022`) on ZHA with any zone: **On** cycles
+through every scene configured on the zone (or an optional subset), holding **On** jumps back to
+the first scene, **Off** turns the zone light off (restarting the cycle next time), and **Up** /
+**Down** dim smoothly down to raw brightness `2`. Turn **Handle Off and Up/Down buttons** off if
+your dimmer uses direct ZHA group binding for hardware Off and dimming instead.
+
+[![Open your Home Assistant instance and show the blueprint import dialog with the Hue Dimmer Switch blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/hue_dimmer.yaml)
 
 ### Hue Tap Dial blueprint
 

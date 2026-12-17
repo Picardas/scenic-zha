@@ -45,21 +45,88 @@
   // Lights with no colour show as amber, Home Assistant's colour for on.
   const AMBER = [255, 193, 7];
 
-  function shownColour(rgb) {
-    if (!Array.isArray(rgb)) return AMBER;
+  function rgbToHsv(rgb) {
     const [r, g, b] = rgb;
-    let v = Math.max(r, g, b);
+    const v = Math.max(r, g, b);
     const c = v - Math.min(r, g, b);
     const sector = c && (v === r ? (g - b) / c : v === g ? 2 + (b - r) / c : 4 + (r - g) / c);
-    const h = 60 * (sector < 0 ? sector + 6 : sector);
-    let s = v && c / v;
-    if (s < 0.1) v = 225;
-    else if (s < 0.4) s = 0.4;
+    return [60 * (sector < 0 ? sector + 6 : sector), v && c / v, v];
+  }
+
+  function hsvToRgb(h, s, v) {
+    const hue = ((h % 360) + 360) % 360;
     const channel = (n) => {
-      const k = (n + h / 60) % 6;
+      const k = (n + hue / 60) % 6;
       return Math.round(v - v * s * Math.max(Math.min(k, 4 - k, 1), 0));
     };
     return [channel(5), channel(3), channel(1)];
+  }
+
+  function shownColour(rgb) {
+    if (!Array.isArray(rgb)) return AMBER;
+    const [h, rawS, rawV] = rgbToHsv(rgb);
+    let s = rawS;
+    let v = rawV;
+    if (s < 0.1) v = 225;
+    else if (s < 0.4) s = 0.4;
+    return hsvToRgb(h, s, v);
+  }
+
+  function shiftHue(rgb, deg) {
+    const base = shownColour(rgb);
+    const [h, s, v] = rgbToHsv(base);
+    return hsvToRgb(h + deg, s > 0.08 ? Math.max(s, 0.25) : s, v);
+  }
+
+  function distinctShownColours(rgbs, max = 4) {
+    const out = [];
+    for (const raw of rgbs || []) {
+      if (!Array.isArray(raw) || raw.length < 3) continue;
+      const shown = shownColour(raw);
+      if (out.every((prev) => Math.max(...shown.map((c, i) => Math.abs(c - prev[i]))) > 18)) {
+        out.push(shown);
+        if (out.length >= max) break;
+      }
+    }
+    return out;
+  }
+
+  function effectBarGradient(key, preset, chipRgb) {
+    if (key === "prism") {
+      return Number(preset) === 2
+        ? [[255, 148, 204], [255, 210, 134], [132, 232, 204], [142, 148, 255]]
+        : [[116, 86, 255], [255, 78, 176], [255, 192, 74], [52, 220, 214]];
+    }
+    if (key === "opal") {
+      return [shiftHue(chipRgb, -36), chipRgb, shiftHue(chipRgb, 48)];
+    }
+    return [shiftHue(chipRgb, -18), chipRgb, shiftHue(chipRgb, 24)];
+  }
+
+  function barColourState(scene, zoneId, entityState, onMembers) {
+    if (scene?.kind === "effect") {
+      const rgbs = Array.isArray(scene.rgb_colors) ? scene.rgb_colors.filter((c) => Array.isArray(c) && c.length >= 3) : [];
+      const preset = rgbs.length ? Math.max(1, Math.min(rgbs.length, Number(scene.color_preset) || 1)) : 1;
+      const chip = shownColour(rgbs[preset - 1] || null);
+      return { rgb: chip, gradient: effectBarGradient(scene.key, preset, chip) };
+    }
+    if (scene?.kind === "smart") {
+      const slot = shared.data?.smart_slots?.[String(zoneId || "")]?.[scene.key];
+      const raw = slot?.rgb_colors?.length ? slot.rgb_colors : scene.rgb_colors;
+      const stops = distinctShownColours(raw);
+      return { rgb: stops[0] || lightsColour(onMembers), gradient: stops };
+    }
+    if (scene?.kind === "palette" || scene?.kind === "saved") {
+      const stops = distinctShownColours(scene.rgb_colors);
+      if (stops.length) return { rgb: stops[0], gradient: stops };
+    }
+    const rgb = entityState?.state === "on" && Array.isArray(entityState.attributes?.rgb_color)
+      ? shownColour(entityState.attributes.rgb_color)
+      : lightsColour(onMembers);
+    const gradient = onMembers.length >= 2
+      ? distinctShownColours(onMembers.map((m) => m.attributes?.rgb_color))
+      : [];
+    return { rgb, gradient };
   }
 
   const average = (rgbs) => [0, 1, 2].map((i) => rgbs.reduce((sum, c) => sum + c[i], 0) / rgbs.length);
@@ -366,9 +433,13 @@
     input[type="range"] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 60px; height: 36px; margin: 0;
                           background: transparent; cursor: pointer; touch-action: pan-y; --pct: 0%; --fill: var(--light-rgb, var(--primary-color)); }
     input[type="range"]::-webkit-slider-runnable-track { height: 12px; border-radius: 6px;
-      background: linear-gradient(to right, rgb(var(--fill)) var(--pct), rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12) var(--pct)); }
+      background-image:
+        var(--slider-fill, linear-gradient(rgb(var(--fill)), rgb(var(--fill)))),
+        linear-gradient(rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12), rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12));
+      background-size: var(--pct) 100%, 100% 100%;
+      background-repeat: no-repeat; }
     input[type="range"]::-moz-range-track { height: 12px; border-radius: 6px; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12); }
-    input[type="range"]::-moz-range-progress { height: 12px; border-radius: 6px; background: rgb(var(--fill)); }
+    input[type="range"]::-moz-range-progress { height: 12px; border-radius: 6px; background: var(--slider-fill, rgb(var(--fill))); }
     input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: -4px; border-radius: 50%;
       background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }
     input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; border: none; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }`;
@@ -523,12 +594,13 @@
 
     _dynamicSceneActive() {
       if (!this._config.select_entity_id) return true;
-      return activeZoneScene(
+      const active = activeZoneScene(
         this._hass,
         this._config.zone_id,
         this._config.select_entity_id,
         this._config.scenes,
-      )?.kind === "palette";
+      );
+      return active?.kind === "palette" && (!Array.isArray(active.rgb_colors) || active.rgb_colors.length >= 2);
     }
 
     set expanded(open) {
@@ -549,15 +621,16 @@
           ${CIRCLE_CSS}
           ${FOCUS_CSS}
           ${SLIDER_CSS}
-          :host { --light-rgb: ${AMBER}; }
+          :host { --light-rgb: ${AMBER}; --card-bg: var(--ha-card-background, var(--card-background-color, #fff)); }
           ha-card { height: 72px; box-sizing: border-box; padding: 0 12px; display: flex; align-items: center; gap: 12px;
                     cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
                     -webkit-tap-highlight-color: transparent; }
           ha-card.sub { height: 52px; padding: 0 10px; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.03); box-shadow: none; }
+          ha-card.on:not(.sub) { background: var(--bar-tint, none), var(--card-bg); }
           ha-card.unavailable { opacity: 0.5; }
           .light { width: 40px; height: 40px; }
           .sub :is(.light, .dynamic) { width: 32px; height: 32px; --mdc-icon-size: 20px; }
-          ha-card.on .light { background: rgba(var(--light-rgb), 0.25); color: rgb(var(--light-rgb)); }
+          ha-card.on .light { background: var(--light-swatch, rgba(var(--light-rgb), 0.25)); color: var(--light-ink, rgb(var(--light-rgb))); }
           .text { flex: 0 1 38%; min-width: 0; }
           .name { display: flex; align-items: center; gap: 2px; font-size: 14px; font-weight: 500; line-height: 20px;
                   color: var(--primary-text-color); }
@@ -944,10 +1017,44 @@
       card.classList.toggle("unavailable", unavailable);
       card.classList.toggle("dragging-pct", dragged != null);
 
-      const rgb = entityState?.state === "on" && Array.isArray(entityState.attributes?.rgb_color)
-        ? shownColour(entityState.attributes.rgb_color)
-        : lightsColour(onMembers);
+      const activeScene = !this._config.sub
+        ? activeZoneScene(this._hass, this._config.zone_id, this._config.select_entity_id, this._config.scenes)
+        : null;
+      const { rgb, gradient } = !this._config.sub
+        ? barColourState(activeScene, this._config.zone_id, entityState, onMembers)
+        : {
+          rgb: entityState?.state === "on" && Array.isArray(entityState.attributes?.rgb_color)
+            ? shownColour(entityState.attributes.rgb_color)
+            : lightsColour(onMembers),
+          gradient: [],
+        };
       card.style.setProperty("--light-rgb", rgb.join(", "));
+      if (shownOn && !this._config.sub) {
+        if (gradient.length >= 2) {
+          const last = gradient.length - 1;
+          const tintStops = gradient
+            .map((c, i) => `rgba(${c}, ${(0.28 - 0.14 * (i / last)).toFixed(2)}) ${Math.round((i / last) * 100)}%`)
+            .join(", ");
+          const gradRgbs = gradient.map((c) => `rgb(${c})`).join(", ");
+          card.style.setProperty("--bar-tint", `linear-gradient(115deg, ${tintStops})`);
+          card.style.setProperty("--slider-fill", `linear-gradient(90deg, ${gradRgbs})`);
+          card.style.setProperty("--light-swatch", `linear-gradient(135deg, ${gradRgbs})`);
+          card.style.setProperty("--light-ink", rgbLuminance(average(gradient)) < 0.18 ? "#fff" : "rgba(0, 0, 0, 0.87)");
+        } else {
+          card.style.setProperty(
+            "--bar-tint",
+            `linear-gradient(115deg, rgba(${rgb}, 0.22) 0%, rgba(${rgb}, 0.06) 72%, transparent 100%)`,
+          );
+          card.style.removeProperty("--slider-fill");
+          card.style.removeProperty("--light-swatch");
+          card.style.removeProperty("--light-ink");
+        }
+      } else {
+        card.style.removeProperty("--bar-tint");
+        card.style.removeProperty("--slider-fill");
+        card.style.removeProperty("--light-swatch");
+        card.style.removeProperty("--light-ink");
+      }
 
       icon.setAttribute(
         "icon",
@@ -1763,10 +1870,35 @@
     });
   }
 
+  async function resetZoneScenes(hass, zoneId) {
+    if (!hass) return;
+    try {
+      await hass.callWS({ type: `${DOMAIN}/reset_zone_scenes`, zone_id: String(zoneId) });
+    } catch (err) {
+      toast(`Couldn't reset scenes: ${editorErrorText(err)}`);
+    }
+  }
+
   // ---- Scene sets ----------------------------------------------------------
 
+  const DEFAULT_FRONT_SCENES = [
+    "natural_light",
+    "energize",
+    "cool_bright",
+    "read",
+    "relax",
+    "rest",
+    "nightlight",
+  ];
+
+  function defaultSceneOrder(all) {
+    const front = DEFAULT_FRONT_SCENES.filter((id) => all.includes(id));
+    const rest = all.filter((id) => !front.includes(id));
+    return { order: [...front, ...rest], hidden: [] };
+  }
+
   function sceneOrder(all, saved, fallback) {
-    const s = saved || fallback || { order: [], hidden: [] };
+    const s = saved || fallback || defaultSceneOrder(all);
     const savedOrder = Array.isArray(s.order) ? s.order : [];
     const savedHidden = Array.isArray(s.hidden) ? s.hidden : [];
     const unseen = all.filter((id) => !savedOrder.includes(id));
@@ -1833,7 +1965,7 @@
   }
 
   class SceneSet {
-    constructor(holder, configs, { key = null, base = null, save, edit, editor = null, hint, resetTitle, more }) {
+    constructor(holder, configs, { key = null, base = null, save, reset = null, edit, editor = null, hint, resetTitle, more }) {
       this.holder = holder;
       this.key = key;
       this.base = {
@@ -1868,9 +2000,22 @@
         || (editor
           ? "Drag the scenes into the order you want (those after More are behind it); the eye shows or hides one, the pencil changes or copies one."
           : "Drag the scenes into the order you want (those after More are behind it); the eye shows or hides one.");
-      const reset = this.grid.querySelector(".reset");
-      reset.title = resetTitle || "Back to the default order, with every scene shown";
-      onActivate(reset, () => save(null));
+      const resetBtn = this.grid.querySelector(".reset");
+      resetBtn.title = resetTitle || (reset
+        ? "Reset to the default scenes and order (your own saved and custom scenes stay)"
+        : "Back to the default order, with every scene shown");
+      onActivate(resetBtn, async () => {
+        if (!reset) {
+          save(null);
+          return;
+        }
+        resetBtn.disabled = true;
+        try {
+          await reset();
+        } finally {
+          resetBtn.disabled = false;
+        }
+      });
       if (edit) onActivate(this.grid.querySelector(".edit"), edit);
       for (const config of configs) this._add(config);
       this.scenes = sceneOrder(this.ids);
@@ -2198,6 +2343,7 @@
         key: zoneId,
         base: { zone_id: String(zoneId), select_entity_id: selectEntityId },
         save: (scenes) => setScenes(this._hass, zoneId, scenes),
+        reset: () => resetZoneScenes(this._hass, zoneId),
         edit: () => {
           this._editing = this._editing === zoneId ? null : zoneId;
           this._arrange();
@@ -2289,16 +2435,7 @@
       return stop;
     });
     if (stops.length === 0) {
-      stops = [
-        { rgb: [255, 170, 90], brightness: 70 },
-        { rgb: [255, 110, 60], brightness: 70 },
-      ];
-    } else if (stops.length === 1) {
-      stops.push({
-        rgb: [...stops[0].rgb],
-        brightness: stops[0].brightness,
-        ...(stops[0].xy ? { xy: [...stops[0].xy] } : {}),
-      });
+      stops = [{ rgb: [255, 170, 90], brightness: 70 }];
     }
     return stops;
   }
@@ -2646,10 +2783,14 @@
             <div class="label">Colours</div>
             <div class="colours"></div>
             <button type="button" class="more"><ha-icon icon="mdi:plus"></ha-icon><span>Add a colour</span></button>
-            <div class="label">Brightness</div>
-            <div class="row"><input class="all" type="range" min="1" max="100" step="1" aria-label="Brightness of every colour"><span class="value all-value"></span></div>
-            <div class="label">Speed</div>
-            <div class="row"><input class="speed" type="range" min="0" max="1" step="0.01" aria-label="Transition speed"><span class="value speed-value"></span></div>
+            <div class="palette-all-wrap">
+              <div class="label">Brightness</div>
+              <div class="row"><input class="all" type="range" min="1" max="100" step="1" aria-label="Brightness of every colour"><span class="value all-value"></span></div>
+            </div>
+            <div class="palette-speed-wrap">
+              <div class="label">Speed</div>
+              <div class="row"><input class="speed" type="range" min="0" max="1" step="0.01" aria-label="Transition speed"><span class="value speed-value"></span></div>
+            </div>
             <label class="check-row try"><input type="checkbox">Try on the lights<span>· previews colours live</span></label>
           </div>
           <div class="saved-section">
@@ -3519,9 +3660,9 @@
         });
         const remove = row.querySelector(".remove");
         remove.setAttribute("aria-label", `Remove colour ${i + 1}`);
-        remove.hidden = this._colours.length <= 2;
+        remove.hidden = this._colours.length <= 1;
         onActivate(remove, () => {
-          if (this._colours.length <= 2) return;
+          if (this._colours.length <= 1) return;
           this._colours.splice(i, 1);
           this._clearError();
           this._resetDelete();
@@ -3530,6 +3671,8 @@
         container.appendChild(row);
       });
       this.shadowRoot.querySelector(".more").hidden = this._colours.length >= 9;
+      this.shadowRoot.querySelector(".palette-all-wrap").hidden = this._colours.length < 2;
+      this.shadowRoot.querySelector(".palette-speed-wrap").hidden = this._colours.length < 2;
       if (this._mode === "palette") this._showValues();
     }
 

@@ -49,6 +49,7 @@ from .const import (
 from .engine import CAPTURED_SCENE_IDS, CORRECTION_PIVOT
 from .manager import zone_stored_scene_ids
 from .models import (
+    DEFAULT_ZONE_SMART_SCENES,
     MIN_SMART_SCENE_SLOTS,
     CapturedScene,
     Lamp,
@@ -262,7 +263,10 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             entry = er.async_get(self.hass).async_get(entity_id)
             assert entry is not None  # ZHA lights have a unique id
             self._zone = ZoneConfig(
-                group_id=groups.get(entity_id), entity_id=entry.id, ieee=lamps.get(entity_id)
+                group_id=groups.get(entity_id),
+                entity_id=entry.id,
+                ieee=lamps.get(entity_id),
+                smart_scenes=list(DEFAULT_ZONE_SMART_SCENES),
             )
             self._zones[self._zone.zone_id] = self._zone
             return await self.async_step_zone_scenes()

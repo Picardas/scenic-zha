@@ -217,10 +217,52 @@ async def test_set_scenes_error_codes(loaded: MockConfigEntry, clients: dict[str
         assert _error(reply) is None
 
 
+async def test_reset_zone_scenes_permissions(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+    local_auth: Any,
+    clients: dict[str, Any],
+) -> None:
+    """reset_zone_scenes allows admins, ordinary users, and lamp controllers."""
+    manager = loaded.runtime_data
+    zone = manager.zones[ZONE_ID]
+    zone.effects = ["candle"]
+
+    reply = await _send(clients["reader"], type=f"{DOMAIN}/reset_zone_scenes", zone_id=ZONE_ID)
+    assert _error(reply) == websocket_api.ERR_UNAUTHORIZED
+    assert zone.effects == ["candle"]
+
+    unrelated = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
+    unrelated.mock_policy({"entities": {"entity_ids": {"light.other_room": True}}})
+    unrelated_ws = await hass_ws_client(hass, await _token(hass, unrelated))
+    reply = await _send(unrelated_ws, type=f"{DOMAIN}/reset_zone_scenes", zone_id=ZONE_ID)
+    assert _error(reply) == websocket_api.ERR_UNAUTHORIZED
+    assert zone.effects == ["candle"]
+
+    reply = await _send(clients["user"], type=f"{DOMAIN}/reset_zone_scenes", zone_id=ZONE_ID)
+    assert _error(reply) is None
+    assert zone.effects == []
+    assert zone.smart_scenes == ["natural_light"]
+
+    zone.effects = ["prism"]
+    lamp_user = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
+    lamp_user.mock_policy({"entities": {"entity_ids": {"light.lamp_02": True}}})
+    lamp_ws = await hass_ws_client(hass, await _token(hass, lamp_user))
+    reply = await _send(lamp_ws, type=f"{DOMAIN}/reset_zone_scenes", zone_id=ZONE_ID)
+    assert _error(reply) is None
+    assert zone.effects == []
+
+    zone.effects = ["opal"]
+    reply = await _send(clients["admin"], type=f"{DOMAIN}/reset_zone_scenes", zone_id=ZONE_ID)
+    assert _error(reply) is None
+    assert zone.effects == []
+
+
 async def test_commands_return_not_loaded_when_entry_unloaded(
     hass: HomeAssistant, loaded: MockConfigEntry, clients: dict[str, Any]
 ) -> None:
-    """All thirteen dashboard and editor commands return not_loaded after the entry unloads."""
+    """All dashboard and editor commands return not_loaded after the entry unloads."""
     assert await hass.config_entries.async_unload(loaded.entry_id)
     admin = clients["admin"]
     colors = [{"rgb": [255, 100, 50], "brightness": 80}, {"rgb": [50, 100, 255], "brightness": 60}]
@@ -232,6 +274,7 @@ async def test_commands_return_not_loaded_when_entry_unloaded(
         {"type": f"{DOMAIN}/claim_dashboard"},
         {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": None},
         {"type": f"{DOMAIN}/set_zone_scenes", "zone_id": ZONE_ID, "scenes": ["relax"]},
+        {"type": f"{DOMAIN}/reset_zone_scenes", "zone_id": ZONE_ID},
         {"type": f"{DOMAIN}/save_palette", "zone_id": ZONE_ID, "name": "Test", "colors": colors},
         {"type": f"{DOMAIN}/delete_palette", "zone_id": ZONE_ID, "palette_id": "custom:a"},
         {"type": f"{DOMAIN}/preview_palette", "zone_id": ZONE_ID, "colors": colors},

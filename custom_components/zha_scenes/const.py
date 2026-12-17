@@ -35,4 +35,4 @@ STORAGE_MINOR_VERSION: Final = 2
 
 DEFAULT_SPEED: Final = 0.627  # speed of the Hue gallery scenes
 DEFAULT_EFFECT_SPEED: Final = 0.5  # Hue Bridge midpoint speed (~0x80 on 0xFC03)
-MIN_PALETTE_COLORS: Final = 2  # a single colour has nothing to animate
+MIN_PALETTE_COLORS: Final = 1  # 1 colour recalls statically; 2..9 colours animate dynamically

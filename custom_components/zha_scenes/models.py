@@ -34,6 +34,10 @@ STANDARD_SCENE_KEYS = (
     "daylight_bright",
 )
 
+# default built-in scenes for a newly added or reset zone
+DEFAULT_ZONE_SMART_SCENES: tuple[str, ...] = ("natural_light",)
+DEFAULT_ZONE_SCENES: tuple[str, ...] = (*DEFAULT_ZONE_SMART_SCENES, *STANDARD_SCENE_KEYS)
+
 # keys of the native Hue effects, in the order the zones offer them
 EFFECT_KEYS = (
     "candle",

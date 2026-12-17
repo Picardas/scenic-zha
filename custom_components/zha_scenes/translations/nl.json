@@ -32,7 +32,7 @@
           "brightness": "Helderheid"
         },
         "data_description": {
-          "colors": "2 tot 9 kleuren als hex RGB, gescheiden door komma's, bijvoorbeeld #ff8800, #ffd000, #00a0ff.",
+          "colors": "1 tot 9 kleuren als hex RGB, gescheiden door komma's, bijvoorbeeld #ff8800, #ffd000, #00a0ff.",
           "speed": "Hoe snel de lampen door de kleuren gaan. Hue-scènes gebruiken ongeveer 0,63."
         }
       },
@@ -52,7 +52,7 @@
           "delete": "Deze scène verwijderen"
         },
         "data_description": {
-          "colors": "2 tot 9 kleuren als hex RGB, gescheiden door komma's, bijvoorbeeld #ff8800, #ffd000, #00a0ff.",
+          "colors": "1 tot 9 kleuren als hex RGB, gescheiden door komma's, bijvoorbeeld #ff8800, #ffd000, #00a0ff.",
           "speed": "Hoe snel de lampen door de kleuren gaan. Hue-scènes gebruiken ongeveer 0,63."
         }
       },
@@ -228,7 +228,7 @@
     },
     "error": {
       "name_taken": "Een andere scène heeft deze naam al.",
-      "invalid_colors": "Geef 2 tot 9 kleuren op als hex RGB, bijvoorbeeld #ff8800.",
+      "invalid_colors": "Geef 1 tot 9 kleuren op als hex RGB, bijvoorbeeld #ff8800.",
       "cluster_too_small": "Een cluster heeft minstens twee lampen nodig.",
       "invalid_warmest_white": "Geef een waarde uit het bereik hierboven.",
       "invalid_transition": "Geef een geheel aantal seconden van 0 tot 1800 op, korter dan de kleinste tussenruimte tussen vaste tijdvakken.",

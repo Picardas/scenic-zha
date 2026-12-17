@@ -236,6 +236,7 @@ async def async_register(hass: HomeAssistant) -> None:
         websocket_claim_dashboard,
         websocket_set_scenes,
         websocket_set_zone_scenes,
+        websocket_reset_zone_scenes,
         websocket_save_palette,
         websocket_delete_palette,
         websocket_preview_palette,
@@ -651,6 +652,36 @@ async def websocket_set_zone_scenes(
         )
         return
     await manager.async_set_zone_scenes(zone_id, chosen, context=connection.context(msg))
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/reset_zone_scenes",
+        vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+    }
+)
+@websocket_api.async_response
+@_with_async_manager
+async def websocket_reset_zone_scenes(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+) -> None:
+    """Reset a zone's built-in scenes and dashboard layout back to defaults."""
+    zone_id: str = msg["zone_id"]
+    if (zone := manager.zones.get(zone_id)) is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown zone")
+        return
+    if not _may_control_zone(connection, manager, zone):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNAUTHORIZED,
+            "You cannot control this zone's lights",
+        )
+        return
+    await manager.async_reset_zone_scenes(zone_id, context=connection.context(msg))
     connection.send_result(msg["id"])
 
 

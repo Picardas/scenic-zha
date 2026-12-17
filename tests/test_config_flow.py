@@ -167,8 +167,8 @@ async def test_add_zone_with_cluster(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"light": "light.zone_group"}
     )
-    # a new zone first gets its scenes: smart scenes (none chosen), then standard scenes (all
-    # chosen), then Hue effects, then every palette by name (none chosen)
+    # a new zone first gets its scenes: smart scenes (Natural light chosen), then standard scenes
+    # (all chosen), then Hue effects, then every palette by name (none chosen)
     assert result["step_id"] == "zone_scenes"
     options = _field(result, "scenes").config["options"]
     assert [option["value"] for option in options[:3]] == list(SMART_SCENE_KEYS)
@@ -182,9 +182,10 @@ async def test_add_zone_with_cluster(
     assert labels == sorted(labels, key=str.casefold)
     assert labels[:2] == ["Adrift", "Amber bloom"]
     assert "Mine" in labels
-    assert get_schema_suggested_value(result["data_schema"].schema, "scenes") == list(
-        STANDARD_SCENE_KEYS
-    )
+    assert get_schema_suggested_value(result["data_schema"].schema, "scenes") == [
+        "natural_light",
+        *STANDARD_SCENE_KEYS,
+    ]
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"scenes": [*STANDARD_SCENE_KEYS, "rolling_hills"]}
     )

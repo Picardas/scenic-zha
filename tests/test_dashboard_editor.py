@@ -56,24 +56,29 @@ from custom_components.zha_scenes.engine import CAPTURED_SCENE_IDS
 from custom_components.zha_scenes.models import (
     EFFECT_KEYS,
     SMART_SCENE_KEYS,
+    STANDARD_SCENE_KEYS,
     CapturedScene,
     ColorTemperature,
+    EffectSettings,
     Lamp,
     LampKind,
     LampState,
     Palette,
     PaletteColor,
     PaletteSource,
+    SceneKind,
     SmartSceneSchedule,
     SmartSceneSlot,
     TimeSlotKind,
     ZoneConfig,
+    ZoneStateRecord,
 )
 from custom_components.zha_scenes.protocol import (
     CLUSTER_HUE_EFFECTS,
     CMD_HUE_EFFECT,
     CMD_REMOVE_SCENE,
     EFFECT_CANDLE,
+    SceneContent,
     StaticSceneContent,
     hue_effect_payload,
     hue_stop_effect_payload,
@@ -468,7 +473,7 @@ async def test_save_palette_validation_limits_and_collisions(
         {"colors": COLORS_TWO, "speed": True},
         {"colors": COLORS_TWO, "speed": -0.1},
         {"colors": COLORS_TWO, "speed": 1.1},
-        {"colors": [COLORS_TWO[0]]},  # < 2 stops
+        {"colors": []},  # < 1 stop
         {"colors": [COLORS_TWO[0]] * 10},  # > 9 stops
         {"colors": [{"rgb": [255, 0, 0], "brightness": 0}, COLORS_TWO[1]]},
         {"colors": [{"rgb": [255, 0, 0], "brightness": 50, "xy": [1.5, 0.5]}, COLORS_TWO[1]]},
@@ -2406,3 +2411,237 @@ async def test_save_effect_settings_live_reapply_skips_off_lamps(
         )
         assert _error(fail_res) == websocket_api.ERR_HOME_ASSISTANT_ERROR
         assert loaded.options[CONF_ZONES][0]["effect_settings"]["candle"]["speed"] == 0.4
+
+
+async def test_single_color_custom_palette_saves_previews_and_recalls_statically(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    transport: FakeTransport,
+    clients: dict[str, Any],
+) -> None:
+    """Single-colour custom palettes save, preview, recall statically and stay static on toggle."""
+    user = clients["user"]
+    manager = loaded.runtime_data
+    async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
+
+    transport.features[lamp(1).ieee] = FEATURES_GRADIENT
+    one_color = [{"rgb": [255, 110, 40], "brightness": 75}]
+    assert (
+        _error(
+            await _send(user, type=f"{DOMAIN}/preview_palette", zone_id=ZONE_ID, colors=one_color)
+        )
+        is None
+    )
+    assert (
+        _error(await _send(user, type=f"{DOMAIN}/end_preview", zone_id=ZONE_ID, restore=False))
+        is None
+    )
+
+    save_reply = await _send(
+        user,
+        type=f"{DOMAIN}/save_palette",
+        zone_id=ZONE_ID,
+        name="Single Glow",
+        colors=one_color,
+        speed=0.5,
+    )
+    assert _error(save_reply) is None
+    palette_id = save_reply["result"]["palette_id"]
+    assert len(manager.palettes[palette_id].colors) == 1
+
+    transport.clear()
+    await manager.async_activate(ZONE_ID, palette_id)
+    assert manager.zone_record(ZONE_ID).dynamic is False
+    assert transport.unicasts == []
+    slot_id = manager._cache.slot(ZONE_ID, palette_id)
+    assert slot_id is not None
+    assert transport.requests
+    assert transport.signify_requests == []
+    assert isinstance(manager._cache.stored(lamp(1).ieee, 0, slot_id), SceneContent)
+
+    await manager.async_toggle_dynamic(ZONE_ID, enabled=True)
+    assert manager.zone_record(ZONE_ID).dynamic is False
+    await manager.async_toggle_dynamic(ZONE_ID, enabled=False)
+    assert manager.zone_record(ZONE_ID).dynamic is False
+
+
+async def test_shrunk_active_palette_stops_dynamic_and_restored_outcome_stays_static(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    transport: FakeTransport,
+    clients: dict[str, Any],
+) -> None:
+    """Shrinking an animating palette to one colour still stops cleanly and stays static."""
+    user = clients["user"]
+    manager = loaded.runtime_data
+    zone = manager.zones[ZONE_ID]
+    async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
+
+    created = await _send(
+        user,
+        type=f"{DOMAIN}/save_palette",
+        zone_id=ZONE_ID,
+        name="Shrink Test",
+        colors=COLORS_TWO,
+        speed=0.5,
+    )
+    assert _error(created) is None
+    palette_id = created["result"]["palette_id"]
+
+    await manager.async_activate(ZONE_ID, palette_id)
+    assert manager.zone_record(ZONE_ID).dynamic is True
+
+    shrunk = await _send(
+        user,
+        type=f"{DOMAIN}/save_palette",
+        zone_id=ZONE_ID,
+        palette_id=palette_id,
+        name="Shrink Test",
+        colors=[{"rgb": [255, 110, 40], "brightness": 75}],
+        speed=0.5,
+    )
+    assert _error(shrunk) is None
+    assert len(manager.palettes[palette_id].colors) == 1
+
+    hass.states.async_set(lamp(1).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 200})
+    hass.states.async_set(lamp(2).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 200})
+    transport.clear()
+    await manager.async_toggle_dynamic(ZONE_ID, enabled=False)
+    assert manager.zone_record(ZONE_ID).dynamic is False
+    assert transport.requests
+    assert transport.signify_requests == []
+
+    outcome = manager._restored_outcome(
+        zone,
+        [lamp(1)],
+        ZoneStateRecord(active_key=palette_id, active_kind=SceneKind.PALETTE, dynamic=True),
+    )
+    assert outcome.animating == frozenset()
+
+
+async def test_reset_zone_scenes_restores_defaults_and_preserves_custom_and_saved(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    clients: dict[str, Any],
+) -> None:
+    """reset_zone_scenes restores defaults, drops incompatible schedules, and keeps custom work."""
+    admin, user = clients["admin"], clients["user"]
+    manager = loaded.runtime_data
+    zone = manager.zones[ZONE_ID]
+
+    hass.states.async_set(
+        "light.lamp_01",
+        "on",
+        {ATTR_BRIGHTNESS: 200, ATTR_COLOR_MODE: ColorMode.XY, ATTR_XY_COLOR: (0.68, 0.31)},
+    )
+    cap = await _send(admin, type=f"{DOMAIN}/save_captured_scene", zone_id=ZONE_ID, name="Keep Me")
+    assert _error(cap) is None
+    saved_key = cap["result"]["key"]
+    await hass.async_block_till_done()
+
+    await _send(
+        admin,
+        type=f"{DOMAIN}/set_zone_scenes",
+        zone_id=ZONE_ID,
+        scenes=["natural_light", "natures_colours", "relax", "prism", "savanna_sunset", "custom:a"],
+    )
+    zone.effect_settings["prism"] = EffectSettings(color_preset=2, speed=0.8)
+    zone.smart_scene_schedules["natural_light"] = SmartSceneSchedule(
+        "natural_light",
+        (
+            SmartSceneSlot(TimeSlotKind.TIME, "savanna_sunset", 7, 0),
+            SmartSceneSlot(TimeSlotKind.TIME, "relax", 20, 0),
+        ),
+    )
+    await hass.async_block_till_done()
+    await manager.async_activate(ZONE_ID, "prism")
+    assert manager.zone_record(ZONE_ID).active_key == "prism"
+
+    reply = await _send(user, type=f"{DOMAIN}/reset_zone_scenes", zone_id=ZONE_ID)
+    assert _error(reply) is None
+    assert reply["result"] is None
+    await hass.async_block_till_done()
+
+    assert loaded.runtime_data is manager
+    assert zone.smart_scenes == ["natural_light"]
+    assert zone.standard_scenes == list(STANDARD_SCENE_KEYS)
+    assert "cool_bright" in zone.standard_scenes
+    assert zone.effects == []
+    assert zone.effect_settings == {}
+    assert zone.smart_scene_schedules == {}
+    assert zone.palettes == ["custom:a"]
+    assert any(s.key == saved_key for s in zone.captured_scenes)
+    assert manager.zone_record(ZONE_ID).active_key is None
+
+    persisted = loaded.options[CONF_ZONES][0]
+    assert persisted["smart_scenes"] == ["natural_light"]
+    assert persisted["standard_scenes"] == list(STANDARD_SCENE_KEYS)
+    assert persisted["palettes"] == ["custom:a"]
+    assert "effects" not in persisted
+    assert "effect_settings" not in persisted
+    assert "smart_scene_schedules" not in persisted
+
+
+async def test_reset_zone_scenes_updates_ha_entities_select_layout_and_lamps(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    clients: dict[str, Any],
+) -> None:
+    """reset_zone_scenes clears layout and syncs HA entities, select and subscribers."""
+    admin, user, reader = clients["admin"], clients["user"], clients["reader"]
+    manager = loaded.runtime_data
+    select_entity_id = entity_registry.async_get_entity_id("select", DOMAIN, f"{GROUP:04x}")
+    assert select_entity_id is not None
+
+    await _send(
+        admin,
+        type=f"{DOMAIN}/set_zone_scenes",
+        zone_id=ZONE_ID,
+        scenes=["natural_light", "natures_colours", "relax", "prism", "savanna_sunset", "custom:a"],
+    )
+    await hass.async_block_till_done()
+    await manager.async_activate(ZONE_ID, "prism")
+    manager.set_dashboard_layout(
+        ZONE_ID,
+        {"order": ["custom:a", "prism"], "hidden": ["relax"], "more": ["prism"]},
+    )
+
+    assert _error(await _send(reader, type=f"{DOMAIN}/subscribe")) is None
+    await reader.receive_json()
+    await _drain_events(reader)
+
+    reply = await _send(user, type=f"{DOMAIN}/reset_zone_scenes", zone_id=ZONE_ID)
+    assert _error(reply) is None
+    await hass.async_block_till_done()
+
+    assert manager.dashboard_layouts == {}
+    expected_keys = ("natural_light", *STANDARD_SCENE_KEYS, "custom:a")
+    for key in expected_keys:
+        eid = entity_registry.async_get_entity_id("scene", DOMAIN, f"{GROUP:04x}_{key}")
+        assert eid is not None, key
+    for removed in ("natures_colours", "prism", "savanna_sunset"):
+        assert (
+            entity_registry.async_get_entity_id("scene", DOMAIN, f"{GROUP:04x}_{removed}") is None
+        ), removed
+
+    select_state = hass.states.get(select_entity_id)
+    assert select_state is not None
+    assert "Natural light" in select_state.attributes["options"]
+    assert "Cool bright" in select_state.attributes["options"]
+    assert "Prism" not in select_state.attributes["options"]
+
+    events = await _drain_events(reader)
+    latest = events[-1]
+    assert latest["layouts"] == {}
+    assert "natural_light" in latest["smart_slots"][ZONE_ID]
+    assert {s["key"] for s in latest["zone_scenes"][ZONE_ID]} == set(expected_keys)
+
+
+async def test_reset_zone_scenes_unknown_zone_returns_not_found(
+    loaded: MockConfigEntry,
+    clients: dict[str, Any],
+) -> None:
+    """reset_zone_scenes rejects an unknown zone with not_found."""
+    reply = await _send(clients["admin"], type=f"{DOMAIN}/reset_zone_scenes", zone_id="999999")
+    assert _error(reply) == websocket_api.ERR_NOT_FOUND

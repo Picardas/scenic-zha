@@ -1,0 +1,310 @@
+blueprint:
+  name: Hue Dimmer Switch for ZHA Scenes
+  description: >-
+    Controls a ZHA Scenes zone with a Philips Hue Dimmer Switch (RWL020, RWL021 or RWL022) paired
+    to ZHA. Press On repeatedly to cycle through all scenes configured on the zone (or a chosen
+    subset), hold On to jump back to the first scene, press Off to turn the lights off, and press
+    or hold Up/Down to dim while keeping the active scene.
+  domain: automation
+  source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/hue_dimmer.yaml
+  homeassistant:
+    min_version: 2026.11.0
+  input:
+    dimmer:
+      name: Hue Dimmer Switch
+      description: Philips Hue Dimmer Switch (RWL020, RWL021 or RWL022) paired with ZHA.
+      selector:
+        device:
+          filter:
+            - integration: zha
+              model: RWL020
+            - integration: zha
+              model: RWL021
+            - integration: zha
+              model: RWL022
+    scene_select:
+      name: Zone scene select
+      description: The ZHA Scenes select entity for this dimmer's zone.
+      selector:
+        entity:
+          filter:
+            - integration: zha_scenes
+              domain: select
+    target_light:
+      name: Zone light
+      description: >-
+        The ZHA light or group entity for the zone (used for Off, dimming, and restarting the
+        scene cycle after the lights are turned off).
+      selector:
+        entity:
+          filter:
+            - domain: light
+    scene_subset:
+      name: Scenes to cycle through (optional)
+      description: >-
+        Leave blank to cycle through all scenes currently configured on the zone in their scene
+        order. Or list scene names (separated by commas or new lines) to limit and order the cycle.
+      default: ""
+      selector:
+        text:
+          multiline: true
+    handle_off_and_dim:
+      name: Handle Off and Up/Down buttons
+      description: >-
+        Turn this off if you bind the dimmer directly to the zone's ZHA group for hardware Off and
+        dimming instead.
+      default: true
+      selector:
+        boolean:
+    dim_step_pct:
+      name: Dimming step
+      description: Brightness change per Up or Down press, in percent.
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 50
+          unit_of_measurement: "%"
+          mode: slider
+    min_brightness:
+      name: Minimum dimming level
+      description: >-
+        Lowest raw brightness (1 to 255) when dimming down. Hue bulbs stay lit at 2 (below Home
+        Assistant's 1% rounding of 3).
+      default: 2
+      selector:
+        number:
+          min: 1
+          max: 50
+          mode: box
+    transition:
+      name: Dimming transition
+      description: Fade time in seconds when dimming with Up/Down.
+      default: 0.25
+      selector:
+        number:
+          min: 0
+          max: 10
+          step: 0.05
+          unit_of_measurement: seconds
+          mode: box
+
+mode: queued
+max: 10
+max_exceeded: silent
+
+triggers:
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_short_release
+    subtype: turn_on
+    id: cycle
+    variables:
+      step_count: 1
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_double_press
+    subtype: turn_on
+    id: cycle
+    variables:
+      step_count: 2
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_triple_press
+    subtype: turn_on
+    id: cycle
+    variables:
+      step_count: 3
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_quadruple_press
+    subtype: turn_on
+    id: cycle
+    variables:
+      step_count: 4
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_quintuple_press
+    subtype: turn_on
+    id: cycle
+    variables:
+      step_count: 5
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_long_release
+    subtype: turn_on
+    id: first_scene
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_short_release
+    subtype: turn_off
+    id: turn_off
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_double_press
+    subtype: turn_off
+    id: turn_off
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_long_release
+    subtype: turn_off
+    id: turn_off
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_short_release
+    subtype: dim_up
+    id: dim
+    variables:
+      direction: 1
+      step_count: 1
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_double_press
+    subtype: dim_up
+    id: dim
+    variables:
+      direction: 1
+      step_count: 2
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_triple_press
+    subtype: dim_up
+    id: dim
+    variables:
+      direction: 1
+      step_count: 3
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_long_press
+    subtype: dim_up
+    id: dim
+    variables:
+      direction: 1
+      step_count: 1
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_short_release
+    subtype: dim_down
+    id: dim
+    variables:
+      direction: -1
+      step_count: 1
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_double_press
+    subtype: dim_down
+    id: dim
+    variables:
+      direction: -1
+      step_count: 2
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_triple_press
+    subtype: dim_down
+    id: dim
+    variables:
+      direction: -1
+      step_count: 3
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_long_press
+    subtype: dim_down
+    id: dim
+    variables:
+      direction: -1
+      step_count: 1
+
+variables:
+  scene_select: !input scene_select
+  target_light: !input target_light
+  scene_subset: !input scene_subset
+  handle_off_and_dim: !input handle_off_and_dim
+  dim_step_pct: !input dim_step_pct
+  min_brightness: !input min_brightness
+  transition: !input transition
+
+actions:
+  - variables:
+      all_options: "{{ state_attr(scene_select, 'options') or [] }}"
+      chosen_options: >-
+        {%- set raw = scene_subset | default('', true) | string -%}
+        {%- set ns = namespace(picked=[]) -%}
+        {%- for part in raw.replace('\r', '').replace('\n', ',').split(',') -%}
+          {%- set item = part | trim -%}
+          {%- if item and item in all_options and item not in ns.picked -%}
+            {%- set ns.picked = ns.picked + [item] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{- ns.picked if ns.picked | length > 0 else all_options -}}
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: cycle
+          - condition: template
+            value_template: "{{ chosen_options | length > 0 }}"
+        sequence:
+          - action: select.select_option
+            target:
+              entity_id: "{{ scene_select }}"
+            data:
+              option: >-
+                {%- set n = chosen_options | length -%}
+                {%- set step = step_count | int(1) -%}
+                {%- set current = states(scene_select) -%}
+                {%- if not is_state(target_light, 'on') or current not in chosen_options -%}
+                  {{- chosen_options[(step - 1) % n] -}}
+                {%- else -%}
+                  {{- chosen_options[(chosen_options.index(current) + step) % n] -}}
+                {%- endif -%}
+      - conditions:
+          - condition: trigger
+            id: first_scene
+          - condition: template
+            value_template: "{{ chosen_options | length > 0 }}"
+        sequence:
+          - action: select.select_option
+            target:
+              entity_id: "{{ scene_select }}"
+            data:
+              option: "{{ chosen_options[0] }}"
+      - conditions:
+          - condition: trigger
+            id: turn_off
+          - condition: template
+            value_template: "{{ handle_off_and_dim | bool(true) }}"
+        sequence:
+          - action: light.turn_off
+            target:
+              entity_id: "{{ target_light }}"
+      - conditions:
+          - condition: trigger
+            id: dim
+          - condition: template
+            value_template: "{{ (handle_off_and_dim | bool(true)) and is_state(target_light, 'on') }}"
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: "{{ target_light }}"
+            data:
+              brightness: >-
+                {%- set cur = state_attr(target_light, 'brightness') | int(255) -%}
+                {%- set delta = (((dim_step_pct | float(10)) * 255 / 100) | round(0) | int) * (step_count | int(1)) -%}
+                {{- [[cur + (direction | int) * delta, min_brightness | int(2)] | max, 255] | min -}}
+              transition: "{{ transition | float(0.25) }}"

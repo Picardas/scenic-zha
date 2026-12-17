@@ -32,7 +32,7 @@
           "brightness": "Brightness"
         },
         "data_description": {
-          "colors": "2 to 9 colours as hex RGB, separated by commas, for example #ff8800, #ffd000, #00a0ff.",
+          "colors": "1 to 9 colours as hex RGB, separated by commas, for example #ff8800, #ffd000, #00a0ff.",
           "speed": "How fast the lamps move through the colours. Hue scenes use about 0.63."
         }
       },
@@ -52,7 +52,7 @@
           "delete": "Delete this scene"
         },
         "data_description": {
-          "colors": "2 to 9 colours as hex RGB, separated by commas, for example #ff8800, #ffd000, #00a0ff.",
+          "colors": "1 to 9 colours as hex RGB, separated by commas, for example #ff8800, #ffd000, #00a0ff.",
           "speed": "How fast the lamps move through the colours. Hue scenes use about 0.63."
         }
       },
@@ -228,7 +228,7 @@
     },
     "error": {
       "name_taken": "Another scene already has this name.",
-      "invalid_colors": "Enter 2 to 9 colours as hex RGB, for example #ff8800.",
+      "invalid_colors": "Enter 1 to 9 colours as hex RGB, for example #ff8800.",
       "cluster_too_small": "A cluster needs at least two lights.",
       "invalid_warmest_white": "Enter a value from the range above.",
       "invalid_transition": "Enter a whole number of seconds from 0 to 1800, shorter than the smallest gap between fixed slots.",
