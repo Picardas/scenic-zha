@@ -102,7 +102,8 @@ Select **Configure > Edit a zone**, make your changes and select **Save**:
 
 In the main **Configure** menu:
 
-- **Custom dynamic scenes:** make a dynamic scene from your own colours (hex codes).
+- **Custom dynamic scenes:** make a dynamic scene from your own colours (hex codes), and optionally assign or unassign it across multiple zones at once.
+- **Default scenes:** choose which smart scenes, standard scenes, Hue effects and dynamic scenes newly added or reset zones offer by default (or restore the built-in default).
 - **Lamp correction:** some LED controllers show warm white colder than asked. Enter the warmest white
   such a light really shows, and the colour-temperature standard scenes look right on it.
 - **Lights dashboard:** control whether ZHA Scenes adds the **Lights** dashboard to the sidebar for admins.
@@ -129,11 +130,11 @@ administrator opening Home Assistant automatically gets a **Lights** dashboard i
   saving your preferences per zone without reloading. Rooms can be collapsed or reordered per user, and
   active smart scenes show their current schedule slot live.
 - **Edit scenes:** drag scene tiles to reorder them, drag past **More** to move infrequently used scenes into
-  the two-row fold, hide/show tiles (persisted per zone across users), or reset back to the default order.
-- **In-dashboard scene editor:** select **Add scene** in **Edit scenes** to open a four-tab dialog
+  the two-row fold, hide/show tiles (persisted per zone across users), or reset back to your configured default scenes and order.
+- **In-dashboard scene editor:** select **Manage scenes** in **Edit scenes** to open a four-tab dialog
   defaulting to **Hue scenes** (browse ZHA Scenes' library split into **Dynamic** — grouped by the 21 Philips
-  Hue Scene Gallery categories plus **Effects** and **Custom** — **Static**, and **24hr**, with global search
-  across all three, updating ZHA Scenes configuration, Home Assistant scene and select entities, dashboard
+  Hue Scene Gallery categories plus **Effects** and **Custom** — **Static**, **24hr**, and **Selected**, with global search
+  across all three types, updating ZHA Scenes configuration, Home Assistant scene and select entities, dashboard
   tiles and stored lamp scenes without reloading), or switch to **Custom scene**, **24hr scene** or **Save lights**;
   click the pencil icon on a palette, Hue effect, saved scene or custom 24hr scene to adjust effect
   preset/speed or edit, copy, replace or delete it (with 1 to 9 colour stops, CIE xy preservation, brightness,

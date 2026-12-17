@@ -2102,7 +2102,7 @@
       this.grid.className = "scenes";
       this.tiles = [];
       this.grid.innerHTML = `${editor
-        ? `<button class="add" title="Add Hue scenes or create your own"><ha-icon icon="mdi:plus"></ha-icon><span>Add scene</span></button>` : ""}
+        ? `<button class="add" title="Add, remove, or create scenes"><ha-icon icon="mdi:plus-minus-variant"></ha-icon><span>Manage scenes</span></button>` : ""}
         <button class="expander" hidden><ha-icon></ha-icon><span class="what"></span><small></small></button>`;
       if (editor) onActivate(this.grid.querySelector(".add"), () => editor(null));
       onActivate(this.grid.querySelector(".expander"), () => {
@@ -2118,7 +2118,7 @@
         </div>`);
       this.grid.querySelector(".hint").textContent = hint
         || (editor
-          ? "Drag the scenes into the order you want (those after More are behind it); the eye shows or hides one, the pencil changes or copies one."
+          ? "Drag the scenes into the order you want (those after More are behind it); the eye shows or hides one, the pencil changes or copies one, Manage scenes adds or removes them."
           : "Drag the scenes into the order you want (those after More are behind it); the eye shows or hides one.");
       const resetBtn = this.grid.querySelector(".reset");
       resetBtn.title = resetTitle || (reset
@@ -4258,6 +4258,7 @@
     ["dynamic", "Dynamic"],
     ["static", "Static"],
     ["smart", "24hr"],
+    ["selected", "Selected"],
   ];
   const LIBRARY_SPLIT_LABELS = Object.fromEntries(LIBRARY_SPLITS);
   const librarySplitLabel = (split) => LIBRARY_SPLIT_LABELS[split] ?? "Dynamic";
@@ -4460,7 +4461,7 @@
                   background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
           .tab { justify-content: center; border-radius: 9px; padding: 8px 4px; font-weight: 500; font-size: 12px; line-height: 15px;
                  color: var(--secondary-text-color); text-align: center; min-width: 0; }
-          @media (max-width: 420px) { .tabs { grid-template-columns: repeat(2, 1fr); } }
+          @media (max-width: 420px) { .tabs, .library-splits { grid-template-columns: repeat(2, 1fr); } }
           .tab.active { background: var(--ha-card-background, var(--card-background-color, #fff));
                         color: var(--primary-text-color); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
           .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
@@ -4471,8 +4472,8 @@
                          background: transparent; color: var(--primary-text-color); }
           .name-input:focus, .library-search:focus { outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
           .library-controls { display: flex; flex-direction: column; gap: 8px; }
-          .library-splits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-          .split-pill { justify-content: center; gap: 6px; padding: 7px 10px; border-radius: 10px; font-size: 13px; font-weight: 500;
+          .library-splits { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+          .split-pill { justify-content: center; gap: 6px; padding: 7px 6px; border-radius: 10px; font-size: 13px; font-weight: 500;
                         color: var(--secondary-text-color); background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06);
                         border: 1.5px solid transparent; transition: background-color 140ms, border-color 140ms, color 140ms; }
           .split-pill:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.11); }
@@ -5037,7 +5038,7 @@
       else if (this._isEditEffect) title.textContent = `Adjust ${this._name || "effect"}`;
       else if (this._isCopyBuiltIn && this._mode === "smart") title.textContent = "Copy 24hr scene";
       else if (this._isCopyBuiltIn) title.textContent = "Copy scene";
-      else if (this._mode === "library") title.textContent = "Add Hue scenes";
+      else if (this._mode === "library") title.textContent = "Manage scenes";
       else if (this._mode === "smart") title.textContent = "New 24hr scene";
       else if (this._mode === "saved") title.textContent = "Save current lights";
       else title.textContent = "New custom scene";
@@ -5124,7 +5125,15 @@
       if (removed) deltas.push(`-${removed} removed`);
       summary.textContent = deltas.length
         ? `${count} selected · ${deltas.join(", ")}`
-        : `${count} selected`;
+        : `${count} selected · tap to add or remove`;
+      const selectedPillCount = root.querySelector('.split-pill[data-split="selected"] .pill-count');
+      if (selectedPillCount) {
+        const q = this._librarySearch.trim().toLowerCase();
+        const selectedMatches = this._libraryScenes.filter(
+          (scene) => this._selectedKeys.has(scene.key) && (!q || matchesLibrarySearch(scene, q)),
+        ).length;
+        selectedPillCount.textContent = String(selectedMatches);
+      }
       const hasQuery = Boolean(this._librarySearch.trim());
       const hasCategory = this._librarySplit === "dynamic" && this._libraryCategory !== "all";
       clearBtn.hidden = !hasQuery && !hasCategory;
@@ -5195,7 +5204,12 @@
       const pool = query
         ? this._libraryScenes.filter((scene) => matchesLibrarySearch(scene, query))
         : this._libraryScenes;
-      const splitBuckets = { dynamic: [], static: [], smart: [] };
+      const splitBuckets = {
+        dynamic: [],
+        static: [],
+        smart: [],
+        selected: pool.filter((scene) => this._selectedKeys.has(scene.key)),
+      };
       for (const scene of pool) splitBuckets[librarySceneSplit(scene)].push(scene);
 
       const allDynamic = this._libraryScenes.filter((scene) => librarySceneSplit(scene) === "dynamic");
@@ -5351,8 +5365,22 @@
       }
 
       statusEl.hidden = true;
+      const activeSplit = query ? this._librarySearchSplit : this._librarySplit;
       let sections = [];
-      if (query) {
+      if (activeSplit === "selected") {
+        const candidates = pool.filter(
+          (scene) => this._selectedKeys.has(scene.key) || this._initialLibraryKeys.has(scene.key),
+        );
+        const bySplit = { smart: [], static: [], dynamic: [] };
+        for (const scene of candidates) bySplit[librarySceneSplit(scene)].push(scene);
+        sections = [
+          ["smart", "24hr"],
+          ["static", "Static"],
+          ["dynamic", "Dynamic"],
+        ]
+          .map(([id, label]) => ({ title: label, scenes: bySplit[id], showHeader: true }))
+          .filter((group) => group.scenes.length > 0);
+      } else if (query) {
         if (this._librarySearchSplit) {
           const narrowed = splitBuckets[this._librarySearchSplit];
           if (narrowed.length) {
@@ -5360,6 +5388,7 @@
           }
         } else {
           sections = LIBRARY_SPLITS
+            .filter(([id]) => id !== "selected")
             .map(([id, label]) => ({ title: label, scenes: splitBuckets[id], showHeader: true }))
             .filter((group) => group.scenes.length > 0);
         }
@@ -5405,7 +5434,11 @@
         grid.hidden = true;
         emptyEl.hidden = false;
         const emptyText = root.querySelector(".library-empty-text");
-        if (query) {
+        if (activeSplit === "selected") {
+          emptyText.textContent = query
+            ? `No scenes match "${this._librarySearch.trim()}".`
+            : "No scenes selected for this room yet.";
+        } else if (query) {
           emptyText.textContent = this._librarySearchSplit
             ? `No ${librarySplitLabel(this._librarySearchSplit)} scenes match "${this._librarySearch.trim()}".`
             : `No Hue scenes match "${this._librarySearch.trim()}".`;
