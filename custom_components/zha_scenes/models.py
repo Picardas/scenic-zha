@@ -152,6 +152,7 @@ class Palette:
     :param colors: Colours the lamps animate through, in order.
     :param speed: Animation speed 0..1.
     :param color_temperature: Colour temperature for lamps without colour.
+    :param category: Scene gallery category for built-in palettes, empty for custom palettes.
     """
 
     palette_id: str
@@ -160,10 +161,14 @@ class Palette:
     colors: list[PaletteColor]
     speed: float
     color_temperature: ColorTemperature | None = None
+    category: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON serializable dict."""
-        return asdict(self)
+        data = asdict(self)
+        if not self.category:
+            del data["category"]
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Palette:
@@ -178,6 +183,7 @@ class Palette:
             color_temperature=(
                 ColorTemperature(**color_temperature) if color_temperature else None
             ),
+            category=data.get("category", ""),
         )
 
 

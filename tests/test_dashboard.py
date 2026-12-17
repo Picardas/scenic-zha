@@ -1017,3 +1017,52 @@ def test_parse_dashboard_store_malformed_inputs() -> None:
     ) == (True, {})
     assert dashboard.sanitize_scene_layout("bad") is None
     assert dashboard.sanitize_scene_layout({"order": [], "hidden": "bad"}) is None
+
+
+async def test_config_and_subscribe_include_builtin_palette_category(
+    hass: HomeAssistant,
+    zha: None,
+    group_device: dr.DeviceEntry,
+) -> None:
+    """Config and subscribe include gallery category on built-in palettes only."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        options={
+            CONF_ZONES: [
+                {
+                    "group_id": GROUP,
+                    "entity_id": "light.zone_group",
+                    "smart_scenes": ["natural_light"],
+                    "standard_scenes": ["relax"],
+                    "effects": ["candle"],
+                    "palettes": [
+                        "savanna_sunset",
+                        "miami",
+                        "malibu_pink",
+                        "stadium",
+                        "custom:a",
+                    ],
+                }
+            ]
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    entry.runtime_data.async_update_palettes([palette("custom:a", name="Mine")])
+    await hass.async_block_till_done()
+
+    config = _last_result(_call_ws(hass, dashboard.websocket_config))
+    sub = _call_ws(hass, dashboard.websocket_subscribe)
+    try:
+        sub_scenes = _events(sub)[0]["zone_scenes"][ZONE_ID]
+    finally:
+        sub.subscriptions[1]()
+
+    for scene_list in (config["zones"][0]["scenes"], sub_scenes):
+        by_key = {scene["key"]: scene for scene in scene_list}
+        assert by_key["savanna_sunset"]["category"] == "Cozy"
+        assert by_key["miami"]["category"] == "Race Day"
+        assert by_key["malibu_pink"]["category"] == "Party vibes"
+        assert by_key["stadium"]["category"] == "Sports live"
+        for non_builtin in ("custom:a", "relax", "candle", "natural_light"):
+            assert "category" not in by_key[non_builtin]

@@ -124,7 +124,7 @@
       { entity_id: "switch.whole_house_dynamic_playback", state: "on", attributes: { friendly_name: "Whole House Dynamic playback" } },
       { entity_id: "switch.living_room_dynamic_playback", state: "on", attributes: { friendly_name: "Living Room Dynamic playback" } },
       { entity_id: "select.whole_house_scene", state: "Natural light", attributes: { smart_scene_slot: "Energize" } },
-      { entity_id: "select.living_room_scene", state: "Sunset", attributes: {} },
+      { entity_id: "select.living_room_scene", state: "Savanna sunset", attributes: {} },
       { entity_id: "select.upstairs_scene", state: "unknown", attributes: {} },
       { entity_id: "select.bedroom_scene", state: "unknown", attributes: {} },
       { entity_id: "select.office_scene", state: "Galaxy", attributes: {} },
@@ -137,6 +137,34 @@
       const sum = x + y + z;
       return sum > 0 ? [Number((x / sum).toFixed(4)), Number((y / sum).toFixed(4))] : [0.3127, 0.329];
     };
+
+    const PALETTE_CATEGORY_GROUPS = [
+      ["Daily", ["arise", "nighttime", "shine", "sleepy", "storybook", "unwind"]],
+      ["Cozy", ["dreamy_dusk", "golden_pond", "honolulu", "rolling_hills", "ruby_glow", "savanna_sunset", "tropical_twilight", "warm_embrace"]],
+      ["Serenity", ["arctic_aurora", "blood_moon", "galaxy", "moonlight", "nebula", "starlight"]],
+      ["Peaceful", ["emerald_isle", "frosty_dawn", "lake_mist", "mountain_breeze", "ocean_dawn", "sailing_away", "spring_blossom", "sunday_morning"]],
+      ["Dreamy", ["adrift", "blue_lagoon", "lake_placid", "majestic_morning", "november_haze", "palm_beach", "pensive", "still_waters", "sundown"]],
+      ["Sunrise", ["beginnings", "first_light", "horizon", "sunflare", "valley_dawn"]],
+      ["Refreshing", ["babys_breath", "blossom", "crocus", "narcissa", "precious"]],
+      ["Pure", ["amethyst_valley", "autumn_gold", "hazy_days", "midsummer_sun", "midwinter", "misty_ridge", "spring_lake", "winter_mountain"]],
+      ["Lush", ["amber_bloom", "blue_planet", "forest_adventure", "lily", "meriete", "orange_fields", "painted_sky", "winter_beauty"]],
+      ["Vibrant", ["fruity_popsicle", "juicy_watermelon", "summer_splash"]],
+      ["Party vibes", ["cancun", "chinatown", "fairfax", "ibiza", "malibu_pink", "motown", "osaka", "rio", "tokyo"]],
+      ["Futuristic", ["disturbia", "hal", "magneto", "soho", "tyrell", "vapor_wave"]],
+      ["Romantic", ["city_of_love", "glitz_and_glam", "lovebirds", "promise", "ruby_romance", "smitten", "sunset_allure"]],
+      ["Luxurious", ["emerald_flutter", "memento", "resplendent", "scarlet_dream"]],
+      ["Wanderlust", ["coastal_nights", "downtown_drizzle", "island_warmth", "ocean_escape", "rome", "santorini"]],
+      ["Rustic", ["amber_robin", "fall_harvest", "pumpkin_patch", "pumpkin_spice", "woodland_toadstool"]],
+      ["Winter whisper", ["among_the_pines", "fuchsia_frost", "icy_glow", "snow_capped"]],
+      ["Winter holidays", ["color_burst", "crystalline", "festive_fun", "golden_star", "jolly", "nutcracker", "rosy_sparkle", "silent_night", "snow_sparkle", "under_the_tree"]],
+      ["Halloween", ["glowing_grins", "hocus_pocus", "pandemonium", "phantom", "spellbound", "toil_and_trouble", "trick_or_treat", "witching_hour"]],
+      ["Race Day", ["bahrain", "miami", "sao_paulo", "silverstone", "singapore", "suzuka", "zandvoort"]],
+      ["Sports live", ["stadium"]],
+    ];
+    const PALETTE_CATEGORIES = PALETTE_CATEGORY_GROUPS.map(([category]) => category);
+    const PALETTE_CATEGORY_BY_KEY = Object.fromEntries(
+      PALETTE_CATEGORY_GROUPS.flatMap(([category, keys]) => keys.map((key) => [key, category])),
+    );
 
     const LIBRARY_CATALOG = [
       {
@@ -210,27 +238,43 @@
         max_speed,
       })),
       ...[
-        ["sunset", "Sunset", "mdi:weather-sunset", [[255, 182, 64], [255, 108, 60], [186, 56, 130]]],
-        ["soho", "Soho", "mdi:city-variant-outline", [[255, 68, 148], [134, 62, 255], [46, 188, 255]]],
-        ["arctic_aurora", "Arctic aurora", "mdi:aurora", [[45, 255, 132], [58, 224, 255], [140, 88, 255]]],
+        ["arise", "Arise", "mdi:weather-sunset-up", [[255, 224, 178], [255, 198, 130], [255, 172, 102]]],
+        ["unwind", "Unwind", "mdi:weather-night", [[255, 172, 92], [238, 132, 74], [192, 98, 72]]],
         ["savanna_sunset", "Savanna sunset", "mdi:weather-sunset-down", [[255, 190, 62], [255, 118, 42], [214, 58, 48]]],
         ["tropical_twilight", "Tropical twilight", "mdi:palm-tree", [[255, 120, 96], [234, 82, 168], [102, 72, 224]]],
-        ["spring_blossom", "Spring blossom", "mdi:flower-outline", [[255, 174, 208], [255, 226, 164], [190, 236, 198]]],
-        ["galaxy", "Galaxy", "mdi:creation", [[84, 54, 255], [166, 72, 255], [255, 86, 192]]],
-        ["chinatown", "Chinatown", "mdi:lantern", [[255, 52, 42], [255, 142, 34], [255, 206, 66]]],
-        ["emerald_flutter", "Emerald flutter", "mdi:pine-tree", [[54, 235, 118], [126, 255, 96], [220, 245, 92]]],
-        ["nebula", "Nebula", "mdi:orbit", [[78, 62, 255], [126, 140, 255], [228, 86, 255]]],
-        ["golden_hour", "Golden hour", "mdi:weather-sunny", [[255, 204, 72], [255, 152, 54], [255, 114, 68]]],
-        ["moonlight", "Moonlight", "mdi:moon-waning-crescent", [[192, 214, 255], [214, 178, 255], [255, 228, 176]]],
-        ["galaxia", "Galaxia", "mdi:creation", [[96, 60, 255], [220, 74, 210], [48, 198, 255]]],
-        ["tropical_aurora", "Tropical aurora", "mdi:aurora", [[46, 240, 174], [52, 196, 255], [255, 102, 168]]],
+        ["golden_pond", "Golden pond", "mdi:weather-sunny", [[255, 204, 72], [255, 152, 54], [255, 114, 68]]],
         ["rolling_hills", "Rolling hills", "mdi:terrain", [[116, 224, 96], [212, 238, 102], [255, 196, 84]]],
         ["ruby_glow", "Ruby glow", "mdi:fire", [[255, 52, 86], [255, 112, 64], [190, 38, 92]]],
+        ["arctic_aurora", "Arctic aurora", "mdi:aurora", [[45, 255, 132], [58, 224, 255], [140, 88, 255]]],
+        ["galaxy", "Galaxy", "mdi:creation", [[84, 54, 255], [166, 72, 255], [255, 86, 192]]],
+        ["nebula", "Nebula", "mdi:orbit", [[78, 62, 255], [126, 140, 255], [228, 86, 255]]],
+        ["moonlight", "Moonlight", "mdi:moon-waning-crescent", [[192, 214, 255], [214, 178, 255], [255, 228, 176]]],
+        ["spring_blossom", "Spring blossom", "mdi:flower-outline", [[255, 174, 208], [255, 226, 164], [190, 236, 198]]],
         ["ocean_dawn", "Ocean dawn", "mdi:waves", [[58, 178, 255], [128, 224, 255], [255, 176, 126]]],
+        ["blue_lagoon", "Blue lagoon", "mdi:waves", [[42, 198, 255], [80, 236, 214], [110, 154, 255]]],
+        ["first_light", "First light", "mdi:weather-sunset-up", [[255, 168, 94], [255, 214, 140], [186, 208, 255]]],
+        ["blossom", "Blossom", "mdi:flower", [[255, 154, 198], [255, 212, 230], [255, 188, 146]]],
+        ["autumn_gold", "Autumn gold", "mdi:leaf-maple", [[255, 180, 66], [234, 120, 44], [255, 214, 118]]],
+        ["amber_bloom", "Amber bloom", "mdi:flower-tulip", [[255, 146, 52], [255, 190, 74], [230, 108, 42]]],
+        ["summer_splash", "Summer splash", "mdi:beach", [[52, 222, 255], [255, 206, 62], [255, 106, 142]]],
+        ["chinatown", "Chinatown", "mdi:lantern", [[255, 52, 42], [255, 142, 34], [255, 206, 66]]],
+        ["tokyo", "Tokyo", "mdi:city-variant", [[255, 54, 162], [86, 120, 255], [46, 230, 255]]],
+        ["soho", "Soho", "mdi:city-variant-outline", [[255, 68, 148], [134, 62, 255], [46, 188, 255]]],
+        ["vapor_wave", "Vapor wave", "mdi:sine-wave", [[255, 82, 204], [116, 82, 255], [48, 224, 240]]],
+        ["sunset_allure", "Sunset allure", "mdi:weather-sunset", [[255, 182, 64], [255, 108, 60], [186, 56, 130]]],
+        ["emerald_flutter", "Emerald flutter", "mdi:pine-tree", [[54, 235, 118], [126, 255, 96], [220, 245, 92]]],
+        ["santorini", "Santorini", "mdi:island", [[56, 148, 255], [180, 222, 255], [255, 208, 146]]],
+        ["pumpkin_spice", "Pumpkin spice", "mdi:pumpkin", [[255, 124, 34], [232, 88, 30], [255, 182, 84]]],
+        ["snow_capped", "Snow capped", "mdi:snowflake", [[210, 234, 255], [142, 198, 255], [186, 168, 255]]],
+        ["festive_fun", "Festive fun", "mdi:pine-tree-variant", [[255, 56, 56], [48, 212, 92], [255, 206, 64]]],
+        ["witching_hour", "Witching hour", "mdi:halloween", [[156, 54, 255], [255, 112, 24], [78, 218, 88]]],
+        ["miami", "Miami", "mdi:flag-checkered", [[46, 224, 255], [255, 76, 178], [255, 192, 68]]],
+        ["stadium", "Stadium", "mdi:stadium", [[255, 244, 214], [74, 214, 116], [82, 176, 255]]],
       ].map(([key, name, icon, rgb_colors]) => ({
         key,
         kind: "palette",
         source: "builtin",
+        category: PALETTE_CATEGORY_BY_KEY[key],
         name,
         icon,
         rgb_colors,
@@ -312,7 +356,7 @@
         },
       );
       const palettes = [
-        ["sunset", "Sunset", "mdi:weather-sunset", [[255, 182, 64], [255, 108, 60], [186, 56, 130]]],
+        ["arise", "Arise", "mdi:weather-sunset-up", [[255, 224, 178], [255, 198, 130], [255, 172, 102]]],
         ["soho", "Soho", "mdi:city-variant-outline", [[255, 68, 148], [134, 62, 255], [46, 188, 255]]],
         ["arctic_aurora", "Arctic aurora", "mdi:aurora", [[45, 255, 132], [58, 224, 255], [140, 88, 255]]],
         ["savanna_sunset", "Savanna sunset", "mdi:weather-sunset-down", [[255, 190, 62], [255, 118, 42], [214, 58, 48]]],
@@ -322,12 +366,12 @@
         ["chinatown", "Chinatown", "mdi:lantern", [[255, 52, 42], [255, 142, 34], [255, 206, 66]]],
         ["emerald_flutter", "Emerald flutter", "mdi:pine-tree", [[54, 235, 118], [126, 255, 96], [220, 245, 92]]],
         ["nebula", "Nebula", "mdi:orbit", [[78, 62, 255], [126, 140, 255], [228, 86, 255]]],
-        ["golden_hour", "Golden hour", "mdi:weather-sunny", [[255, 204, 72], [255, 152, 54], [255, 114, 68]]],
+        ["golden_pond", "Golden pond", "mdi:weather-sunny", [[255, 204, 72], [255, 152, 54], [255, 114, 68]]],
         ["moonlight", "Moonlight", "mdi:moon-waning-crescent", [[192, 214, 255], [214, 178, 255], [255, 228, 176]]],
       ];
       for (const [key, name, icon, rgb_colors] of palettes) {
         list.push({
-          key, kind: "palette", source: "builtin", name, icon,
+          key, kind: "palette", source: "builtin", category: PALETTE_CATEGORY_BY_KEY[key], name, icon,
           scene_entity_id: `scene.${prefix}_${key}`,
           rgb_colors,
           xy_colors: rgb_colors.map(rgbToMockXy),
@@ -591,7 +635,7 @@
             zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
             if (!zone) throw { code: "not_found", message: "Unknown zone" };
           }
-          return { scenes: makeLibrary(zone) };
+          return { scenes: makeLibrary(zone), palette_categories: PALETTE_CATEGORIES };
         }
         if (msg.type === "zha_scenes/set_zone_scenes") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };

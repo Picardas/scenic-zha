@@ -464,8 +464,9 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   configured zone's non-empty IEEE set. Sole zones in an area inherit the area's name and icon.
 - **WebSocket API (`zha_scenes/*`):**
   - `zha_scenes/config` (any authenticated user): returns `add_dashboard` and per-zone metadata, lamps,
-    and scenes (including icon, `rgb_colors`, `xy_colors` on palettes with stops, `brightness`, `speed`,
-    effect `chips`/`color_preset`/`speed`/`default_speed`/`min_speed`/`max_speed`, and smart-scene `slot_key`/`slot_label`).
+    and scenes (including icon, `rgb_colors`, `xy_colors` on palettes with stops, built-in palette `category`,
+    `brightness`, `speed`, effect `chips`/`color_preset`/`speed`/`default_speed`/`min_speed`/`max_speed`, and
+    smart-scene `slot_key`/`slot_label`).
   - `zha_scenes/subscribe` (any authenticated user): pushes `layouts`, `smart_slots`, and `zone_scenes`,
     updating on layout changes, library/entry changes, `SIGNAL_SMART_SCENE_SLOT`, and a timer scheduled at
     the earliest inactive smart-scene boundary across zones.
@@ -473,9 +474,10 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     `release=True` rollback).
   - `zha_scenes/set_scenes` (zone control via `_may_control_zone`): stores or clears normalized per-zone
     `order`/`hidden`/`more` tile layouts.
-  - `zha_scenes/library` (any authenticated user; optional `zone_id`): returns the full
-    `available_scene_options()` catalog in section order (`smart` -> `standard` -> `effect` -> sorted
-    `palette`; never `saved`) with kind, icon, swatch, `xy_colors`, effect `chips` count, and zone-aware
+  - `zha_scenes/library` (any authenticated user; optional `zone_id`): returns `palette_categories` (the 21
+    Philips Hue Scene Gallery categories) and the full `available_scene_options()` catalog in section order
+    (`smart` -> `standard` -> `effect` -> sorted `palette`; never `saved`) with kind, icon, swatch,
+    `xy_colors`, built-in palette `category`, effect `chips`/`min_speed`/`max_speed`, and zone-aware
     smart-scene `slot_key`/`slot_label`.
   - `zha_scenes/set_zone_scenes` (zone control; non-admins cannot attach unassigned custom palettes): updates
     a zone's offered library scenes in `CONF_ZONES` options without reloading, preserving saved scenes,

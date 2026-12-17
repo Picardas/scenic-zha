@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import cache
 import json
 from pathlib import Path
+from typing import Any
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -35,6 +36,31 @@ from .protocol import (
 )
 
 PALETTES_FILE = Path(__file__).parent / "palettes.json"
+
+# Philips Hue Scene Gallery categories, in gallery display order
+PALETTE_CATEGORIES: tuple[str, ...] = (
+    "Daily",
+    "Cozy",
+    "Serenity",
+    "Peaceful",
+    "Dreamy",
+    "Sunrise",
+    "Refreshing",
+    "Pure",
+    "Lush",
+    "Vibrant",
+    "Party vibes",
+    "Futuristic",
+    "Romantic",
+    "Luxurious",
+    "Wanderlust",
+    "Rustic",
+    "Winter whisper",
+    "Winter holidays",
+    "Halloween",
+    "Race Day",
+    "Sports live",
+)
 
 # the white scenes of the Hue app, by key, in the order the zones offer them
 STANDARD_SCENES = {
@@ -228,10 +254,19 @@ async def async_scene_names(hass: HomeAssistant, language: str) -> dict[str, str
     }
 
 
+def _parse_builtin_palette(item: dict[str, Any]) -> Palette:
+    """Validate and construct one built-in palette from its JSON entry."""
+    category = item.get("category")
+    if not isinstance(category, str) or not category or category not in PALETTE_CATEGORIES:
+        raise ValueError(f"Invalid category {category!r} for palette {item.get('palette_id')!r}")
+    return Palette.from_dict({**item, "source": PaletteSource.BUILTIN, "category": category})
+
+
 @cache
 def _load_palettes() -> dict[str, Palette]:
     """Read the built-in palettes, once."""
-    return {
-        item["palette_id"]: Palette.from_dict({**item, "source": PaletteSource.BUILTIN})
-        for item in json.loads(PALETTES_FILE.read_text(encoding="utf-8"))
-    }
+    palettes: dict[str, Palette] = {}
+    for item in json.loads(PALETTES_FILE.read_text(encoding="utf-8")):
+        palette = _parse_builtin_palette(item)
+        palettes[palette.palette_id] = palette
+    return palettes

@@ -2316,22 +2316,89 @@
     return `Couldn't do that: ${err?.message || code || err}`;
   }
 
+  const DEFAULT_PALETTE_CATEGORIES = [
+    "Daily",
+    "Cozy",
+    "Serenity",
+    "Peaceful",
+    "Dreamy",
+    "Sunrise",
+    "Refreshing",
+    "Pure",
+    "Lush",
+    "Vibrant",
+    "Party vibes",
+    "Futuristic",
+    "Romantic",
+    "Luxurious",
+    "Wanderlust",
+    "Rustic",
+    "Winter whisper",
+    "Winter holidays",
+    "Halloween",
+    "Race Day",
+    "Sports live",
+  ];
+
+  const LIBRARY_SPLITS = [
+    ["dynamic", "Dynamic"],
+    ["static", "Static"],
+    ["smart", "24hr"],
+  ];
+
+  function isCustomLibraryScene(scene) {
+    return (scene?.kind === "palette" && scene?.source === "custom") || scene?.kind === "custom";
+  }
+
+  function librarySceneSplit(scene) {
+    if (scene?.kind === "smart") return "smart";
+    if (scene?.kind === "standard" || scene?.kind === "saved" || scene?.kind === "captured") return "static";
+    return "dynamic";
+  }
+
+  function librarySplitLabel(split) {
+    if (split === "static") return "Static";
+    if (split === "smart") return "24hr";
+    return "Dynamic";
+  }
+
   function librarySceneSubtitle(scene) {
+    if (!scene) return "";
     if (scene.kind === "smart") {
-      return scene.slot_label ? `Smart · ${scene.slot_label}` : "Smart scene";
+      return scene.slot_label ? `24hr · ${scene.slot_label}` : "24hr scene";
     }
     if (scene.kind === "standard") return "Standard";
+    if (scene.kind === "saved" || scene.kind === "captured") return "Saved scene";
     if (scene.kind === "effect") return "Hue effect";
-    if (scene.kind === "palette") {
-      return scene.source === "custom" ? "Custom palette" : "Dynamic scene";
+    if (isCustomLibraryScene(scene)) return "Custom palette";
+    if (scene.kind === "palette" || scene.kind === "builtin") {
+      return typeof scene.category === "string" && scene.category.trim() ? scene.category.trim() : "Dynamic scene";
     }
     return scene.kind || "";
   }
 
-  function matchesLibraryFilter(scene, filter) {
-    if (filter === "all") return true;
-    if (filter === "custom") return scene.kind === "palette" && scene.source === "custom";
-    return scene.kind === filter;
+  function matchesLibraryPrefix(text, query) {
+    if (!text) return false;
+    const lower = String(text).toLowerCase();
+    return lower.startsWith(query) || lower.split(/[\s\-·]+/).some((word) => word.startsWith(query));
+  }
+
+  function matchesLibrarySearch(scene, query) {
+    if (!scene) return false;
+    if (!query) return true;
+    const identityFields = [scene.name, scene.key, scene.category, scene.slot_label];
+    if (identityFields.some((value) => value && String(value).toLowerCase().includes(query))) {
+      return true;
+    }
+    const split = librarySceneSplit(scene);
+    const kindSynonyms = [librarySplitLabel(split), librarySceneSubtitle(scene)];
+    if (scene.kind === "smart") kindSynonyms.push("smart", "24-hour", "24 hour");
+    else if (scene.kind === "standard") kindSynonyms.push("standard", "white");
+    else if (scene.kind === "saved" || scene.kind === "captured") kindSynonyms.push("saved", "saved scene");
+    else if (scene.kind === "effect") kindSynonyms.push("effect", "effects", "hue effect");
+    else if (isCustomLibraryScene(scene)) kindSynonyms.push("custom", "custom palette");
+    else kindSynonyms.push("dynamic scene");
+    return kindSynonyms.some((term) => matchesLibraryPrefix(term, query));
   }
 
   function openSceneEditor(hass, zoneId, config = null, zoneHasLights = null, context = null) {
@@ -2405,10 +2472,14 @@
       this._initialLibraryKeys = new Set(offeredKeys);
       this._selectedKeys = new Set(offeredKeys);
       this._libraryScenes = [];
+      this._paletteCategories = DEFAULT_PALETTE_CATEGORIES;
       this._libraryStatus = isCreate ? "loading" : "idle";
       this._libraryError = "";
       this._librarySearch = "";
-      this._libraryFilter = "all";
+      this._librarySplit = "dynamic";
+      this._libraryCategory = "all";
+      this._librarySearchSplit = null;
+      this._lastLibraryViewKey = null;
       this._libraryToken = null;
       this._replace = false;
       this._trying = false;
@@ -2448,11 +2519,24 @@
                          background: transparent; color: var(--primary-text-color); }
           .name-input:focus, .library-search:focus { outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
           .library-controls { display: flex; flex-direction: column; gap: 8px; }
-          .library-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-          .chip { padding: 5px 11px; border-radius: 16px; font-size: 12px; font-weight: 500;
+          .library-splits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+          .split-pill { justify-content: center; gap: 6px; padding: 7px 10px; border-radius: 10px; font-size: 13px; font-weight: 500;
+                        color: var(--secondary-text-color); background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06);
+                        border: 1.5px solid transparent; transition: background-color 140ms, border-color 140ms, color 140ms; }
+          .split-pill:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.11); }
+          .split-pill.active { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.14);
+                               border-color: rgba(var(--rgb-primary-color, 3, 169, 244), 0.45);
+                               color: var(--primary-color); }
+          .pill-count { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 10px; font-variant-numeric: tabular-nums;
+                        background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); color: inherit; }
+          .split-pill.active .pill-count { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.18); }
+          .library-chips { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; padding: 2px 1px 4px;
+                           scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+          .chip { flex: none; white-space: nowrap; gap: 5px; padding: 5px 11px; border-radius: 16px; font-size: 12px; font-weight: 500;
                   color: var(--secondary-text-color); background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
           .chip:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.11); }
           .chip.active { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.16); color: var(--primary-color); }
+          .chip-count { font-size: 11px; opacity: 0.72; font-variant-numeric: tabular-nums; }
           .library-summary-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px;
                                  margin: 10px 0 8px; min-height: 24px; }
           .library-summary { font-size: 12px; font-weight: 500; color: var(--secondary-text-color); }
@@ -2461,6 +2545,11 @@
                             display: flex; flex-direction: column; align-items: center; gap: 8px; }
           .library-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
                           max-height: min(340px, 44vh); overflow-y: auto; padding: 2px; }
+          .library-group-header { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+                                  padding: 8px 4px 2px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em;
+                                  text-transform: uppercase; color: var(--secondary-text-color); }
+          .library-group-header:first-child { padding-top: 2px; }
+          .library-group-count { font-weight: 500; opacity: 0.8; font-variant-numeric: tabular-nums; }
           @media (max-width: 420px) { .library-grid { grid-template-columns: 1fr; } }
           .library-card { width: 100%; box-sizing: border-box; text-align: left; padding: 8px 10px; border-radius: 12px;
                           gap: 10px; justify-content: flex-start; color: var(--primary-text-color);
@@ -2535,7 +2624,8 @@
           <div class="library-section">
             <div class="library-controls">
               <input class="library-search" type="search" autocomplete="off" placeholder="Search Hue scenes…" aria-label="Search Hue scenes">
-              <div class="library-chips" role="group" aria-label="Filter scenes by category"></div>
+              <div class="library-splits" role="group" aria-label="Scene type"></div>
+              <div class="library-chips" role="group" aria-label="Filter dynamic scenes by category"></div>
             </div>
             <div class="library-summary-bar">
               <span class="library-summary"></span>
@@ -2613,21 +2703,36 @@
       const librarySearch = $(".library-search");
       librarySearch.addEventListener("input", () => {
         this._librarySearch = librarySearch.value;
+        this._librarySearchSplit = null;
         this._clearError();
         this._renderLibrary();
       });
       const resetLibraryFilters = () => {
         this._librarySearch = "";
-        this._libraryFilter = "all";
+        this._librarySearchSplit = null;
+        this._libraryCategory = "all";
         librarySearch.value = "";
         this._clearError();
         this._renderLibrary();
       };
       onActivate($(".library-clear"), resetLibraryFilters);
-      onActivate($(".empty-clear"), resetLibraryFilters);
+      onActivate($(".empty-clear"), () => {
+        const query = this._librarySearch.trim().toLowerCase();
+        if (
+          query
+          && this._librarySearchSplit
+          && this._libraryScenes.some((s) => matchesLibrarySearch(s, query))
+        ) {
+          this._librarySearchSplit = null;
+          this._clearError();
+          this._renderLibrary();
+          return;
+        }
+        resetLibraryFilters();
+      });
       const switchFromEmpty = (targetMode) => {
-        if (!this._setMode(targetMode)) return;
         const query = this._librarySearch.trim();
+        if (!this._setMode(targetMode)) return;
         if (query && !this._name.trim()) {
           this._name = query.slice(0, 50);
           nameInput.value = this._name;
@@ -2797,6 +2902,10 @@
         if (token !== this._libraryToken) return;
         const wasClean = this._snapshot() === this._opened;
         this._libraryScenes = Array.isArray(res?.scenes) ? res.scenes : [];
+        const rawCats = Array.isArray(res?.palette_categories)
+          ? res.palette_categories.filter((c) => typeof c === "string" && c.trim()).map((c) => c.trim())
+          : [];
+        this._paletteCategories = rawCats.length ? rawCats : DEFAULT_PALETTE_CATEGORIES;
         const validKeys = new Set(this._libraryScenes.map((s) => s.key));
         for (const key of [...this._initialLibraryKeys]) {
           if (!validKeys.has(key)) this._initialLibraryKeys.delete(key);
@@ -2853,48 +2962,197 @@
         ? `${count} selected · ${deltas.join(", ")}`
         : `${count} selected`;
       const hasQuery = Boolean(this._librarySearch.trim());
-      const hasFilter = this._libraryFilter !== "all";
-      clearBtn.hidden = !hasQuery && !hasFilter;
+      const hasCategory = this._librarySplit === "dynamic" && this._libraryCategory !== "all";
+      clearBtn.hidden = !hasQuery && !hasCategory;
       clearBtn.textContent = hasQuery ? "Clear search" : "Show all";
+    }
+
+    _makeGroupHeader(title, count) {
+      const header = document.createElement("div");
+      header.className = "library-group-header";
+      header.setAttribute("role", "heading");
+      header.setAttribute("aria-level", "3");
+      const label = document.createElement("span");
+      label.textContent = title;
+      const badge = document.createElement("span");
+      badge.className = "library-group-count";
+      badge.textContent = String(count);
+      header.append(label, badge);
+      return header;
+    }
+
+    _makeLibraryCard(scene) {
+      const selected = this._selectedKeys.has(scene.key);
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = selected ? "library-card selected" : "library-card";
+      card.dataset.key = scene.key;
+      card.setAttribute("aria-pressed", String(selected));
+      const look = sceneLook(scene.rgb_colors);
+      const swatch = document.createElement("span");
+      swatch.className = "lib-swatch";
+      swatch.style.setProperty("--swatch", look["--swatch"]);
+      swatch.style.setProperty("--ink", look["--ink"]);
+      const icon = document.createElement("ha-icon");
+      icon.setAttribute("icon", scene.icon || "mdi:palette");
+      swatch.appendChild(icon);
+      const meta = document.createElement("span");
+      meta.className = "lib-meta";
+      const nameEl = document.createElement("span");
+      nameEl.className = "lib-name";
+      nameEl.textContent = scene.name || scene.key;
+      const subEl = document.createElement("span");
+      subEl.className = "lib-sub";
+      subEl.textContent = librarySceneSubtitle(scene);
+      meta.append(nameEl, subEl);
+      const check = document.createElement("ha-icon");
+      check.className = "lib-check";
+      check.setAttribute("icon", selected ? "mdi:check-circle" : "mdi:checkbox-blank-circle-outline");
+      card.append(swatch, meta, check);
+      card.addEventListener("click", () => {
+        if (this._sending) return;
+        const nowSelected = !this._selectedKeys.has(scene.key);
+        if (nowSelected) this._selectedKeys.add(scene.key);
+        else this._selectedKeys.delete(scene.key);
+        card.classList.toggle("selected", nowSelected);
+        card.setAttribute("aria-pressed", String(nowSelected));
+        check.setAttribute("icon", nowSelected ? "mdi:check-circle" : "mdi:checkbox-blank-circle-outline");
+        this._clearError();
+        this._updateLibrarySummary();
+        if (this._mode === "library") this._updateLibrarySwatch();
+      });
+      return card;
     }
 
     _renderLibrary() {
       const root = this.shadowRoot;
       if (!root) return;
-      const hasCustom = this._libraryScenes.some((s) => s.kind === "palette" && s.source === "custom");
-      if (!hasCustom && this._libraryFilter === "custom") this._libraryFilter = "all";
+      const query = this._librarySearch.trim().toLowerCase();
+      const pool = query
+        ? this._libraryScenes.filter((scene) => matchesLibrarySearch(scene, query))
+        : this._libraryScenes;
+      const splitBuckets = { dynamic: [], static: [], smart: [] };
+      for (const scene of pool) splitBuckets[librarySceneSplit(scene)].push(scene);
 
-      const chipsHost = root.querySelector(".library-chips");
-      const filters = [
-        ["all", "All"],
-        ["palette", "Dynamic"],
-        ["standard", "White"],
-        ["effect", "Effects"],
-        ["smart", "Smart"],
-        ...(hasCustom ? [["custom", "Custom"]] : []),
+      const allDynamic = this._libraryScenes.filter((scene) => librarySceneSplit(scene) === "dynamic");
+      const effectScenes = [];
+      const customScenes = [];
+      const builtinByCategory = new Map();
+      const uncategorizedBuiltins = [];
+      for (const scene of allDynamic) {
+        if (scene.kind === "effect") {
+          effectScenes.push(scene);
+        } else if (isCustomLibraryScene(scene)) {
+          customScenes.push(scene);
+        } else {
+          const cat = typeof scene.category === "string" ? scene.category.trim() : "";
+          if (cat) {
+            if (!builtinByCategory.has(cat)) builtinByCategory.set(cat, []);
+            builtinByCategory.get(cat).push(scene);
+          } else {
+            uncategorizedBuiltins.push(scene);
+          }
+        }
+      }
+      const orderedCategories = [];
+      const seenCats = new Set();
+      for (const cat of this._paletteCategories) {
+        if (builtinByCategory.has(cat) && !seenCats.has(cat)) {
+          seenCats.add(cat);
+          orderedCategories.push(cat);
+        }
+      }
+      for (const cat of builtinByCategory.keys()) {
+        if (!seenCats.has(cat)) {
+          seenCats.add(cat);
+          orderedCategories.push(cat);
+        }
+      }
+
+      const categoryChips = [
+        ["all", "All", allDynamic.length],
+        ["effect", "Effects", effectScenes.length],
+        ...(customScenes.length ? [["custom", "Custom", customScenes.length]] : []),
+        ...orderedCategories.map((cat) => [`cat:${cat}`, cat, builtinByCategory.get(cat).length]),
+        ...(uncategorizedBuiltins.length ? [["uncategorized", "Other", uncategorizedBuiltins.length]] : []),
       ];
-      const filterKey = filters.map(([id]) => id).join(",");
-      if (chipsHost.dataset.keys !== filterKey) {
-        chipsHost.replaceChildren();
-        chipsHost.dataset.keys = filterKey;
-        for (const [id, label] of filters) {
-          const chip = document.createElement("button");
-          chip.type = "button";
-          chip.className = "chip";
-          chip.dataset.filter = id;
-          chip.textContent = label;
-          chip.addEventListener("click", () => {
-            this._libraryFilter = id;
+      if (!categoryChips.some(([id]) => id === this._libraryCategory)) {
+        this._libraryCategory = "all";
+      }
+
+      const splitsHost = root.querySelector(".library-splits");
+      const splitKey = LIBRARY_SPLITS.map(([id]) => id).join(",");
+      if (splitsHost.dataset.keys !== splitKey) {
+        splitsHost.replaceChildren();
+        splitsHost.dataset.keys = splitKey;
+        for (const [id, label] of LIBRARY_SPLITS) {
+          const pill = document.createElement("button");
+          pill.type = "button";
+          pill.className = "split-pill";
+          pill.dataset.split = id;
+          const textEl = document.createElement("span");
+          textEl.className = "pill-label";
+          textEl.textContent = label;
+          const countEl = document.createElement("span");
+          countEl.className = "pill-count";
+          countEl.textContent = "0";
+          pill.append(textEl, countEl);
+          pill.addEventListener("click", () => {
+            if (this._librarySearch.trim()) {
+              this._librarySearchSplit = this._librarySearchSplit === id ? null : id;
+            } else {
+              this._librarySplit = id;
+            }
             this._clearError();
             this._renderLibrary();
           });
-          chipsHost.appendChild(chip);
+          splitsHost.appendChild(pill);
         }
       }
-      for (const chip of chipsHost.querySelectorAll(".chip")) {
-        const active = chip.dataset.filter === this._libraryFilter;
-        chip.classList.toggle("active", active);
-        chip.setAttribute("aria-pressed", String(active));
+      for (const pill of splitsHost.querySelectorAll(".split-pill")) {
+        const id = pill.dataset.split;
+        const active = query ? this._librarySearchSplit === id : this._librarySplit === id;
+        pill.classList.toggle("active", active);
+        pill.setAttribute("aria-pressed", String(active));
+        pill.querySelector(".pill-count").textContent = String(splitBuckets[id].length);
+      }
+
+      const chipsHost = root.querySelector(".library-chips");
+      const showCategories = this._libraryStatus === "ready" && !query && this._librarySplit === "dynamic";
+      chipsHost.hidden = !showCategories;
+      if (showCategories) {
+        const chipKey = JSON.stringify(categoryChips.map(([id]) => id));
+        const chipCounts = new Map(categoryChips.map(([id, , count]) => [id, count]));
+        if (chipsHost.dataset.keys !== chipKey) {
+          chipsHost.replaceChildren();
+          chipsHost.dataset.keys = chipKey;
+          for (const [id, label, count] of categoryChips) {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "chip";
+            chip.dataset.category = id;
+            const textEl = document.createElement("span");
+            textEl.className = "chip-label";
+            textEl.textContent = label;
+            const countEl = document.createElement("span");
+            countEl.className = "chip-count";
+            countEl.textContent = String(count);
+            chip.append(textEl, countEl);
+            chip.addEventListener("click", () => {
+              this._libraryCategory = id;
+              this._clearError();
+              this._renderLibrary();
+            });
+            chipsHost.appendChild(chip);
+          }
+        }
+        for (const chip of chipsHost.querySelectorAll(".chip")) {
+          const id = chip.dataset.category;
+          const active = id === this._libraryCategory;
+          chip.classList.toggle("active", active);
+          chip.setAttribute("aria-pressed", String(active));
+          chip.querySelector(".chip-count").textContent = String(chipCounts.get(id) ?? 0);
+        }
       }
 
       this._updateLibrarySummary();
@@ -2929,71 +3187,77 @@
       }
 
       statusEl.hidden = true;
-      const query = this._librarySearch.trim().toLowerCase();
-      const filtered = this._libraryScenes.filter((scene) => {
-        if (!matchesLibraryFilter(scene, this._libraryFilter)) return false;
-        if (!query) return true;
-        const name = String(scene.name || "").toLowerCase();
-        const key = String(scene.key || "").toLowerCase();
-        const sub = librarySceneSubtitle(scene).toLowerCase();
-        return name.includes(query) || key.includes(query) || sub.includes(query);
-      });
+      let sections = [];
+      if (query) {
+        if (this._librarySearchSplit) {
+          const narrowed = splitBuckets[this._librarySearchSplit];
+          if (narrowed.length) {
+            sections = [{ title: librarySplitLabel(this._librarySearchSplit), scenes: narrowed, showHeader: true }];
+          }
+        } else {
+          sections = LIBRARY_SPLITS
+            .map(([id, label]) => ({ title: label, scenes: splitBuckets[id], showHeader: true }))
+            .filter((group) => group.scenes.length > 0);
+        }
+      } else if (this._librarySplit === "dynamic") {
+        if (this._libraryCategory === "all") {
+          if (effectScenes.length) sections.push({ title: "Effects", scenes: effectScenes, showHeader: true });
+          if (customScenes.length) sections.push({ title: "Custom", scenes: customScenes, showHeader: true });
+          for (const cat of orderedCategories) {
+            const list = builtinByCategory.get(cat);
+            if (list?.length) sections.push({ title: cat, scenes: list, showHeader: true });
+          }
+          if (uncategorizedBuiltins.length) {
+            sections.push({ title: "Other", scenes: uncategorizedBuiltins, showHeader: true });
+          }
+        } else {
+          let list = [];
+          if (this._libraryCategory === "effect") list = effectScenes;
+          else if (this._libraryCategory === "custom") list = customScenes;
+          else if (this._libraryCategory === "uncategorized") list = uncategorizedBuiltins;
+          else if (this._libraryCategory.startsWith("cat:")) {
+            list = builtinByCategory.get(this._libraryCategory.slice(4)) || [];
+          }
+          if (list.length) sections = [{ title: "", scenes: list, showHeader: false }];
+        }
+      } else {
+        const list = splitBuckets[this._librarySplit];
+        if (list.length) sections = [{ title: "", scenes: list, showHeader: false }];
+      }
 
-      if (!filtered.length) {
+      if (!sections.length) {
         grid.hidden = true;
         emptyEl.hidden = false;
         const emptyText = root.querySelector(".library-empty-text");
-        emptyText.textContent = query
-          ? `No Hue scenes match "${this._librarySearch.trim()}".`
-          : "No Hue scenes in this category.";
-        root.querySelector(".empty-clear").hidden = !query && this._libraryFilter === "all";
+        if (query) {
+          emptyText.textContent = this._librarySearchSplit
+            ? `No ${librarySplitLabel(this._librarySearchSplit)} scenes match "${this._librarySearch.trim()}".`
+            : `No Hue scenes match "${this._librarySearch.trim()}".`;
+        } else if (this._librarySplit === "dynamic" && this._libraryCategory !== "all") {
+          emptyText.textContent = "No Hue scenes in this category.";
+        } else {
+          emptyText.textContent = `No ${librarySplitLabel(this._librarySplit)} scenes available.`;
+        }
+        const emptyClear = root.querySelector(".empty-clear");
+        const canClear = Boolean(query) || (this._librarySplit === "dynamic" && this._libraryCategory !== "all");
+        emptyClear.hidden = !canClear;
+        emptyClear.textContent = query
+          ? (this._librarySearchSplit && pool.length ? "Show all matches" : "Clear search")
+          : "Show all";
         return;
       }
 
       emptyEl.hidden = true;
       grid.hidden = false;
+      const viewKey = JSON.stringify([query, this._librarySplit, this._librarySearchSplit, this._libraryCategory]);
+      if (viewKey !== this._lastLibraryViewKey) {
+        this._lastLibraryViewKey = viewKey;
+        grid.scrollTop = 0;
+      }
       grid.replaceChildren();
-      for (const scene of filtered) {
-        const selected = this._selectedKeys.has(scene.key);
-        const card = document.createElement("button");
-        card.type = "button";
-        card.className = selected ? "library-card selected" : "library-card";
-        card.dataset.key = scene.key;
-        card.setAttribute("aria-pressed", String(selected));
-        const look = sceneLook(scene.rgb_colors);
-        const swatch = document.createElement("span");
-        swatch.className = "lib-swatch";
-        swatch.style.setProperty("--swatch", look["--swatch"]);
-        swatch.style.setProperty("--ink", look["--ink"]);
-        const icon = document.createElement("ha-icon");
-        icon.setAttribute("icon", scene.icon || "mdi:palette");
-        swatch.appendChild(icon);
-        const meta = document.createElement("span");
-        meta.className = "lib-meta";
-        const nameEl = document.createElement("span");
-        nameEl.className = "lib-name";
-        nameEl.textContent = scene.name || scene.key;
-        const subEl = document.createElement("span");
-        subEl.className = "lib-sub";
-        subEl.textContent = librarySceneSubtitle(scene);
-        meta.append(nameEl, subEl);
-        const check = document.createElement("ha-icon");
-        check.className = "lib-check";
-        check.setAttribute("icon", selected ? "mdi:check-circle" : "mdi:checkbox-blank-circle-outline");
-        card.append(swatch, meta, check);
-        card.addEventListener("click", () => {
-          if (this._sending) return;
-          const nowSelected = !this._selectedKeys.has(scene.key);
-          if (nowSelected) this._selectedKeys.add(scene.key);
-          else this._selectedKeys.delete(scene.key);
-          card.classList.toggle("selected", nowSelected);
-          card.setAttribute("aria-pressed", String(nowSelected));
-          check.setAttribute("icon", nowSelected ? "mdi:check-circle" : "mdi:checkbox-blank-circle-outline");
-          this._clearError();
-          this._updateLibrarySummary();
-          if (this._mode === "library") this._updateLibrarySwatch();
-        });
-        grid.appendChild(card);
+      for (const section of sections) {
+        if (section.showHeader) grid.appendChild(this._makeGroupHeader(section.title, section.scenes.length));
+        for (const scene of section.scenes) grid.appendChild(this._makeLibraryCard(scene));
       }
     }
 

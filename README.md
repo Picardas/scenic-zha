@@ -128,9 +128,10 @@ administrator opening Home Assistant automatically gets a **Lights** dashboard i
 - **Edit scenes:** drag scene tiles to reorder them, drag past **More** to move infrequently used scenes into
   the two-row fold, hide/show tiles (persisted per zone across users), or reset back to the default order.
 - **In-dashboard scene editor:** select **Add scene** in **Edit scenes** to open a three-tab dialog
-  defaulting to **Hue scenes** (search and filter ZHA Scenes' library of smart scenes, standard whites,
-  native Hue effects, built-in palettes and custom palettes, updating ZHA Scenes configuration, Home
-  Assistant scene and select entities, dashboard tiles and stored lamp scenes without reloading), or switch
+  defaulting to **Hue scenes** (browse ZHA Scenes' library split into **Dynamic** — grouped by the 21 Philips
+  Hue Scene Gallery categories plus **Effects** and **Custom** — **Static**, and **24hr**, with global search
+  across all three, updating ZHA Scenes configuration, Home Assistant scene and select entities, dashboard
+  tiles and stored lamp scenes without reloading), or switch
   to **Custom palette** or **Save lights**; click the pencil icon on a palette, Hue effect or saved scene to
   adjust effect preset/speed or edit, copy, replace or delete a palette or saved scene (with 2 to 9 colour
   stops, CIE xy preservation, brightness, speed and live **Try on the lights** preview).

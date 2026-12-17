@@ -2,6 +2,7 @@
   {
     "palette_id": "adrift",
     "name": "Adrift",
+    "category": "Dreamy",
     "colors": [
       {"x": 0.1547, "y": 0.1045, "brightness": 64.96},
       {"x": 0.2044, "y": 0.164, "brightness": 64.96},
@@ -15,6 +16,7 @@
   {
     "palette_id": "amber_bloom",
     "name": "Amber bloom",
+    "category": "Lush",
     "colors": [
       {"x": 0.6177999, "y": 0.3413, "brightness": 80.0},
       {"x": 0.5945912, "y": 0.3810883, "brightness": 80.0},
@@ -28,6 +30,7 @@
   {
     "palette_id": "amber_robin",
     "name": "Amber robin",
+    "category": "Rustic",
     "colors": [
       {"x": 0.5954, "y": 0.3805, "brightness": 75.2},
       {"x": 0.4645, "y": 0.4167, "brightness": 75.2},
@@ -41,6 +44,7 @@
   {
     "palette_id": "amethyst_valley",
     "name": "Amethyst valley",
+    "category": "Pure",
     "colors": [
       {"x": 0.2977, "y": 0.2444, "brightness": 94.09},
       {"x": 0.25, "y": 0.1781, "brightness": 94.09},
@@ -54,6 +58,7 @@
   {
     "palette_id": "among_the_pines",
     "name": "Among the pines",
+    "category": "Winter whisper",
     "colors": [
       {"x": 0.3932, "y": 0.2298, "brightness": 50.79},
       {"x": 0.5644, "y": 0.3754, "brightness": 50.79},
@@ -67,6 +72,7 @@
   {
     "palette_id": "arctic_aurora",
     "name": "Arctic aurora",
+    "category": "Serenity",
     "colors": [
       {"x": 0.1868, "y": 0.3328, "brightness": 26.38},
       {"x": 0.1581, "y": 0.1508, "brightness": 26.38},
@@ -80,6 +86,7 @@
   {
     "palette_id": "arise",
     "name": "Arise",
+    "category": "Daily",
     "colors": [
       {"x": 0.3471816, "y": 0.3479883, "brightness": 100.0},
       {"x": 0.3671277, "y": 0.3628875, "brightness": 100.0},
@@ -93,6 +100,7 @@
   {
     "palette_id": "autumn_gold",
     "name": "Autumn gold",
+    "category": "Pure",
     "colors": [
       {"x": 0.4635999, "y": 0.4073, "brightness": 80.0},
       {"x": 0.4426999, "y": 0.4017, "brightness": 80.0},
@@ -106,6 +114,7 @@
   {
     "palette_id": "babys_breath",
     "name": "Baby's breath",
+    "category": "Refreshing",
     "colors": [
       {"x": 0.3453173, "y": 0.3188527, "brightness": 100.0},
       {"x": 0.2986419, "y": 0.2966608, "brightness": 100.0},
@@ -119,6 +128,7 @@
   {
     "palette_id": "bahrain",
     "name": "Bahrain",
+    "category": "Race Day",
     "colors": [
       {"x": 0.1708, "y": 0.2751, "brightness": 59.45},
       {"x": 0.2245, "y": 0.2928, "brightness": 59.45},
@@ -132,6 +142,7 @@
   {
     "palette_id": "beginnings",
     "name": "Beginnings",
+    "category": "Sunrise",
     "colors": [
       {"x": 0.1587, "y": 0.1368, "brightness": 20.47},
       {"x": 0.3537, "y": 0.2546, "brightness": 20.47},
@@ -145,6 +156,7 @@
   {
     "palette_id": "blood_moon",
     "name": "Blood moon",
+    "category": "Serenity",
     "colors": [
       {"x": 0.3041, "y": 0.2368, "brightness": 20.47},
       {"x": 0.1596, "y": 0.0684, "brightness": 20.47},
@@ -158,6 +170,7 @@
   {
     "palette_id": "blossom",
     "name": "Blossom",
+    "category": "Refreshing",
     "colors": [
       {"x": 0.24, "y": 0.2761, "brightness": 80.0},
       {"x": 0.2674, "y": 0.3018, "brightness": 80.0},
@@ -171,6 +184,7 @@
   {
     "palette_id": "blue_lagoon",
     "name": "Blue lagoon",
+    "category": "Dreamy",
     "colors": [
       {"x": 0.1623, "y": 0.3254, "brightness": 50.39},
       {"x": 0.464, "y": 0.3618, "brightness": 50.39},
@@ -184,6 +198,7 @@
   {
     "palette_id": "blue_planet",
     "name": "Blue planet",
+    "category": "Lush",
     "colors": [
       {"x": 0.3314, "y": 0.5390999, "brightness": 54.0},
       {"x": 0.1672446, "y": 0.5929988, "brightness": 54.0},
@@ -197,6 +212,7 @@
   {
     "palette_id": "cancun",
     "name": "Cancun",
+    "category": "Party vibes",
     "colors": [
       {"x": 0.5352, "y": 0.2797, "brightness": 80.0},
       {"x": 0.6156, "y": 0.2807999, "brightness": 80.0},
@@ -210,6 +226,7 @@
   {
     "palette_id": "chinatown",
     "name": "Chinatown",
+    "category": "Party vibes",
     "colors": [
       {"x": 0.5685, "y": 0.4007, "brightness": 60.24},
       {"x": 0.6752, "y": 0.3004, "brightness": 60.24},
@@ -223,6 +240,7 @@
   {
     "palette_id": "city_of_love",
     "name": "City of love",
+    "category": "Romantic",
     "colors": [
       {"x": 0.1532, "y": 0.0479, "brightness": 45.28},
       {"x": 0.1569, "y": 0.1899, "brightness": 45.28},
@@ -236,6 +254,7 @@
   {
     "palette_id": "coastal_nights",
     "name": "Coastal nights",
+    "category": "Wanderlust",
     "colors": [
       {"x": 0.3944, "y": 0.204, "brightness": 64.96},
       {"x": 0.2167, "y": 0.1343, "brightness": 64.96},
@@ -249,6 +268,7 @@
   {
     "palette_id": "color_burst",
     "name": "Color burst",
+    "category": "Winter holidays",
     "colors": [
       {"x": 0.3188, "y": 0.1278, "brightness": 30.31},
       {"x": 0.6495, "y": 0.288, "brightness": 30.31},
@@ -262,6 +282,7 @@
   {
     "palette_id": "crocus",
     "name": "Crocus",
+    "category": "Refreshing",
     "colors": [
       {"x": 0.3818, "y": 0.4849999, "brightness": 80.0},
       {"x": 0.4194999, "y": 0.4215999, "brightness": 80.0},
@@ -275,6 +296,7 @@
   {
     "palette_id": "crystalline",
     "name": "Crystalline",
+    "category": "Winter holidays",
     "colors": [
       {"x": 0.3938, "y": 0.3119, "brightness": 33.07},
       {"x": 0.4332, "y": 0.3513, "brightness": 33.07},
@@ -288,6 +310,7 @@
   {
     "palette_id": "disturbia",
     "name": "Disturbia",
+    "category": "Futuristic",
     "colors": [
       {"x": 0.3864, "y": 0.1864, "brightness": 62.99},
       {"x": 0.5305, "y": 0.261, "brightness": 62.99},
@@ -301,6 +324,7 @@
   {
     "palette_id": "downtown_drizzle",
     "name": "Downtown drizzle",
+    "category": "Wanderlust",
     "colors": [
       {"x": 0.666, "y": 0.298, "brightness": 29.53},
       {"x": 0.5028, "y": 0.2938, "brightness": 29.53},
@@ -314,6 +338,7 @@
   {
     "palette_id": "dreamy_dusk",
     "name": "Dreamy dusk",
+    "category": "Cozy",
     "colors": [
       {"x": 0.5189, "y": 0.3924, "brightness": 50.0},
       {"x": 0.5492999, "y": 0.3702, "brightness": 50.0},
@@ -327,6 +352,7 @@
   {
     "palette_id": "emerald_flutter",
     "name": "Emerald flutter",
+    "category": "Luxurious",
     "colors": [
       {"x": 0.2099, "y": 0.344, "brightness": 40.16},
       {"x": 0.1695, "y": 0.3125, "brightness": 40.16},
@@ -340,6 +366,7 @@
   {
     "palette_id": "emerald_isle",
     "name": "Emerald isle",
+    "category": "Peaceful",
     "colors": [
       {"x": 0.2709, "y": 0.3234999, "brightness": 75.0},
       {"x": 0.255, "y": 0.4175999, "brightness": 75.0},
@@ -353,6 +380,7 @@
   {
     "palette_id": "fairfax",
     "name": "Fairfax",
+    "category": "Party vibes",
     "colors": [
       {"x": 0.6776, "y": 0.3015, "brightness": 62.2},
       {"x": 0.1935, "y": 0.2353, "brightness": 62.2},
@@ -366,6 +394,7 @@
   {
     "palette_id": "fall_harvest",
     "name": "Fall harvest",
+    "category": "Rustic",
     "colors": [
       {"x": 0.3359, "y": 0.4329, "brightness": 59.45},
       {"x": 0.559, "y": 0.3908, "brightness": 59.45},
@@ -379,6 +408,7 @@
   {
     "palette_id": "festive_fun",
     "name": "Festive fun",
+    "category": "Winter holidays",
     "colors": [
       {"x": 0.1541, "y": 0.081, "brightness": 35.43},
       {"x": 0.1778, "y": 0.0604, "brightness": 35.43},
@@ -392,6 +422,7 @@
   {
     "palette_id": "first_light",
     "name": "First light",
+    "category": "Sunrise",
     "colors": [
       {"x": 0.1649, "y": 0.1783, "brightness": 30.31},
       {"x": 0.5373, "y": 0.4003, "brightness": 30.31},
@@ -405,6 +436,7 @@
   {
     "palette_id": "forest_adventure",
     "name": "Forest adventure",
+    "category": "Lush",
     "colors": [
       {"x": 0.4196758, "y": 0.5124678, "brightness": 80.0},
       {"x": 0.3095, "y": 0.5912999, "brightness": 80.0},
@@ -418,6 +450,7 @@
   {
     "palette_id": "frosty_dawn",
     "name": "Frosty dawn",
+    "category": "Peaceful",
     "colors": [
       {"x": 0.4675, "y": 0.3769, "brightness": 79.92},
       {"x": 0.439, "y": 0.3782, "brightness": 79.92},
@@ -431,6 +464,7 @@
   {
     "palette_id": "fruity_popsicle",
     "name": "Fruity popsicle",
+    "category": "Vibrant",
     "colors": [
       {"x": 0.5555, "y": 0.3219, "brightness": 79.53},
       {"x": 0.4354, "y": 0.4081, "brightness": 79.53},
@@ -444,6 +478,7 @@
   {
     "palette_id": "fuchsia_frost",
     "name": "Fuchsia frost",
+    "category": "Winter whisper",
     "colors": [
       {"x": 0.4478, "y": 0.2843, "brightness": 30.71},
       {"x": 0.2188, "y": 0.1328, "brightness": 30.71},
@@ -457,6 +492,7 @@
   {
     "palette_id": "galaxy",
     "name": "Galaxy",
+    "category": "Serenity",
     "colors": [
       {"x": 0.4412, "y": 0.279, "brightness": 25.2},
       {"x": 0.4845, "y": 0.2799, "brightness": 25.2},
@@ -470,6 +506,7 @@
   {
     "palette_id": "glitz_and_glam",
     "name": "Glitz and glam",
+    "category": "Romantic",
     "colors": [
       {"x": 0.45, "y": 0.198, "brightness": 50.39},
       {"x": 0.5856, "y": 0.3736, "brightness": 50.39},
@@ -483,6 +520,7 @@
   {
     "palette_id": "glowing_grins",
     "name": "Glowing grins",
+    "category": "Halloween",
     "colors": [
       {"x": 0.6571, "y": 0.2954, "brightness": 47.24},
       {"x": 0.5353, "y": 0.4035, "brightness": 47.24},
@@ -496,6 +534,7 @@
   {
     "palette_id": "golden_pond",
     "name": "Golden pond",
+    "category": "Cozy",
     "colors": [
       {"x": 0.5584114, "y": 0.4082631, "brightness": 65.0},
       {"x": 0.496, "y": 0.4424, "brightness": 65.0},
@@ -509,6 +548,7 @@
   {
     "palette_id": "golden_star",
     "name": "Golden star",
+    "category": "Winter holidays",
     "colors": [
       {"x": 0.6813, "y": 0.3034, "brightness": 46.06},
       {"x": 0.4812, "y": 0.4456, "brightness": 46.06},
@@ -522,6 +562,7 @@
   {
     "palette_id": "hal",
     "name": "Hal",
+    "category": "Futuristic",
     "colors": [
       {"x": 0.5953, "y": 0.3092, "brightness": 75.98},
       {"x": 0.1589, "y": 0.2701, "brightness": 75.98},
@@ -535,6 +576,7 @@
   {
     "palette_id": "hazy_days",
     "name": "Hazy days",
+    "category": "Pure",
     "colors": [
       {"x": 0.4228, "y": 0.4112, "brightness": 87.01},
       {"x": 0.4832, "y": 0.4251, "brightness": 87.01},
@@ -548,6 +590,7 @@
   {
     "palette_id": "hocus_pocus",
     "name": "Hocus pocus",
+    "category": "Halloween",
     "colors": [
       {"x": 0.1969, "y": 0.0688, "brightness": 45.28},
       {"x": 0.5938, "y": 0.261, "brightness": 45.28},
@@ -561,6 +604,7 @@
   {
     "palette_id": "honolulu",
     "name": "Honolulu",
+    "category": "Cozy",
     "colors": [
       {"x": 0.6364, "y": 0.2963, "brightness": 39.37},
       {"x": 0.5753, "y": 0.3275, "brightness": 39.37},
@@ -574,6 +618,7 @@
   {
     "palette_id": "horizon",
     "name": "Horizon",
+    "category": "Sunrise",
     "colors": [
       {"x": 0.1731, "y": 0.1978, "brightness": 50.39},
       {"x": 0.5182, "y": 0.4136, "brightness": 50.39},
@@ -587,6 +632,7 @@
   {
     "palette_id": "ibiza",
     "name": "Ibiza",
+    "category": "Party vibes",
     "colors": [
       {"x": 0.5974, "y": 0.36, "brightness": 49.0},
       {"x": 0.5713999, "y": 0.3806, "brightness": 49.0},
@@ -600,6 +646,7 @@
   {
     "palette_id": "icy_glow",
     "name": "Icy glow",
+    "category": "Winter whisper",
     "colors": [
       {"x": 0.4687, "y": 0.3722, "brightness": 59.84},
       {"x": 0.5218, "y": 0.3881, "brightness": 59.84},
@@ -613,6 +660,7 @@
   {
     "palette_id": "island_warmth",
     "name": "Island warmth",
+    "category": "Wanderlust",
     "colors": [
       {"x": 0.5491, "y": 0.3876, "brightness": 60.24},
       {"x": 0.4348, "y": 0.3526, "brightness": 60.24},
@@ -626,6 +674,7 @@
   {
     "palette_id": "jolly",
     "name": "Jolly",
+    "category": "Winter holidays",
     "colors": [
       {"x": 0.4925, "y": 0.4286, "brightness": 40.16},
       {"x": 0.5925, "y": 0.3248, "brightness": 40.16},
@@ -639,6 +688,7 @@
   {
     "palette_id": "juicy_watermelon",
     "name": "Juicy watermelon",
+    "category": "Vibrant",
     "colors": [
       {"x": 0.31448, "y": 0.4451019, "brightness": 100.0},
       {"x": 0.3512874, "y": 0.3615827, "brightness": 100.0},
@@ -652,6 +702,7 @@
   {
     "palette_id": "lake_mist",
     "name": "Lake mist",
+    "category": "Peaceful",
     "colors": [
       {"x": 0.3834999, "y": 0.3260999, "brightness": 65.0},
       {"x": 0.2263, "y": 0.2095, "brightness": 65.0},
@@ -665,6 +716,7 @@
   {
     "palette_id": "lake_placid",
     "name": "Lake Placid",
+    "category": "Dreamy",
     "colors": [
       {"x": 0.4216, "y": 0.3347, "brightness": 30.31},
       {"x": 0.5135, "y": 0.348, "brightness": 30.31},
@@ -678,6 +730,7 @@
   {
     "palette_id": "lily",
     "name": "Lily",
+    "category": "Lush",
     "colors": [
       {"x": 0.5792999, "y": 0.392, "brightness": 80.0},
       {"x": 0.5406999, "y": 0.4008, "brightness": 80.0},
@@ -691,6 +744,7 @@
   {
     "palette_id": "lovebirds",
     "name": "Lovebirds",
+    "category": "Romantic",
     "colors": [
       {"x": 0.5528, "y": 0.3806, "brightness": 39.76},
       {"x": 0.5787, "y": 0.393, "brightness": 39.76},
@@ -704,6 +758,7 @@
   {
     "palette_id": "magneto",
     "name": "Magneto",
+    "category": "Futuristic",
     "colors": [
       {"x": 0.1592999, "y": 0.1341, "brightness": 88.0},
       {"x": 0.1575, "y": 0.2128, "brightness": 88.0},
@@ -717,6 +772,7 @@
   {
     "palette_id": "majestic_morning",
     "name": "Majestic morning",
+    "category": "Dreamy",
     "colors": [
       {"x": 0.3979, "y": 0.413, "brightness": 57.09},
       {"x": 0.5471, "y": 0.3588, "brightness": 57.09},
@@ -730,6 +786,7 @@
   {
     "palette_id": "malibu_pink",
     "name": "Malibu pink",
+    "category": "Party vibes",
     "colors": [
       {"x": 0.5572999, "y": 0.3225999, "brightness": 80.0},
       {"x": 0.4547999, "y": 0.2432999, "brightness": 80.0},
@@ -743,6 +800,7 @@
   {
     "palette_id": "memento",
     "name": "Memento",
+    "category": "Luxurious",
     "colors": [
       {"x": 0.1554, "y": 0.0996, "brightness": 40.16},
       {"x": 0.1729, "y": 0.146, "brightness": 40.16},
@@ -756,6 +814,7 @@
   {
     "palette_id": "meriete",
     "name": "Meriete",
+    "category": "Lush",
     "colors": [
       {"x": 0.4636, "y": 0.4138, "brightness": 79.92},
       {"x": 0.1685, "y": 0.055, "brightness": 79.92},
@@ -769,6 +828,7 @@
   {
     "palette_id": "miami",
     "name": "Miami",
+    "category": "Race Day",
     "colors": [
       {"x": 0.5335057, "y": 0.3788891, "brightness": 75.31},
       {"x": 0.557276, "y": 0.3409164, "brightness": 75.31},
@@ -782,6 +842,7 @@
   {
     "palette_id": "midsummer_sun",
     "name": "Midsummer sun",
+    "category": "Pure",
     "colors": [
       {"x": 0.4134, "y": 0.4353, "brightness": 98.82},
       {"x": 0.4351, "y": 0.4367, "brightness": 98.82},
@@ -795,6 +856,7 @@
   {
     "palette_id": "midwinter",
     "name": "Midwinter",
+    "category": "Pure",
     "colors": [
       {"x": 0.2636, "y": 0.2755, "brightness": 88.98},
       {"x": 0.2221, "y": 0.2196, "brightness": 88.98},
@@ -808,6 +870,7 @@
   {
     "palette_id": "misty_ridge",
     "name": "Misty ridge",
+    "category": "Pure",
     "colors": [
       {"x": 0.4045819, "y": 0.3290674, "brightness": 80.0},
       {"x": 0.3793, "y": 0.3219, "brightness": 80.0},
@@ -820,6 +883,7 @@
   {
     "palette_id": "moonlight",
     "name": "Moonlight",
+    "category": "Serenity",
     "colors": [
       {"x": 0.1532, "y": 0.0476, "brightness": 20.0},
       {"x": 0.1547398, "y": 0.1073989, "brightness": 20.0},
@@ -833,6 +897,7 @@
   {
     "palette_id": "motown",
     "name": "Motown",
+    "category": "Party vibes",
     "colors": [
       {"x": 0.1496, "y": 0.2022, "brightness": 53.15},
       {"x": 0.1545, "y": 0.0715, "brightness": 53.15},
@@ -846,6 +911,7 @@
   {
     "palette_id": "mountain_breeze",
     "name": "Mountain breeze",
+    "category": "Peaceful",
     "colors": [
       {"x": 0.2361, "y": 0.2152, "brightness": 60.24},
       {"x": 0.2557, "y": 0.2325, "brightness": 60.24},
@@ -859,6 +925,7 @@
   {
     "palette_id": "narcissa",
     "name": "Narcissa",
+    "category": "Refreshing",
     "colors": [
       {"x": 0.5916, "y": 0.3833, "brightness": 90.16},
       {"x": 0.485, "y": 0.4543, "brightness": 90.16},
@@ -872,6 +939,7 @@
   {
     "palette_id": "nebula",
     "name": "Nebula",
+    "category": "Serenity",
     "colors": [
       {"x": 0.3742999, "y": 0.2727, "brightness": 24.0},
       {"x": 0.3160999, "y": 0.2306, "brightness": 24.0},
@@ -885,6 +953,7 @@
   {
     "palette_id": "nighttime",
     "name": "Nighttime",
+    "category": "Daily",
     "colors": [
       {"x": 0.6583429, "y": 0.3021202, "brightness": 6.35},
       {"x": 0.6449486, "y": 0.3287721, "brightness": 6.35},
@@ -898,6 +967,7 @@
   {
     "palette_id": "november_haze",
     "name": "November haze",
+    "category": "Dreamy",
     "colors": [
       {"x": 0.242, "y": 0.1755, "brightness": 55.12},
       {"x": 0.518, "y": 0.41, "brightness": 55.12},
@@ -911,6 +981,7 @@
   {
     "palette_id": "nutcracker",
     "name": "Nutcracker",
+    "category": "Winter holidays",
     "colors": [
       {"x": 0.1593, "y": 0.2346, "brightness": 40.16},
       {"x": 0.445, "y": 0.448, "brightness": 40.16},
@@ -924,6 +995,7 @@
   {
     "palette_id": "ocean_dawn",
     "name": "Ocean dawn",
+    "category": "Peaceful",
     "colors": [
       {"x": 0.3687999, "y": 0.3106, "brightness": 84.0},
       {"x": 0.4415999, "y": 0.3743, "brightness": 84.0},
@@ -937,6 +1009,7 @@
   {
     "palette_id": "ocean_escape",
     "name": "Ocean escape",
+    "category": "Wanderlust",
     "colors": [
       {"x": 0.2855, "y": 0.4152, "brightness": 100.0},
       {"x": 0.3323, "y": 0.3538, "brightness": 100.0},
@@ -950,6 +1023,7 @@
   {
     "palette_id": "orange_fields",
     "name": "Orange fields",
+    "category": "Lush",
     "colors": [
       {"x": 0.5628, "y": 0.3479, "brightness": 80.0},
       {"x": 0.5700922, "y": 0.3994896, "brightness": 80.0},
@@ -963,6 +1037,7 @@
   {
     "palette_id": "osaka",
     "name": "Osaka",
+    "category": "Party vibes",
     "colors": [
       {"x": 0.6258, "y": 0.3652, "brightness": 36.22},
       {"x": 0.5532, "y": 0.2547, "brightness": 36.22},
@@ -976,6 +1051,7 @@
   {
     "palette_id": "painted_sky",
     "name": "Painted sky",
+    "category": "Lush",
     "colors": [
       {"x": 0.391, "y": 0.251, "brightness": 79.92},
       {"x": 0.2214, "y": 0.1211, "brightness": 79.92},
@@ -989,6 +1065,7 @@
   {
     "palette_id": "palm_beach",
     "name": "Palm Beach",
+    "category": "Dreamy",
     "colors": [
       {"x": 0.2007, "y": 0.3417998, "brightness": 38.0},
       {"x": 0.2576, "y": 0.3184998, "brightness": 38.0},
@@ -1002,6 +1079,7 @@
   {
     "palette_id": "pandemonium",
     "name": "Pandemonium",
+    "category": "Halloween",
     "colors": [
       {"x": 0.164647, "y": 0.0531438, "brightness": 50.0},
       {"x": 0.1826937, "y": 0.0708295, "brightness": 50.0},
@@ -1015,6 +1093,7 @@
   {
     "palette_id": "pensive",
     "name": "Pensive",
+    "category": "Dreamy",
     "colors": [
       {"x": 0.5412999, "y": 0.3873, "brightness": 56.0},
       {"x": 0.5560999, "y": 0.3443, "brightness": 56.0},
@@ -1028,6 +1107,7 @@
   {
     "palette_id": "phantom",
     "name": "Phantom",
+    "category": "Halloween",
     "colors": [
       {"x": 0.2258, "y": 0.3244, "brightness": 40.16},
       {"x": 0.5217, "y": 0.3592, "brightness": 40.16},
@@ -1041,6 +1121,7 @@
   {
     "palette_id": "precious",
     "name": "Precious",
+    "category": "Refreshing",
     "colors": [
       {"x": 0.3904, "y": 0.4335999, "brightness": 80.0},
       {"x": 0.4383999, "y": 0.3976, "brightness": 80.0},
@@ -1054,6 +1135,7 @@
   {
     "palette_id": "promise",
     "name": "Promise",
+    "category": "Romantic",
     "colors": [
       {"x": 0.1918, "y": 0.2296, "brightness": 50.39},
       {"x": 0.512, "y": 0.318, "brightness": 50.39},
@@ -1067,6 +1149,7 @@
   {
     "palette_id": "pumpkin_patch",
     "name": "Pumpkin patch",
+    "category": "Rustic",
     "colors": [
       {"x": 0.2256, "y": 0.3165, "brightness": 44.49},
       {"x": 0.5374, "y": 0.3713, "brightness": 44.49},
@@ -1080,6 +1163,7 @@
   {
     "palette_id": "pumpkin_spice",
     "name": "Pumpkin spice",
+    "category": "Rustic",
     "colors": [
       {"x": 0.5414, "y": 0.3972, "brightness": 70.08},
       {"x": 0.5167, "y": 0.4023, "brightness": 70.08},
@@ -1093,6 +1177,7 @@
   {
     "palette_id": "resplendent",
     "name": "Resplendent",
+    "category": "Luxurious",
     "colors": [
       {"x": 0.4105, "y": 0.2205, "brightness": 30.31},
       {"x": 0.5124, "y": 0.3609, "brightness": 30.31},
@@ -1106,6 +1191,7 @@
   {
     "palette_id": "rio",
     "name": "Rio",
+    "category": "Party vibes",
     "colors": [
       {"x": 0.4692, "y": 0.4536, "brightness": 79.92},
       {"x": 0.5353, "y": 0.2909, "brightness": 79.92},
@@ -1119,6 +1205,7 @@
   {
     "palette_id": "rolling_hills",
     "name": "Rolling hills",
+    "category": "Cozy",
     "colors": [
       {"x": 0.5241999, "y": 0.4027, "brightness": 45.0},
       {"x": 0.5014999, "y": 0.401, "brightness": 45.0},
@@ -1132,6 +1219,7 @@
   {
     "palette_id": "rome",
     "name": "Rome",
+    "category": "Wanderlust",
     "colors": [
       {"x": 0.3008, "y": 0.3836, "brightness": 88.98},
       {"x": 0.4191, "y": 0.3684, "brightness": 88.98},
@@ -1145,6 +1233,7 @@
   {
     "palette_id": "rosy_sparkle",
     "name": "Rosy sparkle",
+    "category": "Winter holidays",
     "colors": [
       {"x": 0.4949, "y": 0.3565, "brightness": 38.19},
       {"x": 0.4366, "y": 0.3393, "brightness": 38.19},
@@ -1158,6 +1247,7 @@
   {
     "palette_id": "ruby_glow",
     "name": "Ruby glow",
+    "category": "Cozy",
     "colors": [
       {"x": 0.3825999, "y": 0.3117, "brightness": 40.0},
       {"x": 0.4188999, "y": 0.3030999, "brightness": 40.0},
@@ -1171,6 +1261,7 @@
   {
     "palette_id": "ruby_romance",
     "name": "Ruby romance",
+    "category": "Romantic",
     "colors": [
       {"x": 0.6488, "y": 0.2876, "brightness": 45.28},
       {"x": 0.5417, "y": 0.3551, "brightness": 45.28},
@@ -1184,6 +1275,7 @@
   {
     "palette_id": "sailing_away",
     "name": "Sailing away",
+    "category": "Peaceful",
     "colors": [
       {"x": 0.4081, "y": 0.3467, "brightness": 82.68},
       {"x": 0.3819, "y": 0.3588, "brightness": 82.68},
@@ -1197,6 +1289,7 @@
   {
     "palette_id": "santorini",
     "name": "Santorini",
+    "category": "Wanderlust",
     "colors": [
       {"x": 0.2443032, "y": 0.2784494, "brightness": 79.61},
       {"x": 0.3374746, "y": 0.3508083, "brightness": 79.61},
@@ -1210,6 +1303,7 @@
   {
     "palette_id": "sao_paulo",
     "name": "São Paulo",
+    "category": "Race Day",
     "colors": [
       {"x": 0.1934, "y": 0.4537, "brightness": 75.59},
       {"x": 0.1859, "y": 0.2404, "brightness": 75.59},
@@ -1223,6 +1317,7 @@
   {
     "palette_id": "savanna_sunset",
     "name": "Savanna sunset",
+    "category": "Cozy",
     "colors": [
       {"x": 0.644, "y": 0.3348, "brightness": 58.0},
       {"x": 0.5862, "y": 0.3575, "brightness": 58.0},
@@ -1236,6 +1331,7 @@
   {
     "palette_id": "scarlet_dream",
     "name": "Scarlet dream",
+    "category": "Luxurious",
     "colors": [
       {"x": 0.4059, "y": 0.2562, "brightness": 30.31},
       {"x": 0.5652, "y": 0.3006, "brightness": 30.31},
@@ -1249,6 +1345,7 @@
   {
     "palette_id": "shine",
     "name": "Shine",
+    "category": "Daily",
     "colors": [
       {"x": 0.4364132, "y": 0.4086951, "brightness": 100.0},
       {"x": 0.4728267, "y": 0.4173606, "brightness": 100.0},
@@ -1261,6 +1358,7 @@
   {
     "palette_id": "silent_night",
     "name": "Silent night",
+    "category": "Winter holidays",
     "colors": [
       {"x": 0.4777, "y": 0.3856, "brightness": 38.19},
       {"x": 0.4418, "y": 0.3496, "brightness": 38.19},
@@ -1274,6 +1372,7 @@
   {
     "palette_id": "silverstone",
     "name": "Silverstone",
+    "category": "Race Day",
     "colors": [
       {"x": 0.5949163, "y": 0.2738351, "brightness": 59.74},
       {"x": 0.5219747, "y": 0.3470924, "brightness": 59.74},
@@ -1287,6 +1386,7 @@
   {
     "palette_id": "singapore",
     "name": "Singapore",
+    "category": "Race Day",
     "colors": [
       {"x": 0.1645, "y": 0.1023, "brightness": 75.59},
       {"x": 0.4476, "y": 0.4542, "brightness": 75.59},
@@ -1300,6 +1400,7 @@
   {
     "palette_id": "sleepy",
     "name": "Sleepy",
+    "category": "Daily",
     "colors": [
       {"x": 0.6444, "y": 0.3207, "brightness": 25.29},
       {"x": 0.6202736, "y": 0.3250332, "brightness": 25.29},
@@ -1313,6 +1414,7 @@
   {
     "palette_id": "smitten",
     "name": "Smitten",
+    "category": "Romantic",
     "colors": [
       {"x": 0.4746, "y": 0.2932, "brightness": 60.24},
       {"x": 0.5347, "y": 0.3333, "brightness": 60.24},
@@ -1326,6 +1428,7 @@
   {
     "palette_id": "snow_capped",
     "name": "Snow capped",
+    "category": "Winter whisper",
     "colors": [
       {"x": 0.4291, "y": 0.3163, "brightness": 55.12},
       {"x": 0.1986, "y": 0.2219, "brightness": 55.12},
@@ -1339,6 +1442,7 @@
   {
     "palette_id": "snow_sparkle",
     "name": "Snow sparkle",
+    "category": "Winter holidays",
     "colors": [
       {"x": 0.1623, "y": 0.4022, "brightness": 39.76},
       {"x": 0.1838, "y": 0.1204, "brightness": 39.76},
@@ -1352,6 +1456,7 @@
   {
     "palette_id": "soho",
     "name": "Soho",
+    "category": "Futuristic",
     "colors": [
       {"x": 0.586541, "y": 0.2574681, "brightness": 62.0},
       {"x": 0.5115, "y": 0.3625, "brightness": 62.0},
@@ -1365,6 +1470,7 @@
   {
     "palette_id": "spellbound",
     "name": "Spellbound",
+    "category": "Halloween",
     "colors": [
       {"x": 0.5447, "y": 0.4186, "brightness": 50.0},
       {"x": 0.222, "y": 0.5446, "brightness": 50.0},
@@ -1378,6 +1484,7 @@
   {
     "palette_id": "spring_blossom",
     "name": "Spring blossom",
+    "category": "Peaceful",
     "colors": [
       {"x": 0.3517, "y": 0.3154, "brightness": 60.24},
       {"x": 0.3744, "y": 0.2692, "brightness": 60.24},
@@ -1391,6 +1498,7 @@
   {
     "palette_id": "spring_lake",
     "name": "Spring lake",
+    "category": "Pure",
     "colors": [
       {"x": 0.3351, "y": 0.425, "brightness": 95.0},
       {"x": 0.3414, "y": 0.3867999, "brightness": 95.0},
@@ -1404,6 +1512,7 @@
   {
     "palette_id": "stadium",
     "name": "Stadium",
+    "category": "Sports live",
     "colors": [
       {"x": 0.2516, "y": 0.3838, "brightness": 73.23},
       {"x": 0.3838, "y": 0.5386, "brightness": 73.23},
@@ -1417,6 +1526,7 @@
   {
     "palette_id": "starlight",
     "name": "Starlight",
+    "category": "Serenity",
     "colors": [
       {"x": 0.4386999, "y": 0.3739, "brightness": 24.0},
       {"x": 0.4227999, "y": 0.3349, "brightness": 24.0},
@@ -1430,6 +1540,7 @@
   {
     "palette_id": "still_waters",
     "name": "Still waters",
+    "category": "Dreamy",
     "colors": [
       {"x": 0.4247, "y": 0.3033, "brightness": 68.11},
       {"x": 0.3115, "y": 0.2261, "brightness": 68.11},
@@ -1443,6 +1554,7 @@
   {
     "palette_id": "storybook",
     "name": "Storybook",
+    "category": "Daily",
     "colors": [
       {"x": 0.4368981, "y": 0.4085601, "brightness": 69.58},
       {"x": 0.4600583, "y": 0.4149725, "brightness": 69.58},
@@ -1456,6 +1568,7 @@
   {
     "palette_id": "summer_splash",
     "name": "Summer splash",
+    "category": "Vibrant",
     "colors": [
       {"x": 0.4516, "y": 0.2303, "brightness": 75.2},
       {"x": 0.3865, "y": 0.3606, "brightness": 75.2},
@@ -1469,6 +1582,7 @@
   {
     "palette_id": "sunday_morning",
     "name": "Sunday morning",
+    "category": "Peaceful",
     "colors": [
       {"x": 0.3754, "y": 0.3602, "brightness": 68.11},
       {"x": 0.4258, "y": 0.4104, "brightness": 68.11},
@@ -1482,6 +1596,7 @@
   {
     "palette_id": "sundown",
     "name": "Sundown",
+    "category": "Dreamy",
     "colors": [
       {"x": 0.5549999, "y": 0.3606, "brightness": 50.0},
       {"x": 0.4847999, "y": 0.3887, "brightness": 50.0},
@@ -1495,6 +1610,7 @@
   {
     "palette_id": "sunflare",
     "name": "Sunflare",
+    "category": "Sunrise",
     "colors": [
       {"x": 0.2031, "y": 0.2342, "brightness": 79.92},
       {"x": 0.481, "y": 0.4134, "brightness": 79.92},
@@ -1508,6 +1624,7 @@
   {
     "palette_id": "sunset_allure",
     "name": "Sunset allure",
+    "category": "Romantic",
     "colors": [
       {"x": 0.2394, "y": 0.1596, "brightness": 41.73},
       {"x": 0.5881, "y": 0.3451, "brightness": 41.73},
@@ -1521,6 +1638,7 @@
   {
     "palette_id": "suzuka",
     "name": "Suzuka",
+    "category": "Race Day",
     "colors": [
       {"x": 0.2242, "y": 0.0946, "brightness": 64.57},
       {"x": 0.4485, "y": 0.3245, "brightness": 64.57},
@@ -1534,6 +1652,7 @@
   {
     "palette_id": "toil_and_trouble",
     "name": "Toil and trouble",
+    "category": "Halloween",
     "colors": [
       {"x": 0.6898, "y": 0.3075, "brightness": 44.88},
       {"x": 0.6236, "y": 0.3551, "brightness": 44.88},
@@ -1547,6 +1666,7 @@
   {
     "palette_id": "tokyo",
     "name": "Tokyo",
+    "category": "Party vibes",
     "colors": [
       {"x": 0.1752999, "y": 0.0584999, "brightness": 47.0},
       {"x": 0.1561618, "y": 0.1626202, "brightness": 47.0},
@@ -1560,6 +1680,7 @@
   {
     "palette_id": "trick_or_treat",
     "name": "Trick or treat",
+    "category": "Halloween",
     "colors": [
       {"x": 0.6049, "y": 0.3396, "brightness": 55.12},
       {"x": 0.1544, "y": 0.0725, "brightness": 55.12},
@@ -1573,6 +1694,7 @@
   {
     "palette_id": "tropical_twilight",
     "name": "Tropical twilight",
+    "category": "Cozy",
     "colors": [
       {"x": 0.363, "y": 0.2716, "brightness": 44.09},
       {"x": 0.4731, "y": 0.3723, "brightness": 44.09},
@@ -1586,6 +1708,7 @@
   {
     "palette_id": "tyrell",
     "name": "Tyrell",
+    "category": "Futuristic",
     "colors": [
       {"x": 0.2267, "y": 0.0832, "brightness": 50.39},
       {"x": 0.37, "y": 0.2328, "brightness": 50.39},
@@ -1599,6 +1722,7 @@
   {
     "palette_id": "under_the_tree",
     "name": "Under the tree",
+    "category": "Winter holidays",
     "colors": [
       {"x": 0.6777, "y": 0.3085, "brightness": 40.16},
       {"x": 0.189, "y": 0.5037, "brightness": 40.16},
@@ -1612,6 +1736,7 @@
   {
     "palette_id": "unwind",
     "name": "Unwind",
+    "category": "Daily",
     "colors": [
       {"x": 0.579569, "y": 0.3786678, "brightness": 44.75},
       {"x": 0.5594366, "y": 0.4007643, "brightness": 44.75},
@@ -1625,6 +1750,7 @@
   {
     "palette_id": "valley_dawn",
     "name": "Valley dawn",
+    "category": "Sunrise",
     "colors": [
       {"x": 0.1862, "y": 0.216, "brightness": 70.08},
       {"x": 0.494, "y": 0.4139, "brightness": 70.08},
@@ -1638,6 +1764,7 @@
   {
     "palette_id": "vapor_wave",
     "name": "Vapor wave",
+    "category": "Futuristic",
     "colors": [
       {"x": 0.1782999, "y": 0.1211999, "brightness": 78.0},
       {"x": 0.2299, "y": 0.0861999, "brightness": 78.0},
@@ -1651,6 +1778,7 @@
   {
     "palette_id": "warm_embrace",
     "name": "Warm embrace",
+    "category": "Cozy",
     "colors": [
       {"x": 0.5734, "y": 0.327, "brightness": 40.16},
       {"x": 0.5496, "y": 0.3804, "brightness": 40.16},
@@ -1664,6 +1792,7 @@
   {
     "palette_id": "winter_beauty",
     "name": "Winter beauty",
+    "category": "Lush",
     "colors": [
       {"x": 0.4216, "y": 0.4437, "brightness": 79.92},
       {"x": 0.3281, "y": 0.4921, "brightness": 79.92},
@@ -1677,6 +1806,7 @@
   {
     "palette_id": "winter_mountain",
     "name": "Winter mountain",
+    "category": "Pure",
     "colors": [
       {"x": 0.293, "y": 0.3236, "brightness": 88.19},
       {"x": 0.2484, "y": 0.3089, "brightness": 88.19},
@@ -1690,6 +1820,7 @@
   {
     "palette_id": "witching_hour",
     "name": "Witching hour",
+    "category": "Halloween",
     "colors": [
       {"x": 0.5259, "y": 0.348, "brightness": 45.28},
       {"x": 0.5893, "y": 0.3531, "brightness": 45.28},
@@ -1703,6 +1834,7 @@
   {
     "palette_id": "woodland_toadstool",
     "name": "Woodland toadstool",
+    "category": "Rustic",
     "colors": [
       {"x": 0.6358, "y": 0.313, "brightness": 80.31},
       {"x": 0.4551, "y": 0.4043, "brightness": 80.31},
@@ -1716,6 +1848,7 @@
   {
     "palette_id": "zandvoort",
     "name": "Zandvoort",
+    "category": "Race Day",
     "colors": [
       {"x": 0.1621, "y": 0.1817, "brightness": 84.65},
       {"x": 0.5462, "y": 0.3602, "brightness": 84.65},

@@ -36,7 +36,11 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser, async_mock_service
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from custom_components.zha_scenes.builtin import HUE_EFFECTS, STANDARD_SCENES
+from custom_components.zha_scenes.builtin import (
+    HUE_EFFECTS,
+    PALETTE_CATEGORIES,
+    STANDARD_SCENES,
+)
 from custom_components.zha_scenes.const import CONF_ZONES, DEFAULT_EFFECT_SPEED, DOMAIN
 from custom_components.zha_scenes.dashboard import (
     ERR_INVALID,
@@ -1727,6 +1731,35 @@ async def test_library_catalog_order_fields_and_smart_slots(
         _error(await _send(reader, type=f"{DOMAIN}/library", zone_id="999999"))
         == websocket_api.ERR_NOT_FOUND
     )
+
+
+async def test_library_palette_categories(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    clients: dict[str, Any],
+) -> None:
+    """library exposes palette_categories and category on every built-in palette only."""
+    reader = clients["reader"]
+    for msg in ({"type": f"{DOMAIN}/library"}, {"type": f"{DOMAIN}/library", "zone_id": ZONE_ID}):
+        reply = await _send(reader, **msg)
+        assert _error(reply) is None
+        result = reply["result"]
+        assert result["palette_categories"] == list(PALETTE_CATEGORIES)
+
+        scenes = result["scenes"]
+        by_key = {item["key"]: item for item in scenes}
+        builtins = [
+            item for item in scenes if item["kind"] == "palette" and item["source"] == "builtin"
+        ]
+        assert len(builtins) == 133
+        assert {item["category"] for item in builtins} == set(PALETTE_CATEGORIES)
+        assert by_key["miami"]["category"] == "Race Day"
+        assert by_key["malibu_pink"]["category"] == "Party vibes"
+        assert by_key["savanna_sunset"]["category"] == "Cozy"
+        assert by_key["stadium"]["category"] == "Sports live"
+
+        for non_builtin in ("custom:a", "custom:b", "relax", "candle", "natural_light"):
+            assert "category" not in by_key[non_builtin]
 
 
 async def test_set_zone_scenes_errors_and_smart_schedule_guard(

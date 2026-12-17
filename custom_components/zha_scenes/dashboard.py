@@ -36,7 +36,7 @@ from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.ulid import ulid_now
 import probatio as vol
 
-from .builtin import HUE_EFFECTS, SMART_SCENES, STANDARD_SCENES
+from .builtin import HUE_EFFECTS, PALETTE_CATEGORIES, SMART_SCENES, STANDARD_SCENES
 from .const import (
     DEFAULT_SPEED,
     DOMAIN,
@@ -1555,6 +1555,8 @@ def _scene_entry(
         payload["speed"] = palette.speed
         if palette.colors:
             payload["xy_colors"] = [[color.x, color.y] for color in palette.colors]
+        if palette.source is PaletteSource.BUILTIN and palette.category:
+            payload["category"] = palette.category
     return payload
 
 
@@ -1562,10 +1564,11 @@ def _scene_entry(
 def _build_library(manager: ZhaScenesManager, zone: ZoneConfig | None) -> dict[str, Any]:
     """Assemble the `zha_scenes/library` response payload."""
     return {
+        "palette_categories": list(PALETTE_CATEGORIES),
         "scenes": [
             _scene_entry(manager, zone, kind, key, label)
             for kind, key, label in manager.available_scene_options()
-        ]
+        ],
     }
 
 

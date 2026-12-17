@@ -6,12 +6,15 @@ import json
 
 from homeassistant.core import HomeAssistant
 from homeassistant.util import slugify
+import pytest
 
 from custom_components.zha_scenes.builtin import (
     HUE_EFFECTS,
+    PALETTE_CATEGORIES,
     PALETTES_FILE,
     SMART_SCENES,
     STANDARD_SCENES,
+    _parse_builtin_palette,
     async_builtin_palettes,
     async_scene_names,
 )
@@ -22,6 +25,8 @@ from custom_components.zha_scenes.models import (
     SMART_SCENE_KEYS,
     STANDARD_SCENE_KEYS,
     EffectColorChip,
+    Palette,
+    PaletteColor,
     PaletteSource,
     SmartSceneSlot,
     TimeSlotKind,
@@ -67,6 +72,59 @@ async def test_builtin_palettes(hass: HomeAssistant) -> None:
         assert 153 <= palette.color_temperature.mirek <= 500
         assert 0 < palette.color_temperature.brightness <= 100
     assert palettes["babys_breath"].name == "Baby's breath"
+
+
+async def test_builtin_palette_categories(hass: HomeAssistant) -> None:
+    palettes = await async_builtin_palettes(hass)
+
+    assert len(PALETTE_CATEGORIES) == 21
+    assert len(set(PALETTE_CATEGORIES)) == 21
+    assert len(palettes) == 133
+
+    categories_used = {palette.category for palette in palettes.values()}
+    assert categories_used == set(PALETTE_CATEGORIES)
+    for palette in palettes.values():
+        assert isinstance(palette.category, str)
+        assert palette.category in PALETTE_CATEGORIES
+
+    assert palettes["miami"].category == "Race Day"
+    assert palettes["malibu_pink"].category == "Party vibes"
+    assert palettes["savanna_sunset"].category == "Cozy"
+    assert palettes["stadium"].category == "Sports live"
+
+
+def test_builtin_palette_category_validation_and_model_roundtrip() -> None:
+    base = {
+        "palette_id": "test_palette",
+        "name": "Test palette",
+        "colors": [{"x": 0.5, "y": 0.4, "brightness": 80.0}],
+        "speed": 0.5,
+    }
+    for bad in (
+        base,
+        {**base, "category": ""},
+        {**base, "category": None},
+        {**base, "category": 123},
+        {**base, "category": "Not A Real Category"},
+    ):
+        with pytest.raises(ValueError, match="Invalid category"):
+            _parse_builtin_palette(bad)
+
+    custom = Palette(
+        "custom:plain",
+        "Plain",
+        PaletteSource.CUSTOM,
+        [PaletteColor(0.5, 0.4, 80.0)],
+        0.5,
+    )
+    assert custom.category == ""
+    assert "category" not in custom.to_dict()
+    assert Palette.from_dict(custom.to_dict()) == custom
+
+    categorized = _parse_builtin_palette({**base, "category": "Cozy"})
+    assert categorized.category == "Cozy"
+    assert categorized.to_dict()["category"] == "Cozy"
+    assert Palette.from_dict(categorized.to_dict()) == categorized
 
 
 def test_standard_scenes() -> None:
