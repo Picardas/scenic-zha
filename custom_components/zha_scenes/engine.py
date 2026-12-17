@@ -818,17 +818,20 @@ class SceneEngine:
         zone: ZoneConfig,
         payloads: Sequence[tuple[Lamp, bytes]],
         assume_levels: Mapping[str, int],
+        *,
+        groupcast: bool = True,
     ) -> list[Lamp]:
         """
         Start a native Hue effect on the zone's Hue effects lamps.
 
-        Sends one groupcast when the zone has a group and every lamp takes the same payload,
-        or concurrent unicasts per lamp otherwise, then assumes each started lamp's level in
-        Home Assistant.
+        Sends one groupcast when `groupcast` is True, the zone has a group and every lamp takes
+        the same payload, or concurrent unicasts per lamp otherwise, then assumes each started
+        lamp's level in Home Assistant.
 
         :param zone: Target zone.
         :param payloads: Lamps with the `0xFC03` cluster and their encoded effect payloads.
         :param assume_levels: Level 1..254 to show per lamp IEEE.
+        :param groupcast: Whether to groupcast to the zone's group when eligible.
         :return: Lamps whose unicast effect command failed.
         :raises TransportError: The groupcast failed, or every unicast failed.
         """
@@ -836,7 +839,7 @@ class SceneEngine:
             return []
         distinct = {payload for _, payload in payloads}
         async with self._locks[zone.zone_id]:
-            if zone.group_id is not None and len(distinct) == 1:
+            if groupcast and zone.group_id is not None and len(distinct) == 1:
                 await self._transport.async_group_command(
                     zone.group_id,
                     CLUSTER_HUE_EFFECTS,

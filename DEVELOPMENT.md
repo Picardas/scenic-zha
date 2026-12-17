@@ -295,11 +295,17 @@ command `0x00` (manufacturer `0x100B`). The payload starts with a little-endian 
 followed by fields in fixed bit order: on (`0x0001`, 1 byte), brightness (`0x0002`, 1 byte clamped
 `1..254`), colour temperature in mired (`0x0004`, `<H`), CIE xy scaled to `0xFFFF` (`0x0008`, `<HH`),
 fade in 1/10 s (`0x0010`, `<H`), effect id (`0x0020`, 1 byte) and effect speed (`0x0080`, 1 byte
-`0..255`). Omitting the speed flag lets the lamp keep its native default speed.
+`0..255`). Normal activations always send `_STATE_EFFECT_SPEED` (`0x0080`) — resolving explicit `speed`
+first, then saved per-zone `ZoneConfig.effect_settings`, then `HueEffect.default_speed` (`DEFAULT_EFFECT_SPEED = 0.5`,
+encoded as `0x80` to match the Hue Bridge midpoint rather than letting the lamp stay unthrottled); low-level
+`hue_effect_payload(..., speed=None)` still omits `0x0080` when called directly.
 
 Each effect defines 1 to 4 Bridge-captured colour presets (`HUE_EFFECTS` in `builtin.py`), selected via
-optional `color_preset` (1-based, defaulting to preset 1). Colour-temperature-only Hue lamps receive
-`mireds` presets and omit colour on xy-only presets; plain dimmable Hue lamps omit colour altogether.
+optional `color_preset` (1-based, defaulting to the zone's saved `effect_settings` preset or `1`).
+Colour-temperature-only Hue lamps receive `mireds` presets and omit colour on xy-only presets; plain dimmable Hue lamps omit colour altogether.
+Zone preferences in `ZoneConfig.effect_settings` are pruned automatically when an effect is removed in
+`set_zone_scenes` or the options flow, and can be updated without reloading via `zha_scenes/save_effect_settings`
+(preserving any uniform manual dim brightness when re-applying an already active effect).
 When a group zone's Hue effects lamps share one identical payload, `SceneEngine.async_start_effect` sends
 one groupcast; otherwise it unicasts per lamp. Lamps without `0xFC03` fall back to static `light.turn_on`.
 
@@ -443,7 +449,10 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   is absent; multi-lamp zone bars scale currently-on dimmable lamps proportionally via
   `scaleBrightnessProportional` using active-set water-filling with a 255 cap, per-lamp collars (Signify `2`,
   non-Signify `3` unless already dimmer), baseline preservation across clips, and a single-groupcast fast
-  path when all available members are on and share a target brightness), `zha-scenes-scene-tile`,
+  path when all available members are on and share a target brightness), `zha-scenes-effect-bar` (inline
+  colour-preset chips, 0–100% speed slider mapped to each effect's `[min_speed, max_speed]` Hue window, and
+  reset shown whenever an effect is active in the zone),
+  `zha-scenes-scene-tile` (displaying the active colour preset swatch for effects),
   `zha-scenes-scene-editor`, and the reusable card `custom:zha-scenes-light-card` (`ZhaScenesLightCard` +
   `ZhaScenesLightCardEditor`).
 - **Storage & options:** `.storage/zha_scenes` gains the additive `fork_dashboard` key (`{"added": bool,
@@ -456,7 +465,7 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
 - **WebSocket API (`zha_scenes/*`):**
   - `zha_scenes/config` (any authenticated user): returns `add_dashboard` and per-zone metadata, lamps,
     and scenes (including icon, `rgb_colors`, `xy_colors` on palettes with stops, `brightness`, `speed`,
-    and smart-scene `slot_key`/`slot_label`).
+    effect `chips`/`color_preset`/`speed`/`default_speed`/`min_speed`/`max_speed`, and smart-scene `slot_key`/`slot_label`).
   - `zha_scenes/subscribe` (any authenticated user): pushes `layouts`, `smart_slots`, and `zone_scenes`,
     updating on layout changes, library/entry changes, `SIGNAL_SMART_SCENE_SLOT`, and a timer scheduled at
     the earliest inactive smart-scene boundary across zones.
@@ -479,6 +488,10 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     in-dashboard palette & saved-scene CRUD with live preview (connection-owned snapshots restored on
     close and discarded on activation), CIE xy preservation, smart-schedule delete guards (`scene_in_use`),
     and reload-free option persistence.
+  - `zha_scenes/save_effect_settings` (zone control via `_may_control_zone`): saves optional per-zone
+    `color_preset` and `speed` overrides (or resets to defaults with `None`) in `CONF_ZONES` options under
+    `self._locks[zone_id]` without reloading, pushes updated `zone_scenes`, and when `apply=True` starts
+    or updates the effect on the zone's lights while preserving uniform manual dim levels.
 
 ## Tests and checks
 

@@ -15,9 +15,10 @@ from custom_components.zha_scenes.builtin import (
     async_builtin_palettes,
     async_scene_names,
 )
-from custom_components.zha_scenes.const import MIN_PALETTE_COLORS
+from custom_components.zha_scenes.const import DEFAULT_EFFECT_SPEED, MIN_PALETTE_COLORS
 from custom_components.zha_scenes.models import (
     EFFECT_KEYS,
+    MAX_EFFECT_COLOR_PRESETS,
     SMART_SCENE_KEYS,
     STANDARD_SCENE_KEYS,
     EffectColorChip,
@@ -107,8 +108,25 @@ def test_hue_effects() -> None:
         ("opal", EFFECT_OPAL, 100.0, 2),
     ]
     for effect in HUE_EFFECTS.values():
+        assert effect.default_speed == DEFAULT_EFFECT_SPEED
+        assert 0.0 <= effect.min_speed <= effect.default_speed <= effect.max_speed <= 1.0
+        assert effect.max_speed > effect.min_speed
+        assert 1 <= len(effect.chips) <= MAX_EFFECT_COLOR_PRESETS
         # each colour preset is either a colour or a colour temperature
         assert all((chip.xy is None) != (chip.mireds is None) for chip in effect.chips)
+    assert (
+        HUE_EFFECTS["underwater"].min_speed,
+        HUE_EFFECTS["underwater"].max_speed,
+    ) == (0.1984, 0.5)
+    assert (
+        HUE_EFFECTS["cosmos"].min_speed,
+        HUE_EFFECTS["cosmos"].max_speed,
+    ) == (0.25, 0.6151)
+    assert (
+        HUE_EFFECTS["opal"].min_speed,
+        HUE_EFFECTS["opal"].max_speed,
+    ) == (0.3889, 0.5794)
+    assert (HUE_EFFECTS["candle"].min_speed, HUE_EFFECTS["candle"].max_speed) == (0.0, 1.0)
     assert HUE_EFFECTS["candle"].chips == (
         EffectColorChip(xy=(0.4900, 0.4100)),
         EffectColorChip(xy=(0.5798, 0.3922)),

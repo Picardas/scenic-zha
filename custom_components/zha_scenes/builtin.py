@@ -108,6 +108,8 @@ HUE_EFFECTS: dict[str, HueEffect] = {
                 EffectColorChip(xy=(0.1598, 0.3048)),
                 EffectColorChip(xy=(0.2245, 0.2707)),
             ),
+            min_speed=0.1984,
+            max_speed=0.5,
         ),
         HueEffect(
             "cosmos",
@@ -119,6 +121,8 @@ HUE_EFFECTS: dict[str, HueEffect] = {
                 EffectColorChip(xy=(0.1532, 0.0476)),
                 EffectColorChip(xy=(0.2567, 0.0977)),
             ),
+            min_speed=0.25,
+            max_speed=0.6151,
         ),
         HueEffect(
             "sunbeam",
@@ -153,6 +157,8 @@ HUE_EFFECTS: dict[str, HueEffect] = {
                 EffectColorChip(xy=(0.2969, 0.2427)),
                 EffectColorChip(xy=(0.2694, 0.1039)),
             ),
+            min_speed=0.3889,
+            max_speed=0.5794,
         ),
     )
 }

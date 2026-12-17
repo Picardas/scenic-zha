@@ -8,6 +8,8 @@
 //   custom:zha-scenes-light-bar   a zone or lamp bar (slide to dim): tap to
 //                                 toggle, optional dynamic playback button,
 //                                 hold any bar for its light dialog
+//   custom:zha-scenes-effect-bar  inline preset & speed bar shown when a
+//                                 native Hue effect is active in a zone
 //   custom:zha-scenes-scene-tile  a scene tile (smart, standard, saved, effect,
 //                                 or palette) that lights up while active
 //   custom:zha-scenes-rooms       collapsible, reorderable zone blocks, each
@@ -71,6 +73,11 @@
     return shownColour(rgbs.length ? average(rgbs) : null);
   }
 
+  const rgbLuminance = (rgb) =>
+    rgb.reduce((sum, c, i) => sum + [0.2126, 0.7152, 0.0722][i] * (c / 255) ** 2.2, 0);
+
+  const chipInk = (rgb) => (rgbLuminance(shownColour(rgb)) < 0.18 ? "#fff" : "rgba(0, 0, 0, 0.87)");
+
   // How a scene tile looks, from its scene's colours (as shown): a tint that
   // runs through them, a fill for while it's on, a swatch, and the ink that
   // reads on the fill and swatch (white on dark ones).
@@ -80,13 +87,12 @@
     const last = colours.length - 1;
     const stops = (alpha, upTo) =>
       colours.map((c, i) => `rgba(${c}, ${alpha(i / last).toFixed(2)}) ${Math.round((i / last) * upTo)}%`).join(", ");
-    const luminance = average(colours).reduce((sum, c, i) => sum + [0.2126, 0.7152, 0.0722][i] * (c / 255) ** 2.2, 0);
     return {
       "--tint": `linear-gradient(115deg, ${stops((f) => 0.32 - 0.28 * f, 85)})`,
       "--fill": `linear-gradient(115deg, ${stops((f) => 1 - 0.25 * f, 100)})`,
       "--swatch": `radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.55), transparent 60%),
         conic-gradient(from 200deg, ${[...colours, colours[0]].map((c) => `rgb(${c})`).join(", ")})`,
-      "--ink": luminance < 0.18 ? "#fff" : "rgba(0, 0, 0, 0.87)",
+      "--ink": rgbLuminance(average(colours)) < 0.18 ? "#fff" : "rgba(0, 0, 0, 0.87)",
     };
   }
 
@@ -368,6 +374,7 @@
     input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; border: none; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }`;
 
   const lightBars = new Set();
+  const effectBars = new Set();
 
   // The tile last tapped per zone_id, shown optimistically until the select
   // entity reports it or PENDING_MS elapses.
@@ -378,6 +385,25 @@
     for (const bar of lightBars) {
       if (!want || String(bar._config?.zone_id ?? "") === want) bar.refreshShared();
     }
+    for (const bar of effectBars) {
+      if (!want || String(bar._config?.zone_id ?? "") === want) bar.refreshShared();
+    }
+  }
+
+  function activeZoneScene(hass, zoneId, selectEntityId, fallbackScenes = null) {
+    const zid = zoneId != null && zoneId !== "" ? String(zoneId) : "";
+    const scenes = (zid && shared.data?.zone_scenes?.[zid])
+      || (zid && findZone(lastSetup, { zone_id: zid })?.scenes)
+      || fallbackScenes
+      || [];
+    const picked = zid
+      ? pickedTiles.get(zid)
+      : (selectEntityId ? pickedTiles.get(String(selectEntityId)) : null);
+    if (picked) return scenes.find((s) => s.key === picked.scene?.key) || picked.scene || null;
+    if (!selectEntityId) return null;
+    const selectEntity = hass?.states?.[selectEntityId] || null;
+    if (!selectEntity || selectEntity.state === "unknown" || selectEntity.state === "unavailable") return null;
+    return scenes.find((s) => s.name === selectEntity.state || s.key === selectEntity.state) || null;
   }
 
   const PROP_TOLERANCE = 4;
@@ -497,19 +523,12 @@
 
     _dynamicSceneActive() {
       if (!this._config.select_entity_id) return true;
-      const zoneId = String(this._config.zone_id ?? "");
-      const picked = zoneId
-        ? pickedTiles.get(zoneId)
-        : pickedTiles.get(String(this._config.select_entity_id));
-      if (picked) return picked.scene?.kind === "palette";
-      const selectEntity = this._hass?.states[this._config.select_entity_id] || null;
-      if (!selectEntity || selectEntity.state === "unknown" || selectEntity.state === "unavailable") return false;
-      const scenes = (zoneId && shared.data?.zone_scenes?.[zoneId])
-        || (zoneId && findZone(lastSetup, { zone_id: zoneId })?.scenes)
-        || this._config.scenes
-        || [];
-      const match = scenes.find((s) => s.name === selectEntity.state || s.key === selectEntity.state);
-      return match?.kind === "palette";
+      return activeZoneScene(
+        this._hass,
+        this._config.zone_id,
+        this._config.select_entity_id,
+        this._config.scenes,
+      )?.kind === "palette";
     }
 
     set expanded(open) {
@@ -978,6 +997,307 @@
     }
   }
 
+  function effectSpeedRange(scene) {
+    const num = (v, fallback) => (typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : fallback);
+    const min = num(scene?.min_speed, 0);
+    const rawMax = num(scene?.max_speed, 1);
+    const max = rawMax > min ? rawMax : 1;
+    const minSafe = rawMax > min ? min : 0;
+    const def = Math.min(max, Math.max(minSafe, num(scene?.default_speed, 0.5)));
+    return { min: minSafe, max, def };
+  }
+
+  function speedToSliderPct(speed, range) {
+    const clamped = Math.min(range.max, Math.max(range.min, speed));
+    const span = range.max - range.min;
+    if (span <= 0) return 0;
+    return Math.max(0, Math.min(100, Math.round(((clamped - range.min) / span) * 100)));
+  }
+
+  function sliderPctToSpeed(pct, range) {
+    const clampedPct = Math.max(0, Math.min(100, Math.round(pct)));
+    if (clampedPct === speedToSliderPct(range.def, range)) return range.def;
+    const raw = range.min + (clampedPct / 100) * (range.max - range.min);
+    return Math.round(raw * 10000) / 10000;
+  }
+
+  function renderEffectChips(container, rgbs, activePreset, onSelect) {
+    container._onSelectPreset = onSelect;
+    const key = JSON.stringify(rgbs || []);
+    if (container.dataset.chipsKey !== key) {
+      container.replaceChildren();
+      container.dataset.chipsKey = key;
+      rgbs.forEach((rgb, i) => {
+        const preset = i + 1;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "effect-chip";
+        btn.dataset.preset = String(preset);
+        btn.setAttribute("aria-label", `Colour preset ${preset}`);
+        btn.title = `Colour preset ${preset}`;
+        btn.style.background = `rgb(${shownColour(rgb).join(", ")})`;
+        btn.style.color = chipInk(rgb);
+        const icon = document.createElement("ha-icon");
+        icon.setAttribute("icon", "mdi:check");
+        btn.appendChild(icon);
+        btn.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+        onActivate(btn, () => container._onSelectPreset?.(preset));
+        container.appendChild(btn);
+      });
+    }
+    for (const btn of container.querySelectorAll(".effect-chip")) {
+      const active = Number(btn.dataset.preset) === activePreset;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+  }
+
+  const EFFECT_CHIPS_CSS = `
+    .effect-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .effect-chip { width: 28px; height: 28px; padding: 0; border: none; border-radius: 50%; flex: none;
+                   cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+                   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); transition: box-shadow 140ms, transform 140ms; }
+    .effect-chip ha-icon { display: none; --mdc-icon-size: 16px; pointer-events: none; }
+    .effect-chip.active { box-shadow: 0 0 0 2px var(--ha-card-background, var(--card-background-color, #fff)), 0 0 0 4px var(--primary-color); }
+    .effect-chip.active ha-icon { display: block; }`;
+
+  // ---- Inline effect bar ---------------------------------------------------
+
+  class ZhaScenesEffectBar extends ZhaScenesCard {
+    _validate(config) {
+      if (config?.zone_id == null || config.zone_id === "") {
+        throw new Error("zone_id is required");
+      }
+      this._draggingSpeed = null;
+      this._pending = null;
+      this._reqId = 0;
+      this._lastEffectKey = null;
+      this._activeRange = null;
+      clearTimeout(this._pendingTimer);
+      this._pendingTimer = null;
+      clearTimeout(this._dragEndTimer);
+      this._dragEndTimer = null;
+    }
+
+    _watching() {
+      return [this._config.select_entity_id].filter(Boolean);
+    }
+
+    connectedCallback() {
+      effectBars.add(this);
+    }
+
+    disconnectedCallback() {
+      effectBars.delete(this);
+      clearTimeout(this._pendingTimer);
+      this._pendingTimer = null;
+      clearTimeout(this._dragEndTimer);
+      this._dragEndTimer = null;
+    }
+
+    refreshShared() {
+      this._update();
+    }
+
+    _render() {
+      this._root.innerHTML = `
+        <style>
+          ${FOCUS_CSS}
+          ${SLIDER_CSS}
+          ${EFFECT_CHIPS_CSS}
+          :host { display: block; --light-rgb: var(--rgb-primary-color, 3, 169, 244); }
+          :host([hidden]) { display: none !important; }
+          .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px;
+                 border-radius: 12px; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04); }
+          .speed-wrap { flex: 1 1 180px; min-width: 0; display: flex; align-items: center; gap: 8px; }
+          .speed-label { font-size: 12px; font-weight: 500; color: var(--secondary-text-color); white-space: nowrap; }
+          .speed-val { min-width: 34px; text-align: right; font-size: 12px; font-weight: 500;
+                       color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+          input[type="range"] { height: 28px; min-width: 72px; }
+          input[type="range"]::-webkit-slider-runnable-track { height: 8px; }
+          input[type="range"]::-webkit-slider-thumb { width: 16px; height: 16px; }
+          input[type="range"]::-moz-range-track, input[type="range"]::-moz-range-progress { height: 8px; }
+          input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; }
+          .reset-btn { border: none; background: none; font: inherit; font-size: 12px; font-weight: 500;
+                       color: var(--secondary-text-color); cursor: pointer; display: inline-flex; align-items: center;
+                       gap: 4px; padding: 4px 8px; border-radius: 14px; --mdc-icon-size: 16px; }
+          .reset-btn:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); color: var(--primary-text-color); }
+          [hidden] { display: none !important; }
+        </style>
+        <div class="bar">
+          <div class="effect-chips" role="group" aria-label="Effect colour presets"></div>
+          <div class="speed-wrap">
+            <span class="speed-label">Speed</span>
+            <input class="speed" type="range" min="0" max="100" step="1" aria-label="Effect speed">
+            <span class="speed-val"></span>
+          </div>
+          <button type="button" class="reset-btn" title="Reset preset and speed to defaults">
+            <ha-icon icon="mdi:restore"></ha-icon><span>Reset</span>
+          </button>
+        </div>`;
+
+      const $ = (sel) => this._root.querySelector(sel);
+      this._el = {
+        bar: $(".bar"),
+        chips: $(".effect-chips"),
+        slider: $(".speed"),
+        speedVal: $(".speed-val"),
+        reset: $(".reset-btn"),
+      };
+      const { slider, reset } = this._el;
+      const clearDrag = () => {
+        clearTimeout(this._dragEndTimer);
+        this._dragEndTimer = setTimeout(() => {
+          this._dragEndTimer = null;
+          if (this._draggingSpeed != null) {
+            this._draggingSpeed = null;
+            this._update();
+          }
+        }, 0);
+      };
+      slider.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+      slider.addEventListener("click", (ev) => ev.stopPropagation());
+      slider.addEventListener("input", () => {
+        clearTimeout(this._dragEndTimer);
+        this._dragEndTimer = null;
+        this._draggingSpeed = Number(slider.value);
+        this._update();
+      });
+      slider.addEventListener("pointerup", clearDrag);
+      slider.addEventListener("pointercancel", clearDrag);
+      slider.addEventListener("blur", clearDrag);
+      slider.addEventListener("change", () => {
+        clearTimeout(this._dragEndTimer);
+        this._dragEndTimer = null;
+        const pct = Math.max(0, Math.min(100, Math.round(Number(slider.value))));
+        this._draggingSpeed = null;
+        const range = this._activeRange || { min: 0, max: 1, def: 0.5 };
+        this._save({ speed: sliderPctToSpeed(pct, range) });
+      });
+      reset.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+      onActivate(reset, () => this._save({ color_preset: null, speed: null }));
+    }
+
+    async _save(patch) {
+      if (!this._hass || !this._activeKey) return;
+      const key = this._activeKey;
+      const defaultSpeed = this._activeRange?.def ?? 0.5;
+      clearTimeout(this._dragEndTimer);
+      this._dragEndTimer = null;
+      this._draggingSpeed = null;
+      const reqId = (this._reqId = (this._reqId || 0) + 1);
+      const nextPending = { ...(this._pending?.key === key ? this._pending : {}), key };
+      if ("color_preset" in patch) nextPending.color_preset = patch.color_preset == null ? 1 : patch.color_preset;
+      if ("speed" in patch) nextPending.speed = patch.speed == null ? defaultSpeed : patch.speed;
+      this._pending = nextPending;
+      clearTimeout(this._pendingTimer);
+      this._pendingTimer = setTimeout(() => {
+        if (this._reqId === reqId) {
+          this._pending = null;
+          this._update();
+        }
+      }, PENDING_MS);
+      this._update();
+
+      try {
+        await this._hass.callWS({
+          type: `${DOMAIN}/save_effect_settings`,
+          zone_id: String(this._config.zone_id),
+          effect_key: key,
+          ...patch,
+          apply: true,
+        });
+      } catch (err) {
+        if (this._reqId === reqId) {
+          clearTimeout(this._pendingTimer);
+          this._pendingTimer = null;
+          this._pending = null;
+          this._update();
+        }
+        toast(editorErrorText(err));
+      }
+    }
+
+    _update() {
+      if (!this._el) return;
+      const scene = this._hass
+        ? activeZoneScene(this._hass, this._config.zone_id, this._config.select_entity_id, this._config.scenes)
+        : null;
+      if (!scene || scene.kind !== "effect") {
+        this._activeKey = null;
+        this._lastEffectKey = null;
+        this._activeRange = null;
+        this._draggingSpeed = null;
+        if (this._pending) {
+          this._pending = null;
+          clearTimeout(this._pendingTimer);
+          this._pendingTimer = null;
+        }
+        this.hidden = true;
+        return;
+      }
+
+      if (this._lastEffectKey && this._lastEffectKey !== scene.key) {
+        this._draggingSpeed = null;
+      }
+      this._lastEffectKey = scene.key;
+      this._activeKey = scene.key;
+      const range = effectSpeedRange(scene);
+      const defaultSpeed = range.def;
+      this._activeRange = range;
+
+      const confirmedPreset = Number(scene.color_preset) || 1;
+      const confirmedSpeed = typeof scene.speed === "number" && Number.isFinite(scene.speed)
+        ? Math.min(1, Math.max(0, scene.speed))
+        : defaultSpeed;
+
+      if (this._pending) {
+        if (this._pending.key !== scene.key) {
+          this._pending = null;
+          clearTimeout(this._pendingTimer);
+          this._pendingTimer = null;
+        } else {
+          if (this._pending.color_preset != null && confirmedPreset === this._pending.color_preset) {
+            delete this._pending.color_preset;
+          }
+          if (this._pending.speed != null && Math.abs(confirmedSpeed - this._pending.speed) < 0.0005) {
+            delete this._pending.speed;
+          }
+          if (this._pending.color_preset == null && this._pending.speed == null) {
+            this._pending = null;
+            clearTimeout(this._pendingTimer);
+            this._pendingTimer = null;
+          }
+        }
+      }
+
+      const rgbs = Array.isArray(scene.rgb_colors) ? scene.rgb_colors.filter((c) => Array.isArray(c) && c.length >= 3) : [];
+      const activePreset = rgbs.length
+        ? Math.max(1, Math.min(rgbs.length, this._pending?.color_preset ?? confirmedPreset))
+        : 1;
+      const activeSpeed = this._pending?.speed ?? confirmedSpeed;
+
+      this.hidden = false;
+      const { chips, slider, speedVal, reset } = this._el;
+      chips.hidden = rgbs.length <= 1;
+      if (rgbs.length > 1) {
+        renderEffectChips(chips, rgbs, activePreset, (preset) => this._save({ color_preset: preset }));
+      }
+      const chipRgb = rgbs[activePreset - 1];
+      if (chipRgb) this.style.setProperty("--light-rgb", shownColour(chipRgb).join(", "));
+      else this.style.removeProperty("--light-rgb");
+
+      const pct = this._draggingSpeed != null
+        ? Math.max(0, Math.min(100, Math.round(this._draggingSpeed)))
+        : speedToSliderPct(activeSpeed, range);
+      if (this._draggingSpeed == null) slider.value = String(pct);
+      slider.style.setProperty("--pct", `${pct}%`);
+      speedVal.textContent = `${pct}%`;
+
+      reset.hidden = activePreset === 1 && Math.abs(activeSpeed - defaultSpeed) < 0.0005;
+    }
+  }
+
   // ---- Scene tile ----------------------------------------------------------
 
   class ZhaScenesSceneTile extends ZhaScenesCard {
@@ -1013,6 +1333,10 @@
     sceneColours() {
       const slot = this._sharedSlot();
       if (slot?.rgb_colors?.length) return slot.rgb_colors;
+      if (this._scene.kind === "effect" && Array.isArray(this._scene.rgb_colors) && this._scene.rgb_colors.length) {
+        const idx = Math.max(0, Math.min(this._scene.rgb_colors.length - 1, (Number(this._scene.color_preset) || 1) - 1));
+        return [this._scene.rgb_colors[idx]];
+      }
       return this._scene.rgb_colors;
     }
 
@@ -1497,11 +1821,12 @@
     .scenes:not(.editing) > .edit-row :is(.hint, .reset), .edit-row[hidden] { display: none; }`;
 
   function canEditScene(scene) {
-    return Boolean(scene && (scene.kind === "palette" || scene.kind === "saved"));
+    return Boolean(scene && (scene.kind === "effect" || scene.kind === "palette" || scene.kind === "saved"));
   }
 
   function editSceneLabel(scene) {
     const name = scene?.name || scene?.key || "scene";
+    if (scene?.kind === "effect") return `Adjust ${name}`;
     if (scene?.kind === "saved") return `Edit ${name}`;
     if (scene?.kind === "palette" && scene?.source === "custom") return `Edit ${name}`;
     return `Make a copy of ${name}`;
@@ -1833,7 +2158,15 @@
               for (const sub of r.sub) drawer.appendChild(this._card(sub));
               body.appendChild(drawer);
             }
-            if (Array.isArray(r.scenes)) this._sceneSet(r.id, r.scenes, body, r);
+            if (Array.isArray(r.scenes)) {
+              body.appendChild(this._card({
+                type: "custom:zha-scenes-effect-bar",
+                zone_id: r.id,
+                select_entity_id: r.select_entity_id,
+                scenes: r.head.scenes,
+              }));
+              this._sceneSet(r.id, r.scenes, body, r);
+            }
           });
         }
       }
@@ -1888,6 +2221,7 @@
       this._arrange();
       for (const el of this._blocks.values()) {
         el.querySelector(".head > zha-scenes-light-bar")?.refreshShared?.();
+        el.querySelector(".body > zha-scenes-effect-bar")?.refreshShared?.();
       }
       for (const set of this._sets.values()) {
         for (const { card } of set.tiles) card.refreshShared?.();
@@ -2026,22 +2360,41 @@
       this._selectEntityId = context?.selectEntityId || config?.select_entity_id || zone?.select_entity_id || null;
 
       const isCreate = !scene;
+      const isEditEffect = Boolean(scene && scene.kind === "effect");
       const isEditCustomPalette = Boolean(scene && scene.kind === "palette" && scene.source === "custom");
       const isCopyBuiltIn = Boolean(scene && scene.kind === "palette" && scene.source !== "custom");
       const isEditSaved = Boolean(scene && scene.kind === "saved");
       this._sceneEntityId = (isEditCustomPalette || isEditSaved) ? (scene?.scene_entity_id || null) : null;
 
       this._isCreate = isCreate;
+      this._isEditEffect = isEditEffect;
       this._isEditCustomPalette = isEditCustomPalette;
       this._isCopyBuiltIn = isCopyBuiltIn;
       this._isEditSaved = isEditSaved;
-      this._mode = isCreate ? "library" : (isEditSaved ? "saved" : "palette");
+      this._mode = isCreate ? "library" : (isEditSaved ? "saved" : (isEditEffect ? "effect" : "palette"));
       this._paletteId = isEditCustomPalette ? scene.key : null;
       this._sceneKey = isEditSaved ? scene.key : null;
       this._existingRgbs = isEditSaved && Array.isArray(scene.rgb_colors) ? scene.rgb_colors : [];
       this._name = isCopyBuiltIn
         ? `Copy of ${scene.name || scene.key}`.slice(0, 50)
         : (scene ? String(scene.name || scene.key || "").slice(0, 50) : "");
+      this._effectKey = isEditEffect ? scene.key : null;
+      this._effectIcon = isEditEffect ? (scene.icon || "mdi:shimmer") : null;
+      this._effectChips = isEditEffect && Array.isArray(scene.rgb_colors)
+        ? scene.rgb_colors.filter((c) => Array.isArray(c) && c.length >= 3)
+        : [];
+      this._effectRange = isEditEffect ? effectSpeedRange(scene) : { min: 0, max: 1, def: 0.5 };
+      this._effectDefaultSpeed = this._effectRange.def;
+      this._effectPreset = isEditEffect && this._effectChips.length
+        ? Math.max(1, Math.min(this._effectChips.length, Number(scene.color_preset) || 1))
+        : 1;
+      this._effectSpeed = isEditEffect && typeof scene.speed === "number" && Number.isFinite(scene.speed)
+        ? Math.min(1, Math.max(0, scene.speed))
+        : this._effectDefaultSpeed;
+      const activeSceneNow = isEditEffect
+        ? activeZoneScene(this._hass, this._zoneId, this._selectEntityId, zone?.scenes || (scene ? [scene] : null))
+        : null;
+      this._effectApply = Boolean(this._hasLights && isEditEffect && activeSceneNow?.key === scene.key);
       this._colours = paletteStopsFromScene(isEditCustomPalette || isCopyBuiltIn ? scene : null);
       this._speed = typeof scene?.speed === "number" && Number.isFinite(scene.speed)
         ? Math.min(1, Math.max(0, Math.round(scene.speed * 100) / 100))
@@ -2158,6 +2511,9 @@
                        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
           .lamp-dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
           .remove { padding: 6px; color: var(--secondary-text-color); }
+          ${EFFECT_CHIPS_CSS}
+          .effect-default { font-weight: 400; color: var(--secondary-text-color); }
+          .effect-reset { margin-top: 8px; }
           .error { color: var(--error-color, #db4437); font-size: 13px; min-height: 18px; margin-top: 10px; }
           .actions { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
           .actions .space { flex: 1; }
@@ -2213,6 +2569,17 @@
               <div class="live-summary"></div>
               <div class="live-lamps"></div>
             </div>
+          </div>
+          <div class="effect-section">
+            <p class="subtitle">Choose the default colour preset and animation speed for this effect in this zone.</p>
+            <div class="effect-chips-wrap">
+              <div class="label">Colour preset</div>
+              <div class="effect-chips" role="group" aria-label="Colour preset"></div>
+            </div>
+            <div class="label">Speed <span class="effect-default"></span></div>
+            <div class="row"><input class="effect-speed" type="range" min="0" max="100" step="1" aria-label="Effect speed"><span class="value effect-speed-value"></span></div>
+            <label class="check-row effect-apply"><input type="checkbox">Apply on the lights<span>· start with these settings now</span></label>
+            <button type="button" class="effect-reset"><ha-icon icon="mdi:restore"></ha-icon><span>Reset to defaults</span></button>
           </div>
           <div class="error" role="alert"></div>
           <div class="actions">
@@ -2327,6 +2694,25 @@
         this._updateSavedPreview();
       });
 
+      const effectSpeed = $(".effect-speed");
+      effectSpeed.addEventListener("input", () => {
+        this._effectSpeed = sliderPctToSpeed(Number(effectSpeed.value), this._effectRange);
+        this._clearError();
+        this._renderEffect();
+      });
+      $(".effect-apply").hidden = !this._hasLights;
+      const effectApplyInput = $(".effect-apply input");
+      effectApplyInput.checked = this._effectApply;
+      effectApplyInput.addEventListener("change", (ev) => {
+        this._effectApply = ev.target.checked;
+      });
+      onActivate($(".effect-reset"), () => {
+        this._effectPreset = 1;
+        this._effectSpeed = this._effectDefaultSpeed;
+        this._clearError();
+        this._renderEffect();
+      });
+
       const remove = $(".delete");
       remove.hidden = !isEditCustomPalette && !isEditSaved;
       remove.textContent = "Delete";
@@ -2387,6 +2773,7 @@
       if (!title) return;
       if (this._isEditCustomPalette) title.textContent = "Edit palette";
       else if (this._isEditSaved) title.textContent = "Edit saved scene";
+      else if (this._isEditEffect) title.textContent = `Adjust ${this._name || "effect"}`;
       else if (this._isCopyBuiltIn) title.textContent = "Copy palette";
       else if (this._mode === "library") title.textContent = "Add Hue scenes";
       else if (this._mode === "saved") title.textContent = "Save current lights";
@@ -2679,8 +3066,9 @@
 
     _setMode(mode, { force = false } = {}) {
       if (this._sending) return false;
-      if (mode !== "library" && mode !== "palette" && mode !== "saved") return false;
+      if (mode !== "library" && mode !== "palette" && mode !== "saved" && mode !== "effect") return false;
       if (mode === "library" && !this._isCreate) return false;
+      if (mode === "effect" && !this._isEditEffect) return false;
       if (!force && mode === this._mode) return true;
       if (!force && this._isCreate) {
         if (this._mode === "library" && this._isLibraryDirty()) {
@@ -2709,20 +3097,61 @@
         tab.classList.toggle("active", active);
         tab.setAttribute("aria-selected", String(active));
       }
-      root.querySelector(".swatch-icon").hidden = mode !== "library";
-      root.querySelector(".field").hidden = mode === "library";
+      const swatchIcon = root.querySelector(".swatch-icon");
+      if (mode === "library") {
+        swatchIcon.setAttribute("icon", "mdi:palette-swatch-variant");
+        swatchIcon.hidden = false;
+      } else if (mode === "effect") {
+        swatchIcon.setAttribute("icon", this._effectIcon || "mdi:shimmer");
+        swatchIcon.hidden = false;
+      } else {
+        swatchIcon.hidden = true;
+      }
+      root.querySelector(".field").hidden = mode === "library" || mode === "effect";
       root.querySelector(".library-section").hidden = mode !== "library";
       root.querySelector(".palette-section").hidden = mode !== "palette";
       root.querySelector(".saved-section").hidden = mode !== "saved";
+      root.querySelector(".effect-section").hidden = mode !== "effect";
       if (mode === "library") {
         this._updateLibrarySummary();
         this._updateLibrarySwatch();
       } else if (mode === "palette") {
         this._showValues();
+      } else if (mode === "effect") {
+        this._renderEffect();
       } else {
         this._updateSavedPreview();
       }
       return true;
+    }
+
+    _renderEffect() {
+      const root = this.shadowRoot;
+      if (!root || !this._isEditEffect) return;
+      const chipRgb = this._effectChips[this._effectPreset - 1];
+      for (const [name, value] of Object.entries(sceneLook(chipRgb ? [chipRgb] : []))) {
+        this._dialog.style.setProperty(name, value);
+      }
+      const chipsWrap = root.querySelector(".effect-chips-wrap");
+      const chipsHost = root.querySelector(".effect-chips");
+      chipsWrap.hidden = this._effectChips.length <= 1;
+      if (this._effectChips.length > 1) {
+        renderEffectChips(chipsHost, this._effectChips, this._effectPreset, (preset) => {
+          this._effectPreset = preset;
+          this._clearError();
+          this._renderEffect();
+        });
+      }
+      const slider = root.querySelector(".effect-speed");
+      const pct = speedToSliderPct(this._effectSpeed, this._effectRange);
+      const defPct = speedToSliderPct(this._effectDefaultSpeed, this._effectRange);
+      slider.value = String(pct);
+      if (chipRgb) slider.style.accentColor = hex(shownColour(chipRgb));
+      root.querySelector(".effect-speed-value").textContent = `${pct}%`;
+      root.querySelector(".effect-default").textContent = `· default ${defPct}%`;
+      root.querySelector(".effect-reset").disabled = (
+        this._effectPreset === 1 && Math.abs(this._effectSpeed - this._effectDefaultSpeed) < 0.0005
+      );
     }
 
     _liveLamps() {
@@ -2786,6 +3215,7 @@
         this._speed,
         this._replace,
         this._isCreate ? [...this._selectedKeys].sort() : null,
+        this._isEditEffect ? [this._effectPreset, this._effectSpeed] : null,
       ]);
     }
 
@@ -2884,6 +3314,17 @@
     }
 
     _save() {
+      if (this._mode === "effect") {
+        this._send({
+          type: `${DOMAIN}/save_effect_settings`,
+          zone_id: this._zoneId,
+          effect_key: this._effectKey,
+          color_preset: this._effectPreset,
+          speed: this._effectSpeed,
+          apply: Boolean(this._hasLights && this._effectApply),
+        });
+        return;
+      }
       if (this._mode === "library") {
         if (this._libraryStatus === "loading") {
           this.shadowRoot.querySelector(".error").textContent = "Still loading Hue scenes — wait a moment and try again.";
@@ -2954,7 +3395,7 @@
       this._sending = true;
       this._clearError();
       clearTimeout(this._trial);
-      const buttons = this.shadowRoot.querySelectorAll(".save, .delete, .cancel, .tab");
+      const buttons = this.shadowRoot.querySelectorAll(".save, .delete, .cancel, .tab, .effect-reset");
       for (const b of buttons) b.disabled = true;
       try {
         if (message.type === `${DOMAIN}/save_captured_scene` && this._endingPreview) {
@@ -2970,7 +3411,11 @@
           if (this._trying) {
             await this._activateSavedPalette(result?.palette_id || this._paletteId, message.name);
           }
-        } else if (message.type === `${DOMAIN}/save_captured_scene` || message.type === `${DOMAIN}/set_zone_scenes`) {
+        } else if (
+          message.type === `${DOMAIN}/save_captured_scene`
+          || message.type === `${DOMAIN}/set_zone_scenes`
+          || message.type === `${DOMAIN}/save_effect_settings`
+        ) {
           this._saved = true;
         }
         this._dialog.close();
@@ -2983,6 +3428,7 @@
       } finally {
         this._sending = false;
         for (const b of buttons) b.disabled = false;
+        if (this._isEditEffect) this._renderEffect();
       }
     }
   }
@@ -3175,6 +3621,7 @@
     ["zha-scenes-light-card", ZhaScenesLightCard],
     ["zha-scenes-light-card-editor", ZhaScenesLightCardEditor],
     ["zha-scenes-light-bar", ZhaScenesLightBar],
+    ["zha-scenes-effect-bar", ZhaScenesEffectBar],
     ["zha-scenes-scene-tile", ZhaScenesSceneTile],
     ["zha-scenes-rooms", ZhaScenesRooms],
     ["zha-scenes-scene-editor", ZhaScenesSceneEditor],

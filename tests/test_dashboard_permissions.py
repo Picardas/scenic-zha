@@ -220,7 +220,7 @@ async def test_set_scenes_error_codes(loaded: MockConfigEntry, clients: dict[str
 async def test_commands_return_not_loaded_when_entry_unloaded(
     hass: HomeAssistant, loaded: MockConfigEntry, clients: dict[str, Any]
 ) -> None:
-    """All twelve dashboard and editor commands return not_loaded after the entry unloads."""
+    """All thirteen dashboard and editor commands return not_loaded after the entry unloads."""
     assert await hass.config_entries.async_unload(loaded.entry_id)
     admin = clients["admin"]
     colors = [{"rgb": [255, 100, 50], "brightness": 80}, {"rgb": [50, 100, 255], "brightness": 60}]
@@ -238,6 +238,12 @@ async def test_commands_return_not_loaded_when_entry_unloaded(
         {"type": f"{DOMAIN}/end_preview", "zone_id": ZONE_ID, "restore": False},
         {"type": f"{DOMAIN}/save_captured_scene", "zone_id": ZONE_ID, "name": "Test"},
         {"type": f"{DOMAIN}/delete_captured_scene", "zone_id": ZONE_ID, "scene_key": "captured:1"},
+        {
+            "type": f"{DOMAIN}/save_effect_settings",
+            "zone_id": ZONE_ID,
+            "effect_key": "candle",
+            "color_preset": 2,
+        },
     ):
         reply = await _send(admin, **msg)
         assert _error(reply) == ERR_NOT_LOADED, msg["type"]

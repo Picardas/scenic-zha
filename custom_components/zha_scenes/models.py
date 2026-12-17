@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
+import math
 from typing import Any
+
+from .const import DEFAULT_EFFECT_SPEED
 
 # keys of the built-in smart scenes, in the order the zones offer them
 SMART_SCENE_KEYS = (
@@ -13,6 +16,7 @@ SMART_SCENE_KEYS = (
     "natures_colours",
 )
 MIN_SMART_SCENE_SLOTS = 2
+MAX_EFFECT_COLOR_PRESETS = 4
 _MAX_HOUR = 23
 _MAX_MINUTE = 59
 
@@ -218,12 +222,44 @@ class HueEffect:
     :param effect_id: Effect id sent in the `0xFC03` state command.
     :param default_brightness: Default brightness in percent (0..100).
     :param chips: Colour presets of the effect, selected 1..N by `color_preset`.
+    :param default_speed: Default animation speed 0..1 when no override is configured.
+    :param min_speed: Minimum Hue app slider speed 0..1 for this effect.
+    :param max_speed: Maximum Hue app slider speed 0..1 for this effect.
     """
 
     key: str
     effect_id: int
     default_brightness: float
     chips: tuple[EffectColorChip, ...]
+    default_speed: float = DEFAULT_EFFECT_SPEED
+    min_speed: float = 0.0
+    max_speed: float = 1.0
+
+
+@dataclass(frozen=True, slots=True)
+class EffectSettings:
+    """
+    Per-zone saved preferences for a native Hue effect.
+
+    :param color_preset: Saved 1-based colour preset index (`2..N`), or None for default preset 1.
+    :param speed: Saved animation speed `0..1`, or None for the effect's default speed.
+    """
+
+    color_preset: int | None = None
+    speed: float | None = None
+
+    def is_default(self) -> bool:
+        """Return whether both preset and speed match the effect defaults."""
+        return self.color_preset is None and self.speed is None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON serializable dict containing only non-default overrides."""
+        data: dict[str, Any] = {}
+        if self.color_preset is not None:
+            data["color_preset"] = self.color_preset
+        if self.speed is not None:
+            data["speed"] = self.speed
+        return data
 
 
 @dataclass(frozen=True, slots=True)
@@ -406,6 +442,7 @@ class ZoneConfig:
     captured_scenes: list[CapturedScene] = field(default_factory=list)
     track_manual_changes: bool = True
     effects: list[str] = field(default_factory=list)
+    effect_settings: dict[str, EffectSettings] = field(default_factory=dict)
     smart_scenes: list[str] = field(default_factory=list)
     smart_scene_schedules: dict[str, SmartSceneSchedule] = field(default_factory=dict)
 
@@ -435,6 +472,14 @@ class ZoneConfig:
             }
         else:
             del data["smart_scene_schedules"]
+        if effect_settings := {
+            key: settings.to_dict()
+            for key, settings in self.effect_settings.items()
+            if not settings.is_default()
+        }:
+            data["effect_settings"] = effect_settings
+        else:
+            del data["effect_settings"]
         if self.ieee is None:
             del data["ieee"]
         if self.track_manual_changes:
@@ -461,6 +506,7 @@ class ZoneConfig:
             ],
             track_manual_changes=bool(data.get("track_manual_changes", True)),
             effects=list(data.get("effects", [])),
+            effect_settings=_parse_effect_settings(data.get("effect_settings")),
             smart_scenes=[
                 key
                 for key in dict.fromkeys(data.get("smart_scenes", []))
@@ -468,6 +514,61 @@ class ZoneConfig:
             ],
             smart_scene_schedules=_parse_smart_scene_schedules(data.get("smart_scene_schedules")),
         )
+
+
+def resolve_effect_settings(zone: ZoneConfig | None, effect: HueEffect) -> tuple[int, float]:
+    """Return `(color_preset, speed)` for `effect`, preferring saved per-zone overrides."""
+    saved = zone.effect_settings.get(effect.key) if zone is not None else None
+    preset = (
+        saved.color_preset
+        if saved is not None
+        and saved.color_preset is not None
+        and 1 <= saved.color_preset <= len(effect.chips)
+        else 1
+    )
+    speed = saved.speed if saved is not None and saved.speed is not None else effect.default_speed
+    return preset, speed
+
+
+def _parse_one_effect_settings(value: object) -> EffectSettings | None:
+    """Parse one stored effect settings mapping, returning None if malformed."""
+    if not isinstance(value, dict):
+        return None
+    raw_preset = value.get("color_preset")
+    if raw_preset is None:
+        preset = None
+    elif (
+        isinstance(raw_preset, bool)
+        or not isinstance(raw_preset, int)
+        or not 1 <= raw_preset <= MAX_EFFECT_COLOR_PRESETS
+    ):
+        return None
+    else:
+        preset = None if raw_preset == 1 else raw_preset
+    raw_speed = value.get("speed")
+    if raw_speed is None:
+        speed = None
+    elif isinstance(raw_speed, bool) or not isinstance(raw_speed, int | float):
+        return None
+    else:
+        speed_float = float(raw_speed)
+        if not math.isfinite(speed_float) or not 0.0 <= speed_float <= 1.0:
+            return None
+        speed = speed_float
+    return EffectSettings(color_preset=preset, speed=speed)
+
+
+def _parse_effect_settings(raw: object) -> dict[str, EffectSettings]:
+    """Defensively parse per-zone Hue effect settings, skipping malformed entries."""
+    if not isinstance(raw, dict):
+        return {}
+    parsed: dict[str, EffectSettings] = {}
+    for key, value in raw.items():
+        if isinstance(key, str) and key in EFFECT_KEYS:
+            settings = _parse_one_effect_settings(value)
+            if settings is not None and not settings.is_default():
+                parsed[key] = settings
+    return parsed
 
 
 def _valid_smart_slot(slot: SmartSceneSlot) -> bool:

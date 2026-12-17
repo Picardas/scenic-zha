@@ -337,6 +337,11 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                 for smart_key, schedule in zone.smart_scene_schedules.items()
                 if smart_key in zone.smart_scenes
             }
+            zone.effect_settings = {
+                effect_key: settings
+                for effect_key, settings in zone.effect_settings.items()
+                if effect_key in zone.effects
+            }
             zone.track_manual_changes = bool(
                 user_input.get(CONF_TRACK_MANUAL_CHANGES, zone.track_manual_changes)
             )

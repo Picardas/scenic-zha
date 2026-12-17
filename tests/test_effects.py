@@ -23,16 +23,18 @@ from pytest_homeassistant.common import (
 )
 
 from custom_components.zha_scenes.builtin import HUE_EFFECTS
-from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
+from custom_components.zha_scenes.const import CONF_ZONES, DEFAULT_EFFECT_SPEED, DOMAIN
 from custom_components.zha_scenes.manager import (
     STORE_KEY_EFFECT_LAMPS,
     STORE_KEY_ZONES,
     ZhaScenesManager,
 )
 from custom_components.zha_scenes.models import (
+    EffectSettings,
     Lamp,
     LampKind,
     SceneKind,
+    ZoneConfig,
 )
 from custom_components.zha_scenes.protocol import (
     CLUSTER_HUE_EFFECTS,
@@ -79,10 +81,17 @@ async def test_groupcast_when_homogeneous_hue_effects_lamps(
             outcome = await manager._async_activate_locked(ZONE_ID, "candle")
 
     candle = HUE_EFFECTS["candle"]
+    assert candle.default_speed == DEFAULT_EFFECT_SPEED == 0.5
     expected_level = level_from_percent(candle.default_brightness)
     expected_payload = hue_effect_payload(
-        EFFECT_CANDLE, brightness=expected_level, xy=candle.chips[0].xy
+        EFFECT_CANDLE,
+        brightness=expected_level,
+        xy=candle.chips[0].xy,
+        speed=candle.default_speed,
     )
+    # _STATE_EFFECT_SPEED (0x0080) is included by default with byte 0x80 (~0.5)
+    assert int.from_bytes(expected_payload[:2], "little") & 0x0080
+    assert expected_payload[-1] == 0x80
     assert transport.signify_group_commands == [
         (GROUP, CLUSTER_HUE_EFFECTS, CMD_HUE_EFFECT, expected_payload)
     ]
@@ -127,19 +136,24 @@ async def test_unicast_when_mixed_hue_effects_lamp_kinds(
             color_lamp.ieee,
             CLUSTER_HUE_EFFECTS,
             CMD_HUE_EFFECT,
-            hue_effect_payload(EFFECT_CANDLE, brightness=level, xy=candle.chips[0].xy),
+            hue_effect_payload(
+                EFFECT_CANDLE,
+                brightness=level,
+                xy=candle.chips[0].xy,
+                speed=candle.default_speed,
+            ),
         ),
         (
             ct_lamp.ieee,
             CLUSTER_HUE_EFFECTS,
             CMD_HUE_EFFECT,
-            hue_effect_payload(EFFECT_CANDLE, brightness=level),
+            hue_effect_payload(EFFECT_CANDLE, brightness=level, speed=candle.default_speed),
         ),
         (
             plain_lamp.ieee,
             CLUSTER_HUE_EFFECTS,
             CMD_HUE_EFFECT,
-            hue_effect_payload(EFFECT_CANDLE, brightness=level),
+            hue_effect_payload(EFFECT_CANDLE, brightness=level, speed=candle.default_speed),
         ),
     ]
 
@@ -157,7 +171,9 @@ async def test_unicast_when_mixed_hue_effects_lamp_kinds(
             GROUP,
             CLUSTER_HUE_EFFECTS,
             CMD_HUE_EFFECT,
-            hue_effect_payload(EFFECT_CANDLE, brightness=level, mireds=500),
+            hue_effect_payload(
+                EFFECT_CANDLE, brightness=level, mireds=500, speed=candle.default_speed
+            ),
         )
     ]
     # stop unicasts ran for the two lamps before the new groupcast
@@ -426,3 +442,180 @@ async def test_effect_zone_restore_and_off_clear(
         hass.states.async_set(lamp(n).entity_id, STATE_OFF)
     await hass.async_block_till_done()
     assert manager.zone_record(ZONE_ID).active_key is None
+
+
+@pytest.mark.usefixtures("zha", "group_device")
+async def test_zone_effect_settings_used_by_default_activations_and_overridable(
+    hass: HomeAssistant, transport: FakeTransport
+) -> None:
+    """Saved per-zone preset & speed apply by default and yield to explicit overrides."""
+    zone_lamps = [lamp(1), lamp(2)]
+    custom_entry = _make_entry(
+        hass,
+        [
+            {
+                "group_id": GROUP,
+                "entity_id": "light.zone_group",
+                "effects": ["sparkle"],
+                "effect_settings": {"sparkle": {"color_preset": 4, "speed": 0.25}},
+            }
+        ],
+    )
+    with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=zone_lamps):
+        assert await hass.config_entries.async_setup(custom_entry.entry_id)
+        await hass.async_block_till_done()
+        async_mock_service(hass, "light", "turn_on")
+
+        # scene.turn_on uses saved preset 4 (mireds=153) and saved speed 0.25.
+        await hass.services.async_call(
+            "scene", "turn_on", {ATTR_ENTITY_ID: "scene.zone_group_sparkle"}, blocking=True
+        )
+        sparkle = HUE_EFFECTS["sparkle"]
+        level = level_from_percent(sparkle.default_brightness)
+        assert transport.signify_group_commands == [
+            (
+                GROUP,
+                CLUSTER_HUE_EFFECTS,
+                CMD_HUE_EFFECT,
+                hue_effect_payload(EFFECT_SPARKLE, brightness=level, mireds=153, speed=0.25),
+            )
+        ]
+
+        # Explicit zha_scenes.activate arguments override saved zone defaults.
+        transport.signify_group_commands.clear()
+        await hass.services.async_call(
+            DOMAIN,
+            "activate",
+            {ATTR_ENTITY_ID: "scene.zone_group_sparkle", "color_preset": 2, "speed": 0.8},
+            blocking=True,
+        )
+        assert transport.signify_group_commands == [
+            (
+                GROUP,
+                CLUSTER_HUE_EFFECTS,
+                CMD_HUE_EFFECT,
+                hue_effect_payload(
+                    EFFECT_SPARKLE, brightness=level, xy=sparkle.chips[1].xy, speed=0.8
+                ),
+            )
+        ]
+
+
+def test_zone_config_effect_settings_roundtrip_and_defensive_parsing() -> None:
+    """ZoneConfig serializes non-default effect settings and ignores malformed data."""
+    plain = ZoneConfig(group_id=GROUP, entity_id="light.zone_group", effects=["candle"])
+    assert "effect_settings" not in plain.to_dict()
+
+    configured = ZoneConfig(
+        group_id=GROUP,
+        entity_id="light.zone_group",
+        effects=["candle"],
+        effect_settings={"candle": EffectSettings(color_preset=3, speed=0.3)},
+    )
+    assert configured.to_dict()["effect_settings"] == {"candle": {"color_preset": 3, "speed": 0.3}}
+
+    parsed = ZoneConfig.from_dict(
+        {
+            "group_id": GROUP,
+            "entity_id": "light.zone_group",
+            "effects": ["candle", "fire"],
+            "effect_settings": {
+                "candle": {"color_preset": 2, "speed": 0.75},
+                "fire": {"color_preset": 1, "speed": None},
+                "unknown_effect": {"color_preset": 2},
+                "sparkle": {"color_preset": True, "speed": 0.5},
+                "glisten": {"color_preset": 9, "speed": 0.5},
+                "cosmos": {"speed": 1.5},
+                "opal": {"speed": float("nan")},
+                "prism": "not-a-dict",
+            },
+        }
+    )
+    assert parsed.effect_settings == {"candle": EffectSettings(color_preset=2, speed=0.75)}
+
+
+@pytest.mark.usefixtures("zha", "group_device")
+async def test_effect_settings_pruned_when_effect_removed_in_set_zone_scenes_and_options_flow(
+    hass: HomeAssistant,
+) -> None:
+    """Removing an effect prunes saved effect_settings in both WS and options flow paths."""
+    test_entry = _make_entry(
+        hass,
+        [
+            {
+                "group_id": GROUP,
+                "entity_id": "light.zone_group",
+                "effects": ["candle", "fire"],
+                "effect_settings": {
+                    "candle": {"color_preset": 2, "speed": 0.4},
+                    "fire": {"color_preset": 3},
+                },
+            }
+        ],
+    )
+    assert await hass.config_entries.async_setup(test_entry.entry_id)
+    await hass.async_block_till_done()
+    manager: ZhaScenesManager = test_entry.runtime_data
+
+    await manager.async_set_zone_scenes(ZONE_ID, ["fire", "relax"])
+    assert set(manager.zones[ZONE_ID].effect_settings) == {"fire"}
+
+    # Remove remaining effect via config flow zone_scenes step and save options flow.
+    flow = await hass.config_entries.options.async_init(test_entry.entry_id)
+    flow = await hass.config_entries.options.async_configure(
+        flow["flow_id"], {"next_step_id": "edit_zone"}
+    )
+    flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"zone": ZONE_ID})
+    flow = await hass.config_entries.options.async_configure(
+        flow["flow_id"], {"next_step_id": "zone_scenes"}
+    )
+    flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"scenes": ["relax"]})
+    flow = await hass.config_entries.options.async_configure(
+        flow["flow_id"], {"next_step_id": "save"}
+    )
+    await hass.async_block_till_done()
+    assert test_entry.runtime_data.zones[ZONE_ID].effect_settings == {}
+    assert "effect_settings" not in test_entry.options[CONF_ZONES][0]
+
+
+@pytest.mark.usefixtures("zha", "group_device")
+async def test_save_effect_settings_validation_tolerance_and_brightness_helpers(
+    hass: HomeAssistant,
+) -> None:
+    """Direct calls validate bool/float presets, abs_tol=1e-4 default speed, and on-lamp dims."""
+    test_entry = _make_entry(
+        hass,
+        [{"group_id": GROUP, "entity_id": "light.zone_group", "effects": ["candle"]}],
+    )
+    assert await hass.config_entries.async_setup(test_entry.entry_id)
+    await hass.async_block_till_done()
+    manager: ZhaScenesManager = test_entry.runtime_data
+    candle = HUE_EFFECTS["candle"]
+
+    for bad_preset in (True, 1.0):
+        with pytest.raises(ValueError, match="Invalid color_preset"):
+            await manager.async_save_effect_settings(ZONE_ID, "candle", color_preset=bad_preset)
+
+    saved = await manager.async_save_effect_settings(ZONE_ID, "candle", speed=0.50005)
+    assert saved == EffectSettings(color_preset=None, speed=None)
+    assert "effect_settings" not in test_entry.options[CONF_ZONES][0]
+
+    effect_lamps = [lamp(1), lamp(2)]
+    record_with_dim = manager._ensure_record(ZONE_ID)
+    record_with_dim.brightness = 90
+    hass.states.async_set(lamp(1).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 40})
+    hass.states.async_set(lamp(2).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 180})
+    assert manager._effect_apply_brightness(effect_lamps, candle, record_with_dim) == 90
+
+    hass.states.async_set(lamp(1).entity_id, STATE_ON, {})
+    assert manager._effect_apply_brightness(effect_lamps, candle, record_with_dim) == 90
+
+    hass.states.async_set(lamp(2).entity_id, STATE_OFF)
+    hass.states.async_set(lamp(1).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 55})
+    assert manager._effect_apply_brightness(effect_lamps, candle, record_with_dim) == 55
+
+    record_no_dim = manager._ensure_record(ZONE_ID)
+    record_no_dim.brightness = None
+    default_level = level_from_percent(candle.default_brightness)
+    hass.states.async_set(lamp(1).entity_id, STATE_ON, {ATTR_BRIGHTNESS: default_level})
+    assert manager._effect_apply_brightness(effect_lamps, candle, record_no_dim) is None

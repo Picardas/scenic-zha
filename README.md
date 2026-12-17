@@ -121,17 +121,19 @@ administrator opening Home Assistant automatically gets a **Lights** dashboard i
   Dragging the brightness slider on **Whole House** or any multi-lamp room scales currently-on dimmable
   lights proportionally (leaving off lights and on/off relays untouched), pinning any light that hits 100% or
   its 1% collar while continuing to scale the remaining lights to the target level and preserving the
-  original balance when dragging back from a clip. Rooms can be collapsed or reordered per user, and active
-  smart scenes show their current schedule slot live.
+  original balance when dragging back from a clip. When a native Hue effect is active in a zone, an inline
+  effect bar appears below the light bars with colour preset chips, a speed slider (`0%`–`100%` of each effect's Hue speed window) and reset,
+  saving your preferences per zone without reloading. Rooms can be collapsed or reordered per user, and
+  active smart scenes show their current schedule slot live.
 - **Edit scenes:** drag scene tiles to reorder them, drag past **More** to move infrequently used scenes into
   the two-row fold, hide/show tiles (persisted per zone across users), or reset back to the default order.
 - **In-dashboard scene editor:** select **Add scene** in **Edit scenes** to open a three-tab dialog
   defaulting to **Hue scenes** (search and filter ZHA Scenes' library of smart scenes, standard whites,
   native Hue effects, built-in palettes and custom palettes, updating ZHA Scenes configuration, Home
   Assistant scene and select entities, dashboard tiles and stored lamp scenes without reloading), or switch
-  to **Custom palette** or **Save lights**; click the pencil icon on a palette or saved scene to edit,
-  copy, replace or delete it (with 2 to 9 colour stops, CIE xy preservation, brightness, speed and live
-  **Try on the lights** preview).
+  to **Custom palette** or **Save lights**; click the pencil icon on a palette, Hue effect or saved scene to
+  adjust effect preset/speed or edit, copy, replace or delete a palette or saved scene (with 2 to 9 colour
+  stops, CIE xy preservation, brightness, speed and live **Try on the lights** preview).
 - **Light card for any dashboard:** add the **ZHA Scenes light** card (`custom:zha-scenes-light-card`) from
   the Lovelace card picker to place a single zone's bar, sub-lights and scene grid on any view.
 
@@ -140,7 +142,7 @@ add it back.
 
 ## Automations
 
-Every scene is a scene entity, so `scene.turn_on` works everywhere. The **Activate** action can also
+Every scene is a scene entity, so `scene.turn_on` works everywhere (Hue effects default to Hue's midpoint speed `0.5` plus any zone preset/speed saved on the dashboard). The **Activate** action can also
 set the brightness, the transition, the speed of a dynamic scene or Hue effect, whether a dynamic scene
 animates, and the colour preset (`1` to `4`, where supported) of a Hue effect:
 

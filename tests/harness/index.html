@@ -187,12 +187,15 @@
         brightness,
       })),
       ...[
-        ["effect_candle", "Candle", "mdi:candle", [[255, 140, 38], [255, 90, 20]], [45, 35]],
-        ["effect_fireplace", "Fireplace", "mdi:fireplace", [[255, 76, 18], [255, 134, 34], [210, 48, 12]], [60, 50, 35]],
-        ["cosmos", "Cosmos", "mdi:star-four-points", [[92, 66, 255], [216, 72, 255], [58, 180, 255]], [65, 55, 50]],
-        ["glisten", "Glisten", "mdi:shimmer", [[255, 226, 150], [255, 180, 120], [186, 228, 255]], [70, 60, 65]],
-        ["sparkle", "Sparkle", "mdi:creation", [[255, 244, 196], [255, 196, 118], [210, 232, 255]], [75, 65, 70]],
-      ].map(([key, name, icon, rgb_colors, brightness]) => ({
+        ["effect_candle", "Candle", "mdi:candle", [[255, 140, 38], [255, 90, 20]], [45, 35], 0.0, 1.0],
+        ["effect_fireplace", "Fireplace", "mdi:fireplace", [[255, 76, 18], [255, 134, 34], [210, 48, 12]], [60, 50, 35], 0.0, 1.0],
+        ["underwater", "Underwater", "mdi:waves", [[44, 152, 255], [48, 224, 212], [68, 184, 255], [108, 198, 255]], [100, 100, 100, 100], 0.1984, 0.5],
+        ["cosmos", "Cosmos", "mdi:star-four-points", [[92, 66, 255], [216, 72, 255], [58, 180, 255]], [65, 55, 50], 0.25, 0.6151],
+        ["enchant", "Enchant", "mdi:auto-fix", [[98, 72, 255]], [50], 0.0, 1.0],
+        ["glisten", "Glisten", "mdi:shimmer", [[255, 226, 150], [255, 180, 120], [186, 228, 255]], [70, 60, 65], 0.0, 1.0],
+        ["sparkle", "Sparkle", "mdi:creation", [[255, 244, 196], [255, 196, 118], [210, 232, 255]], [75, 65, 70], 0.0, 1.0],
+        ["opal", "Opal", "mdi:blur-radial", [[255, 146, 206], [148, 118, 255]], [100, 100], 0.3889, 0.5794],
+      ].map(([key, name, icon, rgb_colors, brightness, min_speed, max_speed]) => ({
         key,
         kind: "effect",
         name,
@@ -200,6 +203,11 @@
         rgb_colors,
         brightness,
         chips: rgb_colors.length,
+        color_preset: 1,
+        speed: 0.5,
+        default_speed: 0.5,
+        min_speed,
+        max_speed,
       })),
       ...[
         ["sunset", "Sunset", "mdi:weather-sunset", [[255, 182, 64], [255, 108, 60], [186, 56, 130]]],
@@ -280,6 +288,12 @@
           scene_entity_id: `scene.${prefix}_candle`,
           rgb_colors: [[255, 140, 38], [255, 90, 20]],
           brightness: [45, 35],
+          chips: 2,
+          color_preset: 1,
+          speed: 0.5,
+          default_speed: 0.5,
+          min_speed: 0.0,
+          max_speed: 1.0,
         },
         {
           key: "effect_fireplace",
@@ -289,6 +303,12 @@
           scene_entity_id: `scene.${prefix}_fireplace`,
           rgb_colors: [[255, 76, 18], [255, 134, 34], [210, 48, 12]],
           brightness: [60, 50, 35],
+          chips: 3,
+          color_preset: 1,
+          speed: 0.5,
+          default_speed: 0.5,
+          min_speed: 0.0,
+          max_speed: 1.0,
         },
       );
       const palettes = [
@@ -537,6 +557,7 @@
       "zha_scenes/config",
       "zha_scenes/library",
       "zha_scenes/set_zone_scenes",
+      "zha_scenes/save_effect_settings",
       "zha_scenes/set_scenes",
       "zha_scenes/save_palette",
       "zha_scenes/delete_palette",
@@ -602,7 +623,7 @@
             const existing = existingByKey.get(key);
             if (existing) return existing;
             const entry = JSON.parse(JSON.stringify(catalogByKey.get(key)));
-            delete entry.chips;
+            if (entry.kind !== "effect") delete entry.chips;
             entry.scene_entity_id = `scene.${slugify(zone.name)}_${slugify(entry.name)}`;
             return entry;
           });
@@ -638,6 +659,42 @@
           syncZoneScenes(zone);
           setTimeout(window.publishShared, 0);
           return null;
+        }
+        if (msg.type === "zha_scenes/save_effect_settings") {
+          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
+          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
+          if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          const scene = zone.scenes.find((s) => s.key === msg.effect_key && s.kind === "effect");
+          if (!scene) throw { code: "not_found", message: "Unknown effect in zone" };
+          const chips = scene.chips ?? (Array.isArray(scene.rgb_colors) ? scene.rgb_colors.length : 1);
+          if ("color_preset" in msg && msg.color_preset !== null) {
+            if (typeof msg.color_preset !== "number" || !Number.isInteger(msg.color_preset) || msg.color_preset < 1 || msg.color_preset > 4) {
+              throw { code: "invalid_format", message: "Invalid color_preset" };
+            }
+            if (msg.color_preset > chips) {
+              throw { code: "invalid", message: `Effect ${scene.key} only has ${chips} colour preset(s)` };
+            }
+          }
+          if ("speed" in msg && msg.speed !== null) {
+            if (typeof msg.speed !== "number" || !Number.isFinite(msg.speed) || msg.speed < 0 || msg.speed > 1) {
+              throw { code: "invalid_format", message: "Invalid speed" };
+            }
+          }
+          if ("color_preset" in msg) {
+            scene.color_preset = msg.color_preset === null ? 1 : msg.color_preset;
+          }
+          if ("speed" in msg) {
+            scene.speed = msg.speed === null ? (scene.default_speed ?? 0.5) : msg.speed;
+          }
+          syncZoneScenes(zone);
+          if (msg.apply && zone.select_entity_id && states[zone.select_entity_id]) {
+            states[zone.select_entity_id] = { ...states[zone.select_entity_id], state: scene.name };
+          }
+          setTimeout(window.publishShared, 0);
+          return {
+            color_preset: scene.color_preset ?? 1,
+            speed: scene.speed ?? (scene.default_speed ?? 0.5),
+          };
         }
         if (msg.type === "zha_scenes/set_scenes") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };

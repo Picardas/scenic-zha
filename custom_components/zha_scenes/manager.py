@@ -7,8 +7,10 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from enum import Enum
 from functools import partial
 import logging
+import math
 from types import MappingProxyType
 from typing import Any
 
@@ -83,6 +85,7 @@ from .models import (
     ActivationSource,
     CapturedScene,
     EffectColorChip,
+    EffectSettings,
     HueEffect,
     Lamp,
     LampKind,
@@ -94,6 +97,7 @@ from .models import (
     StandardScene,
     ZoneConfig,
     ZoneStateRecord,
+    resolve_effect_settings,
 )
 from .protocol import (
     MAX_LEVEL,
@@ -128,6 +132,15 @@ STORE_KEY_EFFECT_LAMPS = "fork_effect_lamps"
 STORE_KEY_DASHBOARD = "fork_dashboard"
 # empty zone used to evaluate built-in smart scene schedules without zone overrides
 _DEFAULT_ZONE = ZoneConfig(group_id=None, entity_id="")
+
+
+class _Unset(Enum):
+    """Sentinel distinguishing omitted optional arguments from explicit None."""
+
+    VALUE = 0
+
+
+_UNSET = _Unset.VALUE
 
 
 def _ha_brightness(level: int) -> int:
@@ -568,6 +581,11 @@ class ZhaScenesManager:
                 for smart_key, schedule in zone.smart_scene_schedules.items()
                 if smart_key in zone.smart_scenes
             }
+            zone.effect_settings = {
+                effect_key: settings
+                for effect_key, settings in zone.effect_settings.items()
+                if effect_key in zone.effects
+            }
             new_keys = {*zone.smart_scenes, *zone.standard_scenes, *zone.effects, *zone.palettes}
             removed_keys = old_keys - new_keys
             if self.zone_record(zone_id).active_key in removed_keys:
@@ -595,6 +613,109 @@ class ZhaScenesManager:
                     err,
                 )
                 self._cache.forget_scenes(group_id, list(removed_ids), zone.ieee)
+
+    @callback
+    def _effect_apply_brightness(
+        self,
+        lamps: Sequence[Lamp],
+        effect: HueEffect,
+        record: ZoneStateRecord,
+    ) -> int | None:
+        """Preserve a uniform manual dim level when re-applying an active effect."""
+        candidates = [lamp for lamp in lamps if lamp.hue_effects]
+        if not candidates:
+            candidates = [lamp for lamp in lamps if lamp.kind is not LampKind.ON_OFF]
+        on_lamps = [
+            (lamp, state)
+            for lamp in candidates
+            if (state := self.hass.states.get(lamp.entity_id)) is not None
+            and state.state == STATE_ON
+        ]
+        if not on_lamps:
+            return record.brightness
+        levels: list[int] = []
+        for _, state in on_lamps:
+            level = state.attributes.get(ATTR_BRIGHTNESS)
+            if not isinstance(level, int) or isinstance(level, bool):
+                return record.brightness
+            levels.append(level)
+        if max(levels) - min(levels) > 1:
+            return record.brightness
+        default_level = level_from_percent(effect.default_brightness)
+        if record.brightness is not None or any(abs(level - default_level) > 1 for level in levels):
+            return max(1, min(MAX_LEVEL, levels[0]))
+        return record.brightness
+
+    async def async_save_effect_settings(
+        self,
+        zone_id: str,
+        effect_key: str,
+        *,
+        color_preset: int | _Unset | None = _UNSET,
+        speed: float | _Unset | None = _UNSET,
+        apply: bool = False,
+        context: Context | None = None,
+    ) -> EffectSettings | None:
+        """
+        Save per-zone colour preset and speed preferences for a native Hue effect without reloading.
+
+        Settings are persisted before applying to lamps, so if applying fails the saved overrides
+        remain stored in options.
+
+        :raises KeyError: `zone_id` is unknown or `effect_key` is not an offered Hue effect.
+        :raises ValueError: `color_preset` or `speed` is out of range for `effect_key`.
+        :raises HomeAssistantError: `apply` is True and sending to the zone's lamps failed.
+        """
+        async with self._locks[zone_id]:
+            if self._closed:
+                return None
+            zone = self.zones.get(zone_id)
+            if zone is None or effect_key not in HUE_EFFECTS or effect_key not in zone.effects:
+                raise KeyError(effect_key)
+            effect = HUE_EFFECTS[effect_key]
+            updated = _next_effect_settings(
+                effect,
+                zone.effect_settings.get(effect_key, EffectSettings()),
+                color_preset=color_preset,
+                speed=speed,
+            )
+            if updated.is_default():
+                zone.effect_settings.pop(effect_key, None)
+            else:
+                zone.effect_settings[effect_key] = updated
+            self._persist_zones()
+            async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+            if apply:
+                zone_lamps = async_zone_lamps(self.hass, zone)
+                record = self.zone_record(zone_id)
+                is_active = (
+                    record.active_key == effect_key and record.active_kind is SceneKind.EFFECT
+                )
+                if is_active:
+                    on_lamps = [
+                        lamp
+                        for lamp in zone_lamps
+                        if (state := self.hass.states.get(lamp.entity_id)) is not None
+                        and state.state == STATE_ON
+                    ]
+                    if not on_lamps:
+                        return updated
+                    target_lamps = on_lamps
+                    apply_brightness = self._effect_apply_brightness(on_lamps, effect, record)
+                    use_groupcast = len(on_lamps) == len(zone_lamps)
+                else:
+                    target_lamps = zone_lamps
+                    apply_brightness = None
+                    use_groupcast = True
+                await self._async_activate_locked(
+                    zone_id,
+                    effect_key,
+                    brightness=apply_brightness,
+                    context=context,
+                    lamps=target_lamps,
+                    groupcast=use_groupcast,
+                )
+            return updated
 
     async def async_preview_palette(
         self,
@@ -1399,7 +1520,8 @@ class ZhaScenesManager:
         :param lamps: Pre-resolved available lamps of the zone; resolved from ZHA if omitted.
         :param only_dynamic: When set for a palette, send only to these dynamic lamps and skip
             non-dynamic lamps, still assigning start colours from all `lamps`.
-        :param groupcast: Whether a palette groupcasts to the zone's group when it has one.
+        :param groupcast: Whether a palette or Hue effect groupcasts to the zone's group when
+            eligible.
         :return: What the lamps were set to.
         :raises HomeAssistantError: The zone's group or light is unknown, `color_preset` is
             invalid, or the command could not be sent.
@@ -1517,6 +1639,7 @@ class ZhaScenesManager:
                 transition=activation.transition,
                 color_preset=activation.color_preset,
                 context=activation.context,
+                groupcast=groupcast,
             )
         assert activation.dynamic is not None
         return await self._async_start(
@@ -1787,13 +1910,17 @@ class ZhaScenesManager:
         transition: float | None,
         color_preset: int | None,
         context: Context,
+        groupcast: bool = True,
     ) -> ActivationOutcome:
         """
         Start a native Hue effect on the lamps of a zone.
 
         :raises TransportError: The effect command could not be sent.
         """
-        chip = effect.chips[(color_preset or 1) - 1]
+        saved_preset, saved_speed = resolve_effect_settings(zone, effect)
+        effective_preset = saved_preset if color_preset is None else color_preset
+        effective_speed = saved_speed if speed is None else speed
+        chip = effect.chips[effective_preset - 1]
         level = (
             level_from_percent(effect.default_brightness)
             if brightness is None
@@ -1814,13 +1941,15 @@ class ZhaScenesManager:
                         chip,
                         level=level,
                         transition=transition_tenths,
-                        speed=speed,
+                        speed=effective_speed,
                     ),
                 )
                 for lamp in effect_lamps
             ]
             assume_levels = {lamp.ieee: level for lamp in effect_lamps}
-            failed = await self._engine.async_start_effect(zone, payloads, assume_levels)
+            failed = await self._engine.async_start_effect(
+                zone, payloads, assume_levels, groupcast=groupcast
+            )
             failed_ieees = {lamp.ieee for lamp in failed}
             for lamp in effect_lamps:
                 if lamp.ieee not in failed_ieees:
@@ -1972,6 +2101,47 @@ def _captured_content(state: LampState) -> StaticSceneContent:
     # an on/off light has no level, the full level switches it on
     level = MAX_LEVEL if state.level is None else state.level
     return StaticSceneContent(level, state.mireds, xy=state.xy, on=state.on)
+
+
+def _next_effect_settings(
+    effect: HueEffect,
+    current: EffectSettings,
+    *,
+    color_preset: int | _Unset | None,
+    speed: float | _Unset | None,
+) -> EffectSettings:
+    """Validate and merge updated colour preset and speed preferences for one Hue effect."""
+    if color_preset is _UNSET:
+        next_preset = current.color_preset
+    elif color_preset is None:
+        next_preset = None
+    elif (
+        isinstance(color_preset, bool)
+        or not isinstance(color_preset, int)
+        or not 1 <= color_preset <= len(effect.chips)
+    ):
+        msg = f"Invalid color_preset {color_preset!r} for effect {effect.key}"
+        raise ValueError(msg)
+    else:
+        next_preset = None if color_preset == 1 else color_preset
+    if speed is _UNSET:
+        next_speed = current.speed
+    elif speed is None:
+        next_speed = None
+    elif (
+        isinstance(speed, bool)
+        or not isinstance(speed, int | float)
+        or not math.isfinite(float(speed))
+        or not 0.0 <= float(speed) <= 1.0
+    ):
+        msg = f"Invalid speed {speed!r} for effect {effect.key}"
+        raise ValueError(msg)
+    else:
+        speed_val = float(speed)
+        next_speed = (
+            None if math.isclose(speed_val, effect.default_speed, abs_tol=1e-4) else speed_val
+        )
+    return EffectSettings(color_preset=next_preset, speed=next_speed)
 
 
 def _is_effect_record(record: ZoneStateRecord) -> bool:

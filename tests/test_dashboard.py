@@ -565,9 +565,24 @@ async def test_config_all_five_scene_kinds_and_swatches(
 
     # 4. Hue effects.
     candle = scenes["candle"]
-    assert (candle["kind"], candle["chips"], len(candle["rgb_colors"]), candle["brightness"]) == (
+    assert (
+        candle["kind"],
+        candle["chips"],
+        candle["color_preset"],
+        candle["speed"],
+        candle["default_speed"],
+        candle["min_speed"],
+        candle["max_speed"],
+        len(candle["rgb_colors"]),
+        candle["brightness"],
+    ) == (
         SceneKind.EFFECT.value,
         len(HUE_EFFECTS["candle"].chips),
+        1,
+        HUE_EFFECTS["candle"].default_speed,
+        HUE_EFFECTS["candle"].default_speed,
+        0.0,
+        1.0,
         3,
         [26, 26, 26],
     )

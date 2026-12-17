@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import math
 import struct
 from typing import Any
@@ -19,7 +20,13 @@ from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
 )
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF, SERVICE_TURN_ON
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
+    STATE_OFF,
+    STATE_ON,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -30,7 +37,7 @@ from pytest_homeassistant.common import MockConfigEntry, MockUser, async_mock_se
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from custom_components.zha_scenes.builtin import HUE_EFFECTS, STANDARD_SCENES
-from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
+from custom_components.zha_scenes.const import CONF_ZONES, DEFAULT_EFFECT_SPEED, DOMAIN
 from custom_components.zha_scenes.dashboard import (
     ERR_INVALID,
     ERR_NAME_TAKEN,
@@ -58,7 +65,16 @@ from custom_components.zha_scenes.models import (
     TimeSlotKind,
     ZoneConfig,
 )
-from custom_components.zha_scenes.protocol import CMD_REMOVE_SCENE, StaticSceneContent
+from custom_components.zha_scenes.protocol import (
+    CLUSTER_HUE_EFFECTS,
+    CMD_HUE_EFFECT,
+    CMD_REMOVE_SCENE,
+    EFFECT_CANDLE,
+    StaticSceneContent,
+    hue_effect_payload,
+    hue_stop_effect_payload,
+    level_from_percent,
+)
 
 from .common import (
     FEATURES_GRADIENT,
@@ -1656,8 +1672,28 @@ async def test_library_catalog_order_fields_and_smart_slots(
     assert by_key["relax"]["icon"] == "mdi:sofa"
     assert len(by_key["relax"]["rgb_colors"]) == 1
     assert len(by_key["relax"]["brightness"]) == 1
-    assert by_key["candle"]["chips"] == len(HUE_EFFECTS["candle"].chips)
-    assert len(by_key["candle"]["rgb_colors"]) == len(HUE_EFFECTS["candle"].chips)
+    assert (
+        by_key["candle"]["chips"],
+        by_key["candle"]["color_preset"],
+        by_key["candle"]["speed"],
+        by_key["candle"]["default_speed"],
+        len(by_key["candle"]["rgb_colors"]),
+    ) == (
+        len(HUE_EFFECTS["candle"].chips),
+        1,
+        DEFAULT_EFFECT_SPEED,
+        DEFAULT_EFFECT_SPEED,
+        len(HUE_EFFECTS["candle"].chips),
+    )
+    assert {
+        k: (by_key[k]["min_speed"], by_key[k]["max_speed"])
+        for k in ("candle", "underwater", "cosmos", "opal")
+    } == {
+        "candle": (0.0, 1.0),
+        "underwater": (0.1984, 0.5),
+        "cosmos": (0.25, 0.6151),
+        "opal": (0.3889, 0.5794),
+    }
 
     # Palette metadata: unrounded xy_colors when colors non-empty, omitted on CT-only palette.
     assert by_key["custom:hd"]["source"] == "custom"
@@ -2029,3 +2065,311 @@ async def test_set_zone_scenes_serializes_with_activation_and_stops_smart_timer(
     assert _error(drop_smart) is None
     assert record.active_key is None
     assert ZONE_ID not in manager._smart_scenes._unsub_timers
+
+
+# ---- save_effect_settings ---------------------------------------------------
+
+
+async def test_save_effect_settings_permissions_and_errors(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+    local_auth: Any,
+    clients: dict[str, Any],
+) -> None:
+    """save_effect_settings checks zone control, membership and valid ranges."""
+    admin, user, reader = clients["admin"], clients["user"], clients["reader"]
+    assert (
+        _error(
+            await _send(
+                admin,
+                type=f"{DOMAIN}/set_zone_scenes",
+                zone_id=ZONE_ID,
+                scenes=["candle", "enchant", "relax"],
+            )
+        )
+        is None
+    )
+
+    assert (
+        _error(
+            await _send(
+                reader,
+                type=f"{DOMAIN}/save_effect_settings",
+                zone_id=ZONE_ID,
+                effect_key="candle",
+                color_preset=2,
+            )
+        )
+        == websocket_api.ERR_UNAUTHORIZED
+    )
+
+    other = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
+    other.mock_policy({"entities": {"entity_ids": {"light.unrelated": True}}})
+    other_ws = await hass_ws_client(hass, await _token(hass, other))
+    assert (
+        _error(
+            await _send(
+                other_ws,
+                type=f"{DOMAIN}/save_effect_settings",
+                zone_id=ZONE_ID,
+                effect_key="candle",
+                color_preset=2,
+            )
+        )
+        == websocket_api.ERR_UNAUTHORIZED
+    )
+
+    for bad_msg in (
+        {"zone_id": "999999", "effect_key": "candle", "color_preset": 2},
+        {"zone_id": ZONE_ID, "effect_key": "fire", "color_preset": 2},
+        {"zone_id": ZONE_ID, "effect_key": "unknown_effect", "color_preset": 2},
+    ):
+        assert (
+            _error(await _send(user, type=f"{DOMAIN}/save_effect_settings", **bad_msg))
+            == websocket_api.ERR_NOT_FOUND
+        )
+
+    assert (
+        _error(
+            await _send(
+                user,
+                type=f"{DOMAIN}/save_effect_settings",
+                zone_id=ZONE_ID,
+                effect_key="enchant",
+                color_preset=2,
+            )
+        )
+        == ERR_INVALID
+    )
+
+    for bad_schema in (
+        {"zone_id": ZONE_ID, "effect_key": "candle", "color_preset": True},
+        {"zone_id": ZONE_ID, "effect_key": "candle", "color_preset": 5},
+        {"zone_id": ZONE_ID, "effect_key": "candle", "speed": True},
+        {"zone_id": ZONE_ID, "effect_key": "candle", "speed": 1.2},
+    ):
+        assert (
+            _error(await _send(user, type=f"{DOMAIN}/save_effect_settings", **bad_schema))
+            == websocket_api.ERR_INVALID_FORMAT
+        )
+
+
+async def test_save_effect_settings_partial_update_reset_subscribe_and_apply(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    transport: FakeTransport,
+    clients: dict[str, Any],
+) -> None:
+    """save_effect_settings persists without reload, pushes updates and preserves active dim."""
+    user, reader = clients["user"], clients["reader"]
+    manager = loaded.runtime_data
+    async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
+
+    assert (
+        _error(
+            await _send(
+                user,
+                type=f"{DOMAIN}/set_zone_scenes",
+                zone_id=ZONE_ID,
+                scenes=["candle", "relax"],
+            )
+        )
+        is None
+    )
+    assert _error(await _send(reader, type=f"{DOMAIN}/subscribe")) is None
+    await reader.receive_json()
+    transport.clear()
+
+    # Partial update: set colour preset 2 without applying -> no Zigbee traffic, persisted cleanly.
+    res1 = await _send(
+        user,
+        type=f"{DOMAIN}/save_effect_settings",
+        zone_id=ZONE_ID,
+        effect_key="candle",
+        color_preset=2,
+        apply=False,
+    )
+    assert _error(res1) is None
+    assert res1["result"] == {"color_preset": 2, "speed": DEFAULT_EFFECT_SPEED}
+    assert loaded.runtime_data is manager
+    assert transport.signify_group_commands == []
+    assert loaded.options[CONF_ZONES][0]["effect_settings"] == {"candle": {"color_preset": 2}}
+
+    # Second partial update: change speed while preserving preset 2, then apply=True starts effect.
+    res2 = await _send(
+        user,
+        type=f"{DOMAIN}/save_effect_settings",
+        zone_id=ZONE_ID,
+        effect_key="candle",
+        speed=0.25,
+        apply=True,
+    )
+    assert _error(res2) is None
+    assert res2["result"] == {"color_preset": 2, "speed": 0.25}
+    candle = HUE_EFFECTS["candle"]
+    default_level = level_from_percent(candle.default_brightness)
+    # preset 2 is xy-only: DYNAMIC lamps 1 & 2 get xy while COLOR_TEMP lamp 3 drops xy -> unicast
+    assert (
+        lamp(1).ieee,
+        CLUSTER_HUE_EFFECTS,
+        CMD_HUE_EFFECT,
+        hue_effect_payload(
+            EFFECT_CANDLE, brightness=default_level, xy=candle.chips[1].xy, speed=0.25
+        ),
+    ) in transport.signify_commands
+    assert (
+        lamp(3).ieee,
+        CLUSTER_HUE_EFFECTS,
+        CMD_HUE_EFFECT,
+        hue_effect_payload(EFFECT_CANDLE, brightness=default_level, speed=0.25),
+    ) in transport.signify_commands
+
+    # While candle is active and manually dimmed uniformly, applying preset 3 preserves dim level.
+    transport.clear()
+    for n in range(1, 5):
+        hass.states.async_set(lamp(n).entity_id, "on", {ATTR_BRIGHTNESS: 42})
+    res3 = await _send(
+        user,
+        type=f"{DOMAIN}/save_effect_settings",
+        zone_id=ZONE_ID,
+        effect_key="candle",
+        color_preset=3,
+        apply=True,
+    )
+    assert _error(res3) is None
+    assert res3["result"] == {"color_preset": 3, "speed": 0.25}
+    assert (
+        lamp(1).ieee,
+        CLUSTER_HUE_EFFECTS,
+        CMD_HUE_EFFECT,
+        hue_effect_payload(EFFECT_CANDLE, brightness=42, mireds=500, speed=0.25),
+    ) in transport.signify_commands
+    assert (
+        lamp(4).ieee,
+        CLUSTER_HUE_EFFECTS,
+        CMD_HUE_EFFECT,
+        hue_effect_payload(EFFECT_CANDLE, brightness=42, speed=0.25),
+    ) in transport.signify_commands
+
+    # Subscriber received live preset/speed updates; reset with None clears saved override.
+    events = await _drain_events(reader)
+    candle_push = next(s for s in events[-1]["zone_scenes"][ZONE_ID] if s["key"] == "candle")
+    assert candle_push["color_preset"] == 3
+    assert candle_push["speed"] == 0.25
+
+    res_reset = await _send(
+        user,
+        type=f"{DOMAIN}/save_effect_settings",
+        zone_id=ZONE_ID,
+        effect_key="candle",
+        color_preset=None,
+        speed=None,
+    )
+    assert _error(res_reset) is None
+    assert res_reset["result"] == {"color_preset": 1, "speed": DEFAULT_EFFECT_SPEED}
+    assert "effect_settings" not in loaded.options[CONF_ZONES][0]
+
+
+async def test_save_effect_settings_live_reapply_skips_off_lamps(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    transport: FakeTransport,
+    clients: dict[str, Any],
+) -> None:
+    """Re-applying an active effect sends only to on-lamps and persists even if send fails."""
+    admin, user = clients["admin"], clients["user"]
+    manager = loaded.runtime_data
+    candle = HUE_EFFECTS["candle"]
+    default_level = level_from_percent(candle.default_brightness)
+    three_dynamic = [lamp(1), lamp(2), lamp(3, LampKind.DYNAMIC)]
+    assert (
+        _error(
+            await _send(admin, type=f"{DOMAIN}/set_zone_scenes", zone_id=ZONE_ID, scenes=["candle"])
+        )
+        is None
+    )
+    for item in three_dynamic:
+        hass.states.async_set(item.entity_id, STATE_ON, {ATTR_BRIGHTNESS: default_level})
+
+    with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=three_dynamic):
+        assert (
+            _error(
+                await _send(
+                    user,
+                    type=f"{DOMAIN}/save_effect_settings",
+                    zone_id=ZONE_ID,
+                    effect_key="candle",
+                    color_preset=1,
+                    apply=True,
+                )
+            )
+            is None
+        )
+        assert len(transport.signify_group_commands) == 1
+
+        transport.clear()
+        hass.states.async_set(lamp(2).entity_id, STATE_OFF)
+        for item in (lamp(1), lamp(3)):
+            hass.states.async_set(item.entity_id, STATE_ON, {ATTR_BRIGHTNESS: 60})
+        assert (
+            _error(
+                await _send(
+                    user,
+                    type=f"{DOMAIN}/save_effect_settings",
+                    zone_id=ZONE_ID,
+                    effect_key="candle",
+                    color_preset=2,
+                    apply=True,
+                )
+            )
+            is None
+        )
+        assert transport.signify_group_commands == []
+        expected = hue_effect_payload(
+            EFFECT_CANDLE, brightness=60, xy=candle.chips[1].xy, speed=DEFAULT_EFFECT_SPEED
+        )
+        stop = hue_stop_effect_payload()
+        assert transport.signify_commands == [
+            (lamp(1).ieee, CLUSTER_HUE_EFFECTS, CMD_HUE_EFFECT, stop),
+            (lamp(3).ieee, CLUSTER_HUE_EFFECTS, CMD_HUE_EFFECT, stop),
+            (lamp(1).ieee, CLUSTER_HUE_EFFECTS, CMD_HUE_EFFECT, expected),
+            (lamp(3).ieee, CLUSTER_HUE_EFFECTS, CMD_HUE_EFFECT, expected),
+        ]
+
+        transport.clear()
+        manager.zones[ZONE_ID] = replace(manager.zones[ZONE_ID], track_manual_changes=False)
+        for item in (lamp(1), lamp(3)):
+            hass.states.async_set(item.entity_id, STATE_OFF)
+        assert (
+            _error(
+                await _send(
+                    user,
+                    type=f"{DOMAIN}/save_effect_settings",
+                    zone_id=ZONE_ID,
+                    effect_key="candle",
+                    speed=0.3,
+                    apply=True,
+                )
+            )
+            is None
+        )
+        assert transport.signify_group_commands == []
+        assert transport.signify_commands == []
+        assert loaded.options[CONF_ZONES][0]["effect_settings"]["candle"] == {
+            "color_preset": 2,
+            "speed": 0.3,
+        }
+
+        hass.states.async_set(lamp(1).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 60})
+        transport.unreachable.add(lamp(1).ieee)
+        fail_res = await _send(
+            user,
+            type=f"{DOMAIN}/save_effect_settings",
+            zone_id=ZONE_ID,
+            effect_key="candle",
+            speed=0.4,
+            apply=True,
+        )
+        assert _error(fail_res) == websocket_api.ERR_HOME_ASSISTANT_ERROR
+        assert loaded.options[CONF_ZONES][0]["effect_settings"]["candle"]["speed"] == 0.4
