@@ -33,7 +33,6 @@ from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
 )
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util.color import color_temperature_mired_to_kelvin
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -52,10 +51,19 @@ from custom_components.zha_scenes.tracker import (
     ZoneStateTracker,
 )
 
-from .common import BLUE, GREEN, RED, FakeTransport, lamp, palette, stored_data
+from .common import (
+    BLUE,
+    GREEN,
+    RED,
+    SELECT,
+    FakeTransport,
+    capture_signal,
+    lamp,
+    palette,
+    stored_data,
+)
 from .conftest import GROUP, ZONE_ID
 
-SELECT = "select.zone_group_scene"
 SECOND_GROUP = 0xDD93
 SECOND_ZONE_ID = str(SECOND_GROUP)
 # a single light zone of lamp 4, which is also a member of both groups
@@ -126,9 +134,7 @@ def _fake_lights(hass: HomeAssistant) -> list[ServiceCall]:
 
 
 def _cleared_signals(hass: HomeAssistant, zone_id: str = ZONE_ID) -> list[Context | None]:
-    signals: list[Context | None] = []
-    async_dispatcher_connect(hass, SIGNAL_ZONE_CLEARED.format(zone_id), signals.append)
-    return signals
+    return capture_signal(hass, SIGNAL_ZONE_CLEARED.format(zone_id))
 
 
 @pytest.fixture

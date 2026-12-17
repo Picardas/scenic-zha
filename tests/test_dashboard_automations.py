@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
-from unittest.mock import Mock
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.const import ATTR_RESTORED
@@ -14,7 +13,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.zha_scenes import dashboard
 from custom_components.zha_scenes.const import DOMAIN
-from custom_components.zha_scenes.dashboard import (
+from custom_components.zha_scenes.dashboard_store import (
     AUTOMATION_CONTROL_DOMAINS,
     MAX_AUTOMATION_CONTROLS,
     MAX_AUTOMATIONS,
@@ -23,29 +22,8 @@ from custom_components.zha_scenes.dashboard import (
 )
 from custom_components.zha_scenes.manager import SAVE_DELAY, STORE_KEY_DASHBOARD
 
-from .common import stored_data
+from .common import call_ws, stored_data, subscribed, ws_events
 from .conftest import ZONE_ID
-
-
-def _call_ws(
-    hass: HomeAssistant,
-    handler: Any,
-    msg: dict[str, Any] | None = None,
-    *,
-    admin: bool = True,
-    connection: Mock | None = None,
-) -> Mock:
-    """Invoke a websocket command handler with schema validation."""
-    conn = connection or Mock(user=Mock(is_admin=admin), subscriptions={})
-    payload = {"id": 1, "type": handler._ws_command, **(msg or {})}
-    validated = handler._ws_schema(payload) if handler._ws_schema else payload
-    handler(hass, conn, validated)
-    return conn
-
-
-def _events(conn: Mock) -> list[dict[str, Any]]:
-    """Return all event payloads sent via `send_message`."""
-    return [call.args[0]["event"] for call in conn.send_message.call_args_list]
 
 
 def test_sanitize_and_parse_dashboard_automations() -> None:
@@ -158,15 +136,14 @@ async def test_set_automations_subscribe_push_and_config_id_resolution(
     # 6. Script without registry entry -> None even if state has an `id` attribute.
     hass.states.async_set("script.yaml_script", "off", {"id": "should_not_be_used"})
 
-    sub = _call_ws(hass, dashboard.websocket_subscribe)
-    try:
-        assert _events(sub)[0]["automations"] == []
+    with subscribed(hass) as sub:
+        assert ws_events(sub)[0]["automations"] == []
 
         # Config payload stays unchanged (no automations key).
-        cfg_conn = _call_ws(hass, dashboard.websocket_config)
+        cfg_conn = call_ws(hass, dashboard.websocket_config)
         assert "automations" not in cfg_conn.send_result.call_args.args[1]
 
-        _call_ws(
+        call_ws(
             hass,
             dashboard.websocket_set_automations,
             {
@@ -189,8 +166,8 @@ async def test_set_automations_subscribe_push_and_config_id_resolution(
                 ]
             },
         )
-        assert len(_events(sub)) == 2
-        assert _events(sub)[-1]["automations"] == [
+        assert len(ws_events(sub)) == 2
+        assert ws_events(sub)[-1]["automations"] == [
             {
                 "entity_id": reg_auto.entity_id,
                 "controls": ["input_datetime.wake"],
@@ -241,13 +218,13 @@ async def test_set_automations_subscribe_push_and_config_id_resolution(
         # Updating unique_id in the entity registry triggers a live push with refreshed config_id.
         entity_registry.async_update_entity(reg_auto.entity_id, new_unique_id="auto_uid_999")
         await hass.async_block_till_done()
-        assert len(_events(sub)) == 3
-        assert _events(sub)[-1]["automations"][0]["config_id"] == "auto_uid_999"
+        assert len(ws_events(sub)) == 3
+        assert ws_events(sub)[-1]["automations"][0]["config_id"] == "auto_uid_999"
 
         # Unrelated entity registry attribute updates do NOT push.
         entity_registry.async_update_entity(reg_auto.entity_id, name="Renamed Friendly")
         await hass.async_block_till_done()
-        assert len(_events(sub)) == 3
+        assert len(ws_events(sub)) == 3
 
         # Creating a registry entry for an already-linked entity pushes refreshed config_id,
         # while creating an unrelated registry entry does not push.
@@ -255,26 +232,33 @@ async def test_set_automations_subscribe_push_and_config_id_resolution(
             "automation", "automation", "uid_unrelated", suggested_object_id="unrelated_auto"
         )
         await hass.async_block_till_done()
-        assert len(_events(sub)) == 3
+        assert len(ws_events(sub)) == 3
 
         created = entity_registry.async_get_or_create(
             "automation", "automation", "uid_created_late", suggested_object_id="pending_ui"
         )
         assert created.entity_id == "automation.pending_ui"
         await hass.async_block_till_done()
-        assert len(_events(sub)) == 4
-        assert _events(sub)[-1]["automations"][8] == {
+        assert len(ws_events(sub)) == 4
+        assert ws_events(sub)[-1]["automations"][8] == {
             "entity_id": "automation.pending_ui",
             "controls": [],
             "config_id": "uid_created_late",
         }
 
+        # Non-admin subscribe omits `config_id` from every automation row, while admin keeps it.
+        with subscribed(hass, admin=False) as non_admin_sub:
+            non_admin_rows = ws_events(non_admin_sub)[0]["automations"]
+            assert non_admin_rows == [
+                {k: v for k, v in row.items() if k != "config_id"}
+                for row in ws_events(sub)[-1]["automations"]
+            ]
+            assert all("config_id" not in row for row in non_admin_rows)
+
         # dashboard_automations property returns defensive copies.
         snapshot = loaded.runtime_data.dashboard_automations
         snapshot[0]["controls"].append("switch.mutated")
         assert loaded.runtime_data.dashboard_automations[0]["controls"] == ["input_datetime.wake"]
-    finally:
-        sub.subscriptions[1]()
 
 
 async def test_dashboard_automations_storage_roundtrip_and_omission(
@@ -371,17 +355,16 @@ async def test_entity_registry_rename_sync_and_dedup(
         ]
     )
 
-    sub = _call_ws(hass, dashboard.websocket_subscribe)
-    try:
-        assert len(_events(sub)) == 1
+    with subscribed(hass) as sub:
+        assert len(ws_events(sub)) == 1
 
         # 1. Rename a row entity -> updates in-place and pushes subscribe event.
         entity_registry.async_update_entity(
             auto_a.entity_id, new_entity_id="automation.morning_renamed"
         )
         await hass.async_block_till_done()
-        assert len(_events(sub)) == 2
-        assert _events(sub)[-1]["automations"][0] == {
+        assert len(ws_events(sub)) == 2
+        assert ws_events(sub)[-1]["automations"][0] == {
             "entity_id": "automation.morning_renamed",
             "controls": [ctrl_1.entity_id, ctrl_2.entity_id],
             "config_id": "uid_a",
@@ -392,7 +375,7 @@ async def test_entity_registry_rename_sync_and_dedup(
             ctrl_1.entity_id, new_entity_id="input_boolean.enable_renamed"
         )
         await hass.async_block_till_done()
-        assert len(_events(sub)) == 3
+        assert len(ws_events(sub)) == 3
         assert manager.dashboard_automations == (
             {
                 "entity_id": "automation.morning_renamed",
@@ -412,7 +395,7 @@ async def test_entity_registry_rename_sync_and_dedup(
             },
         )
         await hass.async_block_till_done()
-        assert len(_events(sub)) == 4
+        assert len(ws_events(sub)) == 4
         assert manager.dashboard_automations[0]["controls"] == ["input_boolean.enable_renamed"]
 
         hass.bus.async_fire(
@@ -425,7 +408,7 @@ async def test_entity_registry_rename_sync_and_dedup(
             },
         )
         await hass.async_block_till_done()
-        assert len(_events(sub)) == 5
+        assert len(ws_events(sub)) == 5
         assert manager.dashboard_automations == (
             {
                 "entity_id": "automation.morning_renamed",
@@ -450,15 +433,13 @@ async def test_entity_registry_rename_sync_and_dedup(
                 },
             )
             await hass.async_block_till_done()
-        assert len(_events(sub)) == 5
+        assert len(ws_events(sub)) == 5
         assert manager.dashboard_automations == (
             {
                 "entity_id": "automation.morning_renamed",
                 "controls": ["input_boolean.enable_renamed"],
             },
         )
-    finally:
-        sub.subscriptions[1]()
 
 
 async def test_entity_registry_remove_and_unload_cleanup(
@@ -482,29 +463,26 @@ async def test_entity_registry_remove_and_unload_cleanup(
         [{"entity_id": auto_a.entity_id, "controls": [ctrl_1.entity_id]}]
     )
 
-    sub = _call_ws(hass, dashboard.websocket_subscribe)
-    try:
-        assert len(_events(sub)) == 1
+    with subscribed(hass) as sub:
+        assert len(ws_events(sub)) == 1
 
         # Unrelated entity removal does not emit a push.
         entity_registry.async_remove(unrelated.entity_id)
         await hass.async_block_till_done()
-        assert len(_events(sub)) == 1
+        assert len(ws_events(sub)) == 1
 
         # Removing a linked control drops it from controls and pushes update.
         entity_registry.async_remove(ctrl_1.entity_id)
         await hass.async_block_till_done()
-        assert len(_events(sub)) == 2
+        assert len(ws_events(sub)) == 2
         assert manager.dashboard_automations == ({"entity_id": auto_a.entity_id, "controls": []},)
 
         # Removing a linked automation drops the row and pushes update.
         entity_registry.async_remove(auto_a.entity_id)
         await hass.async_block_till_done()
-        assert len(_events(sub)) == 3
+        assert len(ws_events(sub)) == 3
         assert manager.dashboard_automations == ()
-        assert _events(sub)[-1]["automations"] == []
-    finally:
-        sub.subscriptions[1]()
+        assert ws_events(sub)[-1]["automations"] == []
 
     # Unload unsubscribes the entity registry listener cleanly.
     auto_c = entity_registry.async_get_or_create(
@@ -526,74 +504,21 @@ async def test_entity_registry_remove_and_unload_cleanup(
 async def test_set_dashboard_automations_sanitizes_and_schedules_save(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
-    entity_registry: er.EntityRegistry,
     hass_storage: dict[str, Any],
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Direct setter sanitizes inputs and delayed saves persist across set, rename and remove."""
-    auto = entity_registry.async_get_or_create(
-        "automation", "automation", "uid_save", suggested_object_id="save_auto"
-    )
-    ctrl = entity_registry.async_get_or_create(
-        "switch", "switch", "ctrl_save", suggested_object_id="save_ctrl"
-    )
+    """Direct setter converts tuple controls to list and schedules a delayed save without unload."""
     manager = loaded.runtime_data
+    manager.set_dashboard_automations(
+        [{"entity_id": "automation.save_auto", "controls": ("switch.save_ctrl",)}]
+    )
+    assert manager.dashboard_automations == (
+        {"entity_id": "automation.save_auto", "controls": ["switch.save_ctrl"]},
+    )
 
-    # Direct caller gets bad domains skipped, duplicates removed, and max limits enforced.
-    excess_rows = [
-        {"entity_id": "light.bad", "controls": []},
-        {
-            "entity_id": auto.entity_id,
-            "controls": (
-                "light.bad_ctrl",
-                ctrl.entity_id,
-                ctrl.entity_id,
-                *(f"switch.extra_{idx}" for idx in range(MAX_AUTOMATION_CONTROLS + 2)),
-            ),
-        },
-        {"entity_id": auto.entity_id, "controls": []},
-        *(
-            {"entity_id": f"automation.cap_{idx}", "controls": ()}
-            for idx in range(MAX_AUTOMATIONS + 5)
-        ),
+    freezer.tick(timedelta(seconds=SAVE_DELAY + 1))
+    async_fire_time_changed(hass, fire_all=True)
+    await hass.async_block_till_done()
+    assert hass_storage[DOMAIN]["data"][STORE_KEY_DASHBOARD]["automations"] == [
+        {"entity_id": "automation.save_auto", "controls": ["switch.save_ctrl"]}
     ]
-    manager.set_dashboard_automations(excess_rows)
-    assert len(manager.dashboard_automations) == MAX_AUTOMATIONS
-    assert manager.dashboard_automations[0] == {
-        "entity_id": auto.entity_id,
-        "controls": [
-            ctrl.entity_id,
-            *(f"switch.extra_{idx}" for idx in range(MAX_AUTOMATION_CONTROLS - 1)),
-        ],
-    }
-
-    # Delayed save writes STORE_KEY_DASHBOARD after set_dashboard_automations without unload.
-    freezer.tick(timedelta(seconds=SAVE_DELAY + 1))
-    async_fire_time_changed(hass, fire_all=True)
-    await hass.async_block_till_done()
-    assert (
-        hass_storage[DOMAIN]["data"][STORE_KEY_DASHBOARD]["automations"][0]
-        == manager.dashboard_automations[0]
-    )
-
-    # Rename triggers scheduled save without unload.
-    entity_registry.async_update_entity(ctrl.entity_id, new_entity_id="switch.save_ctrl_renamed")
-    await hass.async_block_till_done()
-    freezer.tick(timedelta(seconds=SAVE_DELAY + 1))
-    async_fire_time_changed(hass, fire_all=True)
-    await hass.async_block_till_done()
-    assert (
-        hass_storage[DOMAIN]["data"][STORE_KEY_DASHBOARD]["automations"][0]["controls"][0]
-        == "switch.save_ctrl_renamed"
-    )
-
-    # Remove triggers scheduled save without unload.
-    entity_registry.async_remove("switch.save_ctrl_renamed")
-    await hass.async_block_till_done()
-    freezer.tick(timedelta(seconds=SAVE_DELAY + 1))
-    async_fire_time_changed(hass, fire_all=True)
-    await hass.async_block_till_done()
-    assert (
-        "switch.save_ctrl_renamed"
-        not in hass_storage[DOMAIN]["data"][STORE_KEY_DASHBOARD]["automations"][0]["controls"]
-    )

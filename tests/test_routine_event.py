@@ -2,68 +2,25 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from pathlib import Path
-from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
-from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
-from homeassistant.components.automation.config import AUTOMATION_BLUEPRINT_SCHEMA
-from homeassistant.components.automation.helpers import async_get_blueprints
-from homeassistant.components.blueprint.models import Blueprint
 from homeassistant.components.event import ATTR_EVENT_TYPE, ATTR_EVENT_TYPES
-from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType
-from homeassistant.setup import async_setup_component
-from homeassistant.util import dt as dt_util, yaml as yaml_util
+from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.zha_scenes.const import DOMAIN, EVENT_ROUTINE
 from custom_components.zha_scenes.event import ROUTINE_EVENT_TYPES, resolve_routine_event_type
 
+from .common import SELECT, setup_blueprint_automations
+
+pytestmark = pytest.mark.usefixtures("cleanup_automations")
+
 ENTITY_ID = "event.zha_scenes_routine"
-ROOT = Path(__file__).resolve().parents[1]
-AUTO_BP_DIR = ROOT / "blueprints" / "automation" / DOMAIN
-
-
-@pytest.fixture(autouse=True)
-async def _cleanup_automations(hass: HomeAssistant) -> AsyncIterator[None]:
-    """Turn off any test automations before teardown."""
-    yield
-    if AUTOMATION_DOMAIN in hass.config.components:
-        await hass.services.async_call(
-            AUTOMATION_DOMAIN, "turn_off", {ATTR_ENTITY_ID: "all"}, blocking=True
-        )
-
-
-async def _setup_blueprint_automations(
-    hass: HomeAssistant, specs: list[tuple[str, str, str, str, dict[str, Any]]]
-) -> None:
-    """Load one or more real blueprint-based automations into HA."""
-    blueprints = async_get_blueprints(hass)
-    configs: list[dict[str, Any]] = []
-    for filename, bp_ref, automation_id, alias, inputs_data in specs:
-        raw = yaml_util.load_yaml(str(AUTO_BP_DIR / filename))
-        assert isinstance(raw, dict)
-        blueprints._blueprints[bp_ref] = Blueprint(
-            raw,
-            path=bp_ref,
-            expected_domain=AUTOMATION_DOMAIN,
-            schema=AUTOMATION_BLUEPRINT_SCHEMA,
-        )
-        configs.append(
-            {
-                "id": automation_id,
-                "alias": alias,
-                "use_blueprint": {"path": bp_ref, "input": inputs_data},
-            }
-        )
-    assert await async_setup_component(hass, AUTOMATION_DOMAIN, {AUTOMATION_DOMAIN: configs})
-    await hass.async_block_till_done()
 
 
 async def test_routine_event_entity_and_service_device(
@@ -91,9 +48,14 @@ async def test_routine_event_entity_and_service_device(
     assert device.name == "ZHA Scenes"
 
 
-@pytest.mark.parametrize(
-    ("payload", "expected"),
-    [
+async def test_all_twelve_routine_event_types_and_monotonic_timestamps(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """All 13 `(routine, phase)` mappings fire with strictly increasing timestamps."""
+    freezer.move_to(datetime(2026, 12, 17, 22, 0, 0, tzinfo=UTC))
+    cases = (
         ({"routine": "evening", "phase": "started", "reason": "sunset"}, "at_sunset"),
         ({"routine": "evening", "phase": "started", "reason": "manual"}, "at_sunset"),
         ({"routine": "evening", "phase": "started", "reason": "arrival"}, "coming_home"),
@@ -107,24 +69,24 @@ async def test_routine_event_entity_and_service_device(
         ({"routine": "away", "phase": "started"}, "away_started"),
         ({"routine": "away", "phase": "lights_off"}, "away_lights_off"),
         ({"routine": "away", "phase": "finished"}, "away_finished"),
-    ],
-)
-async def test_all_twelve_routine_event_types(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    payload: dict[str, Any],
-    expected: str,
-) -> None:
-    """Every valid `(routine, phase)` bus event maps to the expected event_type."""
-    hass.bus.async_fire(EVENT_ROUTINE, payload)
-    await hass.async_block_till_done()
+    )
+    previous_ts: datetime | None = None
+    for payload, expected in cases:
+        hass.bus.async_fire(EVENT_ROUTINE, payload)
+        await hass.async_block_till_done()
 
-    state = hass.states.get(ENTITY_ID)
-    assert state is not None
-    assert state.state not in ("unknown", "unavailable")
-    assert state.attributes[ATTR_EVENT_TYPE] == expected
-    assert state.attributes["routine"] == payload["routine"]
-    assert state.attributes["phase"] == payload["phase"]
+        state = hass.states.get(ENTITY_ID)
+        assert state is not None
+        assert state.state not in ("unknown", "unavailable")
+        assert state.attributes[ATTR_EVENT_TYPE] == expected
+        assert state.attributes["routine"] == payload["routine"]
+        assert state.attributes["phase"] == payload["phase"]
+
+        ts = dt_util.parse_datetime(state.state)
+        assert ts is not None
+        if previous_ts is not None:
+            assert ts > previous_ts
+        previous_ts = ts
 
 
 async def test_evening_manual_disambiguation_via_blueprint_in_automation(
@@ -132,7 +94,7 @@ async def test_evening_manual_disambiguation_via_blueprint_in_automation(
     loaded: MockConfigEntry,
 ) -> None:
     """Manual `coming_home.yaml` runs resolve to `coming_home`; sunset/others stay `at_sunset`."""
-    await _setup_blueprint_automations(
+    await setup_blueprint_automations(
         hass,
         [
             ("coming_home.yaml", f"{DOMAIN}/coming_home.yaml", "coming_local", "Coming Local", {}),
@@ -153,55 +115,20 @@ async def test_evening_manual_disambiguation_via_blueprint_in_automation(
         ],
     )
 
-    assert (
-        resolve_routine_event_type(
-            hass,
-            {
-                "routine": "evening",
-                "phase": "started",
-                "reason": "manual",
-                "source": "automation.coming_local",
-            },
+    for reason, source, expected in (
+        ("manual", "automation.coming_local", "coming_home"),
+        ("manual", "automation.coming_github", "coming_home"),
+        # Explicit sunset reason stays at_sunset even if source is coming_home.yaml.
+        ("sunset", "automation.coming_local", "at_sunset"),
+        ("manual", "automation.sunset_local", "at_sunset"),
+    ):
+        assert (
+            resolve_routine_event_type(
+                hass,
+                {"routine": "evening", "phase": "started", "reason": reason, "source": source},
+            )
+            == expected
         )
-        == "coming_home"
-    )
-    assert (
-        resolve_routine_event_type(
-            hass,
-            {
-                "routine": "evening",
-                "phase": "started",
-                "reason": "manual",
-                "source": "automation.coming_github",
-            },
-        )
-        == "coming_home"
-    )
-    # Explicit sunset reason stays at_sunset even if source is coming_home.yaml.
-    assert (
-        resolve_routine_event_type(
-            hass,
-            {
-                "routine": "evening",
-                "phase": "started",
-                "reason": "sunset",
-                "source": "automation.coming_local",
-            },
-        )
-        == "at_sunset"
-    )
-    assert (
-        resolve_routine_event_type(
-            hass,
-            {
-                "routine": "evening",
-                "phase": "started",
-                "reason": "manual",
-                "source": "automation.sunset_local",
-            },
-        )
-        == "at_sunset"
-    )
 
     # Also verify live through the event entity.
     hass.bus.async_fire(
@@ -211,7 +138,7 @@ async def test_evening_manual_disambiguation_via_blueprint_in_automation(
             "phase": "started",
             "reason": "manual",
             "source": "automation.coming_github",
-            "zones": ["select.zone_group_scene"],
+            "zones": [SELECT],
         },
     )
     await hass.async_block_till_done()
@@ -300,32 +227,6 @@ async def test_attribute_sanitization_and_malformed_events_ignored(
     assert after.attributes[ATTR_EVENT_TYPE] == "leaving_home"
 
 
-async def test_back_to_back_events_monotonic_timestamps(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Two events fired at the exact same instant produce strictly increasing timestamps."""
-    freezer.move_to(datetime(2026, 12, 17, 22, 0, 0, tzinfo=UTC))
-
-    hass.bus.async_fire(EVENT_ROUTINE, {"routine": "goodnight", "phase": "started"})
-    await hass.async_block_till_done()
-    first = hass.states.get(ENTITY_ID)
-    assert first is not None
-
-    hass.bus.async_fire(EVENT_ROUTINE, {"routine": "goodnight", "phase": "lights_off"})
-    await hass.async_block_till_done()
-    second = hass.states.get(ENTITY_ID)
-    assert second is not None
-
-    ts1 = dt_util.parse_datetime(first.state)
-    ts2 = dt_util.parse_datetime(second.state)
-    assert ts1 is not None
-    assert ts2 is not None
-    assert ts2 > ts1
-    assert second.attributes[ATTR_EVENT_TYPE] == "goodnight_lights_off"
-
-
 async def test_restore_across_reload_and_clean_unload(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
@@ -338,7 +239,7 @@ async def test_restore_across_reload_and_clean_unload(
             "phase": "started",
             "reason": "away_delay",
             "source": "automation.mimic_presence",
-            "zones": ["select.zone_group_scene"],
+            "zones": [SELECT],
         },
     )
     await hass.async_block_till_done()
@@ -358,7 +259,7 @@ async def test_restore_across_reload_and_clean_unload(
     assert restored.attributes["phase"] == "started"
     assert restored.attributes["reason"] == "away_delay"
     assert restored.attributes["source"] == "automation.mimic_presence"
-    assert restored.attributes["zones"] == ["select.zone_group_scene"]
+    assert restored.attributes["zones"] == [SELECT]
 
     # Unload detaches the bus listener cleanly.
     assert hass.bus.async_listeners().get(EVENT_ROUTINE, 0) == 1

@@ -1,5 +1,7 @@
 """A zone of one ZHA light next to a group zone: stored form, entities and the unicast start."""
 
+from collections.abc import Callable
+
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -7,7 +9,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 
 from custom_components.zha_scenes.builtin import STANDARD_SCENES
-from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
+from custom_components.zha_scenes.const import DOMAIN
 from custom_components.zha_scenes.models import ZoneConfig
 from custom_components.zha_scenes.protocol import (
     CLUSTER_SCENES,
@@ -21,7 +23,7 @@ from custom_components.zha_scenes.protocol import (
     recall_scene_payload,
 )
 
-from .common import BLUE, GREEN, RED, FakeTransport, lamp
+from .common import BLUE, GREEN, RED, SELECT, FakeTransport, lamp
 from .conftest import GROUP
 
 IEEE = lamp(1).ieee
@@ -55,12 +57,12 @@ def lamp_light(
 
 
 @pytest.fixture
-def entry(hass: HomeAssistant, lamp_light: er.RegistryEntry) -> MockConfigEntry:
+def entry(
+    make_entry: Callable[..., MockConfigEntry], lamp_light: er.RegistryEntry
+) -> MockConfigEntry:
     """Return the config entry with the group zone and a zone of lamp 1 alone."""
     light_zone = {**GROUP_ZONE, "group_id": None, "entity_id": lamp_light.id, "ieee": IEEE}
-    entry = MockConfigEntry(domain=DOMAIN, options={CONF_ZONES: [GROUP_ZONE, light_zone]})
-    entry.add_to_hass(hass)
-    return entry
+    return make_entry(zones=[GROUP_ZONE, light_zone])
 
 
 def test_zone_ids_and_stored_form() -> None:
@@ -108,7 +110,7 @@ async def test_entities_on_the_lamp_device(
         assert entities.pop(f"{IEEE}_{key}") == (f"scene.lamp_01_{key}", lamp_light.device_id)
     assert entities == {
         f"{DOMAIN}_routine": ("event.zha_scenes_routine", service_device.id),
-        "dd92": ("select.zone_group_scene", group_device.id),
+        "dd92": (SELECT, group_device.id),
         "dd92_dynamic": ("switch.zone_group_dynamic_playback", group_device.id),
         "dd92_custom:a": ("scene.zone_group_custom_a", group_device.id),
         "dd92_custom:b": ("scene.zone_group_custom_b", group_device.id),
@@ -138,7 +140,7 @@ async def test_scene_starts_the_palette_with_a_unicast(
     assert transport.requests == [write]
     assert calls == []
     assert hass.states.get("select.lamp_01_scene").state == "custom:a"
-    assert hass.states.get("select.zone_group_scene").state == STATE_UNKNOWN
+    assert hass.states.get(SELECT).state == STATE_UNKNOWN
 
     await hass.services.async_call(
         DOMAIN, "rewrite_scenes", {ATTR_ENTITY_ID: "select.lamp_01_scene"}, blocking=True

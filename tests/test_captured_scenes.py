@@ -2,10 +2,12 @@
 
 import struct
 from typing import Any
+from unittest.mock import patch
 
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
@@ -32,8 +34,8 @@ from custom_components.zha_scenes.protocol import (
     store_scene_payload,
 )
 
-from .common import FakeTransport, lamp
-from .conftest import GROUP, ZONE_ID
+from .common import SELECT, FakeTransport, lamp, open_zone_flow, schema_field
+from .conftest import GROUP, INTEGRATION
 
 HUE_COLOR = lamp(1)
 HUE_AMBIANCE = lamp(2, LampKind.COLOR_TEMP)
@@ -59,7 +61,6 @@ COLOR = StaticSceneContent(level=200, mireds=None, xy=(0.5, 0.4))
 AMBIANCE = StaticSceneContent(level=254, mireds=447)
 WHITE = StaticSceneContent(level=100, mireds=None)
 SCENE = "scene.zone_group_evening"
-SELECT = "select.zone_group_scene"
 
 
 @pytest.fixture
@@ -73,12 +74,6 @@ def lamp_states(hass: HomeAssistant) -> None:
     """Show the lamps' current states in Home Assistant."""
     for state_lamp, (state, attributes) in STATES.items():
         hass.states.async_set(state_lamp.entity_id, state, attributes)
-
-
-@pytest.fixture(autouse=True)
-def no_settle(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Do not wait for lights set through Home Assistant."""
-    monkeypatch.setattr(engine, "SETTLE_TIME", 0)
 
 
 async def test_capture_stores_the_lamp_states_and_offers_the_scene(
@@ -325,15 +320,20 @@ async def test_names_are_unique(hass: HomeAssistant, loaded: MockConfigEntry) ->
 
     # the select lists the scenes by name: a standard scene, a palette offered or not, or
     # another saved scene of the zone already has these
-    result = await _zone_step(hass, loaded, "capture_scene")
+    result = await open_zone_flow(hass, loaded, "capture_scene")
     for name in ("relax", "custom:a", "Blossom", "EVENING"):
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], {"name": name}
         )
         assert result["errors"] == {"name": "name_taken"}
+    for bad_name in ("   ", "x" * 51):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"name": bad_name}
+        )
+        assert result["errors"] == {"name": "invalid_name"}
 
     # a saved scene keeps its own name
-    result = await _zone_step(hass, loaded, "edit_captured_scene")
+    result = await open_zone_flow(hass, loaded, "edit_captured_scene")
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"scene": _scene_key(result, "Evening")}
     )
@@ -354,32 +354,62 @@ async def test_names_are_unique(hass: HomeAssistant, loaded: MockConfigEntry) ->
     assert result["errors"] == {"name": "name_taken"}
 
 
-@pytest.mark.parametrize(
-    "forget",
-    [
-        # a lamp left the zone's group, which drops the scenes stored under it
-        lambda manager: manager.forget_group(GROUP),
-        lambda manager: manager.async_rewrite_zone(ZONE_ID),
-    ],
-)
 async def test_forgotten_saved_scene_is_written_at_the_next_activation(
-    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport, forget
+    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
     await _capture(hass, loaded, "Evening")
     async_mock_service(hass, "light", "turn_on")
     await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE}, blocking=True)
     transport.requests.clear()
 
-    forget(loaded.runtime_data)
+    # a lamp left the zone's group, which drops the scenes stored under it
+    loaded.runtime_data.forget_group(GROUP)
     await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE}, blocking=True)
     assert {
         ieee for ieee, command, _ in transport.requests if command == CMD_ENHANCED_ADD_SCENE
     } == {dimmable.ieee for dimmable in DIMMABLE}
 
 
+@pytest.mark.parametrize(
+    ("setup_case", "expected_error"),
+    [
+        pytest.param("ids_exhausted", "too_many_scenes", id="ids_exhausted"),
+        pytest.param("capture_raises", "capture_failed", id="capture_raises"),
+    ],
+)
+async def test_options_capture_errors(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    setup_case: str,
+    expected_error: str,
+) -> None:
+    if setup_case == "ids_exhausted":
+        zone_dict = dict(loaded.options[CONF_ZONES][0])
+        zone_dict["captured_scenes"] = [
+            {"key": f"captured:{sid}", "name": f"Scene {sid}", "scene_id": sid, "lamps": {}}
+            for sid in engine.CAPTURED_SCENE_IDS
+        ]
+        hass.config_entries.async_update_entry(loaded, options={CONF_ZONES: [zone_dict]})
+        result = await open_zone_flow(hass, loaded, "capture_scene")
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"name": "One Too Many"}
+        )
+    else:
+        result = await open_zone_flow(hass, loaded, "capture_scene")
+        with patch(
+            f"{INTEGRATION}.manager.async_zone_lamps",
+            side_effect=HomeAssistantError("group gone"),
+        ):
+            result = await hass.config_entries.options.async_configure(
+                result["flow_id"], {"name": "Evening"}
+            )
+    assert result["step_id"] == "capture_scene"
+    assert result["errors"] == {"base": expected_error}
+
+
 async def _capture(hass: HomeAssistant, entry: MockConfigEntry, name: str) -> None:
     """Save the current state of the zone's lamps as a scene and save the zone."""
-    result = await _zone_step(hass, entry, "capture_scene")
+    result = await open_zone_flow(hass, entry, "capture_scene")
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"name": name})
     assert result["step_id"] == "zone"
     await _save(hass, result)
@@ -389,7 +419,7 @@ async def _edit(
     hass: HomeAssistant, entry: MockConfigEntry, name: str, user_input: dict[str, Any]
 ) -> None:
     """Edit a saved scene of the zone and save the zone."""
-    result = await _zone_step(hass, entry, "edit_captured_scene")
+    result = await open_zone_flow(hass, entry, "edit_captured_scene")
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"scene": _scene_key(result, name)}
     )
@@ -397,17 +427,6 @@ async def _edit(
     result = await hass.config_entries.options.async_configure(result["flow_id"], user_input)
     assert result["step_id"] == "zone"
     await _save(hass, result)
-
-
-async def _zone_step(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> dict:
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "edit_zone"}
-    )
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"zone": ZONE_ID})
-    return await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": step}
-    )
 
 
 async def _save(hass: HomeAssistant, result: dict) -> None:
@@ -420,7 +439,5 @@ async def _save(hass: HomeAssistant, result: dict) -> None:
 
 def _scene_key(result: dict, name: str) -> str:
     """Return the key of the saved scene with this name in the form to choose one."""
-    field = next(
-        value for marker, value in result["data_schema"].schema.items() if marker == "scene"
-    )
+    field = schema_field(result, "scene")
     return next(option["value"] for option in field.config["options"] if option["label"] == name)

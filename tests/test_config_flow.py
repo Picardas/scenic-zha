@@ -1,7 +1,7 @@
 """Config and options flow."""
 
+from collections.abc import Callable
 import json
-from typing import Any
 from unittest.mock import patch
 
 from homeassistant.config_entries import SOURCE_USER
@@ -19,12 +19,13 @@ from custom_components.zha_scenes.models import (
     EFFECT_KEYS,
     SMART_SCENE_KEYS,
     STANDARD_SCENE_KEYS,
+    CapturedScene,
     LampKind,
     PaletteSource,
     ZoneConfig,
 )
 
-from .common import lamp, palette
+from .common import lamp, open_zone_flow, palette, schema_field
 from .conftest import GROUP, INTEGRATION, ZONE_ID
 
 
@@ -46,10 +47,11 @@ async def test_user_flow_without_zha(hass: HomeAssistant) -> None:
 
 
 @pytest.fixture
-async def empty_entry(hass: HomeAssistant, zha: None) -> MockConfigEntry:
+async def empty_entry(
+    hass: HomeAssistant, make_entry: Callable[..., MockConfigEntry], zha: None
+) -> MockConfigEntry:
     """Set up an entry without zones."""
-    entry = MockConfigEntry(domain=DOMAIN, options={CONF_ZONES: []})
-    entry.add_to_hass(hass)
+    entry = make_entry(zones=[])
     assert await hass.config_entries.async_setup(entry.entry_id)
     return entry
 
@@ -144,7 +146,7 @@ async def test_remove_custom_palettes(hass: HomeAssistant, empty_entry: MockConf
 
     manager.async_update_palettes([palette("custom:a", name="Mine"), palette("custom:b")])
     result = await _menu(hass, empty_entry, "remove_palettes")
-    assert _field(result, "palettes").config["options"] == [
+    assert schema_field(result, "palettes").config["options"] == [
         {"value": "custom:b", "label": "custom:b"},
         {"value": "custom:a", "label": "Mine"},
     ]
@@ -170,7 +172,7 @@ async def test_add_zone_with_cluster(
     # a new zone first gets its scenes: smart scenes (Natural light chosen), then standard scenes
     # (all chosen), then Hue effects, then every palette by name (none chosen)
     assert result["step_id"] == "zone_scenes"
-    options = _field(result, "scenes").config["options"]
+    options = schema_field(result, "scenes").config["options"]
     assert [option["value"] for option in options[:3]] == list(SMART_SCENE_KEYS)
     assert options[0]["label"] == "Natural light"
     assert [option["value"] for option in options[3:13]] == list(STANDARD_SCENE_KEYS)
@@ -230,13 +232,7 @@ async def test_add_zone_with_cluster(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_lights"
 
-    result = await _menu(hass, empty_entry, "edit_zone")
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"zone": str(GROUP)}
-    )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "remove_clusters"}
-    )
+    result = await open_zone_flow(hass, empty_entry, "remove_clusters", zone_id=ZONE_ID)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"clusters": ["0"]}
     )
@@ -286,7 +282,7 @@ async def test_add_single_light_zone(
     device_lights = {"light.lamp_01": lamp(1).ieee}
     with patch(f"{INTEGRATION}.config_flow.async_device_lights", return_value=device_lights):
         result = await _menu(hass, empty_entry, "add_zone")
-        assert _field(result, "light").config["include_entities"] == [
+        assert schema_field(result, "light").config["include_entities"] == [
             "light.zone_group",
             "light.lamp_01",
         ]
@@ -320,10 +316,12 @@ async def test_add_single_light_zone(
 
         # the light is a zone now, the group is still free
         result = await _menu(hass, empty_entry, "add_zone")
-        assert _field(result, "light").config["include_entities"] == ["light.zone_group"]
+        assert schema_field(result, "light").config["include_entities"] == ["light.zone_group"]
 
     result = await _menu(hass, empty_entry, "edit_zone")
-    assert _field(result, "zone").config["options"] == [{"value": lamp(1).ieee, "label": "Lamp 01"}]
+    assert schema_field(result, "zone").config["options"] == [
+        {"value": lamp(1).ieee, "label": "Lamp 01"}
+    ]
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"zone": lamp(1).ieee}
     )
@@ -336,11 +334,7 @@ async def test_add_single_light_zone(
 
 async def test_edit_zone_scenes(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
     loaded.runtime_data.async_remove_palettes(["custom:a"])
-    result = await _menu(hass, loaded, "edit_zone")
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"zone": ZONE_ID})
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "zone_scenes"}
-    )
+    result = await open_zone_flow(hass, loaded, "zone_scenes")
     # the zone's scenes are chosen, except a palette removed from the library
     assert get_schema_suggested_value(result["data_schema"].schema, "scenes") == [
         *STANDARD_SCENE_KEYS,
@@ -357,11 +351,7 @@ async def test_edit_zone_scenes(hass: HomeAssistant, loaded: MockConfigEntry) ->
     await hass.async_block_till_done()
 
     # back to no palettes at all
-    result = await _menu(hass, loaded, "edit_zone")
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"zone": ZONE_ID})
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "zone_scenes"}
-    )
+    result = await open_zone_flow(hass, loaded, "zone_scenes")
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"scenes": list(STANDARD_SCENE_KEYS)}
     )
@@ -377,11 +367,7 @@ async def test_edit_zone_scenes(hass: HomeAssistant, loaded: MockConfigEntry) ->
 
 
 async def test_zone_can_ignore_manual_changes(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
-    result = await _menu(hass, loaded, "edit_zone")
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"zone": ZONE_ID})
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "zone_scenes"}
-    )
+    result = await open_zone_flow(hass, loaded, "zone_scenes")
     schema = result["data_schema"].schema
     assert get_schema_suggested_value(schema, "track_manual_changes") is True
     result = await hass.config_entries.options.async_configure(
@@ -400,10 +386,7 @@ async def test_delete_zone_whose_light_is_gone(
 ) -> None:
     removed = HomeAssistantError("the zone's light was removed from ZHA")
     with patch(f"{INTEGRATION}.config_flow.async_zone_lamps", side_effect=removed):
-        result = await _menu(hass, loaded, "edit_zone")
-        result = await hass.config_entries.options.async_configure(
-            result["flow_id"], {"zone": ZONE_ID}
-        )
+        result = await open_zone_flow(hass, loaded)
         assert result["step_id"] == "zone"
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], {"next_step_id": "delete_zone"}
@@ -422,7 +405,7 @@ async def test_lamp_correction(hass: HomeAssistant, loaded: MockConfigEntry) -> 
         return_value={"light.lamp_03": controller},
     ):
         result = await _menu(hass, loaded, "lamp_correction")
-        assert _field(result, "light").config["include_entities"] == ["light.lamp_03"]
+        assert schema_field(result, "light").config["include_entities"] == ["light.lamp_03"]
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], {"light": "light.lamp_03"}
         )
@@ -489,8 +472,149 @@ def test_stored_scene_ids_keeps_standard_scenes_used_by_smart_scenes() -> None:
     assert zone_stored_scene_ids(zone) == {STANDARD_SCENES[key].scene_id for key in expected_keys}
 
 
-def _field(result: dict, key: str) -> Any:
-    return next(value for marker, value in result["data_schema"].schema.items() if marker == key)
+async def test_options_save_keeps_zone_changes_made_while_flow_open(
+    hass: HomeAssistant, loaded: MockConfigEntry
+) -> None:
+    # non-zone save preserves a zone edit made from the dashboard while the flow was open
+    result = await _menu(hass, loaded, "dashboard")
+    loaded.runtime_data.async_save_captured_scene(
+        ZONE_ID,
+        CapturedScene(key="captured:live", name="Live", scene_id=0x20, lamps={}),
+        is_new=True,
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"use_dashboard": False}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert [s["key"] for s in result["data"][CONF_ZONES][0]["captured_scenes"]] == ["captured:live"]
+    await hass.async_block_till_done()
+
+    # edit_zone re-seeds non-dirty zones from current options before editing
+    result = await hass.config_entries.options.async_init(loaded.entry_id)
+    loaded.runtime_data.async_save_captured_scene(
+        ZONE_ID,
+        CapturedScene(key="captured:live2", name="Live 2", scene_id=0x21, lamps={}),
+        is_new=True,
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "edit_zone"}
+    )
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"zone": ZONE_ID})
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "zone_scenes"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"scenes": [*STANDARD_SCENE_KEYS, "custom:a", "ibiza"]}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "save"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert [s["key"] for s in result["data"][CONF_ZONES][0]["captured_scenes"]] == [
+        "captured:live",
+        "captured:live2",
+    ]
+    assert result["data"][CONF_ZONES][0]["palettes"] == ["custom:a", "ibiza"]
+    await hass.async_block_till_done()
+
+    # deleting a custom palette via options also strips it from every zone's options
+    result = await _menu(hass, loaded, "remove_palettes")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"palettes": ["custom:a"]}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_ZONES][0]["palettes"] == ["ibiza"]
+
+
+async def test_palette_edit_preserves_per_colour_brightness_and_ct(
+    hass: HomeAssistant, empty_entry: MockConfigEntry
+) -> None:
+    manager = empty_entry.runtime_data
+    original = palette("custom:a", name="Warm")
+    manager.async_update_palettes([original])
+
+    result = await _menu(hass, empty_entry, "edit_palette")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"palette": original.palette_id}
+    )
+    shown_colors = get_schema_suggested_value(result["data_schema"].schema, "colors")
+    shown_brightness = get_schema_suggested_value(result["data_schema"].schema, "brightness")
+    assert shown_brightness == original.colors[0].brightness
+
+    # empty/whitespace and over-length names are rejected
+    for bad_name in ("   ", "x" * 51):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                "name": bad_name,
+                "colors": shown_colors,
+                "speed": original.speed,
+                "brightness": shown_brightness,
+            },
+        )
+        assert result["errors"] == {"name": "invalid_name"}
+
+    # unchanged colour text and brightness preserve per-colour brightness and color_temperature
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            "name": "  Warm Glow  ",
+            "colors": shown_colors,
+            "speed": 0.7,
+            "brightness": shown_brightness,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    edited = empty_entry.runtime_data.palettes[original.palette_id]
+    assert edited.name == "Warm Glow"
+    assert edited.colors == original.colors
+    assert edited.color_temperature == original.color_temperature
+    assert edited.speed == 0.7
+
+    # changing brightness updates colours uniformly while still keeping exact xy and ct
+    result = await _menu(hass, empty_entry, "edit_palette")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"palette": original.palette_id}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {"name": "Warm Glow", "colors": shown_colors, "speed": 0.7, "brightness": 45},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    recolored = empty_entry.runtime_data.palettes[original.palette_id]
+    assert [c.xy for c in recolored.colors] == [c.xy for c in original.colors]
+    assert [c.brightness for c in recolored.colors] == [45, 45, 45]
+    assert recolored.color_temperature == original.color_temperature
+
+    # creating another palette when at MAX_CUSTOM_PALETTES is rejected
+    with patch(f"{INTEGRATION}.config_flow.MAX_CUSTOM_PALETTES", 1):
+        result = await _menu(hass, empty_entry, "add_palette")
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {"name": "Extra", "colors": "#ff0000,#00ff00", "speed": 0.5, "brightness": 80},
+        )
+    assert result["errors"] == {"base": "too_many_palettes"}
+
+
+async def test_zone_save_succeeds_when_group_is_gone(
+    hass: HomeAssistant, loaded: MockConfigEntry
+) -> None:
+    gone = HomeAssistantError("the zone's group was removed from ZHA")
+    with (
+        patch(f"{INTEGRATION}.manager.async_zone_lamps", side_effect=gone),
+        patch(f"{INTEGRATION}.config_flow.async_zone_lamps", side_effect=gone),
+    ):
+        result = await open_zone_flow(hass, loaded, "zone_scenes")
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"scenes": ["relax"]}
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "save"}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_ZONES][0]["standard_scenes"] == ["relax"]
 
 
 async def _menu(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> dict:

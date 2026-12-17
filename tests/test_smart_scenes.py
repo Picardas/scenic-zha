@@ -1,5 +1,6 @@
 """Smart scenes: activation, slot transitions, mutual stop, tracking, restore and teardown."""
 
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
@@ -16,7 +17,6 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -25,7 +25,6 @@ from pytest_homeassistant.common import (
 )
 
 from custom_components.zha_scenes.const import (
-    CONF_ZONES,
     DOMAIN,
     SIGNAL_SMART_SCENE_SLOT,
     SIGNAL_ZONE_ACTIVATED,
@@ -38,33 +37,28 @@ from custom_components.zha_scenes.models import (
 )
 from custom_components.zha_scenes.select import ATTR_PREVIOUS_OPTION, ATTR_SMART_SCENE_SLOT
 
-from .common import RED, FakeTransport, fake_astral, lamp, palette, stored_data
-from .conftest import GROUP, INTEGRATION, ZONE_ID
-
-SELECT = "select.zone_group_scene"
+from .common import (
+    RED,
+    SELECT,
+    FakeTransport,
+    capture_signal,
+    fake_astral,
+    lamp,
+    palette,
+    stored_data,
+)
+from .conftest import INTEGRATION, ZONE_ID
 
 
 @pytest.fixture
-def smart_entry(hass: HomeAssistant) -> MockConfigEntry:
+def smart_entry(make_entry: Callable[..., MockConfigEntry]) -> MockConfigEntry:
     """Entry with smart scenes enabled and no standard scenes individually offered."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        options={
-            CONF_ZONES: [
-                {
-                    "group_id": GROUP,
-                    "entity_id": "light.zone_group",
-                    "clusters": [],
-                    "smart_scenes": ["natural_light", "golden_hours"],
-                    "standard_scenes": ["relax"],
-                    "effects": ["candle"],
-                    "palettes": ["custom:a"],
-                }
-            ]
-        },
+    return make_entry(
+        smart_scenes=["natural_light", "golden_hours"],
+        standard_scenes=["relax"],
+        effects=["candle"],
+        palettes=["custom:a"],
     )
-    entry.add_to_hass(hass)
-    return entry
 
 
 @pytest.fixture
@@ -75,7 +69,7 @@ async def smart_loaded(
     group_device: dr.DeviceEntry,
 ) -> MockConfigEntry:
     """Set up smart_entry in UTC with deterministic astral times and mocked light services."""
-    hass.config.time_zone = "UTC"
+    await hass.config.async_set_time_zone("UTC")
     async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
     with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         assert await hass.config_entries.async_setup(smart_entry.entry_id)
@@ -103,8 +97,7 @@ async def test_smart_scene_activation_order_signal_and_select_attribute(
         OfferedScene(SceneKind.EFFECT, "candle", "Candle"),
         OfferedScene(SceneKind.PALETTE, "custom:a", "custom:a", "custom:a"),
     ]
-    slot_signals: list[str | None] = []
-    async_dispatcher_connect(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), slot_signals.append)
+    slot_signals = capture_signal(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID))
 
     with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         await hass.services.async_call(
@@ -162,17 +155,13 @@ async def test_boundary_tick_transitions_resets_brightness_and_skips_activated_s
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
     manager: ZhaScenesManager = smart_loaded.runtime_data
-    activated: list[str] = []
-    slot_signals: list[str | None] = []
-    async_dispatcher_connect(
-        hass, SIGNAL_ZONE_ACTIVATED.format(ZONE_ID), lambda key, _ctx: activated.append(key)
-    )
-    async_dispatcher_connect(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), slot_signals.append)
+    activated = capture_signal(hass, SIGNAL_ZONE_ACTIVATED.format(ZONE_ID))
+    slot_signals = capture_signal(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID))
 
     with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         await manager.async_activate(ZONE_ID, "natural_light", brightness=120)
         await hass.async_block_till_done()
-        assert activated == ["natural_light"]
+        assert [key for key, _ in activated] == ["natural_light"]
         assert manager.zone_record(ZONE_ID).brightness == 120
         scene_entity = hass.states.get("scene.zone_group_natural_light")
         assert scene_entity is not None
@@ -192,7 +181,7 @@ async def test_boundary_tick_transitions_resets_brightness_and_skips_activated_s
         # brightness resets to native slot level on boundary tick
         assert record.brightness is None
         # emit_activated=False leaves scene timestamp and SIGNAL_ZONE_ACTIVATED untouched
-        assert activated == ["natural_light"]
+        assert [key for key, _ in activated] == ["natural_light"]
         assert hass.states.get("scene.zone_group_natural_light").state == initial_scene_state
         assert slot_signals == ["energize", "concentrate"]
         assert hass.states.get(SELECT).attributes[ATTR_SMART_SCENE_SLOT] == "Concentrate"
@@ -223,8 +212,7 @@ async def test_mutual_stop_and_failed_replacement_preserves_smart_scene(
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
     manager: ZhaScenesManager = smart_loaded.runtime_data
-    slot_signals: list[str | None] = []
-    async_dispatcher_connect(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), slot_signals.append)
+    slot_signals = capture_signal(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID))
 
     with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         await manager.async_activate(ZONE_ID, "natural_light")
@@ -273,8 +261,7 @@ async def test_manual_change_clearing_stops_smart_scene_timer(
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
     manager: ZhaScenesManager = smart_loaded.runtime_data
-    slot_signals: list[str | None] = []
-    async_dispatcher_connect(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), slot_signals.append)
+    slot_signals = capture_signal(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID))
 
     with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         await manager.async_activate(ZONE_ID, "natural_light")
@@ -313,7 +300,7 @@ async def test_restore_same_slot_sends_zero_frames_and_arms_next_boundary(
     hass_storage: dict,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    hass.config.time_zone = "UTC"
+    await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
     for n in range(1, 5):
         hass.states.async_set(lamp(n).entity_id, STATE_ON)
@@ -355,7 +342,7 @@ async def test_restore_changed_slot_zero_sync_frames_then_deferred_catchup(
     hass_storage: dict,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    hass.config.time_zone = "UTC"
+    await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 4, 15, 10, 30, tzinfo=UTC))
     for n in range(1, 5):
         hass.states.async_set(lamp(n).entity_id, STATE_ON)
@@ -430,7 +417,7 @@ async def test_solar_for_day_resolves_by_local_calendar_date(
     ):
         hass.config.latitude = lat
         hass.config.longitude = lon
-        hass.config.time_zone = zone_name
+        await hass.config.async_set_time_zone(zone_name)
         tz = ZoneInfo(zone_name)
         sunrise_utc, sunset_utc = runner._solar_for_day(day)
         assert sunrise_utc is not None

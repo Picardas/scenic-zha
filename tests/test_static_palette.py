@@ -38,7 +38,6 @@ from .conftest import GROUP, ZONE_ID
 
 SCENE_A = "scene.zone_group_custom_a"
 SCENE_RELAX = "scene.zone_group_relax"
-SELECT = "select.zone_group_scene"
 SWITCH = "switch.zone_group_dynamic_playback"
 COLORS = [RED.xy, GREEN.xy, BLUE.xy]
 

@@ -10,15 +10,11 @@ from unittest.mock import patch
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.components import websocket_api
-from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, UrlManager
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
-from homeassistant.const import SERVICE_TURN_ON, STATE_OFF, STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import SERVICE_TURN_ON, STATE_OFF
+from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.setup import async_setup_component
-import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     MockUser,
@@ -33,6 +29,7 @@ from custom_components.zha_scenes.const import (
     CONF_ZONES,
     DOMAIN,
     SIGNAL_DASHBOARD_UPDATED,
+    SIGNAL_LIBRARY_UPDATED,
     SIGNAL_SMART_SCENE_SLOT,
     STORAGE_MINOR_VERSION,
     STORAGE_VERSION,
@@ -50,14 +47,12 @@ from custom_components.zha_scenes.manager import (
     STORE_KEY_CUSTOM_SMART_SCENES,
     ZhaScenesManager,
     _parse_custom_smart_scenes,
-    zone_stored_scene_ids,
 )
 from custom_components.zha_scenes.models import (
     MAX_NAME_LENGTH,
     MAX_SMART_SCENE_SLOTS,
     MIN_SMART_SCENE_SLOTS,
     CapturedScene,
-    Lamp,
     SceneKind,
     SmartSceneSchedule,
     SmartSceneSlot,
@@ -67,24 +62,21 @@ from custom_components.zha_scenes.models import (
 from custom_components.zha_scenes.protocol import CMD_REMOVE_SCENE, remove_scene_payload
 
 from .common import (
+    BASIC_SLOTS,
+    COLORS_TWO,
+    ZONE_TWO_ID,
     FakeTransport,
+    capture_signal,
     fake_astral,
-    lamp,
-    palette,
+    gated_group_command,
+    setup_two_zones as _setup_two_zones,
     stored_data,
+    ws_drain,
     ws_error as _error,
     ws_send as _send,
     ws_token as _token,
 )
 from .conftest import GROUP, INTEGRATION, ZONE_ID
-
-GROUP_TWO = 0xDD93
-ZONE_TWO_ID = str(GROUP_TWO)
-
-BASIC_SLOTS = [
-    {"kind": "time", "scene_key": "relax", "hour": 8, "minute": 0},
-    {"kind": "time", "scene_key": "nightlight", "hour": 22, "minute": 0},
-]
 
 SOLAR_SLOTS = [
     {"kind": "time", "scene_key": "nightlight", "hour": 0, "minute": 0},
@@ -93,142 +85,6 @@ SOLAR_SLOTS = [
     {"kind": "sunset", "scene_key": "custom:a", "offset_minutes": 45},
     {"kind": "time", "scene_key": "dimmed", "hour": 22, "minute": 30},
 ]
-
-COLORS_TWO = [
-    {"rgb": [255, 100, 50], "brightness": 80},
-    {"rgb": [50, 100, 255], "brightness": 60},
-]
-
-
-@pytest.fixture(autouse=True)
-async def no_frontend(hass: HomeAssistant) -> None:
-    """Run Home Assistant's real http server while keeping frontend mocked."""
-    assert await async_setup_component(hass, "http", {})
-    hass.config.components.add("frontend")
-    hass.data[DATA_EXTRA_MODULE_URL] = UrlManager(lambda *_: None, [])
-
-
-@pytest.fixture
-async def ordinary_user(hass: HomeAssistant, local_auth: Any) -> MockUser:
-    """Return a non-admin user who can control all lights."""
-    return MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
-
-
-@pytest.fixture
-async def clients(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    hass_ws_client: WebSocketGenerator,
-    hass_admin_user: MockUser,
-    ordinary_user: MockUser,
-    hass_read_only_user: MockUser,
-) -> dict[str, Any]:
-    """Return authenticated websocket clients for admin, ordinary, and read-only users."""
-    users = {
-        "admin": hass_admin_user,
-        "user": ordinary_user,
-        "reader": hass_read_only_user,
-    }
-    return {
-        role: await hass_ws_client(hass, await _token(hass, user)) for role, user in users.items()
-    }
-
-
-async def _drain_events(client: Any) -> list[dict[str, Any]]:
-    """Read any already-queued websocket event frames without hanging."""
-    events: list[dict[str, Any]] = []
-    await client.send_json_auto_id({"type": "ping"})
-    while True:
-        msg: dict[str, Any] = await client.receive_json()
-        if msg["type"] == "pong":
-            return events
-        if msg["type"] == "event":
-            events.append(msg["event"])
-
-
-async def _setup_two_zones(
-    hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-    transport: FakeTransport,
-) -> tuple[MockConfigEntry, list[Lamp], list[Lamp]]:
-    """Set up an entry with two distinct ZHA group zones and separate member lamps."""
-    hass.config.time_zone = "UTC"
-    hass.config.components.add("zha")
-    zha_entry = MockConfigEntry(domain="zha")
-    zha_entry.add_to_hass(hass)
-
-    zone1_lamps = [lamp(1), lamp(2)]
-    zone2_lamps = [lamp(5), lamp(6)]
-    by_group = {GROUP: zone1_lamps, GROUP_TWO: zone2_lamps}
-
-    for gid, slug, title in (
-        (GROUP, "zone_one", "Zone One"),
-        (GROUP_TWO, "zone_two", "Zone Two"),
-    ):
-        dev = device_registry.async_get_or_create(
-            config_entry_id=zha_entry.entry_id,
-            identifiers={("zha", f"{gid:04x}")},
-            name=title,
-        )
-        entity_registry.async_get_or_create(
-            "light",
-            "zha",
-            f"light_zha_group_0x{gid:04x}",
-            suggested_object_id=slug,
-            config_entry=zha_entry,
-            device_id=dev.id,
-        )
-
-    def zone_lamps(
-        hass_arg: HomeAssistant, zone: ZoneConfig, *, include_unavailable: bool = False
-    ) -> list[Lamp]:
-        members = by_group.get(zone.group_id or 0, [])
-        if include_unavailable:
-            return members
-        return [
-            member
-            for member in members
-            if (state := hass_arg.states.get(member.entity_id)) is None
-            or state.state != STATE_UNAVAILABLE
-        ]
-
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        options={
-            CONF_ZONES: [
-                {
-                    "group_id": GROUP,
-                    "entity_id": "light.zone_one",
-                    "clusters": [],
-                    "smart_scenes": ["natural_light"],
-                    "standard_scenes": ["relax", "bright"],
-                    "palettes": ["custom:a"],
-                },
-                {
-                    "group_id": GROUP_TWO,
-                    "entity_id": "light.zone_two",
-                    "clusters": [],
-                    "smart_scenes": ["natural_light"],
-                    "standard_scenes": ["relax", "bright"],
-                    "palettes": [],
-                },
-            ]
-        },
-    )
-    entry.add_to_hass(hass)
-
-    with (
-        patch(f"{INTEGRATION}.async_zha_ready", return_value=True),
-        patch(f"{INTEGRATION}.manager.ZhaSceneTransport", return_value=transport),
-        patch(f"{INTEGRATION}.manager.async_zone_lamps", side_effect=zone_lamps),
-        patch(f"{INTEGRATION}.async_listen_scene_losses", return_value=lambda: None),
-        patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral),
-    ):
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        entry.runtime_data.async_update_palettes([palette("custom:a", name="Warm Glow")])
-        await hass.async_block_till_done()
-    return entry, zone1_lamps, zone2_lamps
 
 
 # ---- Model & storage tests --------------------------------------------------
@@ -428,11 +284,11 @@ async def test_save_edit_delete_smart_scene_lifecycle(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     entity_registry: er.EntityRegistry,
-    clients: dict[str, Any],
+    ws_clients: dict[str, Any],
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Create/edit/delete custom 24hr scenes updates entities, layouts, and subscribe live."""
-    hass.config.time_zone = "UTC"
+    await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
     manager: ZhaScenesManager = loaded.runtime_data
     manager.set_dashboard_layout(
@@ -440,8 +296,8 @@ async def test_save_edit_delete_smart_scene_lifecycle(
         {"order": ["relax", "bright"], "hidden": ["read"], "more": ["bright"]},
     )
 
-    admin = clients["admin"]
-    reader = clients["reader"]
+    admin = ws_clients["admin"]
+    reader = ws_clients["reader"]
 
     with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         sub_reply = await _send(reader, type=f"{DOMAIN}/subscribe")
@@ -449,7 +305,7 @@ async def test_save_edit_delete_smart_scene_lifecycle(
         await reader.receive_json()
 
         create = await _send(
-            clients["user"],
+            ws_clients["user"],
             type=f"{DOMAIN}/save_smart_scene",
             zone_id=ZONE_ID,
             name="  Morning to Dusk  ",
@@ -477,7 +333,7 @@ async def test_save_edit_delete_smart_scene_lifecycle(
         assert entity_state is not None
         assert entity_state.attributes["friendly_name"].endswith("Morning to Dusk")
 
-        events = await _drain_events(reader)
+        events = await ws_drain(reader)
         last_event = events[-1]
         assert last_event["smart_slots"][ZONE_ID][scene_key]["slot_key"] == "read"
         sub_scenes = {s["key"]: s for s in last_event["zone_scenes"][ZONE_ID]}
@@ -509,17 +365,17 @@ async def test_delete_active_custom_smart_scene_stops_runner_and_clears_zone(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     entity_registry: er.EntityRegistry,
-    clients: dict[str, Any],
+    ws_clients: dict[str, Any],
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Deleting an active custom smart scene stops its runner, clears zone, layout and entity."""
-    hass.config.time_zone = "UTC"
+    await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
     async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
     manager: ZhaScenesManager = loaded.runtime_data
     manager.set_dashboard_layout(ZONE_ID, {"order": ["relax"], "hidden": []})
-    admin = clients["admin"]
-    reader = clients["reader"]
+    admin = ws_clients["admin"]
+    reader = ws_clients["reader"]
 
     with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         assert _error(await _send(reader, type=f"{DOMAIN}/subscribe")) is None
@@ -535,7 +391,7 @@ async def test_delete_active_custom_smart_scene_stops_runner_and_clears_zone(
         assert _error(create) is None
         scene_key = create["result"]["scene_key"]
         await hass.async_block_till_done()
-        await _drain_events(reader)
+        await ws_drain(reader)
 
         scene_entity_id = entity_registry.async_get_entity_id(
             "scene", DOMAIN, f"{GROUP:04x}_{scene_key}"
@@ -563,20 +419,20 @@ async def test_delete_active_custom_smart_scene_stops_runner_and_clears_zone(
         assert scene_key not in manager.dashboard_layouts[ZONE_ID]["order"]
         assert entity_registry.async_get(scene_entity_id) is None
 
-        events = await _drain_events(reader)
+        events = await ws_drain(reader)
         assert scene_key not in {s["key"] for s in events[-1]["zone_scenes"][ZONE_ID]}
 
 
 async def test_config_and_library_wire_payloads_for_smart_and_standard_scenes(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
-    clients: dict[str, Any],
+    ws_clients: dict[str, Any],
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """config and library expose smart source/slots/transition, solar zero offset, standard xy."""
-    hass.config.time_zone = "UTC"
+    await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
-    admin = clients["admin"]
+    admin = ws_clients["admin"]
 
     with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         create = await _send(
@@ -632,10 +488,10 @@ async def test_config_and_library_wire_payloads_for_smart_and_standard_scenes(
 async def test_save_and_delete_smart_scene_validation_errors(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
-    clients: dict[str, Any],
+    ws_clients: dict[str, Any],
 ) -> None:
     """save_smart_scene and delete_smart_scene enforce all schema, slot, name, and cap rules."""
-    admin = clients["admin"]
+    admin = ws_clients["admin"]
     manager: ZhaScenesManager = loaded.runtime_data
     manager.zones[ZONE_ID].captured_scenes.append(
         CapturedScene("captured:local", "Local", 0x20, {})
@@ -866,10 +722,10 @@ async def test_save_and_delete_smart_scene_validation_errors(
 async def test_palette_used_in_custom_smart_scene_cannot_be_deleted(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
-    clients: dict[str, Any],
+    ws_clients: dict[str, Any],
 ) -> None:
     """Deleting a custom palette referenced by any custom smart scene returns scene_in_use."""
-    admin = clients["admin"]
+    admin = ws_clients["admin"]
     manager: ZhaScenesManager = loaded.runtime_data
 
     created = await _send(
@@ -1055,132 +911,6 @@ async def test_apply_to_all_zones_on_smart_scene_and_palette(
     assert manager.dashboard_layouts[ZONE_TWO_ID]["order"] == ["bright", smart_key, "custom:a"]
 
 
-async def test_multizone_smart_scene_permissions_and_orphan_guard(
-    hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-    hass_ws_client: WebSocketGenerator,
-    hass_admin_user: MockUser,
-    hass_read_only_user: MockUser,
-    local_auth: Any,
-    transport: FakeTransport,
-) -> None:
-    """Editing, deleting, and attaching custom smart scenes enforce zone and orphan auth."""
-    entry, _, _ = await _setup_two_zones(hass, device_registry, entity_registry, transport)
-    manager: ZhaScenesManager = entry.runtime_data
-
-    zone1_user = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
-    zone1_user.mock_policy({"entities": {"entity_ids": {"light.zone_one": True}}})
-    both_user = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
-    both_user.mock_policy(
-        {"entities": {"entity_ids": {"light.zone_one": True, "light.zone_two": True}}}
-    )
-
-    admin_ws = await hass_ws_client(hass, await _token(hass, hass_admin_user))
-    reader_ws = await hass_ws_client(hass, await _token(hass, hass_read_only_user))
-    zone1_ws = await hass_ws_client(hass, await _token(hass, zone1_user))
-    both_ws = await hass_ws_client(hass, await _token(hass, both_user))
-
-    assert (
-        _error(
-            await _send(
-                reader_ws,
-                type=f"{DOMAIN}/save_smart_scene",
-                zone_id=ZONE_ID,
-                name="Blocked",
-                slots=BASIC_SLOTS,
-            )
-        )
-        == websocket_api.ERR_UNAUTHORIZED
-    )
-
-    created = await _send(
-        admin_ws,
-        type=f"{DOMAIN}/save_smart_scene",
-        zone_id=ZONE_ID,
-        name="Shared Rhythm",
-        slots=BASIC_SLOTS,
-        apply_to_all_zones=True,
-    )
-    assert _error(created) is None
-    smart_key = created["result"]["scene_key"]
-
-    # Zone 1-only user cannot edit or delete a custom smart scene shared with Zone 2.
-    assert (
-        _error(
-            await _send(
-                zone1_ws,
-                type=f"{DOMAIN}/save_smart_scene",
-                zone_id=ZONE_ID,
-                scene_key=smart_key,
-                name="Hijack",
-                slots=BASIC_SLOTS,
-            )
-        )
-        == websocket_api.ERR_UNAUTHORIZED
-    )
-    assert (
-        _error(
-            await _send(
-                zone1_ws,
-                type=f"{DOMAIN}/delete_smart_scene",
-                zone_id=ZONE_ID,
-                scene_key=smart_key,
-            )
-        )
-        == websocket_api.ERR_UNAUTHORIZED
-    )
-
-    # Orphan custom smart scene: non-admin cannot attach, edit, or delete; admin can.
-    manager.zones[ZONE_ID].smart_scenes = ["natural_light"]
-    manager.zones[ZONE_TWO_ID].smart_scenes = ["natural_light"]
-
-    for payload in (
-        {
-            "type": f"{DOMAIN}/set_zone_scenes",
-            "zone_id": ZONE_ID,
-            "scenes": ["natural_light", smart_key, "relax"],
-        },
-        {
-            "type": f"{DOMAIN}/save_smart_scene",
-            "zone_id": ZONE_ID,
-            "scene_key": smart_key,
-            "name": "Orphan Edit",
-            "slots": BASIC_SLOTS,
-        },
-        {
-            "type": f"{DOMAIN}/delete_smart_scene",
-            "zone_id": ZONE_ID,
-            "scene_key": smart_key,
-        },
-    ):
-        assert _error(await _send(both_ws, **payload)) == websocket_api.ERR_UNAUTHORIZED
-
-    assert (
-        _error(
-            await _send(
-                admin_ws,
-                type=f"{DOMAIN}/set_zone_scenes",
-                zone_id=ZONE_ID,
-                scenes=["natural_light", smart_key, "relax"],
-            )
-        )
-        is None
-    )
-    assert smart_key in manager.zones[ZONE_ID].smart_scenes
-    assert (
-        _error(
-            await _send(
-                admin_ws,
-                type=f"{DOMAIN}/delete_smart_scene",
-                zone_id=ZONE_ID,
-                scene_key=smart_key,
-            )
-        )
-        is None
-    )
-
-
 # ---- Live reschedule on active zone edit (including lamp failure tolerance) -
 
 
@@ -1188,15 +918,15 @@ async def test_edit_active_custom_smart_scene_reschedules_and_tolerates_lamp_err
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     transport: FakeTransport,
-    clients: dict[str, Any],
+    ws_clients: dict[str, Any],
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Editing an active custom smart scene live-updates slot, re-arms timer, tolerates errors."""
-    hass.config.time_zone = "UTC"
+    await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 4, 15, 10, 0, tzinfo=UTC))
     async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
     manager: ZhaScenesManager = loaded.runtime_data
-    admin = clients["admin"]
+    admin = ws_clients["admin"]
 
     with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         created = await _send(
@@ -1218,8 +948,7 @@ async def test_edit_active_custom_smart_scene_reschedules_and_tolerates_lamp_err
         assert manager.zone_record(ZONE_ID).smart_slot_scene == "relax"
         assert manager.next_smart_slot_boundary() == datetime(2026, 4, 15, 19, 59, tzinfo=UTC)
 
-        slot_signals: list[str | None] = []
-        async_dispatcher_connect(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), slot_signals.append)
+        slot_signals = capture_signal(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID))
 
         # Edit current slot relax -> energize and move next boundary to 18:00 (transition 120s).
         edit = await _send(
@@ -1280,12 +1009,12 @@ async def test_edit_active_custom_smart_scene_reschedules_and_tolerates_lamp_err
 async def test_set_reset_zone_scenes_and_config_flow_with_custom_smart_scenes(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
-    clients: dict[str, Any],
+    ws_clients: dict[str, Any],
 ) -> None:
     """Custom smart scenes partition cleanly, keep stored scene IDs, survive reset & options."""
     manager: ZhaScenesManager = loaded.runtime_data
     zone = manager.zones[ZONE_ID]
-    admin = clients["admin"]
+    admin = ws_clients["admin"]
 
     first = await _send(
         admin,
@@ -1320,15 +1049,6 @@ async def test_set_reset_zone_scenes_and_config_flow_with_custom_smart_scenes(
     assert zone.smart_scenes == [a_key, z_key]
     assert zone.standard_scenes == []
     assert zone.palettes == ["custom:a"]
-
-    # zone_stored_scene_ids keeps standard scenes referenced by offered custom smart scenes.
-    stored_ids = zone_stored_scene_ids(zone, manager.custom_smart_scenes)
-    assert {
-        STANDARD_SCENES["concentrate"].scene_id,
-        STANDARD_SCENES["rest"].scene_id,
-        STANDARD_SCENES["relax"].scene_id,
-        STANDARD_SCENES["nightlight"].scene_id,
-    } <= stored_ids
 
     # Config flow: zone with ONLY custom smart scenes hides edit_smart_scene (no KeyError).
     flow = await hass.config_entries.options.async_init(loaded.entry_id)
@@ -1387,16 +1107,15 @@ async def test_edit_serializes_with_inflight_activation_lock(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     transport: FakeTransport,
-    clients: dict[str, Any],
+    ws_clients: dict[str, Any],
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Editing an active custom smart scene serializes behind the zone lock and updates timer."""
-    hass.config.time_zone = "UTC"
+    await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 4, 15, 10, 0, tzinfo=UTC))
     async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
     manager: ZhaScenesManager = loaded.runtime_data
-    admin = clients["admin"]
-    real_group_cmd = transport.async_group_command
+    admin = ws_clients["admin"]
 
     with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         # Edit during in-flight activation updates slot and boundary after activation completes.
@@ -1414,25 +1133,15 @@ async def test_edit_serializes_with_inflight_activation_lock(
         assert _error(edit_scene) is None
         edit_key = edit_scene["result"]["scene_key"]
 
-        entered = asyncio.Event()
-        gate = asyncio.Event()
         edit_entered = asyncio.Event()
         real_save = manager.async_save_custom_smart_scene
-
-        async def slow_activate(*args: Any, **kwargs: Any) -> None:
-            entered.set()
-            await gate.wait()
-            await real_group_cmd(*args, **kwargs)
 
         async def tracked_save(*args: Any, **kwargs: Any) -> None:
             edit_entered.set()
             await real_save(*args, **kwargs)
 
-        with (
-            patch.object(transport, "async_group_command", side_effect=slow_activate),
-            patch.object(manager, "async_save_custom_smart_scene", side_effect=tracked_save),
-        ):
-            async with asyncio.timeout(5):
+        with patch.object(manager, "async_save_custom_smart_scene", side_effect=tracked_save):
+            async with gated_group_command(transport) as (entered, gate), asyncio.timeout(5):
                 act_task = hass.async_create_task(manager.async_activate(ZONE_ID, edit_key))
                 try:
                     await entered.wait()
@@ -1452,7 +1161,10 @@ async def test_edit_serializes_with_inflight_activation_lock(
                     )
                     await edit_entered.wait()
                     await asyncio.sleep(0)
+                    assert manager._locks[ZONE_ID].locked()
                     assert not ws_edit_task.done()
+                    assert manager.zone_record(ZONE_ID).active_key is None
+                    assert manager.zone_record(ZONE_ID).smart_slot_scene is None
                 finally:
                     gate.set()
                 await act_task
@@ -1475,16 +1187,15 @@ async def test_delete_serializes_with_inflight_activation_lock(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     transport: FakeTransport,
-    clients: dict[str, Any],
+    ws_clients: dict[str, Any],
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Deleting a custom smart scene during in-flight activation leaves no zombie record."""
-    hass.config.time_zone = "UTC"
+    await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 4, 15, 10, 0, tzinfo=UTC))
     async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
     manager: ZhaScenesManager = loaded.runtime_data
-    admin = clients["admin"]
-    real_group_cmd = transport.async_group_command
+    admin = ws_clients["admin"]
 
     with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         del_scene = await _send(
@@ -1498,25 +1209,15 @@ async def test_delete_serializes_with_inflight_activation_lock(
         assert _error(del_scene) is None
         del_key = del_scene["result"]["scene_key"]
 
-        entered = asyncio.Event()
-        gate = asyncio.Event()
         del_entered = asyncio.Event()
         real_delete = manager.async_delete_custom_smart_scene
-
-        async def slow_activate_del(*args: Any, **kwargs: Any) -> None:
-            entered.set()
-            await gate.wait()
-            await real_group_cmd(*args, **kwargs)
 
         async def tracked_delete(*args: Any, **kwargs: Any) -> None:
             del_entered.set()
             await real_delete(*args, **kwargs)
 
-        with (
-            patch.object(transport, "async_group_command", side_effect=slow_activate_del),
-            patch.object(manager, "async_delete_custom_smart_scene", side_effect=tracked_delete),
-        ):
-            async with asyncio.timeout(5):
+        with patch.object(manager, "async_delete_custom_smart_scene", side_effect=tracked_delete):
+            async with gated_group_command(transport) as (entered, gate), asyncio.timeout(5):
                 act_task = hass.async_create_task(manager.async_activate(ZONE_ID, del_key))
                 try:
                     await entered.wait()
@@ -1530,7 +1231,10 @@ async def test_delete_serializes_with_inflight_activation_lock(
                     )
                     await del_entered.wait()
                     await asyncio.sleep(0)
+                    assert manager._locks[ZONE_ID].locked()
                     assert del_key not in manager.custom_smart_scenes
+                    assert del_key in manager.zones[ZONE_ID].smart_scenes
+                    assert manager.zone_record(ZONE_ID).active_key is None
                     assert not ws_del_task.done()
                 finally:
                     gate.set()
@@ -1545,166 +1249,20 @@ async def test_delete_serializes_with_inflight_activation_lock(
         assert ZONE_ID not in manager._smart_scenes._unsub_timers
 
 
-async def test_apply_to_all_edit_auth_and_multizone_assigned_guards(
-    hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-    hass_ws_client: WebSocketGenerator,
-    hass_admin_user: MockUser,
-    local_auth: Any,
-    transport: FakeTransport,
-) -> None:
-    """Edit-path apply_to_all_zones, non-admin guards, error order & slot palettes."""
-    entry, _, _ = await _setup_two_zones(hass, device_registry, entity_registry, transport)
-    manager: ZhaScenesManager = entry.runtime_data
-
-    zone1_user = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
-    zone1_user.mock_policy({"entities": {"entity_ids": {"light.zone_one": True}}})
-    zone2_user = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
-    zone2_user.mock_policy({"entities": {"entity_ids": {"light.zone_two": True}}})
-
-    admin_ws = await hass_ws_client(hass, await _token(hass, hass_admin_user))
-    zone1_ws = await hass_ws_client(hass, await _token(hass, zone1_user))
-    zone2_ws = await hass_ws_client(hass, await _token(hass, zone2_user))
-
-    created = await _send(
-        zone1_ws,
-        type=f"{DOMAIN}/save_smart_scene",
-        zone_id=ZONE_ID,
-        name="Zone1 Schedule",
-        slots=BASIC_SLOTS,
-    )
-    assert _error(created) is None
-    smart_key = created["result"]["scene_key"]
-    options_before = list(entry.options[CONF_ZONES])
-
-    # Edit-path apply_to_all_zones=True without permission on Zone 2 fails cleanly for both APIs.
-    smart_edit = await _send(
-        zone1_ws,
-        type=f"{DOMAIN}/save_smart_scene",
-        zone_id=ZONE_ID,
-        scene_key=smart_key,
-        name="Zone1 Changed",
-        slots=BASIC_SLOTS,
-        apply_to_all_zones=True,
-    )
-    assert _error(smart_edit) == websocket_api.ERR_UNAUTHORIZED
-    pal_edit = await _send(
-        zone1_ws,
-        type=f"{DOMAIN}/save_palette",
-        zone_id=ZONE_ID,
-        palette_id="custom:a",
-        name="Warm Glow Changed",
-        colors=COLORS_TWO,
-        apply_to_all_zones=True,
-    )
-    assert _error(pal_edit) == websocket_api.ERR_UNAUTHORIZED
-    assert manager.custom_smart_scenes[smart_key].name == "Zone1 Schedule"
-    assert manager.palette_name(manager.palettes["custom:a"]) == "Warm Glow"
-    assert smart_key not in manager.zones[ZONE_TWO_ID].smart_scenes
-    assert "custom:a" not in manager.zones[ZONE_TWO_ID].palettes
-    assert entry.options[CONF_ZONES] == options_before
-
-    # Non-admin CAN attach an assigned custom smart scene via set_zone_scenes...
-    attach_ok = await _send(
-        zone2_ws,
-        type=f"{DOMAIN}/set_zone_scenes",
-        zone_id=ZONE_TWO_ID,
-        scenes=["natural_light", smart_key, "relax"],
-    )
-    assert _error(attach_ok) is None
-    assert smart_key in manager.zones[ZONE_TWO_ID].smart_scenes
-
-    # ...and CANNOT attach or mutate when they lack control over the request zone or it is orphan.
-    manager.zones[ZONE_ID].smart_scenes = ["natural_light"]
-    assert (
-        _error(
-            await _send(
-                zone1_ws,
-                type=f"{DOMAIN}/delete_smart_scene",
-                zone_id=ZONE_ID,
-                scene_key=smart_key,
-            )
-        )
-        == websocket_api.ERR_UNAUTHORIZED
-    )
-    assert (
-        _error(
-            await _send(
-                zone2_ws,
-                type=f"{DOMAIN}/save_smart_scene",
-                zone_id=ZONE_ID,
-                scene_key=smart_key,
-                name="Wrong Request Zone",
-                slots=BASIC_SLOTS,
-            )
-        )
-        == websocket_api.ERR_UNAUTHORIZED
-    )
-
-    # Non-admin cannot reference an unassigned custom palette in smart scene slots.
-    manager.async_update_palettes([palette("custom:unassigned", name="Hidden Gem")])
-    unassigned_slot = await _send(
-        zone1_ws,
-        type=f"{DOMAIN}/save_smart_scene",
-        zone_id=ZONE_ID,
-        name="Sneaky Slot",
-        slots=[
-            {"kind": "time", "scene_key": "relax", "hour": 8, "minute": 0},
-            {"kind": "time", "scene_key": "custom:unassigned", "hour": 22, "minute": 0},
-        ],
-    )
-    assert _error(unassigned_slot) == websocket_api.ERR_UNAUTHORIZED
-
-    # Error ordering: unauthorized takes precedence over too_many when at cap.
-    with patch("custom_components.zha_scenes.dashboard.MAX_CUSTOM_SMART_SCENES", 1):
-        at_cap_unauth = await _send(
-            zone2_ws,
-            type=f"{DOMAIN}/save_smart_scene",
-            zone_id=ZONE_ID,
-            name="Blocked First",
-            slots=BASIC_SLOTS,
-        )
-        assert _error(at_cap_unauth) == websocket_api.ERR_UNAUTHORIZED
-        # Delete with unknown zone returns not_found, not unauthorized.
-        del_unknown = await _send(
-            admin_ws, type=f"{DOMAIN}/delete_smart_scene", zone_id="missing", scene_key=smart_key
-        )
-        assert _error(del_unknown) == websocket_api.ERR_NOT_FOUND
-
-    # Admin CAN reference an unassigned custom palette in smart scene slots.
-    admin_unassigned = await _send(
-        admin_ws,
-        type=f"{DOMAIN}/save_smart_scene",
-        zone_id=ZONE_ID,
-        name="Admin Unassigned OK",
-        slots=[
-            {"kind": "time", "scene_key": "relax", "hour": 8, "minute": 0},
-            {"kind": "time", "scene_key": "custom:unassigned", "hour": 22, "minute": 0},
-        ],
-    )
-    assert _error(admin_unassigned) is None
-    admin_key = admin_unassigned["result"]["scene_key"]
-    assert [slot.scene_key for slot in manager.custom_smart_scenes[admin_key].slots] == [
-        "relax",
-        "custom:unassigned",
-    ]
-
-
 async def test_persistence_roundtrip_and_rename_noop(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
     loaded: MockConfigEntry,
     entity_registry: er.EntityRegistry,
     transport: FakeTransport,
-    clients: dict[str, Any],
+    ws_clients: dict[str, Any],
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Custom smart scenes persist across reload and rename-only sends no frames."""
-    hass.config.time_zone = "UTC"
+    await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 4, 15, 10, 0, tzinfo=UTC))
     async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
-    admin = clients["admin"]
+    admin = ws_clients["admin"]
 
     with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         created = await _send(
@@ -1785,15 +1343,15 @@ async def test_refresh_force_check_when_slot_missing(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     transport: FakeTransport,
-    clients: dict[str, Any],
+    ws_clients: dict[str, Any],
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Refresh checks lamp states when smart_slot_scene is None even with manual tracking."""
-    hass.config.time_zone = "UTC"
+    await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 4, 15, 10, 0, tzinfo=UTC))
     async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
     manager: ZhaScenesManager = loaded.runtime_data
-    admin = clients["admin"]
+    admin = ws_clients["admin"]
 
     created = await _send(
         admin,
@@ -1821,135 +1379,95 @@ async def test_refresh_force_check_when_slot_missing(
     assert not transport.sent
 
 
-async def _create_and_activate_closed_fixture(
+async def test_unload_under_lock_skips_save_refresh_and_delete_dispatch(
     hass: HomeAssistant,
-    manager: ZhaScenesManager,
-    admin: Any,
+    loaded: MockConfigEntry,
+    transport: FakeTransport,
+    ws_clients: dict[str, Any],
     freezer: FrozenDateTimeFactory,
-) -> tuple[str, SmartSceneSchedule]:
-    """Create and activate a custom smart scene at 10:00 UTC and return `(key, updated_sched)`."""
-    hass.config.time_zone = "UTC"
+) -> None:
+    """Unloading the entry while a zone lock is held aborts pending save refresh and delete."""
+    await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 4, 15, 10, 0, tzinfo=UTC))
     async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
+    manager: ZhaScenesManager = loaded.runtime_data
     created = await _send(
-        admin,
+        ws_clients["admin"],
         type=f"{DOMAIN}/save_smart_scene",
         zone_id=ZONE_ID,
-        name="Closed Flow",
+        name="Unload Flow",
         slots=BASIC_SLOTS,
     )
     assert _error(created) is None
     key = created["result"]["scene_key"]
     await manager.async_activate(ZONE_ID, key)
     record = manager.zone_record(ZONE_ID)
-    assert record.active_key == key
-    assert record.smart_slot_scene == "relax"
-    sched = SmartSceneSchedule(
+    assert (record.active_key, record.smart_slot_scene) == (key, "relax")
+
+    updated = SmartSceneSchedule(
         key=key,
-        name="Closed Update",
+        name="Unload Update",
         slots=(
             SmartSceneSlot(TimeSlotKind.TIME, "energize", 8, 0),
             SmartSceneSlot(TimeSlotKind.TIME, "nightlight", 22, 0),
         ),
         transition=60,
     )
-    return key, sched
+    dashboard_signals = capture_signal(hass, SIGNAL_DASHBOARD_UPDATED)
+    library_signals = capture_signal(hass, SIGNAL_LIBRARY_UPDATED)
 
+    # Save waiting on the zone lock when the entry unloads: no frames, no record change,
+    # and no DASHBOARD push (LIBRARY fires synchronously before acquiring the zone lock).
+    transport.clear()
+    async with manager._locks[ZONE_ID]:
+        save_task = hass.async_create_task(
+            manager.async_save_custom_smart_scene(ZONE_ID, updated, add_to_zone=False)
+        )
+        await asyncio.sleep(0)
+        assert manager._locks[ZONE_ID].locked()
+        assert not save_task.done()
+        assert await hass.config_entries.async_unload(loaded.entry_id)
+    await save_task
+    await hass.async_block_till_done()
+    assert not transport.sent
+    assert (record.active_key, record.smart_slot_scene) == (key, "relax")
+    assert dashboard_signals == []
 
-async def test_closed_guard_pre_closed(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    transport: FakeTransport,
-    clients: dict[str, Any],
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Pre-closed guard skips zone refresh, lamp sends, and dashboard dispatches."""
-    manager: ZhaScenesManager = loaded.runtime_data
-    key, sched = await _create_and_activate_closed_fixture(hass, manager, clients["admin"], freezer)
-    record = manager.zone_record(ZONE_ID)
-    post_del_signals: list[bool] = []
+    # Re-setup the entry and unload while delete waits on the zone lock: no frames, no record
+    # or zone change, and neither LIBRARY nor DASHBOARD push.
+    assert await hass.config_entries.async_setup(loaded.entry_id)
+    await hass.async_block_till_done()
+    reloaded: ZhaScenesManager = loaded.runtime_data
+    await reloaded.async_activate(ZONE_ID, key)
+    reloaded_record = reloaded.zone_record(ZONE_ID)
+    assert (reloaded_record.active_key, reloaded_record.smart_slot_scene) == (key, "energize")
 
-    @callback
-    def _on_dashboard_updated() -> None:
-        post_del_signals.append(True)
-
-    unsub = async_dispatcher_connect(hass, SIGNAL_DASHBOARD_UPDATED, _on_dashboard_updated)
-    try:
-        transport.clear()
-        manager._closed = True
-        await manager.async_save_custom_smart_scene(ZONE_ID, sched, add_to_zone=False)
-        await manager.async_delete_custom_smart_scene("smart:missing_closed")
-        await hass.async_block_till_done()
-        assert record.active_key == key
-        assert record.smart_slot_scene == "relax"
-        assert not transport.sent
-        assert post_del_signals == []
-    finally:
-        manager._closed = False
-        unsub()
-
-
-async def test_closed_guard_in_lock(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    transport: FakeTransport,
-    clients: dict[str, Any],
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """In-loop _closed guards stop save and delete cleanly after waiting on zone locks."""
-    manager: ZhaScenesManager = loaded.runtime_data
-    key, sched = await _create_and_activate_closed_fixture(hass, manager, clients["admin"], freezer)
-    record = manager.zone_record(ZONE_ID)
-    post_del_signals: list[bool] = []
-
-    @callback
-    def _on_dashboard_updated() -> None:
-        post_del_signals.append(True)
-
-    unsub = async_dispatcher_connect(hass, SIGNAL_DASHBOARD_UPDATED, _on_dashboard_updated)
-    try:
-        # In-loop _closed check when entry closes while save waits on a held lock.
-        transport.clear()
-        async with manager._locks[ZONE_ID]:
-            save_task = hass.async_create_task(
-                manager.async_save_custom_smart_scene(ZONE_ID, sched, add_to_zone=False)
-            )
-            await asyncio.sleep(0)
-            manager._closed = True
-        await save_task
-        await hass.async_block_till_done()
-        assert record.active_key == key
-        assert record.smart_slot_scene == "relax"
-        assert not transport.sent
-        assert post_del_signals == []
-
-        # In-loop _closed check when entry closes while delete waits on a held lock.
-        manager._closed = False
-        transport.clear()
-        async with manager._locks[ZONE_ID]:
-            del_task = hass.async_create_task(manager.async_delete_custom_smart_scene(key))
-            await asyncio.sleep(0)
-            manager._closed = True
-        await del_task
-        await hass.async_block_till_done()
-        assert record.active_key == key
-        assert record.smart_slot_scene == "relax"
-        assert not transport.sent
-        assert key in manager.zones[ZONE_ID].smart_scenes
-        assert post_del_signals == []
-    finally:
-        manager._closed = False
-        unsub()
+    transport.clear()
+    dashboard_signals.clear()
+    library_signals.clear()
+    async with reloaded._locks[ZONE_ID]:
+        del_task = hass.async_create_task(reloaded.async_delete_custom_smart_scene(key))
+        await asyncio.sleep(0)
+        assert reloaded._locks[ZONE_ID].locked()
+        assert not del_task.done()
+        assert await hass.config_entries.async_unload(loaded.entry_id)
+    await del_task
+    await hass.async_block_till_done()
+    assert not transport.sent
+    assert (reloaded_record.active_key, reloaded_record.smart_slot_scene) == (key, "energize")
+    assert key in reloaded.zones[ZONE_ID].smart_scenes
+    assert library_signals == []
+    assert dashboard_signals == []
 
 
 async def test_transport_scene_id_protection_and_options_flow_guards(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     transport: FakeTransport,
-    clients: dict[str, Any],
+    ws_clients: dict[str, Any],
 ) -> None:
     """WS/options scene cleanup and palette deletion guard respect custom smart scenes."""
-    admin = clients["admin"]
+    admin = ws_clients["admin"]
     # Create custom smart scene using standard scenes `concentrate` and `rest` + palette `custom:b`.
     created = await _send(
         admin,

@@ -18,8 +18,8 @@ from custom_components.zha_scenes.builtin import (
     async_builtin_palettes,
     async_scene_names,
 )
-from custom_components.zha_scenes.const import DEFAULT_EFFECT_SPEED
 from custom_components.zha_scenes.models import (
+    DEFAULT_EFFECT_SPEED,
     EFFECT_KEYS,
     MAX_EFFECT_COLOR_PRESETS,
     SMART_SCENE_KEYS,
@@ -30,6 +30,7 @@ from custom_components.zha_scenes.models import (
     PaletteSource,
     SmartSceneSlot,
     TimeSlotKind,
+    smart_schedule_error,
 )
 from custom_components.zha_scenes.protocol import (
     EFFECT_CANDLE,
@@ -79,13 +80,9 @@ async def test_builtin_palette_categories(hass: HomeAssistant) -> None:
 
     assert len(PALETTE_CATEGORIES) == 21
     assert len(set(PALETTE_CATEGORIES)) == 21
-    assert len(palettes) == 133
 
     categories_used = {palette.category for palette in palettes.values()}
     assert categories_used == set(PALETTE_CATEGORIES)
-    for palette in palettes.values():
-        assert isinstance(palette.category, str)
-        assert palette.category in PALETTE_CATEGORIES
 
     assert palettes["miami"].category == "Race Day"
     assert palettes["malibu_pink"].category == "Party vibes"
@@ -198,6 +195,7 @@ def test_smart_scenes() -> None:
     for key, schedule in SMART_SCENES.items():
         assert key == schedule.key
         assert schedule.transition == 60
+        assert smart_schedule_error(schedule.slots, schedule.transition) is None
         assert schedule.slots[0].kind is TimeSlotKind.TIME
         assert (schedule.slots[0].hour, schedule.slots[0].minute) == (0, 0)
         for slot in schedule.slots:

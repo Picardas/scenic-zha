@@ -1,5 +1,6 @@
 """Smart scene schedule editor: model persistence, options flow, guards and live reload."""
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
@@ -21,7 +22,7 @@ from pytest_homeassistant.common import (
 
 from custom_components.zha_scenes.builtin import HUE_EFFECTS, SMART_SCENES, STANDARD_SCENES
 from custom_components.zha_scenes.config_flow import AFTER_SLOT_START
-from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
+from custom_components.zha_scenes.const import CONF_ZONES
 from custom_components.zha_scenes.manager import ZhaScenesManager
 from custom_components.zha_scenes.models import (
     SceneKind,
@@ -33,29 +34,22 @@ from custom_components.zha_scenes.models import (
 from custom_components.zha_scenes.protocol import CMD_REMOVE_SCENE, remove_scene_payload
 from custom_components.zha_scenes.select import ATTR_SMART_SCENE_SLOT
 
-from .common import FakeTransport, fake_astral, lamp, palette
+from .common import (
+    SELECT,
+    FakeTransport,
+    fake_astral,
+    lamp,
+    open_zone_flow,
+    palette,
+    schema_field,
+)
 from .conftest import GROUP, INTEGRATION, ZONE_ID
-
-SELECT = "select.zone_group_scene"
-
-
-def _field(result: dict[str, Any], key: str) -> Any:
-    return next(value for marker, value in result["data_schema"].schema.items() if marker == key)
-
-
-async def _open_zone(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, Any]:
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["type"] is FlowResultType.MENU
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "edit_zone"}
-    )
-    return await hass.config_entries.options.async_configure(result["flow_id"], {"zone": ZONE_ID})
 
 
 async def _open_smart_scene(
     hass: HomeAssistant, entry: MockConfigEntry, smart_key: str = "natural_light"
 ) -> dict[str, Any]:
-    result = await _open_zone(hass, entry)
+    result = await open_zone_flow(hass, entry)
     assert "edit_smart_scene" in result["menu_options"]
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": "edit_smart_scene"}
@@ -94,34 +88,22 @@ async def _save_from_smart_scene(hass: HomeAssistant, flow_id: str) -> dict[str,
 
 
 @pytest.fixture
-def editor_entry(hass: HomeAssistant) -> MockConfigEntry:
+def editor_entry(make_entry: Callable[..., MockConfigEntry]) -> MockConfigEntry:
     """Entry with smart scenes, a saved scene, standard scenes and custom palettes."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        options={
-            CONF_ZONES: [
-                {
-                    "group_id": GROUP,
-                    "entity_id": "light.zone_group",
-                    "clusters": [],
-                    "smart_scenes": ["natural_light", "golden_hours"],
-                    "standard_scenes": ["dimmed", "relax", "bright"],
-                    "effects": ["candle"],
-                    "palettes": ["custom:a"],
-                    "captured_scenes": [
-                        {
-                            "key": "captured:1",
-                            "name": "Cozy",
-                            "scene_id": 0x20,
-                            "lamps": {lamp(1).ieee: {"on": True, "level": 180, "mireds": 370}},
-                        }
-                    ],
-                }
-            ]
-        },
+    return make_entry(
+        smart_scenes=["natural_light", "golden_hours"],
+        standard_scenes=["dimmed", "relax", "bright"],
+        effects=["candle"],
+        palettes=["custom:a"],
+        captured_scenes=[
+            {
+                "key": "captured:1",
+                "name": "Cozy",
+                "scene_id": 0x20,
+                "lamps": {lamp(1).ieee: {"on": True, "level": 180, "mireds": 370}},
+            }
+        ],
     )
-    entry.add_to_hass(hass)
-    return entry
 
 
 @pytest.fixture
@@ -132,7 +114,7 @@ async def editor_loaded(
     group_device: dr.DeviceEntry,
 ) -> MockConfigEntry:
     """Set up editor_entry in UTC with deterministic astral times and two custom palettes."""
-    hass.config.time_zone = "UTC"
+    await hass.config.async_set_time_zone("UTC")
     async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
     with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         assert await hass.config_entries.async_setup(editor_entry.entry_id)
@@ -208,6 +190,16 @@ def test_zone_config_smart_scene_schedules_roundtrip_and_defensive_from_dict() -
         {
             "natural_light": {
                 "key": "natural_light",
+                "slots": [
+                    {"kind": "time", "scene_key": "relax", "hour": "7", "minute": 0},
+                    {"kind": "time", "scene_key": "read", "hour": 10, "minute": 0},
+                ],
+                "transition": 60,
+            }
+        },
+        {
+            "natural_light": {
+                "key": "natural_light",
                 "slots": [slot.to_dict() for slot in custom.slots],
                 "transition": True,
             }
@@ -219,6 +211,13 @@ def test_zone_config_smart_scene_schedules_roundtrip_and_defensive_from_dict() -
                 "transition": -5,
             }
         },
+        {
+            "natural_light": {
+                "key": "natural_light",
+                "slots": [slot.to_dict() for slot in custom.slots],
+                "transition": 9999,
+            }
+        },
     ):
         loaded = ZoneConfig.from_dict(
             {
@@ -228,6 +227,34 @@ def test_zone_config_smart_scene_schedules_roundtrip_and_defensive_from_dict() -
             }
         )
         assert loaded.smart_scene_schedules == {}
+
+    # legacy solar-only and >24-slot overrides are kept at load (stored=True)
+    solar_only = SmartSceneSchedule(
+        "natural_light",
+        (
+            SmartSceneSlot(TimeSlotKind.SUNRISE, "energize"),
+            SmartSceneSlot(TimeSlotKind.SUNSET, "read"),
+        ),
+    )
+    many_slots = SmartSceneSchedule(
+        "golden_hours",
+        tuple(
+            SmartSceneSlot(TimeSlotKind.TIME, "relax", index // 2, (index % 2) * 30)
+            for index in range(25)
+        ),
+    )
+    legacy = ZoneConfig.from_dict(
+        {
+            "group_id": GROUP,
+            "entity_id": "light.zone_group",
+            "smart_scene_schedules": {
+                "natural_light": solar_only.to_dict(),
+                "golden_hours": many_slots.to_dict(),
+            },
+        }
+    )
+    assert legacy.smart_scene_schedules["natural_light"] == solar_only
+    assert legacy.smart_scene_schedules["golden_hours"] == many_slots
 
 
 async def test_transition_validation_bounds_and_midnight_wraparound(
@@ -493,7 +520,7 @@ async def test_zone_menu_hides_edit_smart_scene_when_none_enabled(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
 ) -> None:
-    result = await _open_zone(hass, loaded)
+    result = await open_zone_flow(hass, loaded)
     assert "edit_smart_scene" not in result["menu_options"]
 
 
@@ -505,7 +532,7 @@ async def test_slot_target_closed_union_excludes_effects_and_smart_scenes(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": "add_slot"}
     )
-    values = [opt["value"] for opt in _field(result, "scene").config["options"]]
+    values = [opt["value"] for opt in schema_field(result, "scene").config["options"]]
 
     # STANDARD_SCENES, zone's captured_scenes, and all palettes (builtin + custom) are offered
     for key in STANDARD_SCENES:
@@ -585,10 +612,7 @@ async def test_delete_guards_block_palette_and_saved_scene_in_use(
     assert "custom:b" not in editor_loaded.runtime_data.palettes
 
     # 3. deleting captured:1 via edit_captured_scene -> captured_scene (delete=True) is blocked
-    result = await _open_zone(hass, editor_loaded)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "edit_captured_scene"}
-    )
+    result = await open_zone_flow(hass, editor_loaded, "edit_captured_scene")
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"scene": "captured:1"}
     )
@@ -759,10 +783,7 @@ async def test_unticked_smart_scene_prunes_override_and_allows_delete(
     assert editor_loaded.runtime_data.zones[ZONE_ID].smart_scene_schedules == {}
 
     # re-ticking natural_light restores the clean built-in schedule (no dangling slot keys)
-    result = await _open_zone(hass, editor_loaded)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "zone_scenes"}
-    )
+    result = await open_zone_flow(hass, editor_loaded, "zone_scenes")
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"scenes": ["natural_light", "golden_hours", "relax"]}
     )
@@ -799,3 +820,55 @@ async def test_polar_all_solar_schedule_raises_home_assistant_error(
         pytest.raises(HomeAssistantError),
     ):
         await manager.async_activate(ZONE_ID, "natural_light")
+
+
+async def test_removing_only_fixed_slot_is_rejected(
+    hass: HomeAssistant,
+    editor_loaded: MockConfigEntry,
+) -> None:
+    schedule = SmartSceneSchedule(
+        "natural_light",
+        (
+            SmartSceneSlot(TimeSlotKind.TIME, "energize", 7, 0),
+            SmartSceneSlot(TimeSlotKind.SUNRISE, "read"),
+            SmartSceneSlot(TimeSlotKind.SUNSET, "relax"),
+        ),
+    )
+    zone_dict = dict(editor_loaded.options[CONF_ZONES][0])
+    zone_dict["smart_scene_schedules"] = {"natural_light": schedule.to_dict()}
+    hass.config_entries.async_update_entry(editor_loaded, options={CONF_ZONES: [zone_dict]})
+
+    # removing the only fixed slot leaves solar-only slots and is rejected
+    result = await _open_smart_scene(hass, editor_loaded, "natural_light")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "remove_slot"}
+    )
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"slot": "0"})
+    assert result["step_id"] == "remove_slot"
+    assert result["errors"] == {"base": "no_fixed_slot"}
+
+    # editing the only fixed slot into a solar slot is also rejected
+    result = await _open_smart_scene(hass, editor_loaded, "natural_light")
+    result = await _edit_slot(
+        hass, result["flow_id"], 0, {"kind": "sunrise", "offset_minutes": 15, "scene": "energize"}
+    )
+    assert result["step_id"] == "slot"
+    assert result["errors"] == {"base": "no_fixed_slot"}
+
+    # legacy >=26-slot override hides add_slot and can still shrink via remove_slot
+    legacy_slots = tuple(
+        SmartSceneSlot(TimeSlotKind.TIME, "relax", index // 2, (index % 2) * 30)
+        for index in range(26)
+    )
+    zone_dict["smart_scene_schedules"] = {
+        "natural_light": SmartSceneSchedule("natural_light", legacy_slots).to_dict()
+    }
+    hass.config_entries.async_update_entry(editor_loaded, options={CONF_ZONES: [zone_dict]})
+    result = await _open_smart_scene(hass, editor_loaded, "natural_light")
+    assert "add_slot" not in result["menu_options"]
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "remove_slot"}
+    )
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"slot": "0"})
+    assert result["step_id"] == "smart_scene"
+    assert "add_slot" not in result["menu_options"]

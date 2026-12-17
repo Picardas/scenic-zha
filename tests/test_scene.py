@@ -23,7 +23,7 @@ from custom_components.zha_scenes.protocol import (
     remove_scene_payload,
 )
 
-from .common import BLUE, GREEN, RED, FakeTransport, palette
+from .common import BLUE, GREEN, RED, SELECT, FakeTransport, palette
 from .conftest import GROUP, ZONE_ID
 
 SCENE_A = "scene.zone_group_custom_a"
@@ -31,7 +31,6 @@ SCENE_B = "scene.zone_group_custom_b"
 SCENE_BLOSSOM = "scene.zone_group_blossom"
 SCENE_COOL_BRIGHT = "scene.zone_group_cool_bright"
 SCENE_RELAX = "scene.zone_group_relax"
-SELECT = "select.zone_group_scene"
 COLORS = [RED.xy, GREEN.xy, BLUE.xy]
 
 

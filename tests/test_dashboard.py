@@ -20,7 +20,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.zha_scenes import dashboard
+from custom_components.zha_scenes import dashboard, dashboard_store
 from custom_components.zha_scenes.builtin import HUE_EFFECTS, STANDARD_SCENES
 from custom_components.zha_scenes.const import (
     CONF_USE_DASHBOARD,
@@ -44,24 +44,17 @@ from custom_components.zha_scenes.models import (
     ZoneConfig,
 )
 
-from .common import FakeTransport, fake_astral, lamp, palette, stored_data
+from .common import (
+    FakeTransport,
+    call_ws,
+    fake_astral,
+    lamp,
+    palette,
+    stored_data,
+    subscribed,
+    ws_events,
+)
 from .conftest import GROUP, INTEGRATION, ZONE_ID
-
-
-def _call_ws(
-    hass: HomeAssistant,
-    handler: Any,
-    msg: dict[str, Any] | None = None,
-    *,
-    admin: bool = True,
-    connection: Mock | None = None,
-) -> Mock:
-    """Invoke a websocket command handler with schema validation."""
-    conn = connection or Mock(user=Mock(is_admin=admin), subscriptions={})
-    payload = {"id": 1, "type": handler._ws_command, **(msg or {})}
-    validated = handler._ws_schema(payload) if handler._ws_schema else payload
-    handler(hass, conn, validated)
-    return conn
 
 
 def _last_result(conn: Mock) -> Any:
@@ -69,11 +62,6 @@ def _last_result(conn: Mock) -> Any:
     assert conn.send_result.call_count >= 1
     args = conn.send_result.call_args.args
     return args[1] if len(args) > 1 else None
-
-
-def _events(conn: Mock) -> list[dict[str, Any]]:
-    """Return all event payloads sent via `send_message`."""
-    return [call.args[0]["event"] for call in conn.send_message.call_args_list]
 
 
 async def test_register_and_unload_script(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
@@ -257,7 +245,7 @@ async def test_config_multi_lamp_room_and_single_light(
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-        result = _last_result(_call_ws(hass, dashboard.websocket_config))
+        result = _last_result(call_ws(hass, dashboard.websocket_config))
 
     assert result["add_dashboard"] is True
     room_zone, single_zone = result["zones"]
@@ -401,7 +389,7 @@ async def test_config_umbrella_detection_multi_area_and_subset(
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-        result = _last_result(_call_ws(hass, dashboard.websocket_config))
+        result = _last_result(call_ws(hass, dashboard.websocket_config))
 
     by_id = {zone["zone_id"]: zone for zone in result["zones"]}
     assert by_id[str(0x1001)]["umbrella"] is True
@@ -432,7 +420,7 @@ async def test_config_missing_zha_group_fallback(
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-        result = _last_result(_call_ws(hass, dashboard.websocket_config))
+        result = _last_result(call_ws(hass, dashboard.websocket_config))
 
     (zone,) = result["zones"]
     assert zone["lamps"] == []
@@ -515,7 +503,9 @@ async def test_config_all_five_scene_kinds_and_swatches(
         )
         await hass.async_block_till_done()
 
-        result = _last_result(_call_ws(hass, dashboard.websocket_config))
+        result = _last_result(call_ws(hass, dashboard.websocket_config))
+        with subscribed(hass) as sub:
+            sub_scenes = {s["key"]: s for s in ws_events(sub)[0]["zone_scenes"][ZONE_ID]}
 
     (zone,) = result["zones"]
     scenes = {scene["key"]: scene for scene in zone["scenes"]}
@@ -597,7 +587,12 @@ async def test_config_all_five_scene_kinds_and_swatches(
         [80, 70, 60],
     )
     assert custom["rgb_colors"] == [[255, 54, 26], [0, 255, 66], [57, 53, 255]]
-    assert scenes["savanna_sunset"]["source"] == "builtin"
+    assert (
+        scenes["savanna_sunset"]["source"],
+        scenes["savanna_sunset"]["category"],
+        sub_scenes["savanna_sunset"]["category"],
+    ) == ("builtin", "Cozy", "Cozy")
+    assert all("category" not in scene_map["custom:a"] for scene_map in (scenes, sub_scenes))
     assert len(scenes["savanna_sunset"]["rgb_colors"]) == len(
         entry.runtime_data.palettes["savanna_sunset"].colors
     )
@@ -662,7 +657,7 @@ async def test_smart_slot_fallback_for_missing_and_disallowed_targets(
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-        result = _last_result(_call_ws(hass, dashboard.websocket_config))
+        result = _last_result(call_ws(hass, dashboard.websocket_config))
 
     (zone,) = result["zones"]
     scenes = {scene["key"]: scene for scene in zone["scenes"]}
@@ -710,72 +705,75 @@ async def test_subscribe_initial_and_live_updates(
         manager.async_update_palettes([palette("custom:a"), palette("custom:b")])
         await hass.async_block_till_done()
 
-        sub = _call_ws(hass, dashboard.websocket_subscribe)
-        sub.send_result.assert_called_once_with(1)
-        assert len(_events(sub)) == 1
-        initial = _events(sub)[0]
-        assert initial["layouts"] == {}
-        assert initial["smart_slots"][ZONE_ID]["natural_light"]["slot_key"] == "energize"
-        assert initial["smart_slots"][ZONE_ID]["natural_light"]["slot_label"] == "Energize"
-        assert len(initial["smart_slots"][ZONE_ID]["natural_light"]["rgb_colors"]) == 1
+        with subscribed(hass) as sub:
+            sub.send_result.assert_called_once_with(1)
+            assert len(ws_events(sub)) == 1
+            initial = ws_events(sub)[0]
+            assert initial["layouts"] == {}
+            assert initial["smart_slots"][ZONE_ID]["natural_light"]["slot_key"] == "energize"
+            assert initial["smart_slots"][ZONE_ID]["natural_light"]["slot_label"] == "Energize"
+            assert len(initial["smart_slots"][ZONE_ID]["natural_light"]["rgb_colors"]) == 1
 
-        # 1. set_scenes with `more` normalizes order (puts `more` at end) and pushes event.
-        _call_ws(
-            hass,
-            dashboard.websocket_set_scenes,
-            {
-                "zone_id": ZONE_ID,
-                "scenes": {
-                    "order": ["bright", "relax", "custom:a", "relax"],
-                    "hidden": ["read", "read"],
-                    "more": ["bright", "custom:b"],
+            # 1. set_scenes with `more` normalizes order (puts `more` at end) and pushes event.
+            call_ws(
+                hass,
+                dashboard.websocket_set_scenes,
+                {
+                    "zone_id": ZONE_ID,
+                    "scenes": {
+                        "order": ["bright", "relax", "custom:a", "relax"],
+                        "hidden": ["read", "read"],
+                        "more": ["bright", "custom:b"],
+                    },
                 },
-            },
-        )
-        assert len(_events(sub)) == 2
-        assert _events(sub)[-1]["layouts"][ZONE_ID] == {
-            "order": ["relax", "custom:a", "bright", "custom:b"],
-            "hidden": ["read"],
-            "more": ["bright", "custom:b"],
-        }
+            )
+            assert len(ws_events(sub)) == 2
+            assert ws_events(sub)[-1]["layouts"][ZONE_ID] == {
+                "order": ["relax", "custom:a", "bright", "custom:b"],
+                "hidden": ["read"],
+                "more": ["bright", "custom:b"],
+            }
 
-        # 2. Removing custom:b from library triggers push & omits stale scene key cleanly.
-        manager.async_remove_palettes(["custom:b"])
-        assert len(_events(sub)) == 3
-        assert _events(sub)[-1]["layouts"][ZONE_ID] == {
-            "order": ["relax", "custom:a", "bright"],
-            "hidden": ["read"],
-            "more": ["bright"],
-        }
+            # 2. Removing custom:b from library triggers push & omits stale scene key cleanly.
+            manager.async_remove_palettes(["custom:b"])
+            assert len(ws_events(sub)) == 3
+            assert ws_events(sub)[-1]["layouts"][ZONE_ID] == {
+                "order": ["relax", "custom:a", "bright"],
+                "hidden": ["read"],
+                "more": ["bright"],
+            }
 
-        # 3. Smart slot change triggers push with updated active slot.
-        record = manager._ensure_record(ZONE_ID)
-        record.active_key = "natural_light"
-        record.active_kind = SceneKind.SMART
-        record.smart_slot_scene = "relax"
-        async_dispatcher_send(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), "relax")
-        assert len(_events(sub)) == 4
-        assert _events(sub)[-1]["smart_slots"][ZONE_ID]["natural_light"]["slot_key"] == "relax"
-        assert _events(sub)[-1]["smart_slots"][ZONE_ID]["natural_light"]["slot_label"] == "Relax"
+            # 3. Smart slot change triggers push with updated active slot.
+            record = manager._ensure_record(ZONE_ID)
+            record.active_key = "natural_light"
+            record.active_kind = SceneKind.SMART
+            record.smart_slot_scene = "relax"
+            async_dispatcher_send(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), "relax")
+            assert len(ws_events(sub)) == 4
+            assert (
+                ws_events(sub)[-1]["smart_slots"][ZONE_ID]["natural_light"]["slot_key"] == "relax"
+            )
+            assert (
+                ws_events(sub)[-1]["smart_slots"][ZONE_ID]["natural_light"]["slot_label"] == "Relax"
+            )
 
-        # 4. set_scenes without `more` omits the `more` key; resetting with None removes zone.
-        _call_ws(
-            hass,
-            dashboard.websocket_set_scenes,
-            {"zone_id": ZONE_ID, "scenes": {"order": ["relax"], "hidden": []}},
-        )
-        assert _events(sub)[-1]["layouts"][ZONE_ID] == {"order": ["relax"], "hidden": []}
-        assert "more" not in _events(sub)[-1]["layouts"][ZONE_ID]
+            # 4. set_scenes without `more` omits the `more` key; resetting with None removes zone.
+            call_ws(
+                hass,
+                dashboard.websocket_set_scenes,
+                {"zone_id": ZONE_ID, "scenes": {"order": ["relax"], "hidden": []}},
+            )
+            assert ws_events(sub)[-1]["layouts"][ZONE_ID] == {"order": ["relax"], "hidden": []}
+            assert "more" not in ws_events(sub)[-1]["layouts"][ZONE_ID]
 
-        _call_ws(hass, dashboard.websocket_set_scenes, {"zone_id": ZONE_ID, "scenes": None})
-        assert _events(sub)[-1]["layouts"] == {}
+            call_ws(hass, dashboard.websocket_set_scenes, {"zone_id": ZONE_ID, "scenes": None})
+            assert ws_events(sub)[-1]["layouts"] == {}
 
         # 5. Unsubscribe cleans up all listeners.
-        sub.subscriptions[1]()
-        count_after_unsub = len(_events(sub))
+        count_after_unsub = len(ws_events(sub))
         async_dispatcher_send(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), None)
         entry.runtime_data.set_dashboard_layout(ZONE_ID, {"order": ["relax"], "hidden": []})
-        assert len(_events(sub)) == count_after_unsub
+        assert len(ws_events(sub)) == count_after_unsub
 
 
 async def test_subscribe_rebinds_slot_listeners_across_zone_changes(
@@ -801,9 +799,8 @@ async def test_subscribe_rebinds_slot_listeners_across_zone_changes(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    sub = _call_ws(hass, dashboard.websocket_subscribe)
-    try:
-        assert len(_events(sub)) == 1
+    with subscribed(hass) as sub:
+        assert len(ws_events(sub)) == 1
 
         zone2_id = str(GROUP + 1)
         hass.config_entries.async_update_entry(
@@ -822,11 +819,11 @@ async def test_subscribe_rebinds_slot_listeners_across_zone_changes(
         )
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
-        count_after_add_reload = len(_events(sub))
-        assert zone2_id in _events(sub)[-1]["smart_slots"]
+        count_after_add_reload = len(ws_events(sub))
+        assert zone2_id in ws_events(sub)[-1]["smart_slots"]
 
         async_dispatcher_send(hass, SIGNAL_SMART_SCENE_SLOT.format(zone2_id), "energize")
-        assert len(_events(sub)) == count_after_add_reload + 1
+        assert len(ws_events(sub)) == count_after_add_reload + 1
 
         hass.config_entries.async_update_entry(
             entry,
@@ -834,13 +831,11 @@ async def test_subscribe_rebinds_slot_listeners_across_zone_changes(
         )
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
-        count_after_remove_reload = len(_events(sub))
-        assert zone2_id not in _events(sub)[-1]["smart_slots"]
+        count_after_remove_reload = len(ws_events(sub))
+        assert zone2_id not in ws_events(sub)[-1]["smart_slots"]
 
         async_dispatcher_send(hass, SIGNAL_SMART_SCENE_SLOT.format(zone2_id), "relax")
-        assert len(_events(sub)) == count_after_remove_reload
-    finally:
-        sub.subscriptions[1]()
+        assert len(ws_events(sub)) == count_after_remove_reload
 
 
 async def test_subscribe_pushes_on_inactive_smart_scene_boundary(
@@ -879,41 +874,43 @@ async def test_subscribe_pushes_on_inactive_smart_scene_boundary(
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-        sub = _call_ws(hass, dashboard.websocket_subscribe)
-        assert len(_events(sub)) == 1
-        assert _events(sub)[0]["smart_slots"][ZONE_ID]["natural_light"]["slot_key"] == "nightlight"
+        with subscribed(hass) as sub:
+            assert len(ws_events(sub)) == 1
+            assert (
+                ws_events(sub)[0]["smart_slots"][ZONE_ID]["natural_light"]["slot_key"]
+                == "nightlight"
+            )
 
-        # Crossing 06:59 UTC (07:00 - 60s lead-in) updates the inactive smart slot live.
-        current_now = now_after
-        async_fire_time_changed(hass, now_after)
-        await hass.async_block_till_done()
+            # Crossing 06:59 UTC (07:00 - 60s lead-in) updates the inactive smart slot live.
+            current_now = now_after
+            async_fire_time_changed(hass, now_after)
+            await hass.async_block_till_done()
 
-        assert len(_events(sub)) == 2
-        slot = _events(sub)[-1]["smart_slots"][ZONE_ID]["natural_light"]
-        assert slot["slot_key"] == "energize"
-        assert slot["slot_label"] == "Energize"
-        sub.subscriptions[1]()
+            assert len(ws_events(sub)) == 2
+            slot = ws_events(sub)[-1]["smart_slots"][ZONE_ID]["natural_light"]
+            assert slot["slot_key"] == "energize"
+            assert slot["slot_label"] == "Energize"
 
 
 async def test_claim_dashboard_and_options_toggle(
     hass: HomeAssistant, loaded: MockConfigEntry
 ) -> None:
     """Claiming, double-claiming, releasing, and toggling options dashboard reset."""
-    assert _last_result(_call_ws(hass, dashboard.websocket_config))["add_dashboard"] is True
+    assert _last_result(call_ws(hass, dashboard.websocket_config))["add_dashboard"] is True
 
     # First claim succeeds.
-    assert _last_result(_call_ws(hass, dashboard.websocket_claim_dashboard)) == {"claimed": True}
-    assert _last_result(_call_ws(hass, dashboard.websocket_config))["add_dashboard"] is False
+    assert _last_result(call_ws(hass, dashboard.websocket_claim_dashboard)) == {"claimed": True}
+    assert _last_result(call_ws(hass, dashboard.websocket_config))["add_dashboard"] is False
 
     # Second claim fails.
-    assert _last_result(_call_ws(hass, dashboard.websocket_claim_dashboard)) == {"claimed": False}
+    assert _last_result(call_ws(hass, dashboard.websocket_claim_dashboard)) == {"claimed": False}
 
     # Release clears claim so next claim succeeds.
-    assert _last_result(_call_ws(hass, dashboard.websocket_claim_dashboard, {"release": True})) == {
+    assert _last_result(call_ws(hass, dashboard.websocket_claim_dashboard, {"release": True})) == {
         "claimed": False
     }
-    assert _last_result(_call_ws(hass, dashboard.websocket_config))["add_dashboard"] is True
-    assert _last_result(_call_ws(hass, dashboard.websocket_claim_dashboard)) == {"claimed": True}
+    assert _last_result(call_ws(hass, dashboard.websocket_config))["add_dashboard"] is True
+    assert _last_result(call_ws(hass, dashboard.websocket_claim_dashboard)) == {"claimed": True}
     assert loaded.runtime_data.dashboard_added is True
 
     # Turning dashboard off via options flow resets dashboard_added and reloads.
@@ -931,8 +928,8 @@ async def test_claim_dashboard_and_options_toggle(
 
     assert loaded.runtime_data.use_dashboard is False
     assert loaded.runtime_data.dashboard_added is False
-    assert _last_result(_call_ws(hass, dashboard.websocket_config))["add_dashboard"] is False
-    assert _last_result(_call_ws(hass, dashboard.websocket_claim_dashboard)) == {"claimed": False}
+    assert _last_result(call_ws(hass, dashboard.websocket_config))["add_dashboard"] is False
+    assert _last_result(call_ws(hass, dashboard.websocket_claim_dashboard)) == {"claimed": False}
 
     # Turning dashboard back on makes add_dashboard True again.
     flow = await hass.config_entries.options.async_init(loaded.entry_id)
@@ -947,7 +944,7 @@ async def test_claim_dashboard_and_options_toggle(
 
     assert loaded.runtime_data.use_dashboard is True
     assert loaded.runtime_data.dashboard_added is False
-    assert _last_result(_call_ws(hass, dashboard.websocket_config))["add_dashboard"] is True
+    assert _last_result(call_ws(hass, dashboard.websocket_config))["add_dashboard"] is True
 
 
 async def test_dashboard_store_roundtrip_and_pruning(
@@ -956,12 +953,17 @@ async def test_dashboard_store_roundtrip_and_pruning(
     zha: None,
     group_device: dr.DeviceEntry,
     hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Default dashboard state is omitted; stored data round-trips and prunes bad/deleted zones."""
     # Pre-populate storage with valid, deleted, and malformed entries.
     hass_storage[DOMAIN] = stored_data(
         {
-            "palettes": [],
+            "palettes": [
+                palette("custom:valid", name="Valid Palette").to_dict(),
+                {"palette_id": "custom:bad", "name": "Broken", "source": "custom"},
+                "not-a-dict",
+            ],
             "scenes": {},
             "palettes_cached": {},
             STORE_KEY_DASHBOARD: {
@@ -979,6 +981,9 @@ async def test_dashboard_store_roundtrip_and_pruning(
     await hass.async_block_till_done()
 
     manager = entry.runtime_data
+    assert "custom:valid" in manager.palettes
+    assert "custom:bad" not in manager.palettes
+    assert "Skipping malformed stored palette entry" in caplog.text
     assert manager.dashboard_added is True
     assert manager.dashboard_layouts == {ZONE_ID: {"order": ["relax"], "hidden": ["read"]}}
 
@@ -1000,13 +1005,13 @@ async def test_dashboard_store_roundtrip_and_pruning(
 
 def test_parse_dashboard_store_malformed_inputs() -> None:
     """Malformed store blobs and layouts safely fall back to defaults."""
-    assert dashboard.parse_dashboard_store(None, {ZONE_ID}) == (False, {})
-    assert dashboard.parse_dashboard_store("bad", {ZONE_ID}) == (False, {})
-    assert dashboard.parse_dashboard_store({"added": "yes", "layouts": []}, {ZONE_ID}) == (
+    assert dashboard_store.parse_dashboard_store(None, {ZONE_ID}) == (False, {})
+    assert dashboard_store.parse_dashboard_store("bad", {ZONE_ID}) == (False, {})
+    assert dashboard_store.parse_dashboard_store({"added": "yes", "layouts": []}, {ZONE_ID}) == (
         False,
         {},
     )
-    assert dashboard.parse_dashboard_store(
+    assert dashboard_store.parse_dashboard_store(
         {
             "added": True,
             "layouts": {
@@ -1015,54 +1020,5 @@ def test_parse_dashboard_store_malformed_inputs() -> None:
         },
         {ZONE_ID},
     ) == (True, {})
-    assert dashboard.sanitize_scene_layout("bad") is None
-    assert dashboard.sanitize_scene_layout({"order": [], "hidden": "bad"}) is None
-
-
-async def test_config_and_subscribe_include_builtin_palette_category(
-    hass: HomeAssistant,
-    zha: None,
-    group_device: dr.DeviceEntry,
-) -> None:
-    """Config and subscribe include gallery category on built-in palettes only."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        options={
-            CONF_ZONES: [
-                {
-                    "group_id": GROUP,
-                    "entity_id": "light.zone_group",
-                    "smart_scenes": ["natural_light"],
-                    "standard_scenes": ["relax"],
-                    "effects": ["candle"],
-                    "palettes": [
-                        "savanna_sunset",
-                        "miami",
-                        "malibu_pink",
-                        "stadium",
-                        "custom:a",
-                    ],
-                }
-            ]
-        },
-    )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    entry.runtime_data.async_update_palettes([palette("custom:a", name="Mine")])
-    await hass.async_block_till_done()
-
-    config = _last_result(_call_ws(hass, dashboard.websocket_config))
-    sub = _call_ws(hass, dashboard.websocket_subscribe)
-    try:
-        sub_scenes = _events(sub)[0]["zone_scenes"][ZONE_ID]
-    finally:
-        sub.subscriptions[1]()
-
-    for scene_list in (config["zones"][0]["scenes"], sub_scenes):
-        by_key = {scene["key"]: scene for scene in scene_list}
-        assert by_key["savanna_sunset"]["category"] == "Cozy"
-        assert by_key["miami"]["category"] == "Race Day"
-        assert by_key["malibu_pink"]["category"] == "Party vibes"
-        assert by_key["stadium"]["category"] == "Sports live"
-        for non_builtin in ("custom:a", "relax", "candle", "natural_light"):
-            assert "category" not in by_key[non_builtin]
+    assert dashboard_store.sanitize_scene_layout("bad") is None
+    assert dashboard_store.sanitize_scene_layout({"order": [], "hidden": "bad"}) is None

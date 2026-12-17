@@ -1,32 +1,84 @@
 """Fixtures for ZHA Scenes."""
 
-from collections.abc import Generator
+from collections.abc import AsyncIterator, Callable, Generator
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
+from homeassistant.auth.const import GROUP_ID_USER
+from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, UrlManager
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.setup import async_setup_component
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, MockUser
+from pytest_homeassistant.typing import WebSocketGenerator
 from zigpy.types import Group
 
+from custom_components.zha_scenes import engine as engine_module
 from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
 from custom_components.zha_scenes.models import Lamp, LampKind, ZoneConfig
 
-from .common import FakeTransport, lamp, palette
+from .common import GROUP, INTEGRATION, FakeTransport, lamp, palette, ws_token
 
-INTEGRATION = "custom_components.zha_scenes"
-GROUP = 0xDD92
 ZONE_ID = str(GROUP)
 
 
 @pytest.fixture(autouse=True)
-def no_frontend(hass: HomeAssistant) -> None:
-    """Stand in for http and frontend so tests do not need the frontend package."""
-    hass.config.components.update({"http", "frontend"})
-    hass.http = Mock(async_register_static_paths=AsyncMock())
+def no_settle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Do not sleep during Store Scene settle delays."""
+    monkeypatch.setattr(engine_module, "SETTLE_TIME", 0)
+
+
+@pytest.fixture(autouse=True)
+async def no_frontend(hass: HomeAssistant, request: pytest.FixtureRequest) -> None:
+    """Stand in for http and frontend unless real websocket clients are requested."""
+    if {"ws_clients", "hass_ws_client"} & set(request.fixturenames):
+        assert await async_setup_component(hass, "http", {})
+        hass.config.components.add("frontend")
+    else:
+        hass.config.components.update({"http", "frontend"})
+        hass.http = Mock(async_register_static_paths=AsyncMock())
     hass.data[DATA_EXTRA_MODULE_URL] = UrlManager(lambda *_: None, [])
+
+
+@pytest.fixture
+async def ordinary_user(hass: HomeAssistant, local_auth: Any) -> MockUser:
+    """Return a non-admin user who can control all lights."""
+    return MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
+
+
+@pytest.fixture
+async def ws_clients(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
+    ordinary_user: MockUser,
+    hass_read_only_user: MockUser,
+) -> dict[str, Any]:
+    """Return authenticated websocket clients for admin, ordinary, and read-only users."""
+    users = {
+        "admin": hass_admin_user,
+        "user": ordinary_user,
+        "reader": hass_read_only_user,
+    }
+    return {
+        role: await hass_ws_client(hass, await ws_token(hass, user)) for role, user in users.items()
+    }
+
+
+@pytest.fixture
+async def cleanup_automations(hass: HomeAssistant) -> AsyncIterator[None]:
+    """Turn off test automations and unload sun entries so timers detach cleanly."""
+    yield
+    if AUTOMATION_DOMAIN in hass.config.components:
+        await hass.services.async_call(
+            AUTOMATION_DOMAIN, "turn_off", {ATTR_ENTITY_ID: "all"}, blocking=True
+        )
+    for config_entry in list(hass.config_entries.async_entries("sun")):
+        await hass.config_entries.async_unload(config_entry.entry_id)
 
 
 @pytest.fixture
@@ -78,23 +130,38 @@ def zha(hass: HomeAssistant, lamps: list[Lamp], transport: FakeTransport) -> Gen
 
 
 @pytest.fixture
-def entry(hass: HomeAssistant) -> MockConfigEntry:
-    """Return the config entry with one zone that offers palettes `custom:a` and `custom:b`."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        options={
-            CONF_ZONES: [
+def make_entry(hass: HomeAssistant) -> Callable[..., MockConfigEntry]:
+    """Return a factory creating and registering a config entry for the test zone."""
+
+    def _factory(
+        *,
+        zones: list[dict[str, Any]] | None = None,
+        options: dict[str, Any] | None = None,
+        **zone_overrides: Any,
+    ) -> MockConfigEntry:
+        if zones is None:
+            zones = [
                 {
                     "group_id": GROUP,
                     "entity_id": "light.zone_group",
                     "clusters": [],
                     "palettes": ["custom:a", "custom:b"],
+                    **zone_overrides,
                 }
             ]
-        },
-    )
-    entry.add_to_hass(hass)
-    return entry
+        config_entry = MockConfigEntry(
+            domain=DOMAIN, options={CONF_ZONES: zones, **(options or {})}
+        )
+        config_entry.add_to_hass(hass)
+        return config_entry
+
+    return _factory
+
+
+@pytest.fixture
+def entry(make_entry: Callable[..., MockConfigEntry]) -> MockConfigEntry:
+    """Return the config entry with one zone that offers palettes `custom:a` and `custom:b`."""
+    return make_entry()
 
 
 @pytest.fixture

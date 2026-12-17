@@ -1,14 +1,27 @@
 """Helpers shared by the tests."""
 
+import asyncio
+from collections.abc import AsyncIterator, Generator, Mapping, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, date, datetime
+from pathlib import Path
+import shutil
 from typing import Any
+from unittest.mock import Mock, patch
 
 from homeassistant.auth.models import Credentials
-from homeassistant.core import HomeAssistant
-from pytest_homeassistant.common import MockUser
+from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
+from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.setup import async_setup_component
+from pytest_homeassistant.common import MockConfigEntry, MockUser
 
-from custom_components.zha_scenes.const import DOMAIN
-from custom_components.zha_scenes.engine import TransportError
+from custom_components.zha_scenes import dashboard
+from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
+from custom_components.zha_scenes.engine import SceneCache, SceneEngine, TransportError
 from custom_components.zha_scenes.models import (
     ColorTemperature,
     Gradient,
@@ -17,8 +30,31 @@ from custom_components.zha_scenes.models import (
     Palette,
     PaletteColor,
     PaletteSource,
+    ZoneConfig,
 )
-from custom_components.zha_scenes.protocol import MANUFACTURER_SIGNIFY, STATUS_SUCCESS
+from custom_components.zha_scenes.protocol import (
+    MANUFACTURER_SIGNIFY,
+    STATUS_SUCCESS,
+    StaticSceneContent,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+AUTO_BP_DIR = ROOT / "blueprints" / "automation" / DOMAIN
+SELECT = "select.zone_group_scene"
+INTEGRATION = "custom_components.zha_scenes"
+GROUP = 0xDD92
+GROUP_TWO = 0xDD93
+ZONE_TWO_ID = str(GROUP_TWO)
+
+BASIC_SLOTS = [
+    {"kind": "time", "scene_key": "relax", "hour": 8, "minute": 0},
+    {"kind": "time", "scene_key": "nightlight", "hour": 22, "minute": 0},
+]
+
+COLORS_TWO = [
+    {"rgb": [255, 100, 50], "brightness": 80},
+    {"rgb": [50, 100, 255], "brightness": 60},
+]
 
 RED = PaletteColor(0.68, 0.31, 80.0)
 GREEN = PaletteColor(0.17, 0.70, 70.0)
@@ -73,6 +109,130 @@ async def ws_send(client: Any, **msg: Any) -> dict[str, Any]:
 def ws_error(reply: dict[str, Any]) -> str | None:
     """Return the error code from a websocket reply, or None when successful."""
     return None if reply["success"] else str(reply["error"]["code"])
+
+
+def capture_signal(hass: HomeAssistant, signal: str) -> list[Any]:
+    """Capture dispatcher payloads for `signal` synchronously on the event loop."""
+    received: list[Any] = []
+
+    @callback
+    def _on_signal(*args: Any) -> None:
+        received.append(args[0] if len(args) == 1 else args)
+
+    async_dispatcher_connect(hass, signal, _on_signal)
+    return received
+
+
+def call_ws(
+    hass: HomeAssistant,
+    handler: Any,
+    msg: dict[str, Any] | None = None,
+    *,
+    admin: bool = True,
+    connection: Mock | None = None,
+) -> Mock:
+    """Invoke a websocket command handler with schema validation."""
+    conn = connection or Mock(user=Mock(is_admin=admin), subscriptions={})
+    payload = {"id": 1, "type": handler._ws_command, **(msg or {})}
+    validated = handler._ws_schema(payload) if handler._ws_schema else payload
+    handler(hass, conn, validated)
+    return conn
+
+
+def ws_events(conn: Mock) -> list[dict[str, Any]]:
+    """Return all event payloads sent via `send_message`."""
+    return [call.args[0]["event"] for call in conn.send_message.call_args_list]
+
+
+@contextmanager
+def subscribed(
+    hass: HomeAssistant,
+    *,
+    admin: bool = True,
+    connection: Mock | None = None,
+) -> Generator[Mock]:
+    """Subscribe to dashboard updates and unsubscribe by message id on exit."""
+    conn = connection or Mock(user=Mock(is_admin=admin), subscriptions={})
+    before = set(conn.subscriptions)
+    call_ws(hass, dashboard.websocket_subscribe, connection=conn)
+    new_ids = [msg_id for msg_id in conn.subscriptions if msg_id not in before]
+    try:
+        yield conn
+    finally:
+        for msg_id in new_ids:
+            if (unsub := conn.subscriptions.pop(msg_id, None)) is not None:
+                unsub()
+
+
+async def ws_drain(client: Any) -> list[dict[str, Any]]:
+    """Read any already-queued websocket event frames without hanging."""
+    events: list[dict[str, Any]] = []
+    # Send a cheap ping so every earlier event is flushed ahead of the pong.
+    await client.send_json_auto_id({"type": "ping"})
+    while True:
+        msg: dict[str, Any] = await client.receive_json()
+        if msg["type"] == "pong":
+            return events
+        if msg["type"] == "event":
+            events.append(msg["event"])
+
+
+def schema_field(schema: Any, key: str) -> Any:
+    """Return the field validator for `key` from a Voluptuous schema or flow result dict."""
+    resolved = schema["data_schema"] if isinstance(schema, Mapping) else schema
+    return next(value for marker, value in resolved.schema.items() if marker == key)
+
+
+async def open_zone_flow(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    step: str | None = None,
+    *,
+    zone_id: str | None = None,
+) -> Any:
+    """Open the options flow for a zone, optionally advancing to `step`."""
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.MENU
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "edit_zone"}
+    )
+    if zone_id is None:
+        first_zone = entry.options[CONF_ZONES][0]
+        group_id = first_zone.get("group_id")
+        zone_id = str(group_id) if group_id is not None else first_zone["ieee"]
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"zone": zone_id})
+    if step is None:
+        return result
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": step}
+    )
+
+
+async def setup_blueprint_automations(
+    hass: HomeAssistant,
+    specs: Sequence[tuple[str | Path, str, str, str, dict[str, Any]]],
+) -> None:
+    """Copy blueprint YAML files into hass's config dir and set up their automations."""
+    bp_root = Path(hass.config.path("blueprints", "automation"))
+    configs: list[dict[str, Any]] = []
+    for source, bp_ref, automation_id, alias, inputs_data in specs:
+        target = bp_root / bp_ref
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(source, Path):
+            shutil.copy(source, target)
+        elif "\n" in source:
+            target.write_text(source, encoding="utf-8")
+        else:
+            shutil.copy(AUTO_BP_DIR / source, target)
+        configs.append(
+            {
+                "id": automation_id,
+                "alias": alias,
+                "use_blueprint": {"path": bp_ref, "input": inputs_data},
+            }
+        )
+    assert await async_setup_component(hass, AUTOMATION_DOMAIN, {AUTOMATION_DOMAIN: configs})
+    await hass.async_block_till_done()
 
 
 def lamp(
@@ -245,3 +405,133 @@ class FakeTransport:
         self.signify_commands.clear()
         self.signify_group_commands.clear()
         self.assumed.clear()
+
+
+class Setter:
+    """Records the lamps set through Home Assistant, with the requests sent before."""
+
+    def __init__(self, transport: FakeTransport, failing: frozenset[str] = frozenset()) -> None:
+        """Initialize the setter; lamps in `failing` cannot be set."""
+        self.transport = transport
+        self.failing = failing
+        self.calls: list[tuple[str, StaticSceneContent, int, int]] = []
+
+    async def __call__(self, lamp: Lamp, content: StaticSceneContent, transition: int) -> bool:
+        """Record a lamp being set."""
+        self.calls.append((lamp.ieee, content, transition, len(self.transport.requests)))
+        return lamp.ieee not in self.failing
+
+
+def make_engine(
+    data: dict[str, Any] | None = None,
+) -> tuple[FakeTransport, SceneCache, SceneEngine]:
+    """Return a FakeTransport, SceneCache (backed by `data` or empty) and SceneEngine."""
+    transport = FakeTransport()
+    cache = SceneCache(data if data is not None else {}, Mock())
+    return transport, cache, SceneEngine(transport, cache)
+
+
+@asynccontextmanager
+async def gated_group_command(
+    transport: FakeTransport,
+) -> AsyncIterator[tuple[asyncio.Event, asyncio.Event]]:
+    """Gate `transport.async_group_command` behind `(entered, gate)` events."""
+    entered = asyncio.Event()
+    gate = asyncio.Event()
+    real_group_cmd = transport.async_group_command
+
+    async def _slow_group_command(*args: Any, **kwargs: Any) -> None:
+        entered.set()
+        await gate.wait()
+        await real_group_cmd(*args, **kwargs)
+
+    with patch.object(transport, "async_group_command", side_effect=_slow_group_command):
+        try:
+            yield entered, gate
+        finally:
+            gate.set()
+
+
+async def setup_two_zones(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    transport: FakeTransport,
+) -> tuple[MockConfigEntry, list[Lamp], list[Lamp]]:
+    """Set up an entry with two distinct ZHA group zones and separate member lamps."""
+    await hass.config.async_set_time_zone("UTC")
+    hass.config.components.add("zha")
+    zha_entry = MockConfigEntry(domain="zha")
+    zha_entry.add_to_hass(hass)
+
+    zone1_lamps = [lamp(1), lamp(2)]
+    zone2_lamps = [lamp(5), lamp(6)]
+    by_group = {GROUP: zone1_lamps, GROUP_TWO: zone2_lamps}
+
+    for gid, slug, title in (
+        (GROUP, "zone_one", "Zone One"),
+        (GROUP_TWO, "zone_two", "Zone Two"),
+    ):
+        dev = device_registry.async_get_or_create(
+            config_entry_id=zha_entry.entry_id,
+            identifiers={("zha", f"{gid:04x}")},
+            name=title,
+        )
+        entity_registry.async_get_or_create(
+            "light",
+            "zha",
+            f"light_zha_group_0x{gid:04x}",
+            suggested_object_id=slug,
+            config_entry=zha_entry,
+            device_id=dev.id,
+        )
+
+    def zone_lamps(
+        hass_arg: HomeAssistant, zone: ZoneConfig, *, include_unavailable: bool = False
+    ) -> list[Lamp]:
+        members = by_group.get(zone.group_id or 0, [])
+        if include_unavailable:
+            return members
+        return [
+            member
+            for member in members
+            if (state := hass_arg.states.get(member.entity_id)) is None
+            or state.state != STATE_UNAVAILABLE
+        ]
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        options={
+            CONF_ZONES: [
+                {
+                    "group_id": GROUP,
+                    "entity_id": "light.zone_one",
+                    "clusters": [],
+                    "smart_scenes": ["natural_light"],
+                    "standard_scenes": ["relax", "bright"],
+                    "palettes": ["custom:a"],
+                },
+                {
+                    "group_id": GROUP_TWO,
+                    "entity_id": "light.zone_two",
+                    "clusters": [],
+                    "smart_scenes": ["natural_light"],
+                    "standard_scenes": ["relax", "bright"],
+                    "palettes": [],
+                },
+            ]
+        },
+    )
+    entry.add_to_hass(hass)
+
+    with (
+        patch(f"{INTEGRATION}.async_zha_ready", return_value=True),
+        patch(f"{INTEGRATION}.manager.ZhaSceneTransport", return_value=transport),
+        patch(f"{INTEGRATION}.manager.async_zone_lamps", side_effect=zone_lamps),
+        patch(f"{INTEGRATION}.async_listen_scene_losses", return_value=lambda: None),
+        patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        entry.runtime_data.async_update_palettes([palette("custom:a", name="Warm Glow")])
+        await hass.async_block_till_done()
+    return entry, zone1_lamps, zone2_lamps

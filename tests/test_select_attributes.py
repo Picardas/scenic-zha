@@ -19,10 +19,9 @@ from custom_components.zha_scenes.select import (
     ZoneSceneSelect,
 )
 
-from .common import palette
+from .common import SELECT, palette
 from .conftest import GROUP, ZONE_ID
 
-SELECT = "select.zone_group_scene"
 GROUP_LIGHT = "light.zone_group"
 
 

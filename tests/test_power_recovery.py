@@ -26,44 +26,33 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
 )
-from homeassistant.core import CALLBACK_TYPE, Context, HomeAssistant, ServiceCall, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util.color import color_temperature_mired_to_kelvin
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed, async_mock_service
 
-from custom_components.zha_scenes import engine as engine_module
 from custom_components.zha_scenes.const import (
-    CONF_ZONES,
     DOMAIN,
     SIGNAL_SMART_SCENE_SLOT,
     SIGNAL_ZONE_CLEARED,
 )
-from custom_components.zha_scenes.engine import SceneCache, SceneEngine, TransportError
 from custom_components.zha_scenes.manager import STORE_KEY_ZONES, ZhaScenesManager
 from custom_components.zha_scenes.models import (
     CapturedScene,
     Lamp,
-    LampKind,
     LampState,
     SmartSceneSchedule,
     SmartSceneSlot,
     TimeSlotKind,
-    ZoneConfig,
 )
 from custom_components.zha_scenes.protocol import (
-    CLUSTER_LEVEL,
     CLUSTER_SCENES,
-    CMD_ENHANCED_ADD_SCENE,
-    CMD_MOVE_TO_LEVEL,
     CMD_RECALL_SCENE,
-    CMD_STORE_SCENE,
     STATUS_INSUFFICIENT_SPACE,
-    StaticSceneContent,
     hue_recall_payload,
     level_from_percent,
-    move_to_level_payload,
     recall_scene_payload,
 )
 from custom_components.zha_scenes.smart_scenes import (
@@ -81,6 +70,7 @@ from .common import (
     PALETTE_GRADIENT,
     RED,
     FakeTransport,
+    capture_signal,
     fake_astral,
     lamp,
     palette,
@@ -177,25 +167,13 @@ def announce_bus() -> Generator[AnnounceBus]:
 
 
 @pytest.fixture
-def smart_entry(hass: HomeAssistant) -> MockConfigEntry:
+def smart_entry(make_entry: Callable[..., MockConfigEntry]) -> MockConfigEntry:
     """Entry with smart scenes enabled on the test group zone."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        options={
-            CONF_ZONES: [
-                {
-                    "group_id": GROUP,
-                    "entity_id": "light.zone_group",
-                    "clusters": [],
-                    "smart_scenes": ["natural_light", "golden_hours"],
-                    "standard_scenes": ["relax"],
-                    "palettes": ["custom:a"],
-                }
-            ]
-        },
+    return make_entry(
+        smart_scenes=["natural_light", "golden_hours"],
+        standard_scenes=["relax"],
+        palettes=["custom:a"],
     )
-    entry.add_to_hass(hass)
-    return entry
 
 
 @pytest.fixture
@@ -207,7 +185,7 @@ async def smart_setup(
     announce_bus: AnnounceBus,
 ) -> tuple[ZhaScenesManager, list[ServiceCall], list[ServiceCall]]:
     """Set up smart_entry in UTC with mocked light.turn_on and light.turn_off services."""
-    hass.config.time_zone = "UTC"
+    await hass.config.async_set_time_zone("UTC")
     turn_on_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
     turn_off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
     assert await hass.config_entries.async_setup(smart_entry.entry_id)
@@ -343,8 +321,7 @@ async def test_synchronous_suppression_blocks_safety_power_on_drift_while_off_st
         _report_ct(hass, n, 156)
     await hass.async_block_till_done()
 
-    cleared: list[Context | None] = []
-    async_dispatcher_connect(hass, SIGNAL_ZONE_CLEARED.format(ZONE_ID), cleared.append)
+    cleared = capture_signal(hass, SIGNAL_ZONE_CLEARED.format(ZONE_ID))
 
     await manager.async_activate(ZONE_ID, "natural_light")
     await hass.async_block_till_done()
@@ -709,7 +686,7 @@ async def test_power_recovery_works_after_async_restore_on_restart(
     hass_storage: dict,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    hass.config.time_zone = "UTC"
+    await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
     for n in range(1, 5):
         _report_ct(hass, n, 156)
@@ -746,55 +723,3 @@ async def test_power_recovery_works_after_async_restore_on_restart(
             recall_scene_payload(GROUP, 16, round(CATCHUP_TRANSITION_SECONDS * 10)),
         )
     ]
-
-
-async def test_single_lamp_engine_recall_on_off_non_signify_fallback_and_brightness(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(engine_module, "SETTLE_TIME", 0)
-    transport = FakeTransport()
-    cache = SceneCache({}, lambda: None)
-    engine = SceneEngine(transport, cache)
-    zone = ZoneConfig(group_id=GROUP, entity_id="light.zone_group")
-    content = StaticSceneContent(level=180, mireds=350)
-
-    setter_calls: list[tuple[str, StaticSceneContent, int]] = []
-    failing_setter: set[str] = set()
-
-    async def setter(target: Lamp, item: StaticSceneContent, fade: int) -> bool:
-        setter_calls.append((target.ieee, item, fade))
-        return target.ieee not in failing_setter
-
-    # 1. ON_OFF lamp delegates directly to set_lamp with no Zigbee frames
-    relay = lamp(6, LampKind.ON_OFF, signify=False, max_mireds=None)
-    await engine.async_recall_single_lamp(zone, 11, relay, content, setter, transition=10)
-    assert setter_calls == [(relay.ieee, content, 10)]
-    assert not transport.sent
-
-    # 2. Non-Signify lamp stores via empty Enhanced Add Scene + set_lamp + Store Scene, then recalls
-    setter_calls.clear()
-    other = lamp(5, LampKind.COLOR_TEMP, signify=False, max_mireds=495)
-    await engine.async_recall_single_lamp(
-        zone, 11, other, content, setter, brightness=90, transition=10
-    )
-    assert transport.group_commands == []
-    assert [cmd for _, cmd, _ in transport.requests] == [CMD_ENHANCED_ADD_SCENE, CMD_STORE_SCENE]
-    assert transport.commands == [
-        (other.ieee, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(GROUP, 11, 10)),
-        (other.ieee, CLUSTER_LEVEL, CMD_MOVE_TO_LEVEL, move_to_level_payload(90, 10)),
-    ]
-    assert transport.assumed[other.ieee] == 90
-
-    # 3. Failed store falls back to set_lamp; if set_lamp also fails, TransportError propagates
-    transport.clear()
-    setter_calls.clear()
-    hue_2 = lamp(2)
-    transport.answers[hue_2.ieee] = [STATUS_INSUFFICIENT_SPACE]
-    await engine.async_recall_single_lamp(zone, 11, hue_2, content, setter, transition=10)
-    assert setter_calls == [(hue_2.ieee, content, 10)]
-    assert transport.commands == []
-
-    failing_setter.add(hue_2.ieee)
-    transport.answers[hue_2.ieee] = [STATUS_INSUFFICIENT_SPACE]
-    with pytest.raises(TransportError):
-        await engine.async_recall_single_lamp(zone, 11, hue_2, content, setter, transition=10)

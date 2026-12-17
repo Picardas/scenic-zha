@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from custom_components.zha_scenes.builtin import SMART_SCENES
-from custom_components.zha_scenes.models import SmartSceneSlot, TimeSlotKind
+from custom_components.zha_scenes.models import SmartSceneSchedule, SmartSceneSlot, TimeSlotKind
 from custom_components.zha_scenes.schedule import (
     ResolvedSlot,
     ScheduleWindow,
@@ -138,3 +138,60 @@ def test_current_and_next_slot_starts_the_transition_early() -> None:
         next_slot=SmartSceneSlot(TimeSlotKind.SUNSET, "read"),
         transition=60.0,
     )
+
+
+def test_edge_solar_slot_is_clamped_by_adjacent_days_fixed_slots() -> None:
+    leading = (
+        SmartSceneSlot(TimeSlotKind.SUNRISE, "energize", offset_minutes=-720),
+        SmartSceneSlot(TimeSlotKind.TIME, "concentrate", 9, 0),
+        SmartSceneSlot(TimeSlotKind.TIME, "rest", 22, 0),
+    )
+    utc_solar = _fixed_solar((7, 0), (19, 0), tz=UTC)
+    resolved = resolve_day_slots(date(2026, 4, 15), leading, UTC, utc_solar)
+    assert [(item.slot.scene_key, item.start_utc) for item in resolved] == [
+        ("energize", datetime(2026, 4, 14, 22, 0, tzinfo=UTC)),
+        ("concentrate", datetime(2026, 4, 15, 9, 0, tzinfo=UTC)),
+        ("rest", datetime(2026, 4, 15, 22, 0, tzinfo=UTC)),
+    ]
+    # 07:00 sunrise - 720 min would be 19:00 the day before, which must not overtake 22:00
+    window = current_and_next_slot(
+        datetime(2026, 4, 14, 20, 0, tzinfo=UTC),
+        SmartSceneSchedule("natural_light", leading, transition=60),
+        UTC,
+        utc_solar,
+    )
+    assert window.current_slot == leading[1]
+    assert window.next_slot == leading[0]
+    assert window.next_fire_utc == datetime(2026, 4, 14, 21, 59, 0, tzinfo=UTC)
+
+    # DST spring-forward (2026-03-29): adjacent bounds resolve in local wall time, not +/-24 h
+    spring_leading = resolve_day_slots(
+        date(2026, 3, 29), leading, AMSTERDAM, _fixed_solar((7, 0), (19, 0))
+    )
+    assert spring_leading[0] == ResolvedSlot(
+        start_utc=datetime(2026, 3, 28, 21, 0, tzinfo=UTC),  # 22:00 CET on 2026-03-28
+        slot=leading[0],
+    )
+    trailing = (
+        SmartSceneSlot(TimeSlotKind.TIME, "energize", 7, 0),
+        SmartSceneSlot(TimeSlotKind.TIME, "concentrate", 12, 0),
+        SmartSceneSlot(TimeSlotKind.SUNSET, "read", offset_minutes=720),
+    )
+    spring_trailing = resolve_day_slots(
+        date(2026, 3, 28), trailing, AMSTERDAM, _fixed_solar((7, 0), (19, 30))
+    )
+    assert spring_trailing[-1] == ResolvedSlot(
+        start_utc=datetime(2026, 3, 29, 5, 0, tzinfo=UTC),  # 07:00 CEST on 2026-03-29
+        slot=trailing[-1],
+    )
+
+    # legacy solar-only schedules have no fixed slots and resolve without error
+    solar_only = (
+        SmartSceneSlot(TimeSlotKind.SUNRISE, "energize"),
+        SmartSceneSlot(TimeSlotKind.SUNSET, "read"),
+    )
+    resolved_solar_only = resolve_day_slots(date(2026, 4, 15), solar_only, UTC, utc_solar)
+    assert [(item.slot.scene_key, item.start_utc) for item in resolved_solar_only] == [
+        ("energize", datetime(2026, 4, 15, 7, 0, tzinfo=UTC)),
+        ("read", datetime(2026, 4, 15, 19, 0, tzinfo=UTC)),
+    ]

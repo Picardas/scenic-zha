@@ -13,10 +13,10 @@ from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
 from custom_components.zha_scenes.zigbee import async_listen_scene_losses
 
-from .common import FakeTransport, lamp
+from .common import SELECT, FakeTransport, lamp
 from .conftest import GROUP, INTEGRATION
 
-ENTITY_ID = "select.zone_group_scene"
+ENTITY_ID = SELECT
 STANDARD_NAMES = [
     "Dimmed",
     "Relax",

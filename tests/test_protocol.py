@@ -16,6 +16,7 @@ from custom_components.zha_scenes.protocol import (
     add_empty_scene_payload,
     add_scene_payload,
     add_static_scene_payload,
+    deciseconds,
     dynamic_palette_payload,
     gradient_scene_payload,
     hue_effect_payload,
@@ -250,6 +251,9 @@ def test_store_scene_payloads() -> None:
 def test_recall_scene_payload() -> None:
     assert recall_scene_payload(0xDD92, 0x0A).hex() == "92dd0a"
     assert recall_scene_payload(0xDD92, 0x0A, 25).hex() == "92dd0a" + "1900"
+    assert deciseconds(2.5) == 25
+    assert deciseconds(-1) == 0
+    assert deciseconds(7000) == 0xFFFF
 
 
 def test_move_to_level_payload() -> None:

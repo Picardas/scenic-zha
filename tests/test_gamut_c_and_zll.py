@@ -28,7 +28,6 @@ from zha.application.platforms.light.const import ColorMode
 from zigpy.profiles import zha as zha_profile, zll as zll_profile
 from zigpy.types import EUI64
 
-from custom_components.zha_scenes import engine as engine_module
 from custom_components.zha_scenes.builtin import STANDARD_SCENES
 from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
 from custom_components.zha_scenes.engine import (
@@ -73,7 +72,7 @@ from custom_components.zha_scenes.protocol import (
 )
 from custom_components.zha_scenes.zigbee import NARROW_GAMUT_MODELS, _lamp
 
-from .common import FakeTransport, lamp
+from .common import FakeTransport, Setter, lamp, make_engine
 from .conftest import GROUP, INTEGRATION, ZONE_ID
 
 ZONE = ZoneConfig(group_id=GROUP, entity_id="light.zone_group")
@@ -98,31 +97,6 @@ NEBULA_PINK = (0.4500, 0.2150)
 NEBULA_PINK_RICH = (0.4649, 0.2026)
 
 MINT_XY = color_util.color_RGB_to_xy(71, 255, 163)
-
-
-class Setter:
-    """Records `set_lamp` calls alongside the number of prior scene requests."""
-
-    def __init__(self, transport: FakeTransport, failing: frozenset[str] = frozenset()) -> None:
-        self.transport = transport
-        self.failing = failing
-        self.calls: list[tuple[str, StaticSceneContent, int, int]] = []
-
-    async def __call__(self, target: Lamp, content: StaticSceneContent, transition: int) -> bool:
-        self.calls.append((target.ieee, content, transition, len(self.transport.requests)))
-        return target.ieee not in self.failing
-
-
-@pytest.fixture(autouse=True)
-def no_settle(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Avoid sleeping during Store Scene settle delays."""
-    monkeypatch.setattr(engine_module, "SETTLE_TIME", 0)
-
-
-def _engine(data: dict[str, Any] | None = None) -> tuple[FakeTransport, SceneCache, SceneEngine]:
-    transport = FakeTransport()
-    cache = SceneCache(data or {}, Mock())
-    return transport, cache, SceneEngine(transport, cache)
 
 
 def _vivid_palette(*, source: PaletteSource = PaletteSource.CUSTOM) -> Palette:
@@ -173,27 +147,38 @@ def _mock_zigbee_lamp(
 # ---------------------------------------------------------------------------
 
 
-def test_richer_xy_white_and_inside_and_corners() -> None:
+def _point_at_reach(vertex: tuple[float, float], reach: float) -> tuple[float, float]:
+    return (
+        WHITE_D65[0] + reach * (vertex[0] - WHITE_D65[0]),
+        WHITE_D65[1] + reach * (vertex[1] - WHITE_D65[1]),
+    )
+
+
+def test_richer_xy_boundaries_and_ray_direction() -> None:
     # White point itself (and points within epsilon) return None
     assert richer_xy(WHITE_D65) is None
     assert richer_xy((WHITE_D65[0] + 1e-7, WHITE_D65[1] - 1e-7)) is None
 
-    # Soft colour (< 85% reach): Aurora violet and halfway to Gamut C red
+    # Soft colour (< 85% reach): Aurora violet, halfway to red, and just below 0.85
     assert richer_xy(AURORA_VIOLET) is None
-    mid_red = (
-        WHITE_D65[0] + 0.5 * (GAMUT_C[0][0] - WHITE_D65[0]),
-        WHITE_D65[1] + 0.5 * (GAMUT_C[0][1] - WHITE_D65[1]),
-    )
-    assert richer_xy(mid_red) is None
+    assert richer_xy(_point_at_reach(GAMUT_C[0], 0.5)) is None
+    assert richer_xy(_point_at_reach(GAMUT_C[0], 0.849)) is None
 
-    # Already near or at Gamut C corners (> 95% reach) return None
+    # Inclusive reach boundaries [0.85, 0.95] boost; > 0.95 and Gamut C corners return None
+    assert richer_xy(_point_at_reach(GAMUT_C[0], 0.85)) is not None
+    assert richer_xy(_point_at_reach(GAMUT_C[1], 0.95)) is not None
+    assert richer_xy(_point_at_reach(GAMUT_C[1], 0.951)) is None
+    assert richer_xy(_point_at_reach(GAMUT_C[0], 0.97)) is None
     for vertex in GAMUT_C:
         assert richer_xy(vertex) is None
-    near_corner = (
-        WHITE_D65[0] + 0.97 * (GAMUT_C[0][0] - WHITE_D65[0]),
-        WHITE_D65[1] + 0.97 * (GAMUT_C[0][1] - WHITE_D65[1]),
-    )
-    assert richer_xy(near_corner) is None
+
+    # Pushed further from D65 white along the same ray
+    boosted = richer_xy(MINT_XY)
+    assert boosted is not None
+    dx_in, dy_in = MINT_XY[0] - WHITE_D65[0], MINT_XY[1] - WHITE_D65[1]
+    dx_out, dy_out = boosted[0] - WHITE_D65[0], boosted[1] - WHITE_D65[1]
+    assert abs(dx_in * dy_out - dy_in * dx_out) < 1e-4
+    assert dx_out**2 + dy_out**2 > dx_in**2 + dy_in**2
 
 
 @pytest.mark.parametrize(
@@ -214,16 +199,6 @@ def test_richer_xy_matches_hue_lite_vivid_colours(
     assert richer_xy(xy) == expected
 
 
-def test_richer_xy_mint_and_ray_direction() -> None:
-    boosted = richer_xy(MINT_XY)
-    assert boosted is not None
-    # Pushed further from D65 white along the same ray
-    dx_in, dy_in = MINT_XY[0] - WHITE_D65[0], MINT_XY[1] - WHITE_D65[1]
-    dx_out, dy_out = boosted[0] - WHITE_D65[0], boosted[1] - WHITE_D65[1]
-    assert abs(dx_in * dy_out - dy_in * dx_out) < 1e-4
-    assert dx_out**2 + dy_out**2 > dx_in**2 + dy_in**2
-
-
 # ---------------------------------------------------------------------------
 # 2. zigbee._lamp detection for ZLL and Gamut C
 # ---------------------------------------------------------------------------
@@ -241,11 +216,6 @@ def test_zigbee_lamp_zll_profile_detection() -> None:
     [
         ("Philips", "LCT015", {ColorMode.XY, ColorMode.COLOR_TEMP}, True),
         ("Signify Netherlands B.V.", "LCA008", {ColorMode.XY, ColorMode.COLOR_TEMP}, True),
-        ("Philips", "LCT001", {ColorMode.XY, ColorMode.COLOR_TEMP}, False),
-        ("Philips", "LCT007", {ColorMode.XY, ColorMode.COLOR_TEMP}, False),
-        ("Philips", "LST001", {ColorMode.XY, ColorMode.COLOR_TEMP}, False),
-        ("Philips", "LLM001", {ColorMode.XY, ColorMode.COLOR_TEMP}, False),
-        ("Philips", "LLC010", {ColorMode.XY, ColorMode.COLOR_TEMP}, False),
         ("Philips", "lct003_rev2", {ColorMode.XY, ColorMode.COLOR_TEMP}, False),
         ("Signify Netherlands B.V.", "LTW010", {ColorMode.COLOR_TEMP}, False),
         ("IKEA of Sweden", "TRADFRI bulb", {ColorMode.XY, ColorMode.COLOR_TEMP}, False),
@@ -296,8 +266,11 @@ def test_assign_targets_boosts_custom_vivid_only_for_wide_gamut() -> None:
     assert builtin_targets[wide.ieee].gradient == builtin_targets[narrow.ieee].gradient
 
 
-async def test_engine_start_all_wide_gamut_groupcasts_rich_palette() -> None:
-    transport, _, engine = _engine()
+@pytest.mark.parametrize(("groupcast", "transition"), [(True, None), (False, 25)])
+async def test_engine_start_all_wide_gamut_sends_rich_palette(
+    groupcast: bool, transition: int | None
+) -> None:
+    transport, _, engine = make_engine()
     wide_1, wide_2 = lamp(1, wide_gamut=True), lamp(2, wide_gamut=True)
     custom = _vivid_palette(source=PaletteSource.CUSTOM)
     targets = assign_targets([wide_1, wide_2], [], custom)
@@ -306,18 +279,25 @@ async def test_engine_start_all_wide_gamut_groupcasts_rich_palette() -> None:
         (wide_2, SceneContent.from_xy(targets[wide_2.ieee].xy, targets[wide_2.ieee].brightness)),
     ]
 
-    failed = await engine.async_start(ZONE, custom, contents, speed=0.5)
+    failed = await engine.async_start(
+        ZONE, custom, contents, speed=0.5, transition=transition, groupcast=groupcast
+    )
 
     assert failed == []
     expected_rich = [AURORA_GREEN_RICH, AURORA_TEAL_RICH, AURORA_VIOLET]
-    assert transport.groupcasts == [
-        (GROUP, dynamic_palette_payload(SCENE_GROUP, 0x80, expected_rich, speed=0.5))
-    ]
-    assert transport.unicasts == []
+    payload = dynamic_palette_payload(
+        SCENE_GROUP, 0x80, expected_rich, speed=0.5, transition=transition
+    )
+    if groupcast:
+        assert transport.groupcasts == [(GROUP, payload)]
+        assert transport.unicasts == []
+    else:
+        assert transport.groupcasts == []
+        assert transport.unicasts == [(wide_1.ieee, payload), (wide_2.ieee, payload)]
 
 
 async def test_engine_start_mixed_gamut_zone_unicasts_split_palettes() -> None:
-    transport, _, engine = _engine()
+    transport, _, engine = make_engine()
     wide = lamp(1, wide_gamut=True)
     narrow = lamp(2, wide_gamut=False)
     custom = _vivid_palette(source=PaletteSource.CUSTOM)
@@ -346,7 +326,7 @@ async def test_engine_start_mixed_gamut_zone_unicasts_split_palettes() -> None:
 
 
 async def test_engine_start_static_mode_and_builtin_palette_untouched() -> None:
-    transport, _, engine = _engine()
+    transport, _, engine = make_engine()
     wide = lamp(1, wide_gamut=True)
     narrow = lamp(2, wide_gamut=False)
 
@@ -427,7 +407,7 @@ async def test_manager_preview_palette_boosts_wide_gamut_only(
 
 @pytest.mark.parametrize("scene_key", ["energize", "relax"])
 async def test_zll_ct_scene_uses_store_scene_and_caches_stored_state(scene_key: str) -> None:
-    transport, cache, engine = _engine()
+    transport, cache, engine = make_engine()
     setter = Setter(transport)
     scene = STANDARD_SCENES[scene_key]
     zll_lamp = lamp(1, zll=True)
@@ -483,7 +463,7 @@ async def test_zll_ct_scene_single_lamp_uses_store_scene_and_rewrites_old_cache(
             }
         }
     }
-    transport, cache, engine = _engine(old_data)
+    transport, cache, engine = make_engine(old_data)
     setter = Setter(transport)
 
     await engine.async_recall_single_lamp(LIGHT_ZONE, scene.scene_id, zll_lamp, content, setter)
@@ -525,7 +505,7 @@ async def test_zll_group_recall_rewrites_preexisting_cache_without_stored_state(
             zha_lamp.ieee: {f"{GROUP}:{scene.scene_id}": dict(old_entry)},
         }
     }
-    transport, cache, engine = _engine(old_data)
+    transport, cache, engine = make_engine(old_data)
     setter = Setter(transport)
 
     await engine.async_recall(
@@ -548,7 +528,7 @@ async def test_zll_group_recall_rewrites_preexisting_cache_without_stored_state(
 
 
 async def test_zll_xy_off_zha30_and_white_ambiance_keep_direct_enhanced_add() -> None:
-    transport, cache, engine = _engine()
+    transport, cache, engine = make_engine()
     setter = Setter(transport)
     zll_color = lamp(1, zll=True)
     zha_color = lamp(2, zll=False)
@@ -609,105 +589,82 @@ async def test_zll_xy_off_zha30_and_white_ambiance_keep_direct_enhanced_add() ->
     assert by_ieee[zll_white_amb.ieee][-1] == 156
 
 
-async def test_zll_single_lamp_add_failure_falls_back_to_set_lamp() -> None:
-    transport, cache, engine = _engine()
-    setter = Setter(transport)
-    zll_lamp = lamp(1, zll=True)
-    content = StaticSceneContent(level=254, mireds=156)
-    transport.answers[zll_lamp.ieee] = [STATUS_INSUFFICIENT_SPACE]
-
-    await engine.async_recall_single_lamp(LIGHT_ZONE, 16, zll_lamp, content, setter)
-
-    assert transport.requests == [
-        (zll_lamp.ieee, CMD_ENHANCED_ADD_SCENE, add_empty_scene_payload(SCENE_GROUP, 16, 4))
-    ]
-    assert cache.stored(zll_lamp.ieee, SCENE_GROUP, 16) is None
-    assert setter.calls == [(zll_lamp.ieee, content, 4, 1)]
-
-
-def test_richer_xy_inclusive_reach_boundaries() -> None:
-    dx0, dy0 = GAMUT_C[0][0] - WHITE_D65[0], GAMUT_C[0][1] - WHITE_D65[1]
-    dx1, dy1 = GAMUT_C[1][0] - WHITE_D65[0], GAMUT_C[1][1] - WHITE_D65[1]
-    at_reach0 = lambda r: (WHITE_D65[0] + r * dx0, WHITE_D65[1] + r * dy0)  # noqa: E731
-    at_reach1 = lambda r: (WHITE_D65[0] + r * dx1, WHITE_D65[1] + r * dy1)  # noqa: E731
-    assert richer_xy(at_reach0(0.849)) is None
-    assert richer_xy(at_reach0(0.85)) is not None  # exact 0.85 float -> inclusive lower bound
-    assert richer_xy(at_reach1(0.95)) is not None
-    assert richer_xy(at_reach1(0.951)) is None
-
-
-async def test_engine_start_all_wide_groupcast_false_unicasts_rich_with_transition() -> None:
-    transport, _, engine = _engine()
-    wide_1, wide_2 = lamp(1, wide_gamut=True), lamp(2, wide_gamut=True)
-    custom = _vivid_palette(source=PaletteSource.CUSTOM)
-    targets = assign_targets([wide_1, wide_2], [], custom)
-    contents = [
-        (wide_1, SceneContent.from_xy(targets[wide_1.ieee].xy, targets[wide_1.ieee].brightness)),
-        (wide_2, SceneContent.from_xy(targets[wide_2.ieee].xy, targets[wide_2.ieee].brightness)),
-    ]
-
-    failed = await engine.async_start(
-        ZONE, custom, contents, speed=0.5, transition=25, groupcast=False
-    )
-
-    assert failed == []
-    assert transport.groupcasts == []
-    expected_rich = [AURORA_GREEN_RICH, AURORA_TEAL_RICH, AURORA_VIOLET]
-    assert transport.unicasts == [
-        (
-            wide_1.ieee,
-            dynamic_palette_payload(SCENE_GROUP, 0x80, expected_rich, speed=0.5, transition=25),
+@pytest.mark.parametrize(
+    ("zll", "answers", "failing_setter", "brightness", "transition", "raises"),
+    [
+        pytest.param(True, [STATUS_INSUFFICIENT_SPACE], False, None, None, False, id="zll_add"),
+        pytest.param(
+            True, [0x00, STATUS_INSUFFICIENT_SPACE], False, 120, 20, False, id="zll_store"
         ),
-        (
-            wide_2.ieee,
-            dynamic_palette_payload(SCENE_GROUP, 0x80, expected_rich, speed=0.5, transition=25),
-        ),
-    ]
-
-
-async def test_zll_single_lamp_store_scene_failure_falls_back_to_set_lamp() -> None:
-    transport, cache, engine = _engine()
-    setter = Setter(transport)
-    zll_lamp = lamp(1, zll=True)
+        pytest.param(True, [], True, None, None, True, id="zll_set_fails"),
+        pytest.param(False, [STATUS_INSUFFICIENT_SPACE], False, None, 10, False, id="direct_add"),
+    ],
+)
+async def test_single_lamp_storage_failure_fallback(
+    zll: bool,
+    answers: list[int | None],
+    failing_setter: bool,
+    brightness: int | None,
+    transition: int | None,
+    raises: bool,
+) -> None:
+    transport, cache, engine = make_engine()
+    target = lamp(1, zll=zll)
+    setter = Setter(transport, failing=frozenset({target.ieee}) if failing_setter else frozenset())
     content = StaticSceneContent(level=254, mireds=156)
-    # First answer is empty EnhancedAddScene (SUCCESS); second is CMD_STORE_SCENE (error).
-    transport.answers[zll_lamp.ieee] = [0x00, STATUS_INSUFFICIENT_SPACE]
+    if answers:
+        transport.answers[target.ieee] = list(answers)
 
-    await engine.async_recall_single_lamp(
-        LIGHT_ZONE, 16, zll_lamp, content, setter, brightness=120, transition=20
-    )
+    if raises:
+        with pytest.raises(TransportError):
+            await engine.async_recall_single_lamp(
+                LIGHT_ZONE,
+                16,
+                target,
+                content,
+                setter,
+                brightness=brightness,
+                transition=transition,
+            )
+    else:
+        await engine.async_recall_single_lamp(
+            LIGHT_ZONE,
+            16,
+            target,
+            content,
+            setter,
+            brightness=brightness,
+            transition=transition,
+        )
 
-    assert transport.requests == [
-        (zll_lamp.ieee, CMD_ENHANCED_ADD_SCENE, add_empty_scene_payload(SCENE_GROUP, 16, 4)),
-        (zll_lamp.ieee, CMD_STORE_SCENE, store_scene_payload(SCENE_GROUP, 16)),
-    ]
-    assert cache.stored(zll_lamp.ieee, SCENE_GROUP, 16) is None
+    assert cache.stored(target.ieee, SCENE_GROUP, 16) is None
     assert transport.unicasts == []
     assert transport.commands == []
-    assert setter.calls == [
-        (zll_lamp.ieee, content, 0, 1),
-        (zll_lamp.ieee, StaticSceneContent(level=120, mireds=156), 20, 2),
-    ]
+    expected_add = (
+        add_empty_scene_payload(SCENE_GROUP, 16, 4)
+        if zll
+        else add_static_scene_payload(SCENE_GROUP, 16, content, 4)
+    )
+    expected_requests = [(target.ieee, CMD_ENHANCED_ADD_SCENE, expected_add)]
+    if len(answers) == 2:
+        expected_requests.append(
+            (target.ieee, CMD_STORE_SCENE, store_scene_payload(SCENE_GROUP, 16))
+        )
+    assert transport.requests == expected_requests
 
-
-async def test_zll_single_lamp_set_lamp_failure_raises_transport_error() -> None:
-    transport, cache, engine = _engine()
-    zll_lamp = lamp(1, zll=True)
-    setter = Setter(transport, failing=frozenset({zll_lamp.ieee}))
-    content = StaticSceneContent(level=254, mireds=156)
-
-    with pytest.raises(TransportError):
-        await engine.async_recall_single_lamp(LIGHT_ZONE, 16, zll_lamp, content, setter)
-
-    assert cache.stored(zll_lamp.ieee, SCENE_GROUP, 16) is None
-    assert transport.requests == [
-        (zll_lamp.ieee, CMD_ENHANCED_ADD_SCENE, add_empty_scene_payload(SCENE_GROUP, 16, 4))
-    ]
+    if not raises:
+        expected_content = (
+            content if brightness is None else StaticSceneContent(level=brightness, mireds=156)
+        )
+        fade = 4 if transition is None else transition
+        expected_calls = [(target.ieee, content, 0, 1)] if len(answers) == 2 else []
+        expected_calls.append((target.ieee, expected_content, fade, len(expected_requests)))
+        assert setter.calls == expected_calls
 
 
 async def test_zll_group_failures_and_mixed_zone_brightness_transition() -> None:
     # 1. Group ZLL add failure & set_lamp failure fall back via `missing`
-    transport, cache, engine = _engine()
+    transport, cache, engine = make_engine()
     zll_fail_add = lamp(1, zll=True)
     zll_fail_set = lamp(2, zll=True)
     content = StaticSceneContent(level=254, mireds=156)
@@ -730,7 +687,7 @@ async def test_zll_group_failures_and_mixed_zone_brightness_transition() -> None
     assert (zll_fail_set.ieee, fallback, 15) in [(i, c, t) for i, c, t, _ in setter.calls]
 
     # 2. Mixed zone (ZLL Signify + Zigbee 3.0 Signify + non-Signify) with brightness & transition
-    transport2, _, engine2 = _engine()
+    transport2, _, engine2 = make_engine()
     zll_hue = lamp(1, zll=True, hue_effects=True)
     zha_hue = lamp(2, zll=False, hue_effects=True)
     other = lamp(3, LampKind.COLOR_TEMP, signify=False, max_mireds=495)

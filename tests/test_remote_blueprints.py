@@ -1,0 +1,378 @@
+"""Tests for remote-control automation blueprints (Tap Dial & Hue Dimmer)."""
+
+from __future__ import annotations
+
+from collections.abc import Generator
+from pathlib import Path
+import shutil
+from typing import Any
+from unittest.mock import patch
+
+from homeassistant.components.automation.config import async_validate_config_item
+from homeassistant.components.light import (
+    ATTR_BRIGHTNESS,
+    DOMAIN as LIGHT_DOMAIN,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
+)
+from homeassistant.components.select import (
+    ATTR_OPTION,
+    DOMAIN as SELECT_DOMAIN,
+    SERVICE_SELECT_OPTION,
+)
+from homeassistant.components.zha.helpers import get_zha_data
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.helpers import device_registry as dr
+from homeassistant.setup import async_setup_component
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_mock_service
+from zhaquirks.philips import PhilipsRwlRemoteCluster
+from zhaquirks.philips.rdm002 import PhilipsRDM002
+
+from custom_components.zha_scenes.const import DOMAIN
+
+from .common import AUTO_BP_DIR, setup_blueprint_automations
+
+pytestmark = pytest.mark.usefixtures("cleanup_automations")
+
+# ---------------------------------------------------------------------------
+# 1. Tap Dial blueprint (tap_dial.yaml)
+# ---------------------------------------------------------------------------
+
+TAP_DIAL_PATH = f"{DOMAIN}/tap_dial.yaml"
+TAP_DIAL_BLUEPRINT = AUTO_BP_DIR / "tap_dial.yaml"
+TAP_DIAL_IEEE = "00:17:88:01:0b:00:00:01"
+# the triggers ZHA offers for the Tap Dial
+TAP_DIAL_TRIGGERS = PhilipsRDM002.device_automation_triggers
+TAP_DIAL_SCENES = {f"button_{n}": f"scene.zone_group_palette_{n}" for n in (1, 2, 3, 4)}
+
+
+@pytest.fixture
+def hass_config_dir(hass_tmp_config_dir: str) -> str:
+    """Install the Tap Dial blueprint in the configuration directory."""
+    target = Path(hass_tmp_config_dir, "blueprints", "automation", TAP_DIAL_PATH)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(TAP_DIAL_BLUEPRINT, target)
+    return hass_tmp_config_dir
+
+
+@pytest.fixture
+def tap_dial(hass: HomeAssistant, device_registry: dr.DeviceRegistry) -> Generator[str]:
+    """Register a Tap Dial paired to ZHA and return its device id."""
+    hass.config.components.add("zha")
+    zha_entry = MockConfigEntry(domain="zha", state=ConfigEntryState.LOADED)
+    zha_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=zha_entry.entry_id,
+        identifiers={("zha", TAP_DIAL_IEEE)},
+        model="RDM002",
+    )
+    with patch(
+        "homeassistant.components.zha.device_trigger._get_device_trigger_data",
+        return_value=(TAP_DIAL_IEEE, TAP_DIAL_TRIGGERS),
+    ):
+        yield device.id
+
+
+def _tap_dial_automation(device_id: str, transition: float | None = None) -> dict[str, Any]:
+    """Return an automation from the blueprint; button 2 keeps the palette's brightness."""
+    inputs: dict[str, Any] = {
+        "tap_dial": device_id,
+        "button_1_scene": TAP_DIAL_SCENES["button_1"],
+        "button_1_brightness": 120,
+        "button_2_scene": TAP_DIAL_SCENES["button_2"],
+        "button_3_scene": TAP_DIAL_SCENES["button_3"],
+        "button_3_brightness": 255,
+        "button_4_scene": TAP_DIAL_SCENES["button_4"],
+        "button_4_brightness": 64,
+    }
+    if transition is not None:
+        inputs["transition"] = transition
+    return {"use_blueprint": {"path": TAP_DIAL_PATH, "input": inputs}}
+
+
+async def test_automation_config_is_valid(hass: HomeAssistant, tap_dial: str) -> None:
+    config = await async_validate_config_item(hass, "tap_dial", _tap_dial_automation(tap_dial))
+
+    assert config is not None
+    short, double = "remote_button_short_press", "remote_button_double_press"
+    assert [(trigger["type"], trigger["subtype"]) for trigger in config["triggers"]] == [
+        (press, f"button_{n}") for n in (1, 2, 3, 4) for press in (short, double)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("transition", "button", "call"),
+    [
+        (
+            None,
+            "button_1",
+            ("activate", {"entity_id": [TAP_DIAL_SCENES["button_1"]], "brightness": 120}),
+        ),
+        (None, "button_2", ("activate", {"entity_id": [TAP_DIAL_SCENES["button_2"]]})),
+        (
+            1.5,
+            "button_3",
+            (
+                "activate",
+                {"entity_id": [TAP_DIAL_SCENES["button_3"]], "brightness": 255, "transition": 1.5},
+            ),
+        ),
+        (
+            1.5,
+            "button_2",
+            ("activate", {"entity_id": [TAP_DIAL_SCENES["button_2"]], "transition": 1.5}),
+        ),
+        (
+            None,
+            "button_4",
+            ("activate", {"entity_id": [TAP_DIAL_SCENES["button_4"]], "brightness": 64}),
+        ),
+    ],
+)
+async def test_button_press(
+    hass: HomeAssistant,
+    tap_dial: str,
+    transition: float | None,
+    button: str,
+    call: tuple[str, dict[str, Any]],
+) -> None:
+    activate = async_mock_service(hass, "zha_scenes", "activate")
+    assert await async_setup_component(
+        hass, "automation", {"automation": _tap_dial_automation(tap_dial, transition)}
+    )
+
+    hass.bus.async_fire(
+        "zha_event",
+        {"device_ieee": TAP_DIAL_IEEE, **TAP_DIAL_TRIGGERS[("remote_button_short_press", button)]},
+    )
+    await hass.async_block_till_done()
+
+    assert [(c.service, c.data) for c in activate] == [call]
+
+
+@pytest.mark.parametrize(
+    ("press", "button", "calls"),
+    [
+        (
+            "remote_button_double_press",
+            "button_1",
+            [("activate", {"entity_id": [TAP_DIAL_SCENES["button_1"]], "brightness": 120})],
+        ),
+        (
+            "remote_button_double_press",
+            "button_4",
+            [("activate", {"entity_id": [TAP_DIAL_SCENES["button_4"]], "brightness": 64})],
+        ),
+    ],
+)
+async def test_quick_taps(
+    hass: HomeAssistant,
+    tap_dial: str,
+    press: str,
+    button: str,
+    calls: list[tuple[str, dict[str, Any]]],
+) -> None:
+    """Quick taps arrive as one multi-press event that starts the button's palette once."""
+    activate = async_mock_service(hass, "zha_scenes", "activate")
+    assert await async_setup_component(
+        hass, "automation", {"automation": _tap_dial_automation(tap_dial)}
+    )
+
+    hass.bus.async_fire(
+        "zha_event", {"device_ieee": TAP_DIAL_IEEE, **TAP_DIAL_TRIGGERS[(press, button)]}
+    )
+    await hass.async_block_till_done()
+
+    assert [(c.service, c.data) for c in activate] == calls
+
+
+# ---------------------------------------------------------------------------
+# 2. Hue Dimmer blueprint (hue_dimmer.yaml)
+# ---------------------------------------------------------------------------
+
+DIMMER_IEEE = "00:17:88:01:00:aa:bb:cc"
+DIMMER_SELECT = "select.living_room_light_scene"
+DIMMER_LIGHT = "light.living_room"
+DIMMER_OPTIONS = ["Natural light", "Nature's colours", "Cool bright", "Prism"]
+
+
+async def _setup_dimmer_automation(
+    hass: HomeAssistant,
+    extra_inputs: dict[str, Any] | None = None,
+) -> dict[str, list[ServiceCall]]:
+    """Validate and set up the Hue Dimmer blueprint automation with mocked ZHA triggers."""
+    zha_entry = MockConfigEntry(domain="zha")
+    zha_entry.add_to_hass(hass)
+    dimmer_device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=zha_entry.entry_id,
+        identifiers={("zha", DIMMER_IEEE)},
+        manufacturer="Philips",
+        model="RWL021",
+        name="Living Room Dimmer",
+    )
+    get_zha_data(hass).device_trigger_cache[dimmer_device.id] = (
+        DIMMER_IEEE,
+        PhilipsRwlRemoteCluster.generate_device_automation_triggers(),
+    )
+
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "hue_dimmer.yaml",
+                f"{DOMAIN}/hue_dimmer.yaml",
+                "hue_dimmer_test",
+                "Living Room Dimmer",
+                {
+                    "dimmer": dimmer_device.id,
+                    "scene_select": DIMMER_SELECT,
+                    **(extra_inputs or {}),
+                },
+            )
+        ],
+    )
+
+    return {
+        "select": async_mock_service(hass, SELECT_DOMAIN, SERVICE_SELECT_OPTION),
+        "on": async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON),
+        "off": async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF),
+    }
+
+
+async def _fire_dimmer(hass: HomeAssistant, command: str) -> None:
+    """Fire a synthetic ZHA dimmer event and wait for queued automation actions."""
+    hass.bus.async_fire("zha_event", {"device_ieee": DIMMER_IEEE, "command": command})
+    await hass.async_block_till_done()
+
+
+async def test_hue_dimmer_blueprint_cycles_and_resets_after_off(hass: HomeAssistant) -> None:
+    """On cycles zone scenes (using light_entity_id attribute), hold jumps back to scene 1."""
+    calls = await _setup_dimmer_automation(hass)
+    hass.states.async_set(DIMMER_LIGHT, STATE_OFF)
+    hass.states.async_set(
+        DIMMER_SELECT,
+        "Prism",
+        {"options": DIMMER_OPTIONS, "light_entity_id": DIMMER_LIGHT},
+    )
+
+    # Off + On -> starts at option 0 using light_entity_id rather than advancing from old state.
+    await _fire_dimmer(hass, "on_short_release")
+    assert len(calls["select"]) == 1
+    assert calls["select"][-1].data == {
+        ATTR_ENTITY_ID: [DIMMER_SELECT],
+        ATTR_OPTION: "Natural light",
+    }
+
+    # Light is now on Natural light; pressing On steps through scenes and wraps to 0.
+    hass.states.async_set(DIMMER_LIGHT, STATE_ON, {ATTR_BRIGHTNESS: 200})
+    hass.states.async_set(
+        DIMMER_SELECT,
+        "Natural light",
+        {"options": DIMMER_OPTIONS, "light_entity_id": DIMMER_LIGHT},
+    )
+    await _fire_dimmer(hass, "on_short_release")
+    assert calls["select"][-1].data[ATTR_OPTION] == "Nature's colours"
+
+    hass.states.async_set(
+        DIMMER_SELECT,
+        "Nature's colours",
+        {"options": DIMMER_OPTIONS, "light_entity_id": DIMMER_LIGHT},
+    )
+    await _fire_dimmer(hass, "on_double_press")
+    assert calls["select"][-1].data[ATTR_OPTION] == "Prism"
+
+    hass.states.async_set(
+        DIMMER_SELECT,
+        "Prism",
+        {"options": DIMMER_OPTIONS, "light_entity_id": DIMMER_LIGHT},
+    )
+    await _fire_dimmer(hass, "on_short_release")
+    assert calls["select"][-1].data[ATTR_OPTION] == "Natural light"
+
+    # Long release jumps straight back to first scene even when already mid-cycle.
+    hass.states.async_set(
+        DIMMER_SELECT,
+        "Cool bright",
+        {"options": DIMMER_OPTIONS, "light_entity_id": DIMMER_LIGHT},
+    )
+    await _fire_dimmer(hass, "on_long_release")
+    assert calls["select"][-1].data[ATTR_OPTION] == "Natural light"
+
+    # Light switched off externally -> next On restarts from index 0.
+    hass.states.async_set(DIMMER_LIGHT, STATE_OFF)
+    hass.states.async_set(
+        DIMMER_SELECT,
+        "Cool bright",
+        {"options": DIMMER_OPTIONS, "light_entity_id": DIMMER_LIGHT},
+    )
+    await _fire_dimmer(hass, "on_short_release")
+    assert calls["select"][-1].data[ATTR_OPTION] == "Natural light"
+
+
+async def test_hue_dimmer_blueprint_ignores_off_and_dim_buttons(hass: HomeAssistant) -> None:
+    """Off and Up/Down presses do not trigger HA light calls (left for ZHA hardware binding)."""
+    calls = await _setup_dimmer_automation(hass)
+    hass.states.async_set(DIMMER_LIGHT, STATE_ON, {ATTR_BRIGHTNESS: 120})
+    hass.states.async_set(
+        DIMMER_SELECT,
+        "Natural light",
+        {"options": DIMMER_OPTIONS, "light_entity_id": DIMMER_LIGHT},
+    )
+
+    for cmd in (
+        "off_short_release",
+        "off_double_press",
+        "off_long_release",
+        "up_short_release",
+        "up_double_press",
+        "down_short_release",
+        "down_hold",
+    ):
+        await _fire_dimmer(hass, cmd)
+
+    assert calls["select"] == []
+    assert calls["on"] == []
+    assert calls["off"] == []
+
+
+async def test_hue_dimmer_blueprint_subset_filtering(hass: HomeAssistant) -> None:
+    """Advanced scene_subset filters and orders the cycle."""
+    calls = await _setup_dimmer_automation(
+        hass,
+        {"scene_subset": "Prism\nNonexistent Scene, Natural light"},
+    )
+    hass.states.async_set(DIMMER_LIGHT, STATE_ON, {ATTR_BRIGHTNESS: 120})
+    hass.states.async_set(
+        DIMMER_SELECT,
+        "Natural light",
+        {"options": DIMMER_OPTIONS, "light_entity_id": DIMMER_LIGHT},
+    )
+
+    await _fire_dimmer(hass, "on_short_release")
+    assert calls["select"][-1].data[ATTR_OPTION] == "Prism"
+
+    hass.states.async_set(
+        DIMMER_SELECT,
+        "Prism",
+        {"options": DIMMER_OPTIONS, "light_entity_id": DIMMER_LIGHT},
+    )
+    await _fire_dimmer(hass, "on_short_release")
+    assert calls["select"][-1].data[ATTR_OPTION] == "Natural light"
+
+
+async def test_hue_dimmer_blueprint_subset_fallback_and_missing_light_attr(
+    hass: HomeAssistant,
+) -> None:
+    """Unmatched scene_subset falls back to all options, and missing light_entity_id cycles."""
+    calls = await _setup_dimmer_automation(hass, {"scene_subset": "Missing Scene"})
+    hass.states.async_set(DIMMER_SELECT, "unknown", {"options": DIMMER_OPTIONS})
+
+    await _fire_dimmer(hass, "on_short_release")
+    assert calls["select"][-1].data[ATTR_OPTION] == "Natural light"
+
+    hass.states.async_set(DIMMER_SELECT, "Natural light", {"options": DIMMER_OPTIONS})
+    await _fire_dimmer(hass, "on_short_release")
+    assert calls["select"][-1].data[ATTR_OPTION] == "Nature's colours"

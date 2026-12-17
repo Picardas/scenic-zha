@@ -1,10 +1,11 @@
 """Activation of palettes on zones and the palette library."""
 
 import asyncio
+from typing import Any
+from unittest.mock import patch
 
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 
@@ -21,7 +22,16 @@ from custom_components.zha_scenes.protocol import (
     gradient_scene_payload,
 )
 
-from .common import BLUE, FEATURES_GRADIENT, GREEN, RED, FakeTransport, lamp, palette
+from .common import (
+    BLUE,
+    FEATURES_GRADIENT,
+    GREEN,
+    RED,
+    FakeTransport,
+    capture_signal,
+    lamp,
+    palette,
+)
 from .conftest import GROUP, ZONE_ID
 
 
@@ -206,10 +216,7 @@ async def test_activations_of_a_zone_run_one_after_another(
 ) -> None:
     manager = await ZhaScenesManager.async_load(hass, entry)
     manager.async_update_palettes([palette("custom:a"), palette("custom:b")])
-    started: list[str] = []
-    async_dispatcher_connect(
-        hass, SIGNAL_ZONE_ACTIVATED.format(GROUP), lambda palette_id, _: started.append(palette_id)
-    )
+    started = capture_signal(hass, SIGNAL_ZONE_ACTIVATED.format(GROUP))
     release = asyncio.Event()
     first_waits = asyncio.Event()
     blocked: list[str] = []
@@ -233,7 +240,37 @@ async def test_activations_of_a_zone_run_one_after_another(
     await first
     await second
     # the later start finishes last, so the zone shows it
-    assert started == ["custom:a", "custom:b"]
+    assert [palette_id for palette_id, _ in started] == ["custom:a", "custom:b"]
+
+
+@pytest.mark.usefixtures("zha")
+async def test_deleting_palette_mid_activation_does_not_leave_dangling_active_scene(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    """Deleting a palette while activation awaits the engine clears instead of recording it."""
+    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager.async_update_palettes([palette("custom:a")])
+    async_mock_service(hass, "light", "turn_on")
+
+    activated = capture_signal(hass, SIGNAL_ZONE_ACTIVATED.format(ZONE_ID))
+    reached = asyncio.Event()
+    release = asyncio.Event()
+    real_start = manager._engine.async_start
+
+    async def _gated_start(*args: Any, **kwargs: Any) -> list[Any]:
+        reached.set()
+        await release.wait()
+        return await real_start(*args, **kwargs)
+
+    with patch.object(manager._engine, "async_start", side_effect=_gated_start):
+        task = hass.async_create_task(manager.async_activate(ZONE_ID, "custom:a"))
+        await reached.wait()
+        manager.async_delete_custom_palette("custom:a")
+        release.set()
+        await task
+
+    assert manager.zone_record(ZONE_ID).active_key is None
+    assert activated == []
 
 
 @pytest.mark.usefixtures("zha")

@@ -258,6 +258,33 @@ async def test_start_dynamic_lamp_not_delivered(hass: HomeAssistant, endpoint: M
         await ZhaSceneTransport(hass).async_start_dynamic_lamp(lamp(1), b"\x01")
 
 
+@pytest.mark.parametrize("missing", ["device", "endpoint", "group", "cluster"])
+async def test_missing_zha_object_raises_transport_error(hass: HomeAssistant, missing: str) -> None:
+    ep = MagicMock(in_clusters={} if missing == "cluster" else {CLUSTER_HUE_EFFECTS: MagicMock()})
+    device = MagicMock()
+    device.device.endpoints = {} if missing == "endpoint" else {lamp(1).endpoint_id: ep}
+    proxy = MagicMock()
+    proxy.gateway.devices = {} if missing == "device" else {EUI64.convert(lamp(1).ieee): device}
+    proxy.gateway.groups = {} if missing == "group" else {GROUP: MagicMock()}
+    proxy.get_entity_reference.return_value = None
+    transport = ZhaSceneTransport(hass)
+    actions = {
+        "device": lambda: transport.async_scene_request(lamp(1), CMD_ADD_HUE_SCENE, b"\x01"),
+        "endpoint": lambda: transport.async_command(
+            lamp(1), CLUSTER_LEVEL, CMD_MOVE_TO_LEVEL, b"\xc8"
+        ),
+        "group": lambda: transport.async_group_command(
+            GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, b"\x92\xdd\x0a"
+        ),
+        "cluster": lambda: transport.async_read_features(lamp(1)),
+    }
+    with patch(f"{INTEGRATION}.zigbee.get_zha_gateway_proxy", return_value=proxy):
+        with pytest.raises(TransportError):
+            await actions[missing]()
+        if missing != "group":
+            transport.assume_state(lamp(1), 120)
+
+
 @pytest.fixture
 def light_proxy() -> Generator[MagicMock]:
     """
