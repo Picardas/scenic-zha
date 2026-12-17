@@ -44,12 +44,15 @@ from .const import (
     CONF_ZONES,
     DEFAULT_SPEED,
     DOMAIN,
+    MAX_CUSTOM_PALETTES,
     MIN_PALETTE_COLORS,
 )
-from .engine import CAPTURED_SCENE_IDS, CORRECTION_PIVOT
+from .engine import CORRECTION_PIVOT
 from .manager import zone_stored_scene_ids
 from .models import (
     DEFAULT_ZONE_SMART_SCENES,
+    MAX_NAME_LENGTH,
+    MAX_SMART_SCENE_SLOTS,
     MAX_SOLAR_OFFSET_MINUTES,
     MIN_SMART_SCENE_SLOTS,
     CapturedScene,
@@ -63,10 +66,11 @@ from .models import (
     ZoneConfig,
     max_valid_smart_transition,
     slot_minutes,
-    slot_time_key,
+    smart_schedule_error,
     valid_smart_transition,
 )
 from .protocol import MAX_PALETTE_COLORS
+from .routine_warnings import display_name
 from .smart_scenes import ALLOWED_SMART_SLOT_KINDS
 from .zigbee import (
     async_color_temperature_lights,
@@ -152,12 +156,14 @@ class ZhaScenesConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class ZhaScenesOptionsFlow(OptionsFlowWithReload):
-    """Edit custom palettes, configure zones and their clusters, and correct lamps."""
+    """Edit palettes, zones, clusters, smart schedules, lamp corrections and the dashboard."""
 
     def __init__(self) -> None:
         """Initialize the flow."""
         self._options: dict[str, Any] = {}
         self._zones: dict[str, ZoneConfig] = {}
+        self._dirty_zone_ids: set[str] = set()
+        self._deleted_zone_ids: set[str] = set()
         self._zone: ZoneConfig | None = None
         self._palette_id: str | None = None
         self._scene_key: str | None = None
@@ -171,10 +177,9 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         if self.config_entry.state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="not_loaded")
         self._options = dict(self.config_entry.options)
-        self._zones = {
-            zone.zone_id: zone
-            for zone in map(ZoneConfig.from_dict, self._options.get(CONF_ZONES, []))
-        }
+        self._zones = self._load_current_zones()
+        self._dirty_zone_ids = set()
+        self._deleted_zone_ids = set()
         menu = ["add_palette"]
         if self._custom_palettes:
             menu += ["edit_palette", "remove_palettes"]
@@ -221,12 +226,12 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         errors: dict[str, str] = {}
         if user_input is not None:
             if any(
-                self._palette_in_smart_schedules(palette_id)
+                self._manager.is_scene_in_smart_schedules(palette_id)
                 for palette_id in user_input[CONF_PALETTES]
             ):
                 errors[CONF_PALETTES] = "scene_in_use"
             else:
-                self._manager.async_remove_palettes(user_input[CONF_PALETTES])
+                self._delete_custom_palettes(user_input[CONF_PALETTES])
                 return self._async_save()
         schema = probatio.Schema(
             {
@@ -270,6 +275,8 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                 smart_scenes=list(DEFAULT_ZONE_SMART_SCENES),
             )
             self._zones[self._zone.zone_id] = self._zone
+            self._dirty_zone_ids.add(self._zone.zone_id)
+            self._deleted_zone_ids.discard(self._zone.zone_id)
             return await self.async_step_zone_scenes()
         return self.async_show_form(
             step_id="add_zone",
@@ -286,6 +293,13 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Choose the zone to edit."""
+        current_zones = self._load_current_zones()
+        for zone_id in list(self._zones):
+            if zone_id not in current_zones and zone_id not in self._dirty_zone_ids:
+                del self._zones[zone_id]
+        for zone_id, zone in current_zones.items():
+            if zone_id not in self._dirty_zone_ids and zone_id not in self._deleted_zone_ids:
+                self._zones[zone_id] = zone
         if user_input is not None:
             self._zone = self._zones[user_input[CONF_ZONE]]
             return await self.async_step_zone()
@@ -337,19 +351,10 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         zone = self._current_zone
         if user_input is not None:
             self._manager.partition_zone_scenes(zone, user_input[CONF_SCENES])
-            zone.smart_scene_schedules = {
-                smart_key: schedule
-                for smart_key, schedule in zone.smart_scene_schedules.items()
-                if smart_key in zone.smart_scenes
-            }
-            zone.effect_settings = {
-                effect_key: settings
-                for effect_key, settings in zone.effect_settings.items()
-                if effect_key in zone.effects
-            }
             zone.track_manual_changes = bool(
                 user_input.get(CONF_TRACK_MANUAL_CHANGES, zone.track_manual_changes)
             )
+            self._dirty_zone_ids.add(zone.zone_id)
             return await self.async_step_zone()
         palettes = self._manager.palettes
         options = [
@@ -450,7 +455,9 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         zone = self._current_zone
         schedule = self._current_smart_schedule
         labels = await self._async_slot_translations()
-        menu = ["smart_scene_transition", "edit_slot", "add_slot"]
+        menu = ["smart_scene_transition", "edit_slot"]
+        if len(schedule.slots) < MAX_SMART_SCENE_SLOTS:
+            menu.append("add_slot")
         if len(schedule.slots) > MIN_SMART_SCENE_SLOTS:
             menu.append("remove_slot")
         if schedule.key in zone.smart_scene_schedules:
@@ -550,10 +557,12 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                 return await self.async_step_smart_scene()
             removed = int(user_input[CONF_SLOT])
             new_slots = tuple(slot for index, slot in enumerate(schedule.slots) if index != removed)
-            if valid_smart_transition(schedule.transition, new_slots):
+            error = smart_schedule_error(new_slots, schedule.transition, check_max_slots=False)
+            if error is None:
                 self._set_smart_schedule(replace(schedule, slots=new_slots))
                 return await self.async_step_smart_scene()
-            errors[CONF_SLOT] = "slot_gap_too_small"
+            error_field = CONF_SLOT if error == "slot_gap_too_small" else "base"
+            errors[error_field] = error
         labels = await self._async_slot_translations()
         options = [
             SelectOptionDict(value=str(index), label=self._slot_label(zone, slot, labels))
@@ -576,7 +585,9 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
     ) -> ConfigFlowResult:
         """Revert the current smart scene schedule to its built-in default."""
         assert self._smart_scene_key is not None
-        self._current_zone.smart_scene_schedules.pop(self._smart_scene_key, None)
+        zone = self._current_zone
+        zone.smart_scene_schedules.pop(self._smart_scene_key, None)
+        self._dirty_zone_ids.add(zone.zone_id)
         return await self.async_step_smart_scene()
 
     async def async_step_add_cluster(
@@ -592,12 +603,18 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         }
         errors: dict[str, str] = {}
         if user_input is not None:
-            if len(user_input[CONF_LIGHTS]) < MIN_CLUSTER_LIGHTS:
+            chosen_ieees = [
+                ieee
+                for entity_id in user_input[CONF_LIGHTS]
+                if (ieee := ieee_by_entity.get(entity_id)) is not None
+            ]
+            if len(chosen_ieees) != len(user_input[CONF_LIGHTS]):
+                errors[CONF_LIGHTS] = "invalid_light"
+            elif len(chosen_ieees) < MIN_CLUSTER_LIGHTS:
                 errors[CONF_LIGHTS] = "cluster_too_small"
             else:
-                zone.clusters.append(
-                    [ieee_by_entity[entity_id] for entity_id in user_input[CONF_LIGHTS]]
-                )
+                zone.clusters.append(chosen_ieees)
+                self._dirty_zone_ids.add(zone.zone_id)
                 return await self.async_step_zone()
         return self.async_show_form(
             step_id="add_cluster",
@@ -619,6 +636,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         if user_input is not None:
             removed = {int(index) for index in user_input[CONF_CLUSTERS]}
             zone.clusters = [c for i, c in enumerate(zone.clusters) if i not in removed]
+            self._dirty_zone_ids.add(zone.zone_id)
             return await self.async_step_zone()
         names = self._lamp_names(zone)
         options = [
@@ -643,7 +661,14 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Delete the zone and save."""
-        del self._zones[self._current_zone.zone_id]
+        zone = self._current_zone
+        if (saved := self._load_current_zones().get(zone.zone_id)) is not None:
+            await self._manager.async_remove_scenes_best_effort(
+                saved, zone_stored_scene_ids(saved, self._manager.custom_smart_scenes)
+            )
+        self._zones.pop(zone.zone_id, None)
+        self._dirty_zone_ids.discard(zone.zone_id)
+        self._deleted_zone_ids.add(zone.zone_id)
         return self._async_save()
 
     async def async_step_save(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -653,14 +678,12 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         Standard and saved scenes the zone no longer offers are removed from its lamps.
         """
         zone = self._current_zone
-        removed: set[int] = set()
-        for saved in map(ZoneConfig.from_dict, self.config_entry.options.get(CONF_ZONES, [])):
-            if saved.zone_id == zone.zone_id:
-                removed = zone_stored_scene_ids(
-                    saved, self._manager.custom_smart_scenes
-                ) - zone_stored_scene_ids(zone, self._manager.custom_smart_scenes)
-        if removed:
-            await self._manager.async_remove_scenes(zone, removed)
+        if (saved := self._load_current_zones().get(zone.zone_id)) is not None:
+            removed = zone_stored_scene_ids(
+                saved, self._manager.custom_smart_scenes
+            ) - zone_stored_scene_ids(zone, self._manager.custom_smart_scenes)
+            if removed:
+                await self._manager.async_remove_scenes_best_effort(zone, removed)
         return self._async_save()
 
     async def async_step_lamp_correction(
@@ -670,9 +693,12 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         lamps = async_color_temperature_lights(self.hass)
         if not lamps:
             return self.async_abort(reason="no_color_temperature_lights")
+        errors: dict[str, str] = {}
         if user_input is not None:
-            self._lamp = lamps[user_input[CONF_LIGHT]]
-            return await self.async_step_warmest_white()
+            if (lamp := lamps.get(user_input[CONF_LIGHT])) is not None:
+                self._lamp = lamp
+                return await self.async_step_warmest_white()
+            errors[CONF_LIGHT] = "invalid_light"
         return self.async_show_form(
             step_id="lamp_correction",
             data_schema=probatio.Schema(
@@ -682,6 +708,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                     )
                 }
             ),
+            errors=errors,
         )
 
     async def async_step_warmest_white(
@@ -714,7 +741,6 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             }
         )
         current = corrections.get(lamp.ieee)
-        state = self.hass.states.get(lamp.entity_id)
         return self.async_show_form(
             step_id="warmest_white",
             data_schema=self.add_suggested_values_to_schema(
@@ -723,7 +749,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             ),
             errors=errors,
             description_placeholders={
-                "light": state.name if state else lamp.entity_id,
+                "light": display_name(self.hass, lamp.entity_id),
                 # the valid whole Kelvin values
                 "min": str(math.floor(1_000_000 / lamp.max_mireds) + 1),
                 "max": str(math.ceil(1_000_000 / CORRECTION_PIVOT) - 1),
@@ -783,11 +809,17 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             zone.smart_scene_schedules.pop(schedule.key, None)
         else:
             zone.smart_scene_schedules[schedule.key] = schedule
+        self._dirty_zone_ids.add(zone.zone_id)
 
     @callback
-    def _palette_in_smart_schedules(self, palette_id: str) -> bool:
-        """Return whether any configured zone's or custom smart schedule uses `palette_id`."""
-        return self._manager.is_scene_in_smart_schedules(palette_id, self._zones.values())
+    def _delete_custom_palettes(self, palette_ids: Iterable[str]) -> None:
+        """Delete custom palettes through the manager and strip them from local zone copies."""
+        ids = list(palette_ids)
+        removed = set(ids)
+        for palette_id in ids:
+            self._manager.async_delete_custom_palette(palette_id)
+        for zone in self._zones.values():
+            zone.palettes = [pid for pid in zone.palettes if pid not in removed]
 
     @property
     def _custom_palettes(self) -> list[Palette]:
@@ -799,17 +831,49 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         ]
 
     @callback
-    def _name_taken(self, name: str, key: str | None, zones: Iterable[ZoneConfig]) -> bool:
-        """
-        Return whether a smart, standard, effect, palette or saved scene already has this name.
+    def _name_error(
+        self, name: str, own_key: str | None, zones: Iterable[ZoneConfig]
+    ) -> str | None:
+        """Return the validation error key for a scene or palette name, or None if valid."""
+        if not name or len(name) > MAX_NAME_LENGTH:
+            return "invalid_name"
+        if self._manager.is_name_taken(name, own_key, zones):
+            return "name_taken"
+        return None
 
-        Zones list their scenes by name.
-
-        :param key: Id of the palette or key of the saved scene being named, which may keep
-            its name.
-        :param zones: The zones whose saved scenes count.
-        """
-        return self._manager.is_name_taken(name, key, zones)
+    @callback
+    def _save_palette_input(
+        self, palette: Palette | None, user_input: dict[str, Any], errors: dict[str, str]
+    ) -> ConfigFlowResult | None:
+        """Validate and persist a custom palette submission, populating `errors` on failure."""
+        if palette is None and len(self._custom_palettes) >= MAX_CUSTOM_PALETTES:
+            errors["base"] = "too_many_palettes"
+        name = user_input[CONF_NAME].strip()
+        own_id = None if palette is None else palette.palette_id
+        if name_err := self._name_error(name, own_id, self._manager.zones.values()):
+            errors[CONF_NAME] = name_err
+        try:
+            colors = _resolve_palette_colors(
+                palette, user_input[CONF_COLORS], user_input[CONF_BRIGHTNESS]
+            )
+        except ValueError:
+            errors[CONF_COLORS] = "invalid_colors"
+            colors = []
+        if errors:
+            return None
+        self._manager.async_update_palettes(
+            [
+                Palette(
+                    palette_id=palette.palette_id if palette else f"custom:{ulid_now()}",
+                    name=name,
+                    source=PaletteSource.CUSTOM,
+                    colors=colors,
+                    speed=user_input[CONF_SPEED],
+                    color_temperature=None if palette is None else palette.color_temperature,
+                )
+            ]
+        )
+        return self._async_save()
 
     @callback
     def _async_palette_form(
@@ -819,41 +883,13 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         errors: dict[str, str] = {}
         if user_input is not None:
             if palette is not None and user_input.get(CONF_DELETE):
-                if self._palette_in_smart_schedules(palette.palette_id):
+                if self._manager.is_scene_in_smart_schedules(palette.palette_id):
                     errors[CONF_DELETE] = "scene_in_use"
                 else:
-                    self._manager.async_remove_palettes([palette.palette_id])
+                    self._delete_custom_palettes([palette.palette_id])
                     return self._async_save()
-            else:
-                own_id = None if palette is None else palette.palette_id
-                if self._name_taken(user_input[CONF_NAME], own_id, self._zones.values()):
-                    errors[CONF_NAME] = "name_taken"
-                try:
-                    if palette is not None and user_input[CONF_COLORS] == _colors_text(palette):
-                        # hex RGB is lossy: unchanged text keeps the exact colours
-                        colors = [color.xy for color in palette.colors]
-                    else:
-                        colors = _parse_colors(user_input[CONF_COLORS])
-                except ValueError:
-                    errors[CONF_COLORS] = "invalid_colors"
-                if not errors:
-                    self._manager.async_update_palettes(
-                        [
-                            Palette(
-                                palette_id=palette.palette_id
-                                if palette
-                                else f"custom:{ulid_now()}",
-                                name=user_input[CONF_NAME],
-                                source=PaletteSource.CUSTOM,
-                                colors=[
-                                    PaletteColor(x, y, user_input[CONF_BRIGHTNESS])
-                                    for x, y in colors
-                                ],
-                                speed=user_input[CONF_SPEED],
-                            )
-                        ]
-                    )
-                    return self._async_save()
+            elif result := self._save_palette_input(palette, user_input, errors):
+                return result
         schema = PALETTE_SCHEMA
         values: dict[str, Any] = {
             CONF_SPEED: DEFAULT_SPEED,
@@ -873,41 +909,53 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             errors=errors,
         )
 
+    @callback
+    def _save_captured_scene_input(
+        self,
+        zone: ZoneConfig,
+        scene: CapturedScene | None,
+        user_input: dict[str, Any],
+        errors: dict[str, str],
+    ) -> bool:
+        """Validate and apply a saved scene submission on `zone`; return whether it succeeded."""
+        name = user_input[CONF_NAME].strip()
+        own_key = None if scene is None else scene.key
+        if name_err := self._name_error(name, own_key, [zone]):
+            errors[CONF_NAME] = name_err
+            return False
+        try:
+            saved = self._manager.build_captured_scene(
+                zone, scene, name, replace=bool(user_input.get(CONF_REPLACE))
+            )
+        except HomeAssistantError:
+            errors["base"] = "capture_failed"
+            return False
+        if saved is None:
+            errors["base"] = "too_many_scenes"
+            return False
+        if scene is None:
+            zone.captured_scenes.append(saved)
+        else:
+            zone.captured_scenes[zone.captured_scenes.index(scene)] = saved
+        self._dirty_zone_ids.add(zone.zone_id)
+        return True
+
     async def _async_captured_scene_form(
         self, step_id: str, scene: CapturedScene | None, user_input: dict[str, Any] | None
     ) -> ConfigFlowResult:
         """Show and handle the form of a saved scene; the zone's Save stores the change."""
         zone = self._current_zone
-        scenes = zone.captured_scenes
         errors: dict[str, str] = {}
         if user_input is not None:
             if scene is not None and user_input.get(CONF_DELETE):
-                if scene.key in _zone_smart_schedule_scene_keys(zone):
+                if self._manager.is_scene_in_smart_schedules(scene.key, [zone]):
                     errors[CONF_DELETE] = "scene_in_use"
                 else:
-                    scenes.remove(scene)
+                    zone.captured_scenes.remove(scene)
+                    self._dirty_zone_ids.add(zone.zone_id)
                     return await self.async_step_zone()
-            else:
-                name = user_input[CONF_NAME]
-                if self._name_taken(name, None if scene is None else scene.key, [zone]):
-                    errors[CONF_NAME] = "name_taken"
-                else:
-                    if scene is None:
-                        used = {other.scene_id for other in scenes}
-                        scenes.append(
-                            CapturedScene(
-                                key=f"captured:{ulid_now()}",
-                                name=name,
-                                scene_id=next(i for i in CAPTURED_SCENE_IDS if i not in used),
-                                lamps=self._manager.capture_lamp_states(zone),
-                            )
-                        )
-                    else:
-                        lamps = scene.lamps
-                        if user_input.get(CONF_REPLACE):
-                            lamps = self._manager.capture_lamp_states(zone)
-                        scenes[scenes.index(scene)] = replace(scene, name=name, lamps=lamps)
-                    return await self.async_step_zone()
+            elif self._save_captured_scene_input(zone, scene, user_input, errors):
+                return await self.async_step_zone()
         schema = CAPTURED_SCENE_SCHEMA
         values: dict[str, Any] = {}
         if scene is not None:
@@ -937,24 +985,17 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         if user_input is not None:
             new_slot, errors = self._parse_slot_input(zone, user_input, allowed_scenes)
             if new_slot is not None and not errors:
-                if any(slot_time_key(other) == slot_time_key(new_slot) for other in remaining):
-                    error_field = (
-                        CONF_TIME if new_slot.kind is TimeSlotKind.TIME else CONF_OFFSET_MINUTES
-                    )
-                    errors[error_field] = "duplicate_slot_time"
-                else:
-                    new_slots = _place_slot(
-                        remaining,
-                        new_slot,
-                        after_slot=user_input.get(CONF_AFTER_SLOT),
-                        previous_index=slot_index,
-                    )
-                    if not valid_smart_transition(schedule.transition, new_slots):
-                        gap_field = CONF_TIME if new_slot.kind is TimeSlotKind.TIME else "base"
-                        errors[gap_field] = "slot_gap_too_small"
-                    else:
-                        self._set_smart_schedule(replace(schedule, slots=new_slots))
-                        return await self.async_step_smart_scene()
+                new_slots = _place_slot(
+                    remaining,
+                    new_slot,
+                    after_slot=user_input.get(CONF_AFTER_SLOT),
+                    previous_index=slot_index,
+                )
+                error = smart_schedule_error(new_slots, schedule.transition)
+                if error is None:
+                    self._set_smart_schedule(replace(schedule, slots=new_slots))
+                    return await self.async_step_smart_scene()
+                errors[_slot_error_field(error, new_slot.kind)] = error
 
         labels = await self._async_slot_translations()
         after_options = [
@@ -1088,10 +1129,24 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         return f"{time_part} — {scene_name}"
 
     @callback
+    def _load_current_zones(self) -> dict[str, ZoneConfig]:
+        """Return the zones currently stored in the config entry options by zone id."""
+        return {
+            zone.zone_id: zone
+            for zone in map(ZoneConfig.from_dict, self.config_entry.options.get(CONF_ZONES, []))
+        }
+
+    @callback
     def _async_save(self) -> ConfigFlowResult:
         """Save the options; a changed zone setup reloads the integration."""
+        merged = self._load_current_zones()
+        for zone_id in self._deleted_zone_ids:
+            merged.pop(zone_id, None)
+        for zone_id in self._dirty_zone_ids:
+            if (zone := self._zones.get(zone_id)) is not None:
+                merged[zone_id] = zone
         return self.async_create_entry(
-            data={**self._options, CONF_ZONES: [z.to_dict() for z in self._zones.values()]}
+            data={**self._options, CONF_ZONES: [z.to_dict() for z in merged.values()]}
         )
 
     @callback
@@ -1100,8 +1155,9 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         if zone.group_id is not None:
             return async_group_name(self.hass, zone.group_id) or f"0x{zone.group_id:04x}"
         entity_id = er.async_resolve_entity_id(er.async_get(self.hass), zone.entity_id)
-        state = self.hass.states.get(entity_id) if entity_id else None
-        return state.name if state else zone.zone_id
+        if not entity_id:
+            return zone.zone_id
+        return display_name(self.hass, entity_id, include_device=True)
 
     @callback
     def _lamp_names(self, zone: ZoneConfig) -> dict[str, str]:
@@ -1110,12 +1166,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             lamps = async_zone_lamps(self.hass, zone)
         except HomeAssistantError:
             return {}
-        return {
-            lamp.ieee: state.name
-            if (state := self.hass.states.get(lamp.entity_id))
-            else lamp.entity_id
-            for lamp in lamps
-        }
+        return {lamp.ieee: display_name(self.hass, lamp.entity_id) for lamp in lamps}
 
     @callback
     def _palette_selector(
@@ -1140,14 +1191,13 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         )
 
 
-def _zone_smart_schedule_scene_keys(zone: ZoneConfig) -> set[str]:
-    """Return scene keys referenced by custom schedules of smart scenes offered on `zone`."""
-    return {
-        slot.scene_key
-        for smart_key, schedule in zone.smart_scene_schedules.items()
-        if smart_key in zone.smart_scenes
-        for slot in schedule.slots
-    }
+def _slot_error_field(error: str, kind: TimeSlotKind) -> str:
+    """Map a smart-schedule validation error code to the slot form field or `base`."""
+    if error == "duplicate_slot_time":
+        return CONF_TIME if kind is TimeSlotKind.TIME else CONF_OFFSET_MINUTES
+    if error == "slot_gap_too_small":
+        return CONF_TIME if kind is TimeSlotKind.TIME else "base"
+    return "base"
 
 
 def _nominal_minutes(slot: SmartSceneSlot) -> int:
@@ -1224,11 +1274,22 @@ def _place_slot(
     return (*remaining[:index], slot, *remaining[index:])
 
 
+def _resolve_palette_colors(
+    palette: Palette | None, colors_text: str, brightness: float
+) -> list[PaletteColor]:
+    """Return palette colours, preserving exact xy and per-colour brightness when unchanged."""
+    if palette is not None and colors_text == _colors_text(palette):
+        if brightness == palette.colors[0].brightness:
+            return list(palette.colors)
+        return [PaletteColor(color.x, color.y, brightness) for color in palette.colors]
+    return [PaletteColor(x, y, brightness) for x, y in _parse_colors(colors_text)]
+
+
 def _parse_colors(text: str) -> list[tuple[float, float]]:
     """
     Return the CIE xy of a list of hex RGB colours.
 
-    :param text: 2..9 colours like `#ff8800`, separated by commas or spaces.
+    :param text: 1..9 colours (2+ animate) like `#ff8800`, separated by commas or spaces.
     :raises ValueError: The text is not such a list.
     """
     tokens = [token for token in re.split(r"[,\s]+", text) if token]

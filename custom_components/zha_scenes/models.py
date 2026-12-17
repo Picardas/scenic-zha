@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from itertools import pairwise
 import math
 from typing import Any
 
-from .const import DEFAULT_EFFECT_SPEED
+# like the Hue bridge: scenes of a real group would be lost when a lamp leaves that group
+# or when a Remove All Scenes is sent to it
+SCENE_GROUP = 0x0000
+DEFAULT_EFFECT_SPEED = 0.5  # Hue Bridge midpoint speed (~0x80 on 0xFC03)
 
 # keys of the built-in smart scenes, in the order the zones offer them
 SMART_SCENE_KEYS = (
@@ -19,6 +22,7 @@ SMART_SCENE_KEYS = (
 )
 MIN_SMART_SCENE_SLOTS = 2
 MAX_SMART_SCENE_SLOTS = 24
+DEFAULT_SMART_TRANSITION = 60
 MAX_SMART_TRANSITION = 1800
 MAX_SOLAR_OFFSET_MINUTES = 720
 MAX_NAME_LENGTH = 50
@@ -337,7 +341,7 @@ class SmartSceneSchedule:
 
     key: str
     slots: tuple[SmartSceneSlot, ...]
-    transition: int = 60
+    transition: int = DEFAULT_SMART_TRANSITION
     name: str = ""
 
     def to_dict(self) -> dict[str, Any]:
@@ -358,7 +362,7 @@ class SmartSceneSchedule:
         return cls(
             key=data["key"],
             slots=tuple(SmartSceneSlot.from_dict(slot) for slot in data["slots"]),
-            transition=int(data.get("transition", 60)),
+            transition=int(data.get("transition", DEFAULT_SMART_TRANSITION)),
             name=name,
         )
 
@@ -481,6 +485,16 @@ class ZoneConfig:
     def unique_id(self) -> str:
         """Return the base of the unique ids of the zone's entities."""
         return f"{self.group_id:04x}" if self.ieee is None else self.ieee
+
+    @property
+    def scene_group(self) -> int:
+        """Return the Zigbee group id storing this zone's standard and saved scenes."""
+        return SCENE_GROUP if self.group_id is None else self.group_id
+
+    @property
+    def offered_keys(self) -> frozenset[str]:
+        """Return all library scene keys offered by this zone."""
+        return frozenset({*self.smart_scenes, *self.standard_scenes, *self.effects, *self.palettes})
 
     def to_dict(self) -> dict[str, Any]:
         """
@@ -619,7 +633,7 @@ def min_fixed_gap_seconds(slots: Sequence[SmartSceneSlot]) -> int | None:
     if len(minutes) < _MIN_GAP_FIXED_SLOTS:
         return None
     gaps = [
-        *(minutes[index + 1] - minutes[index] for index in range(len(minutes) - 1)),
+        *(later - earlier for earlier, later in pairwise(minutes)),
         _MINUTES_PER_DAY - minutes[-1] + minutes[0],
     ]
     return min(gaps) * _SECONDS_PER_MINUTE
@@ -666,6 +680,43 @@ def valid_smart_slot(slot: SmartSceneSlot) -> bool:
     return -MAX_SOLAR_OFFSET_MINUTES <= slot.offset_minutes <= MAX_SOLAR_OFFSET_MINUTES
 
 
+def valid_raw_slot_ints(slot_data: Mapping[str, object]) -> bool:
+    """Return whether integer fields in a stored smart slot dict are valid strict ints."""
+    if slot_data.get("kind") == "time" and ("hour" not in slot_data or "minute" not in slot_data):
+        return False
+    for field_name in ("hour", "minute", "offset_minutes"):
+        if field_name in slot_data:
+            value = slot_data[field_name]
+            if isinstance(value, bool) or not isinstance(value, int):
+                return False
+    return True
+
+
+def smart_schedule_error(
+    slots: Sequence[SmartSceneSlot],
+    transition: int,
+    *,
+    stored: bool = False,
+    check_max_slots: bool | None = None,
+) -> str | None:
+    """Return the first validation error code for `slots` and `transition`, or None if valid."""
+    enforce_max = not stored if check_max_slots is None else check_max_slots
+    error: str | None = None
+    if len(slots) < MIN_SMART_SCENE_SLOTS or (enforce_max and len(slots) > MAX_SMART_SCENE_SLOTS):
+        error = "slot_count"
+    elif not all(valid_smart_slot(slot) for slot in slots):
+        error = "invalid_slot"
+    elif not stored and not has_fixed_time_slot(slots):
+        error = "no_fixed_slot"
+    elif not has_unique_slot_times(slots):
+        error = "duplicate_slot_time"
+    elif not stored and not fixed_slots_ascending(slots):
+        error = "slots_not_ascending"
+    elif not valid_smart_transition(transition, slots):
+        error = "slot_gap_too_small"
+    return error
+
+
 def _parse_smart_scene_schedules(raw: object) -> dict[str, SmartSceneSchedule]:
     """Defensively parse custom smart scene schedules, skipping unknown or malformed entries."""
     if not isinstance(raw, dict):
@@ -676,11 +727,11 @@ def _parse_smart_scene_schedules(raw: object) -> dict[str, SmartSceneSchedule]:
             continue
         raw_slots = value.get("slots")
         if not isinstance(raw_slots, list | tuple) or not all(
-            isinstance(item, dict) for item in raw_slots
+            isinstance(item, dict) and valid_raw_slot_ints(item) for item in raw_slots
         ):
             continue
-        raw_transition = value.get("transition", 60)
-        if isinstance(raw_transition, bool):
+        raw_transition = value.get("transition", DEFAULT_SMART_TRANSITION)
+        if isinstance(raw_transition, bool) or not isinstance(raw_transition, int):
             continue
         try:
             schedule = SmartSceneSchedule.from_dict(value)
@@ -688,9 +739,7 @@ def _parse_smart_scene_schedules(raw: object) -> dict[str, SmartSceneSchedule]:
             continue
         if (
             schedule.key != key
-            or len(schedule.slots) < MIN_SMART_SCENE_SLOTS
-            or schedule.transition < 0
-            or not all(valid_smart_slot(slot) for slot in schedule.slots)
+            or smart_schedule_error(schedule.slots, schedule.transition, stored=True) is not None
         ):
             continue
         schedules[key] = schedule

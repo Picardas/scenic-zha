@@ -120,11 +120,8 @@ class SceneContent:
         :param xy: CIE 1931 colour.
         :param brightness: Brightness in percent (0..100); 0 is the lowest level, not off.
         """
-        return cls(
-            level=level_from_percent(brightness),
-            x=min(_ZCL_MAX_XY, round(xy[0] * 65536)),
-            y=min(_ZCL_MAX_XY, round(xy[1] * 65536)),
-        )
+        x, y = _zcl_xy(xy)
+        return cls(level=level_from_percent(brightness), x=x, y=y)
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +178,11 @@ class GradientSceneContent:
 def level_from_percent(brightness: float) -> int:
     """Return the level 1..254 for a brightness percentage, as the Hue bridge maps it."""
     return max(1, min(MAX_LEVEL, 1 + math.floor(brightness * 253 / 100 + 0.5)))
+
+
+def deciseconds(seconds: float) -> int:
+    """Return seconds in ZCL 1/10 s units, clamped to 0..0xFFFF."""
+    return max(0, min(0xFFFF, round(seconds * 10)))
 
 
 def richer_xy(xy: tuple[float, float]) -> tuple[float, float] | None:
@@ -332,7 +334,7 @@ def add_scene_payload(
     :param transition: Transition time in 1/10 s used when the scene is applied.
     """
     return (
-        struct.pack("<HBHB", group_id, scene_id, transition, 0)  # empty scene name
+        add_empty_scene_payload(group_id, scene_id, transition)
         + struct.pack("<HBB", CLUSTER_ON_OFF, 1, 1)
         + struct.pack("<HBB", CLUSTER_LEVEL, 1, content.level)
         + struct.pack("<HBHH", CLUSTER_COLOR, 4, content.x, content.y)
@@ -384,7 +386,7 @@ def add_empty_scene_payload(group_id: int, scene_id: int, transition: int) -> by
 
 def store_scene_payload(group_id: int, scene_id: int) -> bytes:
     """Return the payload of a Store Scene, which stores the lamp's current state."""
-    return struct.pack("<HB", group_id, scene_id)
+    return _scene_ref(group_id, scene_id)
 
 
 def recall_scene_payload(group_id: int, scene_id: int, transition: int | None = None) -> bytes:
@@ -393,7 +395,7 @@ def recall_scene_payload(group_id: int, scene_id: int, transition: int | None = 
 
     :param transition: Transition time in 1/10 s instead of the stored one.
     """
-    payload = struct.pack("<HB", group_id, scene_id)
+    payload = _scene_ref(group_id, scene_id)
     return payload if transition is None else payload + struct.pack("<H", transition)
 
 
@@ -432,7 +434,7 @@ def gradient_scene_payload(
 
 def remove_scene_payload(group_id: int, scene_id: int) -> bytes:
     """Return the payload of a standard Remove Scene."""
-    return struct.pack("<HB", group_id, scene_id)
+    return _scene_ref(group_id, scene_id)
 
 
 def hue_effect_payload(
@@ -489,6 +491,11 @@ def hue_effect_payload(
 def hue_stop_effect_payload() -> bytes:
     """Return the `0xFC03` payload that stops a running Hue effect without touching power."""
     return struct.pack("<HB", _STATE_EFFECT_TYPE, EFFECT_NONE)
+
+
+def _scene_ref(group_id: int, scene_id: int) -> bytes:
+    """Return the packed group and scene id reference."""
+    return struct.pack("<HB", group_id, scene_id)
 
 
 def _effect_xy(xy: tuple[float, float]) -> tuple[int, int]:

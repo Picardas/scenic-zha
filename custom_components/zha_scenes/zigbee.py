@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
+from contextlib import contextmanager
 import logging
 from typing import TYPE_CHECKING, Any, Final
 
@@ -50,6 +51,7 @@ from .protocol import (
 if TYPE_CHECKING:
     from zha.zigbee.device import Device
     from zha.zigbee.group import Group
+    from zigpy.group import Group as ZigpyGroup
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -88,6 +90,37 @@ class ZhaSceneTransport:
         """Initialize the transport."""
         self._hass = hass
 
+    def _endpoint(self, lamp: Lamp) -> tuple[Any, Any]:
+        """Return the ZHA device and zigpy endpoint of a lamp."""
+        devices = _gateway_proxy(self._hass).gateway.devices
+        try:
+            device = devices[EUI64.convert(lamp.ieee)]
+        except KeyError as err:
+            raise TransportError(f"device {lamp.ieee} not found in ZHA") from err
+        try:
+            endpoint = device.device.endpoints[lamp.endpoint_id]
+        except KeyError as err:
+            raise TransportError(
+                f"endpoint {lamp.endpoint_id} of {lamp.ieee} not found in ZHA"
+            ) from err
+        return device, endpoint
+
+    def _cluster(self, lamp: Lamp, cluster_id: int) -> tuple[Any, Any]:
+        """Return the zigpy endpoint and one input cluster of a lamp."""
+        _, endpoint = self._endpoint(lamp)
+        try:
+            return endpoint, endpoint.in_clusters[cluster_id]
+        except KeyError as err:
+            raise TransportError(f"cluster 0x{cluster_id:04x} not found") from err
+
+    def _zigpy_group(self, group_id: int) -> ZigpyGroup:
+        """Return the zigpy group of a ZHA group."""
+        groups = _gateway_proxy(self._hass).gateway.groups
+        try:
+            return groups[group_id].zigpy_group
+        except KeyError as err:
+            raise TransportError(f"group 0x{group_id:04x} not found in ZHA") from err
+
     async def async_scene_request(
         self, lamp: Lamp, command_id: int, payload: bytes, *, manufacturer: int | None = None
     ) -> int:
@@ -98,10 +131,9 @@ class ZhaSceneTransport:
         :return: ZCL status of the lamp's response.
         :raises TransportError: The lamp did not answer.
         """
-        device = _gateway_proxy(self._hass).gateway.devices[EUI64.convert(lamp.ieee)]
+        device, endpoint = self._endpoint(lamp)
         tsn = device.device.get_sequence()
-        endpoint = device.device.endpoints[lamp.endpoint_id]
-        try:
+        with _translate_errors():
             response = await endpoint.request(
                 CLUSTER_SCENES,
                 tsn,
@@ -110,8 +142,6 @@ class ZhaSceneTransport:
                 retries=SEND_RETRIES,
                 retry_delay=SEND_RETRY_DELAY,
             )
-        except (ZigbeeException, TimeoutError) as err:
-            raise TransportError(str(err) or type(err).__name__) from err
         # the scene response or a default response, both carry a status; zigpy parses the
         # Signify Add Scene response as Remove Scene Response, which has the same layout
         return int(response.status)
@@ -122,17 +152,14 @@ class ZhaSceneTransport:
 
         :raises TransportError: The lamp did not answer or did not report the bitmap.
         """
-        device = _gateway_proxy(self._hass).gateway.devices[EUI64.convert(lamp.ieee)]
-        cluster = device.device.endpoints[lamp.endpoint_id].in_clusters[CLUSTER_HUE_EFFECTS]
-        try:
+        _, cluster = self._cluster(lamp, CLUSTER_HUE_EFFECTS)
+        with _translate_errors():
             response = await cluster.read_attributes_raw(
                 [ATTR_HUE_FEATURES],
                 manufacturer=MANUFACTURER_SIGNIFY,
                 retries=SEND_RETRIES,
                 retry_delay=SEND_RETRY_DELAY,
             )
-        except (ZigbeeException, TimeoutError) as err:
-            raise TransportError(str(err) or type(err).__name__) from err
         # a lamp that rejects the read answers with a default response instead
         records = response.status_records if isinstance(response, ReadAttributesResponse) else []
         if not records or records[0].status != Status.SUCCESS:
@@ -180,13 +207,12 @@ class ZhaSceneTransport:
         :param manufacturer: Manufacturer code of a manufacturer specific command.
         :raises TransportError: The frame could not be sent.
         """
-        device = _gateway_proxy(self._hass).gateway.devices[EUI64.convert(lamp.ieee)]
+        device, endpoint = self._endpoint(lamp)
         tsn = device.device.get_sequence()
-        endpoint = device.device.endpoints[lamp.endpoint_id]
         frame = zcl_frame(
             tsn, command_id, payload, manufacturer=manufacturer, disable_default_response=True
         )
-        try:
+        with _translate_errors():
             await endpoint.request(
                 cluster_id,
                 tsn,
@@ -196,8 +222,6 @@ class ZhaSceneTransport:
                 retries=SEND_RETRIES,
                 retry_delay=SEND_RETRY_DELAY,
             )
-        except (ZigbeeException, TimeoutError) as err:
-            raise TransportError(str(err) or type(err).__name__) from err
 
     async def async_group_command(
         self,
@@ -214,12 +238,12 @@ class ZhaSceneTransport:
         :param manufacturer: Manufacturer code of a manufacturer specific command.
         :raises TransportError: The frame could not be sent.
         """
-        group = _gateway_proxy(self._hass).gateway.groups[group_id].zigpy_group
+        group = self._zigpy_group(group_id)
         tsn = group.get_sequence()
         frame = zcl_frame(
             tsn, command_id, payload, manufacturer=manufacturer, disable_default_response=True
         )
-        try:
+        with _translate_errors():
             for attempt in range(SEND_RETRIES + 1):
                 try:
                     await group.request(  # type: ignore[no-untyped-call]
@@ -232,8 +256,6 @@ class ZhaSceneTransport:
                     await asyncio.sleep(SEND_RETRY_DELAY)
                 else:
                     return
-        except (ZigbeeException, TimeoutError) as err:
-            raise TransportError(str(err) or type(err).__name__) from err
 
     def assume_state(self, lamp: Lamp, level: int | None) -> None:
         """
@@ -248,11 +270,15 @@ class ZhaSceneTransport:
             # ZHA ignores state updates of a light that is still fading
             light.transition_off()  # type: ignore[no-untyped-call]
             light.async_transition_complete()
-        device = proxy.gateway.devices[EUI64.convert(lamp.ieee)]
-        clusters = device.device.endpoints[lamp.endpoint_id].in_clusters
+        try:
+            endpoint, on_off = self._cluster(lamp, CLUSTER_ON_OFF)
+        except TransportError as err:
+            _LOGGER.debug("Skipping assumed state for %s: %s", lamp.entity_id, err)
+            return
+        clusters = endpoint.in_clusters
         if level is not None and (cluster := clusters.get(CLUSTER_LEVEL)) is not None:
             cluster.update_attribute(LevelControl.AttributeDefs.current_level.id, level)
-        clusters[CLUSTER_ON_OFF].update_attribute(OnOff.AttributeDefs.on_off.id, level is not None)
+        on_off.update_attribute(OnOff.AttributeDefs.on_off.id, level is not None)
 
 
 @callback
@@ -422,6 +448,15 @@ def async_listen_device_announces(
     return _unsub
 
 
+@contextmanager
+def _translate_errors() -> Iterator[None]:
+    """Translate zigpy and timeout errors into `TransportError`."""
+    try:
+        yield
+    except (ZigbeeException, TimeoutError) as err:
+        raise TransportError(str(err) or type(err).__name__) from err
+
+
 def _gateway_proxy(hass: HomeAssistant) -> ZHAGatewayProxy:
     """Return ZHA's gateway proxy."""
     try:
@@ -475,7 +510,7 @@ def _lamp(device: Device, endpoint_id: int, entity_id: str, light: BaseLight) ->
     signify = device.manufacturer in SIGNIFY_MANUFACTURERS
     hue_effects = signify and CLUSTER_HUE_EFFECTS in endpoint.in_clusters
     color_temp = ColorMode.COLOR_TEMP in light.supported_color_modes
-    zll = bool(getattr(endpoint, "profile_id", None) == zll_profile.PROFILE_ID)
+    zll = getattr(endpoint, "profile_id", None) == zll_profile.PROFILE_ID
     model = device.model if isinstance(device.model, str) else ""
     wide_gamut = (
         signify

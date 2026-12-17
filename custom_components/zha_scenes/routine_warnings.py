@@ -110,36 +110,35 @@ def _required_scene_keys(spec: _BlueprintSpec, variables: Mapping[str, Any]) -> 
     return list(dict.fromkeys(keys))
 
 
-def _state_friendly_name(hass: HomeAssistant, entity_id: str) -> str | None:
-    """Return a non-empty `friendly_name` attribute from state, if present."""
+def _lookup_display_name(
+    hass: HomeAssistant,
+    entity_id: str,
+    *,
+    include_device: bool = False,
+) -> str | None:
+    """Resolve a display name from state friendly_name, entity registry, or device registry."""
     if (state := hass.states.get(entity_id)) is not None:
         friendly = state.attributes.get("friendly_name")
         if isinstance(friendly, str) and friendly:
             return friendly
-    return None
-
-
-def _registry_display_name(
-    entities: er.EntityRegistry,
-    devices: dr.DeviceRegistry,
-    entity_id: str,
-    *,
-    include_device: bool,
-) -> str | None:
-    """Return a display name from the entity registry (and optionally its device)."""
-    entry = entities.async_get(entity_id)
+    entry = er.async_get(hass).async_get(entity_id)
     if entry is None:
         return None
-    if entry.name:
-        return entry.name
-    if entry.original_name:
-        return entry.original_name
-    if include_device and entry.device_id and (device := devices.async_get(entry.device_id)):
-        if device.name_by_user:
-            return device.name_by_user
-        if device.name:
-            return device.name
+    if entry.name or entry.original_name:
+        return entry.name or entry.original_name
+    if (
+        include_device
+        and entry.device_id
+        and (device := dr.async_get(hass).async_get(entry.device_id)) is not None
+    ):
+        return device.name_by_user or device.name or None
     return None
+
+
+@callback
+def display_name(hass: HomeAssistant, entity_id: str, *, include_device: bool = False) -> str:
+    """Return a human-readable display name for `entity_id`, falling back to the entity id."""
+    return _lookup_display_name(hass, entity_id, include_device=include_device) or entity_id
 
 
 @callback
@@ -148,20 +147,14 @@ def _resolve_zone_name(
     manager: ZhaScenesManager,
     zone: ZoneConfig,
     select_entity_id: str,
-    *,
-    entities: er.EntityRegistry,
-    devices: dr.DeviceRegistry,
 ) -> str:
     """Resolve a human-readable display name for a zone."""
     light_entity_id = manager.zone_light_entity_id(zone)
-    if light_entity_id is not None:
-        if (name := _state_friendly_name(hass, light_entity_id)) is not None:
-            return name
-        if name := _registry_display_name(entities, devices, light_entity_id, include_device=True):
-            return name
-    if (name := _state_friendly_name(hass, select_entity_id)) is not None:
+    if light_entity_id is not None and (
+        name := _lookup_display_name(hass, light_entity_id, include_device=True)
+    ):
         return name
-    if name := _registry_display_name(entities, devices, select_entity_id, include_device=False):
+    if name := _lookup_display_name(hass, select_entity_id, include_device=False):
         return name
     return light_entity_id or select_entity_id
 
@@ -239,7 +232,6 @@ def _zone_missing_scene_warnings(
     required_keys: Sequence[str],
     *,
     entities: er.EntityRegistry,
-    devices: dr.DeviceRegistry,
     zone_scene_keys: dict[str, set[str]],
     zone_names: dict[str, str],
 ) -> list[dict[str, Any]]:
@@ -250,9 +242,7 @@ def _zone_missing_scene_warnings(
         zone_scene_keys[zone.zone_id] = offered
     zone_name = zone_names.get(zone.zone_id)
     if zone_name is None:
-        zone_name = _resolve_zone_name(
-            hass, manager, zone, select_id, entities=entities, devices=devices
-        )
+        zone_name = _resolve_zone_name(hass, manager, zone, select_id)
         zone_names[zone.zone_id] = zone_name
     return [
         {
@@ -289,7 +279,6 @@ def collect_routine_warnings(
         return {}
 
     entities = er.async_get(hass)
-    devices = dr.async_get(hass)
     select_to_zone = _select_to_zone_map(entities, manager)
     if not select_to_zone:
         return {}
@@ -317,7 +306,6 @@ def collect_routine_warnings(
                 select_id,
                 required_keys,
                 entities=entities,
-                devices=devices,
                 zone_scene_keys=zone_scene_keys,
                 zone_names=zone_names,
             )
@@ -345,22 +333,13 @@ def sync_routine_repair_issues(
     hass: HomeAssistant, warnings_by_entity: Mapping[str, Sequence[Mapping[str, Any]]]
 ) -> None:
     """Create, update, and prune Home Assistant Repair issues for routine warnings."""
-    entities = er.async_get(hass)
     desired_issue_ids: set[str] = set()
     for entity_id, warnings in warnings_by_entity.items():
         if not warnings:
             continue
         issue_id = f"{ROUTINE_WARNING_ISSUE_PREFIX}{entity_id}"
         desired_issue_ids.add(issue_id)
-        entry = entities.async_get(entity_id)
-        state = hass.states.get(entity_id)
-        automation_name = (
-            (entry.name if entry is not None and entry.name else None)
-            or _state_friendly_name(hass, entity_id)
-            or (entry.original_name if entry is not None and entry.original_name else None)
-            or (state.name if state is not None and state.name else None)
-            or entity_id
-        )
+        automation_name = display_name(hass, entity_id)
         ir.async_create_issue(
             hass,
             DOMAIN,

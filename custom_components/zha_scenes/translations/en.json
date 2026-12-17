@@ -228,14 +228,23 @@
     },
     "error": {
       "name_taken": "Another scene already has this name.",
+      "invalid_name": "Enter a name of 1 to 50 characters.",
+      "too_many_palettes": "The maximum number of custom dynamic scenes has been reached.",
+      "too_many_scenes": "This zone has reached the maximum number of saved scenes.",
+      "capture_failed": "Could not read the current state of this zone's lights.",
       "invalid_colors": "Enter 1 to 9 colours as hex RGB, for example #ff8800.",
       "cluster_too_small": "A cluster needs at least two lights.",
       "invalid_warmest_white": "Enter a value from the range above.",
       "invalid_transition": "Enter a whole number of seconds from 0 to 1800, shorter than the smallest gap between fixed slots.",
       "invalid_time": "Enter a time for a fixed-time slot.",
       "invalid_scene": "Choose a standard, saved or dynamic scene.",
+      "invalid_light": "Choose a light from the list.",
       "duplicate_slot_time": "Another slot already starts at this time.",
       "slot_gap_too_small": "Fixed slots must be farther apart than the schedule's transition duration.",
+      "no_fixed_slot": "A schedule needs at least one fixed-time slot.",
+      "slot_count": "A schedule must have between 2 and 24 slots.",
+      "slots_not_ascending": "Fixed-time slots must be in chronological order.",
+      "invalid_slot": "One or more slots have invalid settings.",
       "scene_in_use": "This scene is used in a smart scene schedule. Change or reset that schedule first."
     },
     "abort": {

@@ -178,6 +178,8 @@ class SmartSceneRunner:
             emit_activated=emit_activated,
             lamps=lamps,
         )
+        if self._manager.zone_record(zone.zone_id).active_key != smart_key:
+            return outcome
         self._schedule_boundary(zone.zone_id, smart_key, window)
         self._attach_recovery(zone, smart_key)
         async_dispatcher_send(
@@ -251,22 +253,16 @@ class SmartSceneRunner:
     def async_stop(self) -> None:
         """Cancel all active boundary timers, deferred catch-ups and lamp recovery work."""
         self._stop_epoch += 1
-        for unsub in self._unsub_timers.values():
-            unsub()
-        self._unsub_timers.clear()
-        for unsub in self._unsub_catchups.values():
-            unsub()
-        self._unsub_catchups.clear()
-        for unsub in self._unsub_announces.values():
-            unsub()
-        self._unsub_announces.clear()
-        for unsub in self._unsub_recovery_states.values():
-            unsub()
-        self._unsub_recovery_states.clear()
-        for task in self._recovery_tasks.values():
-            if not task.done():
-                task.cancel()
-        self._recovery_tasks.clear()
+        zone_ids = (
+            self._unsub_timers.keys()
+            | self._unsub_catchups.keys()
+            | self._unsub_announces.keys()
+            | self._unsub_recovery_states.keys()
+            | {zone_id for zone_id, _ in self._recovery_tasks}
+        )
+        for zone_id in zone_ids:
+            self._cancel_zone_callbacks(zone_id)
+            self._stop_recovery(zone_id)
         self._recovery_debounce.clear()
         self._generations.clear()
         self._recovery_generations.clear()
@@ -618,7 +614,9 @@ class SmartSceneRunner:
                 target_transition: float | None = transition
                 try:
                     window = self.current_window(zone, smart_key, now)
-                except KeyError, ValueError:
+                except KeyError:
+                    return
+                except ValueError:
                     pass
                 else:
                     if window.current_slot != slot:

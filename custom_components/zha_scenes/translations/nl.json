@@ -228,14 +228,23 @@
     },
     "error": {
       "name_taken": "Een andere scène heeft deze naam al.",
+      "invalid_name": "Geef een naam van 1 tot 50 tekens op.",
+      "too_many_palettes": "Het maximale aantal eigen dynamische scènes is bereikt.",
+      "too_many_scenes": "Deze zone heeft het maximale aantal opgeslagen scènes bereikt.",
+      "capture_failed": "De huidige status van de lampen in deze zone kon niet worden gelezen.",
       "invalid_colors": "Geef 1 tot 9 kleuren op als hex RGB, bijvoorbeeld #ff8800.",
       "cluster_too_small": "Een cluster heeft minstens twee lampen nodig.",
       "invalid_warmest_white": "Geef een waarde uit het bereik hierboven.",
       "invalid_transition": "Geef een geheel aantal seconden van 0 tot 1800 op, korter dan de kleinste tussenruimte tussen vaste tijdvakken.",
       "invalid_time": "Geef een tijd op voor een tijdvak met een vaste tijd.",
       "invalid_scene": "Kies een standaard-, opgeslagen of dynamische scène.",
+      "invalid_light": "Kies een lamp uit de lijst.",
       "duplicate_slot_time": "Er begint al een ander tijdvak op dit tijdstip.",
       "slot_gap_too_small": "Vaste tijdvakken moeten verder uit elkaar liggen dan de overgangsduur van het schema.",
+      "no_fixed_slot": "Een schema heeft minstens één tijdvak met een vaste tijd nodig.",
+      "slot_count": "Een schema moet tussen de 2 en 24 tijdvakken hebben.",
+      "slots_not_ascending": "Vaste tijdvakken moeten op chronologische volgorde staan.",
+      "invalid_slot": "Een of meer tijdvakken hebben ongeldige instellingen.",
       "scene_in_use": "Deze scène wordt gebruikt in een schema van een slimme scène. Pas dat schema eerst aan of herstel het."
     },
     "abort": {

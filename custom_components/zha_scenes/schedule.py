@@ -56,9 +56,10 @@ def resolve_day_slots(
     Fixed local times pick the first occurrence on fall-back DST folds and snap to the exact
     transition instant on spring-forward DST gaps. Solar slots (`sunrise` / `sunset` plus
     `offset_minutes`) are skipped when `solar(day)` returns None for that event, and clamped
-    bidirectionally against the nearest surrounding fixed slots in `slots` so a late sunrise or
-    early sunset never overtakes neighboring fixed boundaries. Exact UTC collisions drop the
-    earlier zero-length slot.
+    bidirectionally against the nearest surrounding fixed slots in `slots` (wrapping to the
+    previous day's last fixed slot or the next day's first fixed slot for edge solar slots) so
+    a late sunrise, early sunset or large offset never overtakes neighboring fixed boundaries.
+    Exact UTC collisions drop the earlier zero-length slot.
     """
     fixed_utc: dict[int, datetime] = {
         index: _resolve_local_time(day, slot.hour, slot.minute, tz)
@@ -67,8 +68,19 @@ def resolve_day_slots(
     }
     sunrise_utc: datetime | None = None
     sunset_utc: datetime | None = None
+    prev_day_last: datetime | None = None
+    next_day_first: datetime | None = None
     if any(slot.kind is not TimeSlotKind.TIME for slot in slots):
         sunrise_utc, sunset_utc = solar(day)
+        if fixed_utc:
+            first_fixed = slots[min(fixed_utc)]
+            last_fixed = slots[max(fixed_utc)]
+            prev_day_last = _resolve_local_time(
+                day - timedelta(days=1), last_fixed.hour, last_fixed.minute, tz
+            )
+            next_day_first = _resolve_local_time(
+                day + timedelta(days=1), first_fixed.hour, first_fixed.minute, tz
+            )
 
     resolved: list[tuple[datetime, int, SmartSceneSlot]] = []
     for index, slot in enumerate(slots):
@@ -78,14 +90,13 @@ def resolve_day_slots(
         base = sunrise_utc if slot.kind is TimeSlotKind.SUNRISE else sunset_utc
         if base is None:
             continue
-        start_utc = base.astimezone(UTC) + timedelta(minutes=slot.offset_minutes)
-        lower = _nearest_preceding(fixed_utc, index)
-        upper = _nearest_following(fixed_utc, index)
-        if lower is None or upper is None or lower <= upper:
-            if lower is not None and start_utc < lower:
-                start_utc = lower
-            if upper is not None and start_utc > upper:
-                start_utc = upper
+        start_utc = _clamp_solar_start(
+            base.astimezone(UTC) + timedelta(minutes=slot.offset_minutes),
+            index,
+            fixed_utc,
+            prev_day_last,
+            next_day_first,
+        )
         resolved.append((start_utc, index, slot))
 
     resolved.sort(key=lambda item: (item[0], item[1]))
@@ -192,6 +203,28 @@ def _dedupe_resolved(items: Sequence[ResolvedSlot]) -> list[ResolvedSlot]:
         else:
             deduped.append(item)
     return deduped
+
+
+def _clamp_solar_start(
+    start_utc: datetime,
+    index: int,
+    fixed_utc: dict[int, datetime],
+    prev_day_last: datetime | None,
+    next_day_first: datetime | None,
+) -> datetime:
+    """Clamp a solar slot's UTC start against its surrounding fixed boundaries."""
+    lower = _nearest_preceding(fixed_utc, index)
+    if lower is None:
+        lower = prev_day_last
+    upper = _nearest_following(fixed_utc, index)
+    if upper is None:
+        upper = next_day_first
+    if lower is None or upper is None or lower <= upper:
+        if lower is not None and start_utc < lower:
+            start_utc = lower
+        if upper is not None and start_utc > upper:
+            start_utc = upper
+    return start_utc
 
 
 def _nearest_preceding(fixed_utc: dict[int, datetime], index: int) -> datetime | None:
