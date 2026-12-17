@@ -108,6 +108,7 @@ async def test_entities_on_the_lamp_device(
         "dd92_dynamic": ("switch.zone_group_dynamic_playback", group_device.id),
         "dd92_custom:a": ("scene.zone_group_custom_a", group_device.id),
         "dd92_custom:b": ("scene.zone_group_custom_b", group_device.id),
+        "zha_scenes_scenes": ("sensor.zha_scenes_scenes", None),
         IEEE: ("select.lamp_01_scene", lamp_light.device_id),
         f"{IEEE}_dynamic": ("switch.lamp_01_dynamic_playback", lamp_light.device_id),
         f"{IEEE}_custom:a": ("scene.lamp_01_custom_a", lamp_light.device_id),

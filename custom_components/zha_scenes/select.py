@@ -34,6 +34,8 @@ ATTR_SMART_SCENE_SLOT = "smart_scene_slot"
 ATTR_LIGHT_ENTITY_ID = "light_entity_id"
 # mapping of scene key to Home Assistant scene entity id for the zone
 ATTR_SCENE_ENTITIES = "scene_entities"
+# mapping of scene display name to Home Assistant scene entity id for the zone
+ATTR_SCENE_ENTITIES_BY_NAME = "scene_entities_by_name"
 
 
 async def async_setup_entry(
@@ -63,7 +65,7 @@ class ZoneSceneSelect(SelectEntity):
     _attr_has_entity_name = True
     _attr_translation_key = "dynamic_scene"
     _attr_should_poll = False
-    _unrecorded_attributes = frozenset({ATTR_SCENE_ENTITIES})
+    _unrecorded_attributes = frozenset({ATTR_SCENE_ENTITIES, ATTR_SCENE_ENTITIES_BY_NAME})
 
     def __init__(self, hass: HomeAssistant, manager: ZhaScenesManager, zone: ZoneConfig) -> None:
         """Initialize the entity on the device of the zone's ZHA group or light."""
@@ -81,7 +83,7 @@ class ZoneSceneSelect(SelectEntity):
         """Load the zone's scenes and the last started one."""
         await super().async_added_to_hass()
         self._refresh_options()
-        self._zone_scene_entities()
+        self._zone_scene_entity_maps()
         self._light_entity_id = self._manager.zone_light_entity_id(self._zone)
         active_key = self._manager.zone_record(self._zone.zone_id).active_key
         self._attr_current_option = None if active_key is None else self._labels.get(active_key)
@@ -138,8 +140,11 @@ class ZoneSceneSelect(SelectEntity):
             attributes[ATTR_LIGHT_ENTITY_ID] = light_entity_id
         if record.active_key is not None:
             attributes[ATTR_SCENE_KEY] = record.active_key
-        if scene_entities := self._zone_scene_entities():
+        scene_entities, scene_entities_by_name = self._zone_scene_entity_maps()
+        if scene_entities:
             attributes[ATTR_SCENE_ENTITIES] = scene_entities
+        if scene_entities_by_name:
+            attributes[ATTR_SCENE_ENTITIES_BY_NAME] = scene_entities_by_name
         return attributes or None
 
     async def async_select_option(self, option: str) -> None:
@@ -181,11 +186,12 @@ class ZoneSceneSelect(SelectEntity):
         self._attr_current_option = None if active_key is None else self._labels.get(active_key)
         self.async_write_ha_state()
 
-    def _zone_scene_entities(self) -> dict[str, str]:
-        """Return enabled HA scene entities for this zone and cache their entity IDs."""
+    def _zone_scene_entity_maps(self) -> tuple[dict[str, str], dict[str, str]]:
+        """Return enabled HA scene entities keyed by scene key and by display name."""
         registry = er.async_get(self.hass)
         scene_entities: dict[str, str] = {}
-        for key in self._labels:
+        scene_entities_by_name: dict[str, str] = {}
+        for key, label in self._labels.items():
             entity_id = registry.async_get_entity_id(
                 SCENE_DOMAIN, DOMAIN, f"{self._zone.unique_id}_{key}"
             )
@@ -195,8 +201,11 @@ class ZoneSceneSelect(SelectEntity):
             if entry is None or entry.disabled_by is not None:
                 continue
             scene_entities[key] = entity_id
+            scene_entities_by_name[label] = entity_id
+        if "natural_light" in scene_entities:
+            scene_entities_by_name.setdefault("Natural light", scene_entities["natural_light"])
         self._scene_entity_ids = set(scene_entities.values())
-        return scene_entities
+        return scene_entities, scene_entities_by_name
 
     @callback
     def _handle_entity_registry_updated(

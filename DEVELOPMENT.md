@@ -68,6 +68,7 @@ custom_components/zha_scenes/
                       corrections
   scene.py            one scene entity per smart/standard/saved scene, effect and palette offered
   select.py           one select entity per zone
+  sensor.py           hub enum catalog sensor (`sensor.zha_scenes_scenes`) for routine blueprint pickers
   switch.py           one dynamic playback switch per zone
   routine_warnings.py proactive missing-scene checks for routine blueprints and Home Assistant Repairs sync
   services.py         `activate` on scene entities, `rewrite_scenes` on select entities, `fire_routine_event`
@@ -539,9 +540,9 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   (`_validate_routine_event_type`, rejecting invalid slugs and reserved Home Assistant event names/prefixes)
   before firing user-configured **Start event** / **End event** notifications from the routine blueprints.
 - **Missing-scene warnings and Repairs (`routine_warnings.py`):** `collect_routine_warnings` inspects loaded
-  ZHA Scenes routine automations against `_BLUEPRINT_SPECS` (including `custom_scene` /
-  `mimic_custom_scene` / `after_wake_custom_scene` entity pickers) and each zone's enabled offered
-  scenes, returning per-automation `[{zone_id, zone_name, scene_key, scene_name}]` entries. `dashboard.py` attaches those
+  ZHA Scenes routine automations against `_BLUEPRINT_SPECS` (resolving scene keys and display names
+  from the hub catalog / `scene_entities_by_name`) and each zone's enabled offered scenes, returning
+  per-automation `[{zone_id, zone_name, scene_key, scene_name}]` entries. `dashboard.py` attaches those
   warnings to matching rows in `zha_scenes/subscribe`'s `automations` payload, while
   `sync_routine_repair_issues` creates, updates, and prunes non-persistent `WARNING` Home Assistant Repair
   issues (`routine_missing_scene_<entity_id>`) and `clear_routine_repair_issues` removes them on unload.

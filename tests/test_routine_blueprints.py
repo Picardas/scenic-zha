@@ -76,6 +76,18 @@ async def _trigger(
     await hass.async_block_till_done()
 
 
+_DEFAULT_SCENE_LABELS: dict[str, str] = {
+    "nightlight": "Nightlight",
+    "rest": "Rest",
+    "relax": "Relax",
+    "energize": "Energize",
+    "natural_light": "Natural light",
+    "read": "Read",
+    "golden_hours": "Golden hours",
+    "natures_colours": "Nature's colours",
+}
+
+
 def _zone_attrs(
     light_entity_id: str,
     prefix: str,
@@ -84,6 +96,7 @@ def _zone_attrs(
     keys: tuple[str, ...] = ("nightlight", "rest", "relax", "energize", "natural_light"),
     extra_scenes: dict[str, str] | None = None,
     scene_entities: dict[str, str] | None = None,
+    scenes_by_name: dict[str, str] | None = None,
     friendly_name: str | None = None,
 ) -> dict[str, Any]:
     """Build ZoneSceneSelect-style state attributes for a test zone."""
@@ -92,9 +105,15 @@ def _zone_attrs(
         if scene_entities is not None
         else {**{key: f"scene.{prefix}_{key}" for key in keys}, **(extra_scenes or {})}
     )
+    resolved_by_name = {
+        _DEFAULT_SCENE_LABELS.get(key, key): entity_id for key, entity_id in resolved_scenes.items()
+    }
+    if scenes_by_name:
+        resolved_by_name.update(scenes_by_name)
     attrs: dict[str, Any] = {
         "light_entity_id": light_entity_id,
         "scene_entities": resolved_scenes,
+        "scene_entities_by_name": resolved_by_name,
     }
     if scene_key is not None:
         attrs["scene_key"] = scene_key
@@ -114,6 +133,7 @@ def _set_zone(
     keys: tuple[str, ...] = ("nightlight", "rest", "relax", "energize", "natural_light"),
     extra_scenes: dict[str, str] | None = None,
     scene_entities: dict[str, str] | None = None,
+    scenes_by_name: dict[str, str] | None = None,
     friendly_name: str | None = None,
 ) -> None:
     """Set matching light and zone select states."""
@@ -128,6 +148,7 @@ def _set_zone(
             keys=keys,
             extra_scenes=extra_scenes,
             scene_entities=scene_entities,
+            scenes_by_name=scenes_by_name,
             friendly_name=friendly_name,
         ),
     )
@@ -174,6 +195,11 @@ def _mock_stateful_activate(
                 existing_scenes = (
                     dict(existing.attributes.get("scene_entities") or {}) if existing else {}
                 )
+                existing_by_name = (
+                    dict(existing.attributes.get("scene_entities_by_name") or {})
+                    if existing
+                    else {}
+                )
                 keys = tuple(existing_scenes)
                 _set_zone(
                     hass,
@@ -184,6 +210,7 @@ def _mock_stateful_activate(
                     scene_key=key,
                     keys=keys or ("nightlight", "rest", "relax", "energize", "natural_light"),
                     scene_entities=existing_scenes or None,
+                    scenes_by_name=existing_by_name or None,
                 )
 
     hass.services.async_register(DOMAIN, SERVICE_ACTIVATE, _handler)
@@ -2778,29 +2805,27 @@ async def test_multi_phase_blueprints_start_and_end_events(
 
 
 @pytest.mark.parametrize(
-    ("filename", "zone_var", "scene_var", "custom_var", "extra_inputs"),
+    ("filename", "zone_var", "scene_var", "extra_inputs"),
     [
-        ("evening_lights.yaml", "zones", "scene", "custom_scene", {"only_when_home": False}),
-        ("coming_home.yaml", "zones", "scene", "custom_scene", {}),
+        ("evening_lights.yaml", "zones", "scene", {"only_when_home": False}),
+        ("coming_home.yaml", "zones", "scene", {}),
         (
             "away.yaml",
             "mimic_zones",
             "mimic_scene",
-            "mimic_custom_scene",
             {"away_delay_minutes": 30, "bedtime": "23:00:00"},
         ),
     ],
 )
-async def test_custom_24hr_scene_and_blank_warning_across_routines(
+async def test_single_dropdown_custom_24hr_and_saved_scene_across_routines(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     filename: str,
     zone_var: str,
     scene_var: str,
-    custom_var: str,
     extra_inputs: dict[str, Any],
 ) -> None:
-    """Routines activate a custom 24hr scene across rooms and warn on missing or blank scenes."""
+    """Routines resolve scene names, saved scenes across rooms, legacy keys, and warnings."""
     await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 12, 15, 19, 0, 0, tzinfo=UTC))
     assert await async_setup_component(hass, "system_log", {})
@@ -2822,7 +2847,14 @@ async def test_custom_24hr_scene_and_blank_warning_across_routines(
         "living",
         light_state=STATE_OFF,
         keys=("relax",),
-        extra_scenes={custom_key: "scene.living_my_24hr"},
+        extra_scenes={
+            custom_key: "scene.living_my_24hr",
+            "captured:01JCAP": "scene.living_movie",
+        },
+        scenes_by_name={
+            "My 24hr": "scene.living_my_24hr",
+            "Movie night": "scene.living_movie",
+        },
         friendly_name="Living Room",
     )
     _set_zone(
@@ -2832,12 +2864,9 @@ async def test_custom_24hr_scene_and_blank_warning_across_routines(
         "office",
         light_state=STATE_OFF,
         keys=("relax",),
+        extra_scenes={"captured:02JCAP": "scene.office_movie"},
+        scenes_by_name={"Movie night": "scene.office_movie"},
         friendly_name="Office",
-    )
-    hass.states.async_set(
-        "scene.living_my_24hr",
-        "unknown",
-        {"scene_key": custom_key, "friendly_name": "Living Room My 24hr"},
     )
 
     await setup_blueprint_automations(
@@ -2850,26 +2879,44 @@ async def test_custom_24hr_scene_and_blank_warning_across_routines(
                 "Custom OK",
                 {
                     zone_var: ["select.living_scene", "select.office_scene"],
-                    scene_var: "custom_scene",
-                    custom_var: "scene.living_my_24hr",
+                    scene_var: "My 24hr",
                     **extra_inputs,
                 },
             ),
             (
                 filename,
                 f"{DOMAIN}/{filename}",
-                "custom_blank",
-                "Custom Blank",
+                "saved_by_name",
+                "Saved By Name",
+                {
+                    zone_var: ["select.living_scene", "select.office_scene"],
+                    scene_var: "Movie night",
+                    **extra_inputs,
+                },
+            ),
+            (
+                filename,
+                f"{DOMAIN}/{filename}",
+                "legacy_key",
+                "Legacy Key",
                 {
                     zone_var: ["select.living_scene"],
-                    scene_var: "custom_scene",
-                    custom_var: None,
+                    scene_var: "relax",
                     **extra_inputs,
                 },
             ),
         ],
     )
 
+    async def _end_away_loop() -> None:
+        if filename == "away.yaml":
+            await _advance(hass, freezer, timedelta(seconds=2))
+            hass.states.async_set("zone.home", "1")
+            await _settle()
+            hass.states.async_set("zone.home", "0")
+            await _settle()
+
+    # 1. Custom 24hr picked by name activates Living Room and warns for Office.
     await hass.services.async_call(
         AUTOMATION_DOMAIN,
         "trigger",
@@ -2880,26 +2927,43 @@ async def test_custom_24hr_scene_and_blank_warning_across_routines(
     assert len(activate_calls) == 1
     assert activate_calls[0].data[ATTR_ENTITY_ID] == ["scene.living_my_24hr"]
     assert len(log_calls) == 1
-    assert "Office (Living Room My 24hr)" in log_calls[0].data["message"]
+    assert "Office (My 24hr)" in log_calls[0].data["message"]
+    await _end_away_loop()
 
+    # 2. Saved scene name matches across rooms with distinct `captured:*` keys and zero warnings.
     if filename == "away.yaml":
-        await _advance(hass, freezer, timedelta(seconds=2))
-        hass.states.async_set("zone.home", "1")
-        await _settle()
-        hass.states.async_set("zone.home", "0")
-        await _settle()
-
+        # Put Living Room ON so away rotation deterministically selects Office's captured:02JCAP.
+        hass.states.async_set("light.living", STATE_ON)
     await hass.services.async_call(
         AUTOMATION_DOMAIN,
         "trigger",
-        {ATTR_ENTITY_ID: "automation.custom_blank", "skip_condition": False},
+        {ATTR_ENTITY_ID: "automation.saved_by_name", "skip_condition": False},
         blocking=filename != "away.yaml",
     )
     await _settle()
-    assert len(activate_calls) == 1
-    assert len(log_calls) == 2
-    assert "Living Room (custom_scene)" in log_calls[1].data["message"]
+    assert len(activate_calls) == 2
+    if filename == "away.yaml":
+        assert activate_calls[1].data[ATTR_ENTITY_ID] == ["scene.office_movie"]
+    else:
+        assert activate_calls[1].data[ATTR_ENTITY_ID] == [
+            "scene.living_movie",
+            "scene.office_movie",
+        ]
+    assert len(log_calls) == 1
+    await _end_away_loop()
 
+    # 3. Legacy canonical scene key (`relax`) keeps working cleanly.
+    hass.states.async_set("light.living", STATE_OFF)
+    await hass.services.async_call(
+        AUTOMATION_DOMAIN,
+        "trigger",
+        {ATTR_ENTITY_ID: "automation.legacy_key", "skip_condition": False},
+        blocking=filename != "away.yaml",
+    )
+    await _settle()
+    assert len(activate_calls) == 3
+    assert activate_calls[2].data[ATTR_ENTITY_ID] == ["scene.living_relax"]
+    assert len(log_calls) == 1
     if filename == "away.yaml":
         hass.states.async_set("zone.home", "1")
         await _settle()
@@ -2908,7 +2972,7 @@ async def test_custom_24hr_scene_and_blank_warning_across_routines(
 async def test_wake_up_after_wake_custom_24hr_handoff_and_auto_off(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Wake up hands off to a custom 24hr scene, auto-offs untouched rooms, and warns if blank."""
+    """Wake up hands off by scene name, auto-offs untouched rooms, and warns on missing scenes."""
     await hass.config.async_set_time_zone("UTC")
     start_dt = datetime(2026, 12, 14, 6, 49, 0, tzinfo=UTC)
     events = _capture_routine_events(hass)
@@ -2939,6 +3003,7 @@ async def test_wake_up_after_wake_custom_24hr_handoff_and_auto_off(
         light_state=STATE_OFF,
         keys=base_keys,
         extra_scenes={custom_key: "scene.bedroom_my_24hr"},
+        scenes_by_name={"My 24hr": "scene.bedroom_my_24hr"},
         friendly_name="Bedroom",
     )
     _set_zone(
@@ -2949,12 +3014,8 @@ async def test_wake_up_after_wake_custom_24hr_handoff_and_auto_off(
         light_state=STATE_OFF,
         keys=base_keys,
         extra_scenes={custom_key: "scene.hall_my_24hr"},
+        scenes_by_name={"My 24hr": "scene.hall_my_24hr"},
         friendly_name="Hallway",
-    )
-    hass.states.async_set(
-        "scene.bedroom_my_24hr",
-        "unknown",
-        {"scene_key": custom_key, "friendly_name": "Bedroom My 24hr"},
     )
 
     await setup_blueprint_automations(
@@ -2970,8 +3031,7 @@ async def test_wake_up_after_wake_custom_24hr_handoff_and_auto_off(
                     "weekdays": ["mon"],
                     "zones": ["select.bedroom_scene", "select.hall_scene"],
                     "fade_minutes": 10,
-                    "after_wake": "custom_scene",
-                    "after_wake_custom_scene": "scene.bedroom_my_24hr",
+                    "after_wake": "My 24hr",
                     "auto_off": True,
                     "off_after_minutes": 30,
                 },
@@ -2979,15 +3039,40 @@ async def test_wake_up_after_wake_custom_24hr_handoff_and_auto_off(
             (
                 "wake_up.yaml",
                 f"{DOMAIN}/wake_up.yaml",
-                "wake_blank_24",
-                "Wake Blank 24",
+                "wake_missing_after",
+                "Wake Missing After",
                 {
                     "wake_time": "08:00:00",
                     "weekdays": ["mon"],
                     "zones": ["select.bedroom_scene"],
                     "fade_minutes": 10,
-                    "after_wake": "custom_scene",
-                    "after_wake_custom_scene": "",
+                    "after_wake": "Missing 24hr",
+                },
+            ),
+            (
+                "wake_up.yaml",
+                f"{DOMAIN}/wake_up.yaml",
+                "wake_blank_after",
+                "Wake Blank After",
+                {
+                    "wake_time": "09:00:00",
+                    "weekdays": ["mon"],
+                    "zones": ["select.bedroom_scene"],
+                    "fade_minutes": 10,
+                    "after_wake": "",
+                },
+            ),
+            (
+                "wake_up.yaml",
+                f"{DOMAIN}/wake_up.yaml",
+                "wake_keep_after",
+                "Wake Keep After",
+                {
+                    "wake_time": "10:00:00",
+                    "weekdays": ["mon"],
+                    "zones": ["select.bedroom_scene"],
+                    "fade_minutes": 10,
+                    "after_wake": "keep",
                 },
             ),
         ],
@@ -3014,13 +3099,14 @@ async def test_wake_up_after_wake_custom_24hr_handoff_and_auto_off(
         scene_key="relax",
         keys=base_keys,
         extra_scenes={custom_key: "scene.hall_my_24hr"},
+        scenes_by_name={"My 24hr": "scene.hall_my_24hr"},
         friendly_name="Hallway",
     )
     await _advance(hass, freezer, timedelta(minutes=30))
     assert len(off_calls) == 1
     assert off_calls[0].data == {ATTR_ENTITY_ID: ["light.bedroom"], "transition": 60}
 
-    # Blank custom scene logs `(custom_scene)` cleanly instead of empty `()`.
+    # Missing scene after sunrise logs `(Missing 24hr)` while blank `""` and legacy `keep` do not.
     _set_zone(
         hass,
         "select.bedroom_scene",
@@ -3030,6 +3116,10 @@ async def test_wake_up_after_wake_custom_24hr_handoff_and_auto_off(
         keys=base_keys,
         friendly_name="Bedroom",
     )
-    await _trigger(hass, "automation.wake_blank_24")
+    await _trigger(hass, "automation.wake_missing_after")
     assert len(log_calls) == 1
-    assert "Bedroom (custom_scene)" in log_calls[0].data["message"]
+    assert "Bedroom (Missing 24hr)" in log_calls[0].data["message"]
+
+    await _trigger(hass, "automation.wake_blank_after")
+    await _trigger(hass, "automation.wake_keep_after")
+    assert len(log_calls) == 1

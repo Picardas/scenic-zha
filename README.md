@@ -230,23 +230,23 @@ zone's ZHA group, so dimming and switching off also work without Home Assistant.
 
 Six native Home Assistant automation blueprints cover everyday Hue-style lighting routines (and adapt
 across timezone/DST changes). Each routine only needs your zones' ZHA Scenes `select` entities (which
-expose `light_entity_id`, `scene_key` and `scene_entities`), sets schedule times directly with a clock
-picker (optional dashboard `input_datetime`/`time` helpers live under **Advanced**), includes a
-**Switches / plugs (optional)** selector under **Advanced** on **At sunset**, **Coming home**, **Leaving
-home**, and **Go to sleep** so smart plugs or switch entities can follow directly without a second automation,
-and can fire optional custom Home Assistant bus events (configured via **Start event** / **End event** under
-**Advanced**, alongside internal `zha_scenes_routine` bus events) for follow-up automations.
+expose `light_entity_id`, `scene_key`, `scene_entities` and `scene_entities_by_name`), sets schedule times
+directly with a clock picker (optional dashboard `input_datetime`/`time` helpers live under **Advanced**),
+includes a **Switches / plugs (optional)** selector under **Advanced** on **At sunset**, **Coming home**,
+**Leaving home**, and **Go to sleep** so smart plugs or switch entities can follow directly without a second
+automation, and can fire optional custom Home Assistant bus events (configured via **Start event** /
+**End event** under **Advanced**, alongside internal `zha_scenes_routine` bus events) for follow-up
+automations.
 
-**Custom scenes in routines:** **At sunset**, **Coming home**, **Mimic presence**, and **Wake up
-with light** (under **After sunrise finishes**) include an **Other / custom scene…** option that
-reveals a **Custom or library scene** picker (`zha_scenes` `scene.*` entities) so you can use any
-custom 24hr scene, gallery or custom palette, Hue effect, or saved scene across all selected rooms.
-Pick the scene entity from one of the rooms the routine controls (removing or disabling that entity
-stops the routine for every room and triggers the missing-scene warning).
+**Scenes in routines:** **At sunset**, **Coming home**, **Mimic presence**, and **Wake up with
+light** (**Scene after sunrise (optional)**) use a single **Scene** dropdown (`sensor.zha_scenes_scenes`)
+listing all your offered and custom ZHA Scenes scenes by name (without room prefixes), including
+custom 24hr scenes, gallery or custom palettes, Hue effects, and saved scenes, and activate the chosen
+scene across every selected room that offers it.
 
 **Missing-scene warnings:** if a routine targets a room that is missing a required scene (for example
-`Nightlight`, `Rest`, `Relax` or `Energize` — plus the chosen **After sunrise finishes** scene — for
-*Wake up with light*, `Nightlight` for *Go to sleep*, or the selected preset or custom scene for
+`Nightlight`, `Rest`, `Relax` or `Energize` — plus any chosen **Scene after sunrise** — for
+*Wake up with light*, `Nightlight` for *Go to sleep*, or the selected scene for
 *At sunset*, *Coming home* or *Mimic presence*), ZHA Scenes flags it proactively with a warning
 banner on the **Lights** dashboard, a Home Assistant **Repairs** issue (**Settings > System > Repairs**),
 and a runtime `system_log` warning (`custom_components.zha_scenes.blueprints`) when the routine runs

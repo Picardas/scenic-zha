@@ -19,7 +19,7 @@ from .routine_warnings import clear_routine_repair_issues
 from .services import async_setup_services
 from .zigbee import async_listen_scene_losses, async_zha_ready
 
-PLATFORMS = [Platform.SCENE, Platform.SELECT, Platform.SWITCH]
+PLATFORMS = [Platform.SCENE, Platform.SELECT, Platform.SENSOR, Platform.SWITCH]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 

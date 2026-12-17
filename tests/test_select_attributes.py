@@ -15,6 +15,7 @@ from custom_components.zha_scenes.select import (
     ATTR_LIGHT_ENTITY_ID,
     ATTR_PREVIOUS_OPTION,
     ATTR_SCENE_ENTITIES,
+    ATTR_SCENE_ENTITIES_BY_NAME,
     ATTR_SCENE_KEY,
     ZoneSceneSelect,
 )
@@ -32,6 +33,7 @@ async def test_select_exposes_light_scene_key_and_scene_entities(
     async_mock_service(hass, "light", "turn_on")
 
     assert ATTR_SCENE_ENTITIES in ZoneSceneSelect._unrecorded_attributes
+    assert ATTR_SCENE_ENTITIES_BY_NAME in ZoneSceneSelect._unrecorded_attributes
 
     state = hass.states.get(SELECT)
     assert state is not None
@@ -44,6 +46,10 @@ async def test_select_exposes_light_scene_key_and_scene_entities(
         assert scene_entities[key] == f"scene.zone_group_{key}"
     assert scene_entities["custom:a"] == "scene.zone_group_custom_a"
     assert scene_entities["custom:b"] == "scene.zone_group_custom_b"
+    by_name = state.attributes[ATTR_SCENE_ENTITIES_BY_NAME]
+    assert by_name["Relax"] == "scene.zone_group_relax"
+    assert by_name["custom:a"] == "scene.zone_group_custom_a"
+    assert by_name["custom:b"] == "scene.zone_group_custom_b"
 
     # Activating a scene populates scene_key; switching updates it and previous_option.
     await hass.services.async_call(
@@ -92,6 +98,16 @@ async def test_scene_key_stays_canonical_under_non_english_locale(
     assert state.state == "Ontspannen"
     assert state.attributes[ATTR_SCENE_KEY] == "relax"
 
+    # Enabling `natural_light` exposes both the Dutch label and English `"Natural light"` alias.
+    await loaded.runtime_data.async_set_zone_scenes(ZONE_ID, ["natural_light", "relax"])
+    await hass.async_block_till_done()
+    state = hass.states.get(SELECT)
+    assert state is not None
+    expected_nl_scene = state.attributes[ATTR_SCENE_ENTITIES]["natural_light"]
+    by_name = state.attributes[ATTR_SCENE_ENTITIES_BY_NAME]
+    assert by_name["Natuurlijk licht"] == expected_nl_scene
+    assert by_name["Natural light"] == expected_nl_scene
+
 
 async def test_scene_registry_rename_and_new_scene_sync(
     hass: HomeAssistant,
@@ -108,6 +124,7 @@ async def test_scene_registry_rename_and_new_scene_sync(
     state = hass.states.get(SELECT)
     assert state is not None
     assert state.attributes[ATTR_SCENE_ENTITIES]["relax"] == "scene.living_room_cozy"
+    assert state.attributes[ATTR_SCENE_ENTITIES_BY_NAME]["Relax"] == "scene.living_room_cozy"
 
     # Adding a newly offered palette adds its scene entity to scene_entities.
     manager = loaded.runtime_data
@@ -184,12 +201,14 @@ async def test_light_entity_rename_and_removal_updates_attribute(
     state = hass.states.get(SELECT)
     assert state is not None
     assert "read" not in state.attributes[ATTR_SCENE_ENTITIES]
+    assert "Read" not in state.attributes[ATTR_SCENE_ENTITIES_BY_NAME]
 
     entity_registry.async_update_entity("scene.zone_group_read", disabled_by=None)
     await hass.async_block_till_done()
     state = hass.states.get(SELECT)
     assert state is not None
     assert state.attributes[ATTR_SCENE_ENTITIES]["read"] == "scene.zone_group_read"
+    assert state.attributes[ATTR_SCENE_ENTITIES_BY_NAME]["Read"] == "scene.zone_group_read"
 
 
 async def test_unrelated_registry_updates_do_not_write_select_state(

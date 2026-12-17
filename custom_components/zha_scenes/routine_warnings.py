@@ -27,7 +27,6 @@ if TYPE_CHECKING:
 ROUTINE_WARNING_ISSUE_PREFIX: Final = "routine_missing_scene_"
 _ACTIVATE_ACTION: Final = f"{DOMAIN}.{SERVICE_ACTIVATE}"
 _FIRE_EVENT_ACTION: Final = f"{DOMAIN}.{SERVICE_FIRE_ROUTINE_EVENT}"
-_CUSTOM_SCENE_SENTINEL: Final = "custom_scene"
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,7 +35,6 @@ class _BlueprintSpec:
 
     zone_vars: tuple[str, ...]
     scene_var: str | None = None
-    custom_scene_var: str | None = None
     default_scene: str | None = None
     fixed_scenes: tuple[str, ...] = ()
 
@@ -45,20 +43,17 @@ _BLUEPRINT_SPECS: Final[dict[str, _BlueprintSpec]] = {
     "evening_lights.yaml": _BlueprintSpec(
         zone_vars=("zones_input",),
         scene_var="scene_key",
-        custom_scene_var="custom_scene",
-        default_scene="natural_light",
+        default_scene="Natural light",
     ),
     "coming_home.yaml": _BlueprintSpec(
         zone_vars=("zones_input",),
         scene_var="scene_key",
-        custom_scene_var="custom_scene",
-        default_scene="natural_light",
+        default_scene="Natural light",
     ),
     "away.yaml": _BlueprintSpec(
         zone_vars=("mimic_zones_input",),
         scene_var="mimic_scene",
-        custom_scene_var="mimic_custom_scene",
-        default_scene="natural_light",
+        default_scene="Natural light",
     ),
     "bedtime.yaml": _BlueprintSpec(
         zone_vars=("nightlight_zones_input",),
@@ -67,8 +62,7 @@ _BLUEPRINT_SPECS: Final[dict[str, _BlueprintSpec]] = {
     "wake_up.yaml": _BlueprintSpec(
         zone_vars=("zones_input",),
         scene_var="after_wake",
-        custom_scene_var="after_wake_custom_scene",
-        default_scene="keep",
+        default_scene="",
         fixed_scenes=("nightlight", "rest", "relax", "energize"),
     ),
 }
@@ -105,38 +99,21 @@ def _extract_zone_selects(variables: Mapping[str, Any], zone_vars: tuple[str, ..
     return list(dict.fromkeys(selects))
 
 
-def _resolve_custom_scene(
-    hass: HomeAssistant,
-    entities: er.EntityRegistry,
-    manager: ZhaScenesManager,
-    raw_custom: object,
-) -> tuple[str, str | None]:
-    """Resolve a custom scene entity picker value into `(required_key, fallback_label)`."""
-    entity_id = raw_custom.strip() if isinstance(raw_custom, str) else ""
-    if not entity_id:
-        return _CUSTOM_SCENE_SENTINEL, None
-    entry = entities.async_get(entity_id)
-    if entry is not None and entry.domain == "scene" and entry.platform == DOMAIN:
-        prefix, sep, key = entry.unique_id.partition("_")
-        owner = (
-            next((zone for zone in manager.zones.values() if zone.unique_id == prefix), None)
-            if sep and key
-            else None
-        )
-        if owner is not None:
-            owner_label = manager.scene_label(owner, key)
-            owner_offered = key in owner.offered_keys or any(
-                captured.key == key for captured in owner.captured_scenes
-            )
-            if entry.disabled_by is None and owner_offered:
-                return key, owner_label
-            return entity_id, owner_label or display_name(hass, entity_id)
-    return entity_id, display_name(hass, entity_id)
+def _resolve_scene_ref(manager: ZhaScenesManager, raw: str) -> tuple[str, str | None]:
+    """Resolve a scene key or display name into `(required_identifier, fallback_label)`."""
+    if manager.is_library_key(raw) or any(
+        captured.key == raw for zone in manager.zones.values() for captured in zone.captured_scenes
+    ):
+        return raw, None
+    for _kind, key, label in manager.available_scene_options():
+        if label == raw:
+            return key, label
+    if raw == "Natural light":
+        return "natural_light", None
+    return raw, None
 
 
 def _required_scene_keys(
-    hass: HomeAssistant,
-    entities: er.EntityRegistry,
     manager: ZhaScenesManager,
     spec: _BlueprintSpec,
     variables: Mapping[str, Any],
@@ -146,16 +123,15 @@ def _required_scene_keys(
     labels: dict[str, str] = {}
     if spec.scene_var is not None:
         raw_scene = variables.get(spec.scene_var, spec.default_scene)
-        if isinstance(raw_scene, str) and (stripped := raw_scene.strip()):
-            if stripped == _CUSTOM_SCENE_SENTINEL and spec.custom_scene_var is not None:
-                key, label = _resolve_custom_scene(
-                    hass, entities, manager, variables.get(spec.custom_scene_var)
-                )
-                keys.append(key)
-                if label:
-                    labels[key] = label
-            elif not (spec.default_scene == "keep" and stripped == "keep"):
-                keys.append(stripped)
+        if (
+            isinstance(raw_scene, str)
+            and (stripped := raw_scene.strip())
+            and not (spec.scene_var == "after_wake" and stripped == "keep")
+        ):
+            key, label = _resolve_scene_ref(manager, stripped)
+            keys.append(key)
+            if label:
+                labels[key] = label
     return list(dict.fromkeys(keys)), labels
 
 
@@ -208,12 +184,14 @@ def _resolve_zone_name(
     return light_entity_id or select_entity_id
 
 
-def _scene_display_name(manager: ZhaScenesManager, zone: ZoneConfig, scene_key: str) -> str:
-    """Return the translated or custom display name for a scene key, with a title fallback."""
-    if (label := manager.scene_label(zone, scene_key)) is not None:
+def _scene_display_name(manager: ZhaScenesManager, zone: ZoneConfig, scene_ref: str) -> str:
+    """Return the translated or custom display name for a scene key or name reference."""
+    if (label := manager.scene_label(zone, scene_ref)) is not None:
         return label
-    fallback = scene_key.replace("_", " ").strip()
-    return fallback.capitalize() if fallback else scene_key
+    if "_" in scene_ref and scene_ref == scene_ref.lower():
+        fallback = scene_ref.replace("_", " ").strip()
+        return fallback.capitalize() if fallback else scene_ref
+    return scene_ref
 
 
 def _matching_blueprint_spec(
@@ -253,11 +231,12 @@ def _resolve_automation_entity_id(entity: object, entities: er.EntityRegistry) -
     return entity_id
 
 
-def _offered_scene_keys(
+def _offered_scene_identifiers(
     entities: er.EntityRegistry, manager: ZhaScenesManager, zone: ZoneConfig
 ) -> set[str]:
-    """Return offered scene keys for `zone`, excluding registry-disabled scene entities."""
+    """Return offered scene keys and display labels for `zone`, excluding disabled entities."""
     offered: set[str] = set()
+    has_natural_light = False
     for scene in manager.zone_ordered_scenes(zone):
         scene_entity_id = entities.async_get_entity_id(
             "scene", DOMAIN, f"{zone.unique_id}_{scene.key}"
@@ -269,6 +248,11 @@ def _offered_scene_keys(
         ):
             continue
         offered.add(scene.key)
+        offered.add(scene.label)
+        if scene.key == "natural_light":
+            has_natural_light = True
+    if has_natural_light:
+        offered.add("Natural light")
     return offered
 
 
@@ -288,26 +272,34 @@ def _zone_missing_scene_warnings(
     """Return missing-scene warning dicts for one configured zone."""
     offered = zone_scene_keys.get(zone.zone_id)
     if offered is None:
-        offered = _offered_scene_keys(entities, manager, zone)
+        offered = _offered_scene_identifiers(entities, manager, zone)
         zone_scene_keys[zone.zone_id] = offered
     zone_name = zone_names.get(zone.zone_id)
     if zone_name is None:
         zone_name = _resolve_zone_name(hass, manager, zone, select_id)
         zone_names[zone.zone_id] = zone_name
-    return [
-        {
-            "zone_id": zone.zone_id,
-            "zone_name": zone_name,
-            "scene_key": req_key,
-            "scene_name": (
-                manager.scene_label(zone, req_key)
-                or labels.get(req_key)
-                or _scene_display_name(manager, zone, req_key)
-            ),
-        }
-        for req_key in required_keys
-        if req_key not in offered
-    ]
+    warnings: list[dict[str, Any]] = []
+    seen_names: set[str] = set()
+    for req_key in required_keys:
+        if req_key in offered:
+            continue
+        scene_name = (
+            manager.scene_label(zone, req_key)
+            or labels.get(req_key)
+            or _scene_display_name(manager, zone, req_key)
+        )
+        if scene_name in seen_names:
+            continue
+        seen_names.add(scene_name)
+        warnings.append(
+            {
+                "zone_id": zone.zone_id,
+                "zone_name": zone_name,
+                "scene_key": req_key,
+                "scene_name": scene_name,
+            }
+        )
+    return warnings
 
 
 def _select_to_zone_map(
@@ -347,7 +339,7 @@ def collect_routine_warnings(
         ) is None:
             continue
         spec, variables = matched
-        required_keys, labels = _required_scene_keys(hass, entities, manager, spec, variables)
+        required_keys, labels = _required_scene_keys(manager, spec, variables)
         if not required_keys:
             continue
         warnings = [
