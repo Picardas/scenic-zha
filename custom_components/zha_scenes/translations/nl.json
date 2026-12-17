@@ -19,6 +19,7 @@
           "remove_palettes": "Eigen dynamische scènes verwijderen",
           "add_zone": "Zone toevoegen",
           "edit_zone": "Zone bewerken",
+          "default_scenes": "Standaardscènes",
           "lamp_correction": "Lampcorrectie",
           "dashboard": "Dashboard"
         }
@@ -29,11 +30,13 @@
           "name": "Naam",
           "colors": "Kleuren",
           "speed": "Snelheid",
-          "brightness": "Helderheid"
+          "brightness": "Helderheid",
+          "zones": "Zones"
         },
         "data_description": {
           "colors": "1 tot 9 kleuren als hex RGB, gescheiden door komma's, bijvoorbeeld #ff8800, #ffd000, #00a0ff.",
-          "speed": "Hoe snel de lampen door de kleuren gaan. Hue-scènes gebruiken ongeveer 0,63."
+          "speed": "Hoe snel de lampen door de kleuren gaan. Hue-scènes gebruiken ongeveer 0,63.",
+          "zones": "Bied deze scène optioneel aan in de geselecteerde zones."
         }
       },
       "edit_palette": {
@@ -49,11 +52,13 @@
           "colors": "Kleuren",
           "speed": "Snelheid",
           "brightness": "Helderheid",
+          "zones": "Zones",
           "delete": "Deze scène verwijderen"
         },
         "data_description": {
           "colors": "1 tot 9 kleuren als hex RGB, gescheiden door komma's, bijvoorbeeld #ff8800, #ffd000, #00a0ff.",
-          "speed": "Hoe snel de lampen door de kleuren gaan. Hue-scènes gebruiken ongeveer 0,63."
+          "speed": "Hoe snel de lampen door de kleuren gaan. Hue-scènes gebruiken ongeveer 0,63.",
+          "zones": "Bied deze scène optioneel aan in de geselecteerde zones."
         }
       },
       "remove_palettes": {
@@ -76,6 +81,18 @@
         "title": "Zone bewerken",
         "data": {
           "zone": "Zone"
+        }
+      },
+      "default_scenes": {
+        "title": "Standaardscènes",
+        "description": "Kies welke slimme scènes, standaardscènes, Hue-effecten en dynamische scènes nieuw toegevoegde of herstelde zones standaard aanbieden.",
+        "data": {
+          "scenes": "Standaardscènes",
+          "reset_defaults": "Ingebouwde standaard herstellen"
+        },
+        "data_description": {
+          "scenes": "Wordt toegepast bij het toevoegen van een nieuwe zone of het herstellen van de scènes van een zone op het dashboard.",
+          "reset_defaults": "Herstel de ingebouwde standaard (Natuurlijk licht en alle standaardscènes)."
         }
       },
       "zone": {

@@ -7,7 +7,7 @@ from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
@@ -271,6 +271,72 @@ async def test_deselected_standard_scene_is_removed(
     assert {
         ieee for ieee, command, _ in transport.requests if command == CMD_ENHANCED_ADD_SCENE
     } == {zone_lamp.ieee for zone_lamp in lamps}
+
+
+async def test_scene_area_sync_and_manual_override(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    zha: None,
+    group_device: dr.DeviceEntry,
+    lamps: list[Lamp],
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    living = area_registry.async_create("Living")
+    kitchen = area_registry.async_create("Kitchen")
+    office = area_registry.async_create("Office")
+    zha_entry_id = group_device.config_entry_id
+    assert zha_entry_id is not None
+    lamp_devs: list[str] = []
+    for idx, zone_lamp in enumerate(lamps, start=1):
+        lamp_dev = device_registry.async_get_or_create(
+            config_entry_id=zha_entry_id,
+            identifiers={("zha", zone_lamp.ieee)},
+            name=f"Lamp {idx}",
+        )
+        lamp_devs.append(lamp_dev.id)
+        device_registry.async_update_device(lamp_dev.id, area_id=living.id)
+        entity_registry.async_get_or_create(
+            "light",
+            "zha",
+            f"{zone_lamp.ieee}-11",
+            suggested_object_id=f"lamp_{idx:02d}",
+            device_id=lamp_dev.id,
+        )
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    # Single shared member-lamp area populates scene.* entities when group has no area.
+    assert entity_registry.async_get("scene.zone_group_relax").area_id == living.id
+
+    # Manual override on a specific scene.* entity stays untouched across zone area changes.
+    entity_registry.async_update_entity("scene.zone_group_dimmed", area_id=office.id)
+
+    # Group device area fallback updates synced scenes on device registry update.
+    device_registry.async_update_device(group_device.id, area_id=kitchen.id)
+    await hass.async_block_till_done()
+    assert entity_registry.async_get("scene.zone_group_relax").area_id == kitchen.id
+    assert entity_registry.async_get("scene.zone_group_dimmed").area_id == office.id
+
+    # Group light entity area takes precedence and updates on entity registry update.
+    entity_registry.async_update_entity("light.zone_group", name="Zone Light", area_id=living.id)
+    await hass.async_block_till_done()
+    assert entity_registry.async_get("scene.zone_group_relax").area_id == living.id
+
+    # Multi-room umbrella (distinct lamp areas, no group area) clears synced scene areas to None.
+    entity_registry.async_update_entity("light.zone_group", area_id=None)
+    device_registry.async_update_device(group_device.id, area_id=None)
+    device_registry.async_update_device(lamp_devs[1], area_id=kitchen.id)
+    await hass.async_block_till_done()
+    assert entity_registry.async_get("scene.zone_group_relax").area_id is None
+    assert entity_registry.async_get("scene.zone_group_dimmed").area_id == office.id
+
+    # Unload detaches registry listeners cleanly.
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    entity_registry.async_update_entity("light.zone_group", area_id=living.id)
+    await hass.async_block_till_done()
+    assert entity_registry.async_get("scene.zone_group_relax").area_id is None
 
 
 async def _choose(hass: HomeAssistant, entry: MockConfigEntry, scenes: list[str]) -> None:

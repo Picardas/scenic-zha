@@ -40,6 +40,7 @@ import probatio
 from .builtin import HUE_EFFECTS, SMART_SCENES
 from .const import (
     CONF_CORRECTIONS,
+    CONF_DEFAULT_SCENES,
     CONF_USE_DASHBOARD,
     CONF_ZONES,
     DEFAULT_SPEED,
@@ -50,7 +51,7 @@ from .const import (
 from .engine import CORRECTION_PIVOT
 from .manager import zone_stored_scene_ids
 from .models import (
-    DEFAULT_ZONE_SMART_SCENES,
+    DEFAULT_ZONE_SCENES,
     MAX_NAME_LENGTH,
     MAX_SMART_SCENE_SLOTS,
     MAX_SOLAR_OFFSET_MINUTES,
@@ -97,6 +98,7 @@ CONF_OFFSET_MINUTES = "offset_minutes"
 CONF_PALETTE = "palette"
 CONF_PALETTES = "palettes"
 CONF_REPLACE = "replace"
+CONF_RESET_DEFAULTS = "reset_defaults"
 CONF_SCENE = "scene"
 CONF_SCENES = "scenes"
 CONF_SLOT = "slot"
@@ -186,6 +188,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         menu.append("add_zone")
         if self._zones:
             menu.append("edit_zone")
+        menu.append("default_scenes")
         menu.append("lamp_correction")
         menu.append("dashboard")
         return self.async_show_menu(step_id="init", menu_options=menu)
@@ -272,8 +275,8 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                 group_id=groups.get(entity_id),
                 entity_id=entry.id,
                 ieee=lamps.get(entity_id),
-                smart_scenes=list(DEFAULT_ZONE_SMART_SCENES),
             )
+            self._manager.partition_zone_scenes(self._zone, self._manager.default_zone_scenes())
             self._zones[self._zone.zone_id] = self._zone
             self._dirty_zone_ids.add(self._zone.zone_id)
             self._deleted_zone_ids.discard(self._zone.zone_id)
@@ -293,28 +296,45 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Choose the zone to edit."""
-        current_zones = self._load_current_zones()
-        for zone_id in list(self._zones):
-            if zone_id not in current_zones and zone_id not in self._dirty_zone_ids:
-                del self._zones[zone_id]
-        for zone_id, zone in current_zones.items():
-            if zone_id not in self._dirty_zone_ids and zone_id not in self._deleted_zone_ids:
-                self._zones[zone_id] = zone
+        self._refresh_zones()
         if user_input is not None:
             self._zone = self._zones[user_input[CONF_ZONE]]
             return await self.async_step_zone()
-        options = [
-            SelectOptionDict(value=zone_id, label=self._zone_name(zone))
-            for zone_id, zone in self._zones.items()
-        ]
         return self.async_show_form(
             step_id="edit_zone",
             data_schema=probatio.Schema(
                 {
                     probatio.Required(CONF_ZONE): SelectSelector(
-                        SelectSelectorConfig(options=options)
+                        SelectSelectorConfig(options=self._zone_options())
                     )
                 }
+            ),
+        )
+
+    async def async_step_default_scenes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose the default scenes offered when adding or resetting a zone."""
+        if user_input is not None:
+            if user_input.get(CONF_RESET_DEFAULTS):
+                self._options.pop(CONF_DEFAULT_SCENES, None)
+            else:
+                canonical = self._manager.canonical_scene_keys(user_input[CONF_SCENES])
+                if canonical == list(DEFAULT_ZONE_SCENES):
+                    self._options.pop(CONF_DEFAULT_SCENES, None)
+                else:
+                    self._options[CONF_DEFAULT_SCENES] = canonical
+            return self._async_save()
+        schema = probatio.Schema(
+            {
+                probatio.Optional(CONF_SCENES, default=list): self._scene_selector(),
+                probatio.Optional(CONF_RESET_DEFAULTS): BooleanSelector(),
+            }
+        )
+        return self.async_show_form(
+            step_id="default_scenes",
+            data_schema=self.add_suggested_values_to_schema(
+                schema, {CONF_SCENES: self._manager.default_zone_scenes()}
             ),
         )
 
@@ -357,15 +377,9 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             self._dirty_zone_ids.add(zone.zone_id)
             return await self.async_step_zone()
         palettes = self._manager.palettes
-        options = [
-            SelectOptionDict(value=key, label=label)
-            for _, key, label in self._manager.available_scene_options()
-        ]
         schema = probatio.Schema(
             {
-                probatio.Optional(CONF_SCENES, default=list): SelectSelector(
-                    SelectSelectorConfig(options=options, multiple=True)
-                ),
+                probatio.Optional(CONF_SCENES, default=list): self._scene_selector(),
                 probatio.Optional(CONF_TRACK_MANUAL_CHANGES): BooleanSelector(),
             }
         )
@@ -861,10 +875,11 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             colors = []
         if errors:
             return None
+        palette_id = palette.palette_id if palette else f"custom:{ulid_now()}"
         self._manager.async_update_palettes(
             [
                 Palette(
-                    palette_id=palette.palette_id if palette else f"custom:{ulid_now()}",
+                    palette_id=palette_id,
                     name=name,
                     source=PaletteSource.CUSTOM,
                     colors=colors,
@@ -873,6 +888,16 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                 )
             ]
         )
+        if CONF_ZONES in user_input:
+            self._refresh_zones()
+            selected = set(user_input[CONF_ZONES])
+            for zone_id, zone in self._zones.items():
+                if zone_id in selected and palette_id not in zone.palettes:
+                    zone.palettes.append(palette_id)
+                    self._dirty_zone_ids.add(zone_id)
+                elif zone_id not in selected and palette_id in zone.palettes:
+                    zone.palettes = [pid for pid in zone.palettes if pid != palette_id]
+                    self._dirty_zone_ids.add(zone_id)
         return self._async_save()
 
     @callback
@@ -890,6 +915,8 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                     return self._async_save()
             elif result := self._save_palette_input(palette, user_input, errors):
                 return result
+        else:
+            self._refresh_zones()
         schema = PALETTE_SCHEMA
         values: dict[str, Any] = {
             CONF_SPEED: DEFAULT_SPEED,
@@ -903,6 +930,21 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                 CONF_SPEED: palette.speed,
                 CONF_BRIGHTNESS: palette.colors[0].brightness,
             }
+        if self._zones:
+            schema = schema.extend(
+                {
+                    probatio.Optional(CONF_ZONES): SelectSelector(
+                        SelectSelectorConfig(options=self._zone_options(), multiple=True)
+                    )
+                }
+            )
+            values[CONF_ZONES] = (
+                []
+                if palette is None
+                else [
+                    zid for zid, zone in self._zones.items() if palette.palette_id in zone.palettes
+                ]
+            )
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(schema, user_input or values),
@@ -1127,6 +1169,34 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
             time_part = f"{anchor} {slot.offset_minutes:+d} min" if slot.offset_minutes else anchor
         scene_name = self._manager.scene_label(zone, slot.scene_key) or slot.scene_key
         return f"{time_part} — {scene_name}"
+
+    @callback
+    def _refresh_zones(self) -> None:
+        """Refresh non-dirty local zone copies from current config entry options."""
+        current_zones = self._load_current_zones()
+        for zone_id in list(self._zones):
+            if zone_id not in current_zones and zone_id not in self._dirty_zone_ids:
+                del self._zones[zone_id]
+        for zone_id, zone in current_zones.items():
+            if zone_id not in self._dirty_zone_ids and zone_id not in self._deleted_zone_ids:
+                self._zones[zone_id] = zone
+
+    @callback
+    def _zone_options(self) -> list[SelectOptionDict]:
+        """Return the current zones as selector options."""
+        return [
+            SelectOptionDict(value=zone_id, label=self._zone_name(zone))
+            for zone_id, zone in self._zones.items()
+        ]
+
+    @callback
+    def _scene_selector(self) -> SelectSelector:
+        """Return a multi-select selector of all shared library scenes."""
+        options = [
+            SelectOptionDict(value=key, label=label)
+            for _, key, label in self._manager.available_scene_options()
+        ]
+        return SelectSelector(SelectSelectorConfig(options=options, multiple=True))
 
     @callback
     def _load_current_zones(self) -> dict[str, ZoneConfig]:

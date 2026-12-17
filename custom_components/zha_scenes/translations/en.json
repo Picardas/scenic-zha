@@ -19,6 +19,7 @@
           "remove_palettes": "Remove custom dynamic scenes",
           "add_zone": "Add a zone",
           "edit_zone": "Edit a zone",
+          "default_scenes": "Default scenes",
           "lamp_correction": "Lamp correction",
           "dashboard": "Dashboard"
         }
@@ -29,11 +30,13 @@
           "name": "Name",
           "colors": "Colours",
           "speed": "Speed",
-          "brightness": "Brightness"
+          "brightness": "Brightness",
+          "zones": "Zones"
         },
         "data_description": {
           "colors": "1 to 9 colours as hex RGB, separated by commas, for example #ff8800, #ffd000, #00a0ff.",
-          "speed": "How fast the lamps move through the colours. Hue scenes use about 0.63."
+          "speed": "How fast the lamps move through the colours. Hue scenes use about 0.63.",
+          "zones": "Optionally offer this scene on the selected zones."
         }
       },
       "edit_palette": {
@@ -49,11 +52,13 @@
           "colors": "Colours",
           "speed": "Speed",
           "brightness": "Brightness",
+          "zones": "Zones",
           "delete": "Delete this scene"
         },
         "data_description": {
           "colors": "1 to 9 colours as hex RGB, separated by commas, for example #ff8800, #ffd000, #00a0ff.",
-          "speed": "How fast the lamps move through the colours. Hue scenes use about 0.63."
+          "speed": "How fast the lamps move through the colours. Hue scenes use about 0.63.",
+          "zones": "Optionally offer this scene on the selected zones."
         }
       },
       "remove_palettes": {
@@ -76,6 +81,18 @@
         "title": "Edit a zone",
         "data": {
           "zone": "Zone"
+        }
+      },
+      "default_scenes": {
+        "title": "Default scenes",
+        "description": "Choose which smart scenes, standard scenes, Hue effects and dynamic scenes newly added or reset zones offer by default.",
+        "data": {
+          "scenes": "Default scenes",
+          "reset_defaults": "Reset to built-in defaults"
+        },
+        "data_description": {
+          "scenes": "Applied when adding a new zone or resetting a zone's scenes on the dashboard.",
+          "reset_defaults": "Restore the built-in default (Natural light and all standard scenes)."
         }
       },
       "zone": {

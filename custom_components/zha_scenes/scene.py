@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from homeassistant.components.light import ATTR_BRIGHTNESS
 from homeassistant.components.scene import ATTR_TRANSITION, DOMAIN as SCENE_DOMAIN, BaseScene
-from homeassistant.core import Context, HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
+from homeassistant.core import Context, Event, HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device import async_entity_id_to_device
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -26,6 +27,73 @@ from .models import PaletteSource, ZoneConfig
 PARALLEL_UPDATES = 0
 
 
+@callback
+def _sync_scene_area(
+    registry: er.EntityRegistry,
+    manager: ZhaScenesManager,
+    synced_areas: dict[str, str | None],
+    entity_id: str,
+    zone: ZoneConfig,
+) -> None:
+    """Keep a scene entity's area aligned with its zone unless manually overridden."""
+    entity_entry = registry.async_get(entity_id)
+    if entity_entry is None:
+        return
+    uid = entity_entry.unique_id
+    target = manager.zone_area_id(zone)
+    if entity_entry.area_id is None:
+        if target is not None:
+            registry.async_update_entity(entity_id, area_id=target)
+            synced_areas[uid] = target
+    elif entity_entry.area_id == target:
+        synced_areas[uid] = target
+    elif uid in synced_areas and entity_entry.area_id == synced_areas[uid]:
+        registry.async_update_entity(entity_id, area_id=target)
+        synced_areas[uid] = target
+
+
+@callback
+def _register_area_sync(
+    hass: HomeAssistant,
+    entry: ZhaScenesConfigEntry,
+    *,
+    registry: er.EntityRegistry,
+    manager: ZhaScenesManager,
+    entities: dict[str, ZoneScene],
+    synced_areas: dict[str, str | None],
+) -> None:
+    """Subscribe to entity/device area updates to keep synced scene areas current."""
+
+    @callback
+    def _sync_live_scene_areas() -> None:
+        for scene in entities.values():
+            if scene.entity_id and (current_zone := manager.zones.get(scene.zone_id)) is not None:
+                _sync_scene_area(registry, manager, synced_areas, scene.entity_id, current_zone)
+
+    @callback
+    def _handle_entity_registry_updated(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        data = event.data
+        if (
+            data["action"] == "update"
+            and "area_id" in data["changes"]
+            and not data["entity_id"].startswith(f"{SCENE_DOMAIN}.")
+        ):
+            _sync_live_scene_areas()
+
+    @callback
+    def _handle_device_registry_updated(event: Event[dr.EventDeviceRegistryUpdatedData]) -> None:
+        data = event.data
+        if data["action"] == "update" and "area_id" in data["changes"]:
+            _sync_live_scene_areas()
+
+    entry.async_on_unload(
+        hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _handle_entity_registry_updated)
+    )
+    entry.async_on_unload(
+        hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _handle_device_registry_updated)
+    )
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ZhaScenesConfigEntry,
@@ -35,6 +103,12 @@ async def async_setup_entry(
     manager = entry.runtime_data
     registry = er.async_get(hass)
     entities: dict[str, ZoneScene] = {}
+    synced_areas: dict[str, str | None] = {}
+
+    @callback
+    def _sync_added_scene_area(zone_id: str, entity_id: str) -> None:
+        if (current_zone := manager.zones.get(zone_id)) is not None:
+            _sync_scene_area(registry, manager, synced_areas, entity_id, current_zone)
 
     @callback
     def async_sync_entities() -> None:
@@ -46,12 +120,13 @@ async def async_setup_entry(
                 offered[_unique_id(zone, scene.key)] = (zone, scene.key, scene.custom_name)
         for entity_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
             if entity_entry.domain == SCENE_DOMAIN and entity_entry.unique_id not in offered:
+                synced_areas.pop(entity_entry.unique_id, None)
                 # also removes the entity from Home Assistant
                 registry.async_remove(entity_entry.entity_id)
         for unique_id in entities.keys() - offered.keys():
             del entities[unique_id]
         new = {
-            unique_id: ZoneScene(hass, manager, zone, key, name)
+            unique_id: ZoneScene(hass, manager, zone, key, name, sync_area=_sync_added_scene_area)
             for unique_id, (zone, key, name) in offered.items()
             if unique_id not in entities
         }
@@ -61,6 +136,14 @@ async def async_setup_entry(
     async_sync_entities()
     entry.async_on_unload(
         async_dispatcher_connect(hass, SIGNAL_LIBRARY_UPDATED, async_sync_entities)
+    )
+    _register_area_sync(
+        hass,
+        entry,
+        registry=registry,
+        manager=manager,
+        entities=entities,
+        synced_areas=synced_areas,
     )
 
 
@@ -81,6 +164,8 @@ class ZoneScene(BaseScene):
         zone: ZoneConfig,
         key: str,
         name: str | None,
+        *,
+        sync_area: Callable[[str, str], None],
     ) -> None:
         """
         Initialize the scene on the device of the zone's ZHA group or light.
@@ -93,6 +178,7 @@ class ZoneScene(BaseScene):
         self._manager = manager
         self._zone_id = zone.zone_id
         self._key = key
+        self._sync_area = sync_area
         if name is None:
             self._attr_translation_key = key
         else:
@@ -100,9 +186,15 @@ class ZoneScene(BaseScene):
         self._attr_unique_id = _unique_id(zone, key)
         self.device_entry = async_entity_id_to_device(hass, zone.entity_id)
 
+    @property
+    def zone_id(self) -> str:
+        """Return the id of the zone this scene belongs to."""
+        return self._zone_id
+
     async def async_added_to_hass(self) -> None:
         """Follow renames of a custom palette and starts of the zone."""
         await super().async_added_to_hass()
+        self._sync_area(self._zone_id, self.entity_id)
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass, SIGNAL_LIBRARY_UPDATED, self._handle_library_updated

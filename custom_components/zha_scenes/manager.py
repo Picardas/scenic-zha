@@ -45,7 +45,7 @@ from homeassistant.core import (
     valid_entity_id,
 )
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
@@ -64,6 +64,7 @@ from .builtin import (
 )
 from .const import (
     CONF_CORRECTIONS,
+    CONF_DEFAULT_SCENES,
     CONF_USE_DASHBOARD,
     CONF_ZONES,
     DEFAULT_SPEED,
@@ -835,7 +836,7 @@ class ZhaScenesManager:
                 if (palette := self.palettes.get(key)) is not None
                 and palette.source is PaletteSource.CUSTOM
             ]
-            chosen = [*DEFAULT_ZONE_SCENES, *custom_smart_scenes, *custom_palettes]
+            chosen = [*self.default_zone_scenes(), *custom_smart_scenes, *custom_palettes]
             self.partition_zone_scenes(zone, chosen)
             new_keys = zone.offered_keys
             removed_keys = old_keys - new_keys
@@ -1150,6 +1151,29 @@ class ZhaScenesManager:
         return er.async_resolve_entity_id(er.async_get(self.hass), zone.entity_id)
 
     @callback
+    def zone_area_id(self, zone: ZoneConfig) -> str | None:
+        """Return the area id of `zone`, falling back to a single shared member-lamp area."""
+        entities = er.async_get(self.hass)
+        devices = dr.async_get(self.hass)
+        light_entity_id = self.zone_light_entity_id(zone)
+        if (
+            light_entity_id is not None
+            and (area_id := _registry_entity_area_id(light_entity_id, entities, devices))
+            is not None
+        ):
+            return area_id
+        try:
+            lamps = self.zone_lamps(zone, include_unavailable=True)
+        except HomeAssistantError:
+            return None
+        distinct_areas = {
+            area_id
+            for lamp in lamps
+            if (area_id := _registry_entity_area_id(lamp.entity_id, entities, devices)) is not None
+        }
+        return next(iter(distinct_areas)) if len(distinct_areas) == 1 else None
+
+    @callback
     def zone_palettes(self, zone: ZoneConfig) -> list[Palette]:
         """Return the palettes a zone offers, sorted by name."""
         palettes = [self.palettes[p] for p in dict.fromkeys(zone.palettes) if p in self.palettes]
@@ -1282,6 +1306,21 @@ class ZhaScenesManager:
             or key in HUE_EFFECTS
             or key in self.palettes
         )
+
+    @callback
+    def canonical_scene_keys(self, chosen: Sequence[str]) -> list[str]:
+        """Return valid library keys from `chosen` in canonical section order."""
+        temp = ZoneConfig(group_id=None, entity_id="")
+        self.partition_zone_scenes(temp, chosen)
+        return [*temp.smart_scenes, *temp.standard_scenes, *temp.effects, *temp.palettes]
+
+    @callback
+    def default_zone_scenes(self) -> list[str]:
+        """Return the configured default scenes for newly added or reset zones."""
+        raw = self._entry.options.get(CONF_DEFAULT_SCENES)
+        if not isinstance(raw, list):
+            return list(DEFAULT_ZONE_SCENES)
+        return self.canonical_scene_keys([item for item in raw if isinstance(item, str)])
 
     @callback
     def partition_zone_scenes(self, zone: ZoneConfig, chosen: Sequence[str]) -> None:
@@ -2817,6 +2856,20 @@ def _remove_dashboard_automation_entity(
             changed = True
         updated.append({"entity_id": item["entity_id"], "controls": controls})
     return updated if changed else None
+
+
+def _registry_entity_area_id(
+    entity_id: str, entities: er.EntityRegistry, devices: dr.DeviceRegistry
+) -> str | None:
+    """Return an entity's area id from the entity registry entry or its device."""
+    entry = entities.async_get(entity_id)
+    if entry is None:
+        return None
+    if entry.area_id is not None:
+        return entry.area_id
+    if entry.device_id is not None and (device := devices.async_get(entry.device_id)) is not None:
+        return device.area_id
+    return None
 
 
 def _unique_labels(scenes: list[OfferedScene]) -> list[OfferedScene]:
