@@ -798,6 +798,50 @@
       },
       callService(domain, service, data, target) {
         window.calls.push({ domain, service, data, target });
+        if (domain === "light" && (service === "turn_on" || service === "turn_off")) {
+          const ids = Array.isArray(target?.entity_id)
+            ? target.entity_id
+            : (target?.entity_id ? [target.entity_id] : []);
+          const nextState = service === "turn_on" ? "on" : "off";
+          const nextBri = typeof data?.brightness === "number" ? data.brightness : null;
+          const updateEntity = (entityId) => {
+            const cur = states[entityId];
+            if (!cur || cur.state === "unavailable") return;
+            const attrs = { ...(cur.attributes || {}) };
+            const isRelay = Array.isArray(attrs.supported_color_modes)
+              && attrs.supported_color_modes.length
+              && attrs.supported_color_modes.every((m) => m === "onoff");
+            if (service === "turn_on" && !isRelay) {
+              if (nextBri != null) attrs.brightness = nextBri;
+              else if (cur.state === "off" && typeof attrs.brightness !== "number") {
+                attrs.brightness = 180;
+              }
+            }
+            states[entityId] = { ...cur, state: nextState, attributes: attrs };
+          };
+          for (const id of ids) {
+            const groupZone = zones.find((z) => z.is_group && z.light_entity_id === id);
+            if (groupZone?.lamps?.length) {
+              for (const lamp of groupZone.lamps) updateEntity(lamp.entity_id);
+            } else {
+              updateEntity(id);
+            }
+          }
+          for (const z of zones) {
+            if (!z.is_group || !z.light_entity_id || !z.lamps?.length) continue;
+            const cur = states[z.light_entity_id];
+            if (!cur) continue;
+            const onLamps = z.lamps.map((l) => states[l.entity_id]).filter((s) => s?.state === "on");
+            const bris = onLamps.map((s) => s.attributes?.brightness).filter((b) => typeof b === "number");
+            const attrs = { ...(cur.attributes || {}) };
+            if (bris.length) attrs.brightness = Math.round(bris.reduce((a, b) => a + b, 0) / bris.length);
+            states[z.light_entity_id] = { ...cur, state: onLamps.length ? "on" : "off", attributes: attrs };
+          }
+          window.hass = { ...window.hass, states };
+          for (const el of document.querySelectorAll?.("zha-scenes-rooms, zha-scenes-light-card, home-assistant") || []) {
+            el.hass = window.hass;
+          }
+        }
         return Promise.resolve();
       },
     };

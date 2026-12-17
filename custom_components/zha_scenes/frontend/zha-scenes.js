@@ -142,7 +142,14 @@
     const head = {
       type: "custom:zha-scenes-light-bar",
       entity: zone.light_entity_id,
-      ...(hasMembers ? { member_entities: lampIds } : {}),
+      ...(hasMembers ? {
+        member_entities: lampIds,
+        member_meta: Object.fromEntries(
+          lamps
+            .filter((l) => l.entity_id)
+            .map((l) => [l.entity_id, { signify: Boolean(l.signify), dimmable: l.kind !== "on_off" }]),
+        ),
+      } : {}),
       name: display.name,
       icon: display.icon,
       expandable: true,
@@ -373,6 +380,79 @@
     }
   }
 
+  const PROP_TOLERANCE = 4;
+  const DRAG_STRAGGLER_MS = 800;
+
+  function pctToBri(pct, signify) {
+    const clamped = Math.max(1, Math.min(100, Math.round(pct)));
+    if (clamped <= 1 && signify) return 2;
+    const minBri = signify ? 2 : 3;
+    return Math.max(minBri, Math.min(255, Math.round((clamped * 255) / 100)));
+  }
+
+  // Scales each dimmable lamp in `entries` (`{ id, baseBri, minBri }`) proportionally
+  // so the group mean reaches `targetPct` using water-filling around 255 caps and
+  // per-lamp collars.
+  function scaleBrightnessProportional(entries, targetPct) {
+    const out = new Map();
+    if (!entries.length) return out;
+    const clampedPct = Math.max(1, Math.min(100, Math.round(targetPct)));
+    if (clampedPct <= 1) {
+      for (const entry of entries) out.set(entry.id, entry.minBri);
+      return out;
+    }
+    if (clampedPct >= 100) {
+      for (const entry of entries) out.set(entry.id, 255);
+      return out;
+    }
+    const items = entries.map(({ id, baseBri, minBri }) => ({
+      id,
+      minBri,
+      base: Math.max(minBri, Math.min(255, Number.isFinite(baseBri) ? baseBri : minBri)),
+      pinned: null,
+    }));
+    const minSum = items.reduce((sum, item) => sum + item.minBri, 0);
+    const maxSum = items.length * 255;
+    const baseSum = items.reduce((sum, item) => sum + item.base, 0);
+    const targetSum = Math.max(minSum, Math.min(maxSum, (items.length * clampedPct * 255) / 100));
+    const scalingUp = targetSum >= baseSum;
+    let remTarget = targetSum;
+    let remBase = baseSum;
+    for (let iter = 0; iter <= items.length; iter++) {
+      let pinnedSum = 0;
+      let freeBaseSum = 0;
+      const free = [];
+      for (const item of items) {
+        if (item.pinned != null) {
+          pinnedSum += item.pinned;
+        } else {
+          freeBaseSum += item.base;
+          free.push(item);
+        }
+      }
+      remTarget = targetSum - pinnedSum;
+      remBase = freeBaseSum;
+      if (!free.length || freeBaseSum <= 0) break;
+      let changed = false;
+      for (const item of free) {
+        const scaled = (remTarget * item.base) / remBase;
+        if (scalingUp && scaled >= 255) {
+          item.pinned = 255;
+          changed = true;
+        } else if (!scalingUp && scaled <= item.minBri) {
+          item.pinned = item.minBri;
+          changed = true;
+        }
+      }
+      if (!changed) break;
+    }
+    for (const item of items) {
+      const raw = item.pinned != null ? item.pinned : (remBase > 0 ? (remTarget * item.base) / remBase : item.minBri);
+      out.set(item.id, Math.max(item.minBri, Math.min(255, Math.round(raw))));
+    }
+    return out;
+  }
+
   class ZhaScenesLightBar extends ZhaScenesCard {
     _validate(config) {
       if (!config?.entity || typeof config.entity !== "string") {
@@ -440,6 +520,8 @@
     }
 
     _render() {
+      this._clearDragged();
+      this._propBase = null;
       const expandable = Boolean(this._config.expandable);
       const sub = Boolean(this._config.sub);
       const hasDynamic = Boolean(this._config.dynamic_switch);
@@ -544,22 +626,179 @@
         });
         slider.addEventListener("change", () => {
           if (!this._hass) return;
-          const pct = Number(slider.value);
-          const minBri = this._config.has_signify ? 2 : 1;
-          const brightness = pct === 1 && this._config.has_signify
-            ? 2
-            : Math.max(minBri, Math.min(255, Math.round((pct / 100) * 255)));
-          this._hass.callService("light", "turn_on", { brightness }, { entity_id: this._config.entity });
-          clearTimeout(this._dragged?.timer);
-          const seen = new Map(this._lightIds().map((id) => [id, this._hass.states[id]]));
-          this._dragged = {
-            pct,
-            seen,
-            timer: setTimeout(() => { this._dragged = null; this._update(); }, PENDING_MS),
-          };
+          this._applyBrightness(Number(slider.value));
           this._dragging = null;
           this._update();
         });
+      }
+    }
+
+    _memberSignify(id) {
+      const meta = this._config.member_meta;
+      if (meta && Object.prototype.hasOwnProperty.call(meta, id)) return Boolean(meta[id]?.signify);
+      return Boolean(this._config.has_signify);
+    }
+
+    _memberDimmable(id, state) {
+      const meta = this._config.member_meta;
+      if (meta && Object.prototype.hasOwnProperty.call(meta, id) && !meta[id]?.dimmable) return false;
+      if (state?.state === "on") return typeof state.attributes?.brightness === "number";
+      const modes = state?.attributes?.supported_color_modes;
+      if (Array.isArray(modes) && modes.length && modes.every((m) => m === "onoff")) return false;
+      return true;
+    }
+
+    _memberMinBri(id, baseBri) {
+      if (this._memberSignify(id)) return 2;
+      return Math.min(3, Math.max(1, Math.round(Number.isFinite(baseBri) ? baseBri : 3)));
+    }
+
+    _onDimmableMembers() {
+      if (!this._members || !this._hass) return [];
+      const out = [];
+      for (const id of this._members) {
+        const state = this._hass.states[id];
+        if (state?.state === "on" && this._memberDimmable(id, state) && typeof state.attributes?.brightness === "number") {
+          out.push({ id, state, bri: state.attributes.brightness });
+        }
+      }
+      return out;
+    }
+
+    _selectState() {
+      return this._config.select_entity_id ? (this._hass?.states[this._config.select_entity_id]?.state ?? null) : null;
+    }
+
+    _clearDragged() {
+      clearTimeout(this._dragged?.timer);
+      this._dragged = null;
+    }
+
+    _startDragHold(pct, watch, targets) {
+      this._settle();
+      this._clearDragged();
+      const seen = new Map(watch.map((id) => [id, this._hass.states[id]]));
+      this._dragged = {
+        pct,
+        watch,
+        targets,
+        seen,
+        narrowed: false,
+        timer: setTimeout(() => { this._dragged = null; this._update(); }, PENDING_MS),
+      };
+    }
+
+    _canReusePropBase(onDim) {
+      const prop = this._propBase;
+      if (!prop || prop.selectState !== this._selectState()) return false;
+      if (prop.baseline.size !== onDim.length || !onDim.every(({ id }) => prop.baseline.has(id))) return false;
+      const fresh = Date.now() - prop.at <= PENDING_MS;
+      for (const { id, bri } of onDim) {
+        const want = prop.sent.get(id);
+        if (Math.abs(bri - want) <= PROP_TOLERANCE) continue;
+        const prior = prop.prior.get(id) || [];
+        if (!prop.reported.has(id) && fresh && prior.some((v) => Math.abs(bri - v) <= PROP_TOLERANCE)) continue;
+        return false;
+      }
+      return true;
+    }
+
+    _applyBrightness(pct) {
+      const clampedPct = Math.max(1, Math.min(100, Math.round(pct)));
+      if (!this._members) {
+        const brightness = pctToBri(clampedPct, Boolean(this._config.has_signify));
+        this._startDragHold(clampedPct, [this._config.entity], new Map([[this._config.entity, brightness]]));
+        this._hass.callService("light", "turn_on", { brightness }, { entity_id: this._config.entity });
+        return;
+      }
+
+      const availableMembers = this._members.filter((id) => {
+        const state = this._hass.states[id];
+        return state && state.state !== "unavailable";
+      });
+      const onDim = this._onDimmableMembers();
+      if (!this._pending && onDim.length > 0) {
+        const reuse = this._canReusePropBase(onDim);
+        const prevProp = reuse ? this._propBase : null;
+        const baseline = prevProp ? prevProp.baseline : new Map(onDim.map(({ id, bri }) => [id, bri]));
+        const minBris = prevProp
+          ? prevProp.minBris
+          : new Map(onDim.map(({ id, bri }) => [id, this._memberMinBri(id, bri)]));
+        const entries = onDim.map(({ id }) => ({
+          id,
+          baseBri: baseline.get(id),
+          minBri: minBris.get(id),
+        }));
+        const targets = scaleBrightnessProportional(entries, clampedPct);
+        const alreadyAtTarget = (id, bri) => {
+          const target = targets.get(id);
+          if (bri !== target) return false;
+          if (!prevProp) return true;
+          return prevProp.reported.has(id) || prevProp.sent.get(id) === target;
+        };
+        const prior = new Map(
+          onDim.map(({ id, bri }) => {
+            const vals = prevProp ? [...(prevProp.prior.get(id) || []), prevProp.sent.get(id), bri] : [bri];
+            return [id, [...new Set(vals.filter((v) => typeof v === "number"))]];
+          }),
+        );
+        const reported = new Set(onDim.filter(({ id, bri }) => alreadyAtTarget(id, bri)).map(({ id }) => id));
+        this._propBase = {
+          baseline,
+          minBris,
+          sent: targets,
+          prior,
+          reported,
+          selectState: this._selectState(),
+          at: Date.now(),
+        };
+
+        const changed = onDim.filter(({ id, bri }) => !alreadyAtTarget(id, bri));
+        if (!changed.length) {
+          this._clearDragged();
+          return;
+        }
+        const uniqueTargets = new Set(targets.values());
+        if (onDim.length === availableMembers.length && uniqueTargets.size === 1) {
+          const brightness = [...uniqueTargets][0];
+          this._startDragHold(clampedPct, [this._config.entity], new Map([[this._config.entity, brightness]]));
+          this._hass.callService("light", "turn_on", { brightness }, { entity_id: this._config.entity });
+          return;
+        }
+        const byBri = new Map();
+        for (const { id } of changed) {
+          const brightness = targets.get(id);
+          if (!byBri.has(brightness)) byBri.set(brightness, []);
+          byBri.get(brightness).push(id);
+        }
+        const watch = changed.map(({ id }) => id);
+        this._startDragHold(clampedPct, watch, targets);
+        for (const [brightness, ids] of byBri) {
+          this._hass.callService("light", "turn_on", { brightness }, { entity_id: ids.length === 1 ? ids[0] : ids });
+        }
+        return;
+      }
+
+      this._propBase = null;
+      const availDim = availableMembers.filter((id) => this._memberDimmable(id, this._hass.states[id]));
+      if (availDim.length === availableMembers.length || !availDim.length) {
+        const brightness = pctToBri(clampedPct, Boolean(this._config.has_signify));
+        const watchTargets = availDim.length ? new Map([[this._config.entity, brightness]]) : new Map();
+        this._startDragHold(clampedPct, [this._config.entity], watchTargets);
+        this._hass.callService("light", "turn_on", { brightness }, { entity_id: this._config.entity });
+        return;
+      }
+      const byBri = new Map();
+      const targets = new Map();
+      for (const id of availDim) {
+        const brightness = pctToBri(clampedPct, this._memberSignify(id));
+        targets.set(id, brightness);
+        if (!byBri.has(brightness)) byBri.set(brightness, []);
+        byBri.get(brightness).push(id);
+      }
+      this._startDragHold(clampedPct, availDim, targets);
+      for (const [brightness, ids] of byBri) {
+        this._hass.callService("light", "turn_on", { brightness }, { entity_id: ids.length === 1 ? ids[0] : ids });
       }
     }
 
@@ -584,8 +823,8 @@
       if (unavailable) return;
       const nextOn = !(this._pending?.on ?? actualOn);
       this._settle();
-      clearTimeout(this._dragged?.timer);
-      this._dragged = null;
+      this._clearDragged();
+      this._propBase = null;
       const seen = new Map(this._lightIds().map((id) => [id, this._hass.states[id]]));
       this._pending = {
         on: nextOn,
@@ -604,8 +843,31 @@
     disconnectedCallback() {
       lightBars.delete(this);
       this._settle();
-      clearTimeout(this._dragged?.timer);
-      this._dragged = null;
+      this._clearDragged();
+      this._propBase = null;
+    }
+
+    _syncPropBase() {
+      const prop = this._propBase;
+      if (!prop) return;
+      const onDim = this._onDimmableMembers();
+      const sameSet = onDim.length === prop.baseline.size && onDim.every(({ id }) => prop.baseline.has(id));
+      if (prop.selectState !== this._selectState() || !sameSet) {
+        this._propBase = null;
+        return;
+      }
+      const expired = Date.now() - prop.at > PENDING_MS;
+      for (const { id, bri } of onDim) {
+        if (Math.abs(bri - prop.sent.get(id)) <= PROP_TOLERANCE) {
+          prop.reported.add(id);
+          continue;
+        }
+        const prior = prop.prior.get(id) || [];
+        if (prop.reported.has(id) || expired || !prior.some((v) => Math.abs(bri - v) <= PROP_TOLERANCE)) {
+          this._propBase = null;
+          return;
+        }
+      }
     }
 
     _update() {
@@ -613,6 +875,8 @@
       const { card, icon, name, state, slider, dynamic, dynamicIcon } = this._el;
       const { entityState, memberStates, useGroupCounts, onMembers, unavailable, actualOn } = this._snapshot();
       const lightIds = this._lightIds();
+
+      this._syncPropBase();
 
       let brightnessVals = onMembers.map((s) => s.attributes?.brightness).filter((b) => typeof b === "number");
       if (!brightnessVals.length && entityState?.state === "on" && typeof entityState.attributes?.brightness === "number") {
@@ -622,13 +886,37 @@
         ? Math.max(1, Math.round((brightnessVals.reduce((a, b) => a + b, 0) / brightnessVals.length / 255) * 100))
         : 0;
 
+      const availableMembers = useGroupCounts ? memberStates.filter((s) => s.state !== "unavailable") : [];
+      const allAvailableOn = availableMembers.length ? availableMembers.every((s) => s.state === "on") : actualOn;
       const reported = this._pending && lightIds.some((id) => this._hass.states[id] !== this._pending.seen.get(id));
-      if (reported && this._pending.on === actualOn) this._settle();
+      const pendingSettled = this._pending && (this._pending.on ? allAvailableOn : !actualOn);
+      if (reported && pendingSettled) {
+        this._settle();
+      } else if (reported && this._pending && !this._pending.narrowed) {
+        this._pending.narrowed = true;
+        clearTimeout(this._pending.timer);
+        this._pending.timer = setTimeout(() => { this._settle(); this._update(); }, DRAG_STRAGGLER_MS);
+      }
       const pending = this._pending;
 
-      if (this._dragged && lightIds.some((id) => this._hass.states[id] !== this._dragged.seen.get(id))) {
-        clearTimeout(this._dragged.timer);
-        this._dragged = null;
+      if (this._dragged) {
+        const { watch, seen, targets } = this._dragged;
+        const settledCount = watch.filter((id) => {
+          const cur = this._hass.states[id];
+          if (!cur || cur === seen.get(id)) return false;
+          const want = targets.get(id);
+          if (typeof want !== "number") return true;
+          return cur.state === "on"
+            && typeof cur.attributes?.brightness === "number"
+            && Math.abs(cur.attributes.brightness - want) <= PROP_TOLERANCE;
+        }).length;
+        if (settledCount >= watch.length) {
+          this._clearDragged();
+        } else if (settledCount > 0 && !this._dragged.narrowed) {
+          this._dragged.narrowed = true;
+          clearTimeout(this._dragged.timer);
+          this._dragged.timer = setTimeout(() => { this._dragged = null; this._update(); }, DRAG_STRAGGLER_MS);
+        }
       }
       const dragged = pending ? null : this._dragging ?? this._dragged?.pct;
 

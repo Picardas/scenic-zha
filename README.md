@@ -118,7 +118,11 @@ administrator opening Home Assistant automatically gets a **Lights** dashboard i
   (palette), a **Dynamic playback** play/pause button also appears on the bar (defaulting to on; standalone
   `custom:zha-scenes-light-bar` cards configured with `dynamic_switch` and no `select_entity_id`, or zone
   bars without a select entity, always show it). Single-light rooms show scenes directly under their bar.
-  Rooms can be collapsed or reordered per user, and active smart scenes show their current schedule slot live.
+  Dragging the brightness slider on **Whole House** or any multi-lamp room scales currently-on dimmable
+  lights proportionally (leaving off lights and on/off relays untouched), pinning any light that hits 100% or
+  its 1% collar while continuing to scale the remaining lights to the target level and preserving the
+  original balance when dragging back from a clip. Rooms can be collapsed or reordered per user, and active
+  smart scenes show their current schedule slot live.
 - **Edit scenes:** drag scene tiles to reorder them, drag past **More** to move infrequently used scenes into
   the two-row fold, hide/show tiles (persisted per zone across users), or reset back to the default order.
 - **In-dashboard scene editor:** select **Add scene** in **Edit scenes** to open a three-tab dialog

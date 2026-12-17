@@ -440,8 +440,12 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   `zha-scenes.js` implements the Sections strategy `custom:zha-scenes` (`ZhaScenesStrategy`),
   `zha-scenes-rooms`, `zha-scenes-light-bar` (gating its dynamic playback button on the active scene being a
   `palette` whenever `select_entity_id` is configured, and showing it unconditionally when `select_entity_id`
-  is absent), `zha-scenes-scene-tile`, `zha-scenes-scene-editor`, and the reusable card
-  `custom:zha-scenes-light-card` (`ZhaScenesLightCard` + `ZhaScenesLightCardEditor`).
+  is absent; multi-lamp zone bars scale currently-on dimmable lamps proportionally via
+  `scaleBrightnessProportional` using active-set water-filling with a 255 cap, per-lamp collars (Signify `2`,
+  non-Signify `3` unless already dimmer), baseline preservation across clips, and a single-groupcast fast
+  path when all available members are on and share a target brightness), `zha-scenes-scene-tile`,
+  `zha-scenes-scene-editor`, and the reusable card `custom:zha-scenes-light-card` (`ZhaScenesLightCard` +
+  `ZhaScenesLightCardEditor`).
 - **Storage & options:** `.storage/zha_scenes` gains the additive `fork_dashboard` key (`{"added": bool,
   "layouts": {zone_id: {"order": [...], "hidden": [...], "more"?: [...]}}}`), pruned to live zones on load
   and omitted when empty. The `use_dashboard` entry option (`CONF_USE_DASHBOARD`, default `True`) toggles
