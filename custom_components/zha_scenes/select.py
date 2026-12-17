@@ -14,6 +14,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import ZhaScenesConfigEntry
 from .const import (
+    ATTR_SCENE_KEY,
     DOMAIN,
     SIGNAL_LIBRARY_UPDATED,
     SIGNAL_SMART_SCENE_SLOT,
@@ -31,8 +32,6 @@ ATTR_PREVIOUS_OPTION = "previous_option"
 ATTR_SMART_SCENE_SLOT = "smart_scene_slot"
 # the zone's group or single light entity id
 ATTR_LIGHT_ENTITY_ID = "light_entity_id"
-# the canonical key of the active scene
-ATTR_SCENE_KEY = "scene_key"
 # mapping of scene key to Home Assistant scene entity id for the zone
 ATTR_SCENE_ENTITIES = "scene_entities"
 

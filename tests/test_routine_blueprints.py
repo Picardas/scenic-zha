@@ -82,12 +82,19 @@ def _zone_attrs(
     *,
     scene_key: str | None = None,
     keys: tuple[str, ...] = ("nightlight", "rest", "relax", "energize", "natural_light"),
+    extra_scenes: dict[str, str] | None = None,
+    scene_entities: dict[str, str] | None = None,
     friendly_name: str | None = None,
 ) -> dict[str, Any]:
     """Build ZoneSceneSelect-style state attributes for a test zone."""
+    resolved_scenes = (
+        dict(scene_entities)
+        if scene_entities is not None
+        else {**{key: f"scene.{prefix}_{key}" for key in keys}, **(extra_scenes or {})}
+    )
     attrs: dict[str, Any] = {
         "light_entity_id": light_entity_id,
-        "scene_entities": {key: f"scene.{prefix}_{key}" for key in keys},
+        "scene_entities": resolved_scenes,
     }
     if scene_key is not None:
         attrs["scene_key"] = scene_key
@@ -105,6 +112,8 @@ def _set_zone(
     light_state: str = STATE_OFF,
     scene_key: str | None = None,
     keys: tuple[str, ...] = ("nightlight", "rest", "relax", "energize", "natural_light"),
+    extra_scenes: dict[str, str] | None = None,
+    scene_entities: dict[str, str] | None = None,
     friendly_name: str | None = None,
 ) -> None:
     """Set matching light and zone select states."""
@@ -117,6 +126,8 @@ def _set_zone(
             prefix,
             scene_key=scene_key,
             keys=keys,
+            extra_scenes=extra_scenes,
+            scene_entities=scene_entities,
             friendly_name=friendly_name,
         ),
     )
@@ -160,11 +171,10 @@ def _mock_stateful_activate(
             if entity_id in scene_to_zone:
                 select_id, light_id, prefix, key = scene_to_zone[entity_id]
                 existing = hass.states.get(select_id)
-                keys = (
-                    tuple((existing.attributes.get("scene_entities") or {}).keys())
-                    if existing
-                    else ()
+                existing_scenes = (
+                    dict(existing.attributes.get("scene_entities") or {}) if existing else {}
                 )
+                keys = tuple(existing_scenes)
                 _set_zone(
                     hass,
                     select_id,
@@ -173,6 +183,7 @@ def _mock_stateful_activate(
                     light_state=STATE_ON,
                     scene_key=key,
                     keys=keys or ("nightlight", "rest", "relax", "energize", "natural_light"),
+                    scene_entities=existing_scenes or None,
                 )
 
     hass.services.async_register(DOMAIN, SERVICE_ACTIVATE, _handler)
@@ -2764,3 +2775,261 @@ async def test_multi_phase_blueprints_start_and_end_events(
         "phase": "ended",
         "reason": "someone_home",
     }
+
+
+@pytest.mark.parametrize(
+    ("filename", "zone_var", "scene_var", "custom_var", "extra_inputs"),
+    [
+        ("evening_lights.yaml", "zones", "scene", "custom_scene", {"only_when_home": False}),
+        ("coming_home.yaml", "zones", "scene", "custom_scene", {}),
+        (
+            "away.yaml",
+            "mimic_zones",
+            "mimic_scene",
+            "mimic_custom_scene",
+            {"away_delay_minutes": 30, "bedtime": "23:00:00"},
+        ),
+    ],
+)
+async def test_custom_24hr_scene_and_blank_warning_across_routines(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    filename: str,
+    zone_var: str,
+    scene_var: str,
+    custom_var: str,
+    extra_inputs: dict[str, Any],
+) -> None:
+    """Routines activate a custom 24hr scene across rooms and warn on missing or blank scenes."""
+    await hass.config.async_set_time_zone("UTC")
+    freezer.move_to(datetime(2026, 12, 15, 19, 0, 0, tzinfo=UTC))
+    assert await async_setup_component(hass, "system_log", {})
+    activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE)
+    log_calls = async_mock_service(hass, "system_log", "write")
+
+    hass.states.async_set(
+        "sun.sun",
+        "below_horizon",
+        {"next_setting": "2026-12-16T16:30:00+00:00"},
+    )
+    hass.states.async_set("zone.home", "0" if filename == "away.yaml" else "1")
+
+    custom_key = "smart:01JTEST"
+    _set_zone(
+        hass,
+        "select.living_scene",
+        "light.living",
+        "living",
+        light_state=STATE_OFF,
+        keys=("relax",),
+        extra_scenes={custom_key: "scene.living_my_24hr"},
+        friendly_name="Living Room",
+    )
+    _set_zone(
+        hass,
+        "select.office_scene",
+        "light.office",
+        "office",
+        light_state=STATE_OFF,
+        keys=("relax",),
+        friendly_name="Office",
+    )
+    hass.states.async_set(
+        "scene.living_my_24hr",
+        "unknown",
+        {"scene_key": custom_key, "friendly_name": "Living Room My 24hr"},
+    )
+
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                filename,
+                f"{DOMAIN}/{filename}",
+                "custom_ok",
+                "Custom OK",
+                {
+                    zone_var: ["select.living_scene", "select.office_scene"],
+                    scene_var: "custom_scene",
+                    custom_var: "scene.living_my_24hr",
+                    **extra_inputs,
+                },
+            ),
+            (
+                filename,
+                f"{DOMAIN}/{filename}",
+                "custom_blank",
+                "Custom Blank",
+                {
+                    zone_var: ["select.living_scene"],
+                    scene_var: "custom_scene",
+                    custom_var: None,
+                    **extra_inputs,
+                },
+            ),
+        ],
+    )
+
+    await hass.services.async_call(
+        AUTOMATION_DOMAIN,
+        "trigger",
+        {ATTR_ENTITY_ID: "automation.custom_ok", "skip_condition": False},
+        blocking=filename != "away.yaml",
+    )
+    await _settle()
+    assert len(activate_calls) == 1
+    assert activate_calls[0].data[ATTR_ENTITY_ID] == ["scene.living_my_24hr"]
+    assert len(log_calls) == 1
+    assert "Office (Living Room My 24hr)" in log_calls[0].data["message"]
+
+    if filename == "away.yaml":
+        await _advance(hass, freezer, timedelta(seconds=2))
+        hass.states.async_set("zone.home", "1")
+        await _settle()
+        hass.states.async_set("zone.home", "0")
+        await _settle()
+
+    await hass.services.async_call(
+        AUTOMATION_DOMAIN,
+        "trigger",
+        {ATTR_ENTITY_ID: "automation.custom_blank", "skip_condition": False},
+        blocking=filename != "away.yaml",
+    )
+    await _settle()
+    assert len(activate_calls) == 1
+    assert len(log_calls) == 2
+    assert "Living Room (custom_scene)" in log_calls[1].data["message"]
+
+    if filename == "away.yaml":
+        hass.states.async_set("zone.home", "1")
+        await _settle()
+
+
+async def test_wake_up_after_wake_custom_24hr_handoff_and_auto_off(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Wake up hands off to a custom 24hr scene, auto-offs untouched rooms, and warns if blank."""
+    await hass.config.async_set_time_zone("UTC")
+    start_dt = datetime(2026, 12, 14, 6, 49, 0, tzinfo=UTC)
+    events = _capture_routine_events(hass)
+    assert await async_setup_component(hass, "system_log", {})
+    off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+    log_calls = async_mock_service(hass, "system_log", "write")
+
+    custom_key = "smart:01JWAKE"
+    base_keys = ("nightlight", "rest", "relax", "energize")
+    scene_map = {
+        **{
+            f"scene.bedroom_{k}": ("select.bedroom_scene", "light.bedroom", "bedroom", k)
+            for k in base_keys
+        },
+        **{f"scene.hall_{k}": ("select.hall_scene", "light.hall", "hall", k) for k in base_keys},
+        "scene.bedroom_my_24hr": ("select.bedroom_scene", "light.bedroom", "bedroom", custom_key),
+        "scene.hall_my_24hr": ("select.hall_scene", "light.hall", "hall", custom_key),
+    }
+    activate_calls = _mock_stateful_activate(hass, scene_map)
+
+    freezer.move_to(start_dt)
+    hass.states.async_set("zone.home", "1")
+    _set_zone(
+        hass,
+        "select.bedroom_scene",
+        "light.bedroom",
+        "bedroom",
+        light_state=STATE_OFF,
+        keys=base_keys,
+        extra_scenes={custom_key: "scene.bedroom_my_24hr"},
+        friendly_name="Bedroom",
+    )
+    _set_zone(
+        hass,
+        "select.hall_scene",
+        "light.hall",
+        "hall",
+        light_state=STATE_OFF,
+        keys=base_keys,
+        extra_scenes={custom_key: "scene.hall_my_24hr"},
+        friendly_name="Hallway",
+    )
+    hass.states.async_set(
+        "scene.bedroom_my_24hr",
+        "unknown",
+        {"scene_key": custom_key, "friendly_name": "Bedroom My 24hr"},
+    )
+
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "wake_up.yaml",
+                f"{DOMAIN}/wake_up.yaml",
+                "wake_custom_24",
+                "Wake Custom 24",
+                {
+                    "wake_time": "07:00:00",
+                    "weekdays": ["mon"],
+                    "zones": ["select.bedroom_scene", "select.hall_scene"],
+                    "fade_minutes": 10,
+                    "after_wake": "custom_scene",
+                    "after_wake_custom_scene": "scene.bedroom_my_24hr",
+                    "auto_off": True,
+                    "off_after_minutes": 30,
+                },
+            ),
+            (
+                "wake_up.yaml",
+                f"{DOMAIN}/wake_up.yaml",
+                "wake_blank_24",
+                "Wake Blank 24",
+                {
+                    "wake_time": "08:00:00",
+                    "weekdays": ["mon"],
+                    "zones": ["select.bedroom_scene"],
+                    "fade_minutes": 10,
+                    "after_wake": "custom_scene",
+                    "after_wake_custom_scene": "",
+                },
+            ),
+        ],
+    )
+
+    await _advance(hass, freezer, timedelta(minutes=1))
+    await _advance(hass, freezer, timedelta(seconds=2))
+    for secs in (240, 180, 180):
+        await _advance(hass, freezer, timedelta(seconds=secs))
+
+    assert activate_calls[-1].data == {
+        ATTR_ENTITY_ID: ["scene.bedroom_my_24hr", "scene.hall_my_24hr"]
+    }
+    assert events[-1].data["phase"] == "finished"
+    assert log_calls == []
+
+    # Simulate user switching Hallway manually to Relax before auto_off expires.
+    _set_zone(
+        hass,
+        "select.hall_scene",
+        "light.hall",
+        "hall",
+        light_state=STATE_ON,
+        scene_key="relax",
+        keys=base_keys,
+        extra_scenes={custom_key: "scene.hall_my_24hr"},
+        friendly_name="Hallway",
+    )
+    await _advance(hass, freezer, timedelta(minutes=30))
+    assert len(off_calls) == 1
+    assert off_calls[0].data == {ATTR_ENTITY_ID: ["light.bedroom"], "transition": 60}
+
+    # Blank custom scene logs `(custom_scene)` cleanly instead of empty `()`.
+    _set_zone(
+        hass,
+        "select.bedroom_scene",
+        "light.bedroom",
+        "bedroom",
+        light_state=STATE_ON,
+        keys=base_keys,
+        friendly_name="Bedroom",
+    )
+    await _trigger(hass, "automation.wake_blank_24")
+    assert len(log_calls) == 1
+    assert "Bedroom (custom_scene)" in log_calls[0].data["message"]

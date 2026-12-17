@@ -237,13 +237,20 @@ home**, and **Go to sleep** so smart plugs or switch entities can follow directl
 and can fire optional custom Home Assistant bus events (configured via **Start event** / **End event** under
 **Advanced**, alongside internal `zha_scenes_routine` bus events) for follow-up automations.
 
+**Custom scenes in routines:** **At sunset**, **Coming home**, **Mimic presence**, and **Wake up
+with light** (under **After sunrise finishes**) include an **Other / custom scene…** option that
+reveals a **Custom or library scene** picker (`zha_scenes` `scene.*` entities) so you can use any
+custom 24hr scene, gallery or custom palette, Hue effect, or saved scene across all selected rooms.
+Pick the scene entity from one of the rooms the routine controls (removing or disabling that entity
+stops the routine for every room and triggers the missing-scene warning).
+
 **Missing-scene warnings:** if a routine targets a room that is missing a required scene (for example
-`Nightlight`, `Rest`, `Relax` or `Energize` — plus `Natural light` when **After sunrise finishes** is set to
-**Switch to Natural light** — for *Wake up with light*, `Nightlight` for *Go to sleep*, or the selected scene
-for *At sunset*, *Coming home* or *Mimic presence*), ZHA Scenes flags it proactively with a warning banner
-on the **Lights** dashboard, a Home Assistant **Repairs** issue (**Settings > System > Repairs**), and a
-runtime `system_log` warning (`custom_components.zha_scenes.blueprints`) when the routine runs while still
-activating all eligible rooms.
+`Nightlight`, `Rest`, `Relax` or `Energize` — plus the chosen **After sunrise finishes** scene — for
+*Wake up with light*, `Nightlight` for *Go to sleep*, or the selected preset or custom scene for
+*At sunset*, *Coming home* or *Mimic presence*), ZHA Scenes flags it proactively with a warning
+banner on the **Lights** dashboard, a Home Assistant **Repairs** issue (**Settings > System > Repairs**),
+and a runtime `system_log` warning (`custom_components.zha_scenes.blueprints`) when the routine runs
+while still activating all eligible rooms.
 
 **Manual installation:** if you install manually instead of importing via the badges below (for example by
 copying `custom_components/zha_scenes`), also copy the YAML files from `blueprints/automation/zha_scenes/`

@@ -25,7 +25,9 @@ blueprint:
               domain: select
     scene:
       name: Scene
-      description: Scene key to activate on each off zone around sunset.
+      description: >-
+        Scene to activate on each off zone around sunset (or choose "Other / custom scene…" to
+        pick any room scene below).
       default: natural_light
       selector:
         select:
@@ -43,6 +45,22 @@ blueprint:
               value: golden_hours
             - label: Nature's colours
               value: natures_colours
+            - label: "Other / custom scene…"
+              value: custom_scene
+    custom_scene:
+      name: Custom or library scene
+      description: >-
+        Pick any ZHA Scenes scene entity (such as a custom 24hr scene, palette, effect, or saved
+        scene) from one of the rooms; the same scene is activated across all selected rooms above.
+      default: ""
+      visible:
+        field: scene
+        value: custom_scene
+      selector:
+        entity:
+          filter:
+            - integration: zha_scenes
+              domain: scene
     sunset_offset:
       name: Offset from sunset
       description: >-
@@ -122,6 +140,11 @@ triggers:
 variables:
   zones_input: !input zones
   scene_key: !input scene
+  custom_scene: !input custom_scene
+  resolved_key: >-
+    {{ (state_attr(custom_scene or '', 'scene_key') | default('', true) | string | trim) if scene_key == 'custom_scene' else (scene_key | default('', true) | string | trim) }}
+  resolved_label: >-
+    {{ (state_attr(custom_scene or '', 'friendly_name') or custom_scene or 'custom_scene') if scene_key == 'custom_scene' else (scene_key | default('', true) | string | trim) }}
   switches_input: !input switches
   only_when_home: !input only_when_home
   presence_entity: !input presence_entity
@@ -148,8 +171,8 @@ actions:
         {%- for z in zones_list -%}
           {%- set light_id = state_attr(z, 'light_entity_id') -%}
           {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
-          {%- if light_id is not none and is_state(light_id, 'off') and scene_key in scenes -%}
-            {%- set ns.items = ns.items + [scenes[scene_key]] -%}
+          {%- if light_id is not none and is_state(light_id, 'off') and resolved_key != '' and resolved_key in scenes -%}
+            {%- set ns.items = ns.items + [scenes[resolved_key]] -%}
           {%- endif -%}
         {%- endfor -%}
         {{ ns.items }}
@@ -160,9 +183,9 @@ actions:
           {%- for z in zones_list -%}
             {%- if state_attr(z, 'light_entity_id') is not none -%}
               {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
-              {%- if scene_key not in scenes -%}
+              {%- if resolved_key == '' or resolved_key not in scenes -%}
                 {%- set label = state_attr(z, 'friendly_name') or z -%}
-                {%- set ns.items = ns.items + [label ~ ' (' ~ scene_key ~ ')'] -%}
+                {%- set ns.items = ns.items + [label ~ ' (' ~ resolved_label ~ ')'] -%}
               {%- endif -%}
             {%- endif -%}
           {%- endfor -%}

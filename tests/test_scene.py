@@ -13,15 +13,21 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 
 from custom_components.zha_scenes.builtin import STANDARD_SCENES
-from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
+from custom_components.zha_scenes.const import ATTR_SCENE_KEY, CONF_ZONES, DOMAIN
 from custom_components.zha_scenes.engine import TransportError
-from custom_components.zha_scenes.models import Lamp
+from custom_components.zha_scenes.models import (
+    Lamp,
+    SmartSceneSchedule,
+    SmartSceneSlot,
+    TimeSlotKind,
+)
 from custom_components.zha_scenes.protocol import (
     CMD_ENHANCED_ADD_SCENE,
     CMD_REMOVE_SCENE,
     dynamic_palette_payload,
     remove_scene_payload,
 )
+from custom_components.zha_scenes.scene import ZoneScene
 
 from .common import BLUE, GREEN, RED, SELECT, FakeTransport, palette
 from .conftest import GROUP, ZONE_ID
@@ -337,6 +343,37 @@ async def test_scene_area_sync_and_manual_override(
     entity_registry.async_update_entity("light.zone_group", area_id=living.id)
     await hass.async_block_till_done()
     assert entity_registry.async_get("scene.zone_group_relax").area_id is None
+
+
+async def test_scene_exposes_unrecorded_scene_key(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """ZoneScene exposes unrecorded scene_key on built-in, custom, and 24hr scenes."""
+    assert ZoneScene._unrecorded_attributes == frozenset({ATTR_SCENE_KEY})
+
+    await _offer(hass, loaded, ["custom:a", "blossom"])
+    assert hass.states.get(SCENE_RELAX).attributes[ATTR_SCENE_KEY] == "relax"
+    assert hass.states.get(SCENE_BLOSSOM).attributes[ATTR_SCENE_KEY] == "blossom"
+    assert hass.states.get(SCENE_A).attributes[ATTR_SCENE_KEY] == "custom:a"
+
+    schedule = SmartSceneSchedule(
+        key="smart:test_24hr",
+        slots=(
+            SmartSceneSlot(TimeSlotKind.TIME, "relax", 8, 0),
+            SmartSceneSlot(TimeSlotKind.TIME, "nightlight", 22, 0),
+        ),
+        transition=60,
+        name="My 24hr",
+    )
+    await loaded.runtime_data.async_save_custom_smart_scene(ZONE_ID, schedule, add_to_zone=True)
+    await hass.async_block_till_done()
+    smart_entity = entity_registry.async_get_entity_id(
+        "scene", DOMAIN, f"{GROUP:04x}_smart:test_24hr"
+    )
+    assert smart_entity is not None
+    assert hass.states.get(smart_entity).attributes[ATTR_SCENE_KEY] == "smart:test_24hr"
 
 
 async def _choose(hass: HomeAssistant, entry: MockConfigEntry, scenes: list[str]) -> None:

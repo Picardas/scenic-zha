@@ -59,7 +59,9 @@ blueprint:
       input:
         mimic_scene:
           name: Mimic scene
-          description: Scene key activated on each zone during presence mimic.
+          description: >-
+            Scene key activated on each zone during presence mimic (or choose "Other / custom
+            scene…" to pick any room scene below).
           default: natural_light
           selector:
             select:
@@ -73,6 +75,23 @@ blueprint:
                   value: read
                 - label: Rest
                   value: rest
+                - label: "Other / custom scene…"
+                  value: custom_scene
+        mimic_custom_scene:
+          name: Custom or library scene
+          description: >-
+            Pick any ZHA Scenes scene entity (such as a custom 24hr scene, palette, effect, or
+            saved scene) from one of the rooms; the same scene is activated across all selected
+            mimic rooms.
+          default: ""
+          visible:
+            field: mimic_scene
+            value: custom_scene
+          selector:
+            entity:
+              filter:
+                - integration: zha_scenes
+                  domain: scene
         mimic_min_minutes:
           name: Minimum step interval
           description: Shortest time in minutes before rotating to another zone.
@@ -169,6 +188,11 @@ variables:
   away_delay_minutes: !input away_delay_minutes
   mimic_zones_input: !input mimic_zones
   mimic_scene: !input mimic_scene
+  mimic_custom_scene: !input mimic_custom_scene
+  resolved_key: >-
+    {{ (state_attr(mimic_custom_scene or '', 'scene_key') | default('', true) | string | trim) if mimic_scene == 'custom_scene' else (mimic_scene | default('', true) | string | trim) }}
+  resolved_label: >-
+    {{ (state_attr(mimic_custom_scene or '', 'friendly_name') or mimic_custom_scene or 'custom_scene') if mimic_scene == 'custom_scene' else (mimic_scene | default('', true) | string | trim) }}
   mimic_min_minutes: !input mimic_min_minutes
   mimic_max_minutes: !input mimic_max_minutes
   sunset_offset: !input sunset_offset
@@ -291,9 +315,9 @@ actions:
           {%- for z in mimic_zones_list -%}
             {%- if state_attr(z, 'light_entity_id') is not none -%}
               {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
-              {%- if mimic_scene not in scenes -%}
+              {%- if resolved_key == '' or resolved_key not in scenes -%}
                 {%- set label = state_attr(z, 'friendly_name') or z -%}
-                {%- set ns.items = ns.items + [label ~ ' (' ~ mimic_scene ~ ')'] -%}
+                {%- set ns.items = ns.items + [label ~ ' (' ~ resolved_label ~ ')'] -%}
               {%- endif -%}
             {%- endif -%}
           {%- endfor -%}
@@ -356,7 +380,7 @@ actions:
               {%- for z in mimic_zones_list -%}
                 {%- set light_id = state_attr(z, 'light_entity_id') -%}
                 {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
-                {%- if light_id is not none and is_state(light_id, 'off') and mimic_scene in scenes -%}
+                {%- if light_id is not none and is_state(light_id, 'off') and resolved_key != '' and resolved_key in scenes -%}
                   {%- set ns.items = ns.items + [z] -%}
                 {%- endif -%}
               {%- endfor -%}
@@ -368,7 +392,7 @@ actions:
               sequence:
                 - variables:
                     next_zone: "{{ off_candidates | random }}"
-                    next_scene: "{{ state_attr(next_zone, 'scene_entities')[mimic_scene] }}"
+                    next_scene: "{{ state_attr(next_zone, 'scene_entities')[resolved_key] }}"
                 - action: zha_scenes.activate
                   target:
                     entity_id: "{{ next_scene }}"

@@ -17,6 +17,7 @@ from . import ZhaScenesConfigEntry
 from .const import (
     ATTR_COLOR_PRESET,
     ATTR_DYNAMIC,
+    ATTR_SCENE_KEY,
     ATTR_SPEED,
     SIGNAL_LIBRARY_UPDATED,
     SIGNAL_ZONE_ACTIVATED,
@@ -156,6 +157,7 @@ class ZoneScene(BaseScene):
     """
 
     _attr_has_entity_name = True
+    _unrecorded_attributes = frozenset({ATTR_SCENE_KEY})
 
     def __init__(
         self,
@@ -184,6 +186,7 @@ class ZoneScene(BaseScene):
         else:
             self._attr_name = name
         self._attr_unique_id = _unique_id(zone, key)
+        self._attr_extra_state_attributes = {ATTR_SCENE_KEY: key}
         self.device_entry = async_entity_id_to_device(hass, zone.entity_id)
 
     @property

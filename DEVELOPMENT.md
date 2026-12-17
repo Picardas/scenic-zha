@@ -104,7 +104,9 @@ palette with its own speed animating according to the zone's **Dynamic playback*
 with its firmware default speed and preset 1); the `activate` service can override brightness and
 transition, a palette or effect's speed, `dynamic` for a palette (without changing the switch), and an
 effect's `color_preset` (1 to 4). The scene entities follow the library and the zone setup: scene entities
-of scenes a zone no longer offers are removed, also from the entity registry. Each zone's `ZoneSceneSelect`
+of scenes a zone no longer offers are removed, also from the entity registry. Every `ZoneScene`
+(`scene.py`) exposes an unrecorded `scene_key` attribute so routine blueprints can resolve custom
+scenes across all selected zones. Each zone's `ZoneSceneSelect`
 (`select.py`) also exposes three read-only metadata attributes so routine blueprints only need a single
 `select` entity per zone: `light_entity_id` (resolved from `ZhaScenesManager.zone_light_entity_id`, omitted
 when `None`), `scene_key` (canonical language-independent `ZoneStateRecord.active_key`, omitted when
@@ -537,8 +539,9 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   (`_validate_routine_event_type`, rejecting invalid slugs and reserved Home Assistant event names/prefixes)
   before firing user-configured **Start event** / **End event** notifications from the routine blueprints.
 - **Missing-scene warnings and Repairs (`routine_warnings.py`):** `collect_routine_warnings` inspects loaded
-  ZHA Scenes routine automations against `_BLUEPRINT_SPECS` and each zone's enabled offered scenes, returning
-  per-automation `[{zone_id, zone_name, scene_key, scene_name}]` entries. `dashboard.py` attaches those
+  ZHA Scenes routine automations against `_BLUEPRINT_SPECS` (including `custom_scene` /
+  `mimic_custom_scene` / `after_wake_custom_scene` entity pickers) and each zone's enabled offered
+  scenes, returning per-automation `[{zone_id, zone_name, scene_key, scene_name}]` entries. `dashboard.py` attaches those
   warnings to matching rows in `zha_scenes/subscribe`'s `automations` payload, while
   `sync_routine_repair_issues` creates, updates, and prunes non-persistent `WARNING` Home Assistant Repair
   issues (`routine_missing_scene_<entity_id>`) and `clear_routine_repair_issues` removes them on unload.

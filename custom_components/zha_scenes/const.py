@@ -15,6 +15,7 @@ CONF_USE_DASHBOARD: Final = "use_dashboard"
 
 ATTR_COLOR_PRESET: Final = "color_preset"
 ATTR_DYNAMIC: Final = "dynamic"
+ATTR_SCENE_KEY: Final = "scene_key"
 ATTR_SPEED: Final = "speed"
 
 SERVICE_ACTIVATE: Final = "activate"

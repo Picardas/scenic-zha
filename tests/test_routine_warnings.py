@@ -14,14 +14,29 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
+from custom_components.zha_scenes.models import (
+    CapturedScene,
+    SmartSceneSchedule,
+    SmartSceneSlot,
+    TimeSlotKind,
+)
 from custom_components.zha_scenes.routine_warnings import (
     ROUTINE_WARNING_ISSUE_PREFIX,
     clear_routine_repair_issues,
     collect_routine_warnings,
 )
 
-from .common import SELECT, setup_blueprint_automations, subscribed, ws_events
-from .conftest import GROUP, ZONE_ID
+from .common import (
+    GROUP,
+    SELECT,
+    ZONE_TWO_ID,
+    FakeTransport,
+    setup_blueprint_automations,
+    setup_two_zones,
+    subscribed,
+    ws_events,
+)
+from .conftest import ZONE_ID
 
 pytestmark = pytest.mark.usefixtures("cleanup_automations")
 
@@ -845,3 +860,193 @@ async def test_translated_scene_label_unlinked_filter_and_reload_push(
                 "scene_name": "Nature's colours",
             }
         ]
+
+
+async def test_custom_scene_warnings_lifecycle_and_captured_scene(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Custom 24hr/saved scenes track live renames, disable/remove, blanks, and room adds."""
+    entry, _z1_lamps, _z2_lamps = await setup_two_zones(
+        hass, device_registry, entity_registry, FakeTransport()
+    )
+    manager = entry.runtime_data
+    zone_one_id = str(GROUP)
+    select_one = entity_registry.async_get_entity_id("select", DOMAIN, f"{GROUP:04x}")
+    select_two = entity_registry.async_get_entity_id("select", DOMAIN, f"{int(ZONE_TWO_ID):04x}")
+    assert select_one is not None
+    assert select_two is not None
+
+    base_scenes = ["nightlight", "rest", "relax", "energize", "natural_light"]
+    await manager.async_set_zone_scenes(zone_one_id, base_scenes)
+    await manager.async_set_zone_scenes(ZONE_TWO_ID, base_scenes)
+
+    custom_key = "smart:01JTEST"
+    schedule = SmartSceneSchedule(
+        key=custom_key,
+        slots=(
+            SmartSceneSlot(TimeSlotKind.TIME, "relax", 8, 0),
+            SmartSceneSlot(TimeSlotKind.TIME, "nightlight", 22, 0),
+        ),
+        transition=60,
+        name="My 24hr",
+    )
+    await manager.async_save_custom_smart_scene(zone_one_id, schedule, add_to_zone=True)
+    manager.async_save_captured_scene(
+        zone_one_id,
+        CapturedScene(key="captured:01JCAP", name="Movie night", scene_id=32, lamps={}),
+        is_new=True,
+    )
+    await hass.async_block_till_done()
+
+    custom_entity = entity_registry.async_get_entity_id(
+        "scene", DOMAIN, f"{GROUP:04x}_{custom_key}"
+    )
+    captured_entity = entity_registry.async_get_entity_id(
+        "scene", DOMAIN, f"{GROUP:04x}_captured:01JCAP"
+    )
+    assert custom_entity is not None
+    assert captured_entity is not None
+
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "coming_home.yaml",
+                f"{DOMAIN}/coming_home.yaml",
+                "ch_24",
+                "Coming Custom",
+                {
+                    "zones": [select_one, select_two],
+                    "scene": "custom_scene",
+                    "custom_scene": custom_entity,
+                },
+            ),
+            (
+                "evening_lights.yaml",
+                f"{DOMAIN}/evening_lights.yaml",
+                "ev_24",
+                "Sunset Custom",
+                {
+                    "zones": [select_one, select_two],
+                    "scene": "custom_scene",
+                    "custom_scene": custom_entity,
+                },
+            ),
+            (
+                "away.yaml",
+                f"{DOMAIN}/away.yaml",
+                "aw_24",
+                "Away Custom",
+                {
+                    "mimic_zones": [select_one, select_two],
+                    "mimic_scene": "custom_scene",
+                    "mimic_custom_scene": custom_entity,
+                },
+            ),
+            (
+                "wake_up.yaml",
+                f"{DOMAIN}/wake_up.yaml",
+                "wu_24",
+                "Wake Custom",
+                {
+                    "zones": [select_one, select_two],
+                    "after_wake": "custom_scene",
+                    "after_wake_custom_scene": custom_entity,
+                },
+            ),
+            (
+                "coming_home.yaml",
+                f"{DOMAIN}/coming_home.yaml",
+                "ch_blank",
+                "Coming Blank",
+                {"zones": [select_one, select_two], "scene": "custom_scene", "custom_scene": ""},
+            ),
+            (
+                "coming_home.yaml",
+                f"{DOMAIN}/coming_home.yaml",
+                "ch_cap",
+                "Coming Captured",
+                {
+                    "zones": [select_one, select_two],
+                    "scene": "custom_scene",
+                    "custom_scene": captured_entity,
+                },
+            ),
+        ],
+    )
+    hass.bus.async_fire(EVENT_AUTOMATION_RELOADED)
+    await hass.async_block_till_done()
+
+    expected_zone2 = [
+        {
+            "zone_id": ZONE_TWO_ID,
+            "zone_name": "Zone Two",
+            "scene_key": custom_key,
+            "scene_name": "My 24hr",
+        }
+    ]
+    for auto_id in (
+        "automation.coming_custom",
+        "automation.sunset_custom",
+        "automation.away_custom",
+        "automation.wake_custom",
+    ):
+        assert manager.automation_warnings(auto_id) == expected_zone2
+    assert [w["zone_id"] for w in manager.automation_warnings("automation.coming_blank")] == [
+        zone_one_id,
+        ZONE_TWO_ID,
+    ]
+    assert manager.automation_warnings("automation.coming_captured") == [
+        {
+            "zone_id": ZONE_TWO_ID,
+            "zone_name": "Zone Two",
+            "scene_key": "captured:01JCAP",
+            "scene_name": "Movie night",
+        }
+    ]
+
+    with subscribed(hass) as sub:
+        manager.set_dashboard_automations(
+            [{"entity_id": "automation.coming_custom", "controls": []}]
+        )
+        assert ws_events(sub)[-1]["automations"][0]["warnings"] == expected_zone2
+
+        # Renaming updates WS warning and Repair issue; adding to Zone Two clears them.
+        await manager.async_save_custom_smart_scene(
+            zone_one_id,
+            SmartSceneSchedule(
+                key=custom_key, slots=schedule.slots, transition=60, name="All Day White"
+            ),
+        )
+        await hass.async_block_till_done()
+        assert ws_events(sub)[-1]["automations"][0]["warnings"][0]["scene_name"] == "All Day White"
+        issue = _routine_issues(hass)[f"{ROUTINE_WARNING_ISSUE_PREFIX}automation.coming_custom"]
+        assert issue.translation_placeholders["details"] == "Zone Two (All Day White)"
+
+        await manager.async_set_zone_scenes(ZONE_TWO_ID, [*base_scenes, custom_key])
+        await hass.async_block_till_done()
+        assert "warnings" not in ws_events(sub)[-1]["automations"][0]
+
+    # Disabling or deleting the referenced custom entity warns across all selected zones.
+    entity_registry.async_update_entity(custom_entity, disabled_by=er.RegistryEntryDisabler.USER)
+    await hass.async_block_till_done()
+    assert [w["zone_id"] for w in manager.automation_warnings("automation.coming_custom")] == [
+        zone_one_id,
+        ZONE_TWO_ID,
+    ]
+    assert (
+        manager.automation_warnings("automation.coming_custom")[0]["scene_name"] == "All Day White"
+    )
+
+    entity_registry.async_update_entity(custom_entity, disabled_by=None)
+    await hass.async_block_till_done()
+    assert manager.automation_warnings("automation.coming_custom") == []
+
+    entity_registry.async_remove(custom_entity)
+    await hass.async_block_till_done()
+    assert [w["zone_id"] for w in manager.automation_warnings("automation.coming_custom")] == [
+        zone_one_id,
+        ZONE_TWO_ID,
+    ]
