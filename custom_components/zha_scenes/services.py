@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import re
+from typing import Final
+
 from homeassistant.components.light import ATTR_BRIGHTNESS, ATTR_TRANSITION
 from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN
 from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv, service
 import probatio
 
@@ -14,9 +18,63 @@ from .const import (
     ATTR_DYNAMIC,
     ATTR_SPEED,
     DOMAIN,
+    EVENT_ROUTINE,
     SERVICE_ACTIVATE,
+    SERVICE_FIRE_ROUTINE_EVENT,
     SERVICE_REWRITE_SCENES,
 )
+
+_EVENT_TYPE_RE: Final = re.compile(r"[a-z0-9][a-z0-9_]{0,63}")
+_RESERVED_EVENT_TYPES: Final = frozenset(
+    {
+        "state_changed",
+        "call_service",
+        "service_registered",
+        "service_removed",
+        "core_config_updated",
+        "component_loaded",
+        "time_changed",
+        "zha_event",
+        EVENT_ROUTINE,
+    }
+)
+_RESERVED_EVENT_PREFIXES: Final = (
+    "homeassistant_",
+    "automation_",
+    "script_",
+    "entity_registry_",
+    "device_registry_",
+    "area_registry_",
+    "floor_registry_",
+    "label_registry_",
+    "category_registry_",
+    "config_entry_",
+    "lovelace_",
+    "themes_",
+    "panels_",
+    "user_",
+    "persistent_notifications_",
+    "system_log_",
+    "repairs_",
+    "recorder_",
+    "logbook_",
+)
+
+
+def _validate_routine_event_type(raw: str) -> str:
+    """Validate and normalize a custom routine bus event type."""
+    event_type = raw.strip()
+    if (
+        not _EVENT_TYPE_RE.fullmatch(event_type)
+        or event_type in _RESERVED_EVENT_TYPES
+        or event_type.startswith(_RESERVED_EVENT_PREFIXES)
+    ):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_event_type",
+            translation_placeholders={"event_type": raw},
+        )
+    return event_type
 
 
 def _strict_int(value: object) -> int:
@@ -32,7 +90,7 @@ def _strict_int(value: object) -> int:
 
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
-    """Register `activate` for the zone scenes and `rewrite_scenes` for the zone selects."""
+    """Register ZHA Scenes entity and routine event services."""
     service.async_register_platform_entity_service(
         hass,
         DOMAIN,
@@ -63,4 +121,22 @@ def async_setup_services(hass: HomeAssistant) -> None:
         entity_domain=SELECT_DOMAIN,
         schema=None,
         func="async_rewrite_scenes",
+    )
+
+    async def _async_fire_routine_event(call: ServiceCall) -> None:
+        """Validate and fire a custom routine event on the Home Assistant bus."""
+        event_type = _validate_routine_event_type(call.data["event_type"])
+        event_data = dict(call.data.get("event_data", {}))
+        hass.bus.async_fire(event_type, event_data, context=call.context)
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_FIRE_ROUTINE_EVENT,
+        _async_fire_routine_event,
+        schema=probatio.Schema(
+            {
+                probatio.Required("event_type"): cv.string,
+                probatio.Optional("event_data", default=dict): dict,
+            }
+        ),
     )

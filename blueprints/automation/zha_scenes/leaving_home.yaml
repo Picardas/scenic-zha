@@ -2,7 +2,8 @@ blueprint:
   name: Leaving home
   description: >-
     Turns off selected lights and optional smart plugs/switches after everyone leaves the presence
-    zone for a short delay, and emits a zha_scenes_routine event so other automations can switch off
+    zone for a short delay. Optionally fires a custom Home Assistant Start event configured under
+    Advanced (while keeping internal zha_scenes_routine events) so other automations can switch off
     too.
   domain: automation
   source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/leaving_home.yaml
@@ -63,6 +64,21 @@ blueprint:
               step: 1
               unit_of_measurement: s
               mode: box
+        start_event:
+          name: Start event
+          description: >-
+            Optional Home Assistant event fired when this routine starts. Choose Auto to name it
+            from this automation (<automation_name>_started), or type your own event name.
+          default: "off"
+          selector:
+            select:
+              custom_value: true
+              mode: dropdown
+              options:
+                - label: "Off"
+                  value: "off"
+                - label: "Auto (from automation name)"
+                  value: auto
 
 mode: single
 max_exceeded: silent
@@ -79,6 +95,10 @@ variables:
   turn_off_lights_input: !input turn_off_lights
   switches_input: !input switches
   transition: !input transition
+  auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'zha_scenes' }}"
+  start_event_raw: !input start_event
+  start_event_name: >-
+    {{ '' if start_event_raw in ['', 'off', false, none] else (auto_slug ~ '_started' if start_event_raw == 'auto' else (start_event_raw | string | trim)) }}
 
 actions:
   - variables:
@@ -112,3 +132,16 @@ actions:
       reason: everyone_left
       source: "{{ this.entity_id }}"
       zones: []
+  - if:
+      - condition: template
+        value_template: "{{ start_event_name != '' }}"
+    then:
+      - action: zha_scenes.fire_routine_event
+        continue_on_error: true
+        data:
+          event_type: "{{ start_event_name }}"
+          event_data:
+            source: "{{ this.entity_id }}"
+            automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
+            phase: started
+            reason: everyone_left

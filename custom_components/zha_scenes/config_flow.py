@@ -971,12 +971,16 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         )
         if CONF_ZONES in user_input:
             self._refresh_zones()
-            selected = set(user_input[CONF_ZONES])
-            for zone_id, zone in self._zones.items():
-                if zone_id in selected and palette_id not in zone.palettes:
+            entity_to_zone = self._zone_light_entities()
+            selected_zones = {
+                entity_to_zone[eid] for eid in user_input[CONF_ZONES] if eid in entity_to_zone
+            }
+            for zone_id in entity_to_zone.values():
+                zone = self._zones[zone_id]
+                if zone_id in selected_zones and palette_id not in zone.palettes:
                     zone.palettes.append(palette_id)
                     self._dirty_zone_ids.add(zone_id)
-                elif zone_id not in selected and palette_id in zone.palettes:
+                elif zone_id not in selected_zones and palette_id in zone.palettes:
                     zone.palettes = [pid for pid in zone.palettes if pid != palette_id]
                     self._dirty_zone_ids.add(zone_id)
         return self._async_save()
@@ -1011,11 +1015,11 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                 CONF_SPEED: palette.speed,
                 CONF_BRIGHTNESS: palette.colors[0].brightness,
             }
-        if self._zones:
+        if entity_to_zone := self._zone_light_entities():
             schema = schema.extend(
                 {
-                    probatio.Optional(CONF_ZONES): SelectSelector(
-                        SelectSelectorConfig(options=self._zone_options(), multiple=True)
+                    probatio.Optional(CONF_ZONES): EntitySelector(
+                        EntitySelectorConfig(include_entities=list(entity_to_zone), multiple=True)
                     )
                 }
             )
@@ -1023,7 +1027,9 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                 []
                 if palette is None
                 else [
-                    zid for zid, zone in self._zones.items() if palette.palette_id in zone.palettes
+                    entity_id
+                    for entity_id, zid in entity_to_zone.items()
+                    if palette.palette_id in self._zones[zid].palettes
                 ]
             )
         return self.async_show_form(
@@ -1282,6 +1288,16 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         for zone_id, zone in current_zones.items():
             if zone_id not in self._dirty_zone_ids and zone_id not in self._deleted_zone_ids:
                 self._zones[zone_id] = zone
+
+    @callback
+    def _zone_light_entities(self) -> dict[str, str]:
+        """Return `{entity_id: zone_id}` for zones whose light entity resolves."""
+        registry = er.async_get(self.hass)
+        return {
+            entity_id: zone.zone_id
+            for zone in self._zones.values()
+            if (entity_id := er.async_resolve_entity_id(registry, zone.entity_id)) is not None
+        }
 
     @callback
     def _zone_options(self) -> list[SelectOptionDict]:

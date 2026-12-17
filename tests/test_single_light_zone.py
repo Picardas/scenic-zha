@@ -93,13 +93,8 @@ async def test_entities_on_the_lamp_device(
     loaded: MockConfigEntry,
     group_device: dr.DeviceEntry,
     lamp_light: er.RegistryEntry,
-    device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    service_device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, "service"), loaded.entry_id
-    )
-    assert service_device is not None
     entities = {
         entity.unique_id: (entity.entity_id, entity.device_id)
         for entity in er.async_entries_for_config_entry(entity_registry, loaded.entry_id)
@@ -109,7 +104,6 @@ async def test_entities_on_the_lamp_device(
         assert entities.pop(f"dd92_{key}") == (f"scene.zone_group_{key}", group_device.id)
         assert entities.pop(f"{IEEE}_{key}") == (f"scene.lamp_01_{key}", lamp_light.device_id)
     assert entities == {
-        f"{DOMAIN}_routine": ("event.zha_scenes_routine", service_device.id),
         "dd92": (SELECT, group_device.id),
         "dd92_dynamic": ("switch.zone_group_dynamic_playback", group_device.id),
         "dd92_custom:a": ("scene.zone_group_custom_a", group_device.id),

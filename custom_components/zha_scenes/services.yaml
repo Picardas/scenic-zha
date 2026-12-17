@@ -40,3 +40,15 @@ rewrite_scenes:
     entity:
       integration: zha_scenes
       domain: select
+
+fire_routine_event:
+  fields:
+    event_type:
+      required: true
+      example: evening_lights_started
+      selector:
+        text:
+    event_data:
+      required: false
+      selector:
+        object:

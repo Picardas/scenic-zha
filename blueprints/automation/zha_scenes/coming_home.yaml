@@ -2,9 +2,10 @@ blueprint:
   name: Coming home
   description: >-
     Turns currently-off ZHA Scenes zones (and optional smart plugs/switches) on to your chosen scene
-    when someone arrives home from your sunset offset through the night, and emits a
-    zha_scenes_routine evening/started event so other automations can follow along. Supports leaving
-    zones empty to control only switches or act purely as an event source.
+    when someone arrives home from your sunset offset through the night. Optionally fires a custom
+    Home Assistant Start event configured under Advanced (while keeping internal
+    zha_scenes_routine events). Supports leaving zones empty to control only switches or act
+    purely as an event source.
   domain: automation
   source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/coming_home.yaml
   homeassistant:
@@ -87,6 +88,21 @@ blueprint:
               step: 1
               unit_of_measurement: s
               mode: box
+        start_event:
+          name: Start event
+          description: >-
+            Optional Home Assistant event fired when this routine starts. Choose Auto to name it
+            from this automation (<automation_name>_started), or type your own event name.
+          default: "off"
+          selector:
+            select:
+              custom_value: true
+              mode: dropdown
+              options:
+                - label: "Off"
+                  value: "off"
+                - label: "Auto (from automation name)"
+                  value: auto
 
 mode: single
 max_exceeded: silent
@@ -104,6 +120,10 @@ variables:
   switches_input: !input switches
   sunset_offset: !input sunset_offset
   transition: !input transition
+  auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'zha_scenes' }}"
+  start_event_raw: !input start_event
+  start_event_name: >-
+    {{ '' if start_event_raw in ['', 'off', false, none] else (auto_slug ~ '_started' if start_event_raw == 'auto' else (start_event_raw | string | trim)) }}
 
 conditions:
   - condition: template
@@ -195,6 +215,19 @@ actions:
           reason: "{{ trig_id }}"
           source: "{{ this.entity_id }}"
           zones: "{{ zones_list }}"
+      - if:
+          - condition: template
+            value_template: "{{ start_event_name != '' }}"
+        then:
+          - action: zha_scenes.fire_routine_event
+            continue_on_error: true
+            data:
+              event_type: "{{ start_event_name }}"
+              event_data:
+                source: "{{ this.entity_id }}"
+                automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
+                phase: started
+                reason: "{{ trig_id }}"
       - if:
           - condition: template
             value_template: "{{ missing_scene_details | length > 0 }}"

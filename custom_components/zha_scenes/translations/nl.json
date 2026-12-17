@@ -314,29 +314,6 @@
     }
   },
   "entity": {
-    "event": {
-      "routine": {
-        "name": "Routine",
-        "state_attributes": {
-          "event_type": {
-            "state": {
-              "at_sunset": "Bij zonsondergang",
-              "coming_home": "Thuiskomen",
-              "leaving_home": "Huis verlaten",
-              "goodnight_started": "Slapen gestart",
-              "goodnight_lights_off": "Slapen lampen uit",
-              "goodnight_finished": "Slapen voltooid",
-              "wake_up_started": "Wakker worden gestart",
-              "wake_up_finished": "Wakker worden voltooid",
-              "wake_up_cancelled": "Wakker worden geannuleerd",
-              "away_started": "Aanwezigheid nabootsen gestart",
-              "away_lights_off": "Aanwezigheid nabootsen lampen uit",
-              "away_finished": "Aanwezigheid nabootsen voltooid"
-            }
-          }
-        }
-      }
-    },
     "scene": {
       "adrift": {
         "name": "Op drift"
@@ -844,6 +821,9 @@
     },
     "invalid_smart_slot": {
       "message": "Schemascèneslot {scene} is niet beschikbaar of kan niet in een schema worden gebruikt."
+    },
+    "invalid_event_type": {
+      "message": "\"{event_type}\" is geen geldige eigen gebeurtenisnaam of is gereserveerd door Home Assistant."
     }
   },
   "services": {
@@ -876,6 +856,20 @@
     "rewrite_scenes": {
       "name": "Scènes opnieuw schrijven",
       "description": "Schrijft de scènes van de zone opnieuw naar de lampen, elk bij de volgende activering. Gebruik dit als scènes op een andere manier uit de lampen zijn verwijderd."
+    },
+    "fire_routine_event": {
+      "name": "Routinegebeurtenis verzenden",
+      "description": "Verzendt een gevalideerde eigen Home Assistant-busgebeurtenis vanuit een ZHA Scenes-routine.",
+      "fields": {
+        "event_type": {
+          "name": "Gebeurtenistype",
+          "description": "Eigen gebeurtenisnaam met kleine letters, cijfers en underscores (maximaal 64 tekens). Gereserveerde Home Assistant-gebeurtenisnamen worden geweigerd."
+        },
+        "event_data": {
+          "name": "Gebeurtenisgegevens",
+          "description": "Optioneel object met extra gegevensvelden op de busgebeurtenis."
+        }
+      }
     }
   },
   "issues": {

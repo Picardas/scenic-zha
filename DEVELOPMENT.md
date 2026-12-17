@@ -69,9 +69,8 @@ custom_components/zha_scenes/
   scene.py            one scene entity per smart/standard/saved scene, effect and palette offered
   select.py           one select entity per zone
   switch.py           one dynamic playback switch per zone
-  event.py            `event.zha_scenes_routine` entity translating `zha_scenes_routine` bus events
   routine_warnings.py proactive missing-scene checks for routine blueprints and Home Assistant Repairs sync
-  services.py         `activate` on the scene entities, `rewrite_scenes` on the select entities
+  services.py         `activate` on scene entities, `rewrite_scenes` on select entities, `fire_routine_event`
   dashboard_store.py  store key `fork_dashboard` layout and linked automation parsing and normalization
   dashboard.py        static frontend assets, umbrella detection, WS API
   icons.json          entity and service icon mappings
@@ -534,10 +533,9 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
 
 ## Routine events and Repairs
 
-- **`event.zha_scenes_routine` (`event.py`):** `RoutineEventEntity` subscribes to `zha_scenes_routine` bus
-  events and maps them through `resolve_routine_event_type` to the 12 `ROUTINE_EVENT_TYPES`. For
-  `("evening", "started")`, it resolves `coming_home` when `reason == "arrival"` or when `reason != "sunset"`
-  and `blueprint_in_automation` identifies `coming_home.yaml`; otherwise it emits `at_sunset`.
+- **Custom routine events (`services.py`):** `zha_scenes.fire_routine_event` validates custom event names
+  (`_validate_routine_event_type`, rejecting invalid slugs and reserved Home Assistant event names/prefixes)
+  before firing user-configured **Start event** / **End event** notifications from the routine blueprints.
 - **Missing-scene warnings and Repairs (`routine_warnings.py`):** `collect_routine_warnings` inspects loaded
   ZHA Scenes routine automations against `_BLUEPRINT_SPECS` and each zone's enabled offered scenes, returning
   per-automation `[{zone_id, zone_name, scene_key, scene_name}]` entries. `dashboard.py` attaches those

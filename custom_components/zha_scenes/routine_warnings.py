@@ -18,7 +18,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 
-from .const import DOMAIN, EVENT_ROUTINE, SERVICE_ACTIVATE
+from .const import DOMAIN, EVENT_ROUTINE, SERVICE_ACTIVATE, SERVICE_FIRE_ROUTINE_EVENT
 from .models import ZoneConfig
 
 if TYPE_CHECKING:
@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
 ROUTINE_WARNING_ISSUE_PREFIX: Final = "routine_missing_scene_"
 _ACTIVATE_ACTION: Final = f"{DOMAIN}.{SERVICE_ACTIVATE}"
+_FIRE_EVENT_ACTION: Final = f"{DOMAIN}.{SERVICE_FIRE_ROUTINE_EVENT}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,8 +73,8 @@ def _config_references_zha_scenes(node: object) -> bool:
     if isinstance(node, Mapping):
         if (
             node.get("event") == EVENT_ROUTINE
-            or node.get("action") == _ACTIVATE_ACTION
-            or node.get("service") == _ACTIVATE_ACTION
+            or node.get("action") in (_ACTIVATE_ACTION, _FIRE_EVENT_ACTION)
+            or node.get("service") in (_ACTIVATE_ACTION, _FIRE_EVENT_ACTION)
         ):
             return True
         return any(_config_references_zha_scenes(value) for value in node.values())

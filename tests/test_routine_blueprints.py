@@ -24,7 +24,7 @@ from homeassistant.const import (
     STATE_ON,
 )
 from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.sun import get_astral_event_next
 from homeassistant.setup import async_setup_component
 from homeassistant.util import yaml as yaml_util
@@ -35,7 +35,12 @@ from pytest_homeassistant.common import (
     async_mock_service,
 )
 
-from custom_components.zha_scenes.const import DOMAIN, SERVICE_ACTIVATE
+from custom_components.zha_scenes.const import (
+    DOMAIN,
+    SERVICE_ACTIVATE,
+    SERVICE_FIRE_ROUTINE_EVENT,
+)
+from custom_components.zha_scenes.services import async_setup_services
 
 from .common import AUTO_BP_DIR, setup_blueprint_automations
 
@@ -2512,3 +2517,247 @@ async def test_bedtime_missing_scene_warning_emits_before_fade_finishes(
 
     assert [e.data["phase"] for e in events] == ["started"]
     assert len(log_calls) == 1
+
+
+async def test_fire_routine_event_service_validation(hass: HomeAssistant) -> None:
+    """fire_routine_event fires valid custom slugs and rejects invalid or reserved names."""
+    async_setup_services(hass)
+    captured = async_capture_events(hass, "christmas_tree_on")
+
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_FIRE_ROUTINE_EVENT,
+        {"event_type": "  christmas_tree_on  ", "event_data": {"phase": "started"}},
+        blocking=True,
+    )
+    assert len(captured) == 1
+    assert captured[0].data == {"phase": "started"}
+
+    for bad_name in (
+        "",
+        "Bad_Event",
+        "my.event",
+        "a" * 65,
+        "state_changed",
+        "homeassistant_started",
+        "automation_reloaded",
+        "zha_scenes_routine",
+    ):
+        with pytest.raises(ServiceValidationError) as exc_info:
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_FIRE_ROUTINE_EVENT,
+                {"event_type": bad_name},
+                blocking=True,
+            )
+        assert exc_info.value.translation_key == "invalid_event_type"
+
+
+async def test_single_phase_blueprints_custom_start_events(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Single-phase blueprints respect off, auto, and custom Start event settings."""
+    async_setup_services(hass)
+    await hass.config.async_set_time_zone("UTC")
+    freezer.move_to(datetime(2026, 12, 15, 16, 0, 0, tzinfo=UTC))
+    hass.states.async_set("zone.home", "1")
+    hass.states.async_set("light.hall", STATE_ON)
+    _set_zone(
+        hass,
+        "select.living_scene",
+        "light.living",
+        "living",
+        light_state=STATE_OFF,
+        keys=("natural_light",),
+    )
+    _mock_stateful_activate(
+        hass,
+        {
+            "scene.living_natural_light": (
+                "select.living_scene",
+                "light.living",
+                "living",
+                "natural_light",
+            )
+        },
+    )
+    async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+
+    auto_evening = async_capture_events(hass, "evening_lights_started")
+    auto_coming = async_capture_events(hass, "coming_home_started")
+    custom_leaving = async_capture_events(hass, "christmas_tree_on")
+    routine_events = _capture_routine_events(hass)
+
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "evening_lights.yaml",
+                f"{DOMAIN}/evening_lights.yaml",
+                "ev_off",
+                "Evening Off",
+                {"zones": ["select.living_scene"], "start_event": "off"},
+            ),
+            (
+                "evening_lights.yaml",
+                f"{DOMAIN}/evening_lights.yaml",
+                "ev_auto",
+                "Evening Lights",
+                {"zones": ["select.living_scene"], "start_event": "auto"},
+            ),
+            (
+                "coming_home.yaml",
+                f"{DOMAIN}/coming_home.yaml",
+                "ch_auto",
+                "Coming Home",
+                {"zones": ["select.living_scene"], "start_event": "auto"},
+            ),
+            (
+                "leaving_home.yaml",
+                f"{DOMAIN}/leaving_home.yaml",
+                "lh_custom",
+                "Leaving Home",
+                {"turn_off_lights": ["light.hall"], "start_event": "christmas_tree_on"},
+            ),
+        ],
+    )
+
+    await _trigger(hass, "automation.evening_off")
+    assert auto_evening == []
+    await _trigger(hass, "automation.evening_lights")
+    await _trigger(hass, "automation.coming_home")
+    await _trigger(hass, "automation.leaving_home")
+
+    assert len(auto_evening) == 1
+    assert auto_evening[0].data == {
+        "source": "automation.evening_lights",
+        "automation": "Evening Lights",
+        "phase": "started",
+        "reason": "manual",
+    }
+    assert len(auto_coming) == 1
+    assert auto_coming[0].data["phase"] == "started"
+    assert len(custom_leaving) == 1
+    assert custom_leaving[0].data["reason"] == "everyone_left"
+    assert len(routine_events) == 4
+
+
+async def test_multi_phase_blueprints_start_and_end_events(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Multi-phase blueprints fire start/end events and never abort on invalid event names."""
+    async_setup_services(hass)
+    await hass.config.async_set_time_zone("UTC")
+    freezer.move_to(datetime(2026, 12, 14, 18, 0, 0, tzinfo=UTC))
+    hass.states.async_set("sun.sun", "below_horizon", {"next_setting": "2026-12-15T16:30:00+00:00"})
+    hass.states.async_set("zone.home", "1")
+    hass.states.async_set("light.kitchen", STATE_ON)
+    _set_zone(hass, "select.bedroom_scene", "light.bedroom", "bedroom", light_state=STATE_OFF)
+    _set_zone(
+        hass,
+        "select.living_scene",
+        "light.living",
+        "living",
+        light_state=STATE_OFF,
+        keys=("relax",),
+    )
+    _mock_stateful_activate(
+        hass,
+        {
+            **{
+                f"scene.bedroom_{k}": ("select.bedroom_scene", "light.bedroom", "bedroom", k)
+                for k in ("nightlight", "rest", "relax", "energize", "natural_light")
+            },
+            "scene.living_relax": ("select.living_scene", "light.living", "living", "relax"),
+        },
+    )
+    off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+
+    wake_started = async_capture_events(hass, "wake_up_started")
+    wake_ended = async_capture_events(hass, "wake_up_ended")
+    sleep_ended = async_capture_events(hass, "christmas_tree_off")
+    away_started = async_capture_events(hass, "mimic_presence_started")
+    away_ended = async_capture_events(hass, "mimic_presence_ended")
+
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "wake_up.yaml",
+                f"{DOMAIN}/wake_up.yaml",
+                "wu_events",
+                "Wake Up",
+                {
+                    "zones": ["select.bedroom_scene"],
+                    "fade_minutes": 5,
+                    "start_event": "auto",
+                    "end_event": "auto",
+                },
+            ),
+            (
+                "bedtime.yaml",
+                f"{DOMAIN}/bedtime.yaml",
+                "bed_events",
+                "Go To Sleep",
+                {
+                    "lights": ["light.kitchen"],
+                    "fade_minutes": 0,
+                    "nightlight_minutes": 0,
+                    "start_event": "state_changed",
+                    "end_event": "christmas_tree_off",
+                },
+            ),
+            (
+                "away.yaml",
+                f"{DOMAIN}/away.yaml",
+                "away_events",
+                "Mimic Presence",
+                {
+                    "mimic_zones": ["select.living_scene"],
+                    "mimic_scene": "relax",
+                    "bedtime": "23:00:00",
+                    "start_event": "auto",
+                    "end_event": "auto",
+                },
+            ),
+        ],
+    )
+
+    await hass.services.async_call(
+        AUTOMATION_DOMAIN,
+        "trigger",
+        {ATTR_ENTITY_ID: "automation.wake_up", "skip_condition": False},
+        blocking=False,
+    )
+    await _settle()
+    await _advance(hass, freezer, timedelta(seconds=2))
+    for secs in (120, 90, 90):
+        await _advance(hass, freezer, timedelta(seconds=secs))
+    assert len(wake_started) == 1
+    assert len(wake_ended) == 1
+    assert wake_ended[0].data["phase"] == "ended"
+
+    await _trigger(hass, "automation.go_to_sleep")
+    assert len(off_calls) == 1
+    assert len(sleep_ended) == 1
+    assert sleep_ended[0].data["phase"] == "ended"
+
+    hass.states.async_set("zone.home", "0")
+    await hass.services.async_call(
+        AUTOMATION_DOMAIN,
+        "trigger",
+        {ATTR_ENTITY_ID: "automation.mimic_presence", "skip_condition": False},
+        blocking=False,
+    )
+    await _settle()
+    await _advance(hass, freezer, timedelta(seconds=2))
+    hass.states.async_set("zone.home", "1")
+    await _settle()
+    assert len(away_started) == 1
+    assert len(away_ended) == 1
+    assert away_ended[0].data == {
+        "source": "automation.mimic_presence",
+        "automation": "Mimic Presence",
+        "phase": "ended",
+        "reason": "someone_home",
+    }

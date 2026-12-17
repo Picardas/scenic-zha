@@ -314,29 +314,6 @@
     }
   },
   "entity": {
-    "event": {
-      "routine": {
-        "name": "Routine",
-        "state_attributes": {
-          "event_type": {
-            "state": {
-              "at_sunset": "At sunset",
-              "coming_home": "Coming home",
-              "leaving_home": "Leaving home",
-              "goodnight_started": "Go to sleep started",
-              "goodnight_lights_off": "Go to sleep lights off",
-              "goodnight_finished": "Go to sleep finished",
-              "wake_up_started": "Wake up started",
-              "wake_up_finished": "Wake up finished",
-              "wake_up_cancelled": "Wake up cancelled",
-              "away_started": "Mimic presence started",
-              "away_lights_off": "Mimic presence lights off",
-              "away_finished": "Mimic presence finished"
-            }
-          }
-        }
-      }
-    },
     "scene": {
       "adrift": {
         "name": "Adrift"
@@ -844,6 +821,9 @@
     },
     "invalid_smart_slot": {
       "message": "Smart scene slot {scene} is not available or cannot be used in a schedule."
+    },
+    "invalid_event_type": {
+      "message": "\"{event_type}\" is not a valid custom event name or is reserved by Home Assistant."
     }
   },
   "services": {
@@ -876,6 +856,20 @@
     "rewrite_scenes": {
       "name": "Rewrite scenes",
       "description": "Writes the zone's scenes to the lamps again, each on its next activation. Use it when scenes were removed from the lamps by other means."
+    },
+    "fire_routine_event": {
+      "name": "Fire routine event",
+      "description": "Fires a validated custom Home Assistant bus event from a ZHA Scenes routine.",
+      "fields": {
+        "event_type": {
+          "name": "Event type",
+          "description": "Custom event name using lowercase letters, digits and underscores (max 64 characters). Reserved Home Assistant event names are rejected."
+        },
+        "event_data": {
+          "name": "Event data",
+          "description": "Optional dictionary of extra payload fields included on the bus event."
+        }
+      }
     }
   },
   "issues": {

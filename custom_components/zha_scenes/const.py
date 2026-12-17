@@ -18,6 +18,7 @@ ATTR_DYNAMIC: Final = "dynamic"
 ATTR_SPEED: Final = "speed"
 
 SERVICE_ACTIVATE: Final = "activate"
+SERVICE_FIRE_ROUTINE_EVENT: Final = "fire_routine_event"
 SERVICE_REWRITE_SCENES: Final = "rewrite_scenes"
 
 EVENT_ROUTINE: Final = "zha_scenes_routine"

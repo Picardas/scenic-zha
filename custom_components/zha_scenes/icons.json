@@ -1,10 +1,5 @@
 {
   "entity": {
-    "event": {
-      "routine": {
-        "default": "mdi:calendar-clock"
-      }
-    },
     "select": {
       "dynamic_scene": {
         "default": "mdi:palette"
@@ -25,6 +20,9 @@
     },
     "rewrite_scenes": {
       "service": "mdi:database-refresh"
+    },
+    "fire_routine_event": {
+      "service": "mdi:broadcast"
     }
   }
 }

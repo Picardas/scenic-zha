@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.selector import EntitySelector
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 
@@ -644,10 +645,13 @@ async def test_custom_palette_zone_assignment(
     assert await hass.config_entries.async_setup(entry.entry_id)
 
     result = await _menu(hass, entry, "add_palette")
-    assert [o["value"] for o in schema_field(result, "zones").config["options"]] == [
-        ZONE_ID,
-        ZONE_TWO_ID,
-    ]
+    zones_field = schema_field(result, "zones")
+    assert isinstance(zones_field, EntitySelector)
+    assert zones_field.config["include_entities"] == ["light.zone_group", "light.zone_two"]
+    assert zones_field.config["multiple"] is True
+    serialized_entity = zones_field.serialize()["selector"]["entity"]
+    assert serialized_entity["include_entities"] == ["light.zone_group", "light.zone_two"]
+    assert serialized_entity["multiple"] is True
     assert get_schema_suggested_value(result["data_schema"].schema, "zones") == []
     # concurrent edit on an untouched zone is preserved when creating the palette
     entry.runtime_data.async_save_captured_scene(
@@ -662,7 +666,7 @@ async def test_custom_palette_zone_assignment(
             "colors": "#ff0000,#00ff00",
             "speed": 0.4,
             "brightness": 50,
-            "zones": [ZONE_TWO_ID],
+            "zones": ["light.zone_two"],
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -678,7 +682,7 @@ async def test_custom_palette_zone_assignment(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"palette": created.palette_id}
     )
-    assert get_schema_suggested_value(result["data_schema"].schema, "zones") == [ZONE_TWO_ID]
+    assert get_schema_suggested_value(result["data_schema"].schema, "zones") == ["light.zone_two"]
     shown_colors = get_schema_suggested_value(result["data_schema"].schema, "colors")
     entry.runtime_data.async_save_captured_scene(
         ZONE_TWO_ID,
@@ -692,7 +696,7 @@ async def test_custom_palette_zone_assignment(
             "colors": shown_colors,
             "speed": 0.4,
             "brightness": 50,
-            "zones": [ZONE_ID],
+            "zones": ["light.zone_group"],
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY

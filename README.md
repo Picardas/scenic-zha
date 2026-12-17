@@ -233,8 +233,9 @@ across timezone/DST changes). Each routine only needs your zones' ZHA Scenes `se
 expose `light_entity_id`, `scene_key` and `scene_entities`), sets schedule times directly with a clock
 picker (optional dashboard `input_datetime`/`time` helpers live under **Advanced**), includes a
 **Switches / plugs (optional)** selector on **At sunset**, **Coming home**, **Leaving home**, and **Go to
-sleep** so smart plugs or switch entities can follow directly without a second automation, and fires both the
-native `event.zha_scenes_routine` entity and `zha_scenes_routine` bus events for follow-up automations.
+sleep** so smart plugs or switch entities can follow directly without a second automation, and can
+fire optional custom Home Assistant bus events (configured via **Start event** / **End event** under
+**Advanced**, alongside internal `zha_scenes_routine` bus events) for follow-up automations.
 
 **Missing-scene warnings:** if a routine targets a room that is missing a required scene (for example
 `Nightlight`, `Rest`, `Relax` or `Energize` — plus `Natural light` when **After sunrise finishes** is set to
@@ -310,58 +311,42 @@ live under **Advanced**).
 
 [![Open your Home Assistant instance and show the blueprint import dialog with the Mimic presence blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/away.yaml)
 
-### Routine events (`event.zha_scenes_routine` & `zha_scenes_routine`)
+### Routine events
 
 For smart plugs and accent switches, the simplest option is the **Switches / plugs (optional)** picker built
 directly into **At sunset**, **Coming home**, **Leaving home**, and **Go to sleep**.
 
-For any other follow-up automation, ZHA Scenes exposes a native Home Assistant **`event.zha_scenes_routine`**
-entity so you can pick routine milestones in the automation UI with **zero YAML**: add an **Event received**
-(`event.received`) trigger on `event.zha_scenes_routine` and pick the desired event type(s) directly in the UI
-(this fires on the very first milestone, handles repeated runs of the same routine, and ignores `unavailable`
-restart/reload transitions automatically). If you use a **State** trigger instead, leave the trigger's
-**Attribute** field empty, ignore transitions from `unavailable` only (e.g. `not_from: unavailable` — not
-`unknown`, which is the initial state before the first event), and add a **State** condition with **Attribute**
-set to `event_type`. Supported `event_type` values: `at_sunset`, `coming_home`, `leaving_home`, `goodnight_*`
-(`goodnight_started`, `goodnight_lights_off`, `goodnight_finished`), `wake_up_*` (`wake_up_started`,
-`wake_up_finished`, `wake_up_cancelled`), and `away_*` (`away_started`, `away_lights_off`, `away_finished`).
+For any other follow-up automation, all six routine blueprints provide a **Start event** selector under
+**Advanced** — and **Wake up with light**, **Go to sleep**, and **Mimic presence** also provide an **End
+event** selector — with three options:
 
-Under the hood, every routine blueprint also fires manual Home Assistant bus events of type
-`zha_scenes_routine` with a consistent payload:
+- **Off** (default): no extra custom event is fired.
+- **Auto (from automation name)**: fires `<automation_name>_started` / `<automation_name>_ended` derived
+  from the automation's name (for example `evening_lights_started` or `go_to_sleep_ended`).
+- **Custom name**: type any lowercase slug (`[a-z0-9][a-z0-9_]*`, max 64 characters; reserved Home
+  Assistant event names are rejected by `zha_scenes.fire_routine_event`).
 
-| Field | Values |
-| --- | --- |
-| `routine` | `wake_up`, `evening`, `goodnight`, `leaving`, `away` |
-| `phase` | `started`, `lights_off`, `finished`, `cancelled` |
-| `reason` | `schedule`, `sunset`, `arrival`, `manual`, `everyone_left`, `restart`, `someone_home` |
-| `source` | Entity ID of the automation that emitted the event |
-| `zones` | List of `select.*` zone entity IDs involved (may be `[]`) |
+Each custom event carries `{ source, automation, phase, reason }` in `event_data`. Under the hood, every
+routine blueprint also continues firing internal `zha_scenes_routine` bus events (`routine`, `phase`,
+`reason`, `source`, `zones`).
 
 #### Example: linking a smart plug or accent lamp
 
-Listen for `evening/started` to switch a smart plug on in the evening, and `goodnight/lights_off` or
-`leaving/started` to switch it off:
+Enable **Auto (from automation name)** for **Start event** on your *At sunset* automation (producing
+`evening_lights_started`) and for **End event** on *Go to sleep* (`go_to_sleep_ended`), plus **Start event**
+on *Leaving home* (`leaving_home_started`), then listen for those events:
 
 ```yaml
 alias: Accent plug follows lighting routines
 triggers:
   - trigger: event
-    event_type: zha_scenes_routine
-    event_data:
-      routine: evening
-      phase: started
+    event_type: evening_lights_started
     id: turn_on
   - trigger: event
-    event_type: zha_scenes_routine
-    event_data:
-      routine: goodnight
-      phase: lights_off
+    event_type: go_to_sleep_ended
     id: turn_off
   - trigger: event
-    event_type: zha_scenes_routine
-    event_data:
-      routine: leaving
-      phase: started
+    event_type: leaving_home_started
     id: turn_off
 actions:
   - if:
