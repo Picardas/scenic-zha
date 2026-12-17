@@ -259,6 +259,29 @@
     }
   },
   "entity": {
+    "event": {
+      "routine": {
+        "name": "Routine",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "at_sunset": "Bij zonsondergang",
+              "coming_home": "Thuiskomen",
+              "leaving_home": "Huis verlaten",
+              "goodnight_started": "Slapen gestart",
+              "goodnight_lights_off": "Slapen lampen uit",
+              "goodnight_finished": "Slapen voltooid",
+              "wake_up_started": "Wakker worden gestart",
+              "wake_up_finished": "Wakker worden voltooid",
+              "wake_up_cancelled": "Wakker worden geannuleerd",
+              "away_started": "Aanwezigheid nabootsen gestart",
+              "away_lights_off": "Aanwezigheid nabootsen lampen uit",
+              "away_finished": "Aanwezigheid nabootsen voltooid"
+            }
+          }
+        }
+      }
+    },
     "scene": {
       "adrift": {
         "name": "Op drift"
@@ -798,6 +821,12 @@
     "rewrite_scenes": {
       "name": "Scènes opnieuw schrijven",
       "description": "Schrijft de scènes van de zone opnieuw naar de lampen, elk bij de volgende activering. Gebruik dit als scènes op een andere manier uit de lampen zijn verwijderd."
+    }
+  },
+  "issues": {
+    "routine_missing_scenes": {
+      "title": "ZHA Scenes-routine mist scènes in {automation}",
+      "description": "Sommige ingestelde kamers missen scènes die nodig zijn voor **{automation}**: {details}.\n\nOpen de scène-instellingen van de kamer in ZHA Scenes om de ontbrekende scènes toe te voegen (of pas de automatisering aan); deze waarschuwing verdwijnt dan vanzelf."
     }
   }
 }

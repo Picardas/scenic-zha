@@ -619,7 +619,14 @@
       },
       zone_scenes: Object.fromEntries(zones.map((z) => [String(z.zone_id), JSON.parse(JSON.stringify(z.scenes))])),
       automations: [
-        { entity_id: "automation.wake_up", controls: ["input_datetime.wake_up_time"], config_id: "1797200000001" },
+        {
+          entity_id: "automation.wake_up",
+          controls: ["input_datetime.wake_up_time"],
+          config_id: "1797200000001",
+          warnings: [
+            { zone_id: "1003", zone_name: "Bedroom", scene_key: "nightlight", scene_name: "Nightlight" },
+          ],
+        },
         { entity_id: "automation.evening_lights", controls: ["time.quiet_hours_start", "select.away_mode", "number.fade_seconds", "input_number.unavailable_slider"], config_id: "1797200000002" },
         { entity_id: "script.goodnight", controls: ["input_number.nightlight_minutes"], config_id: "goodnight" },
         { entity_id: "automation.away_presence", controls: [], config_id: "1797200000005" },
@@ -1177,6 +1184,11 @@
           if (!Array.isArray(msg.automations) || msg.automations.length > 50) {
             throw { code: "invalid_format", message: "automations must be a list of at most 50 entries" };
           }
+          const prevWarningsById = new Map(
+            (window.sharedData.automations || [])
+              .filter((a) => Array.isArray(a?.warnings) && a.warnings.length > 0)
+              .map((a) => [a.entity_id, JSON.parse(JSON.stringify(a.warnings))]),
+          );
           const next = [];
           const seenRows = new Set();
           const ALLOWED_ROW_KEYS = new Set(["entity_id", "controls"]);
@@ -1208,7 +1220,10 @@
               controls.push(ctrlId);
             }
             const configId = resolveConfigId(entityId);
-            next.push(configId ? { entity_id: entityId, controls, config_id: configId } : { entity_id: entityId, controls });
+            const entry = configId ? { entity_id: entityId, controls, config_id: configId } : { entity_id: entityId, controls };
+            const prevWarnings = prevWarningsById.get(entityId);
+            if (prevWarnings) entry.warnings = prevWarnings;
+            next.push(entry);
           }
           window.sharedData.automations = next;
           setTimeout(window.publishShared, 0);

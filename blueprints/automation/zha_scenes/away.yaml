@@ -243,6 +243,32 @@ actions:
         value_template: "{{ mimic_zones_list | length == 0 or not (in_evening_window | bool(false)) }}"
     then:
       - stop: No mimic zones configured or outside evening window
+  - variables:
+      missing_scene_details: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- if mimic_scene is string and mimic_scene | trim != '' -%}
+          {%- for z in mimic_zones_list -%}
+            {%- if state_attr(z, 'light_entity_id') is not none -%}
+              {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
+              {%- if mimic_scene not in scenes -%}
+                {%- set label = state_attr(z, 'friendly_name') or z -%}
+                {%- set ns.items = ns.items + [label ~ ' (' ~ mimic_scene ~ ')'] -%}
+              {%- endif -%}
+            {%- endif -%}
+          {%- endfor -%}
+        {%- endif -%}
+        {{ ns.items | join('; ') }}
+  - if:
+      - condition: template
+        value_template: "{{ missing_scene_details | length > 0 }}"
+    then:
+      - action: system_log.write
+        continue_on_error: true
+        data:
+          level: warning
+          logger: custom_components.zha_scenes.blueprints
+          message: >-
+            {{ this.attributes.friendly_name | default(this.entity_id, true) }}: missing required ZHA Scenes ({{ missing_scene_details }})
   - event: zha_scenes_routine
     event_data:
       routine: away

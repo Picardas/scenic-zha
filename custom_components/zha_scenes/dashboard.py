@@ -1769,14 +1769,16 @@ def _subscribe_payload(manager: ZhaScenesManager) -> dict[str, Any]:
         ]
         for zone_id, zone in manager.zones.items()
     }
-    automations = [
-        {
+    automations: list[dict[str, Any]] = []
+    for item in manager.dashboard_automations:
+        entry: dict[str, Any] = {
             "entity_id": item["entity_id"],
             "controls": list(item["controls"]),
             "config_id": _automation_config_id(manager.hass, entities, item["entity_id"]),
         }
-        for item in manager.dashboard_automations
-    ]
+        if warnings := manager.automation_warnings(item["entity_id"]):
+            entry["warnings"] = warnings
+        automations.append(entry)
 
     return {
         "layouts": layouts,

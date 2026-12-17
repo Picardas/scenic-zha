@@ -14,6 +14,7 @@ import math
 from types import MappingProxyType
 from typing import Any
 
+from homeassistant.components.automation import EVENT_AUTOMATION_RELOADED
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_MODE,
@@ -27,6 +28,7 @@ from homeassistant.components.light import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     ATTR_ENTITY_ID,
+    EVENT_HOMEASSISTANT_STARTED,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     STATE_OFF,
@@ -35,6 +37,7 @@ from homeassistant.const import (
 from homeassistant.core import (
     CALLBACK_TYPE,
     Context,
+    CoreState,
     Event,
     HomeAssistant,
     State,
@@ -132,6 +135,7 @@ from .protocol import (
     hue_effect_payload,
     level_from_percent,
 )
+from .routine_warnings import collect_routine_warnings, sync_routine_repair_issues
 from .smart_scenes import (
     ALLOWED_SMART_SLOT_KINDS,
     CATCHUP_SUPPRESS_SECONDS,
@@ -338,7 +342,10 @@ class ZhaScenesManager:
         self._dashboard_automations: list[dict[str, Any]] = parse_dashboard_automations(
             data.get(STORE_KEY_DASHBOARD)
         )
+        self._automation_warnings: dict[str, list[dict[str, Any]]] = {}
         self._unsub_entity_registry: CALLBACK_TYPE | None = None
+        self._unsub_automation_reloaded: CALLBACK_TYPE | None = None
+        self._unsub_ha_started: CALLBACK_TYPE | None = None
         self._preview_snapshots: dict[str, _PreviewSnapshot] = {}
         self._closed = False
 
@@ -473,6 +480,32 @@ class ZhaScenesManager:
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
+    def automation_warnings(self, entity_id: str) -> list[dict[str, Any]]:
+        """Return a defensive copy of missing-scene warnings for `entity_id`."""
+        return [dict(warning) for warning in self._automation_warnings.get(entity_id, ())]
+
+    @callback
+    def refresh_routine_warnings(self, *, push: bool = True) -> bool:
+        """Re-inspect routine blueprint automations, sync Repair issues, and optionally push."""
+        if self._closed:
+            return False
+        new_warnings = collect_routine_warnings(self.hass, self)
+        sync_routine_repair_issues(self.hass, new_warnings)
+        if new_warnings == self._automation_warnings:
+            return False
+        old_keys = set(self._automation_warnings)
+        new_keys = set(new_warnings)
+        affected = (old_keys ^ new_keys) | {
+            entity_id
+            for entity_id in old_keys & new_keys
+            if self._automation_warnings[entity_id] != new_warnings[entity_id]
+        }
+        self._automation_warnings = new_warnings
+        if push and any(item["entity_id"] in affected for item in self._dashboard_automations):
+            async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+        return True
+
+    @callback
     def set_dashboard_automations(self, automations: Sequence[Mapping[str, Any]]) -> None:
         """Store linked dashboard automations and scripts and notify subscribers."""
         normalized = [
@@ -490,6 +523,7 @@ class ZhaScenesManager:
         cleaned = sanitize_dashboard_automations(normalized)
         self._dashboard_automations = [] if cleaned is None else cleaned
         self._schedule_save()
+        self.refresh_routine_warnings(push=False)
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
@@ -569,6 +603,7 @@ class ZhaScenesManager:
                         layout, palette.palette_id
                     )
         if zones_changed:
+            self.refresh_routine_warnings(push=False)
             self._persist_zones()
         self.async_update_palettes([palette])
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
@@ -597,6 +632,7 @@ class ZhaScenesManager:
                     self._dashboard_layouts[target.zone_id] = _append_visible_to_layout(
                         layout, schedule.key
                     )
+        self.refresh_routine_warnings(push=False)
         if zones_changed:
             self._persist_zones()
         self._schedule_save()
@@ -639,6 +675,7 @@ class ZhaScenesManager:
                     self._dashboard_layouts[target_zone_id] = _drop_from_layout(layout, scene_key)
         if self._closed:
             return
+        self.refresh_routine_warnings(push=False)
         if zones_changed:
             self._persist_zones()
         self._schedule_save()
@@ -661,6 +698,7 @@ class ZhaScenesManager:
             if (layout := self._dashboard_layouts.get(zone.zone_id)) is not None:
                 self._dashboard_layouts[zone.zone_id] = _drop_from_layout(layout, palette_id)
         if zones_changed:
+            self.refresh_routine_warnings(push=False)
             self._persist_zones()
         self.async_remove_palettes([palette_id])
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
@@ -689,6 +727,7 @@ class ZhaScenesManager:
             if replaced:
                 group_id = SCENE_GROUP if zone.group_id is None else zone.group_id
                 self._cache.forget_scenes(group_id, [scene.scene_id], zone.ieee)
+        self.refresh_routine_warnings(push=False)
         self._persist_zones()
         async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
@@ -709,6 +748,7 @@ class ZhaScenesManager:
         if (layout := self._dashboard_layouts.get(zone_id)) is not None:
             self._dashboard_layouts[zone_id] = _drop_from_layout(layout, scene.key)
             self._schedule_save()
+        self.refresh_routine_warnings(push=False)
         self._persist_zones()
         async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
@@ -768,6 +808,7 @@ class ZhaScenesManager:
                     layout = _append_visible_to_layout(layout, key)
                 self._dashboard_layouts[zone_id] = layout
                 self._schedule_save()
+            self.refresh_routine_warnings(push=False)
             self._persist_zones()
             async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
             async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
@@ -821,6 +862,7 @@ class ZhaScenesManager:
                 self.async_clear_zone(zone_id, context)
             if self._dashboard_layouts.pop(zone_id, None) is not None:
                 self._schedule_save()
+            self.refresh_routine_warnings(push=False)
             self._persist_zones()
             async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
             async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
@@ -1505,6 +1547,21 @@ class ZhaScenesManager:
             self._unsub_entity_registry = self.hass.bus.async_listen(
                 er.EVENT_ENTITY_REGISTRY_UPDATED, self._handle_entity_registry_updated
             )
+        self._start_routine_warning_listeners()
+
+    @callback
+    def _start_routine_warning_listeners(self) -> None:
+        """Subscribe to automation reload / startup events and perform initial inspection."""
+        if self._unsub_automation_reloaded is None:
+            self._unsub_automation_reloaded = self.hass.bus.async_listen(
+                EVENT_AUTOMATION_RELOADED, self._handle_automation_reloaded
+            )
+        if self.hass.state is CoreState.running:
+            self.refresh_routine_warnings(push=False)
+        elif self._unsub_ha_started is None:
+            self._unsub_ha_started = self.hass.bus.async_listen_once(
+                EVENT_HOMEASSISTANT_STARTED, self._handle_ha_started
+            )
 
     @callback
     def async_stop_tracking(self) -> None:
@@ -1514,15 +1571,49 @@ class ZhaScenesManager:
         if self._unsub_entity_registry is not None:
             self._unsub_entity_registry()
             self._unsub_entity_registry = None
+        if self._unsub_automation_reloaded is not None:
+            self._unsub_automation_reloaded()
+            self._unsub_automation_reloaded = None
+        if self._unsub_ha_started is not None:
+            self._unsub_ha_started()
+            self._unsub_ha_started = None
+
+    @callback
+    def _handle_automation_reloaded(self, _event: Event) -> None:
+        """Re-inspect routine automations after Home Assistant reloads automations."""
+        self.refresh_routine_warnings(push=True)
+
+    @callback
+    def _handle_ha_started(self, _event: Event) -> None:
+        """Inspect routine automations once Home Assistant finishes starting."""
+        self._unsub_ha_started = None
+        self.refresh_routine_warnings(push=True)
 
     @callback
     def _handle_entity_registry_updated(
         self, event: Event[er.EventEntityRegistryUpdatedData]
     ) -> None:
-        """Keep linked dashboard automations in sync with entity registry renames and removals."""
-        if not self._dashboard_automations:
-            return
+        """Keep routine warnings and linked dashboard automations synced with registry updates."""
         data = event.data
+        should_refresh = self.hass.state is CoreState.running and _affects_routine_warnings(
+            self.hass, data
+        )
+        if not self._dashboard_automations:
+            if should_refresh:
+                self.refresh_routine_warnings(push=False)
+            return
+
+        dashboard_changed = self._sync_dashboard_automations_from_registry(data)
+        if should_refresh:
+            self.refresh_routine_warnings(push=not dashboard_changed)
+        if dashboard_changed:
+            async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+
+    @callback
+    def _sync_dashboard_automations_from_registry(
+        self, data: er.EventEntityRegistryUpdatedData
+    ) -> bool:
+        """Apply an entity registry event to linked dashboard automations; return if changed."""
         action = data["action"]
         entity_id = data["entity_id"]
         if action == "remove":
@@ -1530,12 +1621,10 @@ class ZhaScenesManager:
             if updated is not None:
                 self._dashboard_automations = updated
                 self._schedule_save()
-                async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
-            return
+                return True
+            return False
         if action == "create":
-            if any(item["entity_id"] == entity_id for item in self._dashboard_automations):
-                async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
-            return
+            return any(item["entity_id"] == entity_id for item in self._dashboard_automations)
         old_entity_id = data.get("old_entity_id")
         if (
             isinstance(old_entity_id, str)
@@ -1549,15 +1638,13 @@ class ZhaScenesManager:
         ):
             self._dashboard_automations = updated
             self._schedule_save()
-            async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
-            return
+            return True
         changes = data.get("changes")
-        if (
+        return (
             isinstance(changes, Mapping)
             and "unique_id" in changes
             and any(item["entity_id"] == entity_id for item in self._dashboard_automations)
-        ):
-            async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+        )
 
     async def async_shutdown(self) -> None:
         """Stop watching the zones, after platforms unload and before saving."""
@@ -1749,8 +1836,9 @@ class ZhaScenesManager:
 
     @callback
     def _library_updated(self) -> None:
-        """Persist the library and tell the zones."""
+        """Persist the library, refresh routine warnings, and tell the zones."""
         self._schedule_save()
+        self.refresh_routine_warnings(push=False)
         async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
 
     @callback
@@ -2615,6 +2703,27 @@ def _drop_from_layout(layout: dict[str, list[str]], key: str) -> dict[str, list[
     if "more" in layout:
         updated["more"] = [item for item in layout["more"] if item != key]
     return updated
+
+
+def _affects_routine_warnings(hass: HomeAssistant, data: er.EventEntityRegistryUpdatedData) -> bool:
+    """Return whether an entity registry event can affect routine missing-scene warnings."""
+    action = data["action"]
+    if action not in ("create", "remove", "update"):
+        return False
+    entity_id = data["entity_id"]
+    old_entity_id = data.get("old_entity_id")
+    if entity_id.startswith("automation.") or (
+        isinstance(old_entity_id, str) and old_entity_id.startswith("automation.")
+    ):
+        return True
+    if entity_id.startswith(("select.", "scene.")) or (
+        isinstance(old_entity_id, str) and old_entity_id.startswith(("select.", "scene."))
+    ):
+        if action == "remove":
+            return True
+        entry = er.async_get(hass).async_get(entity_id)
+        return entry is not None and entry.platform == DOMAIN
+    return False
 
 
 def _rename_dashboard_automation_entity(

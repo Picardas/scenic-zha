@@ -15,10 +15,11 @@ from homeassistant.helpers.typing import ConfigType
 from . import dashboard
 from .const import DOMAIN, STORAGE_VERSION
 from .manager import ZhaScenesManager
+from .routine_warnings import clear_routine_repair_issues
 from .services import async_setup_services
 from .zigbee import async_listen_scene_losses, async_zha_ready
 
-PLATFORMS = [Platform.SCENE, Platform.SELECT, Platform.SWITCH]
+PLATFORMS = [Platform.EVENT, Platform.SCENE, Platform.SELECT, Platform.SWITCH]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -52,6 +53,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZhaScenesConfigEntry) ->
 async def async_unload_entry(hass: HomeAssistant, entry: ZhaScenesConfigEntry) -> bool:
     """Unload the zones."""
     if unloaded := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        clear_routine_repair_issues(hass)
         await entry.runtime_data.async_shutdown()
         await entry.runtime_data.async_save()
     return unloaded
@@ -59,4 +61,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ZhaScenesConfigEntry) -
 
 async def async_remove_entry(hass: HomeAssistant, entry: ZhaScenesConfigEntry) -> None:
     """Remove the palette library, the scene cache and the zone records."""
+    clear_routine_repair_issues(hass)
     await Store[dict[str, Any]](hass, STORAGE_VERSION, DOMAIN).async_remove()

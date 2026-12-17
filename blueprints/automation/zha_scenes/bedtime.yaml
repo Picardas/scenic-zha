@@ -2,10 +2,11 @@ blueprint:
   name: Go to sleep
   description: >-
     Fades normal room lights off so they finish turning off at Sleep time on schedule (starting
-    Fade-off duration earlier), or whenever run manually from your dashboard with Run now, while
-    keeping currently-on nightlight rooms (such as a bedroom or hallway) on Nightlight until after
-    the normal lights finish fading off. Sleep times before 05:00 belong to the previous evening's
-    weekday. Emits started, lights_off and finished zha_scenes_routine events.
+    Fade-off duration earlier), or whenever run manually from your dashboard with Run now, turns off
+    optional smart plugs/switches at Sleep time, and keeps currently-on nightlight rooms (such as a
+    bedroom or hallway) on Nightlight until after the normal lights finish fading off. Sleep times
+    before 05:00 belong to the previous evening's weekday. Emits started, lights_off and finished
+    zha_scenes_routine events.
   domain: automation
   source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/bedtime.yaml
   homeassistant:
@@ -71,6 +72,17 @@ blueprint:
           filter:
             - integration: zha_scenes
               domain: select
+    switches:
+      name: Switches / plugs (optional)
+      description: >-
+        Smart plugs or switches to turn off at Sleep time alongside this routine (e.g. accent lamps
+        or holiday lights).
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: switch
     advanced:
       name: Advanced
       collapsed: true
@@ -165,6 +177,7 @@ triggers:
 variables:
   lights_input: !input lights
   nightlight_zones_input: !input nightlight_zones
+  switches_input: !input switches
   fade_minutes: !input fade_minutes
   nightlight_minutes: !input nightlight_minutes
   only_when_home: !input only_when_home
@@ -182,6 +195,8 @@ actions:
       lights_list: "{{ [lights_input] if lights_input is string else (lights_input or []) }}"
       nl_zones_list: >-
         {{ [nightlight_zones_input] if nightlight_zones_input is string else (nightlight_zones_input or []) }}
+      switches_list: >-
+        {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
       active_nl: >-
         {%- set ns = namespace(items=[]) -%}
         {%- for z in nl_zones_list -%}
@@ -200,6 +215,18 @@ actions:
           {%- endif -%}
         {%- endfor -%}
         {{ ns.items }}
+      missing_scene_details: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for z in nl_zones_list -%}
+          {%- if state_attr(z, 'light_entity_id') is not none -%}
+            {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
+            {%- if 'nightlight' not in scenes -%}
+              {%- set label = state_attr(z, 'friendly_name') or z -%}
+              {%- set ns.items = ns.items + [label ~ ' (nightlight)'] -%}
+            {%- endif -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items | join('; ') }}
   - event: zha_scenes_routine
     event_data:
       routine: goodnight
@@ -236,10 +263,38 @@ actions:
           transition: 5
   - if:
       - condition: template
+        value_template: "{{ missing_scene_details | length > 0 }}"
+    then:
+      - action: system_log.write
+        continue_on_error: true
+        data:
+          level: warning
+          logger: custom_components.zha_scenes.blueprints
+          message: >-
+            {{ this.attributes.friendly_name | default(this.entity_id, true) }}: missing required ZHA Scenes ({{ missing_scene_details }})
+  - if:
+      - condition: template
         value_template: "{{ fade_minutes | int(15) > 0 }}"
     then:
       - delay:
           minutes: "{{ fade_minutes | int(15) }}"
+  - variables:
+      on_switches: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for s in switches_list -%}
+          {%- if is_state(s, 'on') -%}
+            {%- set ns.items = ns.items + [s] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
+  - if:
+      - condition: template
+        value_template: "{{ on_switches | length > 0 }}"
+    then:
+      - action: switch.turn_off
+        continue_on_error: true
+        target:
+          entity_id: "{{ on_switches }}"
   - event: zha_scenes_routine
     event_data:
       routine: goodnight

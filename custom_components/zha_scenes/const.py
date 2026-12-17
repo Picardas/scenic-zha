@@ -19,6 +19,8 @@ ATTR_SPEED: Final = "speed"
 SERVICE_ACTIVATE: Final = "activate"
 SERVICE_REWRITE_SCENES: Final = "rewrite_scenes"
 
+EVENT_ROUTINE: Final = "zha_scenes_routine"
+
 SIGNAL_LIBRARY_UPDATED: Final = f"{DOMAIN}_library_updated"
 SIGNAL_DASHBOARD_UPDATED: Final = f"{DOMAIN}_dashboard_updated"
 # per zone (zone id), with the key of the started scene and the context that started it

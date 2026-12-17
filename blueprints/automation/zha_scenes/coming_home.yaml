@@ -1,10 +1,10 @@
 blueprint:
   name: Coming home
   description: >-
-    Turns currently-off ZHA Scenes zones on to your chosen scene when someone arrives home from
-    your sunset offset through the night, and emits a zha_scenes_routine evening/started event so
-    smart plugs or other automations can follow along. Supports leaving zones empty to act purely as
-    an event source.
+    Turns currently-off ZHA Scenes zones (and optional smart plugs/switches) on to your chosen scene
+    when someone arrives home from your sunset offset through the night, and emits a
+    zha_scenes_routine evening/started event so other automations can follow along. Supports leaving
+    zones empty to control only switches or act purely as an event source.
   domain: automation
   source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/coming_home.yaml
   homeassistant:
@@ -53,6 +53,17 @@ blueprint:
       selector:
         duration:
           mode: offset
+    switches:
+      name: Switches / plugs (optional)
+      description: >-
+        Smart plugs or switches to turn on when arriving in the dark alongside this routine (e.g.
+        accent lamps or holiday lights).
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: switch
     advanced:
       name: Advanced
       collapsed: true
@@ -90,6 +101,7 @@ variables:
   presence_entity: !input presence_entity
   zones_input: !input zones
   scene_key: !input scene
+  switches_input: !input switches
   sunset_offset: !input sunset_offset
   transition: !input transition
 
@@ -100,6 +112,8 @@ conditions:
 actions:
   - variables:
       zones_list: "{{ [zones_input] if zones_input is string else (zones_input or []) }}"
+      switches_list: >-
+        {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
       trig_id: "{{ trigger.id if trigger is defined and trigger.id is defined else 'manual' }}"
       is_dark_window: >-
         {%- if sunset_offset is mapping -%}
@@ -140,6 +154,28 @@ actions:
               {%- endif -%}
             {%- endfor -%}
             {{ ns.items }}
+          off_switches: >-
+            {%- set ns = namespace(items=[]) -%}
+            {%- for s in switches_list -%}
+              {%- if is_state(s, 'off') -%}
+                {%- set ns.items = ns.items + [s] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.items }}
+          missing_scene_details: >-
+            {%- set ns = namespace(items=[]) -%}
+            {%- if scene_key is string and scene_key | trim != '' -%}
+              {%- for z in zones_list -%}
+                {%- if state_attr(z, 'light_entity_id') is not none -%}
+                  {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
+                  {%- if scene_key not in scenes -%}
+                    {%- set label = state_attr(z, 'friendly_name') or z -%}
+                    {%- set ns.items = ns.items + [label ~ ' (' ~ scene_key ~ ')'] -%}
+                  {%- endif -%}
+                {%- endif -%}
+              {%- endfor -%}
+            {%- endif -%}
+            {{ ns.items | join('; ') }}
       - if:
           - condition: template
             value_template: "{{ target_scenes | length > 0 }}"
@@ -149,6 +185,14 @@ actions:
               entity_id: "{{ target_scenes }}"
             data:
               transition: "{{ transition | float(5) }}"
+      - if:
+          - condition: template
+            value_template: "{{ off_switches | length > 0 }}"
+        then:
+          - action: switch.turn_on
+            continue_on_error: true
+            target:
+              entity_id: "{{ off_switches }}"
       - event: zha_scenes_routine
         event_data:
           routine: evening
@@ -156,3 +200,14 @@ actions:
           reason: "{{ trig_id }}"
           source: "{{ this.entity_id }}"
           zones: "{{ zones_list }}"
+      - if:
+          - condition: template
+            value_template: "{{ missing_scene_details | length > 0 }}"
+        then:
+          - action: system_log.write
+            continue_on_error: true
+            data:
+              level: warning
+              logger: custom_components.zha_scenes.blueprints
+              message: >-
+                {{ this.attributes.friendly_name | default(this.entity_id, true) }}: missing required ZHA Scenes ({{ missing_scene_details }})

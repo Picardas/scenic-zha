@@ -217,6 +217,36 @@ actions:
       step1: "{{ (total_sec * 0.40) | round | int }}"
       step2: "{{ (total_sec * 0.30) | round | int }}"
       step3: "{{ total_sec - step1 - step2 }}"
+      missing_scene_details: >-
+        {%- set req = ['nightlight', 'rest', 'relax', 'energize'] + (['natural_light'] if after_wake == 'natural_light' else []) -%}
+        {%- set ns = namespace(items=[]) -%}
+        {%- for z in zones_list -%}
+          {%- if state_attr(z, 'light_entity_id') is not none -%}
+            {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
+            {%- set missing = namespace(keys=[]) -%}
+            {%- for k in req -%}
+              {%- if k not in scenes -%}
+                {%- set missing.keys = missing.keys + [k] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- if missing.keys | length > 0 -%}
+              {%- set label = state_attr(z, 'friendly_name') or z -%}
+              {%- set ns.items = ns.items + [label ~ ' (' ~ (missing.keys | join(', ')) ~ ')'] -%}
+            {%- endif -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items | join('; ') }}
+  - if:
+      - condition: template
+        value_template: "{{ missing_scene_details | length > 0 }}"
+    then:
+      - action: system_log.write
+        continue_on_error: true
+        data:
+          level: warning
+          logger: custom_components.zha_scenes.blueprints
+          message: >-
+            {{ this.attributes.friendly_name | default(this.entity_id, true) }}: missing required ZHA Scenes ({{ missing_scene_details }})
   - if:
       - condition: template
         value_template: "{{ eligible | length == 0 }}"

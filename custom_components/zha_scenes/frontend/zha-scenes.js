@@ -1788,7 +1788,7 @@
   //   layouts:     { "<zone_id>": { order: [...], hidden: [...], more?: [...] } }
   //   smart_slots: { "<zone_id>": { "<smart_key>": { slot_key, slot_label, rgb_colors } } }
   //   zone_scenes: { "<zone_id>": [ { key, kind, name, icon, ... }, ... ] }
-  //   automations: [ { entity_id, controls: [...], config_id? }, ... ]
+  //   automations: [ { entity_id, controls: [...], config_id?, warnings?: [...] }, ... ]
   const openEditors = new Set();
   const shared = { data: null, cards: new Set(), weakCards: new Set(), listeners: new Set(), connection: null, onReady: null, unsub: null, generation: 0, retry: null };
 
@@ -1961,7 +1961,14 @@
         if (!configId && item.entity_id.startsWith("automation.") && typeof st?.attributes?.id === "string" && st.attributes.id) {
           configId = st.attributes.id;
         }
-        return configId ? { ...item, config_id: configId } : { ...item };
+        const next = configId ? { ...item, config_id: configId } : { ...item };
+        if (Array.isArray(prev?.warnings) && prev.warnings.length > 0) {
+          const cloned = prev.warnings
+            .filter((w) => w && typeof w === "object")
+            .map((w) => ({ ...w }));
+          if (cloned.length > 0) next.warnings = cloned;
+        }
+        return next;
       });
     });
   }
@@ -2591,6 +2598,32 @@
     return `Last run ${months[dt.getMonth()]} ${dt.getDate()}`;
   }
 
+  function formatAutomationWarnings(warnings) {
+    if (!Array.isArray(warnings) || !warnings.length) return "";
+    const byRoom = new Map();
+    for (const w of warnings) {
+      if (!w || typeof w !== "object") continue;
+      const scene = (typeof w.scene_name === "string" ? w.scene_name.trim() : "")
+        || (typeof w.scene_key === "string" ? w.scene_key.trim() : "");
+      if (!scene) continue;
+      const room = (typeof w.zone_name === "string" ? w.zone_name.trim() : "") || "Unknown room";
+      let scenes = byRoom.get(room);
+      if (!scenes) {
+        scenes = [];
+        byRoom.set(room, scenes);
+      }
+      if (!scenes.includes(scene)) scenes.push(scene);
+    }
+    const groups = [...byRoom.entries()];
+    if (!groups.length) return "";
+    if (groups.length === 1) {
+      const [room, scenes] = groups[0];
+      if (scenes.length === 1) return `Missing scene: ${scenes[0]} in ${room}`;
+      return `Missing scenes in ${room}: ${scenes.join(", ")}`;
+    }
+    return `Missing scenes: ${groups.map(([r, ss]) => `${ss.join(", ")} in ${r}`).join("; ")}`;
+  }
+
   function controlWidgetKind(entityId, state) {
     if (!state) return "missing";
     const domain = entityDomain(entityId);
@@ -2951,6 +2984,12 @@
           .script-btn:hover:not(:disabled) { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.2); }
           .script-btn.running { background: var(--primary-color); color: var(--text-primary-color, #fff); }
           .script-btn.running:hover:not(:disabled) { background: var(--primary-color); filter: brightness(1.08); }
+          .row-warning { background: rgba(255, 166, 0, 0.14); border: 1px solid rgba(255, 166, 0, 0.35); border-radius: 8px;
+                         padding: 6px 8px; display: flex; align-items: flex-start; gap: 6px; font-size: 12px; line-height: 1.35;
+                         color: var(--primary-text-color); }
+          .row-warning ha-icon { color: var(--warning-color, #ffa600); --mdc-icon-size: 16px; flex: none; margin-top: 1px; }
+          .row-warning-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+          .editing .row-warning { display: none; }
           .controls { display: flex; flex-direction: column; gap: 6px; padding-top: 8px;
                       border-top: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.1)); }
           .editing .controls { display: none; }
@@ -3159,6 +3198,7 @@
               </button>
             </div>
           </div>
+          <div class="row-warning" role="status" hidden><ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon><span class="row-warning-text"></span></div>
           <div class="controls" hidden></div>
           <div class="edit-controls">
             <div class="ctrl-chips"></div>
@@ -3194,6 +3234,8 @@
         scriptIcon: $(".script-btn ha-icon"),
         scriptText: $(".script-btn span"),
         removeBtn: $(".remove-row"),
+        warningEl: $(".row-warning"),
+        warningText: $(".row-warning-text"),
         controlsEl: $(".controls"),
         controlNodes: new Map(),
         chipsEl: $(".ctrl-chips"),
@@ -3364,6 +3406,10 @@
         entry.scriptText.textContent = running ? "Stop" : "Run";
         entry.scriptBtn.setAttribute("aria-label", `${running ? "Stop" : "Run"} ${name}`);
       }
+
+      const warnText = formatAutomationWarnings(item.warnings);
+      entry.warningEl.hidden = !warnText;
+      if (entry.warningText.textContent !== warnText) entry.warningText.textContent = warnText;
 
       this._syncRowControls(entry, item);
       if (this._editing) this._renderEditControls(entry, item);

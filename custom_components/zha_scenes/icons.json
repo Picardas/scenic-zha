@@ -1,5 +1,10 @@
 {
   "entity": {
+    "event": {
+      "routine": {
+        "default": "mdi:calendar-clock"
+      }
+    },
     "select": {
       "dynamic_scene": {
         "default": "mdi:palette"
