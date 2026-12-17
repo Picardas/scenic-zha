@@ -616,6 +616,16 @@
 
     window.sharedData = {
       layouts: {},
+      default_scenes: [
+        "natural_light",
+        "cool_bright",
+        "read",
+        "concentrate",
+        "energize",
+        "relax",
+        "rest",
+        "nightlight",
+      ],
       smart_slots: {
         "56722": { natural_light: { slot_key: "energize", slot_label: "Energize", rgb_colors: [[214, 232, 255]] } },
         "1001": { natural_light: { slot_key: "relax", slot_label: "Relax", rgb_colors: [[255, 165, 80]] } },
@@ -830,20 +840,10 @@
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
           if (!zone) throw { code: "not_found", message: "Unknown zone" };
-          const defaultKeys = [
-            "natural_light",
-            "dimmed",
-            "relax",
-            "read",
-            "bright",
-            "nightlight",
-            "concentrate",
-            "energize",
-            "rest",
-            "cool_bright",
-            "daylight_bright",
-          ];
           const catalogByKey = new Map(makeLibrary(zone).map((s) => [s.key, s]));
+          const defaultKeys = (
+            Array.isArray(window.sharedData.default_scenes) ? window.sharedData.default_scenes : []
+          ).filter((key) => catalogByKey.has(key));
           const existingByKey = new Map(zone.scenes.map((s) => [s.key, s]));
           const defaults = defaultKeys.map((key) => {
             const existing = existingByKey.get(key);

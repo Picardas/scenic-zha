@@ -793,7 +793,7 @@ class ZhaScenesManager:
         async with self._locks[zone_id]:
             if self._closed or (zone := self.zones.get(zone_id)) is None:
                 return
-            deduped = [key for key in dict.fromkeys(chosen) if self.is_library_key(key)]
+            deduped = self.ordered_library_keys(chosen)
             old_stored_ids = zone_stored_scene_ids(zone, self.custom_smart_scenes)
             old_keys = zone.offered_keys
             self.partition_zone_scenes(zone, deduped)
@@ -1308,19 +1308,17 @@ class ZhaScenesManager:
         )
 
     @callback
-    def canonical_scene_keys(self, chosen: Sequence[str]) -> list[str]:
-        """Return valid library keys from `chosen` in canonical section order."""
-        temp = ZoneConfig(group_id=None, entity_id="")
-        self.partition_zone_scenes(temp, chosen)
-        return [*temp.smart_scenes, *temp.standard_scenes, *temp.effects, *temp.palettes]
+    def ordered_library_keys(self, chosen: Sequence[str]) -> list[str]:
+        """Return valid library keys from `chosen`, deduplicated in the given order."""
+        return [key for key in dict.fromkeys(chosen) if self.is_library_key(key)]
 
     @callback
     def default_zone_scenes(self) -> list[str]:
-        """Return the configured default scenes for newly added or reset zones."""
+        """Return the configured default scenes (in order) for newly added or reset zones."""
         raw = self._entry.options.get(CONF_DEFAULT_SCENES)
         if not isinstance(raw, list):
             return list(DEFAULT_ZONE_SCENES)
-        return self.canonical_scene_keys([item for item in raw if isinstance(item, str)])
+        return self.ordered_library_keys([item for item in raw if isinstance(item, str)])
 
     @callback
     def partition_zone_scenes(self, zone: ZoneConfig, chosen: Sequence[str]) -> None:

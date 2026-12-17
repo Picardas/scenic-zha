@@ -2001,16 +2001,18 @@
 
   const DEFAULT_FRONT_SCENES = [
     "natural_light",
-    "energize",
     "cool_bright",
     "read",
+    "concentrate",
+    "energize",
     "relax",
     "rest",
     "nightlight",
   ];
 
-  function defaultSceneOrder(all) {
-    const front = DEFAULT_FRONT_SCENES.filter((id) => all.includes(id));
+  function defaultSceneOrder(all, preferred = shared.data?.default_scenes) {
+    const source = Array.isArray(preferred) ? preferred : DEFAULT_FRONT_SCENES;
+    const front = source.filter((id) => all.includes(id));
     const rest = all.filter((id) => !front.includes(id));
     return { order: [...front, ...rest], hidden: [] };
   }

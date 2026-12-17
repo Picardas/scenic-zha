@@ -85,14 +85,38 @@
       },
       "default_scenes": {
         "title": "Default scenes",
+        "description": "Default scenes offered in order when adding or resetting a zone:\n{scenes}",
+        "menu_options": {
+          "edit_default_scenes": "Choose default scenes",
+          "reorder_default_scenes": "Reorder default scenes",
+          "reset_default_scenes": "Reset to app defaults",
+          "save_default_scenes": "Save"
+        }
+      },
+      "edit_default_scenes": {
+        "title": "Choose default scenes",
         "description": "Choose which smart scenes, standard scenes, Hue effects and dynamic scenes newly added or reset zones offer by default.",
         "data": {
-          "scenes": "Default scenes",
-          "reset_defaults": "Reset to built-in defaults"
+          "scenes": "Default scenes"
         },
         "data_description": {
-          "scenes": "Applied when adding a new zone or resetting a zone's scenes on the dashboard.",
-          "reset_defaults": "Restore the built-in default (Natural light and all standard scenes)."
+          "scenes": "Applied when adding a new zone or resetting a zone's scenes on the dashboard."
+        }
+      },
+      "reorder_default_scenes": {
+        "title": "Reorder default scenes",
+        "description": "Move a scene in the default order:\n{scenes}",
+        "data": {
+          "scene": "Scene",
+          "after_scene": "Place after"
+        }
+      },
+      "reset_default_scenes": {
+        "title": "Reset to app defaults",
+        "description": "Restore the default scenes and order to the app defaults?\n{defaults}",
+        "menu_options": {
+          "confirm_reset_default_scenes": "Reset to app defaults",
+          "default_scenes": "Cancel"
         }
       },
       "zone": {
@@ -281,6 +305,11 @@
     "after_slot": {
       "options": {
         "start": "Start of day"
+      }
+    },
+    "after_scene": {
+      "options": {
+        "start": "Start of list"
       }
     }
   },

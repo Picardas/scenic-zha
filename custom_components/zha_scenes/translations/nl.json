@@ -85,14 +85,38 @@
       },
       "default_scenes": {
         "title": "Standaardscènes",
+        "description": "Standaardscènes die in deze volgorde worden aangeboden bij het toevoegen of herstellen van een zone:\n{scenes}",
+        "menu_options": {
+          "edit_default_scenes": "Standaardscènes kiezen",
+          "reorder_default_scenes": "Standaardscènes herschikken",
+          "reset_default_scenes": "Herstellen naar app-standaarden",
+          "save_default_scenes": "Opslaan"
+        }
+      },
+      "edit_default_scenes": {
+        "title": "Standaardscènes kiezen",
         "description": "Kies welke slimme scènes, standaardscènes, Hue-effecten en dynamische scènes nieuw toegevoegde of herstelde zones standaard aanbieden.",
         "data": {
-          "scenes": "Standaardscènes",
-          "reset_defaults": "Ingebouwde standaard herstellen"
+          "scenes": "Standaardscènes"
         },
         "data_description": {
-          "scenes": "Wordt toegepast bij het toevoegen van een nieuwe zone of het herstellen van de scènes van een zone op het dashboard.",
-          "reset_defaults": "Herstel de ingebouwde standaard (Natuurlijk licht en alle standaardscènes)."
+          "scenes": "Wordt toegepast bij het toevoegen van een nieuwe zone of het herstellen van de scènes van een zone op het dashboard."
+        }
+      },
+      "reorder_default_scenes": {
+        "title": "Standaardscènes herschikken",
+        "description": "Verplaats een scène in de standaardvolgorde:\n{scenes}",
+        "data": {
+          "scene": "Scène",
+          "after_scene": "Plaatsen na"
+        }
+      },
+      "reset_default_scenes": {
+        "title": "Herstellen naar app-standaarden",
+        "description": "De standaardscènes en volgorde herstellen naar de app-standaarden?\n{defaults}",
+        "menu_options": {
+          "confirm_reset_default_scenes": "Herstellen naar app-standaarden",
+          "default_scenes": "Annuleren"
         }
       },
       "zone": {
@@ -281,6 +305,11 @@
     "after_slot": {
       "options": {
         "start": "Begin van de dag"
+      }
+    },
+    "after_scene": {
+      "options": {
+        "start": "Begin van de lijst"
       }
     }
   },

@@ -13,6 +13,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 
 from custom_components.zha_scenes.builtin import PALETTES_FILE, STANDARD_SCENES
+from custom_components.zha_scenes.config_flow import AFTER_SCENE_START
 from custom_components.zha_scenes.const import (
     CONF_CORRECTIONS,
     CONF_DEFAULT_SCENES,
@@ -22,6 +23,7 @@ from custom_components.zha_scenes.const import (
 from custom_components.zha_scenes.manager import zone_stored_scene_ids
 from custom_components.zha_scenes.models import (
     DEFAULT_ZONE_SCENES,
+    DEFAULT_ZONE_STANDARD_SCENES,
     EFFECT_KEYS,
     SMART_SCENE_KEYS,
     STANDARD_SCENE_KEYS,
@@ -182,7 +184,7 @@ async def test_add_zone_with_cluster(
         result["flow_id"], {"light": "light.zone_group"}
     )
     # a new zone first gets its scenes: smart scenes (Natural light chosen), then standard scenes
-    # (all chosen), then Hue effects, then every palette by name (none chosen)
+    # (7 app defaults chosen), then Hue effects, then every palette by name (none chosen)
     assert result["step_id"] == "zone_scenes"
     options = schema_field(result, "scenes").config["options"]
     assert [option["value"] for option in options[:3]] == list(SMART_SCENE_KEYS)
@@ -198,7 +200,7 @@ async def test_add_zone_with_cluster(
     assert "Mine" in labels
     assert get_schema_suggested_value(result["data_schema"].schema, "scenes") == [
         "natural_light",
-        *STANDARD_SCENE_KEYS,
+        *(k for k in STANDARD_SCENE_KEYS if k in DEFAULT_ZONE_STANDARD_SCENES),
     ]
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"scenes": [*STANDARD_SCENE_KEYS, "rolling_hills"]}
@@ -710,35 +712,61 @@ async def test_default_scenes_config_flow_and_reset(
     )
     empty_entry.runtime_data.async_update_palettes([palette("custom:mine", name="Mine")])
 
-    result = await _menu(hass, empty_entry, "default_scenes")
+    result = await _default_flow(hass, empty_entry)
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == [
+        "edit_default_scenes",
+        "reorder_default_scenes",
+        "reset_default_scenes",
+        "save_default_scenes",
+    ]
+    default_lines = result["description_placeholders"]["scenes"].splitlines()
+    assert (len(default_lines), default_lines[0], default_lines[1], default_lines[-1]) == (
+        8,
+        "1. Natural light",
+        "2. Cool bright",
+        "8. Nightlight",
+    )
+
+    result = await _flow_steps(result, hass, {"next_step_id": "edit_default_scenes"})
+    assert result["step_id"] == "edit_default_scenes"
+    assert "reset_defaults" not in result["data_schema"].schema
     assert get_schema_suggested_value(result["data_schema"].schema, "scenes") == list(
         DEFAULT_ZONE_SCENES
     )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"scenes": ["custom:mine", "candle", "relax"]}
+    result = await _flow_steps(
+        result,
+        hass,
+        {"scenes": ["custom:mine", "candle", "relax"]},
+        {"next_step_id": "reorder_default_scenes"},
     )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    await hass.async_block_till_done()
+    assert result["step_id"] == "reorder_default_scenes"
+    assert result["description_placeholders"]["scenes"] == "1. Mine\n2. Candle\n3. Relax"
+    assert schema_field(result, "after_scene").config["options"][0]["value"] == AFTER_SCENE_START
+    result = await _flow_steps(
+        result,
+        hass,
+        {"scene": "relax", "after_scene": AFTER_SCENE_START},
+        {"next_step_id": "reorder_default_scenes"},
+        {"scene": "candle", "after_scene": "relax"},
+        {"next_step_id": "reorder_default_scenes"},
+        {"scene": "candle", "after_scene": "candle"},
+    )
+    assert result["description_placeholders"]["scenes"] == "1. Relax\n2. Candle\n3. Mine"
+    await _finish_flow(result, hass, {"next_step_id": "save_default_scenes"})
     assert empty_entry.options[CONF_DEFAULT_SCENES] == ["relax", "candle", "custom:mine"]
     assert empty_entry.runtime_data.default_zone_scenes() == ["relax", "candle", "custom:mine"]
 
     result = await _menu(hass, empty_entry, "add_zone")
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"light": "light.zone_group"}
-    )
+    result = await _flow_steps(result, hass, {"light": "light.zone_group"})
     assert get_schema_suggested_value(result["data_schema"].schema, "scenes") == [
         "relax",
         "candle",
         "custom:mine",
     ]
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"scenes": ["dimmed", "custom:mine"]}
+    await _finish_flow(
+        result, hass, {"scenes": ["dimmed", "custom:mine"]}, {"next_step_id": "save"}
     )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "save"}
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    await hass.async_block_till_done()
 
     empty_entry.runtime_data.async_delete_custom_palette("custom:mine")
     assert empty_entry.runtime_data.default_zone_scenes() == ["relax", "candle"]
@@ -751,19 +779,55 @@ async def test_default_scenes_config_flow_and_reset(
         [],
     )
 
-    result = await _menu(hass, empty_entry, "default_scenes")
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"scenes": []})
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    await hass.async_block_till_done()
-    assert empty_entry.options[CONF_DEFAULT_SCENES] == []
-    assert empty_entry.runtime_data.default_zone_scenes() == []
-
-    result = await _menu(hass, empty_entry, "default_scenes")
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"scenes": ["relax"], "reset_defaults": True}
+    result = await _default_flow(
+        hass, empty_entry, {"next_step_id": "edit_default_scenes"}, {"scenes": []}
     )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    await hass.async_block_till_done()
+    assert result["menu_options"] == [
+        "edit_default_scenes",
+        "reset_default_scenes",
+        "save_default_scenes",
+    ]
+    assert result["description_placeholders"]["scenes"] == "-"
+    await _finish_flow(result, hass, {"next_step_id": "save_default_scenes"})
+    assert (
+        empty_entry.options[CONF_DEFAULT_SCENES],
+        empty_entry.runtime_data.default_zone_scenes(),
+    ) == ([], [])
+
+    # Same 8 app defaults in a different order must still persist CONF_DEFAULT_SCENES.
+    reordered_defaults = [
+        "cool_bright",
+        "natural_light",
+        "read",
+        "concentrate",
+        "energize",
+        "relax",
+        "rest",
+        "nightlight",
+    ]
+    result = await _default_flow(
+        hass,
+        empty_entry,
+        {"next_step_id": "edit_default_scenes"},
+        {"scenes": list(DEFAULT_ZONE_SCENES)},
+        {"next_step_id": "reorder_default_scenes"},
+        {"scene": "cool_bright", "after_scene": AFTER_SCENE_START},
+    )
+    await _finish_flow(result, hass, {"next_step_id": "save_default_scenes"})
+    assert empty_entry.options[CONF_DEFAULT_SCENES] == reordered_defaults
+
+    # Cancelling reset preserves CONF_DEFAULT_SCENES; confirming clears it.
+    result = await _default_flow(hass, empty_entry, {"next_step_id": "reset_default_scenes"})
+    assert result["menu_options"] == ["confirm_reset_default_scenes", "default_scenes"]
+    assert len(result["description_placeholders"]["defaults"].splitlines()) == 8
+    result = await _flow_steps(
+        result,
+        hass,
+        {"next_step_id": "default_scenes"},
+        {"next_step_id": "reset_default_scenes"},
+    )
+    assert empty_entry.options[CONF_DEFAULT_SCENES] == reordered_defaults
+    await _finish_flow(result, hass, {"next_step_id": "confirm_reset_default_scenes"})
     assert CONF_DEFAULT_SCENES not in empty_entry.options
     assert empty_entry.runtime_data.default_zone_scenes() == list(DEFAULT_ZONE_SCENES)
 
@@ -774,3 +838,21 @@ async def _menu(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> dict:
     return await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": step}
     )
+
+
+async def _flow_steps(result: dict, hass: HomeAssistant, *inputs: dict[str, object]) -> dict:
+    for user_input in inputs:
+        result = await hass.config_entries.options.async_configure(result["flow_id"], user_input)
+    return result
+
+
+async def _finish_flow(result: dict, hass: HomeAssistant, *inputs: dict[str, object]) -> None:
+    final = await _flow_steps(result, hass, *inputs)
+    assert final["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+
+async def _default_flow(
+    hass: HomeAssistant, entry: MockConfigEntry, *inputs: dict[str, object]
+) -> dict:
+    return await _flow_steps(await _menu(hass, entry, "default_scenes"), hass, *inputs)

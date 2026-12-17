@@ -12,7 +12,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry, MockUser
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
+from custom_components.zha_scenes.const import CONF_DEFAULT_SCENES, CONF_ZONES, DOMAIN
 from custom_components.zha_scenes.dashboard import (
     ERR_NOT_LOADED,
     ERR_TOO_MANY,
@@ -22,6 +22,7 @@ from custom_components.zha_scenes.dashboard_store import MAX_AUTOMATION_CONTROLS
 from custom_components.zha_scenes.engine import CAPTURED_SCENE_IDS
 from custom_components.zha_scenes.manager import ZhaScenesManager
 from custom_components.zha_scenes.models import (
+    DEFAULT_ZONE_SCENES,
     CapturedScene,
     Lamp,
     Palette,
@@ -46,7 +47,7 @@ from .conftest import INTEGRATION, ZONE_ID
 
 
 async def test_config_and_subscribe_allowed_for_all_authenticated_users(
-    ws_clients: dict[str, Any],
+    hass: HomeAssistant, loaded: MockConfigEntry, ws_clients: dict[str, Any]
 ) -> None:
     """Admin, ordinary, and read-only users can read config, library and subscribe."""
     for role, client in ws_clients.items():
@@ -71,7 +72,17 @@ async def test_config_and_subscribe_allowed_for_all_authenticated_users(
             "smart_slots": {},
             "zone_scenes": {ZONE_ID: config_reply["result"]["zones"][0]["scenes"]},
             "automations": [],
+            "default_scenes": list(DEFAULT_ZONE_SCENES),
         }
+
+    hass.config_entries.async_update_entry(
+        loaded, options={**loaded.options, CONF_DEFAULT_SCENES: ["relax", "candle"]}
+    )
+    assert _error(await _send(ws_clients["admin"], type=f"{DOMAIN}/subscribe")) is None
+    assert (await ws_clients["admin"].receive_json())["event"]["default_scenes"] == [
+        "relax",
+        "candle",
+    ]
 
 
 async def test_claim_dashboard_requires_admin(

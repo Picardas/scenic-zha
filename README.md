@@ -103,7 +103,7 @@ Select **Configure > Edit a zone**, make your changes and select **Save**:
 In the main **Configure** menu:
 
 - **Custom dynamic scenes:** make a dynamic scene from your own colours (hex codes), and optionally assign or unassign it across multiple zones at once.
-- **Default scenes:** choose which smart scenes, standard scenes, Hue effects and dynamic scenes newly added or reset zones offer by default (or restore the built-in default).
+- **Default scenes:** choose which smart scenes, standard scenes, Hue effects and dynamic scenes newly added or reset zones offer by default, change their default order, or reset to app defaults.
 - **Lamp correction:** some LED controllers show warm white colder than asked. Enter the warmest white
   such a light really shows, and the colour-temperature standard scenes look right on it.
 - **Lights dashboard:** control whether ZHA Scenes adds the **Lights** dashboard to the sidebar for admins.

@@ -85,6 +85,7 @@ from .zigbee import (
 if TYPE_CHECKING:
     from .manager import ZhaScenesManager
 
+CONF_AFTER_SCENE = "after_scene"
 CONF_AFTER_SLOT = "after_slot"
 CONF_BRIGHTNESS = "brightness"
 CONF_CLUSTERS = "clusters"
@@ -98,7 +99,6 @@ CONF_OFFSET_MINUTES = "offset_minutes"
 CONF_PALETTE = "palette"
 CONF_PALETTES = "palettes"
 CONF_REPLACE = "replace"
-CONF_RESET_DEFAULTS = "reset_defaults"
 CONF_SCENE = "scene"
 CONF_SCENES = "scenes"
 CONF_SLOT = "slot"
@@ -109,9 +109,11 @@ CONF_TRANSITION = "transition"
 CONF_WARMEST_WHITE = "warmest_white"
 CONF_ZONE = "zone"
 
+AFTER_SCENE_START = "__start__"
 AFTER_SLOT_START = "start"
 DEFAULT_BRIGHTNESS = 80
 MIN_CLUSTER_LIGHTS = 2
+_MIN_REORDER_SCENES = 2
 _MINUTES_PER_DAY = 24 * 60
 _NOMINAL_SOLAR_MINUTES = {
     TimeSlotKind.SUNRISE: 6 * 60,
@@ -173,6 +175,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         self._slot_index: int | None = None
         self._slot_translations: dict[str, str] | None = None
         self._lamp: Lamp | None = None
+        self._default_scenes: list[str] | None = None
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Show what can be changed."""
@@ -182,6 +185,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         self._zones = self._load_current_zones()
         self._dirty_zone_ids = set()
         self._deleted_zone_ids = set()
+        self._default_scenes = None
         menu = ["add_palette"]
         if self._custom_palettes:
             menu += ["edit_palette", "remove_palettes"]
@@ -314,29 +318,106 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
     async def async_step_default_scenes(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        """Show the default scenes and order menu."""
+        scenes = self._current_default_scenes()
+        menu = ["edit_default_scenes"]
+        if len(scenes) >= _MIN_REORDER_SCENES:
+            menu.append("reorder_default_scenes")
+        menu.extend(["reset_default_scenes", "save_default_scenes"])
+        return self.async_show_menu(
+            step_id="default_scenes",
+            menu_options=menu,
+            description_placeholders={"scenes": self._numbered_scenes(scenes)},
+        )
+
+    async def async_step_edit_default_scenes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Choose the default scenes offered when adding or resetting a zone."""
+        scenes = self._current_default_scenes()
         if user_input is not None:
-            if user_input.get(CONF_RESET_DEFAULTS):
-                self._options.pop(CONF_DEFAULT_SCENES, None)
-            else:
-                canonical = self._manager.canonical_scene_keys(user_input[CONF_SCENES])
-                if canonical == list(DEFAULT_ZONE_SCENES):
-                    self._options.pop(CONF_DEFAULT_SCENES, None)
-                else:
-                    self._options[CONF_DEFAULT_SCENES] = canonical
-            return self._async_save()
+            self._default_scenes = self._manager.ordered_library_keys(user_input[CONF_SCENES])
+            return await self.async_step_default_scenes()
         schema = probatio.Schema(
-            {
-                probatio.Optional(CONF_SCENES, default=list): self._scene_selector(),
-                probatio.Optional(CONF_RESET_DEFAULTS): BooleanSelector(),
-            }
+            {probatio.Optional(CONF_SCENES, default=list): self._scene_selector()}
         )
         return self.async_show_form(
-            step_id="default_scenes",
-            data_schema=self.add_suggested_values_to_schema(
-                schema, {CONF_SCENES: self._manager.default_zone_scenes()}
-            ),
+            step_id="edit_default_scenes",
+            data_schema=self.add_suggested_values_to_schema(schema, {CONF_SCENES: list(scenes)}),
         )
+
+    async def async_step_reorder_default_scenes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Move a scene within the default scene order."""
+        scenes = self._current_default_scenes()
+        if len(scenes) < _MIN_REORDER_SCENES:
+            return await self.async_step_default_scenes()
+        if user_input is not None:
+            self._default_scenes = _move_scene(
+                scenes, user_input[CONF_SCENE], user_input[CONF_AFTER_SCENE]
+            )
+            return await self.async_step_default_scenes()
+        labels = self._scene_labels()
+        translations = await self._async_slot_translations()
+        numbered = [
+            SelectOptionDict(value=key, label=f"{i}. {labels.get(key, key)}")
+            for i, key in enumerate(scenes, 1)
+        ]
+        return self.async_show_form(
+            step_id="reorder_default_scenes",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(CONF_SCENE): SelectSelector(
+                        SelectSelectorConfig(options=numbered)
+                    ),
+                    probatio.Required(CONF_AFTER_SCENE): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                SelectOptionDict(
+                                    value=AFTER_SCENE_START, label=translations["list_start"]
+                                ),
+                                *numbered,
+                            ]
+                        )
+                    ),
+                }
+            ),
+            description_placeholders={"scenes": self._numbered_scenes(scenes)},
+        )
+
+    async def async_step_reset_default_scenes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm resetting default scenes and order back to app defaults."""
+        return self.async_show_menu(
+            step_id="reset_default_scenes",
+            menu_options=["confirm_reset_default_scenes", "default_scenes"],
+            description_placeholders={"defaults": self._numbered_scenes(DEFAULT_ZONE_SCENES)},
+        )
+
+    async def async_step_confirm_reset_default_scenes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Restore default scenes and order to app defaults and save."""
+        self._default_scenes = list(DEFAULT_ZONE_SCENES)
+        self._options.pop(CONF_DEFAULT_SCENES, None)
+        return self._async_save()
+
+    async def async_step_save_default_scenes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Save the edited default scenes and order."""
+        current = (
+            self._manager.default_zone_scenes()
+            if self._default_scenes is None
+            else self._manager.ordered_library_keys(self._default_scenes)
+        )
+        if current == list(DEFAULT_ZONE_SCENES):
+            self._options.pop(CONF_DEFAULT_SCENES, None)
+        else:
+            self._options[CONF_DEFAULT_SCENES] = current
+        return self._async_save()
 
     async def async_step_zone(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Show what can be changed in a zone."""
@@ -1146,7 +1227,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         return [*standard, *saved, *palettes]
 
     async def _async_slot_translations(self) -> dict[str, str]:
-        """Return translated labels for solar anchors and start-of-day placement."""
+        """Return translated labels for solar anchors and list-start placement."""
         if self._slot_translations is None:
             translations = await async_get_translations(
                 self.hass, self.hass.config.language, "selector", [DOMAIN]
@@ -1156,8 +1237,29 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                 "sunrise": translations.get(f"{prefix}slot_kind.options.sunrise", "Sunrise"),
                 "sunset": translations.get(f"{prefix}slot_kind.options.sunset", "Sunset"),
                 "start": translations.get(f"{prefix}after_slot.options.start", "Start of day"),
+                "list_start": translations.get(
+                    f"{prefix}after_scene.options.start", "Start of list"
+                ),
             }
         return self._slot_translations
+
+    @callback
+    def _current_default_scenes(self) -> list[str]:
+        """Return the working default scene list, initializing from options on first access."""
+        if self._default_scenes is None:
+            self._default_scenes = self._manager.default_zone_scenes()
+        return self._default_scenes
+
+    @callback
+    def _scene_labels(self) -> dict[str, str]:
+        """Return display labels for shared library scenes keyed by scene key."""
+        return {key: label for _, key, label in self._manager.available_scene_options()}
+
+    @callback
+    def _numbered_scenes(self, keys: Sequence[str]) -> str:
+        """Return a 1-based numbered Markdown list of scene labels, or `-` when empty."""
+        labels = self._scene_labels()
+        return "\n".join(f"{i}. {labels.get(key, key)}" for i, key in enumerate(keys, 1)) or "-"
 
     @callback
     def _slot_label(self, zone: ZoneConfig, slot: SmartSceneSlot, labels: dict[str, str]) -> str:
@@ -1278,6 +1380,20 @@ def _nominal_minutes(slot: SmartSceneSlot) -> int:
         0,
         min(_MINUTES_PER_DAY - 1, _NOMINAL_SOLAR_MINUTES[slot.kind] + slot.offset_minutes),
     )
+
+
+def _move_scene(scenes: Sequence[str], scene_key: str, after_key: str) -> list[str]:
+    """Move `scene_key` in `scenes` to the start or immediately after `after_key`."""
+    if scene_key not in scenes or scene_key == after_key:
+        return list(scenes)
+    remaining = [key for key in scenes if key != scene_key]
+    index = (
+        0
+        if after_key == AFTER_SCENE_START or after_key not in remaining
+        else remaining.index(after_key) + 1
+    )
+    remaining.insert(index, scene_key)
+    return remaining
 
 
 def _place_slot(

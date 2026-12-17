@@ -1541,6 +1541,7 @@ def _subscribe_payload(manager: ZhaScenesManager, *, is_admin: bool) -> dict[str
         "smart_slots": smart_slots,
         "zone_scenes": zone_scenes,
         "automations": automations,
+        "default_scenes": manager.default_zone_scenes(),
     }
 
 

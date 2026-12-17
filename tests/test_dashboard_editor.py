@@ -53,6 +53,8 @@ from custom_components.zha_scenes.dashboard import (
 from custom_components.zha_scenes.engine import CAPTURED_SCENE_IDS
 from custom_components.zha_scenes.models import (
     DEFAULT_EFFECT_SPEED,
+    DEFAULT_ZONE_SCENES,
+    DEFAULT_ZONE_STANDARD_SCENES,
     EFFECT_KEYS,
     SMART_SCENE_KEYS,
     STANDARD_SCENE_KEYS,
@@ -2146,10 +2148,11 @@ async def test_reset_zone_scenes_restores_defaults_syncs_entities_and_validates(
     assert reply["result"] is None
     await hass.async_block_till_done()
 
+    expected_standard = [k for k in STANDARD_SCENE_KEYS if k in DEFAULT_ZONE_STANDARD_SCENES]
     assert loaded.runtime_data is manager
     assert (zone.smart_scenes, zone.standard_scenes, zone.effects, zone.palettes) == (
         ["natural_light"],
-        list(STANDARD_SCENE_KEYS),
+        expected_standard,
         [],
         ["custom:a"],
     )
@@ -2161,15 +2164,22 @@ async def test_reset_zone_scenes_restores_defaults_syncs_entities_and_validates(
     persisted = loaded.options[CONF_ZONES][0]
     assert (persisted["smart_scenes"], persisted["standard_scenes"], persisted["palettes"]) == (
         ["natural_light"],
-        list(STANDARD_SCENE_KEYS),
+        expected_standard,
         ["custom:a"],
     )
     assert all(k not in persisted for k in ("effects", "effect_settings", "smart_scene_schedules"))
 
-    expected_keys = ("natural_light", *STANDARD_SCENE_KEYS, "custom:a", saved_key)
+    expected_keys = ("natural_light", *expected_standard, "custom:a", saved_key)
     for key in expected_keys:
         assert entity_registry.async_get_entity_id("scene", DOMAIN, f"{GROUP:04x}_{key}"), key
-    for removed in ("natures_colours", "prism", "savanna_sunset"):
+    for removed in (
+        "natures_colours",
+        "prism",
+        "savanna_sunset",
+        "dimmed",
+        "bright",
+        "daylight_bright",
+    ):
         assert (
             entity_registry.async_get_entity_id("scene", DOMAIN, f"{GROUP:04x}_{removed}") is None
         ), removed
@@ -2183,3 +2193,4 @@ async def test_reset_zone_scenes_restores_defaults_syncs_entities_and_validates(
     assert latest["layouts"] == {}
     assert "natural_light" in latest["smart_slots"][ZONE_ID]
     assert {s["key"] for s in latest["zone_scenes"][ZONE_ID]} == set(expected_keys)
+    assert latest["default_scenes"] == list(DEFAULT_ZONE_SCENES)

@@ -49,7 +49,19 @@ STANDARD_SCENE_KEYS = (
 
 # default built-in scenes for a newly added or reset zone
 DEFAULT_ZONE_SMART_SCENES: tuple[str, ...] = ("natural_light",)
-DEFAULT_ZONE_SCENES: tuple[str, ...] = (*DEFAULT_ZONE_SMART_SCENES, *STANDARD_SCENE_KEYS)
+DEFAULT_ZONE_STANDARD_SCENES: tuple[str, ...] = (
+    "cool_bright",
+    "read",
+    "concentrate",
+    "energize",
+    "relax",
+    "rest",
+    "nightlight",
+)
+DEFAULT_ZONE_SCENES: tuple[str, ...] = (
+    *DEFAULT_ZONE_SMART_SCENES,
+    *DEFAULT_ZONE_STANDARD_SCENES,
+)
 
 # keys of the native Hue effects, in the order the zones offer them
 EFFECT_KEYS = (
