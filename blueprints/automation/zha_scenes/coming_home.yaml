@@ -54,21 +54,21 @@ blueprint:
       selector:
         duration:
           mode: offset
-    switches:
-      name: Switches / plugs (optional)
-      description: >-
-        Smart plugs or switches to turn on when arriving in the dark alongside this routine (e.g.
-        accent lamps or holiday lights).
-      default: []
-      selector:
-        entity:
-          multiple: true
-          filter:
-            - domain: switch
     advanced:
       name: Advanced
       collapsed: true
       input:
+        switches:
+          name: Switches / plugs (optional)
+          description: >-
+            Smart plugs or switches to turn on when arriving in the dark alongside this routine (e.g.
+            accent lamps or holiday lights).
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: switch
         presence_entity:
           name: Presence zone
           description: Zone entity whose numeric state counts people at home.

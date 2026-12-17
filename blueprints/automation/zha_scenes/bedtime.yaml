@@ -73,21 +73,21 @@ blueprint:
           filter:
             - integration: zha_scenes
               domain: select
-    switches:
-      name: Switches / plugs (optional)
-      description: >-
-        Smart plugs or switches to turn off at Sleep time alongside this routine (e.g. accent lamps
-        or holiday lights).
-      default: []
-      selector:
-        entity:
-          multiple: true
-          filter:
-            - domain: switch
     advanced:
       name: Advanced
       collapsed: true
       input:
+        switches:
+          name: Switches / plugs (optional)
+          description: >-
+            Smart plugs or switches to turn off at Sleep time alongside this routine (e.g. accent lamps
+            or holiday lights).
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: switch
         fade_minutes:
           name: Fade-off duration
           description: Minutes over which normal lights fade off.

@@ -1691,6 +1691,9 @@ def test_all_routine_blueprints_validate_against_schema(filename: str, has_switc
         schema=AUTOMATION_BLUEPRINT_SCHEMA,
     )
     assert ("switches" in blueprint.inputs) is has_switches
+    top_inputs = raw["blueprint"]["input"]
+    assert "switches" not in top_inputs
+    assert ("switches" in top_inputs["advanced"]["input"]) is has_switches
 
 
 async def test_coming_home_switches_respect_dark_window_and_empty_zones(

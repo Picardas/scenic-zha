@@ -30,21 +30,21 @@ blueprint:
           step: 1
           unit_of_measurement: min
           mode: slider
-    switches:
-      name: Switches / plugs (optional)
-      description: >-
-        Smart plugs or switches to turn off when everyone leaves alongside this routine (e.g. accent
-        lamps or holiday lights).
-      default: []
-      selector:
-        entity:
-          multiple: true
-          filter:
-            - domain: switch
     advanced:
       name: Advanced
       collapsed: true
       input:
+        switches:
+          name: Switches / plugs (optional)
+          description: >-
+            Smart plugs or switches to turn off when everyone leaves alongside this routine (e.g. accent
+            lamps or holiday lights).
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: switch
         presence_entity:
           name: Presence zone
           description: Zone entity whose numeric state counts people at home.

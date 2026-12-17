@@ -232,9 +232,9 @@ Six native Home Assistant automation blueprints cover everyday Hue-style lightin
 across timezone/DST changes). Each routine only needs your zones' ZHA Scenes `select` entities (which
 expose `light_entity_id`, `scene_key` and `scene_entities`), sets schedule times directly with a clock
 picker (optional dashboard `input_datetime`/`time` helpers live under **Advanced**), includes a
-**Switches / plugs (optional)** selector on **At sunset**, **Coming home**, **Leaving home**, and **Go to
-sleep** so smart plugs or switch entities can follow directly without a second automation, and can
-fire optional custom Home Assistant bus events (configured via **Start event** / **End event** under
+**Switches / plugs (optional)** selector under **Advanced** on **At sunset**, **Coming home**, **Leaving
+home**, and **Go to sleep** so smart plugs or switch entities can follow directly without a second automation,
+and can fire optional custom Home Assistant bus events (configured via **Start event** / **End event** under
 **Advanced**, alongside internal `zha_scenes_routine` bus events) for follow-up automations.
 
 **Missing-scene warnings:** if a routine targets a room that is missing a required scene (for example
@@ -313,8 +313,8 @@ live under **Advanced**).
 
 ### Routine events
 
-For smart plugs and accent switches, the simplest option is the **Switches / plugs (optional)** picker built
-directly into **At sunset**, **Coming home**, **Leaving home**, and **Go to sleep**.
+For smart plugs and accent switches, the simplest option is the **Switches / plugs (optional)** picker under
+**Advanced** on **At sunset**, **Coming home**, **Leaving home**, and **Go to sleep**.
 
 For any other follow-up automation, all six routine blueprints provide a **Start event** selector under
 **Advanced** — and **Wake up with light**, **Go to sleep**, and **Mimic presence** also provide an **End
