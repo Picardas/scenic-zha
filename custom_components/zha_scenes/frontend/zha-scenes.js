@@ -80,12 +80,19 @@
     return hsvToRgb(h + deg, s > 0.08 ? Math.max(s, 0.25) : s, v);
   }
 
+  function coloursDiffer(a, b) {
+    const [ha, sa] = rgbToHsv(a);
+    const [hb, sb] = rgbToHsv(b);
+    const dh = Math.min(Math.abs(ha - hb), 360 - Math.abs(ha - hb));
+    return (sa >= 0.15 && sb >= 0.15 && dh >= 24) || Math.abs(sa - sb) >= 0.35;
+  }
+
   function distinctShownColours(rgbs, max = 4) {
     const out = [];
     for (const raw of rgbs || []) {
       if (!Array.isArray(raw) || raw.length < 3) continue;
       const shown = shownColour(raw);
-      if (out.every((prev) => Math.max(...shown.map((c, i) => Math.abs(c - prev[i]))) > 18)) {
+      if (out.every((prev) => coloursDiffer(shown, prev))) {
         out.push(shown);
         if (out.length >= max) break;
       }
@@ -105,6 +112,11 @@
     return [shiftHue(chipRgb, -18), chipRgb, shiftHue(chipRgb, 24)];
   }
 
+  function liveLightStates(entityState, onMembers) {
+    if (onMembers.length) return onMembers;
+    return entityState?.state === "on" ? [entityState] : [];
+  }
+
   function barColourState(scene, zoneId, entityState, onMembers) {
     if (scene?.kind === "effect") {
       const rgbs = Array.isArray(scene.rgb_colors) ? scene.rgb_colors.filter((c) => Array.isArray(c) && c.length >= 3) : [];
@@ -116,17 +128,15 @@
       const slot = shared.data?.smart_slots?.[String(zoneId || "")]?.[scene.key];
       const raw = slot?.rgb_colors?.length ? slot.rgb_colors : scene.rgb_colors;
       const stops = distinctShownColours(raw);
-      return { rgb: stops[0] || lightsColour(onMembers), gradient: stops };
-    }
-    if (scene?.kind === "palette" || scene?.kind === "saved") {
+      if (stops.length >= 2) return { rgb: stops[0], gradient: stops };
+    } else if (scene?.kind === "palette" || scene?.kind === "saved") {
       const stops = distinctShownColours(scene.rgb_colors);
-      if (stops.length) return { rgb: stops[0], gradient: stops };
+      if (stops.length >= 2) return { rgb: stops[0], gradient: stops };
     }
-    const rgb = entityState?.state === "on" && Array.isArray(entityState.attributes?.rgb_color)
-      ? shownColour(entityState.attributes.rgb_color)
-      : lightsColour(onMembers);
-    const gradient = onMembers.length >= 2
-      ? distinctShownColours(onMembers.map((m) => m.attributes?.rgb_color))
+    const live = liveLightStates(entityState, onMembers);
+    const rgb = lightsColour(live);
+    const gradient = live.length >= 2
+      ? distinctShownColours(live.map((m) => m.attributes?.rgb_color))
       : [];
     return { rgb, gradient };
   }
@@ -638,16 +648,15 @@
           ${CIRCLE_CSS}
           ${FOCUS_CSS}
           ${SLIDER_CSS}
-          :host { --light-rgb: ${AMBER}; --card-bg: var(--ha-card-background, var(--card-background-color, #fff)); }
+          :host { --light-rgb: ${AMBER}; }
           ha-card { height: 72px; box-sizing: border-box; padding: 0 12px; display: flex; align-items: center; gap: 12px;
                     cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
                     -webkit-tap-highlight-color: transparent; }
           ha-card.sub { height: 52px; padding: 0 10px; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.03); box-shadow: none; }
-          ha-card.on:not(.sub) { background: var(--bar-tint, none), var(--card-bg); }
           ha-card.unavailable { opacity: 0.5; }
           .light { width: 40px; height: 40px; }
           .sub :is(.light, .dynamic) { width: 32px; height: 32px; --mdc-icon-size: 20px; }
-          ha-card.on .light { background: var(--light-swatch, rgba(var(--light-rgb), 0.25)); color: var(--light-ink, rgb(var(--light-rgb))); }
+          ha-card.on .light { background: var(--light-swatch, rgba(var(--light-rgb), 0.25)); color: rgb(var(--light-rgb)); }
           .text { flex: 0 1 38%; min-width: 0; }
           .name { display: flex; align-items: center; gap: 2px; font-size: 14px; font-weight: 500; line-height: 20px;
                   color: var(--primary-text-color); }
@@ -1044,34 +1053,16 @@
         : null;
       const { rgb, gradient } = !this._config.sub
         ? barColourState(activeScene, this._config.zone_id, entityState, onMembers)
-        : {
-          rgb: entityState?.state === "on" && Array.isArray(entityState.attributes?.rgb_color)
-            ? shownColour(entityState.attributes.rgb_color)
-            : lightsColour(onMembers),
-          gradient: [],
-        };
+        : { rgb: lightsColour(liveLightStates(entityState, onMembers)), gradient: [] };
       card.style.setProperty("--light-rgb", rgb.join(", "));
-      if (shownOn && !this._config.sub) {
-        if (gradient.length >= 2) {
-          const gradRgbs = gradient.map((c) => `rgb(${c})`).join(", ");
-          card.style.setProperty("--bar-tint", `linear-gradient(115deg, ${gradientStops(gradient, (f) => 0.28 - 0.14 * f)})`);
-          card.style.setProperty("--slider-fill", `linear-gradient(90deg, ${gradRgbs})`);
-          card.style.setProperty("--light-swatch", `linear-gradient(135deg, ${gradRgbs})`);
-          card.style.setProperty("--light-ink", inkFor(average(gradient)));
-        } else {
-          card.style.setProperty(
-            "--bar-tint",
-            `linear-gradient(115deg, rgba(${rgb}, 0.22) 0%, rgba(${rgb}, 0.06) 72%, transparent 100%)`,
-          );
-          card.style.removeProperty("--slider-fill");
-          card.style.removeProperty("--light-swatch");
-          card.style.removeProperty("--light-ink");
-        }
+      if (shownOn && !this._config.sub && gradient.length >= 2) {
+        const gradRgbs = gradient.map((c) => `rgb(${c})`).join(", ");
+        const swatchStops = gradient.map((c) => `rgba(${c}, 0.25)`).join(", ");
+        card.style.setProperty("--slider-fill", `linear-gradient(90deg, ${gradRgbs})`);
+        card.style.setProperty("--light-swatch", `linear-gradient(135deg, ${swatchStops})`);
       } else {
-        card.style.removeProperty("--bar-tint");
         card.style.removeProperty("--slider-fill");
         card.style.removeProperty("--light-swatch");
-        card.style.removeProperty("--light-ink");
       }
 
       icon.setAttribute(
