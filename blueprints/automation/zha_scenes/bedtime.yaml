@@ -1,0 +1,286 @@
+blueprint:
+  name: Go to sleep
+  description: >-
+    Fades normal room lights off so they finish turning off at Sleep time on schedule (starting
+    Fade-off duration earlier), or whenever run manually from your dashboard with Run now, while
+    keeping currently-on nightlight rooms (such as a bedroom or hallway) on Nightlight until after
+    the normal lights finish fading off. Sleep times before 05:00 belong to the previous evening's
+    weekday. Emits started, lights_off and finished zha_scenes_routine events.
+  domain: automation
+  source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/bedtime.yaml
+  homeassistant:
+    min_version: 2026.11.0
+  input:
+    bedtime:
+      name: Sleep time
+      description: >-
+        Time when normal room lights should finish fading off (fade starts Fade-off duration
+        earlier; times before 05:00 belong to the previous evening).
+      default: "23:00:00"
+      selector:
+        time: {}
+    weekdays:
+      name: Repeat
+      description: >-
+        Nights on which scheduled bedtime runs. Times before 05:00 are matched against the previous
+        evening's weekday.
+      default:
+        - sun
+        - mon
+        - tue
+        - wed
+        - thu
+        - fri
+        - sat
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: Sunday night
+              value: sun
+            - label: Monday night
+              value: mon
+            - label: Tuesday night
+              value: tue
+            - label: Wednesday night
+              value: wed
+            - label: Thursday night
+              value: thu
+            - label: Friday night
+              value: fri
+            - label: Saturday night
+              value: sat
+    lights:
+      name: Lights to fade off
+      description: Normal room lights or an umbrella group (such as Whole House) to fade off.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
+    nightlight_zones:
+      name: Nightlight rooms
+      description: >-
+        ZHA Scenes select entities that switch to Nightlight (if currently on) and stay lit until
+        after the normal lights finish fading off.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: zha_scenes
+              domain: select
+    advanced:
+      name: Advanced
+      collapsed: true
+      input:
+        fade_minutes:
+          name: Fade-off duration
+          description: Minutes over which normal lights fade off.
+          default: 15
+          selector:
+            number:
+              min: 0
+              max: 60
+              step: 1
+              unit_of_measurement: min
+              mode: slider
+        nightlight_minutes:
+          name: Nightlight hold duration
+          description: Minutes nightlight zones stay lit after the normal lights finish fading off.
+          default: 30
+          selector:
+            number:
+              min: 0
+              max: 90
+              step: 5
+              unit_of_measurement: min
+              mode: slider
+        only_when_home:
+          name: Only when someone is home
+          description: Skip scheduled bedtime when nobody is in the presence zone.
+          default: true
+          selector:
+            boolean: {}
+        presence_entity:
+          name: Presence zone
+          description: Zone entity whose numeric state counts people at home.
+          default: zone.home
+          selector:
+            entity:
+              filter:
+                - domain: zone
+        bedtime_helper:
+          name: Bedtime helper (optional)
+          description: >-
+            Optional time helper (input_datetime with a time part, or time) to override Bedtime
+            from your dashboard.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain:
+                    - input_datetime
+                    - time
+
+mode: restart
+
+trigger_variables:
+  bedtime: !input bedtime
+  bedtime_helper: !input bedtime_helper
+  weekdays: !input weekdays
+  fade_minutes: !input fade_minutes
+
+triggers:
+  - trigger: template
+    id: schedule
+    value_template: >-
+      {%- set helper = bedtime_helper | default('', true) | string | trim -%}
+      {%- set raw = (states(helper) | string) if (helper and '.' in helper) else (bedtime | default('', true) | string | trim) -%}
+      {%- set time_part = raw.split(' ')[-1] -%}
+      {%- set parts = time_part.split(':') -%}
+      {%- if raw in ['unknown', 'unavailable', 'none', ''] or parts | length < 2 or not (parts[0].isdigit() and parts[1].isdigit()) -%}
+        false
+      {%- else -%}
+        {%- set hh = parts[0] | int -%}
+        {%- set mm = parts[1] | int -%}
+        {%- if hh < 0 or hh > 23 or mm < 0 or mm > 59 -%}
+          false
+        {%- else -%}
+          {%- set day_names = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] -%}
+          {%- set now_min = now().replace(second=0, microsecond=0) -%}
+          {%- set now_ts = as_timestamp(now_min) | int -%}
+          {%- set fade_sec = (fade_minutes | int(15)) * 60 -%}
+          {%- set today_bed = today_at('%02d:%02d' | format(hh, mm)) -%}
+          {%- set tomorrow_bed = today_bed + timedelta(days=1) -%}
+          {%- set today_ev = (today_bed - timedelta(days=1)) if today_bed.hour < 5 else today_bed -%}
+          {%- set tomorrow_ev = (tomorrow_bed - timedelta(days=1)) if tomorrow_bed.hour < 5 else tomorrow_bed -%}
+          {%- set match_today = ((as_timestamp(today_bed) | int) - fade_sec == now_ts) and (day_names[today_ev.weekday()] in weekdays) -%}
+          {%- set match_tomorrow = ((as_timestamp(tomorrow_bed) | int) - fade_sec == now_ts) and (day_names[tomorrow_ev.weekday()] in weekdays) -%}
+          {{ match_today or match_tomorrow }}
+        {%- endif -%}
+      {%- endif -%}
+
+variables:
+  lights_input: !input lights
+  nightlight_zones_input: !input nightlight_zones
+  fade_minutes: !input fade_minutes
+  nightlight_minutes: !input nightlight_minutes
+  only_when_home: !input only_when_home
+  presence_entity: !input presence_entity
+
+conditions:
+  - condition: template
+    value_template: >-
+      {{ not (only_when_home | bool(true)) or (states(presence_entity) | int(0) > 0) }}
+
+actions:
+  - variables:
+      run_reason: >-
+        {{ 'schedule' if trigger is defined and trigger.id is defined and trigger.id == 'schedule' else 'manual' }}
+      lights_list: "{{ [lights_input] if lights_input is string else (lights_input or []) }}"
+      nl_zones_list: >-
+        {{ [nightlight_zones_input] if nightlight_zones_input is string else (nightlight_zones_input or []) }}
+      active_nl: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for z in nl_zones_list -%}
+          {%- set light_id = state_attr(z, 'light_entity_id') -%}
+          {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
+          {%- if light_id is not none and is_state(light_id, 'on') and 'nightlight' in scenes -%}
+            {%- set ns.items = ns.items + [z] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
+      on_lights: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for entity_id in lights_list -%}
+          {%- if is_state(entity_id, 'on') -%}
+            {%- set ns.items = ns.items + [entity_id] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
+  - event: zha_scenes_routine
+    event_data:
+      routine: goodnight
+      phase: started
+      reason: "{{ run_reason }}"
+      source: "{{ this.entity_id }}"
+      zones: "{{ nl_zones_list }}"
+  - if:
+      - condition: template
+        value_template: "{{ on_lights | length > 0 }}"
+    then:
+      - action: light.turn_off
+        target:
+          entity_id: "{{ on_lights }}"
+        data:
+          transition: "{{ fade_minutes | int(15) * 60 }}"
+  - if:
+      - condition: template
+        value_template: "{{ active_nl | length > 0 }}"
+    then:
+      - delay:
+          seconds: 1
+      - variables:
+          nl_scenes: >-
+            {%- set ns = namespace(items=[]) -%}
+            {%- for z in active_nl -%}
+              {%- set ns.items = ns.items + [state_attr(z, 'scene_entities')['nightlight']] -%}
+            {%- endfor -%}
+            {{ ns.items }}
+      - action: zha_scenes.activate
+        target:
+          entity_id: "{{ nl_scenes }}"
+        data:
+          transition: 5
+  - if:
+      - condition: template
+        value_template: "{{ fade_minutes | int(15) > 0 }}"
+    then:
+      - delay:
+          minutes: "{{ fade_minutes | int(15) }}"
+  - event: zha_scenes_routine
+    event_data:
+      routine: goodnight
+      phase: lights_off
+      reason: "{{ run_reason }}"
+      source: "{{ this.entity_id }}"
+      zones: "{{ nl_zones_list }}"
+  - if:
+      - condition: template
+        value_template: "{{ active_nl | length > 0 }}"
+    then:
+      - if:
+          - condition: template
+            value_template: "{{ nightlight_minutes | int(30) > 0 }}"
+        then:
+          - delay:
+              minutes: "{{ nightlight_minutes | int(30) }}"
+      - variables:
+          still_nl_lights: >-
+            {%- set ns = namespace(items=[]) -%}
+            {%- for z in active_nl -%}
+              {%- set light_id = state_attr(z, 'light_entity_id') -%}
+              {%- if light_id is not none and is_state(light_id, 'on')
+                  and state_attr(z, 'scene_key') == 'nightlight' -%}
+                {%- set ns.items = ns.items + [light_id] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.items }}
+      - if:
+          - condition: template
+            value_template: "{{ still_nl_lights | length > 0 }}"
+        then:
+          - action: light.turn_off
+            target:
+              entity_id: "{{ still_nl_lights }}"
+            data:
+              transition: 60
+  - event: zha_scenes_routine
+    event_data:
+      routine: goodnight
+      phase: finished
+      reason: "{{ run_reason }}"
+      source: "{{ this.entity_id }}"
+      zones: "{{ nl_zones_list }}"

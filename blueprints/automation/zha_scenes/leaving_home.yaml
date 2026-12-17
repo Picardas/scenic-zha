@@ -1,0 +1,97 @@
+blueprint:
+  name: Leaving home
+  description: >-
+    Turns off selected lights after everyone leaves the presence zone for a short delay, and emits
+    a zha_scenes_routine event so smart plugs or other automations can switch off too.
+  domain: automation
+  source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/leaving_home.yaml
+  homeassistant:
+    min_version: 2026.11.0
+  input:
+    turn_off_lights:
+      name: Lights to turn off
+      description: Light entities or groups to switch off when everyone leaves.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
+    leaving_delay_minutes:
+      name: Delay
+      description: Minutes the home must stay empty before turning lights off.
+      default: 2
+      selector:
+        number:
+          min: 0
+          max: 60
+          step: 1
+          unit_of_measurement: min
+          mode: slider
+    advanced:
+      name: Advanced
+      collapsed: true
+      input:
+        presence_entity:
+          name: Presence zone
+          description: Zone entity whose numeric state counts people at home.
+          default: zone.home
+          selector:
+            entity:
+              filter:
+                - domain: zone
+        transition:
+          name: Transition
+          description: Fade-off duration in seconds.
+          default: 2
+          selector:
+            number:
+              min: 0
+              max: 60
+              step: 1
+              unit_of_measurement: s
+              mode: box
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: numeric_state
+    id: everyone_left
+    entity_id: !input presence_entity
+    below: 1
+    for:
+      minutes: !input leaving_delay_minutes
+
+variables:
+  turn_off_lights_input: !input turn_off_lights
+  transition: !input transition
+
+actions:
+  - variables:
+      lights_list: >-
+        {{ [turn_off_lights_input] if turn_off_lights_input is string else (turn_off_lights_input or []) }}
+      on_lights: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for entity_id in lights_list -%}
+          {%- if is_state(entity_id, 'on') -%}
+            {%- set ns.items = ns.items + [entity_id] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
+  - if:
+      - condition: template
+        value_template: "{{ on_lights | length > 0 }}"
+    then:
+      - action: light.turn_off
+        target:
+          entity_id: "{{ on_lights }}"
+        data:
+          transition: "{{ transition | float(2) }}"
+  - event: zha_scenes_routine
+    event_data:
+      routine: leaving
+      phase: started
+      reason: everyone_left
+      source: "{{ this.entity_id }}"
+      zones: []

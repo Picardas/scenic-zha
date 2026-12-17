@@ -19,6 +19,8 @@ from custom_components.zha_scenes.dashboard import (
     ERR_NOT_LOADED,
     ERR_TOO_MANY,
     ERR_UNKNOWN_SCENE,
+    MAX_AUTOMATION_CONTROLS,
+    MAX_AUTOMATIONS,
 )
 
 from .common import ws_error as _error, ws_send as _send, ws_token as _token
@@ -84,6 +86,7 @@ async def test_config_and_subscribe_allowed_for_all_authenticated_users(
             "layouts": {},
             "smart_slots": {},
             "zone_scenes": {ZONE_ID: config_reply["result"]["zones"][0]["scenes"]},
+            "automations": [],
         }
 
 
@@ -259,6 +262,61 @@ async def test_reset_zone_scenes_permissions(
     assert zone.effects == []
 
 
+async def test_set_automations_requires_admin_and_validates_schema(
+    loaded: MockConfigEntry, clients: dict[str, Any]
+) -> None:
+    """set_automations requires admin and enforces strict entity_id, domain and size schemas."""
+    valid_payload = [
+        {"entity_id": "automation.morning", "controls": ["input_datetime.wake_time"]},
+        {"entity_id": "script.bedtime"},
+    ]
+    for role in ("user", "reader"):
+        reply = await _send(
+            clients[role], type=f"{DOMAIN}/set_automations", automations=valid_payload
+        )
+        assert _error(reply) == websocket_api.ERR_UNAUTHORIZED
+    assert loaded.runtime_data.dashboard_automations == ()
+
+    admin = clients["admin"]
+    bad_payloads: list[Any] = [
+        "not-a-list",
+        [{"entity_id": "light.foo"}],
+        [{"entity_id": "not_an_entity"}],
+        [{"entity_id": "automation.BAD_CASE"}],
+        [{"entity_id": 123}],
+        [{"entity_id": True}],
+        [{"controls": []}],
+        [{"entity_id": "automation.ok", "config_id": "x"}],
+        [{"entity_id": "automation.ok", "controls": ["automation.foo"]}],
+        [{"entity_id": "automation.ok", "controls": ["light.foo"]}],
+        [{"entity_id": "automation.ok", "controls": ["script.foo"]}],
+        [{"entity_id": "automation.ok", "controls": ["not_an_entity"]}],
+        [{"entity_id": "automation.ok", "controls": [True]}],
+        [{"entity_id": "automation.ok", "controls": "input_boolean.x"}],
+        [{"entity_id": f"automation.a_{idx}"} for idx in range(MAX_AUTOMATIONS + 1)],
+        [
+            {
+                "entity_id": "automation.too_many_controls",
+                "controls": [
+                    f"input_boolean.ctrl_{idx}" for idx in range(MAX_AUTOMATION_CONTROLS + 1)
+                ],
+            }
+        ],
+    ]
+    for bad in bad_payloads:
+        reply = await _send(admin, type=f"{DOMAIN}/set_automations", automations=bad)
+        assert _error(reply) == websocket_api.ERR_INVALID_FORMAT, bad
+    assert loaded.runtime_data.dashboard_automations == ()
+
+    ok = await _send(admin, type=f"{DOMAIN}/set_automations", automations=valid_payload)
+    assert _error(ok) is None
+    assert ok["result"] is None
+    assert loaded.runtime_data.dashboard_automations == (
+        {"entity_id": "automation.morning", "controls": ["input_datetime.wake_time"]},
+        {"entity_id": "script.bedtime", "controls": []},
+    )
+
+
 async def test_commands_return_not_loaded_when_entry_unloaded(
     hass: HomeAssistant, loaded: MockConfigEntry, clients: dict[str, Any]
 ) -> None:
@@ -273,6 +331,7 @@ async def test_commands_return_not_loaded_when_entry_unloaded(
         {"type": f"{DOMAIN}/subscribe"},
         {"type": f"{DOMAIN}/claim_dashboard"},
         {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": None},
+        {"type": f"{DOMAIN}/set_automations", "automations": []},
         {"type": f"{DOMAIN}/set_zone_scenes", "zone_id": ZONE_ID, "scenes": ["relax"]},
         {"type": f"{DOMAIN}/reset_zone_scenes", "zone_id": ZONE_ID},
         {"type": f"{DOMAIN}/save_palette", "zone_id": ZONE_ID, "name": "Test", "colors": colors},

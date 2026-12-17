@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN
 from homeassistant.components.select import DOMAIN as SELECT_DOMAIN, SelectEntity
-from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.core import Context, Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device import async_entity_id_to_device
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -13,6 +14,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import ZhaScenesConfigEntry
 from .const import (
+    DOMAIN,
     SIGNAL_LIBRARY_UPDATED,
     SIGNAL_SMART_SCENE_SLOT,
     SIGNAL_ZONE_ACTIVATED,
@@ -27,6 +29,12 @@ PARALLEL_UPDATES = 0
 ATTR_PREVIOUS_OPTION = "previous_option"
 # the current schedule scene when a smart scene is active on the zone
 ATTR_SMART_SCENE_SLOT = "smart_scene_slot"
+# the zone's group or single light entity id
+ATTR_LIGHT_ENTITY_ID = "light_entity_id"
+# the canonical key of the active scene
+ATTR_SCENE_KEY = "scene_key"
+# mapping of scene key to Home Assistant scene entity id for the zone
+ATTR_SCENE_ENTITIES = "scene_entities"
 
 
 async def async_setup_entry(
@@ -56,6 +64,7 @@ class ZoneSceneSelect(SelectEntity):
     _attr_has_entity_name = True
     _attr_translation_key = "dynamic_scene"
     _attr_should_poll = False
+    _unrecorded_attributes = frozenset({ATTR_SCENE_ENTITIES})
 
     def __init__(self, hass: HomeAssistant, manager: ZhaScenesManager, zone: ZoneConfig) -> None:
         """Initialize the entity on the device of the zone's ZHA group or light."""
@@ -63,6 +72,8 @@ class ZoneSceneSelect(SelectEntity):
         self._zone = zone
         self._keys: dict[str, str] = {}
         self._labels: dict[str, str] = {}
+        self._scene_entity_ids: set[str] = set()
+        self._light_entity_id: str | None = None
         self._attr_options = []
         self._attr_unique_id = zone.unique_id
         self.device_entry = async_entity_id_to_device(hass, zone.entity_id)
@@ -71,6 +82,8 @@ class ZoneSceneSelect(SelectEntity):
         """Load the zone's scenes and the last started one."""
         await super().async_added_to_hass()
         self._refresh_options()
+        self._zone_scene_entities()
+        self._light_entity_id = self._manager.zone_light_entity_id(self._zone)
         active_key = self._manager.zone_record(self._zone.zone_id).active_key
         self._attr_current_option = None if active_key is None else self._labels.get(active_key)
         self.async_on_remove(
@@ -99,10 +112,15 @@ class ZoneSceneSelect(SelectEntity):
                 self._handle_smart_scene_slot,
             )
         )
+        self.async_on_remove(
+            self.hass.bus.async_listen(
+                er.EVENT_ENTITY_REGISTRY_UPDATED, self._handle_entity_registry_updated
+            )
+        )
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return the previous scene and, for a smart scene, the current schedule scene."""
+        """Return scene metadata, the previous scene and the active smart-scene slot."""
         record = self._manager.zone_record(self._zone.zone_id)
         attributes: dict[str, Any] = {}
         if (
@@ -117,6 +135,12 @@ class ZoneSceneSelect(SelectEntity):
             is not None
         ):
             attributes[ATTR_SMART_SCENE_SLOT] = slot_label
+        if (light_entity_id := self._manager.zone_light_entity_id(self._zone)) is not None:
+            attributes[ATTR_LIGHT_ENTITY_ID] = light_entity_id
+        if record.active_key is not None:
+            attributes[ATTR_SCENE_KEY] = record.active_key
+        if scene_entities := self._zone_scene_entities():
+            attributes[ATTR_SCENE_ENTITIES] = scene_entities
         return attributes or None
 
     async def async_select_option(self, option: str) -> None:
@@ -157,6 +181,57 @@ class ZoneSceneSelect(SelectEntity):
         active_key = self._manager.zone_record(self._zone.zone_id).active_key
         self._attr_current_option = None if active_key is None else self._labels.get(active_key)
         self.async_write_ha_state()
+
+    def _zone_scene_entities(self) -> dict[str, str]:
+        """Return enabled HA scene entities for this zone and cache their entity IDs."""
+        registry = er.async_get(self.hass)
+        scene_entities: dict[str, str] = {}
+        for key in self._labels:
+            entity_id = registry.async_get_entity_id(
+                SCENE_DOMAIN, DOMAIN, f"{self._zone.unique_id}_{key}"
+            )
+            if entity_id is None:
+                continue
+            entry = registry.async_get(entity_id)
+            if entry is None or entry.disabled_by is not None:
+                continue
+            scene_entities[key] = entity_id
+        self._scene_entity_ids = set(scene_entities.values())
+        return scene_entities
+
+    @callback
+    def _handle_entity_registry_updated(
+        self, event: Event[er.EventEntityRegistryUpdatedData]
+    ) -> None:
+        """Refresh state when this zone's scene or light entities change in the registry."""
+        entity_id = event.data["entity_id"]
+        old_entity_id = event.data.get("old_entity_id")
+        current_light = self._manager.zone_light_entity_id(self._zone)
+        light_changed = current_light != self._light_entity_id
+        if light_changed:
+            self._light_entity_id = current_light
+        scene_prefix = f"{SCENE_DOMAIN}."
+        registry = er.async_get(self.hass)
+        is_zone_scene = (
+            entity_id in self._scene_entity_ids
+            or (isinstance(old_entity_id, str) and old_entity_id in self._scene_entity_ids)
+            or (
+                entity_id.startswith(scene_prefix)
+                and (entry := registry.async_get(entity_id)) is not None
+                and entry.platform == DOMAIN
+                and entry.unique_id.startswith(f"{self._zone.unique_id}_")
+            )
+        )
+        if (
+            light_changed
+            or is_zone_scene
+            or entity_id in {current_light, self._zone.entity_id}
+            or (
+                isinstance(old_entity_id, str)
+                and old_entity_id in {current_light, self._zone.entity_id}
+            )
+        ):
+            self.async_write_ha_state()
 
     @callback
     def _refresh_options(self) -> None:

@@ -1,0 +1,474 @@
+blueprint:
+  name: Mimic presence
+  description: >-
+    Simulates presence while nobody is home during the evening window by rotating one ZHA Scenes
+    zone at a time at random intervals, saving power while keeping the home looking lived in.
+    Resumes after a Home Assistant restart, leaves the lit zone on if someone returns home, and
+    fades everything off at the stop time.
+  domain: automation
+  source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/away.yaml
+  homeassistant:
+    min_version: 2026.11.0
+  input:
+    mimic_zones:
+      name: Rooms / zones
+      description: >-
+        ZHA Scenes select entities to rotate one at a time while away (you can select multiple
+        zones).
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: zha_scenes
+              domain: select
+    sunset_offset:
+      name: Offset from sunset
+      description: >-
+        How far before (negative) or after (positive) sunset the mimic evening window starts.
+      default:
+        hours: -1
+        minutes: 0
+        seconds: 0
+      selector:
+        duration:
+          mode: offset
+    bedtime:
+      name: End time
+      description: >-
+        Clock time when presence mimic fades lights off and stops (times before 05:00 count as
+        after midnight).
+      default: "23:00:00"
+      selector:
+        time: {}
+    away_delay_minutes:
+      name: Delay after leaving
+      description: Minutes the home must be empty before presence mimic starts.
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 120
+          step: 1
+          unit_of_measurement: min
+          mode: slider
+    advanced:
+      name: Advanced
+      collapsed: true
+      input:
+        mimic_scene:
+          name: Mimic scene
+          description: Scene key activated on each zone during presence mimic.
+          default: natural_light
+          selector:
+            select:
+              custom_value: true
+              options:
+                - label: Natural light
+                  value: natural_light
+                - label: Relax
+                  value: relax
+                - label: Read
+                  value: read
+                - label: Rest
+                  value: rest
+        mimic_min_minutes:
+          name: Minimum step interval
+          description: Shortest time in minutes before rotating to another zone.
+          default: 10
+          selector:
+            number:
+              min: 1
+              max: 60
+              step: 1
+              unit_of_measurement: min
+              mode: slider
+        mimic_max_minutes:
+          name: Maximum step interval
+          description: Longest time in minutes before rotating to another zone.
+          default: 30
+          selector:
+            number:
+              min: 5
+              max: 120
+              step: 1
+              unit_of_measurement: min
+              mode: slider
+        presence_entity:
+          name: Presence zone
+          description: Zone entity whose numeric state counts people at home.
+          default: zone.home
+          selector:
+            entity:
+              filter:
+                - domain: zone
+        bedtime_helper:
+          name: Stop time helper (optional)
+          description: >-
+            Optional time helper (input_datetime with a time part, or time) to override Stop time
+            from your dashboard.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain:
+                    - input_datetime
+                    - time
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: numeric_state
+    id: away_delay
+    entity_id: !input presence_entity
+    below: 1
+    for:
+      minutes: !input away_delay_minutes
+  - trigger: sun.sunset
+    id: sunset
+    options:
+      offset: !input sunset_offset
+  - trigger: homeassistant
+    id: restart
+    event: start
+
+variables:
+  presence_entity: !input presence_entity
+  away_delay_minutes: !input away_delay_minutes
+  mimic_zones_input: !input mimic_zones
+  mimic_scene: !input mimic_scene
+  mimic_min_minutes: !input mimic_min_minutes
+  mimic_max_minutes: !input mimic_max_minutes
+  sunset_offset: !input sunset_offset
+  bedtime: !input bedtime
+  bedtime_helper: !input bedtime_helper
+
+conditions:
+  - condition: template
+    value_template: "{{ states(presence_entity) | int(1) < 1 }}"
+
+actions:
+  - variables:
+      mimic_zones_list: >-
+        {{ [mimic_zones_input] if mimic_zones_input is string else (mimic_zones_input or []) }}
+      trig_id: "{{ trigger.id if trigger is defined and trigger.id is defined else 'manual' }}"
+      low_m: "{{ [mimic_min_minutes | int(10), mimic_max_minutes | int(30)] | min }}"
+      high_m: "{{ [mimic_min_minutes | int(10), mimic_max_minutes | int(30)] | max }}"
+  - variables:
+      reason: >-
+        {%- if trig_id == 'away_delay' -%}
+          everyone_left
+        {%- elif trig_id in ['sunset', 'restart'] -%}
+          {{ trig_id }}
+        {%- else -%}
+          manual
+        {%- endif -%}
+      remaining_sec: >-
+        {%- if trig_id != 'sunset' -%}
+          0
+        {%- elif states[presence_entity] is none -%}
+          -1
+        {%- else -%}
+          {%- set elapsed = as_timestamp(now()) - as_timestamp(states[presence_entity].last_changed) -%}
+          {%- set delay_sec = away_delay_minutes | int(30) * 60 -%}
+          {{ [(delay_sec - elapsed) | round(0, 'ceil') | int, 0] | max }}
+        {%- endif -%}
+  - if:
+      - condition: template
+        value_template: "{{ (remaining_sec | int(0)) < 0 }}"
+    then:
+      - stop: Presence entity state unavailable
+  - if:
+      - condition: template
+        value_template: "{{ (remaining_sec | int(0)) > 0 }}"
+    then:
+      - wait_for_trigger:
+          - trigger: numeric_state
+            id: returned
+            entity_id: !input presence_entity
+            above: 0
+        timeout:
+          seconds: "{{ remaining_sec | int(0) }}"
+        continue_on_timeout: true
+      - if:
+          - condition: template
+            value_template: "{{ wait.trigger is not none or (states(presence_entity) | int(1) >= 1) }}"
+        then:
+          - stop: Someone returned before away delay elapsed
+  - variables:
+      in_evening_window: >-
+        {%- set now_dt = now() -%}
+        {%- set next_set = state_attr('sun.sun', 'next_setting') -%}
+        {%- set helper = bedtime_helper | default('', true) | string | trim -%}
+        {%- set bed_raw = (states(helper) | string) if (helper and '.' in helper) else (bedtime | default('', true) | string | trim) -%}
+        {%- set bed_time_part = bed_raw.split(' ')[-1] -%}
+        {%- set bed_parts = bed_time_part.split(':') -%}
+        {%- if next_set is none or bed_raw in ['unknown', 'unavailable', 'none', ''] or bed_parts | length < 2 or not (bed_parts[0].isdigit() and bed_parts[1].isdigit()) -%}
+          false
+        {%- else -%}
+          {%- set bhh = bed_parts[0] | int -%}
+          {%- set bmm = bed_parts[1] | int -%}
+          {%- if bhh < 0 or bhh > 23 or bmm < 0 or bmm > 59 -%}
+            false
+          {%- else -%}
+            {%- set bed_hhmm = '%02d:%02d' | format(bhh, bmm) -%}
+            {%- set next_set_dt = as_datetime(next_set) -%}
+            {%- set set_local = next_set_dt | as_local -%}
+            {%- set today_sunset_ts = as_timestamp(next_set_dt)
+              if set_local.date() == now_dt.date()
+              else (as_timestamp(next_set_dt) - 86400) -%}
+            {%- if sunset_offset is mapping -%}
+              {%- set offset_sec = (sunset_offset.get('days', 0) | float(0)) * 86400
+                + (sunset_offset.get('hours', 0) | float(0)) * 3600
+                + (sunset_offset.get('minutes', 0) | float(0)) * 60
+                + (sunset_offset.get('seconds', 0) | float(0))
+                + (sunset_offset.get('milliseconds', 0) | float(0)) / 1000 -%}
+            {%- else -%}
+              {%- set offset_td = as_timedelta(sunset_offset | string) or timedelta(0) -%}
+              {%- set offset_sec = offset_td.days * 86400 + offset_td.seconds + offset_td.microseconds / 1000000 -%}
+            {%- endif -%}
+            {%- set start_ts = today_sunset_ts + offset_sec - (5 if set_local.date() == now_dt.date() else 300) -%}
+            {%- set bed_ts = as_timestamp(today_at(bed_hhmm)) -%}
+            {%- set now_ts = as_timestamp(now_dt) -%}
+            {%- if bed_ts <= start_ts -%}
+              {{ now_ts >= start_ts or now_ts < bed_ts }}
+            {%- else -%}
+              {{ now_ts >= start_ts and now_ts < bed_ts }}
+            {%- endif -%}
+          {%- endif -%}
+        {%- endif -%}
+  - if:
+      - condition: template
+        value_template: "{{ mimic_zones_list | length == 0 or not (in_evening_window | bool(false)) }}"
+    then:
+      - stop: No mimic zones configured or outside evening window
+  - event: zha_scenes_routine
+    event_data:
+      routine: away
+      phase: started
+      reason: "{{ reason }}"
+      source: "{{ this.entity_id }}"
+      zones: "{{ mimic_zones_list }}"
+  - repeat:
+      while:
+        - condition: template
+          value_template: "{{ states(presence_entity) | int(1) < 1 }}"
+        - condition: template
+          value_template: >-
+            {%- set now_dt = now() -%}
+            {%- set next_set = state_attr('sun.sun', 'next_setting') -%}
+            {%- set helper = bedtime_helper | default('', true) | string | trim -%}
+            {%- set bed_raw = (states(helper) | string) if (helper and '.' in helper) else (bedtime | default('', true) | string | trim) -%}
+            {%- set bed_time_part = bed_raw.split(' ')[-1] -%}
+            {%- set bed_parts = bed_time_part.split(':') -%}
+            {%- if next_set is none or bed_raw in ['unknown', 'unavailable', 'none', ''] or bed_parts | length < 2 or not (bed_parts[0].isdigit() and bed_parts[1].isdigit()) -%}
+              false
+            {%- else -%}
+              {%- set bhh = bed_parts[0] | int -%}
+              {%- set bmm = bed_parts[1] | int -%}
+              {%- if bhh < 0 or bhh > 23 or bmm < 0 or bmm > 59 -%}
+                false
+              {%- else -%}
+                {%- set bed_hhmm = '%02d:%02d' | format(bhh, bmm) -%}
+                {%- set next_set_dt = as_datetime(next_set) -%}
+                {%- set set_local = next_set_dt | as_local -%}
+                {%- set today_sunset_ts = as_timestamp(next_set_dt)
+                  if set_local.date() == now_dt.date()
+                  else (as_timestamp(next_set_dt) - 86400) -%}
+                {%- if sunset_offset is mapping -%}
+                  {%- set offset_sec = (sunset_offset.get('days', 0) | float(0)) * 86400
+                    + (sunset_offset.get('hours', 0) | float(0)) * 3600
+                    + (sunset_offset.get('minutes', 0) | float(0)) * 60
+                    + (sunset_offset.get('seconds', 0) | float(0))
+                    + (sunset_offset.get('milliseconds', 0) | float(0)) / 1000 -%}
+                {%- else -%}
+                  {%- set offset_td = as_timedelta(sunset_offset | string) or timedelta(0) -%}
+                  {%- set offset_sec = offset_td.days * 86400 + offset_td.seconds + offset_td.microseconds / 1000000 -%}
+                {%- endif -%}
+                {%- set start_ts = today_sunset_ts + offset_sec - (5 if set_local.date() == now_dt.date() else 300) -%}
+                {%- set bed_ts = as_timestamp(today_at(bed_hhmm)) -%}
+                {%- set now_ts = as_timestamp(now_dt) -%}
+                {%- if bed_ts <= start_ts -%}
+                  {{ now_ts >= start_ts or now_ts < bed_ts }}
+                {%- else -%}
+                  {{ now_ts >= start_ts and now_ts < bed_ts }}
+                {%- endif -%}
+              {%- endif -%}
+            {%- endif -%}
+      sequence:
+        - variables:
+            currently_on: >-
+              {%- set ns = namespace(items=[]) -%}
+              {%- for z in mimic_zones_list -%}
+                {%- set light_id = state_attr(z, 'light_entity_id') -%}
+                {%- if light_id is not none and is_state(light_id, 'on') -%}
+                  {%- set ns.items = ns.items + [z] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.items }}
+            off_candidates: >-
+              {%- set ns = namespace(items=[]) -%}
+              {%- for z in mimic_zones_list -%}
+                {%- set light_id = state_attr(z, 'light_entity_id') -%}
+                {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
+                {%- if light_id is not none and is_state(light_id, 'off') and mimic_scene in scenes -%}
+                  {%- set ns.items = ns.items + [z] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.items }}
+        - choose:
+            - conditions:
+                - condition: template
+                  value_template: "{{ off_candidates | length > 0 }}"
+              sequence:
+                - variables:
+                    next_zone: "{{ off_candidates | random }}"
+                    next_scene: "{{ state_attr(next_zone, 'scene_entities')[mimic_scene] }}"
+                - action: zha_scenes.activate
+                  target:
+                    entity_id: "{{ next_scene }}"
+                  data:
+                    transition: 2
+                - delay:
+                    seconds: 2
+                - if:
+                    - condition: template
+                      value_template: "{{ currently_on | length > 0 }}"
+                  then:
+                    - variables:
+                        prev_lights: >-
+                          {%- set ns = namespace(items=[]) -%}
+                          {%- for z in currently_on -%}
+                            {%- set ns.items = ns.items + [state_attr(z, 'light_entity_id')] -%}
+                          {%- endfor -%}
+                          {{ ns.items }}
+                    - action: light.turn_off
+                      target:
+                        entity_id: "{{ prev_lights }}"
+                      data:
+                        transition: 2
+            - conditions:
+                - condition: template
+                  value_template: "{{ currently_on | length > 0 }}"
+              sequence:
+                - variables:
+                    prev_lights: >-
+                      {%- set ns = namespace(items=[]) -%}
+                      {%- for z in currently_on -%}
+                        {%- set ns.items = ns.items + [state_attr(z, 'light_entity_id')] -%}
+                      {%- endfor -%}
+                      {{ ns.items }}
+                - action: light.turn_off
+                  target:
+                    entity_id: "{{ prev_lights }}"
+                  data:
+                    transition: 2
+        - wait_for_trigger:
+            - trigger: numeric_state
+              id: returned
+              entity_id: !input presence_entity
+              above: 0
+            - trigger: template
+              id: bedtime
+              value_template: >-
+                {%- set helper = bedtime_helper | default('', true) | string | trim -%}
+                {%- set raw = (states(helper) | string) if (helper and '.' in helper) else (bedtime | default('', true) | string | trim) -%}
+                {%- set time_part = raw.split(' ')[-1] -%}
+                {%- set parts = time_part.split(':') -%}
+                {%- if raw in ['unknown', 'unavailable', 'none', ''] or parts | length < 2 or not (parts[0].isdigit() and parts[1].isdigit()) -%}
+                  false
+                {%- else -%}
+                  {%- set hh = parts[0] | int -%}
+                  {%- set mm = parts[1] | int -%}
+                  {%- if hh < 0 or hh > 23 or mm < 0 or mm > 59 -%}
+                    false
+                  {%- else -%}
+                    {{ (as_timestamp(now().replace(second=0, microsecond=0)) | int)
+                       == (as_timestamp(today_at('%02d:%02d' | format(hh, mm))) | int) }}
+                  {%- endif -%}
+                {%- endif -%}
+          timeout:
+            minutes: "{{ range(low_m, high_m + 1) | random }}"
+          continue_on_timeout: true
+        - if:
+            - condition: template
+              value_template: "{{ wait.trigger is not none and wait.trigger.id == 'returned' }}"
+          then:
+            - event: zha_scenes_routine
+              event_data:
+                routine: away
+                phase: finished
+                reason: someone_home
+                source: "{{ this.entity_id }}"
+                zones: "{{ mimic_zones_list }}"
+            - stop: Someone returned home
+        - if:
+            - condition: template
+              value_template: "{{ wait.trigger is not none and wait.trigger.id == 'bedtime' }}"
+          then:
+            - variables:
+                on_mimic_lights: >-
+                  {%- set ns = namespace(items=[]) -%}
+                  {%- for z in mimic_zones_list -%}
+                    {%- set light_id = state_attr(z, 'light_entity_id') -%}
+                    {%- if light_id is not none and is_state(light_id, 'on') -%}
+                      {%- set ns.items = ns.items + [light_id] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.items }}
+            - if:
+                - condition: template
+                  value_template: "{{ on_mimic_lights | length > 0 }}"
+              then:
+                - action: light.turn_off
+                  target:
+                    entity_id: "{{ on_mimic_lights }}"
+                  data:
+                    transition: 60
+            - event: zha_scenes_routine
+              event_data:
+                routine: away
+                phase: lights_off
+                reason: schedule
+                source: "{{ this.entity_id }}"
+                zones: "{{ mimic_zones_list }}"
+            - stop: Bedtime reached while away
+  - if:
+      - condition: template
+        value_template: "{{ states(presence_entity) | int(1) < 1 }}"
+    then:
+      - variables:
+          on_mimic_lights: >-
+            {%- set ns = namespace(items=[]) -%}
+            {%- for z in mimic_zones_list -%}
+              {%- set light_id = state_attr(z, 'light_entity_id') -%}
+              {%- if light_id is not none and is_state(light_id, 'on') -%}
+                {%- set ns.items = ns.items + [light_id] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.items }}
+      - if:
+          - condition: template
+            value_template: "{{ on_mimic_lights | length > 0 }}"
+        then:
+          - action: light.turn_off
+            target:
+              entity_id: "{{ on_mimic_lights }}"
+            data:
+              transition: 60
+      - event: zha_scenes_routine
+        event_data:
+          routine: away
+          phase: lights_off
+          reason: schedule
+          source: "{{ this.entity_id }}"
+          zones: "{{ mimic_zones_list }}"
+    else:
+      - event: zha_scenes_routine
+        event_data:
+          routine: away
+          phase: finished
+          reason: someone_home
+          source: "{{ this.entity_id }}"
+          zones: "{{ mimic_zones_list }}"

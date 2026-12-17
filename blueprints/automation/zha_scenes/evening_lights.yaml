@@ -1,0 +1,137 @@
+blueprint:
+  name: At sunset
+  description: >-
+    Turns currently-off ZHA Scenes zones on to a chosen scene at a configurable offset around
+    sunset (optionally only when someone is home), and emits a zha_scenes_routine evening/started
+    event so smart plugs or other automations can follow along. Supports leaving zones empty to act
+    purely as an event source.
+  domain: automation
+  source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/evening_lights.yaml
+  homeassistant:
+    min_version: 2026.11.0
+  input:
+    zones:
+      name: Rooms / zones
+      description: >-
+        ZHA Scenes select entities to turn on (you can select multiple zones). Leave empty to emit
+        zha_scenes_routine events without controlling lights.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: zha_scenes
+              domain: select
+    scene:
+      name: Scene
+      description: Scene key to activate on each off zone around sunset.
+      default: natural_light
+      selector:
+        select:
+          custom_value: true
+          options:
+            - label: Natural light
+              value: natural_light
+            - label: Relax
+              value: relax
+            - label: Read
+              value: read
+            - label: Rest
+              value: rest
+            - label: Golden hours
+              value: golden_hours
+            - label: Nature's colours
+              value: natures_colours
+    sunset_offset:
+      name: Offset from sunset
+      description: >-
+        How far before (negative) or after (positive) sunset the evening lights trigger.
+      default:
+        hours: -1
+        minutes: 0
+        seconds: 0
+      selector:
+        duration:
+          mode: offset
+    advanced:
+      name: Advanced
+      collapsed: true
+      input:
+        only_when_home:
+          name: Only run when someone is home
+          description: Skip the sunset activation when the presence zone count is 0.
+          default: true
+          selector:
+            boolean: {}
+        presence_entity:
+          name: Presence zone
+          description: Zone entity whose numeric state counts people at home.
+          default: zone.home
+          selector:
+            entity:
+              filter:
+                - domain: zone
+        transition:
+          name: Transition
+          description: Fade-in duration in seconds when activating evening scenes.
+          default: 5
+          selector:
+            number:
+              min: 0
+              max: 600
+              step: 1
+              unit_of_measurement: s
+              mode: box
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: sun.sunset
+    id: sunset
+    options:
+      offset: !input sunset_offset
+
+variables:
+  zones_input: !input zones
+  scene_key: !input scene
+  only_when_home: !input only_when_home
+  presence_entity: !input presence_entity
+  transition: !input transition
+
+conditions:
+  - condition: template
+    value_template: >-
+      {{ not (only_when_home | bool(true)) or (states(presence_entity) | int(0) > 0) }}
+
+actions:
+  - variables:
+      zones_list: "{{ [zones_input] if zones_input is string else (zones_input or []) }}"
+      reason: >-
+        {{ 'sunset' if trigger is defined and trigger.id is defined and trigger.id == 'sunset' else 'manual' }}
+      target_scenes: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for z in zones_list -%}
+          {%- set light_id = state_attr(z, 'light_entity_id') -%}
+          {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
+          {%- if light_id is not none and is_state(light_id, 'off') and scene_key in scenes -%}
+            {%- set ns.items = ns.items + [scenes[scene_key]] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
+  - if:
+      - condition: template
+        value_template: "{{ target_scenes | length > 0 }}"
+    then:
+      - action: zha_scenes.activate
+        target:
+          entity_id: "{{ target_scenes }}"
+        data:
+          transition: "{{ transition | float(5) }}"
+  - event: zha_scenes_routine
+    event_data:
+      routine: evening
+      phase: started
+      reason: "{{ reason }}"
+      source: "{{ this.entity_id }}"
+      zones: "{{ zones_list }}"

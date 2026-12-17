@@ -94,7 +94,16 @@ palette with its own speed animating according to the zone's **Dynamic playback*
 with its firmware default speed and preset 1); the `activate` service can override brightness and
 transition, a palette or effect's speed, `dynamic` for a palette (without changing the switch), and an
 effect's `color_preset` (1 to 4). The scene entities follow the library and the zone setup: scene entities
-of scenes a zone no longer offers are removed, also from the entity registry. The **Dynamic playback**
+of scenes a zone no longer offers are removed, also from the entity registry. Each zone's `ZoneSceneSelect`
+(`select.py`) also exposes three read-only metadata attributes so routine blueprints only need a single
+`select` entity per zone: `light_entity_id` (resolved from `ZhaScenesManager.zone_light_entity_id`, omitted
+when `None`), `scene_key` (canonical language-independent `ZoneStateRecord.active_key`, omitted when
+`None`), and `scene_entities` (`{key: entity_id}` mapping built from the entity registry for offered
+enabled scenes, omitting disabled entities, omitted when empty and listed in `_unrecorded_attributes` to
+avoid Recorder bloat). The select listens to `entity_registry_updated` scoped to this zone's own
+`zha_scenes` scene entities (by cached entity ID or `{unique_id}_` unique-id prefix) and the zone's
+light entity so renames, enable/disable toggles and platform setup stay current without writing state for
+unrelated domains or other zones. The **Dynamic playback**
 switch is a view of `ZoneStateRecord.dynamic_preference` (no `RestoreEntity`) and persists across reloads
 through the store; toggling it while a palette is active and dynamic lamps are on re-applies the palette
 statically or dynamically (unicasting when only some dynamic lamps are on so off lamps stay off),
@@ -494,6 +503,15 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     `color_preset` and `speed` overrides (or resets to defaults with `None`) in `CONF_ZONES` options under
     `self._locks[zone_id]` without reloading, pushes updated `zone_scenes`, and when `apply=True` starts
     or updates the effect on the zone's lights while preserving uniform manual dim levels.
+  - **Dashboard automations contract (`zha_scenes/set_automations` / `zha_scenes/subscribe` `automations`):**
+    admin-only `zha_scenes/set_automations` links up to 50 standard `automation.*` and `script.*` rows
+    (each with up to 8 inline `input_datetime`, `time`, `input_number`, `number`, `input_boolean`, `switch`,
+    `input_select` or `select` controls), persisted in `.storage/zha_scenes` under
+    `STORE_KEY_DASHBOARD["automations"]`. `manager.py` tracks the entity registry live: renames and
+    removals update the list and schedule a delayed save, while creates and `unique_id` updates dispatch
+    `SIGNAL_DASHBOARD_UPDATED` without saving. It resolves `config_id` for HA editor deep links
+    (omitting restored or non-string-id entities), and renders on the Lights dashboard via
+    `custom:zha-scenes-automations`.
 
 ## Tests and checks
 

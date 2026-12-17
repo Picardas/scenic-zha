@@ -1,0 +1,434 @@
+blueprint:
+  name: Wake up with light
+  description: >-
+    Gradually wakes one or more ZHA Scenes zones through a Hue-style sunrise: Nightlight at deep
+    dimming brightness, fading through Rest, Relax and Energize, then optionally handing off to
+    Natural light. Skips zones that are already on, cancels automatically if you switch the lights
+    off or pick another scene mid-fade, and emits zha_scenes_routine events.
+  domain: automation
+  source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/wake_up.yaml
+  homeassistant:
+    min_version: 2026.11.0
+  input:
+    wake_time:
+      name: Wake-up time
+      description: Time when the sunrise finishes reaching Energize.
+      default: "07:00:00"
+      selector:
+        time: {}
+    weekdays:
+      name: Repeat
+      description: Days of the week on which the wake-up sunrise runs.
+      default:
+        - mon
+        - tue
+        - wed
+        - thu
+        - fri
+        - sat
+        - sun
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: Monday
+              value: mon
+            - label: Tuesday
+              value: tue
+            - label: Wednesday
+              value: wed
+            - label: Thursday
+              value: thu
+            - label: Friday
+              value: fri
+            - label: Saturday
+              value: sat
+            - label: Sunday
+              value: sun
+    zones:
+      name: Rooms / zones
+      description: >-
+        ZHA Scenes select entities to wake up (you can select multiple zones — another selector
+        appears after each pick). Each zone needs Nightlight, Rest, Relax and Energize scenes.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: zha_scenes
+              domain: select
+    fade_minutes:
+      name: Fade duration
+      description: Total fade duration in minutes before the wake-up time.
+      default: 30
+      selector:
+        number:
+          min: 5
+          max: 60
+          step: 5
+          unit_of_measurement: min
+          mode: slider
+    auto_off:
+      name: Auto turn off after wake-up
+      description: >-
+        Switch this ON to automatically turn woke-up rooms off after the Auto-off delay below.
+      default: false
+      selector:
+        boolean: {}
+    off_after_minutes:
+      name: Auto-off delay (requires toggle above)
+      description: >-
+        Only used when "Auto turn off after wake-up" above is switched ON. Minutes after wake-up
+        finishes before turning untouched rooms off.
+      default: 60
+      selector:
+        number:
+          min: 15
+          max: 240
+          step: 15
+          unit_of_measurement: min
+          mode: slider
+    advanced:
+      name: Advanced
+      collapsed: true
+      input:
+        after_wake:
+          name: After sunrise finishes
+          description: >-
+            What to do once Energize finishes. Natural light's default schedule runs Nightlight
+            until 07:00, so leave this on Keep Energize for alarms before 07:00 unless you have
+            customized the zone's Natural light schedule.
+          default: keep
+          selector:
+            select:
+              options:
+                - label: Keep Energize
+                  value: keep
+                - label: Switch to Natural light
+                  value: natural_light
+        start_brightness:
+          name: Starting brightness
+          description: >-
+            Initial raw brightness (1 to 255) for Nightlight. Philips Hue bulbs stay lit at raw
+            level 2.
+          default: 2
+          selector:
+            number:
+              min: 1
+              max: 255
+              mode: box
+        only_when_home:
+          name: Only when someone is home
+          description: Skip the wake-up sunrise when nobody is in the presence zone.
+          default: true
+          selector:
+            boolean: {}
+        presence_entity:
+          name: Presence zone
+          description: Zone entity whose numeric state counts people at home.
+          default: zone.home
+          selector:
+            entity:
+              filter:
+                - domain: zone
+        wake_time_helper:
+          name: Wake-up time helper (optional)
+          description: >-
+            Optional time helper (input_datetime with a time part, or time) to override Wake-up
+            time from your dashboard.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain:
+                    - input_datetime
+                    - time
+
+mode: single
+max_exceeded: silent
+
+trigger_variables:
+  wake_time: !input wake_time
+  wake_time_helper: !input wake_time_helper
+  weekdays: !input weekdays
+  fade_minutes: !input fade_minutes
+
+triggers:
+  - trigger: template
+    id: schedule
+    value_template: >-
+      {%- set helper = wake_time_helper | default('', true) | string | trim -%}
+      {%- set raw = (states(helper) | string) if (helper and '.' in helper) else (wake_time | default('', true) | string | trim) -%}
+      {%- set time_part = raw.split(' ')[-1] -%}
+      {%- set parts = time_part.split(':') -%}
+      {%- if raw in ['unknown', 'unavailable', 'none', ''] or parts | length < 2 or not (parts[0].isdigit() and parts[1].isdigit()) -%}
+        false
+      {%- else -%}
+        {%- set hh = parts[0] | int -%}
+        {%- set mm = parts[1] | int -%}
+        {%- if hh < 0 or hh > 23 or mm < 0 or mm > 59 -%}
+          false
+        {%- else -%}
+          {%- set hhmm = '%02d:%02d' | format(hh, mm) -%}
+          {%- set day_names = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] -%}
+          {%- set now_min = now().replace(second=0, microsecond=0) -%}
+          {%- set now_ts = as_timestamp(now_min) | int -%}
+          {%- set today_wake = today_at(hhmm) -%}
+          {%- set tomorrow_wake = today_wake + timedelta(days=1) -%}
+          {%- set fade_sec = (fade_minutes | int(30)) * 60 -%}
+          {%- set match_today = ((as_timestamp(today_wake) | int) - fade_sec == now_ts) and (day_names[today_wake.weekday()] in weekdays) -%}
+          {%- set match_tomorrow = ((as_timestamp(tomorrow_wake) | int) - fade_sec == now_ts) and (day_names[tomorrow_wake.weekday()] in weekdays) -%}
+          {{ match_today or match_tomorrow }}
+        {%- endif -%}
+      {%- endif -%}
+
+variables:
+  zones_input: !input zones
+  fade_minutes: !input fade_minutes
+  start_brightness: !input start_brightness
+  after_wake: !input after_wake
+  auto_off: !input auto_off
+  off_after_minutes: !input off_after_minutes
+  only_when_home: !input only_when_home
+  presence_entity: !input presence_entity
+
+conditions:
+  - condition: template
+    value_template: >-
+      {{ not (only_when_home | bool(true)) or (states(presence_entity) | int(0) > 0) }}
+
+actions:
+  - variables:
+      zones_list: "{{ [zones_input] if zones_input is string else (zones_input or []) }}"
+      reason: >-
+        {{ 'schedule' if trigger is defined and trigger.id is defined and trigger.id != 'manual' else 'manual' }}
+      eligible: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for z in zones_list -%}
+          {%- set light_id = state_attr(z, 'light_entity_id') -%}
+          {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
+          {%- if light_id is not none and is_state(light_id, 'off')
+              and 'nightlight' in scenes and 'rest' in scenes
+              and 'relax' in scenes and 'energize' in scenes -%}
+            {%- set ns.items = ns.items + [z] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
+      total_sec: "{{ fade_minutes | int(30) * 60 }}"
+      step1: "{{ (total_sec * 0.40) | round | int }}"
+      step2: "{{ (total_sec * 0.30) | round | int }}"
+      step3: "{{ total_sec - step1 - step2 }}"
+  - if:
+      - condition: template
+        value_template: "{{ eligible | length == 0 }}"
+    then:
+      - stop: No eligible off zones with required wake-up scenes
+  - event: zha_scenes_routine
+    event_data:
+      routine: wake_up
+      phase: started
+      reason: "{{ reason }}"
+      source: "{{ this.entity_id }}"
+      zones: "{{ eligible }}"
+  - variables:
+      nightlight_scenes: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for z in eligible -%}
+          {%- set ns.items = ns.items + [state_attr(z, 'scene_entities')['nightlight']] -%}
+        {%- endfor -%}
+        {{ ns.items }}
+  - action: zha_scenes.activate
+    target:
+      entity_id: "{{ nightlight_scenes }}"
+    data:
+      brightness: "{{ start_brightness | int(2) }}"
+      transition: 0
+  - delay:
+      seconds: 2
+  - variables:
+      active: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for z in eligible -%}
+          {%- set light_id = state_attr(z, 'light_entity_id') -%}
+          {%- if light_id is not none and is_state(light_id, 'on')
+              and state_attr(z, 'scene_key') == 'nightlight' -%}
+            {%- set ns.items = ns.items + [z] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
+  - if:
+      - condition: template
+        value_template: "{{ active | length == 0 }}"
+    then:
+      - event: zha_scenes_routine
+        event_data:
+          routine: wake_up
+          phase: cancelled
+          reason: "{{ reason }}"
+          source: "{{ this.entity_id }}"
+          zones: "{{ eligible }}"
+      - stop: Wake-up cancelled before Rest step
+  - variables:
+      rest_scenes: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for z in active -%}
+          {%- set ns.items = ns.items + [state_attr(z, 'scene_entities')['rest']] -%}
+        {%- endfor -%}
+        {{ ns.items }}
+  - action: zha_scenes.activate
+    target:
+      entity_id: "{{ rest_scenes }}"
+    data:
+      transition: "{{ step1 }}"
+  - delay:
+      seconds: "{{ step1 }}"
+  - variables:
+      active: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for z in active -%}
+          {%- set light_id = state_attr(z, 'light_entity_id') -%}
+          {%- if light_id is not none and is_state(light_id, 'on')
+              and state_attr(z, 'scene_key') == 'rest' -%}
+            {%- set ns.items = ns.items + [z] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
+  - if:
+      - condition: template
+        value_template: "{{ active | length == 0 }}"
+    then:
+      - event: zha_scenes_routine
+        event_data:
+          routine: wake_up
+          phase: cancelled
+          reason: "{{ reason }}"
+          source: "{{ this.entity_id }}"
+          zones: "{{ eligible }}"
+      - stop: Wake-up cancelled before Relax step
+  - variables:
+      relax_scenes: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for z in active -%}
+          {%- set ns.items = ns.items + [state_attr(z, 'scene_entities')['relax']] -%}
+        {%- endfor -%}
+        {{ ns.items }}
+  - action: zha_scenes.activate
+    target:
+      entity_id: "{{ relax_scenes }}"
+    data:
+      transition: "{{ step2 }}"
+  - delay:
+      seconds: "{{ step2 }}"
+  - variables:
+      active: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for z in active -%}
+          {%- set light_id = state_attr(z, 'light_entity_id') -%}
+          {%- if light_id is not none and is_state(light_id, 'on')
+              and state_attr(z, 'scene_key') == 'relax' -%}
+            {%- set ns.items = ns.items + [z] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
+  - if:
+      - condition: template
+        value_template: "{{ active | length == 0 }}"
+    then:
+      - event: zha_scenes_routine
+        event_data:
+          routine: wake_up
+          phase: cancelled
+          reason: "{{ reason }}"
+          source: "{{ this.entity_id }}"
+          zones: "{{ eligible }}"
+      - stop: Wake-up cancelled before Energize step
+  - variables:
+      energize_scenes: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for z in active -%}
+          {%- set ns.items = ns.items + [state_attr(z, 'scene_entities')['energize']] -%}
+        {%- endfor -%}
+        {{ ns.items }}
+  - action: zha_scenes.activate
+    target:
+      entity_id: "{{ energize_scenes }}"
+    data:
+      transition: "{{ step3 }}"
+  - delay:
+      seconds: "{{ step3 }}"
+  - variables:
+      active: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for z in active -%}
+          {%- set light_id = state_attr(z, 'light_entity_id') -%}
+          {%- if light_id is not none and is_state(light_id, 'on')
+              and state_attr(z, 'scene_key') == 'energize' -%}
+            {%- set ns.items = ns.items + [z] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
+  - if:
+      - condition: template
+        value_template: "{{ active | length == 0 }}"
+    then:
+      - event: zha_scenes_routine
+        event_data:
+          routine: wake_up
+          phase: cancelled
+          reason: "{{ reason }}"
+          source: "{{ this.entity_id }}"
+          zones: "{{ eligible }}"
+      - stop: Wake-up cancelled during Energize step
+  - if:
+      - condition: template
+        value_template: "{{ after_wake == 'natural_light' }}"
+    then:
+      - variables:
+          natural_light_scenes: >-
+            {%- set ns = namespace(items=[]) -%}
+            {%- for z in active -%}
+              {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
+              {%- if 'natural_light' in scenes -%}
+                {%- set ns.items = ns.items + [scenes['natural_light']] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.items }}
+      - if:
+          - condition: template
+            value_template: "{{ natural_light_scenes | length > 0 }}"
+        then:
+          - action: zha_scenes.activate
+            target:
+              entity_id: "{{ natural_light_scenes }}"
+  - event: zha_scenes_routine
+    event_data:
+      routine: wake_up
+      phase: finished
+      reason: "{{ reason }}"
+      source: "{{ this.entity_id }}"
+      zones: "{{ active }}"
+  - if:
+      - condition: template
+        value_template: "{{ auto_off | bool(false) }}"
+    then:
+      - delay:
+          minutes: "{{ off_after_minutes | int(60) }}"
+      - variables:
+          auto_off_lights: >-
+            {%- set ns = namespace(items=[]) -%}
+            {%- for z in active -%}
+              {%- set light_id = state_attr(z, 'light_entity_id') -%}
+              {%- if light_id is not none and is_state(light_id, 'on')
+                  and state_attr(z, 'scene_key') in ['energize', 'natural_light'] -%}
+                {%- set ns.items = ns.items + [light_id] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.items }}
+      - if:
+          - condition: template
+            value_template: "{{ auto_off_lights | length > 0 }}"
+        then:
+          - action: light.turn_off
+            target:
+              entity_id: "{{ auto_off_lights }}"
+            data:
+              transition: 60

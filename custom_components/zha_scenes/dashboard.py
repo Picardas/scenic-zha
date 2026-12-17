@@ -21,7 +21,8 @@ from homeassistant.config_entries import (
     ConfigEntryChange,
     ConfigEntryState,
 )
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.const import ATTR_RESTORED
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback, valid_entity_id
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
@@ -76,6 +77,21 @@ MAX_LAYOUTS = 500
 MAX_SCENE_IDS = 500
 MAX_CUSTOM_PALETTES = 50
 MAX_NAME_LENGTH = 50
+MAX_AUTOMATIONS = 50
+MAX_AUTOMATION_CONTROLS = 8
+AUTOMATION_ENTITY_DOMAINS = frozenset({"automation", "script"})
+AUTOMATION_CONTROL_DOMAINS = frozenset(
+    {
+        "input_datetime",
+        "time",
+        "input_number",
+        "number",
+        "input_boolean",
+        "switch",
+        "input_select",
+        "select",
+    }
+)
 
 FRONTEND = Path(__file__).parent / "frontend"
 SCRIPT = FRONTEND / "zha-scenes.js"
@@ -184,6 +200,28 @@ def _validate_speed(value: Any) -> float:  # noqa: ANN401
     return speed
 
 
+def _valid_automation_row_entity_id(value: Any) -> str:  # noqa: ANN401
+    """Validate an automation or script entity id."""
+    if (
+        not isinstance(value, str)
+        or not valid_entity_id(value)
+        or value.partition(".")[0] not in AUTOMATION_ENTITY_DOMAINS
+    ):
+        raise vol.Invalid("Expected an automation or script entity_id")
+    return value
+
+
+def _valid_automation_control_entity_id(value: Any) -> str:  # noqa: ANN401
+    """Validate a supported automation control entity id."""
+    if (
+        not isinstance(value, str)
+        or not valid_entity_id(value)
+        or value.partition(".")[0] not in AUTOMATION_CONTROL_DOMAINS
+    ):
+        raise vol.Invalid("Expected a supported control entity_id")
+    return value
+
+
 _COLOR_STOP_SCHEMA = {
     vol.Required("rgb"): vol.All(
         list,
@@ -235,6 +273,7 @@ async def async_register(hass: HomeAssistant) -> None:
         websocket_subscribe,
         websocket_claim_dashboard,
         websocket_set_scenes,
+        websocket_set_automations,
         websocket_set_zone_scenes,
         websocket_reset_zone_scenes,
         websocket_save_palette,
@@ -314,6 +353,60 @@ def parse_dashboard_store(
             if (cleaned := sanitize_scene_layout(value)) is not None:
                 layouts[zone_id] = cleaned
     return added, layouts
+
+
+def sanitize_dashboard_automations(value: object) -> list[dict[str, Any]] | None:
+    """
+    Validate and normalize linked dashboard automations and scripts.
+
+    Returns None when `value` is not a list. Drops malformed entries, keeps unique valid
+    `automation.*`/`script.*` entity IDs preserving first-seen order up to `MAX_AUTOMATIONS`,
+    and normalizes optional `controls` to unique valid control entity IDs up to
+    `MAX_AUTOMATION_CONTROLS`.
+    """
+    if not isinstance(value, list):
+        return None
+    cleaned: list[dict[str, Any]] = []
+    seen_entities: set[str] = set()
+    for entry in value:
+        if len(cleaned) >= MAX_AUTOMATIONS:
+            break
+        if not isinstance(entry, dict):
+            continue
+        entity_id = entry.get("entity_id")
+        if (
+            not isinstance(entity_id, str)
+            or not valid_entity_id(entity_id)
+            or entity_id.partition(".")[0] not in AUTOMATION_ENTITY_DOMAINS
+            or entity_id in seen_entities
+        ):
+            continue
+        raw_controls = entry.get("controls")
+        if isinstance(raw_controls, list):
+            controls = list(
+                dict.fromkeys(
+                    ctrl
+                    for ctrl in raw_controls
+                    if isinstance(ctrl, str)
+                    and valid_entity_id(ctrl)
+                    and ctrl.partition(".")[0] in AUTOMATION_CONTROL_DOMAINS
+                )
+            )[:MAX_AUTOMATION_CONTROLS]
+        else:
+            controls = []
+        seen_entities.add(entity_id)
+        cleaned.append({"entity_id": entity_id, "controls": controls})
+    return cleaned
+
+
+def parse_dashboard_automations(raw: object) -> list[dict[str, Any]]:
+    """Parse stored linked dashboard automations, returning an empty list on malformed data."""
+    if (
+        isinstance(raw, dict)
+        and (cleaned := sanitize_dashboard_automations(raw.get("automations"))) is not None
+    ):
+        return cleaned
+    return []
 
 
 @callback
@@ -582,6 +675,40 @@ def websocket_set_scenes(
         return
     normalized = None if raw_scenes is None else sanitize_scene_layout(raw_scenes, valid_keys)
     manager.set_dashboard_layout(zone_id, normalized)
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_automations",
+        vol.Required("automations"): vol.All(
+            list,
+            vol.Length(max=MAX_AUTOMATIONS),
+            [
+                {
+                    vol.Required("entity_id"): _valid_automation_row_entity_id,
+                    vol.Optional("controls", default=list): vol.All(
+                        list,
+                        vol.Length(max=MAX_AUTOMATION_CONTROLS),
+                        [_valid_automation_control_entity_id],
+                    ),
+                }
+            ],
+        ),
+    }
+)
+@websocket_api.require_admin
+@_with_manager
+def websocket_set_automations(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+) -> None:
+    """Save the list of dashboard-linked automations and scripts."""
+    cleaned = sanitize_dashboard_automations(msg["automations"])
+    assert cleaned is not None
+    manager.set_dashboard_automations(cleaned)
     connection.send_result(msg["id"])
 
 
@@ -1358,8 +1485,41 @@ def _subscribe_payload(manager: ZhaScenesManager) -> dict[str, Any]:
         ]
         for zone_id, zone in manager.zones.items()
     }
+    automations = [
+        {
+            "entity_id": item["entity_id"],
+            "controls": list(item["controls"]),
+            "config_id": _automation_config_id(manager.hass, entities, item["entity_id"]),
+        }
+        for item in manager.dashboard_automations
+    ]
 
-    return {"layouts": layouts, "smart_slots": smart_slots, "zone_scenes": zone_scenes}
+    return {
+        "layouts": layouts,
+        "smart_slots": smart_slots,
+        "zone_scenes": zone_scenes,
+        "automations": automations,
+    }
+
+
+def _automation_config_id(
+    hass: HomeAssistant, entities: er.EntityRegistry, entity_id: str
+) -> str | None:
+    """Return the UI editor config id for a linked automation or script, or None."""
+    state = hass.states.get(entity_id)
+    if state is not None and state.attributes.get(ATTR_RESTORED) is True:
+        return None
+    entry = entities.async_get(entity_id)
+    if entry is not None and entry.unique_id:
+        return entry.unique_id
+    if (
+        entity_id.partition(".")[0] == "automation"
+        and state is not None
+        and isinstance(auto_id := state.attributes.get("id"), str)
+        and auto_id
+    ):
+        return auto_id
+    return None
 
 
 def _entity_area_id(

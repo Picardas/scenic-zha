@@ -22,7 +22,7 @@
     h2 { font-size: 15px; margin: 20px 0 8px; }
     .grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 8px; max-width: 420px; }
     .grid > * { grid-column: span 12; }
-    #rooms { max-width: 900px; }
+    #rooms, #automations { max-width: 900px; }
     #fallback { max-width: 600px; }
     pre { font-size: 11px; max-height: 300px; overflow: auto; background: var(--card-background-color, #fff);
           color: var(--primary-text-color); padding: 8px; border-radius: 8px; }
@@ -95,6 +95,8 @@
   <div id="home" class="grid"></div>
   <h2 id="rooms-heading">Rooms</h2>
   <div id="rooms"></div>
+  <h2 id="automations-heading">Automations</h2>
+  <div id="automations"></div>
   <h2 id="cards-heading">Light card &amp; editor</h2>
   <div id="cards" class="grid"></div>
   <h2>Generated dashboard</h2>
@@ -128,6 +130,26 @@
       { entity_id: "select.upstairs_scene", state: "unknown", attributes: {} },
       { entity_id: "select.bedroom_scene", state: "unknown", attributes: {} },
       { entity_id: "select.office_scene", state: "Galaxy", attributes: {} },
+      { entity_id: "automation.wake_up", state: "on", attributes: { friendly_name: "Wake up", id: "1797200000001", last_triggered: "2026-12-16T06:30:00+00:00" } },
+      { entity_id: "automation.evening_lights", state: "on", attributes: { friendly_name: "Evening lights", id: "1797200000002", last_triggered: "2026-12-16T15:00:00+00:00" } },
+      { entity_id: "automation.bedtime", state: "on", attributes: { friendly_name: "Bedtime schedule", id: "1797200000003" } },
+      { entity_id: "automation.leaving_home", state: "on", attributes: { friendly_name: "Leaving home", id: "1797200000004" } },
+      { entity_id: "automation.away_presence", state: "off", attributes: { friendly_name: "Away presence", id: "1797200000005" } },
+      { entity_id: "automation.living_room_dimmer", state: "on", attributes: { friendly_name: "Living Room Dimmer", id: "1797200000006" } },
+      { entity_id: "script.goodnight", state: "off", attributes: { friendly_name: "Goodnight", icon: "mdi:weather-night" } },
+      { entity_id: "input_datetime.wake_up_time", state: "07:00:00", attributes: { friendly_name: "Wake-up time", has_time: true, has_date: false } },
+      { entity_id: "input_datetime.bedtime", state: "23:00:00", attributes: { friendly_name: "Bedtime", has_time: true, has_date: false } },
+      { entity_id: "input_datetime.holiday_start", state: "2026-12-20", attributes: { friendly_name: "Holiday start", has_time: false, has_date: true } },
+      { entity_id: "input_datetime.next_alarm", state: "2026-12-17 07:15:00", attributes: { friendly_name: "Next alarm", has_time: true, has_date: true } },
+      { entity_id: "time.quiet_hours_start", state: "22:30:00", attributes: { friendly_name: "Quiet hours start" } },
+      { entity_id: "input_number.nightlight_minutes", state: "30", attributes: { friendly_name: "Nightlight timer", min: 0, max: 90, step: 5, unit_of_measurement: "min", mode: "slider" } },
+      { entity_id: "input_number.unavailable_slider", state: "unavailable", attributes: { friendly_name: "Unavailable slider", min: 0, max: 100, step: 5, unit_of_measurement: "%", mode: "slider" } },
+      { entity_id: "number.fade_seconds", state: "30", attributes: { friendly_name: "Fade seconds", min: 0, max: 600, step: 1, unit_of_measurement: "s", mode: "box" } },
+      { entity_id: "number.wide_auto", state: "1200", attributes: { friendly_name: "Auto wide range", min: 0, max: 65535, step: 1, mode: "auto" } },
+      { entity_id: "input_boolean.holiday_mode", state: "off", attributes: { friendly_name: "Holiday mode" } },
+      { entity_id: "switch.accent_plug", state: "on", attributes: { friendly_name: "Accent plug" } },
+      { entity_id: "input_select.evening_scene", state: "Natural light", attributes: { friendly_name: "Evening scene", options: ["Natural light", "Relax", "Read"] } },
+      { entity_id: "select.away_mode", state: "Evening only", attributes: { friendly_name: "Away mode", options: ["Evening only", "All day", "Manual"] } },
     ].map((s) => [s.entity_id, s]));
 
     const rgbToMockXy = ([r, g, b]) => {
@@ -519,6 +541,26 @@
     window.dashboards = [{ url_path: "dashboard-home", title: "Home", mode: "storage", config: { views: [] } }];
     window.dashboardClaimed = false;
 
+    const AUTOMATION_ROW_DOMAINS = new Set(["automation", "script"]);
+    const AUTOMATION_CONTROL_DOMAINS = new Set([
+      "input_datetime",
+      "time",
+      "input_number",
+      "number",
+      "input_boolean",
+      "switch",
+      "input_select",
+      "select",
+    ]);
+    const resolveConfigId = (entityId) => {
+      if (entityId.startsWith("script.")) return entityId.slice("script.".length);
+      if (entityId.startsWith("automation.")) {
+        const id = states[entityId]?.attributes?.id;
+        return id != null && id !== "" ? String(id) : null;
+      }
+      return null;
+    };
+
     window.sharedData = {
       layouts: {},
       smart_slots: {
@@ -526,6 +568,12 @@
         "1001": { natural_light: { slot_key: "relax", slot_label: "Relax", rgb_colors: [[255, 165, 80]] } },
       },
       zone_scenes: Object.fromEntries(zones.map((z) => [String(z.zone_id), JSON.parse(JSON.stringify(z.scenes))])),
+      automations: [
+        { entity_id: "automation.wake_up", controls: ["input_datetime.wake_up_time"], config_id: "1797200000001" },
+        { entity_id: "automation.evening_lights", controls: ["time.quiet_hours_start", "select.away_mode", "number.fade_seconds", "input_number.unavailable_slider"], config_id: "1797200000002" },
+        { entity_id: "script.goodnight", controls: ["input_number.nightlight_minutes"], config_id: "goodnight" },
+        { entity_id: "automation.away_presence", controls: [], config_id: "1797200000005" },
+      ],
     };
     const syncZoneScenes = (zone) => {
       window.sharedData.zone_scenes[String(zone.zone_id)] = JSON.parse(JSON.stringify(zone.scenes));
@@ -610,6 +658,7 @@
       "zha_scenes/end_preview",
       "zha_scenes/save_captured_scene",
       "zha_scenes/delete_captured_scene",
+      "zha_scenes/set_automations",
     ]);
 
     window.hass = {
@@ -914,6 +963,48 @@
           setTimeout(window.publishShared, 0);
           return null;
         }
+        if (msg.type === "zha_scenes/set_automations") {
+          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
+          if (!Array.isArray(msg.automations) || msg.automations.length > 50) {
+            throw { code: "invalid_format", message: "automations must be a list of at most 50 entries" };
+          }
+          const next = [];
+          const seenRows = new Set();
+          const ALLOWED_ROW_KEYS = new Set(["entity_id", "controls"]);
+          for (const raw of msg.automations) {
+            if (!raw || typeof raw !== "object" || Object.keys(raw).some((k) => !ALLOWED_ROW_KEYS.has(k))) {
+              throw { code: "invalid_format", message: "Unexpected keys on automation item" };
+            }
+            const entityId = typeof raw?.entity_id === "string" ? raw.entity_id.trim() : "";
+            const domain = entityId.split(".")[0];
+            if (!entityId || !AUTOMATION_ROW_DOMAINS.has(domain)) {
+              throw { code: "invalid_format", message: `Invalid automation/script entity: ${entityId}` };
+            }
+            if (seenRows.has(entityId)) continue;
+            seenRows.add(entityId);
+            const rawControls = Array.isArray(raw.controls) ? raw.controls : [];
+            if (rawControls.length > 8) {
+              throw { code: "invalid_format", message: "At most 8 controls per row" };
+            }
+            const controls = [];
+            const seenControls = new Set();
+            for (const c of rawControls) {
+              const ctrlId = typeof c === "string" ? c.trim() : "";
+              const ctrlDomain = ctrlId.split(".")[0];
+              if (!ctrlId || !AUTOMATION_CONTROL_DOMAINS.has(ctrlDomain)) {
+                throw { code: "invalid_format", message: `Invalid control entity: ${ctrlId}` };
+              }
+              if (seenControls.has(ctrlId)) continue;
+              seenControls.add(ctrlId);
+              controls.push(ctrlId);
+            }
+            const configId = resolveConfigId(entityId);
+            next.push(configId ? { entity_id: entityId, controls, config_id: configId } : { entity_id: entityId, controls });
+          }
+          window.sharedData.automations = next;
+          setTimeout(window.publishShared, 0);
+          return null;
+        }
         if (msg.type === "zha_scenes/claim_dashboard") {
           if (msg.release) { window.dashboardClaimed = false; setup.add_dashboard = true; return { claimed: false }; }
           const claimed = setup.add_dashboard && !window.dashboardClaimed;
@@ -943,10 +1034,12 @@
       },
       callService(domain, service, data, target) {
         window.calls.push({ domain, service, data, target });
+        const targetIds = Array.isArray(target?.entity_id)
+          ? target.entity_id
+          : (target?.entity_id ? [target.entity_id] : []);
+        let stateMutated = false;
+
         if (domain === "light" && (service === "turn_on" || service === "turn_off")) {
-          const ids = Array.isArray(target?.entity_id)
-            ? target.entity_id
-            : (target?.entity_id ? [target.entity_id] : []);
           const nextState = service === "turn_on" ? "on" : "off";
           const nextBri = typeof data?.brightness === "number" ? data.brightness : null;
           const updateEntity = (entityId) => {
@@ -963,8 +1056,9 @@
               }
             }
             states[entityId] = { ...cur, state: nextState, attributes: attrs };
+            stateMutated = true;
           };
-          for (const id of ids) {
+          for (const id of targetIds) {
             const groupZone = zones.find((z) => z.is_group && z.light_entity_id === id);
             if (groupZone?.lamps?.length) {
               for (const lamp of groupZone.lamps) updateEntity(lamp.entity_id);
@@ -981,9 +1075,86 @@
             const attrs = { ...(cur.attributes || {}) };
             if (bris.length) attrs.brightness = Math.round(bris.reduce((a, b) => a + b, 0) / bris.length);
             states[z.light_entity_id] = { ...cur, state: onLamps.length ? "on" : "off", attributes: attrs };
+            stateMutated = true;
           }
+        } else if (domain === "automation") {
+          for (const id of targetIds) {
+            const cur = states[id];
+            if (!cur || cur.state === "unavailable") continue;
+            if (service === "turn_on" || service === "turn_off") {
+              states[id] = { ...cur, state: service === "turn_on" ? "on" : "off" };
+              stateMutated = true;
+            } else if (service === "toggle") {
+              states[id] = { ...cur, state: cur.state === "on" ? "off" : "on" };
+              stateMutated = true;
+            } else if (service === "trigger") {
+              states[id] = {
+                ...cur,
+                attributes: { ...(cur.attributes || {}), last_triggered: new Date().toISOString() },
+              };
+              stateMutated = true;
+            }
+          }
+        } else if (domain === "script" || domain === "input_boolean" || domain === "switch") {
+          for (const id of targetIds) {
+            const cur = states[id];
+            if (!cur || cur.state === "unavailable") continue;
+            if (service === "turn_on" || service === "turn_off") {
+              states[id] = { ...cur, state: service === "turn_on" ? "on" : "off" };
+              stateMutated = true;
+            } else if (service === "toggle") {
+              states[id] = { ...cur, state: cur.state === "on" ? "off" : "on" };
+              stateMutated = true;
+            }
+          }
+        } else if (domain === "input_datetime" && service === "set_datetime") {
+          for (const id of targetIds) {
+            const cur = states[id];
+            if (!cur || cur.state === "unavailable") continue;
+            const nextVal = data?.datetime || (data?.date && data?.time ? `${data.date} ${data.time}` : (data?.date || data?.time));
+            if (typeof nextVal === "string" && nextVal) {
+              states[id] = { ...cur, state: nextVal };
+              stateMutated = true;
+            }
+          }
+        } else if (domain === "time" && service === "set_value") {
+          for (const id of targetIds) {
+            const cur = states[id];
+            if (!cur || cur.state === "unavailable") continue;
+            if (typeof data?.time === "string" && data.time) {
+              states[id] = { ...cur, state: data.time };
+              stateMutated = true;
+            }
+          }
+        } else if ((domain === "input_number" || domain === "number") && service === "set_value") {
+          for (const id of targetIds) {
+            const cur = states[id];
+            if (!cur || cur.state === "unavailable") continue;
+            if (data?.value != null && Number.isFinite(Number(data.value))) {
+              const num = Number(data.value);
+              const min = cur.attributes?.min;
+              const max = cur.attributes?.max;
+              if ((min != null && num < min) || (max != null && num > max)) {
+                return Promise.reject({ code: "invalid", message: `Value ${num} out of bounds for ${id}` });
+              }
+              states[id] = { ...cur, state: String(num) };
+              stateMutated = true;
+            }
+          }
+        } else if ((domain === "input_select" || domain === "select") && service === "select_option") {
+          for (const id of targetIds) {
+            const cur = states[id];
+            if (!cur || cur.state === "unavailable") continue;
+            if (typeof data?.option === "string") {
+              states[id] = { ...cur, state: data.option };
+              stateMutated = true;
+            }
+          }
+        }
+
+        if (stateMutated) {
           window.hass = { ...window.hass, states };
-          for (const el of document.querySelectorAll?.("zha-scenes-rooms, zha-scenes-light-card, home-assistant") || []) {
+          for (const el of document.querySelectorAll?.("zha-scenes-rooms, zha-scenes-automations, zha-scenes-light-card, home-assistant") || []) {
             el.hass = window.hass;
           }
         }
@@ -1005,6 +1176,7 @@
       if (view.sections?.length) {
         const homeSection = view.sections.find((s) => s.cards?.[0]?.layout_key === "zha_scenes_home");
         const roomsSection = view.sections.find((s) => s.cards?.[0]?.layout_key === "zha_scenes_rooms");
+        const automationsSection = view.sections.find((s) => s.cards?.[0]?.layout_key === "zha_scenes_automations");
         if (homeSection) {
           for (const c of homeSection.cards) document.getElementById("home").appendChild(card(c));
         } else {
@@ -1015,9 +1187,15 @@
         } else {
           document.getElementById("rooms-heading").hidden = true;
         }
+        if (automationsSection) {
+          for (const c of automationsSection.cards) document.getElementById("automations").appendChild(card(c));
+        } else {
+          document.getElementById("automations-heading").hidden = true;
+        }
       } else if (view.cards?.length) {
         document.getElementById("home-heading").hidden = true;
         document.getElementById("rooms-heading").hidden = true;
+        document.getElementById("automations-heading").hidden = true;
         for (const c of view.cards) {
           const note = document.createElement("ha-card");
           note.style.padding = "16px";

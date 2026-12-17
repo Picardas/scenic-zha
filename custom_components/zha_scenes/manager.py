@@ -32,7 +32,15 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
 )
-from homeassistant.core import Context, HomeAssistant, State, callback
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Context,
+    Event,
+    HomeAssistant,
+    State,
+    callback,
+    valid_entity_id,
+)
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -64,7 +72,13 @@ from .const import (
     STORAGE_MINOR_VERSION,
     STORAGE_VERSION,
 )
-from .dashboard import parse_dashboard_store
+from .dashboard import (
+    AUTOMATION_CONTROL_DOMAINS,
+    AUTOMATION_ENTITY_DOMAINS,
+    parse_dashboard_automations,
+    parse_dashboard_store,
+    sanitize_dashboard_automations,
+)
 from .engine import (
     CAPTURED_SCENE_IDS,
     SCENE_GROUP,
@@ -306,6 +320,10 @@ class ZhaScenesManager:
         self._dashboard_added, self._dashboard_layouts = parse_dashboard_store(
             data.get(STORE_KEY_DASHBOARD), self.zones
         )
+        self._dashboard_automations: list[dict[str, Any]] = parse_dashboard_automations(
+            data.get(STORE_KEY_DASHBOARD)
+        )
+        self._unsub_entity_registry: CALLBACK_TYPE | None = None
         self._preview_snapshots: dict[str, _PreviewSnapshot] = {}
         self._closed = False
 
@@ -380,6 +398,14 @@ class ZhaScenesManager:
         """Return a read-only view of stored dashboard scene layouts by zone id."""
         return MappingProxyType(self._dashboard_layouts)
 
+    @property
+    def dashboard_automations(self) -> tuple[dict[str, Any], ...]:
+        """Return a defensive copy of linked dashboard automations and scripts."""
+        return tuple(
+            {"entity_id": item["entity_id"], "controls": list(item["controls"])}
+            for item in self._dashboard_automations
+        )
+
     @callback
     def claim_dashboard(self, *, release: bool = False) -> bool:
         """Claim (or release) the one-time auto-dashboard creation lock."""
@@ -408,6 +434,26 @@ class ZhaScenesManager:
             self._dashboard_layouts.pop(zone_id, None)
         else:
             self._dashboard_layouts[zone_id] = layout
+        self._schedule_save()
+        async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+
+    @callback
+    def set_dashboard_automations(self, automations: Sequence[Mapping[str, Any]]) -> None:
+        """Store linked dashboard automations and scripts and notify subscribers."""
+        normalized = [
+            {
+                **item,
+                **(
+                    {"controls": list(controls)}
+                    if isinstance(controls := item.get("controls"), Sequence)
+                    and not isinstance(controls, str | bytes)
+                    else {}
+                ),
+            }
+            for item in automations
+        ]
+        cleaned = sanitize_dashboard_automations(normalized)
+        self._dashboard_automations = [] if cleaned is None else cleaned
         self._schedule_save()
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
@@ -1307,12 +1353,63 @@ class ZhaScenesManager:
         for zone_id, record in list(self._zone_records.items()):
             if record.active_key is not None and record.active_kind is SceneKind.SMART:
                 self._smart_scenes.restore_zone(self.zones[zone_id], record)
+        if self._unsub_entity_registry is None:
+            self._unsub_entity_registry = self.hass.bus.async_listen(
+                er.EVENT_ENTITY_REGISTRY_UPDATED, self._handle_entity_registry_updated
+            )
 
     @callback
     def async_stop_tracking(self) -> None:
         """Stop watching the zones and cancel all smart scene timers."""
         self._tracker.async_stop()
         self._smart_scenes.async_stop()
+        if self._unsub_entity_registry is not None:
+            self._unsub_entity_registry()
+            self._unsub_entity_registry = None
+
+    @callback
+    def _handle_entity_registry_updated(
+        self, event: Event[er.EventEntityRegistryUpdatedData]
+    ) -> None:
+        """Keep linked dashboard automations in sync with entity registry renames and removals."""
+        if not self._dashboard_automations:
+            return
+        data = event.data
+        action = data["action"]
+        entity_id = data["entity_id"]
+        if action == "remove":
+            updated = _remove_dashboard_automation_entity(self._dashboard_automations, entity_id)
+            if updated is not None:
+                self._dashboard_automations = updated
+                self._schedule_save()
+                async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+            return
+        if action == "create":
+            if any(item["entity_id"] == entity_id for item in self._dashboard_automations):
+                async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+            return
+        old_entity_id = data.get("old_entity_id")
+        if (
+            isinstance(old_entity_id, str)
+            and old_entity_id != entity_id
+            and (
+                updated := _rename_dashboard_automation_entity(
+                    self._dashboard_automations, old_entity_id, entity_id
+                )
+            )
+            is not None
+        ):
+            self._dashboard_automations = updated
+            self._schedule_save()
+            async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+            return
+        changes = data.get("changes")
+        if (
+            isinstance(changes, Mapping)
+            and "unique_id" in changes
+            and any(item["entity_id"] == entity_id for item in self._dashboard_automations)
+        ):
+            async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     async def async_shutdown(self) -> None:
         """Stop watching the zones, after platforms unload and before saving."""
@@ -1533,14 +1630,20 @@ class ZhaScenesManager:
             data[STORE_KEY_ZONES] = saved_zones
         if self._active_effect_lamps:
             data[STORE_KEY_EFFECT_LAMPS] = dict(self._active_effect_lamps)
-        if self._dashboard_added or self._dashboard_layouts:
-            data[STORE_KEY_DASHBOARD] = {
+        if self._dashboard_added or self._dashboard_layouts or self._dashboard_automations:
+            dashboard_data: dict[str, Any] = {
                 "added": self._dashboard_added,
                 "layouts": {
                     zone_id: {key: list(values) for key, values in layout.items()}
                     for zone_id, layout in self._dashboard_layouts.items()
                 },
             }
+            if self._dashboard_automations:
+                dashboard_data["automations"] = [
+                    {"entity_id": item["entity_id"], "controls": list(item["controls"])}
+                    for item in self._dashboard_automations
+                ]
+            data[STORE_KEY_DASHBOARD] = dashboard_data
         return data
 
     async def _async_activate_locked(
@@ -2283,6 +2386,63 @@ def _drop_from_layout(layout: dict[str, list[str]], key: str) -> dict[str, list[
     if "more" in layout:
         updated["more"] = [item for item in layout["more"] if item != key]
     return updated
+
+
+def _rename_dashboard_automation_entity(
+    automations: Sequence[dict[str, Any]], old_entity_id: str, new_entity_id: str
+) -> list[dict[str, Any]] | None:
+    """Return updated automations if `old_entity_id` was renamed within the same domain."""
+    if not valid_entity_id(new_entity_id):
+        return None
+    old_domain = old_entity_id.partition(".")[0]
+    new_domain = new_entity_id.partition(".")[0]
+    if new_domain != old_domain:
+        return None
+    rename_row = new_domain in AUTOMATION_ENTITY_DOMAINS
+    rename_control = new_domain in AUTOMATION_CONTROL_DOMAINS
+    if not rename_row and not rename_control:
+        return None
+    updated: list[dict[str, Any]] = []
+    seen_rows: set[str] = set()
+    changed = False
+    for item in automations:
+        row_id: str = item["entity_id"]
+        if rename_row and row_id == old_entity_id:
+            row_id = new_entity_id
+            changed = True
+        raw_controls: list[str] = item["controls"]
+        if rename_control and old_entity_id in raw_controls:
+            controls = list(
+                dict.fromkeys(
+                    new_entity_id if ctrl == old_entity_id else ctrl for ctrl in raw_controls
+                )
+            )
+            changed = True
+        else:
+            controls = list(raw_controls)
+        if row_id in seen_rows:
+            changed = True
+            continue
+        seen_rows.add(row_id)
+        updated.append({"entity_id": row_id, "controls": controls})
+    return updated if changed else None
+
+
+def _remove_dashboard_automation_entity(
+    automations: Sequence[dict[str, Any]], removed_id: str
+) -> list[dict[str, Any]] | None:
+    """Return updated automations with `removed_id` dropped from rows and controls, or None."""
+    updated: list[dict[str, Any]] = []
+    changed = False
+    for item in automations:
+        if item["entity_id"] == removed_id:
+            changed = True
+            continue
+        controls = [ctrl for ctrl in item["controls"] if ctrl != removed_id]
+        if len(controls) != len(item["controls"]):
+            changed = True
+        updated.append({"entity_id": item["entity_id"], "controls": controls})
+    return updated if changed else None
 
 
 def _unique_labels(scenes: list[OfferedScene]) -> list[OfferedScene]:

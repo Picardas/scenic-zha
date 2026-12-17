@@ -14,6 +14,8 @@
 //                                 or palette) that lights up while active
 //   custom:zha-scenes-rooms       collapsible, reorderable zone blocks, each
 //                                 headed by a bar over sub-lights and scenes
+//   custom:zha-scenes-automations linked Home Assistant automations and scripts
+//                                 with inline timer and helper controls
 //   custom:zha-scenes-light-card  one zone block for any dashboard, in the card
 //                                 picker
 //
@@ -306,6 +308,14 @@
         }],
       });
     }
+    sections.push({
+      type: "grid",
+      column_span: 3,
+      cards: [{
+        type: "custom:zha-scenes-automations",
+        layout_key: "zha_scenes_automations",
+      }],
+    });
 
     return { title: "Lights", path: "lights", icon: "mdi:lightbulb-group", type: "sections", max_columns: 3, sections };
   }
@@ -1754,6 +1764,9 @@
     const hold = (ev) => { if (drag?.dragging) ev.preventDefault(); };
     let holding = false;
     return {
+      isDragging() {
+        return Boolean(drag?.dragging);
+      },
       sync() {
         if (active() === holding) return;
         holding = active();
@@ -1775,19 +1788,50 @@
   //   layouts:     { "<zone_id>": { order: [...], hidden: [...], more?: [...] } }
   //   smart_slots: { "<zone_id>": { "<smart_key>": { slot_key, slot_label, rgb_colors } } }
   //   zone_scenes: { "<zone_id>": [ { key, kind, name, icon, ... }, ... ] }
+  //   automations: [ { entity_id, controls: [...], config_id? }, ... ]
   const openEditors = new Set();
-  const shared = { data: null, cards: new Set(), listeners: new Set(), connection: null, onReady: null, unsub: null, generation: 0, retry: null };
+  const shared = { data: null, cards: new Set(), weakCards: new Set(), listeners: new Set(), connection: null, onReady: null, unsub: null, generation: 0, retry: null };
 
-  function watchShared(hass, card) {
-    shared.cards.add(card);
-    if (shared.data) card._sharedChanged();
-    if (shared.connection === hass.connection) return;
+  function notifySharedCards() {
+    const notified = new Set();
+    for (const c of [...shared.cards]) {
+      notified.add(c);
+      c._sharedChanged();
+    }
+    for (const ref of [...shared.weakCards]) {
+      const c = ref.deref();
+      if (!c) {
+        shared.weakCards.delete(ref);
+      } else if (!notified.has(c)) {
+        notified.add(c);
+        c._sharedChanged();
+      }
+    }
+  }
+
+  function ensureSharedConnection(hass) {
+    if (!hass?.connection || shared.connection === hass.connection) return;
     if (shared.connection && shared.onReady) shared.connection.removeEventListener?.("ready", shared.onReady);
     if (shared.unsub) { Promise.resolve().then(shared.unsub).catch(() => {}); shared.unsub = null; }
     shared.connection = hass.connection;
     shared.onReady = () => { shared.unsub = null; subscribeShared(hass.connection); };
     subscribeShared(hass.connection);
     hass.connection.addEventListener?.("ready", shared.onReady);
+  }
+
+  function watchShared(hass, card) {
+    if (card._weakRef) shared.weakCards.delete(card._weakRef);
+    shared.cards.add(card);
+    if (shared.data) card._sharedChanged();
+    ensureSharedConnection(hass);
+  }
+
+  function watchSharedWeak(hass, card) {
+    ensureSharedConnection(hass);
+    if (typeof WeakRef !== "function") return;
+    card._weakRef = card._weakRef || new WeakRef(card);
+    shared.weakCards.add(card._weakRef);
+    if (shared.data && !card._inUpdate) card._sharedChanged();
   }
 
   function subscribeShared(connection, tries = 0) {
@@ -1797,7 +1841,7 @@
     connection.subscribeMessage((data) => {
       if (!current()) return;
       shared.data = data;
-      for (const c of shared.cards) c._sharedChanged();
+      notifySharedCards();
       for (const fn of [...shared.listeners]) fn(data);
     }, { type: `${DOMAIN}/subscribe` }, { resubscribe: false }).then(
       (unsubscribe) => {
@@ -1814,15 +1858,14 @@
 
   function changeShared(hass, { type, ...message }, apply) {
     const before = shared.data && { current: shared.data, data: structuredClone(shared.data) };
-    const changed = () => { for (const c of shared.cards) c._sharedChanged(); };
     if (shared.data) {
       apply(shared.data);
-      changed();
+      notifySharedCards();
     }
     hass.callWS({ type: `${DOMAIN}/${type}`, ...message }).catch((err) => {
       if (before && shared.data === before.current) {
         shared.data = before.data;
-        changed();
+        notifySharedCards();
       }
       toast(`Couldn't save that: ${err?.message || err?.code || err}`);
     });
@@ -1867,6 +1910,59 @@
       data.layouts = data.layouts || {};
       if (scenes) data.layouts[zoneId] = scenes;
       else delete data.layouts[zoneId];
+    });
+  }
+
+  const AUTOMATION_ROW_DOMAINS = ["automation", "script"];
+  const AUTOMATION_CONTROL_DOMAINS = [
+    "input_datetime",
+    "time",
+    "input_number",
+    "number",
+    "input_boolean",
+    "switch",
+    "input_select",
+    "select",
+  ];
+  const MAX_AUTOMATION_ROWS = 50;
+  const MAX_AUTOMATION_CONTROLS = 8;
+
+  function setAutomations(hass, automations) {
+    const clean = [];
+    const seenRows = new Set();
+    for (const item of automations || []) {
+      const entityId = typeof item?.entity_id === "string" ? item.entity_id.trim() : "";
+      if (!entityId || seenRows.has(entityId)) continue;
+      const domain = entityId.split(".")[0];
+      if (!AUTOMATION_ROW_DOMAINS.includes(domain)) continue;
+      seenRows.add(entityId);
+      const controls = [];
+      const seenCtrls = new Set();
+      for (const ctrl of Array.isArray(item.controls) ? item.controls : []) {
+        const ctrlId = typeof ctrl === "string" ? ctrl.trim() : "";
+        if (!ctrlId || seenCtrls.has(ctrlId)) continue;
+        const ctrlDomain = ctrlId.split(".")[0];
+        if (!AUTOMATION_CONTROL_DOMAINS.includes(ctrlDomain)) continue;
+        seenCtrls.add(ctrlId);
+        controls.push(ctrlId);
+        if (controls.length >= MAX_AUTOMATION_CONTROLS) break;
+      }
+      clean.push({ entity_id: entityId, controls });
+      if (clean.length >= MAX_AUTOMATION_ROWS) break;
+    }
+    changeShared(hass, { type: "set_automations", automations: clean }, (data) => {
+      const prevById = new Map(
+        (Array.isArray(data.automations) ? data.automations : []).map((a) => [a.entity_id, a]),
+      );
+      data.automations = clean.map((item) => {
+        const prev = prevById.get(item.entity_id);
+        const st = hass?.states?.[item.entity_id];
+        let configId = prev?.config_id ?? null;
+        if (!configId && item.entity_id.startsWith("automation.") && typeof st?.attributes?.id === "string" && st.attributes.id) {
+          configId = st.attributes.id;
+        }
+        return configId ? { ...item, config_id: configId } : { ...item };
+      });
     });
   }
 
@@ -2412,6 +2508,1565 @@
         fold.querySelector("ha-icon").setAttribute("icon", allCollapsed ? "mdi:unfold-more-horizontal" : "mdi:unfold-less-horizontal");
       }
       super._arrange();
+    }
+  }
+
+  // ---- Automations & scripts card -----------------------------------------
+
+  const AUTOMATIONS_FOLD_KEY = "all";
+
+  function entityDomain(entityId) {
+    if (typeof entityId !== "string") return "";
+    const dot = entityId.indexOf(".");
+    return dot > 0 ? entityId.slice(0, dot) : "";
+  }
+
+  function automationIcon(entityId, state) {
+    const custom = state?.attributes?.icon;
+    if (typeof custom === "string" && custom.trim()) return custom.trim();
+    const haystack = `${entityId || ""} ${state?.attributes?.friendly_name || ""}`.toLowerCase();
+    if (haystack.includes("wake")) return "mdi:weather-sunset-up";
+    if (haystack.includes("evening") || haystack.includes("sunset")) return "mdi:weather-sunset";
+    if (haystack.includes("goodnight") || haystack.includes("night") || haystack.includes("bed")) return "mdi:weather-night";
+    if (haystack.includes("leav")) return "mdi:home-export-outline";
+    if (haystack.includes("away") || haystack.includes("mimic")) return "mdi:shield-home-outline";
+    if (haystack.includes("dimmer") || haystack.includes("switch")) return "mdi:light-switch";
+    return entityDomain(entityId) === "script" ? "mdi:script-text-outline" : "mdi:robot-outline";
+  }
+
+  function controlIcon(entityId, state) {
+    const custom = state?.attributes?.icon;
+    if (typeof custom === "string" && custom.trim()) return custom.trim();
+    const domain = entityDomain(entityId);
+    if (domain === "input_datetime" || domain === "time") return "mdi:clock-outline";
+    if (domain === "input_number" || domain === "number") return "mdi:ray-vertex";
+    if (domain === "input_boolean" || domain === "switch") return "mdi:toggle-switch-outline";
+    if (domain === "input_select" || domain === "select") return "mdi:form-dropdown";
+    return "mdi:tune";
+  }
+
+  function extractTimeHHMM(raw) {
+    if (typeof raw !== "string") return "";
+    const match = raw.match(/(?:^|[\sT])(\d{2}:\d{2})(?::\d{2})?/);
+    return match ? match[1] : "";
+  }
+
+  function extractDateYYYYMMDD(raw) {
+    if (typeof raw !== "string") return "";
+    const match = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+    return match ? match[1] : "";
+  }
+
+  function todayYYYYMMDD() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function firstControlTime(hass, controls) {
+    for (const id of controls || []) {
+      const domain = entityDomain(id);
+      if (domain !== "input_datetime" && domain !== "time") continue;
+      const st = hass?.states?.[id];
+      if (!st || st.state === "unavailable" || st.state === "unknown") continue;
+      if (domain === "input_datetime" && st.attributes?.has_time === false) continue;
+      const hhmm = extractTimeHHMM(st.state);
+      if (hhmm) return hhmm;
+    }
+    return "";
+  }
+
+  function formatLastTriggered(raw) {
+    if (!raw) return "";
+    const dt = new Date(raw);
+    if (Number.isNaN(dt.getTime())) return "";
+    const diffMs = Date.now() - dt.getTime();
+    if (diffMs >= 0 && diffMs < 60000) return "Last run just now";
+    if (diffMs >= 0 && diffMs < 3600000) return `Last run ${Math.floor(diffMs / 60000)}m ago`;
+    const hh = String(dt.getHours()).padStart(2, "0");
+    const mm = String(dt.getMinutes()).padStart(2, "0");
+    if (diffMs >= 0 && diffMs < 86400000) return `Last run ${hh}:${mm}`;
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return `Last run ${months[dt.getMonth()]} ${dt.getDate()}`;
+  }
+
+  function controlWidgetKind(entityId, state) {
+    if (!state) return "missing";
+    const domain = entityDomain(entityId);
+    if (domain === "input_datetime") {
+      const hasDate = Boolean(state.attributes?.has_date);
+      const hasTime = Boolean(state.attributes?.has_time);
+      if (hasDate && hasTime) return "datetime_time";
+      if (hasDate && !hasTime) return "date";
+      return "time";
+    }
+    if (domain === "time") return "time";
+    if (domain === "input_number" || domain === "number") {
+      const mode = state.attributes?.mode;
+      if (mode === "box") return "box";
+      if (mode === "slider") return "range";
+      const min = Number(state.attributes?.min ?? 0);
+      const max = Number(state.attributes?.max ?? 100);
+      const step = Number(state.attributes?.step ?? 1);
+      if (Number.isFinite(min) && Number.isFinite(max) && Number.isFinite(step) && step > 0) {
+        return (max - min) / step <= 256 ? "range" : "box";
+      }
+      return "box";
+    }
+    if (domain === "input_boolean" || domain === "switch") return "toggle";
+    if (domain === "input_select" || domain === "select") return "select";
+    return "missing";
+  }
+
+  const EDIT_CANDIDATE_DOMAINS = new Set([...AUTOMATION_ROW_DOMAINS, ...AUTOMATION_CONTROL_DOMAINS]);
+
+  class ZhaScenesAutomations extends ZhaScenesCard {
+    static layoutKey = "zha_scenes_automations";
+
+    static getStubConfig() {
+      return { title: "Automations" };
+    }
+
+    _validate(config) {
+      if (config && typeof config !== "object") throw new Error("Invalid configuration");
+    }
+
+    get _layoutKey() {
+      return this._config?.layout_key || this.constructor.layoutKey;
+    }
+
+    getCardSize() {
+      if (this.hidden) return 0;
+      return Math.max(2, Math.min(10, this._items().length * 2 || 2));
+    }
+
+    setConfig(config) {
+      this._layout = this._layout || { order: [], collapsed: [] };
+      this._layoutDirty = Boolean(this._layoutDirty);
+      this._editing = false;
+      this._pickerFor = null;
+      this._helperSearch = "";
+      this._addSearch = "";
+      this._pending = this._pending || new Map();
+      this._rows = new Map();
+      this._lastStatesRef = null;
+      this._editSnapshot = null;
+      this._addListKey = "";
+      this._selfHidden = false;
+      this._lastAutomationsRef = undefined;
+      this._inUpdate = false;
+      super.setConfig(config || {});
+      if (this._hass) {
+        if (this.isConnected) watchShared(this._hass, this);
+        else watchSharedWeak(this._hass, this);
+        if (!this._layoutLoaded && !this._layoutLoading) this._loadLayout();
+      }
+    }
+
+    set hass(hass) {
+      const first = !this._hass;
+      const wasAdmin = Boolean(this._hass?.user?.is_admin);
+      this._hass = hass;
+      if (!this._config) return;
+      if (first) {
+        if (this.isConnected) watchShared(hass, this);
+        else watchSharedWeak(hass, this);
+        if (!this._layoutLoaded && !this._layoutLoading) this._loadLayout();
+      }
+      const isAdmin = this._isAdmin();
+      if (wasAdmin !== isAdmin && !isAdmin && this._editing) {
+        this._editing = false;
+        this._pickerFor = null;
+      }
+      const ids = (this._watchIds = this._watchIds || this._watching());
+      const changed = statesChanged(this, hass, ids);
+      let editChanged = false;
+      if (this._editing && isAdmin) {
+        if (hass?.states !== this._lastStatesRef) {
+          this._lastStatesRef = hass?.states || null;
+          editChanged = this._editCandidatesChanged(hass);
+        }
+      } else {
+        this._editSnapshot = null;
+      }
+      const automationsChanged = shared.data?.automations !== this._lastAutomationsRef;
+      if (first || wasAdmin !== isAdmin || changed || editChanged || automationsChanged) {
+        this._lastStatesRef = hass?.states || null;
+        this._update();
+      }
+    }
+
+    connectedCallback() {
+      if (!this._hass) return;
+      if (this._inUpdate) {
+        if (this._weakRef) shared.weakCards.delete(this._weakRef);
+        shared.cards.add(this);
+        ensureSharedConnection(this._hass);
+      } else {
+        watchShared(this._hass, this);
+      }
+    }
+
+    disconnectedCallback() {
+      shared.cards.delete(this);
+      this._clearAllPending();
+      if (this._rows) {
+        for (const entry of this._rows.values()) {
+          for (const node of entry.controlNodes.values()) {
+            this._cleanupControlNode(node);
+          }
+        }
+      }
+      if (this._selfHidden && typeof WeakRef === "function") {
+        this._weakRef = this._weakRef || new WeakRef(this);
+        shared.weakCards.add(this._weakRef);
+      } else if (this._weakRef) {
+        shared.weakCards.delete(this._weakRef);
+      }
+    }
+
+    _editCandidatesChanged(hass) {
+      const states = hass?.states || {};
+      const next = new Map();
+      for (const st of Object.values(states)) {
+        const entityId = st?.entity_id;
+        if (!entityId || !EDIT_CANDIDATE_DOMAINS.has(entityDomain(entityId))) continue;
+        const a = st.attributes || {};
+        next.set(entityId, `${a.friendly_name || ""}\0${a.icon || ""}\0${a.has_date ?? ""}\0${a.has_time ?? ""}`);
+      }
+      const prev = this._editSnapshot;
+      this._editSnapshot = next;
+      if (!prev || prev.size !== next.size) return true;
+      for (const [id, sig] of next) {
+        if (prev.get(id) !== sig) return true;
+      }
+      return false;
+    }
+
+    _isAdmin() {
+      return Boolean(this._hass?.user?.is_admin);
+    }
+
+    _items() {
+      return Array.isArray(shared.data?.automations) ? shared.data.automations : [];
+    }
+
+    _watching() {
+      const ids = new Set();
+      for (const item of this._items()) {
+        if (item?.entity_id) ids.add(item.entity_id);
+        for (const ctrl of item?.controls || []) {
+          if (ctrl) ids.add(ctrl);
+        }
+      }
+      return [...ids];
+    }
+
+    _sharedChanged() {
+      this._watchIds = null;
+      this._seen = null;
+      if (this._config) this._update();
+    }
+
+    async _loadLayout() {
+      if (!this._hass) return;
+      this._layoutLoading = true;
+      try {
+        const loaded = await loadLayout(this._hass, this._layoutKey);
+        if (!this._layoutDirty) this._layout = loaded;
+        this._layoutLoaded = true;
+      } finally {
+        this._layoutLoading = false;
+      }
+      this._updateCollapse();
+    }
+
+    _saveLayout() {
+      if (this._hass) saveLayout(this._hass, this._layoutKey, this._layout);
+    }
+
+    _isFolded() {
+      return Boolean(this._layout?.collapsed?.includes(AUTOMATIONS_FOLD_KEY));
+    }
+
+    _toggleFold() {
+      if (this._editing) return;
+      const c = Array.isArray(this._layout?.collapsed) ? this._layout.collapsed : [];
+      this._layoutDirty = true;
+      this._layout.collapsed = c.includes(AUTOMATIONS_FOLD_KEY)
+        ? c.filter((x) => x !== AUTOMATIONS_FOLD_KEY)
+        : [...c, AUTOMATIONS_FOLD_KEY];
+      this._saveLayout();
+      this._updateCollapse();
+    }
+
+    _unfoldIfNeeded() {
+      if (!this._isFolded()) return;
+      this._layoutDirty = true;
+      this._layout.collapsed = (this._layout.collapsed || []).filter((x) => x !== AUTOMATIONS_FOLD_KEY);
+      this._saveLayout();
+      this._updateCollapse();
+    }
+
+    _updateCollapse() {
+      if (!this._el) return;
+      const folded = this._isFolded() && !this._editing;
+      this._el.wrap.classList.toggle("folded", folded);
+      this._el.cardHead.setAttribute("aria-expanded", String(!folded));
+    }
+
+    _isFocused(el) {
+      return Boolean(el && (document.activeElement === el || this._root?.activeElement === el));
+    }
+
+    _clearPending(entityId) {
+      const p = this._pending?.get(entityId);
+      if (p) {
+        clearTimeout(p.timer);
+        this._pending.delete(entityId);
+      }
+    }
+
+    _clearAllPending() {
+      if (!this._pending) return;
+      for (const p of this._pending.values()) clearTimeout(p.timer);
+      this._pending.clear();
+    }
+
+    _setPending(entityId, value) {
+      this._clearPending(entityId);
+      const timer = setTimeout(() => {
+        this._pending.delete(entityId);
+        this._update();
+      }, PENDING_MS);
+      this._pending.set(entityId, { value, timer });
+      this._update();
+    }
+
+    _effectiveOn(entityId, state) {
+      if (!state || state.state === "unavailable" || state.state === "unknown") {
+        this._clearPending(entityId);
+        return false;
+      }
+      const actual = state.state === "on";
+      const pending = this._pending?.get(entityId);
+      if (pending) {
+        if (pending.value === actual) {
+          this._clearPending(entityId);
+          return actual;
+        }
+        return pending.value;
+      }
+      return actual;
+    }
+
+    _openMoreInfo(entityId) {
+      if (!entityId) return;
+      this.dispatchEvent(new CustomEvent("hass-more-info", {
+        detail: { entityId },
+        bubbles: true,
+        composed: true,
+      }));
+    }
+
+    _openHaEditor(entityId, configId) {
+      if (!configId) return;
+      const domain = entityDomain(entityId) === "script" ? "script" : "automation";
+      const path = `/config/${domain}/edit/${encodeURIComponent(String(configId))}`;
+      history.pushState(null, "", path);
+      window.dispatchEvent(new CustomEvent("location-changed"));
+    }
+
+    _saveList(nextItems) {
+      if (!this._hass) return;
+      setAutomations(this._hass, nextItems);
+    }
+
+    _render() {
+      this._clearAllPending();
+      this._rows = new Map();
+      this._addListKey = "";
+      this._root.innerHTML = `
+        <style>
+          ${BLOCKS_CSS}
+          ${CIRCLE_CSS}
+          ${DRAG_CSS}
+          :host([hidden]) { display: none !important; }
+          [hidden] { display: none !important; }
+          button { border: none; background: none; color: var(--secondary-text-color); font: inherit; font-size: 13px; cursor: pointer;
+                   display: inline-flex; align-items: center; gap: 4px; padding: 6px 8px; border-radius: 18px; --mdc-icon-size: 20px; }
+          button:hover:not(:disabled) { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
+          button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+          button:disabled { opacity: 0.45; cursor: default; }
+          .toolbar { display: flex; align-items: center; gap: 4px; padding: 0 4px 8px; }
+          .heading-wrap { margin: 0; display: inline-flex; align-items: center; }
+          .card-head { display: inline-flex; align-items: center; gap: 2px; padding: 4px 6px 4px 0; border-radius: 8px;
+                       font-size: 16px; font-weight: 500;
+                       color: var(--primary-text-color); user-select: none; -webkit-tap-highlight-color: transparent; }
+          .card-head:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.05); }
+          .card-head .chev { --mdc-icon-size: 20px; }
+          .folded .card-head .chev { transform: rotate(-90deg); }
+          .folded .content { display: none; }
+          .toolbar-space { flex: 1; }
+          .toolbar .hint { display: none; margin-right: 4px; }
+          .editing .toolbar .hint { display: inline; }
+          .edit-btn.active { color: var(--primary-color); background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12); }
+          .empty-card { padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+          .empty-msg { font-size: 14px; color: var(--secondary-text-color); }
+          .empty-add { color: var(--primary-color); background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12); padding: 7px 14px; font-weight: 500; }
+          .empty-add:hover:not(:disabled) { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.2); }
+          .auto-row { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; }
+          .editing .block .auto-row { outline: 1.5px dashed var(--primary-color); outline-offset: -1.5px; }
+          .auto-row.missing, .auto-row.unavailable { opacity: 0.6; }
+          .auto-row.on .circle { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.18); color: var(--primary-color); }
+          .row-head { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+          .drag-handle { display: none; --mdc-icon-size: 20px; color: var(--secondary-text-color); flex: none; margin-left: -4px; }
+          .editing .drag-handle { display: inline-flex; }
+          .row-info { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 2px 4px; margin: -2px -4px;
+                      border-radius: 10px; text-align: left; color: var(--primary-text-color); }
+          .editing .row-info { pointer-events: none; }
+          .row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+          .row-title, .row-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .row-title { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--primary-text-color); }
+          .row-sub { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+          .row-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+          .editing .view-action { display: none !important; }
+          .automations:not(.editing) .edit-action { display: none !important; }
+          .icon-btn { width: 34px; height: 34px; padding: 0; justify-content: center; border-radius: 50%; --mdc-icon-size: 20px; }
+          .remove-row { color: var(--error-color, #db4437); }
+          .switch { position: relative; width: 42px; height: 24px; padding: 0; border-radius: 12px; flex: none;
+                    background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.22); transition: background-color 160ms; }
+          .switch:hover:not(:disabled) { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.3); }
+          .switch[aria-checked="true"] { background: var(--primary-color); }
+          .switch[aria-checked="true"]:hover:not(:disabled) { background: var(--primary-color); filter: brightness(1.06); }
+          .switch-thumb { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+                          background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.32); transition: transform 160ms; }
+          .switch[aria-checked="true"] .switch-thumb { transform: translateX(18px); }
+          .switch.compact { width: 36px; height: 20px; border-radius: 10px; }
+          .switch.compact .switch-thumb { top: 2px; left: 2px; width: 16px; height: 16px; }
+          .switch.compact[aria-checked="true"] .switch-thumb { transform: translateX(16px); }
+          .script-btn { padding: 6px 12px; border-radius: 18px; font-weight: 500; font-size: 13px; gap: 4px; --mdc-icon-size: 18px;
+                        color: var(--primary-color); background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12); }
+          .script-btn:hover:not(:disabled) { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.2); }
+          .script-btn.running { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+          .script-btn.running:hover:not(:disabled) { background: var(--primary-color); filter: brightness(1.08); }
+          .controls { display: flex; flex-direction: column; gap: 6px; padding-top: 8px;
+                      border-top: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.1)); }
+          .editing .controls { display: none; }
+          .ctrl-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; }
+          .ctrl-row.unavailable, .ctrl-row.missing { opacity: 0.6; }
+          .ctrl-label { flex: 0 1 48%; min-width: 0; justify-content: flex-start; padding: 3px 4px; margin: -3px -4px; border-radius: 6px;
+                        font-size: 13px; color: var(--secondary-text-color); text-align: left; }
+          .ctrl-label span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .ctrl-widget { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+          .ctrl-time, .ctrl-date, .ctrl-number, .ctrl-select {
+            font: inherit; font-size: 13px; color: var(--primary-text-color);
+            background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.05);
+            border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.18));
+            border-radius: 8px; padding: 4px 8px; max-width: 100%; box-sizing: border-box;
+          }
+          .ctrl-time:focus, .ctrl-date:focus, .ctrl-number:focus, .ctrl-select:focus {
+            outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color);
+          }
+          .ctrl-number { width: 76px; text-align: right; font-variant-numeric: tabular-nums; }
+          .ctrl-select { min-width: 110px; max-width: 180px; cursor: pointer; }
+          .ctrl-select option { background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color); }
+          .ctrl-range { flex: 1; min-width: 72px; margin: 0; accent-color: var(--primary-color); cursor: pointer; }
+          .ctrl-val, .ctrl-unit { font-size: 12px; color: var(--secondary-text-color); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
+          .ctrl-missing { font-size: 12px; color: var(--secondary-text-color); font-style: italic; }
+          .edit-controls { display: none; flex-direction: column; gap: 8px; padding-top: 8px;
+                           border-top: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.1)); }
+          .editing .edit-controls { display: flex; }
+          .ctrl-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+          .ctrl-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 14px;
+                       font-size: 12px; color: var(--primary-text-color);
+                       background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.07); max-width: 100%; }
+          .ctrl-chip.missing { opacity: 0.65; }
+          .ctrl-chip-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 200px; }
+          .chip-remove { width: 22px; height: 22px; padding: 0; justify-content: center; border-radius: 50%; --mdc-icon-size: 14px; }
+          .add-helper-row { display: flex; align-items: center; gap: 8px; }
+          .add-helper-btn { align-self: flex-start; padding: 5px 10px; font-size: 12px; font-weight: 500;
+                            color: var(--primary-color); background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.1); --mdc-icon-size: 16px; }
+          .add-helper-btn:hover:not(:disabled) { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.18); }
+          .helper-limit { font-size: 11px; color: var(--secondary-text-color); }
+          .helper-picker { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 10px;
+                           background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04); }
+          .helper-picker, .picker-search, .add-search { user-select: text; -webkit-user-select: text; }
+          .add-panel { margin-top: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+          .add-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+          .add-panel-title { font-size: 14px; font-weight: 500; color: var(--primary-text-color); }
+          .add-panel-limit { font-size: 12px; color: var(--secondary-text-color); }
+          .picker-search, .add-search {
+            width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; padding: 8px 10px; border-radius: 8px;
+            border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.2));
+            background: transparent; color: var(--primary-text-color);
+          }
+          .picker-search:focus, .add-search:focus { outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
+          .picker-list, .add-list { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow-y: auto; }
+          .picker-item { width: 100%; box-sizing: border-box; justify-content: flex-start; gap: 8px; padding: 7px 10px; border-radius: 8px;
+                         text-align: left; color: var(--primary-text-color); --mdc-icon-size: 18px;
+                         background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.03); }
+          .picker-item:hover:not(:disabled) { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12); color: var(--primary-color); }
+          .picker-item-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+          .picker-item-name, .picker-item-id { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .picker-item-name { font-size: 13px; font-weight: 500; }
+          .picker-item-id { font-size: 11px; color: var(--secondary-text-color); }
+          .picker-empty { font-size: 12px; color: var(--secondary-text-color); padding: 6px 4px; }
+        </style>
+        <div class="automations">
+          <div class="toolbar">
+            <h2 class="heading-wrap">
+              <button type="button" class="card-head" aria-expanded="true">
+                <span class="heading"></span>
+                <ha-icon class="chev" icon="mdi:chevron-down"></ha-icon>
+              </button>
+            </h2>
+            <span class="toolbar-space"></span>
+            <span class="hint">Drag to reorder</span>
+            <button type="button" class="edit-btn" aria-pressed="false" hidden>
+              <ha-icon icon="mdi:pencil-outline"></ha-icon>
+              <span>Edit</span>
+            </button>
+          </div>
+          <div class="content">
+            <ha-card class="empty-card" hidden>
+              <span class="empty-msg">No automations or scripts linked yet.</span>
+              <button type="button" class="empty-add">
+                <ha-icon icon="mdi:plus"></ha-icon>
+                <span>Add automation or script</span>
+              </button>
+            </ha-card>
+            <div class="blocks"></div>
+            <ha-card class="add-panel" hidden>
+              <div class="add-panel-head">
+                <span class="add-panel-title">Add automation or script</span>
+                <span class="add-panel-limit"></span>
+              </div>
+              <input type="search" class="add-search" autocomplete="off" placeholder="Search automations & scripts…" aria-label="Search automations and scripts">
+              <div class="add-list"></div>
+            </ha-card>
+          </div>
+        </div>`;
+
+      const $ = (sel) => this._root.querySelector(sel);
+      this._el = {
+        wrap: $(".automations"),
+        cardHead: $(".card-head"),
+        heading: $(".heading"),
+        editBtn: $(".edit-btn"),
+        editBtnIcon: $(".edit-btn ha-icon"),
+        editBtnText: $(".edit-btn span"),
+        emptyCard: $(".empty-card"),
+        emptyAdd: $(".empty-add"),
+        blocks: $(".blocks"),
+        addPanel: $(".add-panel"),
+        addLimit: $(".add-panel-limit"),
+        addSearch: $(".add-search"),
+        addList: $(".add-list"),
+      };
+
+      const title = typeof this._config?.title === "string" && this._config.title.trim()
+        ? this._config.title.trim()
+        : "Automations";
+      this._el.heading.textContent = title;
+      this._el.cardHead.title = `Show or hide ${title.toLowerCase()}`;
+
+      this._el.cardHead.addEventListener("click", () => this._toggleFold());
+      this._el.editBtn.addEventListener("click", () => {
+        if (!this._isAdmin()) return;
+        this._editing = !this._editing;
+        this._pickerFor = null;
+        this._helperSearch = "";
+        if (this._editing) {
+          this._unfoldIfNeeded();
+          this._editCandidatesChanged(this._hass);
+          this._lastStatesRef = this._hass?.states || null;
+        } else {
+          this._editSnapshot = null;
+        }
+        this._update();
+      });
+      this._el.emptyAdd.addEventListener("click", () => {
+        if (!this._isAdmin()) return;
+        this._editing = true;
+        this._pickerFor = null;
+        this._helperSearch = "";
+        this._unfoldIfNeeded();
+        this._editCandidatesChanged(this._hass);
+        this._lastStatesRef = this._hass?.states || null;
+        this._update();
+        this._el.addSearch.focus();
+      });
+      this._el.addSearch.addEventListener("input", () => {
+        this._addSearch = this._el.addSearch.value;
+        this._renderAddList();
+      });
+
+      this._sorter = sortable(
+        this._el.blocks,
+        () => [...this._el.blocks.children],
+        () => this._editing && this._isAdmin(),
+        (ids) => {
+          const items = this._items();
+          const byId = new Map(items.map((item) => [item.entity_id, item]));
+          const seen = new Set();
+          const reordered = [];
+          for (const id of ids) {
+            if (!id || seen.has(id)) continue;
+            const found = byId.get(id);
+            if (found) {
+              seen.add(id);
+              reordered.push(found);
+            }
+          }
+          for (const item of items) {
+            if (!seen.has(item.entity_id)) reordered.push(item);
+          }
+          if (reordered.length) this._saveList(reordered);
+        },
+      );
+      this._updateCollapse();
+    }
+
+    _createRow(entityId) {
+      const domain = entityDomain(entityId);
+      const isScript = domain === "script";
+      const block = document.createElement("div");
+      block.className = "block";
+      block.dataset.id = entityId;
+      block.innerHTML = `
+        <ha-card class="auto-row">
+          <div class="row-head">
+            <ha-icon class="drag-handle" icon="mdi:drag-vertical" aria-hidden="true"></ha-icon>
+            <button type="button" class="row-info">
+              <div class="circle"><ha-icon></ha-icon></div>
+              <div class="row-text">
+                <div class="row-title"></div>
+                <div class="row-sub"></div>
+              </div>
+            </button>
+            <div class="row-actions">
+              <button type="button" class="icon-btn edit-link view-action" title="Edit in Home Assistant" hidden>
+                <ha-icon icon="mdi:pencil-outline"></ha-icon>
+              </button>
+              ${isScript
+                ? `<button type="button" class="script-btn view-action"><ha-icon icon="mdi:play"></ha-icon><span>Run</span></button>`
+                : `<button type="button" class="icon-btn run-now view-action" title="Run now"><ha-icon icon="mdi:play"></ha-icon></button>
+                   <button type="button" class="switch view-action" role="switch" aria-checked="false"><span class="switch-thumb"></span></button>`}
+              <button type="button" class="icon-btn remove-row edit-action" title="Remove">
+                <ha-icon icon="mdi:close"></ha-icon>
+              </button>
+            </div>
+          </div>
+          <div class="controls" hidden></div>
+          <div class="edit-controls">
+            <div class="ctrl-chips"></div>
+            <div class="add-helper-row">
+              <button type="button" class="add-helper-btn">
+                <ha-icon icon="mdi:plus"></ha-icon>
+                <span>Add helper</span>
+              </button>
+              <span class="helper-limit" hidden></span>
+            </div>
+            <div class="helper-picker" hidden>
+              <input type="search" class="picker-search" autocomplete="off" placeholder="Search timers & helpers…" aria-label="Search timers and helpers">
+              <div class="picker-list"></div>
+            </div>
+          </div>
+        </ha-card>`;
+
+      const $ = (sel) => block.querySelector(sel);
+      const entry = {
+        entityId,
+        isScript,
+        item: { entity_id: entityId, controls: [] },
+        block,
+        card: $(".auto-row"),
+        rowInfo: $(".row-info"),
+        icon: $(".circle ha-icon"),
+        title: $(".row-title"),
+        sub: $(".row-sub"),
+        editLink: $(".edit-link"),
+        runNow: $(".run-now"),
+        toggleBtn: $(".switch"),
+        scriptBtn: $(".script-btn"),
+        scriptIcon: $(".script-btn ha-icon"),
+        scriptText: $(".script-btn span"),
+        removeBtn: $(".remove-row"),
+        controlsEl: $(".controls"),
+        controlNodes: new Map(),
+        chipsEl: $(".ctrl-chips"),
+        addHelperBtn: $(".add-helper-btn"),
+        helperLimit: $(".helper-limit"),
+        helperPicker: $(".helper-picker"),
+        pickerSearch: $(".picker-search"),
+        pickerList: $(".picker-list"),
+        _chipsKey: "",
+        _pickerKey: "",
+      };
+
+      entry.rowInfo.addEventListener("click", () => {
+        if (!this._editing) this._openMoreInfo(entityId);
+      });
+
+      entry.editLink.addEventListener("click", () => {
+        if (entry.item?.config_id) this._openHaEditor(entityId, entry.item.config_id);
+      });
+
+      if (entry.runNow) {
+        entry.runNow.addEventListener("click", () => {
+          if (!this._hass) return;
+          const st = this._hass.states?.[entityId];
+          if (!st || st.state === "unavailable" || st.state === "unknown") return;
+          Promise.resolve(
+            this._hass.callService("automation", "trigger", { skip_condition: true }, { entity_id: entityId }),
+          ).catch(() => {});
+        });
+      }
+
+      if (entry.toggleBtn) {
+        entry.toggleBtn.addEventListener("click", () => {
+          if (!this._hass) return;
+          const st = this._hass.states?.[entityId];
+          if (!st || st.state === "unavailable" || st.state === "unknown") return;
+          const isOn = this._effectiveOn(entityId, st);
+          this._setPending(entityId, !isOn);
+          Promise.resolve(
+            this._hass.callService("automation", isOn ? "turn_off" : "turn_on", {}, { entity_id: entityId }),
+          ).catch(() => {
+            this._clearPending(entityId);
+            this._update();
+          });
+        });
+      }
+
+      if (entry.scriptBtn) {
+        entry.scriptBtn.addEventListener("click", () => {
+          if (!this._hass) return;
+          const st = this._hass.states?.[entityId];
+          if (!st || st.state === "unavailable" || st.state === "unknown") return;
+          const isOn = this._effectiveOn(entityId, st);
+          this._setPending(entityId, !isOn);
+          Promise.resolve(
+            this._hass.callService("script", isOn ? "turn_off" : "turn_on", {}, { entity_id: entityId }),
+          ).catch(() => {
+            this._clearPending(entityId);
+            this._update();
+          });
+        });
+      }
+
+      entry.removeBtn.addEventListener("click", () => {
+        const cur = this._items();
+        const idx = cur.findIndex((a) => a.entity_id === entityId);
+        const nextFocusRowId = cur[idx + 1]?.entity_id ?? cur[idx - 1]?.entity_id ?? null;
+        const next = cur.filter((a) => a.entity_id !== entityId);
+        if (this._pickerFor === entityId) this._pickerFor = null;
+        this._saveList(next);
+        const nextRow = nextFocusRowId ? this._rows.get(nextFocusRowId) : null;
+        (nextRow?.removeBtn || this._el?.addSearch || this._el?.editBtn)?.focus();
+      });
+
+      entry.addHelperBtn.addEventListener("click", () => {
+        if ((entry.item?.controls?.length || 0) >= MAX_AUTOMATION_CONTROLS) return;
+        if (this._pickerFor === entityId) {
+          this._pickerFor = null;
+          this._helperSearch = "";
+        } else {
+          this._pickerFor = entityId;
+          this._helperSearch = "";
+          entry.pickerSearch.value = "";
+        }
+        this._update();
+        if (this._pickerFor === entityId) entry.pickerSearch.focus();
+      });
+
+      entry.helperPicker.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+      entry.helperPicker.addEventListener("keydown", (ev) => ev.stopPropagation());
+      entry.pickerSearch.addEventListener("input", () => {
+        this._helperSearch = entry.pickerSearch.value;
+        this._renderHelperPicker(entry);
+      });
+
+      return entry;
+    }
+
+    _updateRow(entry, item) {
+      entry.item = item;
+      const entityId = item.entity_id;
+      const st = this._hass?.states?.[entityId] || null;
+      const missing = !st;
+      const unavailable = !missing && (st.state === "unavailable" || st.state === "unknown");
+      const effectiveOn = this._effectiveOn(entityId, st);
+      const name = st?.attributes?.friendly_name || entityId;
+
+      entry.block.classList.toggle("draggable", this._editing);
+      if (this._editing) {
+        entry.block.tabIndex = 0;
+        entry.block.setAttribute("role", "group");
+        entry.block.setAttribute("aria-label", `${name}, use arrow keys to reorder`);
+      } else {
+        entry.block.removeAttribute("tabindex");
+        entry.block.removeAttribute("role");
+        entry.block.removeAttribute("aria-label");
+      }
+      entry.rowInfo.tabIndex = this._editing ? -1 : 0;
+
+      entry.card.classList.toggle("on", !missing && !unavailable && effectiveOn);
+      entry.card.classList.toggle("missing", missing);
+      entry.card.classList.toggle("unavailable", unavailable);
+
+      entry.icon.setAttribute("icon", automationIcon(entityId, st));
+      entry.title.textContent = name;
+      entry.rowInfo.title = name;
+
+      let subtitle = "";
+      if (missing) {
+        subtitle = "Missing entity";
+      } else if (entry.isScript) {
+        if (unavailable) subtitle = "Unavailable";
+        else if (effectiveOn) subtitle = "Running";
+        else {
+          const timeSummary = firstControlTime(this._hass, item.controls);
+          subtitle = timeSummary ? `Ready · ${timeSummary}` : "Ready";
+        }
+      } else {
+        const baseStatus = unavailable ? "Unavailable" : (effectiveOn ? "On" : "Off");
+        const timeSummary = firstControlTime(this._hass, item.controls);
+        const lastRun = !timeSummary ? formatLastTriggered(st.attributes?.last_triggered) : "";
+        subtitle = timeSummary
+          ? `${baseStatus} · ${timeSummary}`
+          : (lastRun ? `${baseStatus} · ${lastRun}` : baseStatus);
+      }
+      entry.sub.textContent = subtitle;
+
+      const canEditInHa = this._isAdmin() && Boolean(item.config_id);
+      entry.editLink.hidden = !canEditInHa;
+      entry.editLink.setAttribute("aria-label", `Edit ${name} in Home Assistant`);
+      entry.removeBtn.setAttribute("aria-label", `Remove ${name}`);
+
+      const disabled = missing || unavailable;
+      if (entry.runNow) {
+        entry.runNow.disabled = disabled;
+        entry.runNow.setAttribute("aria-label", `Run ${name} now`);
+      }
+      if (entry.toggleBtn) {
+        entry.toggleBtn.disabled = disabled;
+        entry.toggleBtn.setAttribute("aria-checked", String(!disabled && effectiveOn));
+        entry.toggleBtn.setAttribute("aria-label", `Toggle ${name}`);
+      }
+      if (entry.scriptBtn) {
+        entry.scriptBtn.disabled = disabled;
+        const running = !disabled && effectiveOn;
+        entry.scriptBtn.classList.toggle("running", running);
+        entry.scriptIcon.setAttribute("icon", running ? "mdi:stop" : "mdi:play");
+        entry.scriptText.textContent = running ? "Stop" : "Run";
+        entry.scriptBtn.setAttribute("aria-label", `${running ? "Stop" : "Run"} ${name}`);
+      }
+
+      this._syncRowControls(entry, item);
+      if (this._editing) this._renderEditControls(entry, item);
+    }
+
+    _syncRowControls(entry, item) {
+      const controls = Array.isArray(item.controls) ? item.controls : [];
+      entry.controlsEl.hidden = controls.length === 0;
+      const keep = new Set(controls);
+      for (const [ctrlId, node] of entry.controlNodes) {
+        if (!keep.has(ctrlId)) {
+          this._cleanupControlNode(node);
+          node.row.remove();
+          entry.controlNodes.delete(ctrlId);
+        }
+      }
+      for (const ctrlId of controls) {
+        let node = entry.controlNodes.get(ctrlId);
+        if (!node) {
+          node = this._createControlRow(ctrlId);
+          entry.controlNodes.set(ctrlId, node);
+        }
+        this._updateControlRow(node, ctrlId);
+      }
+      const domOrder = [...entry.controlsEl.children].map((el) => el.dataset.ctrlId);
+      if (domOrder.join() !== controls.join()) {
+        for (const ctrlId of controls) {
+          const node = entry.controlNodes.get(ctrlId);
+          if (node) entry.controlsEl.appendChild(node.row);
+        }
+      }
+    }
+
+    _clearControlPending(node) {
+      if (!node) return;
+      if (node.pendingTimer) {
+        clearTimeout(node.pendingTimer);
+        node.pendingTimer = null;
+      }
+      node.pendingVal = null;
+    }
+
+    _setControlPending(node, ctrlId, expectedVal) {
+      if (!node) return;
+      this._clearControlPending(node);
+      node.pendingVal = expectedVal;
+      node.pendingTimer = setTimeout(() => {
+        node.pendingTimer = null;
+        node.pendingVal = null;
+        this._syncControlValue(node, ctrlId, { force: true });
+      }, PENDING_MS);
+    }
+
+    _cleanupControlNode(node) {
+      if (!node) return;
+      if (node.dragTimer) {
+        clearTimeout(node.dragTimer);
+        node.dragTimer = null;
+      }
+      node.dragging = false;
+      this._clearControlPending(node);
+    }
+
+    _createControlRow(ctrlId) {
+      const row = document.createElement("div");
+      row.className = "ctrl-row";
+      row.dataset.ctrlId = ctrlId;
+      const labelBtn = document.createElement("button");
+      labelBtn.type = "button";
+      labelBtn.className = "ctrl-label";
+      const labelText = document.createElement("span");
+      labelBtn.appendChild(labelText);
+      labelBtn.addEventListener("click", () => this._openMoreInfo(ctrlId));
+      const widget = document.createElement("div");
+      widget.className = "ctrl-widget";
+      row.append(labelBtn, widget);
+      return {
+        ctrlId,
+        row,
+        labelBtn,
+        labelText,
+        widget,
+        kind: null,
+        input: null,
+        readout: null,
+        optionsKey: "",
+        dragging: false,
+        dragTimer: null,
+        pendingVal: null,
+        pendingTimer: null,
+      };
+    }
+
+    _buildControlWidget(node, ctrlId, kind) {
+      this._cleanupControlNode(node);
+      node.kind = kind;
+      node.input = null;
+      node.readout = null;
+      node.optionsKey = "";
+      node.widget.replaceChildren();
+      const domain = entityDomain(ctrlId);
+
+      if (kind === "missing") {
+        const span = document.createElement("span");
+        span.className = "ctrl-missing";
+        span.textContent = "Missing";
+        node.widget.appendChild(span);
+        return;
+      }
+
+      if (kind === "time" || kind === "datetime_time") {
+        const input = document.createElement("input");
+        input.type = "time";
+        input.className = "ctrl-time";
+        input.addEventListener("change", () => {
+          if (!this._hass) return;
+          const val = String(input.value || "").trim();
+          if (!/^\d{2}:\d{2}/.test(val)) {
+            this._syncControlValue(node, ctrlId, { force: true });
+            return;
+          }
+          const hhmm = val.slice(0, 5);
+          const timeStr = `${hhmm}:00`;
+          this._setControlPending(node, ctrlId, hhmm);
+          let call;
+          if (domain === "time") {
+            call = this._hass.callService("time", "set_value", { time: timeStr }, { entity_id: ctrlId });
+          } else if (kind === "datetime_time") {
+            const cur = this._hass.states?.[ctrlId];
+            const datePrefix = extractDateYYYYMMDD(cur?.state) || todayYYYYMMDD();
+            call = this._hass.callService("input_datetime", "set_datetime", { datetime: `${datePrefix} ${timeStr}` }, { entity_id: ctrlId });
+          } else {
+            call = this._hass.callService("input_datetime", "set_datetime", { time: timeStr }, { entity_id: ctrlId });
+          }
+          Promise.resolve(call).catch(() => this._syncControlValue(node, ctrlId, { force: true }));
+        });
+        input.addEventListener("blur", () => this._syncControlValue(node, ctrlId, { ignoreFocus: true }));
+        node.input = input;
+        node.widget.appendChild(input);
+        return;
+      }
+
+      if (kind === "date") {
+        const input = document.createElement("input");
+        input.type = "date";
+        input.className = "ctrl-date";
+        input.addEventListener("change", () => {
+          if (!this._hass) return;
+          if (!input.value) {
+            this._syncControlValue(node, ctrlId, { force: true });
+            return;
+          }
+          this._setControlPending(node, ctrlId, input.value);
+          Promise.resolve(
+            this._hass.callService("input_datetime", "set_datetime", { date: input.value }, { entity_id: ctrlId }),
+          ).catch(() => this._syncControlValue(node, ctrlId, { force: true }));
+        });
+        input.addEventListener("blur", () => this._syncControlValue(node, ctrlId, { ignoreFocus: true }));
+        node.input = input;
+        node.widget.appendChild(input);
+        return;
+      }
+
+      if (kind === "range") {
+        const input = document.createElement("input");
+        input.type = "range";
+        input.className = "ctrl-range";
+        const valEl = document.createElement("span");
+        valEl.className = "ctrl-val";
+        const clearDragTimer = () => {
+          if (node.dragTimer) {
+            clearTimeout(node.dragTimer);
+            node.dragTimer = null;
+          }
+        };
+        const endDragLater = () => {
+          clearDragTimer();
+          node.dragTimer = setTimeout(() => {
+            node.dragTimer = null;
+            node.dragging = false;
+            this._syncControlValue(node, ctrlId, { ignoreFocus: true });
+          }, 0);
+        };
+        input.addEventListener("pointerdown", () => {
+          clearDragTimer();
+          node.dragging = true;
+        });
+        input.addEventListener("pointerup", endDragLater);
+        input.addEventListener("pointercancel", endDragLater);
+        input.addEventListener("input", () => {
+          const unit = this._hass?.states?.[ctrlId]?.attributes?.unit_of_measurement || "";
+          valEl.textContent = unit ? `${input.value} ${unit}` : String(input.value);
+        });
+        input.addEventListener("change", () => {
+          clearDragTimer();
+          node.dragging = false;
+          if (!this._hass) return;
+          const num = Number(input.value);
+          if (!Number.isFinite(num)) {
+            this._syncControlValue(node, ctrlId, { force: true });
+            return;
+          }
+          this._setControlPending(node, ctrlId, num);
+          Promise.resolve(
+            this._hass.callService(domain, "set_value", { value: num }, { entity_id: ctrlId }),
+          ).catch(() => this._syncControlValue(node, ctrlId, { force: true }));
+        });
+        input.addEventListener("blur", () => {
+          clearDragTimer();
+          node.dragging = false;
+          this._syncControlValue(node, ctrlId, { ignoreFocus: true });
+        });
+        node.input = input;
+        node.readout = valEl;
+        node.widget.append(input, valEl);
+        return;
+      }
+
+      if (kind === "box") {
+        const input = document.createElement("input");
+        input.type = "number";
+        input.className = "ctrl-number";
+        const unitEl = document.createElement("span");
+        unitEl.className = "ctrl-unit";
+        input.addEventListener("change", () => {
+          if (!this._hass) return;
+          const raw = String(input.value ?? "").trim();
+          if (!raw) {
+            this._syncControlValue(node, ctrlId, { force: true });
+            return;
+          }
+          const num = Number(raw);
+          const attrs = this._hass.states?.[ctrlId]?.attributes || {};
+          const min = attrs.min != null ? Number(attrs.min) : null;
+          const max = attrs.max != null ? Number(attrs.max) : null;
+          if (
+            !Number.isFinite(num)
+            || (min != null && Number.isFinite(min) && num < min)
+            || (max != null && Number.isFinite(max) && num > max)
+          ) {
+            this._syncControlValue(node, ctrlId, { force: true });
+            return;
+          }
+          this._setControlPending(node, ctrlId, num);
+          Promise.resolve(
+            this._hass.callService(domain, "set_value", { value: num }, { entity_id: ctrlId }),
+          ).catch(() => this._syncControlValue(node, ctrlId, { force: true }));
+        });
+        input.addEventListener("blur", () => this._syncControlValue(node, ctrlId, { ignoreFocus: true }));
+        node.input = input;
+        node.readout = unitEl;
+        node.widget.append(input, unitEl);
+        return;
+      }
+
+      if (kind === "toggle") {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "switch compact";
+        btn.setAttribute("role", "switch");
+        btn.setAttribute("aria-checked", "false");
+        const thumb = document.createElement("span");
+        thumb.className = "switch-thumb";
+        btn.appendChild(thumb);
+        btn.addEventListener("click", () => {
+          if (!this._hass) return;
+          const st = this._hass.states?.[ctrlId];
+          if (!st || st.state === "unavailable") return;
+          const isOn = this._effectiveOn(ctrlId, st);
+          this._setPending(ctrlId, !isOn);
+          Promise.resolve(
+            this._hass.callService(domain, isOn ? "turn_off" : "turn_on", {}, { entity_id: ctrlId }),
+          ).catch(() => {
+            this._clearPending(ctrlId);
+            this._update();
+          });
+        });
+        node.input = btn;
+        node.widget.appendChild(btn);
+        return;
+      }
+
+      if (kind === "select") {
+        const select = document.createElement("select");
+        select.className = "ctrl-select";
+        select.addEventListener("change", () => {
+          if (!this._hass) return;
+          this._setControlPending(node, ctrlId, select.value);
+          Promise.resolve(
+            this._hass.callService(domain, "select_option", { option: select.value }, { entity_id: ctrlId }),
+          ).catch(() => this._syncControlValue(node, ctrlId, { force: true }));
+        });
+        node.input = select;
+        node.widget.appendChild(select);
+      }
+    }
+
+    _syncControlValue(node, ctrlId, { force = false, ignoreFocus = false } = {}) {
+      const st = this._hass?.states?.[ctrlId] || null;
+      const kind = node?.kind;
+      if (!st || !node?.input || !kind || kind === "missing") return;
+      const unavailable = st.state === "unavailable";
+      const attrs = st.attributes || {};
+      if (force || unavailable || st.state === "unknown") {
+        this._clearControlPending(node);
+      }
+
+      if (kind === "time" || kind === "datetime_time") {
+        const realVal = extractTimeHHMM(st.state);
+        if (!force && node.pendingVal !== null) {
+          if (realVal === node.pendingVal) this._clearControlPending(node);
+          else return;
+        }
+        if (force || ignoreFocus || !this._isFocused(node.input)) {
+          node.input.value = realVal;
+        }
+      } else if (kind === "date") {
+        const realVal = extractDateYYYYMMDD(st.state);
+        if (!force && node.pendingVal !== null) {
+          if (realVal === node.pendingVal) this._clearControlPending(node);
+          else return;
+        }
+        if (force || ignoreFocus || !this._isFocused(node.input)) {
+          node.input.value = realVal;
+        }
+      } else if (kind === "range") {
+        const unit = typeof attrs.unit_of_measurement === "string" ? attrs.unit_of_measurement : "";
+        const raw = st.state;
+        const validNum = raw != null && raw !== "" && raw !== "unknown" && raw !== "unavailable" && Number.isFinite(Number(raw));
+        const num = validNum ? Number(raw) : NaN;
+        if (!force && node.pendingVal !== null) {
+          if (validNum && num === node.pendingVal) {
+            this._clearControlPending(node);
+          } else {
+            if (node.readout) {
+              const shown = node.dragging ? String(node.input.value) : String(node.pendingVal);
+              node.readout.textContent = unit ? `${shown} ${unit}` : shown;
+            }
+            return;
+          }
+        }
+        if (force || !node.dragging) {
+          node.input.value = validNum ? String(num) : "";
+          if (node.readout) {
+            node.readout.textContent = validNum ? (unit ? `${num} ${unit}` : String(num)) : "—";
+          }
+        } else if (node.readout) {
+          node.readout.textContent = unit ? `${node.input.value} ${unit}` : String(node.input.value);
+        }
+      } else if (kind === "box") {
+        const unit = typeof attrs.unit_of_measurement === "string" ? attrs.unit_of_measurement : "";
+        const raw = st.state;
+        const validNum = raw != null && raw !== "" && raw !== "unknown" && raw !== "unavailable" && Number.isFinite(Number(raw));
+        const num = validNum ? Number(raw) : null;
+        if (node.readout) {
+          node.readout.textContent = unit;
+          node.readout.hidden = !unit;
+        }
+        if (!force && node.pendingVal !== null) {
+          if (num === node.pendingVal) this._clearControlPending(node);
+          else return;
+        }
+        if (force || ignoreFocus || !this._isFocused(node.input)) {
+          node.input.value = validNum ? String(num) : "";
+        }
+      } else if (kind === "toggle") {
+        const isOn = !unavailable && this._effectiveOn(ctrlId, st);
+        node.input.setAttribute("aria-checked", String(isOn));
+      } else if (kind === "select") {
+        const realVal = typeof st.state === "string" ? st.state : null;
+        if (!force && node.pendingVal !== null) {
+          if (realVal === node.pendingVal) this._clearControlPending(node);
+          else return;
+        }
+        if (realVal !== null) {
+          node.input.value = realVal;
+        }
+      }
+    }
+
+    _updateControlRow(node, ctrlId) {
+      const st = this._hass?.states?.[ctrlId] || null;
+      const missing = !st;
+      const unavailable = !missing && st.state === "unavailable";
+      const label = st?.attributes?.friendly_name || ctrlId;
+      node.labelText.textContent = label;
+      node.labelBtn.title = label;
+      node.row.classList.toggle("missing", missing);
+      node.row.classList.toggle("unavailable", unavailable);
+
+      const kind = controlWidgetKind(ctrlId, st);
+      if (node.kind !== kind) this._buildControlWidget(node, ctrlId, kind);
+      if (kind === "missing" || !node.input) return;
+
+      node.input.disabled = unavailable;
+      node.input.setAttribute("aria-label", label);
+      const attrs = st.attributes || {};
+
+      if (kind === "range" || kind === "box") {
+        const min = attrs.min != null ? attrs.min : 0;
+        const max = attrs.max != null ? attrs.max : 100;
+        const step = attrs.step != null ? attrs.step : 1;
+        node.input.min = String(min);
+        node.input.max = String(max);
+        node.input.step = String(step);
+      } else if (kind === "select") {
+        const options = Array.isArray(attrs.options) ? attrs.options.map((o) => String(o)) : [];
+        const optionsKey = JSON.stringify(options);
+        if (node.optionsKey !== optionsKey) {
+          node.optionsKey = optionsKey;
+          node.input.replaceChildren();
+          for (const opt of options) {
+            const optEl = document.createElement("option");
+            optEl.value = opt;
+            optEl.textContent = opt;
+            node.input.appendChild(optEl);
+          }
+        }
+      }
+      this._syncControlValue(node, ctrlId);
+    }
+
+    _renderEditControls(entry, item) {
+      const controls = Array.isArray(item.controls) ? item.controls : [];
+      const chips = controls.map((ctrlId) => {
+        const st = this._hass?.states?.[ctrlId];
+        return { ctrlId, missing: !st, label: st?.attributes?.friendly_name || ctrlId };
+      });
+      const chipsKey = JSON.stringify(chips.map((c) => [c.ctrlId, c.missing, c.label]));
+      if (entry._chipsKey !== chipsKey) {
+        entry._chipsKey = chipsKey;
+        entry.chipsEl.replaceChildren();
+        for (const c of chips) {
+          const chip = document.createElement("span");
+          chip.className = c.missing ? "ctrl-chip missing" : "ctrl-chip";
+          const nameSpan = document.createElement("span");
+          nameSpan.className = "ctrl-chip-name";
+          nameSpan.textContent = c.missing ? `${c.ctrlId} (missing)` : c.label;
+          const rmBtn = document.createElement("button");
+          rmBtn.type = "button";
+          rmBtn.className = "chip-remove";
+          rmBtn.dataset.ctrlId = c.ctrlId;
+          rmBtn.title = `Remove ${c.label}`;
+          rmBtn.setAttribute("aria-label", `Remove ${c.label}`);
+          const rmIcon = document.createElement("ha-icon");
+          rmIcon.setAttribute("icon", "mdi:close");
+          rmBtn.appendChild(rmIcon);
+          rmBtn.addEventListener("click", () => {
+            const curControls = entry.item?.controls || [];
+            const idx = curControls.indexOf(c.ctrlId);
+            const nextFocusId = curControls[idx + 1] ?? curControls[idx - 1] ?? null;
+            const next = this._items().map((a) => (
+              a.entity_id === entry.entityId
+                ? { ...a, controls: (a.controls || []).filter((id) => id !== c.ctrlId) }
+                : a
+            ));
+            this._saveList(next);
+            const nextBtn = nextFocusId
+              ? [...entry.chipsEl.querySelectorAll(".chip-remove")].find((b) => b.dataset.ctrlId === nextFocusId)
+              : null;
+            (nextBtn || entry.addHelperBtn).focus();
+          });
+          chip.append(nameSpan, rmBtn);
+          entry.chipsEl.appendChild(chip);
+        }
+      }
+
+      const atLimit = controls.length >= MAX_AUTOMATION_CONTROLS;
+      entry.addHelperBtn.disabled = atLimit;
+      entry.helperLimit.hidden = !atLimit;
+      entry.helperLimit.textContent = atLimit ? `Max ${MAX_AUTOMATION_CONTROLS} helpers` : "";
+      if (atLimit && this._pickerFor === item.entity_id) {
+        this._pickerFor = null;
+      }
+
+      const pickerOpen = this._pickerFor === item.entity_id && !atLimit;
+      entry.helperPicker.hidden = !pickerOpen;
+      if (pickerOpen) this._renderHelperPicker(entry);
+      else entry._pickerKey = "";
+    }
+
+    _renderHelperPicker(entry) {
+      const attached = new Set(entry.item?.controls || []);
+      const query = (this._helperSearch || "").trim().toLowerCase();
+      const states = this._hass?.states || {};
+      const candidates = Object.values(states)
+        .filter((st) => {
+          if (!st?.entity_id || attached.has(st.entity_id)) return false;
+          if (!AUTOMATION_CONTROL_DOMAINS.includes(entityDomain(st.entity_id))) return false;
+          if (!query) return true;
+          const name = String(st.attributes?.friendly_name || "").toLowerCase();
+          return name.includes(query) || st.entity_id.toLowerCase().includes(query);
+        })
+        .sort((a, b) => {
+          const na = a.attributes?.friendly_name || a.entity_id;
+          const nb = b.attributes?.friendly_name || b.entity_id;
+          return na.localeCompare(nb);
+        });
+
+      const pickerKey = JSON.stringify([
+        query,
+        [...attached],
+        candidates.map((st) => [st.entity_id, st.attributes?.friendly_name || st.entity_id, controlIcon(st.entity_id, st)]),
+      ]);
+      if (entry._pickerKey === pickerKey) return;
+      entry._pickerKey = pickerKey;
+
+      entry.pickerList.replaceChildren();
+      if (!candidates.length) {
+        const empty = document.createElement("div");
+        empty.className = "picker-empty";
+        empty.textContent = query ? "No matching timers or helpers." : "No more timers or helpers available.";
+        entry.pickerList.appendChild(empty);
+        return;
+      }
+
+      for (const st of candidates) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "picker-item";
+        const icon = document.createElement("ha-icon");
+        icon.setAttribute("icon", controlIcon(st.entity_id, st));
+        const text = document.createElement("span");
+        text.className = "picker-item-text";
+        const nameEl = document.createElement("span");
+        nameEl.className = "picker-item-name";
+        nameEl.textContent = st.attributes?.friendly_name || st.entity_id;
+        const idEl = document.createElement("span");
+        idEl.className = "picker-item-id";
+        idEl.textContent = st.entity_id;
+        text.append(nameEl, idEl);
+        btn.append(icon, text);
+        btn.addEventListener("click", () => {
+          let nextCount = (entry.item?.controls || []).length;
+          const next = this._items().map((a) => {
+            if (a.entity_id !== entry.entityId) return a;
+            const cur = Array.isArray(a.controls) ? a.controls : [];
+            if (cur.includes(st.entity_id) || cur.length >= MAX_AUTOMATION_CONTROLS) return a;
+            nextCount = cur.length + 1;
+            return { ...a, controls: [...cur, st.entity_id] };
+          });
+          this._saveList(next);
+          if (nextCount >= MAX_AUTOMATION_CONTROLS) {
+            ([...entry.chipsEl.querySelectorAll(".chip-remove")].at(-1) || entry.removeBtn).focus();
+          } else {
+            entry.pickerSearch.focus();
+          }
+        });
+        entry.pickerList.appendChild(btn);
+      }
+    }
+
+    _renderAddList() {
+      const items = this._items();
+      const atLimit = items.length >= MAX_AUTOMATION_ROWS;
+      this._el.addLimit.textContent = atLimit ? `Maximum ${MAX_AUTOMATION_ROWS} items reached` : "";
+      this._el.addSearch.disabled = atLimit;
+
+      const linked = new Set(items.map((a) => a.entity_id));
+      const query = (this._addSearch || "").trim().toLowerCase();
+      const states = this._hass?.states || {};
+      const candidates = Object.values(states)
+        .filter((st) => {
+          if (!st?.entity_id || linked.has(st.entity_id)) return false;
+          if (!AUTOMATION_ROW_DOMAINS.includes(entityDomain(st.entity_id))) return false;
+          if (!query) return true;
+          const name = String(st.attributes?.friendly_name || "").toLowerCase();
+          return name.includes(query) || st.entity_id.toLowerCase().includes(query);
+        })
+        .sort((a, b) => {
+          const na = a.attributes?.friendly_name || a.entity_id;
+          const nb = b.attributes?.friendly_name || b.entity_id;
+          return na.localeCompare(nb);
+        });
+
+      const addKey = JSON.stringify([
+        atLimit,
+        query,
+        [...linked],
+        candidates.map((st) => [st.entity_id, st.attributes?.friendly_name || st.entity_id, automationIcon(st.entity_id, st)]),
+      ]);
+      if (this._addListKey === addKey) return;
+      this._addListKey = addKey;
+
+      this._el.addList.replaceChildren();
+      if (!candidates.length) {
+        const empty = document.createElement("div");
+        empty.className = "picker-empty";
+        empty.textContent = query ? "No matching automations or scripts." : "All automations and scripts are already linked.";
+        this._el.addList.appendChild(empty);
+        return;
+      }
+
+      for (const st of candidates) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "picker-item";
+        btn.disabled = atLimit;
+        const icon = document.createElement("ha-icon");
+        icon.setAttribute("icon", automationIcon(st.entity_id, st));
+        const text = document.createElement("span");
+        text.className = "picker-item-text";
+        const nameEl = document.createElement("span");
+        nameEl.className = "picker-item-name";
+        nameEl.textContent = st.attributes?.friendly_name || st.entity_id;
+        const idEl = document.createElement("span");
+        idEl.className = "picker-item-id";
+        idEl.textContent = st.entity_id;
+        text.append(nameEl, idEl);
+        btn.append(icon, text);
+        btn.addEventListener("click", () => {
+          const cur = this._items();
+          if (cur.length >= MAX_AUTOMATION_ROWS || cur.some((a) => a.entity_id === st.entity_id)) return;
+          const next = [...cur, { entity_id: st.entity_id, controls: [] }];
+          this._saveList(next);
+          (next.length >= MAX_AUTOMATION_ROWS ? this._el.editBtn : this._el.addSearch).focus();
+        });
+        this._el.addList.appendChild(btn);
+      }
+    }
+
+    _update() {
+      if (!this._el) return;
+      this._inUpdate = true;
+      let emitVisibilityChanged = false;
+      try {
+        const items = this._items();
+        const isAdmin = this._isAdmin();
+        if (!isAdmin && this._editing) {
+          this._editing = false;
+          this._pickerFor = null;
+        }
+
+        const hideCard = items.length === 0 && !isAdmin;
+        const prevHidden = Boolean(this.hidden);
+        this._selfHidden = hideCard;
+        this._lastAutomationsRef = shared.data?.automations;
+        this.hidden = hideCard;
+        emitVisibilityChanged = prevHidden !== hideCard;
+        if (hideCard) {
+          if (emitVisibilityChanged) {
+            emitVisibilityChanged = false;
+            this.dispatchEvent(new Event("card-visibility-changed", { bubbles: true, composed: true }));
+          }
+          return;
+        }
+
+        this._el.wrap.classList.toggle("editing", this._editing);
+        this._el.editBtn.hidden = !isAdmin;
+        if (isAdmin) {
+          this._el.editBtn.classList.toggle("active", this._editing);
+          this._el.editBtn.setAttribute("aria-pressed", String(this._editing));
+          this._el.editBtnIcon.setAttribute("icon", this._editing ? "mdi:check" : "mdi:pencil-outline");
+          this._el.editBtnText.textContent = this._editing ? "Done" : "Edit";
+          this._el.editBtn.title = this._editing ? "Finish editing automations" : "Add, remove, or reorder automations and helpers";
+        } else {
+          this._el.editBtn.setAttribute("aria-pressed", "false");
+        }
+
+        this._el.emptyCard.hidden = !(items.length === 0 && isAdmin && !this._editing);
+        this._el.blocks.hidden = items.length === 0;
+        this._el.addPanel.hidden = !(this._editing && isAdmin);
+
+        const keep = new Set(items.map((a) => a.entity_id));
+        for (const [id, entry] of this._rows) {
+          if (!keep.has(id)) {
+            if (entry.controlNodes) {
+              for (const node of entry.controlNodes.values()) {
+                this._cleanupControlNode(node);
+              }
+            }
+            entry.block.remove();
+            this._rows.delete(id);
+            if (this._pickerFor === id) this._pickerFor = null;
+          }
+        }
+        for (const item of items) {
+          let entry = this._rows.get(item.entity_id);
+          if (!entry) {
+            entry = this._createRow(item.entity_id);
+            this._rows.set(item.entity_id, entry);
+          }
+          this._updateRow(entry, item);
+        }
+        if (!this._sorter?.isDragging()) {
+          const domOrder = [...this._el.blocks.children].map((el) => el.dataset.id);
+          const wantOrder = items.map((a) => a.entity_id);
+          if (domOrder.join() !== wantOrder.join()) {
+            for (const id of wantOrder) {
+              const entry = this._rows.get(id);
+              if (entry) this._el.blocks.appendChild(entry.block);
+            }
+          }
+        }
+
+        this._sorter.sync();
+        this._updateCollapse();
+        if (this._editing && isAdmin) this._renderAddList();
+        if (emitVisibilityChanged) {
+          emitVisibilityChanged = false;
+          this.dispatchEvent(new Event("card-visibility-changed", { bubbles: true, composed: true }));
+        }
+      } finally {
+        this._inUpdate = false;
+      }
     }
   }
 
@@ -4031,6 +5686,7 @@
     ["zha-scenes-effect-bar", ZhaScenesEffectBar],
     ["zha-scenes-scene-tile", ZhaScenesSceneTile],
     ["zha-scenes-rooms", ZhaScenesRooms],
+    ["zha-scenes-automations", ZhaScenesAutomations],
     ["zha-scenes-scene-editor", ZhaScenesSceneEditor],
   ]) {
     if (!customElements.get(tag)) customElements.define(tag, cls);
@@ -4041,6 +5697,14 @@
       type: "zha-scenes-light-card",
       name: "ZHA Scenes light",
       description: "A ZHA Scenes zone as on the Lights dashboard: toggle, dim, dynamic playback, and scenes.",
+      preview: true,
+    });
+  }
+  if (!window.customCards.some((c) => c.type === "zha-scenes-automations")) {
+    window.customCards.push({
+      type: "zha-scenes-automations",
+      name: "ZHA Scenes automations",
+      description: "Linked Home Assistant automations and scripts with inline timer and helper controls.",
       preview: true,
     });
   }
