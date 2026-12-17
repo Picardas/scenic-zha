@@ -133,14 +133,7 @@ actions:
           {%- endif -%}
         {%- endfor -%}
         {{ ns.items }}
-      off_switches: >-
-        {%- set ns = namespace(items=[]) -%}
-        {%- for s in switches_list -%}
-          {%- if is_state(s, 'off') -%}
-            {%- set ns.items = ns.items + [s] -%}
-          {%- endif -%}
-        {%- endfor -%}
-        {{ ns.items }}
+      off_switches: "{{ switches_list | select('is_state', 'off') | list }}"
       missing_scene_details: >-
         {%- set ns = namespace(items=[]) -%}
         {%- if scene_key is string and scene_key | trim != '' -%}

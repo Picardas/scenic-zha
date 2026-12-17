@@ -51,30 +51,41 @@ with another Signify Scenes command (`0x02`) that carries on, level, transition 
 
 ```
 custom_components/zha_scenes/
-  protocol.py     ZCL frame encoding, no Home Assistant or zigpy imports
-  schedule.py     pure 24-hour smart scene schedule math (DST, solar clamping, lead-in), no HA/zigpy
-  engine.py       start colours, scene cache, palette start, recall and removal of standard and saved
-                  scenes over a transport, lamp correction, activation outcomes
-  zigbee.py       ZHA access: zone lamps, lamp capabilities, frames through ZHA's zigpy application
-  manager.py      runtime: palette library, zones, activation lifecycle (Zigbee and plain light calls),
-                  zone records, scene order, lamp states for saved scenes
-  smart_scenes.py runtime scheduler for smart scenes: UTC boundary timers, catch-up restore, teardown
-  tracker.py      whether zones still show their scene: lamp states, light service calls, overlaps
-  builtin.py      the built-in smart scenes, palettes (palettes.json), standard scenes, Hue effects
-                  and their translated names
-  models.py       palettes, smart/standard/saved scenes, Hue effects, zones, zone records, lamps
-  config_flow.py  setup and the options flow for palettes, zones and their scenes, clusters and lamp
-                  corrections
-  scene.py        one scene entity per smart/standard/saved scene, effect and palette offered
-  select.py       one select entity per zone
-  switch.py       one dynamic playback switch per zone
-  services.py     `activate` on the scene entities, `rewrite_scenes` on the select entities
-  dashboard.py    static frontend assets, umbrella detection, store key `fork_dashboard`, WS API
-  frontend/       zero-build ES loader (`zha-scenes-loader.js`) and Lovelace dashboard (`zha-scenes.js`)
+  protocol.py         ZCL frame encoding, stdlib-only (no Home Assistant or zigpy imports)
+  schedule.py         pure 24-hour smart scene schedule math (DST, solar clamping, lead-in), stdlib-only
+  engine.py           start colours, scene cache, palette start, recall and removal of standard and saved
+                      scenes over a transport, lamp correction, activation outcomes
+  zigbee.py           ZHA access: zone lamps, lamp capabilities, frames through ZHA's zigpy application
+  manager.py          runtime: palette library, zones, activation lifecycle (Zigbee and plain light calls),
+                      zone records, scene order, lamp states for saved scenes
+  smart_scenes.py     runtime scheduler for smart scenes: UTC boundary timers, catch-up restore, teardown
+  tracker.py          whether zones still show their scene: lamp states, light service calls, overlaps
+  builtin.py          the built-in smart scenes, palettes (palettes.json), standard scenes, Hue effects
+                      and their translated names
+  models.py           palettes, smart/standard/saved scenes, Hue effects, zones, zone records, lamps,
+                      stdlib-only (no Home Assistant or zigpy imports)
+  config_flow.py      setup and the options flow for palettes, zones and their scenes, clusters and lamp
+                      corrections
+  scene.py            one scene entity per smart/standard/saved scene, effect and palette offered
+  select.py           one select entity per zone
+  switch.py           one dynamic playback switch per zone
+  event.py            `event.zha_scenes_routine` entity translating `zha_scenes_routine` bus events
+  routine_warnings.py proactive missing-scene checks for routine blueprints and Home Assistant Repairs sync
+  services.py         `activate` on the scene entities, `rewrite_scenes` on the select entities
+  dashboard_store.py  store key `fork_dashboard` layout and linked automation parsing and normalization
+  dashboard.py        static frontend assets, umbrella detection, WS API
+  icons.json          entity and service icon mappings
+  brand/              integration icon assets
+  frontend/           zero-build ES loader (`zha-scenes-loader.js`) and Lovelace dashboard (`zha-scenes.js`)
+blueprints/automation/zha_scenes/
+  hue_dimmer.yaml, tap_dial.yaml, wake_up.yaml, evening_lights.yaml,
+  coming_home.yaml, bedtime.yaml, leaving_home.yaml, away.yaml
 ```
 
-Dependencies point inwards: `protocol` knows nothing else, `engine` only knows `protocol` and the models,
-`zigbee` is the only module that touches ZHA and zigpy, and `manager` wires them together.
+Dependencies point inwards: `protocol` and `models` are stdlib-only (no Home Assistant or zigpy imports),
+`schedule` imports only `models`, `dashboard_store` holds layout and automation store parsing outside the
+WebSocket layer, `engine` only knows `protocol` and `models`, `zigbee` is the only module that touches ZHA
+and zigpy, and `manager` wires them together.
 
 ## Entities
 
@@ -478,9 +489,11 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     when `standard.xy` is defined, built-in palette `category`, `brightness`, `speed`, effect
     `chips`/`color_preset`/`speed`/`default_speed`/`min_speed`/`max_speed`, and smart-scene
     `source`/`transition`/`slots`/`slot_key`/`slot_label`).
-  - `zha_scenes/subscribe` (any authenticated user): pushes `layouts`, `smart_slots`, and `zone_scenes`,
-    updating on layout changes, library/entry changes, `SIGNAL_SMART_SCENE_SLOT`, and a timer scheduled at
-    the earliest inactive smart-scene boundary across zones.
+  - `zha_scenes/subscribe` (any authenticated user): pushes `layouts`, `smart_slots`, `zone_scenes`, and
+    `automations` (each row carrying optional `warnings`: `[{zone_id, zone_name, scene_key, scene_name}]`,
+    and `config_id` for admins only),
+    updating on layout changes, library/entry changes, automation/warning refreshes, `SIGNAL_SMART_SCENE_SLOT`,
+    and a timer scheduled at the earliest inactive smart-scene boundary across zones.
   - `zha_scenes/claim_dashboard` (admin): atomically claims one-time dashboard creation (supports
     `release=True` rollback).
   - `zha_scenes/set_scenes` (zone control via `_may_control_zone`): stores or clears normalized per-zone
@@ -516,8 +529,21 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     `STORE_KEY_DASHBOARD["automations"]`. `manager.py` tracks the entity registry live: renames and
     removals update the list and schedule a delayed save, while creates and `unique_id` updates dispatch
     `SIGNAL_DASHBOARD_UPDATED` without saving. It resolves `config_id` for HA editor deep links
-    (omitting restored or non-string-id entities), and renders on the Lights dashboard via
-    `custom:zha-scenes-automations`.
+    (sent to admins only; omitting restored or non-string-id entities), and renders on the Lights dashboard
+    via `custom:zha-scenes-automations`.
+
+## Routine events and Repairs
+
+- **`event.zha_scenes_routine` (`event.py`):** `RoutineEventEntity` subscribes to `zha_scenes_routine` bus
+  events and maps them through `resolve_routine_event_type` to the 12 `ROUTINE_EVENT_TYPES`. For
+  `("evening", "started")`, it resolves `coming_home` when `reason == "arrival"` or when `reason != "sunset"`
+  and `blueprint_in_automation` identifies `coming_home.yaml`; otherwise it emits `at_sunset`.
+- **Missing-scene warnings and Repairs (`routine_warnings.py`):** `collect_routine_warnings` inspects loaded
+  ZHA Scenes routine automations against `_BLUEPRINT_SPECS` and each zone's enabled offered scenes, returning
+  per-automation `[{zone_id, zone_name, scene_key, scene_name}]` entries. `dashboard.py` attaches those
+  warnings to matching rows in `zha_scenes/subscribe`'s `automations` payload, while
+  `sync_routine_repair_issues` creates, updates, and prunes non-persistent `WARNING` Home Assistant Repair
+  issues (`routine_missing_scene_<entity_id>`) and `clear_routine_repair_issues` removes them on unload.
 
 ## Tests and checks
 
@@ -526,6 +552,7 @@ uv venv && uv pip install -r requirements_test.txt
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 .venv/bin/mypy
 .venv/bin/pytest -q
+# Optional (CI only; locally on macOS use JavaScriptCore `jsc` for syntax and harness checks):
 node --check custom_components/zha_scenes/frontend/zha-scenes.js && node --check custom_components/zha_scenes/frontend/zha-scenes-loader.js
 ```
 

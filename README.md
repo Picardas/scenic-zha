@@ -5,7 +5,7 @@ Hue scenes for lamps on ZHA, without a Hue bridge.
 > Fork of [marcelveldt/zha-scenes](https://github.com/marcelveldt/zha-scenes) with event-driven active scene state tracking.
 
 <!-- ha-marketplace:exclude-start -->
-[![Open your Home Assistant instance and show ZHA Scenes in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=marcelveldt&repository=zha-scenes&category=integration)
+[![Open your Home Assistant instance and show ZHA Scenes in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Picardas&repository=zha-scenes&category=integration)
 <!-- ha-marketplace:exclude-end -->
 
 Moved your Philips Hue lamps from the Hue bridge to ZHA? ZHA Scenes brings back the scenes you know
@@ -59,7 +59,7 @@ ZHA Scenes stores every scene in the lamps themselves, just like a Hue bridge do
 ## Installation
 
 1. Select the button above, or open **Settings > Marketplace** and add
-   `https://github.com/marcelveldt/zha-scenes` as a custom repository of type *Integration*.
+   `https://github.com/Picardas/zha-scenes` as a custom repository of type *Integration*.
 2. Download **ZHA Scenes** and restart Home Assistant.
 
 Without the Marketplace, copy `custom_components/zha_scenes` into the `custom_components` folder of your
@@ -130,17 +130,19 @@ administrator opening Home Assistant automatically gets a **Lights** dashboard i
   active smart scenes show their current schedule slot live.
 - **Edit scenes:** drag scene tiles to reorder them, drag past **More** to move infrequently used scenes into
   the two-row fold, hide/show tiles (persisted per zone across users), or reset back to the default order.
-- **In-dashboard scene editor:** select **Add scene** in **Edit scenes** to open a three-tab dialog
+- **In-dashboard scene editor:** select **Add scene** in **Edit scenes** to open a four-tab dialog
   defaulting to **Hue scenes** (browse ZHA Scenes' library split into **Dynamic** — grouped by the 21 Philips
   Hue Scene Gallery categories plus **Effects** and **Custom** — **Static**, and **24hr**, with global search
   across all three, updating ZHA Scenes configuration, Home Assistant scene and select entities, dashboard
-  tiles and stored lamp scenes without reloading), or switch
-  to **Custom palette** or **Save lights**; click the pencil icon on a palette, Hue effect or saved scene to
-  adjust effect preset/speed or edit, copy, replace or delete a palette or saved scene (with 1 to 9 colour
-  stops, CIE xy preservation, brightness, speed for multi-colour palettes and live **Try on the lights** preview).
-- **Automations card:** surfaces ZHA Scenes routine automations, Goodnight scripts and linked time
-  helpers directly on the **Lights** dashboard so you can toggle routines, adjust wake-up or bedtime
-  schedules, see proactive missing-scene warning banners, and run Goodnight without leaving the dashboard.
+  tiles and stored lamp scenes without reloading), or switch to **Custom scene**, **24hr scene** or **Save lights**;
+  click the pencil icon on a palette, Hue effect, saved scene or custom 24hr scene to adjust effect
+  preset/speed or edit, copy, replace or delete it (with 1 to 9 colour stops, CIE xy preservation, brightness,
+  speed for multi-colour palettes and live **Try on the lights** preview), or on a built-in smart or standard
+  scene to copy it as a custom scene.
+- **Automations card:** lets an administrator link routine automations, Goodnight scripts and inline helpers
+  by hand (**Edit → Add automation or script**) onto the **Lights** dashboard so you can toggle routines,
+  adjust wake-up or bedtime schedules, see proactive missing-scene warning banners, and run scripts without
+  leaving the dashboard.
 - **Light card for any dashboard:** add the **ZHA Scenes light** card (`custom:zha-scenes-light-card`) from
   the Lovelace card picker to place a single zone's bar, sub-lights and scene grid on any view.
 
@@ -221,7 +223,7 @@ dimming.
 Gives each of the four buttons of a Hue Tap Dial a scene with its own brightness. Bind the dial to the
 zone's ZHA group, so dimming and switching off also work without Home Assistant.
 
-[![Open your Home Assistant instance and show the blueprint import dialog with the Tap Dial blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/marcelveldt/zha-scenes/blob/main/blueprints/automation/zha_scenes/tap_dial.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with the Tap Dial blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/tap_dial.yaml)
 
 ### Routine blueprints
 
@@ -230,7 +232,7 @@ across timezone/DST changes). Each routine only needs your zones' ZHA Scenes `se
 expose `light_entity_id`, `scene_key` and `scene_entities`), sets schedule times directly with a clock
 picker (optional dashboard `input_datetime`/`time` helpers live under **Advanced**), includes a
 **Switches / plugs (optional)** selector on **At sunset**, **Coming home**, **Leaving home**, and **Go to
-sleep** so smart plugs or accent lamps can follow directly without a second automation, and fires both the
+sleep** so smart plugs or switch entities can follow directly without a second automation, and fires both the
 native `event.zha_scenes_routine` entity and `zha_scenes_routine` bus events for follow-up automations.
 
 **Missing-scene warnings:** if a routine targets a room that is missing a required scene (for example
@@ -382,12 +384,12 @@ actions:
 
 ## How it works
 
-[DEVELOPMENT.md](https://github.com/marcelveldt/zha-scenes/blob/main/DEVELOPMENT.md) explains the Zigbee
+[DEVELOPMENT.md](https://github.com/Picardas/zha-scenes/blob/main/DEVELOPMENT.md) explains the Zigbee
 commands, the design and how to run the tests. Inspired by
 [hass-scene_presets](https://github.com/Hypfer/hass-scene_presets) (Apache-2.0), which also provided the
 expanded Hue gallery palette presets.
 
 ## License
 
-[Apache-2.0](https://github.com/marcelveldt/zha-scenes/blob/main/LICENSE). ZHA Scenes is an independent
+[Apache-2.0](https://github.com/Picardas/zha-scenes/blob/main/LICENSE). ZHA Scenes is an independent
 project, not affiliated with Signify or Philips Hue.

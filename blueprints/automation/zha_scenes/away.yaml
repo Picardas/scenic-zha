@@ -197,7 +197,7 @@ actions:
         then:
           - stop: Someone returned before away delay elapsed
   - variables:
-      in_evening_window: >-
+      in_evening_window: &evening_window >-
         {%- set now_dt = now() -%}
         {%- set next_set = state_attr('sun.sun', 'next_setting') -%}
         {%- set helper = bedtime_helper | default('', true) | string | trim -%}
@@ -215,6 +215,8 @@ actions:
             {%- set bed_hhmm = '%02d:%02d' | format(bhh, bmm) -%}
             {%- set next_set_dt = as_datetime(next_set) -%}
             {%- set set_local = next_set_dt | as_local -%}
+            {#- next_setting is an absolute instant; −86400 s is DST-safe (wall-clock −1 day would be ±1 h wrong
+                on clock-change eves). Error = daily sunset drift (≈2 min at 51°N, ≤5 min below ~70°N near equinox). -#}
             {%- set today_sunset_ts = as_timestamp(next_set_dt)
               if set_local.date() == now_dt.date()
               else (as_timestamp(next_set_dt) - 86400) -%}
@@ -228,6 +230,7 @@ actions:
               {%- set offset_td = as_timedelta(sunset_offset | string) or timedelta(0) -%}
               {%- set offset_sec = offset_td.days * 86400 + offset_td.seconds + offset_td.microseconds / 1000000 -%}
             {%- endif -%}
+            {#- 5 s covers trigger/state jitter against today's sunset; 300 s covers lengthening-day drift when estimating from tomorrow's sunset. -#}
             {%- set start_ts = today_sunset_ts + offset_sec - (5 if set_local.date() == now_dt.date() else 300) -%}
             {%- set bed_ts = as_timestamp(today_at(bed_hhmm)) -%}
             {%- set now_ts = as_timestamp(now_dt) -%}
@@ -276,52 +279,16 @@ actions:
       reason: "{{ reason }}"
       source: "{{ this.entity_id }}"
       zones: "{{ mimic_zones_list }}"
+  - variables:
+      finished_reason: ""
   - repeat:
       while:
         - condition: template
           value_template: "{{ states(presence_entity) | int(1) < 1 }}"
         - condition: template
-          value_template: >-
-            {%- set now_dt = now() -%}
-            {%- set next_set = state_attr('sun.sun', 'next_setting') -%}
-            {%- set helper = bedtime_helper | default('', true) | string | trim -%}
-            {%- set bed_raw = (states(helper) | string) if (helper and '.' in helper) else (bedtime | default('', true) | string | trim) -%}
-            {%- set bed_time_part = bed_raw.split(' ')[-1] -%}
-            {%- set bed_parts = bed_time_part.split(':') -%}
-            {%- if next_set is none or bed_raw in ['unknown', 'unavailable', 'none', ''] or bed_parts | length < 2 or not (bed_parts[0].isdigit() and bed_parts[1].isdigit()) -%}
-              false
-            {%- else -%}
-              {%- set bhh = bed_parts[0] | int -%}
-              {%- set bmm = bed_parts[1] | int -%}
-              {%- if bhh < 0 or bhh > 23 or bmm < 0 or bmm > 59 -%}
-                false
-              {%- else -%}
-                {%- set bed_hhmm = '%02d:%02d' | format(bhh, bmm) -%}
-                {%- set next_set_dt = as_datetime(next_set) -%}
-                {%- set set_local = next_set_dt | as_local -%}
-                {%- set today_sunset_ts = as_timestamp(next_set_dt)
-                  if set_local.date() == now_dt.date()
-                  else (as_timestamp(next_set_dt) - 86400) -%}
-                {%- if sunset_offset is mapping -%}
-                  {%- set offset_sec = (sunset_offset.get('days', 0) | float(0)) * 86400
-                    + (sunset_offset.get('hours', 0) | float(0)) * 3600
-                    + (sunset_offset.get('minutes', 0) | float(0)) * 60
-                    + (sunset_offset.get('seconds', 0) | float(0))
-                    + (sunset_offset.get('milliseconds', 0) | float(0)) / 1000 -%}
-                {%- else -%}
-                  {%- set offset_td = as_timedelta(sunset_offset | string) or timedelta(0) -%}
-                  {%- set offset_sec = offset_td.days * 86400 + offset_td.seconds + offset_td.microseconds / 1000000 -%}
-                {%- endif -%}
-                {%- set start_ts = today_sunset_ts + offset_sec - (5 if set_local.date() == now_dt.date() else 300) -%}
-                {%- set bed_ts = as_timestamp(today_at(bed_hhmm)) -%}
-                {%- set now_ts = as_timestamp(now_dt) -%}
-                {%- if bed_ts <= start_ts -%}
-                  {{ now_ts >= start_ts or now_ts < bed_ts }}
-                {%- else -%}
-                  {{ now_ts >= start_ts and now_ts < bed_ts }}
-                {%- endif -%}
-              {%- endif -%}
-            {%- endif -%}
+          value_template: *evening_window
+        - condition: template
+          value_template: "{{ finished_reason == '' }}"
       sequence:
         - variables:
             currently_on: >-
@@ -363,12 +330,7 @@ actions:
                       value_template: "{{ currently_on | length > 0 }}"
                   then:
                     - variables:
-                        prev_lights: >-
-                          {%- set ns = namespace(items=[]) -%}
-                          {%- for z in currently_on -%}
-                            {%- set ns.items = ns.items + [state_attr(z, 'light_entity_id')] -%}
-                          {%- endfor -%}
-                          {{ ns.items }}
+                        prev_lights: "{{ currently_on | map('state_attr', 'light_entity_id') | list }}"
                     - action: light.turn_off
                       target:
                         entity_id: "{{ prev_lights }}"
@@ -379,12 +341,7 @@ actions:
                   value_template: "{{ currently_on | length > 0 }}"
               sequence:
                 - variables:
-                    prev_lights: >-
-                      {%- set ns = namespace(items=[]) -%}
-                      {%- for z in currently_on -%}
-                        {%- set ns.items = ns.items + [state_attr(z, 'light_entity_id')] -%}
-                      {%- endfor -%}
-                      {{ ns.items }}
+                    prev_lights: "{{ currently_on | map('state_attr', 'light_entity_id') | list }}"
                 - action: light.turn_off
                   target:
                     entity_id: "{{ prev_lights }}"
@@ -419,50 +376,16 @@ actions:
           continue_on_timeout: true
         - if:
             - condition: template
-              value_template: "{{ wait.trigger is not none and wait.trigger.id == 'returned' }}"
-          then:
-            - event: zha_scenes_routine
-              event_data:
-                routine: away
-                phase: finished
-                reason: someone_home
-                source: "{{ this.entity_id }}"
-                zones: "{{ mimic_zones_list }}"
-            - stop: Someone returned home
-        - if:
-            - condition: template
-              value_template: "{{ wait.trigger is not none and wait.trigger.id == 'bedtime' }}"
+              value_template: "{{ wait.trigger is not none }}"
           then:
             - variables:
-                on_mimic_lights: >-
-                  {%- set ns = namespace(items=[]) -%}
-                  {%- for z in mimic_zones_list -%}
-                    {%- set light_id = state_attr(z, 'light_entity_id') -%}
-                    {%- if light_id is not none and is_state(light_id, 'on') -%}
-                      {%- set ns.items = ns.items + [light_id] -%}
-                    {%- endif -%}
-                  {%- endfor -%}
-                  {{ ns.items }}
-            - if:
-                - condition: template
-                  value_template: "{{ on_mimic_lights | length > 0 }}"
-              then:
-                - action: light.turn_off
-                  target:
-                    entity_id: "{{ on_mimic_lights }}"
-                  data:
-                    transition: 60
-            - event: zha_scenes_routine
-              event_data:
-                routine: away
-                phase: lights_off
-                reason: schedule
-                source: "{{ this.entity_id }}"
-                zones: "{{ mimic_zones_list }}"
-            - stop: Bedtime reached while away
+                finished_reason: "{{ 'someone_home' if wait.trigger.id == 'returned' else 'schedule' }}"
+  - variables:
+      finished_reason: >-
+        {{ finished_reason if finished_reason != '' else ('schedule' if states(presence_entity) | int(1) < 1 else 'someone_home') }}
   - if:
       - condition: template
-        value_template: "{{ states(presence_entity) | int(1) < 1 }}"
+        value_template: "{{ finished_reason == 'schedule' }}"
     then:
       - variables:
           on_mimic_lights: >-

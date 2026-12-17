@@ -132,6 +132,8 @@ actions:
           {%- if offset_sec <= 0 or next_set is none -%}
             true
           {%- else -%}
+            {#- next_setting is an absolute instant; −86400 s is DST-safe (wall-clock −1 day would be ±1 h wrong
+                on clock-change eves). Error = daily sunset drift (≈2 min at 51°N, ≤5 min below ~70°N near equinox). -#}
             {{ now_ts >= (as_timestamp(as_datetime(next_set)) - 86400 + offset_sec) }}
           {%- endif -%}
         {%- elif offset_sec < 0 and next_set is not none -%}
@@ -154,14 +156,7 @@ actions:
               {%- endif -%}
             {%- endfor -%}
             {{ ns.items }}
-          off_switches: >-
-            {%- set ns = namespace(items=[]) -%}
-            {%- for s in switches_list -%}
-              {%- if is_state(s, 'off') -%}
-                {%- set ns.items = ns.items + [s] -%}
-              {%- endif -%}
-            {%- endfor -%}
-            {{ ns.items }}
+          off_switches: "{{ switches_list | select('is_state', 'off') | list }}"
           missing_scene_details: >-
             {%- set ns = namespace(items=[]) -%}
             {%- if scene_key is string and scene_key | trim != '' -%}

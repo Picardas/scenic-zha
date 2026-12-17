@@ -5,7 +5,7 @@ blueprint:
     saved or dynamic scene) with its own brightness. Bind the dial to the zone's ZHA group so dimming and off work without Home
     Assistant.
   domain: automation
-  source_url: https://github.com/marcelveldt/zha-scenes/blob/main/blueprints/automation/zha_scenes/tap_dial.yaml
+  source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/tap_dial.yaml
   homeassistant:
     min_version: 2026.11.0
   input:

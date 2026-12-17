@@ -86,22 +86,8 @@ actions:
         {{ [turn_off_lights_input] if turn_off_lights_input is string else (turn_off_lights_input or []) }}
       switches_list: >-
         {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
-      on_lights: >-
-        {%- set ns = namespace(items=[]) -%}
-        {%- for entity_id in lights_list -%}
-          {%- if is_state(entity_id, 'on') -%}
-            {%- set ns.items = ns.items + [entity_id] -%}
-          {%- endif -%}
-        {%- endfor -%}
-        {{ ns.items }}
-      on_switches: >-
-        {%- set ns = namespace(items=[]) -%}
-        {%- for s in switches_list -%}
-          {%- if is_state(s, 'on') -%}
-            {%- set ns.items = ns.items + [s] -%}
-          {%- endif -%}
-        {%- endfor -%}
-        {{ ns.items }}
+      on_lights: "{{ lights_list | select('is_state', 'on') | list }}"
+      on_switches: "{{ switches_list | select('is_state', 'on') | list }}"
   - if:
       - condition: template
         value_template: "{{ on_lights | length > 0 }}"

@@ -260,12 +260,8 @@ actions:
       source: "{{ this.entity_id }}"
       zones: "{{ eligible }}"
   - variables:
-      nightlight_scenes: >-
-        {%- set ns = namespace(items=[]) -%}
-        {%- for z in eligible -%}
-          {%- set ns.items = ns.items + [state_attr(z, 'scene_entities')['nightlight']] -%}
-        {%- endfor -%}
-        {{ ns.items }}
+      nightlight_scenes: "{{ eligible | map('state_attr', 'scene_entities') | map(attribute='nightlight') | list }}"
+      active: "{{ eligible }}"
   - action: zha_scenes.activate
     target:
       entity_id: "{{ nightlight_scenes }}"
@@ -274,117 +270,41 @@ actions:
       transition: 0
   - delay:
       seconds: 2
-  - variables:
-      active: >-
-        {%- set ns = namespace(items=[]) -%}
-        {%- for z in eligible -%}
-          {%- set light_id = state_attr(z, 'light_entity_id') -%}
-          {%- if light_id is not none and is_state(light_id, 'on')
-              and state_attr(z, 'scene_key') == 'nightlight' -%}
-            {%- set ns.items = ns.items + [z] -%}
-          {%- endif -%}
-        {%- endfor -%}
-        {{ ns.items }}
-  - if:
-      - condition: template
-        value_template: "{{ active | length == 0 }}"
-    then:
-      - event: zha_scenes_routine
-        event_data:
-          routine: wake_up
-          phase: cancelled
-          reason: "{{ reason }}"
-          source: "{{ this.entity_id }}"
-          zones: "{{ eligible }}"
-      - stop: Wake-up cancelled before Rest step
-  - variables:
-      rest_scenes: >-
-        {%- set ns = namespace(items=[]) -%}
-        {%- for z in active -%}
-          {%- set ns.items = ns.items + [state_attr(z, 'scene_entities')['rest']] -%}
-        {%- endfor -%}
-        {{ ns.items }}
-  - action: zha_scenes.activate
-    target:
-      entity_id: "{{ rest_scenes }}"
-    data:
-      transition: "{{ step1 }}"
-  - delay:
-      seconds: "{{ step1 }}"
-  - variables:
-      active: >-
-        {%- set ns = namespace(items=[]) -%}
-        {%- for z in active -%}
-          {%- set light_id = state_attr(z, 'light_entity_id') -%}
-          {%- if light_id is not none and is_state(light_id, 'on')
-              and state_attr(z, 'scene_key') == 'rest' -%}
-            {%- set ns.items = ns.items + [z] -%}
-          {%- endif -%}
-        {%- endfor -%}
-        {{ ns.items }}
-  - if:
-      - condition: template
-        value_template: "{{ active | length == 0 }}"
-    then:
-      - event: zha_scenes_routine
-        event_data:
-          routine: wake_up
-          phase: cancelled
-          reason: "{{ reason }}"
-          source: "{{ this.entity_id }}"
-          zones: "{{ eligible }}"
-      - stop: Wake-up cancelled before Relax step
-  - variables:
-      relax_scenes: >-
-        {%- set ns = namespace(items=[]) -%}
-        {%- for z in active -%}
-          {%- set ns.items = ns.items + [state_attr(z, 'scene_entities')['relax']] -%}
-        {%- endfor -%}
-        {{ ns.items }}
-  - action: zha_scenes.activate
-    target:
-      entity_id: "{{ relax_scenes }}"
-    data:
-      transition: "{{ step2 }}"
-  - delay:
-      seconds: "{{ step2 }}"
-  - variables:
-      active: >-
-        {%- set ns = namespace(items=[]) -%}
-        {%- for z in active -%}
-          {%- set light_id = state_attr(z, 'light_entity_id') -%}
-          {%- if light_id is not none and is_state(light_id, 'on')
-              and state_attr(z, 'scene_key') == 'relax' -%}
-            {%- set ns.items = ns.items + [z] -%}
-          {%- endif -%}
-        {%- endfor -%}
-        {{ ns.items }}
-  - if:
-      - condition: template
-        value_template: "{{ active | length == 0 }}"
-    then:
-      - event: zha_scenes_routine
-        event_data:
-          routine: wake_up
-          phase: cancelled
-          reason: "{{ reason }}"
-          source: "{{ this.entity_id }}"
-          zones: "{{ eligible }}"
-      - stop: Wake-up cancelled before Energize step
-  - variables:
-      energize_scenes: >-
-        {%- set ns = namespace(items=[]) -%}
-        {%- for z in active -%}
-          {%- set ns.items = ns.items + [state_attr(z, 'scene_entities')['energize']] -%}
-        {%- endfor -%}
-        {{ ns.items }}
-  - action: zha_scenes.activate
-    target:
-      entity_id: "{{ energize_scenes }}"
-    data:
-      transition: "{{ step3 }}"
-  - delay:
-      seconds: "{{ step3 }}"
+  - repeat:
+      for_each: "{{ [{'prev': 'nightlight', 'next': 'rest', 'secs': step1}, {'prev': 'rest', 'next': 'relax', 'secs': step2}, {'prev': 'relax', 'next': 'energize', 'secs': step3}] }}"
+      sequence:
+        - variables:
+            active: >-
+              {%- set ns = namespace(items=[]) -%}
+              {%- for z in active -%}
+                {%- set light_id = state_attr(z, 'light_entity_id') -%}
+                {%- if light_id is not none and is_state(light_id, 'on')
+                    and state_attr(z, 'scene_key') == repeat.item.prev -%}
+                  {%- set ns.items = ns.items + [z] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.items }}
+        - if:
+            - condition: template
+              value_template: "{{ active | length == 0 }}"
+          then:
+            - event: zha_scenes_routine
+              event_data:
+                routine: wake_up
+                phase: cancelled
+                reason: "{{ reason }}"
+                source: "{{ this.entity_id }}"
+                zones: "{{ eligible }}"
+            - stop: Wake-up cancelled
+        - variables:
+            step_scenes: "{{ active | map('state_attr', 'scene_entities') | map(attribute=repeat.item.next) | list }}"
+        - action: zha_scenes.activate
+          target:
+            entity_id: "{{ step_scenes }}"
+          data:
+            transition: "{{ repeat.item.secs }}"
+        - delay:
+            seconds: "{{ repeat.item.secs }}"
   - variables:
       active: >-
         {%- set ns = namespace(items=[]) -%}

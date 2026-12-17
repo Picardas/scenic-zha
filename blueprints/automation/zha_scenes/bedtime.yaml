@@ -207,14 +207,7 @@ actions:
           {%- endif -%}
         {%- endfor -%}
         {{ ns.items }}
-      on_lights: >-
-        {%- set ns = namespace(items=[]) -%}
-        {%- for entity_id in lights_list -%}
-          {%- if is_state(entity_id, 'on') -%}
-            {%- set ns.items = ns.items + [entity_id] -%}
-          {%- endif -%}
-        {%- endfor -%}
-        {{ ns.items }}
+      on_lights: "{{ lights_list | select('is_state', 'on') | list }}"
       missing_scene_details: >-
         {%- set ns = namespace(items=[]) -%}
         {%- for z in nl_zones_list -%}
@@ -250,12 +243,7 @@ actions:
       - delay:
           seconds: 1
       - variables:
-          nl_scenes: >-
-            {%- set ns = namespace(items=[]) -%}
-            {%- for z in active_nl -%}
-              {%- set ns.items = ns.items + [state_attr(z, 'scene_entities')['nightlight']] -%}
-            {%- endfor -%}
-            {{ ns.items }}
+          nl_scenes: "{{ active_nl | map('state_attr', 'scene_entities') | map(attribute='nightlight') | list }}"
       - action: zha_scenes.activate
         target:
           entity_id: "{{ nl_scenes }}"
@@ -279,14 +267,7 @@ actions:
       - delay:
           minutes: "{{ fade_minutes | int(15) }}"
   - variables:
-      on_switches: >-
-        {%- set ns = namespace(items=[]) -%}
-        {%- for s in switches_list -%}
-          {%- if is_state(s, 'on') -%}
-            {%- set ns.items = ns.items + [s] -%}
-          {%- endif -%}
-        {%- endfor -%}
-        {{ ns.items }}
+      on_switches: "{{ switches_list | select('is_state', 'on') | list }}"
   - if:
       - condition: template
         value_template: "{{ on_switches | length > 0 }}"
