@@ -23,6 +23,19 @@ blueprint:
           filter:
             - integration: zha_scenes
               domain: select
+    mimic_scene:
+      name: Mimic scene
+      description: >-
+        Scene activated on each zone during presence mimic (lists all your ZHA Scenes scenes,
+        including custom 24hr scenes, palettes, effects, and saved scenes). Selected rooms
+        without this scene are skipped with a warning.
+      default: Natural light
+      selector:
+        state:
+          entity_id: sensor.zha_scenes_scenes
+          hide_states:
+            - unavailable
+            - unknown
     sunset_offset:
       name: Offset from sunset
       description: >-
@@ -57,19 +70,6 @@ blueprint:
       name: Advanced
       collapsed: true
       input:
-        mimic_scene:
-          name: Mimic scene
-          description: >-
-            Scene activated on each zone during presence mimic (lists all your ZHA Scenes scenes,
-            including custom 24hr scenes, palettes, effects, and saved scenes). Selected rooms
-            without this scene are skipped with a warning.
-          default: Natural light
-          selector:
-            state:
-              entity_id: sensor.zha_scenes_scenes
-              hide_states:
-                - unavailable
-                - unknown
         mimic_min_minutes:
           name: Minimum step interval
           description: Shortest time in minutes before rotating to another zone.

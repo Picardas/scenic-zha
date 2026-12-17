@@ -57,6 +57,20 @@ blueprint:
           filter:
             - integration: zha_scenes
               domain: select
+    after_wake:
+      name: Scene after sunrise (optional)
+      description: >-
+        Leave blank to keep Energize once sunrise finishes, or pick any ZHA Scenes scene
+        (including custom 24hr scenes, palettes, effects, or saved scenes) to activate across
+        all selected rooms. Natural light's default schedule runs Nightlight until 07:00, so
+        leave blank for alarms before 07:00 unless you have customized its schedule.
+      default: ""
+      selector:
+        state:
+          entity_id: sensor.zha_scenes_scenes
+          hide_states:
+            - unavailable
+            - unknown
     fade_minutes:
       name: Fade duration
       description: Total fade duration in minutes before the wake-up time.
@@ -92,20 +106,6 @@ blueprint:
       name: Advanced
       collapsed: true
       input:
-        after_wake:
-          name: Scene after sunrise (optional)
-          description: >-
-            Leave blank to keep Energize once sunrise finishes, or pick any ZHA Scenes scene
-            (including custom 24hr scenes, palettes, effects, or saved scenes) to activate across
-            all selected rooms. Natural light's default schedule runs Nightlight until 07:00, so
-            leave blank for alarms before 07:00 unless you have customized its schedule.
-          default: ""
-          selector:
-            state:
-              entity_id: sensor.zha_scenes_scenes
-              hide_states:
-                - unavailable
-                - unknown
         start_brightness:
           name: Starting brightness
           description: >-

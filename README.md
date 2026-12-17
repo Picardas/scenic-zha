@@ -261,11 +261,11 @@ into `<config>/blueprints/automation/zha_scenes/` on your Home Assistant instanc
 #### Wake up with light blueprint
 
 Fades one or more off rooms/zones simultaneously through a four-stage sunrise (`Nightlight` at raw
-brightness `2` → `Rest` → `Relax` → `Energize`), uses a direct wake-up time picker and an explicit
-**Auto turn off** toggle + delay (with optional dashboard helper, `Natural light` handoff,
-`Starting brightness`, and `Only when someone is home` under **Advanced**), handles midnight
-wraparound, skips already-on rooms, and cancels automatically if you switch off or change scenes
-mid-fade.
+brightness `2` → `Rest` → `Relax` → `Energize`), with an optional **Scene after sunrise** handoff,
+a direct wake-up time picker, and an explicit **Auto turn off** toggle + delay (with optional
+dashboard helper, `Starting brightness`, and `Only when someone is home` under **Advanced**), handles
+midnight wraparound, skips already-on rooms, and cancels automatically if you switch off or change
+scenes mid-fade.
 
 [![Open your Home Assistant instance and show the blueprint import dialog with the Wake up with light blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/wake_up.yaml)
 
@@ -313,7 +313,7 @@ Waits a short delay after everyone leaves the presence zone, turns off selected 
 After the home has been empty for the configured delay after leaving during the evening window,
 rotates **one room/zone at a time** at random intervals to simulate presence while saving power,
 resumes after Home Assistant restarts, leaves the lit zone on if someone comes home, and fades
-everything off at the end time (optional dashboard helper, mimic scene/intervals, and presence zone
+everything off at the end time (optional dashboard helper, rotation intervals, and presence zone
 live under **Advanced**).
 
 [![Open your Home Assistant instance and show the blueprint import dialog with the Mimic presence blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/away.yaml)

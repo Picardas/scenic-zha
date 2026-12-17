@@ -1708,17 +1708,19 @@ async def test_away_sunset_positive_offset_lengthening_days_starts_mimic(
 
 
 @pytest.mark.parametrize(
-    ("filename", "has_switches"),
+    ("filename", "has_switches", "scene_input"),
     [
-        ("evening_lights.yaml", True),
-        ("coming_home.yaml", True),
-        ("leaving_home.yaml", True),
-        ("bedtime.yaml", True),
-        ("wake_up.yaml", False),
-        ("away.yaml", False),
+        ("evening_lights.yaml", True, "scene"),
+        ("coming_home.yaml", True, "scene"),
+        ("leaving_home.yaml", True, None),
+        ("bedtime.yaml", True, None),
+        ("wake_up.yaml", False, "after_wake"),
+        ("away.yaml", False, "mimic_scene"),
     ],
 )
-def test_all_routine_blueprints_validate_against_schema(filename: str, has_switches: bool) -> None:
+def test_all_routine_blueprints_validate_against_schema(
+    filename: str, has_switches: bool, scene_input: str | None
+) -> None:
     """Every routine blueprint validates against AUTOMATION_BLUEPRINT_SCHEMA."""
     raw = yaml_util.load_yaml(str(AUTO_BP_DIR / filename))
     assert isinstance(raw, dict)
@@ -1732,6 +1734,10 @@ def test_all_routine_blueprints_validate_against_schema(filename: str, has_switc
     top_inputs = raw["blueprint"]["input"]
     assert "switches" not in top_inputs
     assert ("switches" in top_inputs["advanced"]["input"]) is has_switches
+    if scene_input is not None:
+        assert scene_input in blueprint.inputs
+        assert scene_input in top_inputs
+        assert scene_input not in top_inputs["advanced"]["input"]
 
 
 async def test_coming_home_switches_respect_dark_window_and_empty_zones(
