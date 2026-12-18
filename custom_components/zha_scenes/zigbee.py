@@ -257,16 +257,26 @@ class ZhaSceneTransport:
                 else:
                     return
 
-    def assume_state(self, lamp: Lamp, level: int | None) -> None:
+    def assume_state(
+        self,
+        lamp: Lamp,
+        level: int | None,
+        *,
+        xy: tuple[float, float] | None = None,
+        mireds: int | None = None,
+    ) -> None:
         """
         Show a lamp in Home Assistant in the state it was started in; sends nothing.
 
         :param level: Level 1..254 of a lamp that is on; None for a lamp that is off.
+        :param xy: Colour as CIE xy when the scene sets a colour.
+        :param mireds: Colour temperature in mired when the scene sets a white shade.
         """
         proxy = _gateway_proxy(self._hass)
         ref = proxy.get_entity_reference(lamp.entity_id)
-        light = ref.entity_data.entity if ref is not None else None
-        if isinstance(light, Light) and light.is_transitioning:
+        raw_light = ref.entity_data.entity if ref is not None else None
+        light = raw_light if isinstance(raw_light, Light) else None
+        if light is not None and light.is_transitioning:
             # ZHA ignores state updates of a light that is still fading
             light.transition_off()  # type: ignore[no-untyped-call]
             light.async_transition_complete()
@@ -275,10 +285,41 @@ class ZhaSceneTransport:
         except TransportError as err:
             _LOGGER.debug("Skipping assumed state for %s: %s", lamp.entity_id, err)
             return
+        color_updated = False
+        if light is not None and level is not None and (xy is not None or mireds is not None):
+            color_updated = _assume_light_color(light, xy=xy, mireds=mireds)
         clusters = endpoint.in_clusters
         if level is not None and (cluster := clusters.get(CLUSTER_LEVEL)) is not None:
             cluster.update_attribute(LevelControl.AttributeDefs.current_level.id, level)
         on_off.update_attribute(OnOff.AttributeDefs.on_off.id, level is not None)
+        if color_updated and light is not None:
+            light.maybe_emit_state_changed_event()
+
+
+def _assume_light_color(
+    light: Light,
+    *,
+    xy: tuple[float, float] | None,
+    mireds: int | None,
+) -> bool:
+    """Update ZHA's cached colour mode and value on `light`; return whether it changed."""
+    supported = light.supported_color_modes
+    # ZHA's Light entity does not listen to Color cluster reports, and
+    # restore_external_state_attributes leaves the inactive attribute set across mode switches.
+    if xy is not None and ColorMode.XY in supported:
+        light._color_mode = ColorMode.XY  # noqa: SLF001
+        light._xy_color = xy  # noqa: SLF001
+        light._color_temp = None  # noqa: SLF001
+        return True
+    if mireds is not None and ColorMode.COLOR_TEMP in supported:
+        lo, hi = light.min_mireds, light.max_mireds
+        if lo and hi and lo <= hi:
+            mireds = min(max(mireds, lo), hi)
+        light._color_mode = ColorMode.COLOR_TEMP  # noqa: SLF001
+        light._color_temp = mireds  # noqa: SLF001
+        light._xy_color = None  # noqa: SLF001
+        return True
+    return False
 
 
 @callback

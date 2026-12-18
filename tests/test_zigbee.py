@@ -252,6 +252,65 @@ async def test_assume_state_ends_a_running_fade(
     assert not light.is_transitioning
 
 
+async def test_assume_state_updates_light_color_cache(
+    hass: HomeAssistant, endpoint: MagicMock
+) -> None:
+    on_off, level = MagicMock(), MagicMock()
+    endpoint.in_clusters = {CLUSTER_ON_OFF: on_off, CLUSTER_LEVEL: level}
+    light = Light.__new__(Light)
+    light.__dict__.update(
+        _state=True,
+        _brightness=200,
+        _off_with_transition=False,
+        _off_brightness=None,
+        _transitioning_individual=False,
+        _transitioning_group=False,
+        _transition_listener=None,
+        _transition_brightness_buffer=0,
+        _supported_color_modes={ColorMode.XY, ColorMode.COLOR_TEMP},
+        _color_mode=ColorMode.XY,
+        _xy_color=(0.2694, 0.1039),
+        _color_temp=None,
+        _min_mireds=153,
+        _max_mireds=500,
+        maybe_emit_state_changed_event=MagicMock(),
+    )
+    proxy = zigbee.get_zha_gateway_proxy(hass)
+    proxy.get_entity_reference.return_value.entity_data.entity = light
+    transport = ZhaSceneTransport(hass)
+
+    # 1. Switching to colour temperature clears stale xy and clamps to bulb range.
+    transport.assume_state(lamp(1), 200, mireds=700)
+    assert light._color_mode == ColorMode.COLOR_TEMP
+    assert light._color_temp == 500
+    assert light._xy_color is None
+    light.maybe_emit_state_changed_event.assert_called_once()
+
+    # 2. Switching to xy updates xy_color and clears color_temp.
+    light.maybe_emit_state_changed_event.reset_mock()
+    transport.assume_state(lamp(1), 200, xy=(0.561, 0.4042))
+    assert light._color_mode == ColorMode.XY
+    assert light._xy_color == (0.561, 0.4042)
+    assert light._color_temp is None
+    light.maybe_emit_state_changed_event.assert_called_once()
+
+    # 3. Unsupported colour mode or turning off does not mutate colour or emit extra events.
+    light.maybe_emit_state_changed_event.reset_mock()
+    light._supported_color_modes = {ColorMode.COLOR_TEMP}
+    transport.assume_state(lamp(1), 200, xy=(0.15, 0.05))
+    assert light._xy_color == (0.561, 0.4042)
+    light.maybe_emit_state_changed_event.assert_not_called()
+
+    transport.assume_state(lamp(1), None, mireds=350)
+    light.maybe_emit_state_changed_event.assert_not_called()
+
+    # Inverted mired bounds never clamp out-of-band.
+    light._min_mireds = 500
+    light._max_mireds = 153
+    transport.assume_state(lamp(1), 150, mireds=350)
+    assert light._color_temp == 350
+
+
 async def test_start_dynamic_lamp_not_delivered(hass: HomeAssistant, endpoint: MagicMock) -> None:
     endpoint.request = AsyncMock(side_effect=DeliveryError("no route"))
     with pytest.raises(TransportError, match="no route"):

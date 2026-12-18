@@ -138,11 +138,20 @@ class SceneTransport(Protocol):
         :raises TransportError: The frame could not be sent.
         """
 
-    def assume_state(self, lamp: Lamp, level: int | None) -> None:
+    def assume_state(
+        self,
+        lamp: Lamp,
+        level: int | None,
+        *,
+        xy: tuple[float, float] | None = None,
+        mireds: int | None = None,
+    ) -> None:
         """
         Show a lamp in Home Assistant in the state it was started in; sends nothing.
 
         :param level: Level 1..254 of a lamp that is on; None for a lamp that is off.
+        :param xy: Colour as CIE xy when the scene sets a colour.
+        :param mireds: Colour temperature in mired when the scene sets a white shade.
         """
 
 
@@ -527,7 +536,9 @@ class SceneEngine:
             for lamp, content in contents:
                 if lamp not in failed:
                     self._transport.assume_state(
-                        lamp, content.level if brightness is None else brightness
+                        lamp,
+                        content.level if brightness is None else brightness,
+                        xy=_palette_content_xy(content),
                     )
             return failed
 
@@ -575,7 +586,11 @@ class SceneEngine:
             else:
                 payload = recall_scene_payload(SCENE_GROUP, scene_id, transition=transition)
                 await self._transport.async_command(lamp, CLUSTER_SCENES, CMD_RECALL_SCENE, payload)
-            self._transport.assume_state(lamp, content.level if brightness is None else brightness)
+            self._transport.assume_state(
+                lamp,
+                content.level if brightness is None else brightness,
+                xy=_palette_content_xy(content),
+            )
             return True
 
     async def async_recall(
@@ -684,8 +699,7 @@ class SceneEngine:
             unset = {lamp.ieee for lamp, _ in missing}
             for lamp, content in dimmable:
                 if lamp.ieee not in unset:
-                    shown = content.level if brightness is None else brightness
-                    self._transport.assume_state(lamp, shown if content.on else None)
+                    _assume_static_state(self._transport, lamp, content, brightness)
             await asyncio.gather(
                 *(
                     set_lamp(
@@ -776,10 +790,7 @@ class SceneEngine:
                         CMD_MOVE_TO_LEVEL,
                         move_to_level_payload(brightness, fade),
                     )
-            shown = (
-                None if not content.on else (content.level if brightness is None else brightness)
-            )
-            self._transport.assume_state(lamp, shown)
+            _assume_static_state(self._transport, lamp, content, brightness)
 
     async def async_start_effect(
         self,
@@ -787,6 +798,7 @@ class SceneEngine:
         payloads: Sequence[tuple[Lamp, bytes]],
         assume_levels: Mapping[str, int],
         *,
+        assume_colors: Mapping[str, tuple[tuple[float, float] | None, int | None]] | None = None,
         groupcast: bool = True,
     ) -> list[Lamp]:
         """
@@ -794,11 +806,12 @@ class SceneEngine:
 
         Sends one groupcast when `groupcast` is True, the zone has a group and every lamp takes
         the same payload, or concurrent unicasts per lamp otherwise, then assumes each started
-        lamp's level in Home Assistant.
+        lamp's level and colour in Home Assistant.
 
         :param zone: Target zone.
         :param payloads: Lamps with the `0xFC03` cluster and their encoded effect payloads.
         :param assume_levels: Level 1..254 to show per lamp IEEE.
+        :param assume_colors: Optional `(xy, mireds)` colour tuple per lamp IEEE.
         :param groupcast: Whether to groupcast to the zone's group when eligible.
         :return: Lamps whose unicast effect command failed.
         :raises TransportError: The groupcast failed, or every unicast failed.
@@ -815,8 +828,12 @@ class SceneEngine:
                     payloads[0][1],
                     manufacturer=MANUFACTURER_SIGNIFY,
                 )
-                for lamp, _ in payloads:
-                    self._transport.assume_state(lamp, assume_levels[lamp.ieee])
+                _assume_effect_lamps(
+                    self._transport,
+                    [lamp for lamp, _ in payloads],
+                    assume_levels,
+                    assume_colors,
+                )
                 return []
             errors = await asyncio.gather(
                 *(
@@ -833,8 +850,7 @@ class SceneEngine:
             if not succeeded:
                 first_error = next(err for err in errors if err is not None)
                 raise first_error
-            for lamp in succeeded:
-                self._transport.assume_state(lamp, assume_levels[lamp.ieee])
+            _assume_effect_lamps(self._transport, succeeded, assume_levels, assume_colors)
             return failed
 
     async def async_stop_effect(self, zone_id: str, lamps: Sequence[Lamp]) -> None:
@@ -1146,6 +1162,43 @@ class SceneEngine:
             _LOGGER.debug("Cannot read the Hue features of %s: %s", lamp.entity_id, err)
             return
         self._cache.set_gradient(lamp.ieee, bool(features & FEATURE_GRADIENT))
+
+
+def _assume_effect_lamps(
+    transport: SceneTransport,
+    lamps: Sequence[Lamp],
+    assume_levels: Mapping[str, int],
+    assume_colors: Mapping[str, tuple[tuple[float, float] | None, int | None]] | None,
+) -> None:
+    """Update Home Assistant's assumed level and colour for each started effect lamp."""
+    for lamp in lamps:
+        xy, mireds = assume_colors.get(lamp.ieee, (None, None)) if assume_colors else (None, None)
+        transport.assume_state(lamp, assume_levels[lamp.ieee], xy=xy, mireds=mireds)
+
+
+def _assume_static_state(
+    transport: SceneTransport,
+    lamp: Lamp,
+    content: StaticSceneContent,
+    brightness: int | None,
+) -> None:
+    """Update Home Assistant's assumed on/off, level and colour for a static scene lamp."""
+    if not content.on:
+        transport.assume_state(lamp, None)
+        return
+    transport.assume_state(
+        lamp,
+        content.level if brightness is None else brightness,
+        xy=content.xy,
+        mireds=content.mireds,
+    )
+
+
+def _palette_content_xy(content: PaletteContent) -> tuple[float, float] | None:
+    """Return the CIE xy colour stored in a palette scene or gradient content."""
+    if isinstance(content, SceneContent):
+        return (content.x / 65536, content.y / 65536)
+    return content.points[0] if content.points else None
 
 
 def _log_store_failure(lamp: Lamp, scene_id: int, zone_id: str, status: int | None) -> None:

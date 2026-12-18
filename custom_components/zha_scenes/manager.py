@@ -2465,8 +2465,13 @@ class ZhaScenesManager:
                 for lamp in effect_lamps
             ]
             assume_levels = {lamp.ieee: level for lamp in effect_lamps}
+            assume_colors = {lamp.ieee: _effect_color_for_lamp(lamp, chip) for lamp in effect_lamps}
             failed = await self._engine.async_start_effect(
-                zone, payloads, assume_levels, groupcast=groupcast
+                zone,
+                payloads,
+                assume_levels,
+                assume_colors=assume_colors,
+                groupcast=groupcast,
             )
             failed_ieees = {lamp.ieee for lamp in failed}
             for lamp in effect_lamps:
@@ -2707,6 +2712,15 @@ def _is_effect_record(record: ZoneStateRecord) -> bool:
     )
 
 
+def _effect_color_for_lamp(
+    lamp: Lamp, chip: EffectColorChip
+) -> tuple[tuple[float, float] | None, int | None]:
+    """Return the `(xy, mireds)` pair suited to one lamp for an effect chip."""
+    xy = chip.xy if lamp.kind is LampKind.DYNAMIC else None
+    mireds = chip.mireds if lamp.kind in (LampKind.DYNAMIC, LampKind.COLOR_TEMP) else None
+    return xy, mireds
+
+
 def _effect_payload_for_lamp(
     lamp: Lamp,
     effect: HueEffect,
@@ -2717,8 +2731,7 @@ def _effect_payload_for_lamp(
     speed: float | None,
 ) -> bytes:
     """Return the `0xFC03` effect payload suited to one lamp's colour capabilities."""
-    xy = chip.xy if lamp.kind is LampKind.DYNAMIC else None
-    mireds = chip.mireds if lamp.kind in (LampKind.DYNAMIC, LampKind.COLOR_TEMP) else None
+    xy, mireds = _effect_color_for_lamp(lamp, chip)
     return hue_effect_payload(
         effect.effect_id,
         brightness=level,

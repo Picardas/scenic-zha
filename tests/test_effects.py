@@ -95,6 +95,10 @@ async def test_groupcast_when_homogeneous_hue_effects_lamps(
         lamp(1).ieee: expected_level,
         lamp(2).ieee: expected_level,
     }
+    assert transport.assumed_colors == {
+        lamp(1).ieee: (candle.chips[0].xy, None),
+        lamp(2).ieee: (candle.chips[0].xy, None),
+    }
     assert outcome.animating == frozenset({lamp(1).entity_id, lamp(2).entity_id})
     record = manager.zone_record(ZONE_ID)
     assert record.active_key == "candle"
@@ -147,6 +151,7 @@ async def test_unicast_when_mixed_hue_effects_lamp_kinds(
             hue_effect_payload(EFFECT_CANDLE, brightness=level, speed=candle.default_speed),
         ),
     ]
+    assert transport.assumed_colors == {color_lamp.ieee: (candle.chips[0].xy, None)}
 
     # preset 3 is mireds=500: with DYNAMIC + COLOR_TEMP only, both take mireds -> one groupcast
     transport.signify_commands.clear()
@@ -168,6 +173,10 @@ async def test_unicast_when_mixed_hue_effects_lamp_kinds(
         )
     ]
     # stop unicasts ran for the two lamps before the new groupcast
+    assert transport.assumed_colors == {
+        color_lamp.ieee: (None, 500),
+        ct_lamp.ieee: (None, 500),
+    }
     assert transport.signify_commands == [
         (color_lamp.ieee, CLUSTER_HUE_EFFECTS, CMD_HUE_EFFECT, hue_stop_effect_payload()),
         (ct_lamp.ieee, CLUSTER_HUE_EFFECTS, CMD_HUE_EFFECT, hue_stop_effect_payload()),

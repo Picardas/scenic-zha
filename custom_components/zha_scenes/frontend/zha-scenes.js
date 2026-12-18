@@ -87,12 +87,16 @@
     return (sa >= 0.15 && sb >= 0.15 && dh >= 24) || Math.abs(sa - sb) >= 0.35;
   }
 
-  function distinctShownColours(rgbs, max = 4) {
+  function paletteColoursDiffer(a, b) {
+    return Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2])) > 18;
+  }
+
+  function distinctShownColours(rgbs, max = 4, differ = coloursDiffer) {
     const out = [];
     for (const raw of rgbs || []) {
       if (!Array.isArray(raw) || raw.length < 3) continue;
       const shown = shownColour(raw);
-      if (out.every((prev) => coloursDiffer(shown, prev))) {
+      if (out.every((prev) => differ(shown, prev))) {
         out.push(shown);
         if (out.length >= max) break;
       }
@@ -124,12 +128,18 @@
       const chip = shownColour(rgbs[preset - 1] || null);
       return { rgb: chip, gradient: effectBarGradient(scene.key, preset, chip) };
     }
-    if (scene?.kind === "smart") {
-      const slot = shared.data?.smart_slots?.[String(zoneId || "")]?.[scene.key];
+    if (scene?.kind === "smart" || scene?.kind === "palette") {
+      const slot = scene.kind === "smart"
+        ? shared.data?.smart_slots?.[String(zoneId || "")]?.[scene.key]
+        : null;
+      const slotKey = scene.kind === "smart" ? (slot?.slot_key ?? scene.slot_key) : null;
+      const isCapturedSlot = typeof slotKey === "string" && slotKey.startsWith("captured:");
       const raw = slot?.rgb_colors?.length ? slot.rgb_colors : scene.rgb_colors;
-      const stops = distinctShownColours(raw);
+      const validRaw = Array.isArray(raw) ? raw.filter((c) => Array.isArray(c) && c.length >= 3) : [];
+      const stops = distinctShownColours(validRaw, 4, isCapturedSlot ? coloursDiffer : paletteColoursDiffer);
       if (stops.length >= 2) return { rgb: stops[0], gradient: stops };
-    } else if (scene?.kind === "palette" || scene?.kind === "saved") {
+      if (!isCapturedSlot && validRaw.length >= 2 && stops.length) return { rgb: stops[0], gradient: [] };
+    } else if (scene?.kind === "saved") {
       const stops = distinctShownColours(scene.rgb_colors);
       if (stops.length >= 2) return { rgb: stops[0], gradient: stops };
     }

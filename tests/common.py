@@ -307,6 +307,8 @@ class FakeTransport:
         self.feature_reads: list[str] = []
         # ieee -> level a lamp is shown at; None means off
         self.assumed: dict[str, int | None] = {}
+        # ieee -> (xy, mireds) colour a lamp is shown in
+        self.assumed_colors: dict[str, tuple[tuple[float, float] | None, int | None]] = {}
         # lamps a command to one lamp cannot be sent to
         self.unreachable: set[str] = set()
 
@@ -376,9 +378,20 @@ class FakeTransport:
             assert manufacturer == MANUFACTURER_SIGNIFY
             self.signify_group_commands.append((group_id, cluster_id, command_id, payload))
 
-    def assume_state(self, lamp: Lamp, level: int | None) -> None:
+    def assume_state(
+        self,
+        lamp: Lamp,
+        level: int | None,
+        *,
+        xy: tuple[float, float] | None = None,
+        mireds: int | None = None,
+    ) -> None:
         """Record the state a lamp is shown in."""
         self.assumed[lamp.ieee] = level
+        if level is not None and (xy is not None or mireds is not None):
+            self.assumed_colors[lamp.ieee] = (xy, mireds)
+        else:
+            self.assumed_colors.pop(lamp.ieee, None)
 
     @property
     def sent(self) -> bool:
@@ -405,6 +418,7 @@ class FakeTransport:
         self.signify_commands.clear()
         self.signify_group_commands.clear()
         self.assumed.clear()
+        self.assumed_colors.clear()
 
 
 class Setter:

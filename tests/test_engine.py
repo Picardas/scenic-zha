@@ -211,9 +211,16 @@ async def test_started_lamps_are_shown_on_at_the_scene_level() -> None:
     assert await engine.async_start(ZONE, palette(), contents, speed=0.5) == [lamp(2)]
     # the lamp without the scene is set through Home Assistant
     assert transport.assumed == {lamp(1).ieee: CONTENT_A.level}
+    assert transport.assumed_colors == {
+        lamp(1).ieee: ((CONTENT_A.x / 65536, CONTENT_A.y / 65536), None)
+    }
 
     await engine.async_start(ZONE, palette(), contents, speed=0.5, brightness=100)
     assert transport.assumed == {lamp(1).ieee: 100, lamp(2).ieee: 100}
+    assert transport.assumed_colors[lamp(2).ieee] == (
+        (CONTENT_B.x / 65536, CONTENT_B.y / 65536),
+        None,
+    )
 
 
 async def test_known_content_is_not_written_again() -> None:
@@ -248,6 +255,10 @@ async def test_gradient_content_is_stored_with_the_signify_command() -> None:
         (lamp(2).ieee, CMD_ENHANCED_ADD_SCENE, add_scene_payload(0, 0x80, CONTENT_A, 4))
     ]
     assert cache.stored(lamp(1).ieee, 0, 0x80) == GRADIENT_A
+    assert transport.assumed_colors == {
+        lamp(1).ieee: (GRADIENT_A.points[0], None),
+        lamp(2).ieee: ((CONTENT_A.x / 65536, CONTENT_A.y / 65536), None),
+    }
     assert len(transport.groupcasts) == 1
 
 
@@ -637,11 +648,18 @@ async def test_recalled_lamps_are_shown_in_their_scene_state() -> None:
     await engine.async_recall(ZONE, 0x20, contents, Setter(transport))
     # the lamp that stored nothing and the on/off light are set through Home Assistant
     assert transport.assumed == {lamp(1).ieee: WHITE.level, lamp(2).ieee: None}
+    assert transport.assumed_colors == {lamp(1).ieee: (None, WHITE.mireds)}
 
     await engine.async_recall(ZONE, 0x20, contents, Setter(transport), brightness=100)
     # a lamp that is off in the scene stays off
     assert transport.assumed[lamp(1).ieee] == 100
     assert transport.assumed[lamp(2).ieee] is None
+    assert lamp(2).ieee not in transport.assumed_colors
+
+    # recalling a colour saved scene propagates xy rather than mireds
+    transport.assumed_colors.clear()
+    await engine.async_recall(ZONE, 0x21, [(lamp(1), COLOR)], Setter(transport))
+    assert transport.assumed_colors == {lamp(1).ieee: (COLOR.xy, None)}
 
 
 async def test_brightness_and_transition() -> None:
@@ -997,3 +1015,4 @@ async def test_single_lamp_engine_recall_on_off_non_signify_and_brightness() -> 
         (OTHER.ieee, CLUSTER_LEVEL, CMD_MOVE_TO_LEVEL, move_to_level_payload(90, 10)),
     ]
     assert transport.assumed[OTHER.ieee] == 90
+    assert transport.assumed_colors[OTHER.ieee] == (None, content.mireds)
