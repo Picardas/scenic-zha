@@ -65,7 +65,7 @@ from homeassistant.util.color import color_temperature_kelvin_to_mired
 
 from .engine import SCENE_TRANSITION, ActivationOutcome, LampTarget
 from .models import Lamp, LampKind, ZoneConfig
-from .protocol import MAX_LEVEL, StaticSceneContent
+from .protocol import MAX_LEVEL, StaticSceneContent, nearest_planckian_mireds
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -520,7 +520,11 @@ def _static_color(lamp: Lamp, content: StaticSceneContent) -> ExpectedColor | No
     if lamp.kind in (LampKind.PLAIN, LampKind.ON_OFF):
         return None
     if content.xy is not None:
-        return ExpectedColor(xy=content.xy) if lamp.kind is not LampKind.COLOR_TEMP else None
+        if lamp.kind is LampKind.COLOR_TEMP:
+            return ExpectedColor(
+                mireds=nearest_planckian_mireds(content.xy, lamp.min_mireds, lamp.max_mireds)
+            )
+        return ExpectedColor(xy=content.xy)
     if content.mireds is not None and lamp.max_mireds is not None:
         return ExpectedColor(mireds=_clamped_mireds(lamp, content.mireds))
     return None
@@ -530,10 +534,14 @@ def _target_color(lamp: Lamp, target: LampTarget) -> ExpectedColor | None:
     """Return what a lamp that does not animate should show for a palette's start state."""
     if lamp.kind in (LampKind.DYNAMIC, LampKind.COLOR):
         return ExpectedColor(xy=target.xy)
-    if lamp.kind is LampKind.COLOR_TEMP and target.mirek:
-        return ExpectedColor(mireds=_clamped_mireds(lamp, target.mirek))
-    # a colour temperature lamp gets a colour it cannot show from a palette without colour
-    # temperature, and other lamps get none
+    if lamp.kind is LampKind.COLOR_TEMP:
+        mireds = (
+            _clamped_mireds(lamp, target.mirek)
+            if target.mirek
+            else nearest_planckian_mireds(target.xy, lamp.min_mireds, lamp.max_mireds)
+        )
+        return ExpectedColor(mireds=mireds)
+    # plain and on/off lamps report no colour
     return None
 
 

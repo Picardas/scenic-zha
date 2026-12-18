@@ -29,6 +29,10 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util.color import (
+    color_temperature_kelvin_to_mired,
+    color_temperature_mired_to_kelvin,
+)
 import probatio as vol
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser, async_mock_service
@@ -1398,7 +1402,19 @@ async def test_library_catalog_order_fields_and_smart_slots(
         by_key["custom:ct"]["source"],
         by_key["custom:ct"]["speed"],
         len(by_key["custom:ct"]["rgb_colors"]),
-    ) == ("custom", 0.45, 1)
+        by_key["custom:ct"]["color_temperature"],
+    ) == (
+        "custom",
+        0.45,
+        1,
+        {"kelvin": color_temperature_mired_to_kelvin(350), "mirek": 350, "brightness": 70},
+    )
+    relax_ct = by_key["relax"]["color_temperature"]
+    assert relax_ct == {
+        "kelvin": color_temperature_mired_to_kelvin(STANDARD_SCENES["relax"].mireds),
+        "mirek": STANDARD_SCENES["relax"].mireds,
+        "brightness": round(STANDARD_SCENES["relax"].brightness),
+    }
     assert "xy_colors" not in by_key["custom:ct"]
     assert all(
         "category" not in by_key[key]
@@ -2194,3 +2210,159 @@ async def test_reset_zone_scenes_restores_defaults_syncs_entities_and_validates(
     assert "natural_light" in latest["smart_slots"][ZONE_ID]
     assert {s["key"] for s in latest["zone_scenes"][ZONE_ID]} == set(expected_keys)
     assert latest["default_scenes"] == list(DEFAULT_ZONE_SCENES)
+
+
+async def test_save_and_preview_palette_color_temperature(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    ws_clients: dict[str, Any],
+) -> None:
+    """save_palette and preview_palette accept, serialize, preserve, clear, and validate CT."""
+    admin, reader = ws_clients["admin"], ws_clients["reader"]
+    manager = loaded.runtime_data
+    turn_on = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
+
+    assert (
+        _error(
+            await _send(
+                admin,
+                type=f"{DOMAIN}/preview_palette",
+                zone_id=ZONE_ID,
+                colors=COLORS_TWO,
+                color_temperature={"kelvin": 2700, "brightness": 45},
+            )
+        )
+        is None
+    )
+    expected_mirek = color_temperature_kelvin_to_mired(2700)
+    ct_preview = {call.data["entity_id"]: call.data for call in turn_on}["light.lamp_03"]
+    assert ct_preview[ATTR_COLOR_TEMP_KELVIN] == color_temperature_mired_to_kelvin(expected_mirek)
+    assert ct_preview["brightness"] == 115
+    assert (
+        _error(await _send(admin, type=f"{DOMAIN}/end_preview", zone_id=ZONE_ID, restore=False))
+        is None
+    )
+
+    created = await _send(
+        admin,
+        type=f"{DOMAIN}/save_palette",
+        zone_id=ZONE_ID,
+        name="Mixed Cozy",
+        colors=COLORS_TWO,
+        speed=0.5,
+        color_temperature={"kelvin": 2700, "brightness": 45},
+    )
+    assert _error(created) is None
+    pid = created["result"]["palette_id"]
+    assert manager.palettes[pid].color_temperature == ColorTemperature(
+        mirek=expected_mirek, brightness=45.0
+    )
+
+    cfg = await _send(reader, type=f"{DOMAIN}/config")
+    by_key = {s["key"]: s for s in cfg["result"]["zones"][0]["scenes"]}
+    assert by_key[pid]["color_temperature"] == {
+        "kelvin": color_temperature_mired_to_kelvin(expected_mirek),
+        "mirek": expected_mirek,
+        "brightness": 45,
+    }
+
+    # Editing with the returned kelvin preserves exact mirek.
+    edited = await _send(
+        admin,
+        type=f"{DOMAIN}/save_palette",
+        zone_id=ZONE_ID,
+        palette_id=pid,
+        name="Mixed Cozy",
+        colors=COLORS_TWO,
+        color_temperature={
+            "kelvin": color_temperature_mired_to_kelvin(expected_mirek),
+            "brightness": 60,
+        },
+    )
+    assert _error(edited) is None
+    assert manager.palettes[pid].color_temperature == ColorTemperature(
+        mirek=expected_mirek, brightness=60.0
+    )
+
+    # Omitting color_temperature on edit preserves existing CT instead of clearing it.
+    omitted = await _send(
+        admin,
+        type=f"{DOMAIN}/save_palette",
+        zone_id=ZONE_ID,
+        palette_id=pid,
+        name="Mixed Cozy",
+        colors=COLORS_TWO,
+    )
+    assert _error(omitted) is None
+    assert manager.palettes[pid].color_temperature == ColorTemperature(
+        mirek=expected_mirek, brightness=60.0
+    )
+
+    # Passing null clears color_temperature back to Auto (Planckian).
+    cleared = await _send(
+        admin,
+        type=f"{DOMAIN}/save_palette",
+        zone_id=ZONE_ID,
+        palette_id=pid,
+        name="Mixed Cozy",
+        colors=COLORS_TWO,
+        color_temperature=None,
+    )
+    assert _error(cleared) is None
+    assert manager.palettes[pid].color_temperature is None
+    cfg2 = await _send(reader, type=f"{DOMAIN}/config")
+    by_key2 = {s["key"]: s for s in cfg2["result"]["zones"][0]["scenes"]}
+    assert "color_temperature" not in by_key2[pid]
+
+    # Read-only user cannot save a palette with color_temperature.
+    assert (
+        _error(
+            await _send(
+                reader,
+                type=f"{DOMAIN}/save_palette",
+                zone_id=ZONE_ID,
+                name="Denied CT",
+                colors=COLORS_TWO,
+                color_temperature={"kelvin": 2700, "brightness": 50},
+            )
+        )
+        == websocket_api.ERR_UNAUTHORIZED
+    )
+
+    # Invalid color_temperature payloads are rejected on both commands.
+    for bad_ct in (
+        {"kelvin": True, "brightness": 50},
+        {"kelvin": 2700, "brightness": False},
+        {"kelvin": 2700.5, "brightness": 50},
+        {"kelvin": "2700", "brightness": 50},
+        {"kelvin": 1499, "brightness": 50},
+        {"kelvin": 9001, "brightness": 50},
+        {"kelvin": 2700, "brightness": 0},
+        {"kelvin": 2700, "brightness": 101},
+        {"kelvin": 2700},
+    ):
+        assert (
+            _error(
+                await _send(
+                    admin,
+                    type=f"{DOMAIN}/save_palette",
+                    zone_id=ZONE_ID,
+                    name="Bad CT",
+                    colors=COLORS_TWO,
+                    color_temperature=bad_ct,
+                )
+            )
+            == websocket_api.ERR_INVALID_FORMAT
+        ), bad_ct
+        assert (
+            _error(
+                await _send(
+                    admin,
+                    type=f"{DOMAIN}/preview_palette",
+                    zone_id=ZONE_ID,
+                    colors=COLORS_TWO,
+                    color_temperature=bad_ct,
+                )
+            )
+            == websocket_api.ERR_INVALID_FORMAT
+        ), bad_ct

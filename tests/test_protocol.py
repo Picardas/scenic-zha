@@ -24,6 +24,7 @@ from custom_components.zha_scenes.protocol import (
     hue_stop_effect_payload,
     level_from_percent,
     move_to_level_payload,
+    nearest_planckian_mireds,
     pack_palette_xy,
     planckian_xy,
     recall_scene_payload,
@@ -240,6 +241,42 @@ def test_add_static_scene_payload_of_a_lamp_that_is_off() -> None:
 )
 def test_planckian_xy(mireds: int, xy: tuple[float, float]) -> None:
     assert planckian_xy(mireds) == pytest.approx(xy, abs=1e-4)
+
+
+@pytest.mark.parametrize(
+    ("xy", "min_mireds", "max_mireds", "expected"),
+    [
+        # Hue deep red, sRGB red, crimson, warm orange, magenta/purple -> warmest white (not cool)
+        ((0.69, 0.30), None, None, 500),
+        ((0.64, 0.33), None, None, 500),
+        ((0.65, 0.20), None, None, 500),
+        ((0.58, 0.39), None, None, 500),
+        ((0.35, 0.15), None, None, 500),
+        # Deep blue and green -> coolest white
+        ((0.14, 0.05), None, None, 153),
+        ((0.17, 0.70), None, None, 153),
+        # Exact points on the Planckian locus round-trip cleanly
+        (planckian_xy(153), None, None, 153),
+        (planckian_xy(250), None, None, 250),
+        (planckian_xy(370), None, None, 370),
+        (planckian_xy(447), None, None, 447),
+        (planckian_xy(500), None, None, 500),
+        # Respects custom bulb mired limits and safely clamps extreme/inverted bounds
+        ((0.69, 0.30), 153, 454, 454),
+        ((0.14, 0.05), 200, 500, 200),
+        ((0.69, 0.30), 20, 900, 600),
+        ((0.69, 0.30), 400, 250, 400),
+        ((0.69, 0.30), 0, 0, 500),
+        ((0.14, 0.05), -5, -1, 153),
+    ],
+)
+def test_nearest_planckian_mireds(
+    xy: tuple[float, float],
+    min_mireds: int | None,
+    max_mireds: int | None,
+    expected: int,
+) -> None:
+    assert nearest_planckian_mireds(xy, min_mireds, max_mireds) == expected
 
 
 def test_store_scene_payloads() -> None:

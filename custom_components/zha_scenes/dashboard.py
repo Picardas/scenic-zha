@@ -65,6 +65,7 @@ from .models import (
     MAX_SMART_TRANSITION,
     MAX_SOLAR_OFFSET_MINUTES,
     MIN_SMART_SCENE_SLOTS,
+    ColorTemperature,
     HueEffect,
     Lamp,
     LampKind,
@@ -107,6 +108,8 @@ _MAX_RGB = 255
 _MAX_LEVEL = 254
 _MIN_BRIGHTNESS_PCT = 1
 _MAX_BRIGHTNESS_PCT = 100
+_MIN_KELVIN = 1500
+_MAX_KELVIN = 9000
 _DEFAULT_WARM_MIREDS = 370
 _MIN_UMBRELLA_LAMPS = 2
 _MIN_UMBRELLA_AREAS = 2
@@ -234,6 +237,15 @@ _PALETTE_COLORS_SCHEMA = vol.All(
     list,
     vol.Length(min=MIN_PALETTE_COLORS, max=MAX_PALETTE_COLORS),
     [_COLOR_STOP_SCHEMA],
+)
+_COLOR_TEMPERATURE_SCHEMA = vol.Any(
+    None,
+    {
+        vol.Required("kelvin"): vol.All(_strict_json_int, vol.Range(_MIN_KELVIN, _MAX_KELVIN)),
+        vol.Required("brightness"): vol.All(
+            _strict_json_int, vol.Range(_MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT)
+        ),
+    },
 )
 _SMART_SLOT_SCHEMA = {
     vol.Required("kind"): vol.In([kind.value for kind in TimeSlotKind]),
@@ -764,6 +776,7 @@ async def websocket_save_effect_settings(
         vol.Required("name"): vol.All(str, vol.Length(1, MAX_NAME_LENGTH)),
         vol.Required("colors"): _PALETTE_COLORS_SCHEMA,
         vol.Optional("speed"): _validate_speed,
+        vol.Optional("color_temperature"): _COLOR_TEMPERATURE_SCHEMA,
         vol.Optional("apply_to_all_zones", default=False): bool,
     }
 )
@@ -812,13 +825,17 @@ def websocket_save_palette(
     if manager.is_name_taken(name, palette_id, check_zones):
         connection.send_error(msg["id"], ERR_NAME_TAKEN, "A scene with that name already exists")
         return
+    if "color_temperature" in msg:
+        color_temperature = _build_color_temperature(msg["color_temperature"], existing)
+    else:
+        color_temperature = existing.color_temperature if existing is not None else None
     new_palette = Palette(
         palette_id=existing.palette_id if existing is not None else f"custom:{ulid_now()}",
         name=name,
         source=PaletteSource.CUSTOM,
         colors=_build_palette_colors(msg["colors"], existing),
         speed=msg.get("speed", existing.speed if existing is not None else DEFAULT_SPEED),
-        color_temperature=existing.color_temperature if existing is not None else None,
+        color_temperature=color_temperature,
     )
     manager.async_save_custom_palette(
         zone.zone_id,
@@ -1064,6 +1081,7 @@ async def websocket_delete_smart_scene(
         vol.Required("type"): f"{DOMAIN}/preview_palette",
         vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
         vol.Required("colors"): _PALETTE_COLORS_SCHEMA,
+        vol.Optional("color_temperature"): _COLOR_TEMPERATURE_SCHEMA,
     }
 )
 @websocket_api.async_response
@@ -1079,6 +1097,7 @@ async def websocket_preview_palette(
         return
     zone_id = zone.zone_id
     colors = _build_palette_colors(msg["colors"])
+    color_temperature = _build_color_temperature(msg.get("color_temperature"))
     sub_key = (DOMAIN, "preview", zone_id)
     registered = sub_key not in connection.subscriptions
     if registered:
@@ -1097,7 +1116,11 @@ async def websocket_preview_palette(
         connection.subscriptions[sub_key] = _cleanup_preview
     try:
         await manager.async_preview_palette(
-            zone_id, colors, owner=connection, context=connection.context(msg)
+            zone_id,
+            colors,
+            color_temperature=color_temperature,
+            owner=connection,
+            context=connection.context(msg),
         )
     except HomeAssistantError as err:
         if registered:
@@ -1342,6 +1365,37 @@ def _build_palette_colors(
                 x, y = round(raw_x, _XY_DECIMALS), round(raw_y, _XY_DECIMALS)
         colors.append(PaletteColor(x=x, y=y, brightness=float(stop["brightness"])))
     return colors
+
+
+def _build_color_temperature(
+    raw: dict[str, Any] | None, existing: Palette | None = None
+) -> ColorTemperature | None:
+    """Convert optional `{kelvin, brightness}` payload into `ColorTemperature`."""
+    if raw is None:
+        return None
+    kelvin: int = raw["kelvin"]
+    brightness = float(raw["brightness"])
+    if (
+        existing is not None
+        and existing.color_temperature is not None
+        and existing.color_temperature.mirek > 0
+        and color_util.color_temperature_mired_to_kelvin(existing.color_temperature.mirek) == kelvin
+    ):
+        mirek = existing.color_temperature.mirek
+    else:
+        mirek = color_util.color_temperature_kelvin_to_mired(kelvin)
+    return ColorTemperature(mirek=mirek, brightness=brightness)
+
+
+def _serialize_color_temperature(mirek: int, brightness: float) -> dict[str, int] | None:
+    """Serialize a stored mirek and brightness into `{kelvin, mirek, brightness}`."""
+    if mirek <= 0:
+        return None
+    return {
+        "kelvin": color_util.color_temperature_mired_to_kelvin(mirek),
+        "mirek": mirek,
+        "brightness": _clamp_brightness(brightness),
+    }
 
 
 @callback
@@ -1747,6 +1801,26 @@ def _serialize_smart_slot(slot: SmartSceneSlot) -> dict[str, Any]:
     return data
 
 
+def _add_palette_metadata(payload: dict[str, Any], palette: Palette) -> None:
+    """Attach palette source, speed, xy stops, optional CT, and category to a payload."""
+    payload["source"] = palette.source.value
+    payload["speed"] = palette.speed
+    if palette.colors:
+        payload["xy_colors"] = [[color.x, color.y] for color in palette.colors]
+    if (
+        palette.color_temperature is not None
+        and (
+            ct := _serialize_color_temperature(
+                palette.color_temperature.mirek, palette.color_temperature.brightness
+            )
+        )
+        is not None
+    ):
+        payload["color_temperature"] = ct
+    if palette.source is PaletteSource.BUILTIN and palette.category:
+        payload["category"] = palette.category
+
+
 def _scene_entry(
     manager: ZhaScenesManager,
     zone: ZoneConfig | None,
@@ -1777,12 +1851,11 @@ def _scene_entry(
     rgb_colors, brightness = _non_smart_swatch(manager, zone, kind, key)
     payload["rgb_colors"] = rgb_colors
     payload["brightness"] = brightness
-    if (
-        kind is SceneKind.STANDARD
-        and (standard := STANDARD_SCENES.get(key)) is not None
-        and standard.xy is not None
-    ):
-        payload["xy_colors"] = [[standard.xy[0], standard.xy[1]]]
+    if kind is SceneKind.STANDARD and (standard := STANDARD_SCENES.get(key)) is not None:
+        if standard.xy is not None:
+            payload["xy_colors"] = [[standard.xy[0], standard.xy[1]]]
+        if (ct := _serialize_color_temperature(standard.mireds, standard.brightness)) is not None:
+            payload["color_temperature"] = ct
     elif kind is SceneKind.EFFECT and (effect := HUE_EFFECTS.get(key)) is not None:
         preset, speed = resolve_effect_settings(zone, effect)
         payload["chips"] = len(effect.chips)
@@ -1792,12 +1865,7 @@ def _scene_entry(
         payload["min_speed"] = effect.min_speed
         payload["max_speed"] = effect.max_speed
     elif kind is SceneKind.PALETTE and (palette := manager.palettes.get(key)) is not None:
-        payload["source"] = palette.source.value
-        payload["speed"] = palette.speed
-        if palette.colors:
-            payload["xy_colors"] = [[color.x, color.y] for color in palette.colors]
-        if palette.source is PaletteSource.BUILTIN and palette.category:
-            payload["category"] = palette.category
+        _add_palette_metadata(payload, palette)
     return payload
 
 

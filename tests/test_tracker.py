@@ -43,9 +43,12 @@ from custom_components.zha_scenes.manager import STORE_KEY_ZONES, ZhaScenesManag
 from custom_components.zha_scenes.models import (
     Lamp,
     LampKind,
+    Palette,
+    PaletteColor,
+    PaletteSource,
     ZoneConfig,
 )
-from custom_components.zha_scenes.protocol import StaticSceneContent
+from custom_components.zha_scenes.protocol import StaticSceneContent, nearest_planckian_mireds
 from custom_components.zha_scenes.tracker import (
     ExpectedColor,
     ZoneStateTracker,
@@ -622,3 +625,70 @@ async def test_restore_watches_a_zone_that_is_on(
     _report(hass, 4, xy=(0.3, 0.3))
     await hass.async_block_till_done()
     assert manager.zone_record(ZONE_ID).active_key is None
+
+
+async def test_color_temp_lamp_tracks_planckian_fallback_mireds(
+    hass: HomeAssistant, manager: ZhaScenesManager, freezer: FrozenDateTimeFactory
+) -> None:
+    deep_red = (0.69, 0.30)
+    manager.async_update_palettes(
+        [
+            Palette(
+                palette_id="custom:red",
+                name="Deep Red",
+                source=PaletteSource.CUSTOM,
+                colors=[PaletteColor(*deep_red, 80.0)],
+                speed=0.5,
+                color_temperature=None,
+            )
+        ]
+    )
+    _report(hass, 3, mireds=250)
+    await hass.async_block_till_done()
+    await manager.async_activate(ZONE_ID, "custom:red")
+
+    expected_mirek = nearest_planckian_mireds(deep_red)
+    assert expected_mirek == 500
+    state = manager._tracker.zone_state(ZONE_ID)
+    assert state is not None
+    assert state.expected_colors[_entity(3)] == ExpectedColor(mireds=500)
+
+    freezer.tick(SETTLED)
+    _report(hass, 3, mireds=500)
+    await hass.async_block_till_done()
+    assert manager.zone_record(ZONE_ID).active_key == "custom:red"
+
+    _report(hass, 3, mireds=250)
+    await hass.async_block_till_done()
+    assert manager.zone_record(ZONE_ID).active_key is None
+
+
+async def test_captured_xy_scene_tracks_planckian_mireds_on_color_temp_lamp(
+    hass: HomeAssistant,
+    tracker: ZoneStateTracker,
+    cleared: list[tuple[str, Any]],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    ct_lamp = lamp(3, LampKind.COLOR_TEMP, max_mireds=454)
+    _report(hass, 3, mireds=250)
+    await hass.async_block_till_done()
+    tracker.record_activation(
+        ZONE_ID,
+        "captured:red",
+        [ct_lamp],
+        _static([ct_lamp], StaticSceneContent(180, None, xy=(0.69, 0.30))),
+        transition=None,
+        context=Context(),
+    )
+    state = tracker.zone_state(ZONE_ID)
+    assert state is not None
+    assert state.expected_colors[_entity(3)] == ExpectedColor(mireds=454)
+
+    freezer.tick(SETTLED)
+    _report(hass, 3, mireds=454)
+    await hass.async_block_till_done()
+    assert cleared == []
+
+    _report(hass, 3, mireds=250)
+    await hass.async_block_till_done()
+    assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]

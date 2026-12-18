@@ -4,19 +4,29 @@ import asyncio
 from typing import Any
 from unittest.mock import patch
 
+from homeassistant.components.light import ATTR_COLOR_TEMP_KELVIN
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util.color import color_temperature_mired_to_kelvin
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 
 from custom_components.zha_scenes.const import DOMAIN, SIGNAL_ZONE_ACTIVATED
 from custom_components.zha_scenes.manager import ZhaScenesManager
-from custom_components.zha_scenes.models import GradientMode, PaletteSource
+from custom_components.zha_scenes.models import (
+    ColorTemperature,
+    GradientMode,
+    LampKind,
+    Palette,
+    PaletteColor,
+    PaletteSource,
+)
 from custom_components.zha_scenes.protocol import (
     CMD_ADD_HUE_SCENE,
     CMD_ENHANCED_ADD_SCENE,
     GradientSceneContent,
     SceneContent,
+    StaticSceneContent,
     add_scene_payload,
     dynamic_palette_payload,
     gradient_scene_payload,
@@ -317,3 +327,71 @@ async def test_palette_names_follow_the_language(
     manager.async_update_palettes([palette(name="Mine")])
     assert manager.palette_name(manager.palettes["rolling_hills"]) == "Glooiende heuvels"
     assert manager.palette_name(manager.palettes["custom:a"]) == "Mine"
+
+
+@pytest.mark.usefixtures("zha")
+async def test_color_temp_lamp_without_palette_ct_uses_planckian_kelvin(
+    hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
+) -> None:
+    """Custom palettes without `color_temperature` convert stop xy via Planckian projection."""
+    ct_lamp = lamp(3, LampKind.COLOR_TEMP, max_mireds=454)
+    color_lamp = lamp(1, LampKind.COLOR)
+    deep_red = (0.69, 0.30)
+    custom = Palette(
+        palette_id="custom:red",
+        name="Deep Red",
+        source=PaletteSource.CUSTOM,
+        colors=[PaletteColor(*deep_red, 80.0)],
+        speed=0.5,
+        color_temperature=None,
+    )
+    calls = async_mock_service(hass, "light", "turn_on")
+
+    with (
+        patch(f"{ZhaScenesManager.__module__}.ZhaSceneTransport", return_value=transport),
+        patch(
+            f"{ZhaScenesManager.__module__}.async_zone_lamps", return_value=[color_lamp, ct_lamp]
+        ),
+    ):
+        manager = await ZhaScenesManager.async_load(hass, entry)
+        manager.async_update_palettes([custom])
+        await manager.async_activate(ZONE_ID, "custom:red")
+
+        by_entity = {call.data["entity_id"]: call.data for call in calls}
+        assert by_entity[color_lamp.entity_id]["xy_color"] == deep_red
+        assert by_entity[ct_lamp.entity_id] == {
+            "entity_id": ct_lamp.entity_id,
+            "brightness": by_entity[color_lamp.entity_id]["brightness"],
+            ATTR_COLOR_TEMP_KELVIN: color_temperature_mired_to_kelvin(454),
+        }
+
+        calls.clear()
+        await manager.async_preview_palette(
+            ZONE_ID,
+            [PaletteColor(*deep_red, 80.0)],
+            color_temperature=ColorTemperature(mirek=370, brightness=40.0),
+        )
+        preview_ct = {call.data["entity_id"]: call.data for call in calls}[ct_lamp.entity_id]
+        assert preview_ct[ATTR_COLOR_TEMP_KELVIN] == color_temperature_mired_to_kelvin(370)
+        assert preview_ct["brightness"] == 102
+
+        calls.clear()
+        await manager.async_preview_palette(ZONE_ID, [PaletteColor(*deep_red, 80.0)])
+        auto_ct = {call.data["entity_id"]: call.data for call in calls}[ct_lamp.entity_id]
+        assert auto_ct[ATTR_COLOR_TEMP_KELVIN] == color_temperature_mired_to_kelvin(454)
+        await manager.async_end_preview(ZONE_ID, restore=False)
+
+        calls.clear()
+        await manager._async_set_lamp(
+            ct_lamp,
+            StaticSceneContent(level=180, mireds=None, xy=deep_red),
+            4,
+            context=None,
+        )
+        assert len(calls) == 1
+        assert calls[0].data == {
+            "entity_id": ct_lamp.entity_id,
+            "brightness": 180,
+            "transition": 0.4,
+            ATTR_COLOR_TEMP_KELVIN: color_temperature_mired_to_kelvin(454),
+        }

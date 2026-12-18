@@ -4052,6 +4052,121 @@
   // ---- Scene editor --------------------------------------------------------
 
   const DEFAULT_SPEED = 0.627;
+  const CT_MIN_KELVIN = 2000;
+  const CT_MAX_KELVIN = 6500;
+  const CT_HARD_MIN_KELVIN = 1500;
+  const CT_HARD_MAX_KELVIN = 9000;
+
+  function rgbToXy(rgb) {
+    const r0 = Math.max(0, Math.min(255, Number(rgb[0]) || 0));
+    const g0 = Math.max(0, Math.min(255, Number(rgb[1]) || 0));
+    const b0 = Math.max(0, Math.min(255, Number(rgb[2]) || 0));
+    if (r0 + g0 + b0 === 0) return [0, 0];
+    const lin = (v) => {
+      const c = v / 255;
+      return c > 0.04045 ? ((c + 0.055) / 1.055) ** 2.4 : c / 12.92;
+    };
+    const r = lin(r0);
+    const g = lin(g0);
+    const b = lin(b0);
+    const X = r * 0.664511 + g * 0.154324 + b * 0.162028;
+    const Y = r * 0.283881 + g * 0.668433 + b * 0.047685;
+    const Z = r * 0.000088 + g * 0.072310 + b * 0.986039;
+    const sum = X + Y + Z;
+    return sum > 0 ? [Number((X / sum).toFixed(3)), Number((Y / sum).toFixed(3))] : [0, 0];
+  }
+
+  function cie1960Uv(x, y) {
+    const denom = -2 * x + 12 * y + 3;
+    return denom > 0 ? [(4 * x) / denom, (6 * y) / denom] : [0, 0];
+  }
+
+  function planckianXy(mireds) {
+    const kelvin = Math.min(25000, Math.max(1667, 1_000_000 / mireds));
+    const t = 1000 / kelvin;
+    const x = kelvin <= 4000
+      ? -0.2661239 * (t ** 3) - 0.2343589 * (t ** 2) + 0.8776956 * t + 0.179910
+      : -3.0258469 * (t ** 3) + 2.1070379 * (t ** 2) + 0.2226347 * t + 0.240390;
+    let y;
+    if (kelvin <= 2222) {
+      y = -1.1063814 * (x ** 3) - 1.34811020 * (x ** 2) + 2.18555832 * x - 0.20219683;
+    } else if (kelvin <= 4000) {
+      y = -0.9549476 * (x ** 3) - 1.37418593 * (x ** 2) + 2.09137015 * x - 0.16748867;
+    } else {
+      y = 3.0817580 * (x ** 3) - 5.87338670 * (x ** 2) + 3.75112997 * x - 0.37001483;
+    }
+    return [x, y];
+  }
+
+  function nearestPlanckianKelvin(rgb, xy = null) {
+    const pt = (Array.isArray(xy) && xy.length === 2 && Number.isFinite(xy[0]) && Number.isFinite(xy[1]))
+      ? xy
+      : rgbToXy(rgb || AMBER);
+    const [u0, v0] = cie1960Uv(pt[0], pt[1]);
+    const distSq = (mireds) => {
+      const [px, py] = planckianXy(mireds);
+      const [u, v] = cie1960Uv(px, py);
+      return (u - u0) ** 2 + (v - v0) ** 2;
+    };
+    const lo = 153;
+    const hi = 500;
+    let best = lo;
+    let bestDist = Infinity;
+    for (let m = lo; m <= hi; m += 8) {
+      const d = distSq(m);
+      if (d < bestDist) {
+        bestDist = d;
+        best = m;
+      }
+    }
+    const endDist = distSq(hi);
+    if (endDist < bestDist) {
+      bestDist = endDist;
+      best = hi;
+    }
+    const fineLo = Math.max(lo, best - 8);
+    const fineHi = Math.min(hi, best + 8);
+    for (let m = fineLo; m <= fineHi; m++) {
+      const d = distSq(m);
+      if (d < bestDist) {
+        bestDist = d;
+        best = m;
+      }
+    }
+    return Math.min(CT_MAX_KELVIN, Math.max(CT_MIN_KELVIN, Math.floor(1_000_000 / best)));
+  }
+
+  function kelvinToRgb(kelvin) {
+    const k = Math.min(CT_HARD_MAX_KELVIN, Math.max(CT_HARD_MIN_KELVIN, Number(kelvin) || 2700)) / 100;
+    const r = k <= 66 ? 255 : 329.698727446 * ((k - 60) ** -0.1332047592);
+    const g = k <= 66
+      ? 99.4708025861 * Math.log(k) - 161.1195681661
+      : 288.1221695283 * ((k - 60) ** -0.0755148492);
+    const b = k >= 66
+      ? 255
+      : (k <= 19 ? 0 : 138.5177312231 * Math.log(k - 10) - 305.0447927307);
+    return [r, g, b].map((c) => Math.max(0, Math.min(255, Math.round(c))));
+  }
+
+  function colorTempFromScene(scene) {
+    const raw = scene?.color_temperature;
+    if (!raw || typeof raw !== "object") return null;
+    let kelvin = Number(raw.kelvin);
+    if ((!Number.isFinite(kelvin) || kelvin <= 0) && Number.isFinite(Number(raw.mirek)) && Number(raw.mirek) > 0) {
+      kelvin = 1_000_000 / Number(raw.mirek);
+    }
+    if (!Number.isFinite(kelvin) || kelvin <= 0) return null;
+    const fallbackBri = Array.isArray(scene?.brightness) && Number.isFinite(Number(scene.brightness[0]))
+      ? Number(scene.brightness[0])
+      : 70;
+    const bri = Number.isFinite(Number(raw.brightness)) ? Number(raw.brightness) : fallbackBri;
+    return {
+      kelvin: Math.min(CT_HARD_MAX_KELVIN, Math.max(CT_HARD_MIN_KELVIN, Math.round(kelvin))),
+      brightness: Math.min(100, Math.max(1, Math.round(bri))),
+    };
+  }
+
+  const cloneColorTemp = (ct) => (ct ? { kelvin: ct.kelvin, brightness: ct.brightness } : null);
 
   function paletteStopsFromScene(scene) {
     const rgbs = Array.isArray(scene?.rgb_colors) ? scene.rgb_colors.filter((c) => Array.isArray(c) && c.length >= 3) : [];
@@ -4248,10 +4363,10 @@
   ];
 
   const QUICK_WHITES = [
-    { name: "Candle", temp: "2200 K", hex: "#ffa257", rgb: [255, 162, 87] },
-    { name: "Warm", temp: "2700 K", hex: "#ffc18d", rgb: [255, 193, 141] },
-    { name: "Neutral", temp: "4000 K", hex: "#ffe4c6", rgb: [255, 228, 198] },
-    { name: "Daylight", temp: "6500 K", hex: "#f2f6ff", rgb: [242, 246, 255] },
+    { name: "Candle", temp: "2200 K", kelvin: 2200, hex: "#ffa257", rgb: [255, 162, 87] },
+    { name: "Warm", temp: "2700 K", kelvin: 2700, hex: "#ffc18d", rgb: [255, 193, 141] },
+    { name: "Neutral", temp: "4000 K", kelvin: 4000, hex: "#ffe4c6", rgb: [255, 228, 198] },
+    { name: "Daylight", temp: "6500 K", kelvin: 6500, hex: "#f2f6ff", rgb: [242, 246, 255] },
   ];
 
   const defaultStaticColour = () => ({ rgb: [255, 178, 94], brightness: 75 });
@@ -4446,6 +4561,9 @@
       this._speed = (isEditCustomPalette || isCopyBuiltInPalette) && typeof scene?.speed === "number" && Number.isFinite(scene.speed)
         ? Math.min(1, Math.max(0, scene.speed))
         : DEFAULT_SPEED;
+      const rawCt = (isEditCustomPalette || isCopyBuiltInPalette || isCopyStandard) ? colorTempFromScene(scene) : null;
+      this._staticColorTemp = startsStaticPalette ? cloneColorTemp(rawCt) : null;
+      this._dynamicColorTemp = (!startsStaticPalette && rawCt) ? cloneColorTemp(rawCt) : null;
       this._smartSlots = (isEditCustomSmart || isCopyBuiltInSmart)
         ? smartSlotsFromScene(scene)
         : defaultSmartSlots();
@@ -4617,6 +4735,39 @@
           .quick-white i { display: block; width: 22px; height: 22px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.2); }
           .quick-white b { font-size: 11px; font-weight: 500; line-height: 13px; }
           .quick-white span { font-size: 10px; color: var(--secondary-text-color); line-height: 12px; font-variant-numeric: tabular-nums; }
+          .ct-section { margin-top: 14px; padding: 12px; border-radius: 12px;
+                        background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04);
+                        border: 1px solid rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); }
+          .ct-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+          .ct-title-wrap { min-width: 0; }
+          .ct-title { font-size: 13px; font-weight: 500; color: var(--primary-text-color); }
+          .ct-subtitle { font-size: 11px; color: var(--secondary-text-color); }
+          .ct-mode-bar { display: inline-grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; flex: none; }
+          .ct-mode-pill { padding: 5px 10px; font-size: 12px; border-radius: 9px; }
+          .ct-auto-note { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px;
+                          color: var(--secondary-text-color); }
+          .ct-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; border: 1px solid rgba(0, 0, 0, 0.16); }
+          .ct-controls { margin-top: 10px; }
+          .ct-temp-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+          .ct-kelvin-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600;
+                             color: var(--primary-text-color); font-variant-numeric: tabular-nums; }
+          .ct-slider-wrap { display: flex; flex-direction: column; gap: 4px; }
+          input[type="range"].ct-kelvin { -webkit-appearance: none; appearance: none; width: 100%; height: 32px;
+                                          border-radius: 16px; cursor: pointer; margin: 0; padding: 0 3px; box-sizing: border-box;
+                                          background: linear-gradient(to right, #ff9933 0%, #ffc987 22%, #fff3e0 44%, #ffffff 62%, #d4e8ff 82%, #a6d1ff 100%);
+                                          box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14); accent-color: auto; }
+          input[type="range"].ct-kelvin:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+          input[type="range"].ct-kelvin::-webkit-slider-thumb { -webkit-appearance: none; appearance: none;
+                                                                width: 24px; height: 24px; border-radius: 50%;
+                                                                background: var(--ct-thumb, #ffc18d); border: 3px solid #fff;
+                                                                box-shadow: 0 1px 4px rgba(0, 0, 0, 0.38); cursor: pointer; }
+          input[type="range"].ct-kelvin::-moz-range-thumb { width: 24px; height: 24px; border-radius: 50%;
+                                                            background: var(--ct-thumb, #ffc18d); border: 3px solid #fff;
+                                                            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.38); cursor: pointer; }
+          .ct-scale { display: flex; justify-content: space-between; font-size: 11px; color: var(--secondary-text-color);
+                      font-variant-numeric: tabular-nums; }
+          .ct-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+          .ct-bri-label { margin-top: 10px; }
           .check-row { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; font-size: 14px; cursor: pointer; }
           .check-row input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--primary-color); flex: none; }
           .check-text { font-size: 14px; line-height: 20px; }
@@ -4738,6 +4889,35 @@
             <div class="palette-speed-wrap">
               <div class="label">Speed</div>
               <div class="row"><input class="speed" type="range" min="0" max="1" step="0.01" aria-label="Transition speed"><span class="value speed-value"></span></div>
+            </div>
+          </div>
+          <div class="ct-section" hidden>
+            <div class="ct-head">
+              <div class="ct-title-wrap">
+                <div class="ct-title">White Ambiance</div>
+                <div class="ct-subtitle">Colour temperature for white bulbs</div>
+              </div>
+              <div class="ct-mode-bar" role="group" aria-label="White Ambiance mode">
+                <button type="button" class="split-pill ct-mode-pill" data-ct-mode="auto">Auto</button>
+                <button type="button" class="split-pill ct-mode-pill" data-ct-mode="custom">Custom</button>
+              </div>
+            </div>
+            <div class="ct-auto-note">
+              <span class="ct-dot ct-auto-dot"></span>
+              <span class="ct-auto-text"></span>
+            </div>
+            <div class="ct-controls" hidden>
+              <div class="ct-temp-row">
+                <span class="field-label">Temperature</span>
+                <span class="ct-kelvin-badge"><span class="ct-dot ct-kelvin-dot"></span><span class="ct-kelvin-value"></span></span>
+              </div>
+              <div class="ct-slider-wrap">
+                <input class="ct-kelvin" type="range" min="2000" max="6500" step="1" aria-label="White Ambiance colour temperature in Kelvin">
+                <div class="ct-scale"><span class="ct-scale-min">Warm · 2000 K</span><span class="ct-scale-max">6500 K · Cool</span></div>
+              </div>
+              <div class="ct-presets" role="group" aria-label="White Ambiance presets"></div>
+              <div class="label ct-bri-label">Brightness</div>
+              <div class="row"><input class="ct-brightness" type="range" min="1" max="100" step="1" aria-label="White Ambiance brightness"><span class="value ct-brightness-value"></span></div>
             </div>
           </div>
           <div class="colour-options" hidden>
@@ -4913,6 +5093,76 @@
           this._renderStatic();
         });
         quickWhitesHost.appendChild(btn);
+      }
+
+      for (const pill of root.querySelectorAll(".ct-mode-pill")) {
+        onActivate(pill, () => {
+          if (this._sending) return;
+          if (pill.dataset.ctMode === "auto") {
+            this._setActiveColorTemp(null);
+          } else if (!this._activeColorTemp()) {
+            const ref = this._ctReferenceStop();
+            this._setActiveColorTemp({
+              kelvin: nearestPlanckianKelvin(ref.rgb, ref.xy),
+              brightness: ref.brightness,
+            });
+          }
+          this._clearError();
+          this._resetDelete();
+          this._renderColorTemp({ preview: true });
+        });
+      }
+      const ctKelvin = $(".ct-kelvin");
+      ctKelvin.addEventListener("input", () => {
+        const cur = this._activeColorTemp();
+        const ref = this._ctReferenceStop();
+        this._setActiveColorTemp({
+          kelvin: Number(ctKelvin.value),
+          brightness: cur ? cur.brightness : ref.brightness,
+        });
+        this._clearError();
+        this._resetDelete();
+        this._renderColorTemp({ preview: true });
+      });
+      const ctBrightness = $(".ct-brightness");
+      ctBrightness.addEventListener("input", () => {
+        const cur = this._activeColorTemp();
+        const ref = this._ctReferenceStop();
+        this._setActiveColorTemp({
+          kelvin: cur ? cur.kelvin : nearestPlanckianKelvin(ref.rgb, ref.xy),
+          brightness: Number(ctBrightness.value),
+        });
+        this._clearError();
+        this._resetDelete();
+        this._renderColorTemp({ preview: true });
+      });
+      const ctPresetsHost = $(".ct-presets");
+      for (const white of QUICK_WHITES) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "quick-white ct-preset";
+        btn.dataset.kelvin = String(white.kelvin);
+        btn.setAttribute("aria-pressed", "false");
+        const dot = document.createElement("i");
+        dot.style.background = white.hex;
+        const nameEl = document.createElement("b");
+        nameEl.textContent = white.name;
+        const tempEl = document.createElement("span");
+        tempEl.textContent = white.temp;
+        btn.append(dot, nameEl, tempEl);
+        onActivate(btn, () => {
+          if (this._sending) return;
+          const cur = this._activeColorTemp();
+          const ref = this._ctReferenceStop();
+          this._setActiveColorTemp({
+            kelvin: white.kelvin,
+            brightness: cur ? cur.brightness : ref.brightness,
+          });
+          this._clearError();
+          this._resetDelete();
+          this._renderColorTemp({ preview: true });
+        });
+        ctPresetsHost.appendChild(btn);
       }
 
       const all = $(".all");
@@ -5157,6 +5407,8 @@
           targetMode = "dynamic";
         }
         this._speed = DEFAULT_SPEED;
+        this._staticColorTemp = null;
+        this._dynamicColorTemp = null;
         this._sceneKey = null;
         this._sceneEntityId = null;
         this._replace = false;
@@ -5174,6 +5426,8 @@
         this._colours = [cloneColourStop(stop), { rgb: shiftHue(stop.rgb, 45), brightness }];
         this._seededDynamicFromStatic = true;
         this._speed = Math.min(1, Math.max(0, Math.round(this._effectSpeed * 100) / 100));
+        this._staticColorTemp = null;
+        this._dynamicColorTemp = null;
         this._isEditEffect = false;
         this._effectKey = null;
         targetMode = "static";
@@ -5684,8 +5938,8 @@
     }
 
     _draftSnap(kind) {
-      if (kind === "static") return JSON.stringify([this._name, this._staticColour, this._applyToAllZones]);
-      if (kind === "dynamic") return JSON.stringify([this._name, this._colours, this._speed, this._applyToAllZones]);
+      if (kind === "static") return JSON.stringify([this._name, this._staticColour, this._staticColorTemp, this._applyToAllZones]);
+      if (kind === "dynamic") return JSON.stringify([this._name, this._colours, this._dynamicColorTemp, this._speed, this._applyToAllZones]);
       if (kind === "smart") return JSON.stringify([this._name, this._smartSlots, this._smartTransition, this._applyToAllZones]);
       return "";
     }
@@ -5709,6 +5963,7 @@
 
     _resetStaticDraft({ keepName = false } = {}) {
       this._staticColour = defaultStaticColour();
+      this._staticColorTemp = null;
       this._applyToAllZones = false;
       const root = this.shadowRoot;
       if (!keepName) {
@@ -5722,6 +5977,7 @@
 
     _resetPaletteDraft({ keepName = false } = {}) {
       this._colours = defaultDynamicStops();
+      this._dynamicColorTemp = null;
       this._speed = DEFAULT_SPEED;
       this._applyToAllZones = false;
       this._scaling = null;
@@ -5817,6 +6073,7 @@
         this._stopPreview(true);
       }
       if (!this._isCreate && this._mode === "static" && mode === "dynamic") {
+        this._dynamicColorTemp = cloneColorTemp(this._staticColorTemp);
         if (this._seededDynamicFromStatic || this._colours.length < 2) {
           const first = cloneColourStop(this._staticColour);
           const second = this._colours[1]
@@ -5826,6 +6083,8 @@
           this._seededDynamicFromStatic = false;
           this._rows();
         }
+      } else if (!this._isCreate && this._mode === "dynamic" && mode === "static") {
+        this._staticColorTemp = cloneColorTemp(this._dynamicColorTemp);
       }
       this._mode = mode;
       if (this._isCreate && (mode === "static" || mode === "dynamic" || mode === "smart")) {
@@ -5858,6 +6117,7 @@
       root.querySelector(".library-section").hidden = mode !== "library";
       root.querySelector(".static-section").hidden = mode !== "static";
       root.querySelector(".palette-section").hidden = mode !== "dynamic";
+      root.querySelector(".ct-section").hidden = mode !== "static" && mode !== "dynamic";
       root.querySelector(".colour-options").hidden = mode !== "static" && mode !== "dynamic";
       const tryHint = root.querySelector(".try-hint");
       if (tryHint) tryHint.textContent = mode === "static" ? "previews colour live" : "previews colours live";
@@ -6532,10 +6792,10 @@
         return JSON.stringify(["library", [...this._selectedKeys].sort()]);
       }
       if (this._mode === "static") {
-        return JSON.stringify(["static", this._name, this._staticColour, this._applyToAllZones]);
+        return JSON.stringify(["static", this._name, this._staticColour, this._staticColorTemp, this._applyToAllZones]);
       }
       if (this._mode === "dynamic") {
-        return JSON.stringify(["dynamic", this._name, this._colours, this._speed, this._applyToAllZones]);
+        return JSON.stringify(["dynamic", this._name, this._colours, this._dynamicColorTemp, this._speed, this._applyToAllZones]);
       }
       if (this._mode === "smart") {
         return JSON.stringify(["smart", this._name, this._smartSlots, this._smartTransition, this._applyToAllZones]);
@@ -6589,12 +6849,91 @@
       }
       const valueEl = root.querySelector(".static-brightness-value");
       if (valueEl) valueEl.textContent = `${brightness}%`;
-      for (const btn of root.querySelectorAll(".quick-white")) {
+      for (const btn of root.querySelectorAll(".quick-white:not(.ct-preset)")) {
         const active = btn.dataset.hex === currentHex;
         btn.classList.toggle("active", active);
         btn.setAttribute("aria-pressed", String(active));
       }
+      this._renderColorTemp({ preview: false });
       this._try();
+    }
+
+    _ctReferenceStop() {
+      return this._mode === "dynamic" ? (this._colours[0] || defaultStaticColour()) : this._staticColour;
+    }
+
+    _activeColorTemp() {
+      return this._mode === "dynamic" ? this._dynamicColorTemp : this._staticColorTemp;
+    }
+
+    _setActiveColorTemp(value) {
+      const next = cloneColorTemp(value);
+      if (this._mode === "dynamic") this._dynamicColorTemp = next;
+      else this._staticColorTemp = next;
+    }
+
+    _renderColorTemp({ preview = false } = {}) {
+      const root = this.shadowRoot;
+      if (!root) return;
+      const ct = this._activeColorTemp();
+      const isCustom = Boolean(ct);
+      for (const pill of root.querySelectorAll(".ct-mode-pill")) {
+        const active = pill.dataset.ctMode === (isCustom ? "custom" : "auto");
+        pill.classList.toggle("active", active);
+        pill.setAttribute("aria-pressed", String(active));
+      }
+      const ref = this._ctReferenceStop();
+      const autoK = nearestPlanckianKelvin(ref.rgb, ref.xy);
+      const autoNote = root.querySelector(".ct-auto-note");
+      if (autoNote) autoNote.hidden = isCustom;
+      const autoDot = root.querySelector(".ct-auto-dot");
+      if (autoDot) autoDot.style.background = hex(kelvinToRgb(autoK));
+      const autoText = root.querySelector(".ct-auto-text");
+      if (autoText) {
+        autoText.textContent = this._mode === "dynamic"
+          ? `Matches first colour (~${autoK} K)`
+          : `Matches colour (~${autoK} K)`;
+      }
+
+      const controls = root.querySelector(".ct-controls");
+      if (controls) controls.hidden = !isCustom;
+      if (isCustom) {
+        const ctHex = hex(kelvinToRgb(ct.kelvin));
+        const minK = Math.min(CT_MIN_KELVIN, ct.kelvin);
+        const maxK = Math.max(CT_MAX_KELVIN, ct.kelvin);
+        const slider = root.querySelector(".ct-kelvin");
+        if (slider) {
+          slider.min = String(minK);
+          slider.max = String(maxK);
+          slider.value = String(ct.kelvin);
+          slider.style.setProperty("--ct-thumb", ctHex);
+          const pct = (k) => `${(((k - minK) / Math.max(1, maxK - minK)) * 100).toFixed(1)}%`;
+          slider.style.background = minK === CT_MIN_KELVIN && maxK === CT_MAX_KELVIN
+            ? ""
+            : `linear-gradient(to right, #ff7b1c 0%, #ff9933 ${pct(2000)}, #ffc987 ${pct(2990)}, #fff3e0 ${pct(3980)}, #ffffff ${pct(4790)}, #d4e8ff ${pct(5690)}, #a6d1ff ${pct(6500)}, #80bfff 100%)`;
+        }
+        const scaleMin = root.querySelector(".ct-scale-min");
+        if (scaleMin) scaleMin.textContent = `Warm · ${minK} K`;
+        const scaleMax = root.querySelector(".ct-scale-max");
+        if (scaleMax) scaleMax.textContent = `${maxK} K · Cool`;
+        const kDot = root.querySelector(".ct-kelvin-dot");
+        if (kDot) kDot.style.background = ctHex;
+        const kVal = root.querySelector(".ct-kelvin-value");
+        if (kVal) kVal.textContent = `${ct.kelvin} K`;
+        for (const btn of root.querySelectorAll(".ct-preset")) {
+          const active = Math.abs(Number(btn.dataset.kelvin) - ct.kelvin) <= 25;
+          btn.classList.toggle("active", active);
+          btn.setAttribute("aria-pressed", String(active));
+        }
+        const briSlider = root.querySelector(".ct-brightness");
+        if (briSlider) {
+          briSlider.value = String(ct.brightness);
+          briSlider.style.accentColor = ctHex;
+        }
+        const briVal = root.querySelector(".ct-brightness-value");
+        if (briVal) briVal.textContent = `${ct.brightness}%`;
+      }
+      if (preview) this._try();
     }
 
     _rows() {
@@ -6660,12 +6999,17 @@
       root.querySelector(".all-value").textContent = `${this._scaling ? all.value : top}%`;
       root.querySelector(".speed").value = String(this._speed);
       root.querySelector(".speed-value").textContent = `${Math.round(this._speed * 100)}%`;
+      this._renderColorTemp({ preview: false });
       this._try();
     }
 
     _serializeColors() {
       if (this._mode === "static") return [cloneColourStop(this._staticColour)];
       return this._colours.map(cloneColourStop);
+    }
+
+    _serializeColorTemp() {
+      return cloneColorTemp(this._activeColorTemp());
     }
 
     _try() {
@@ -6675,12 +7019,18 @@
         return;
       }
       const colors = this._serializeColors();
-      const key = JSON.stringify(colors);
+      const color_temperature = this._serializeColorTemp();
+      const key = JSON.stringify([colors, color_temperature]);
       if (key === this._tried) return;
       this._trial = setTimeout(() => {
         this._tried = key;
         this._previewed = true;
-        this._hass.callWS({ type: `${DOMAIN}/preview_palette`, zone_id: this._zoneId, colors })
+        this._hass.callWS({
+          type: `${DOMAIN}/preview_palette`,
+          zone_id: this._zoneId,
+          colors,
+          color_temperature,
+        })
           .catch((err) => toast(`Couldn't try the colours on the lights: ${errText(err)}`));
       }, 300);
     }
@@ -6825,6 +7175,7 @@
         zone_id: this._zoneId,
         name,
         colors,
+        color_temperature: this._serializeColorTemp(),
         speed: this._mode === "static" ? DEFAULT_SPEED : this._speed,
         apply_to_all_zones: Boolean(this._applyToAllZones),
       };
@@ -6855,7 +7206,7 @@
       this._clearError();
       clearTimeout(this._trial);
       const buttons = this.shadowRoot.querySelectorAll(
-        ".save, .delete, .cancel, .tab, .new-kind-bar .split-pill, .library-selected-chip, .static-colour-input, .static-brightness, .quick-white, .effect-reset, .copy-scene, .smart-add, .smart-library-retry, .smart-templates .chip, .smart-transition, .smart-slots input, .smart-slots select, .smart-slots button, .apply-all input",
+        ".save, .delete, .cancel, .tab, .new-kind-bar .split-pill, .library-selected-chip, .static-colour-input, .static-brightness, .quick-white, .ct-mode-pill, .ct-kelvin, .ct-brightness, .effect-reset, .copy-scene, .smart-add, .smart-library-retry, .smart-templates .chip, .smart-transition, .smart-slots input, .smart-slots select, .smart-slots button, .apply-all input",
       );
       for (const b of buttons) b.disabled = true;
       let sentOk = false;

@@ -153,12 +153,41 @@
       { entity_id: "select.away_mode", state: "Evening only", attributes: { friendly_name: "Away mode", options: ["Evening only", "All day", "Manual"] } },
     ].map((s) => [s.entity_id, s]));
 
-    const rgbToMockXy = ([r, g, b]) => {
-      const x = 0.4124 * r + 0.3576 * g + 0.1805 * b;
-      const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      const z = 0.0193 * r + 0.1192 * g + 0.9505 * b;
+    const rgbToMockXy = ([r0, g0, b0]) => {
+      if (r0 + g0 + b0 === 0) return [0, 0];
+      const lin = (c) => {
+        const v = c / 255;
+        return v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92;
+      };
+      const r = lin(r0);
+      const g = lin(g0);
+      const b = lin(b0);
+      const x = 0.664511 * r + 0.154324 * g + 0.162028 * b;
+      const y = 0.283881 * r + 0.668433 * g + 0.047685 * b;
+      const z = 0.000088 * r + 0.072310 * g + 0.986039 * b;
       const sum = x + y + z;
-      return sum > 0 ? [Number((x / sum).toFixed(4)), Number((y / sum).toFixed(4))] : [0.3127, 0.329];
+      return sum > 0 ? [Number((x / sum).toFixed(3)), Number((y / sum).toFixed(3))] : [0, 0];
+    };
+    const mockCt = (mirek, brightness) => ({
+      kelvin: Math.floor(1_000_000 / mirek),
+      mirek,
+      brightness,
+    });
+    const parseMockCt = (raw) => {
+      if (raw === undefined || raw === null) return null;
+      if (
+        typeof raw !== "object"
+        || Array.isArray(raw)
+        || !Number.isInteger(raw.kelvin)
+        || raw.kelvin < 1500
+        || raw.kelvin > 9000
+        || !Number.isInteger(raw.brightness)
+        || raw.brightness < 1
+        || raw.brightness > 100
+      ) {
+        throw { code: "invalid_format", message: "Invalid color_temperature" };
+      }
+      return mockCt(Math.floor(1_000_000 / raw.kelvin), raw.brightness);
     };
 
     const PALETTE_CATEGORY_GROUPS = [
@@ -257,23 +286,24 @@
         slots: BUILTIN_SMART_SLOTS.natures_colours,
       },
       ...[
-        ["energize", "Energize", "mdi:lightning-bolt", [[214, 232, 255]], [100], null],
-        ["concentrate", "Concentrate", "mdi:white-balance-sunny", [[255, 240, 214]], [100], null],
-        ["read", "Read", "mdi:book-open-variant", [[255, 206, 150]], [95], null],
-        ["relax", "Relax", "mdi:sofa", [[255, 165, 80]], [56], null],
-        ["dimmed", "Dimmed", "mdi:brightness-4", [[255, 152, 62]], [30], null],
-        ["nightlight", "Nightlight", "mdi:weather-night", [[255, 92, 34]], [5], [[0.561, 0.4042]]],
-        ["bright", "Bright", "mdi:brightness-7", [[255, 224, 178]], [100], null],
-        ["rest", "Rest", "mdi:candle", [[255, 148, 66]], [40], [[0.561, 0.4042]]],
-        ["cool_bright", "Cool bright", "mdi:white-balance-sunny", [[238, 244, 255]], [100], null],
-        ["daylight_bright", "Daylight bright", "mdi:weather-sunny", [[214, 232, 255]], [100], null],
-      ].map(([key, name, icon, rgb_colors, brightness, xy_colors]) => ({
+        ["energize", "Energize", "mdi:lightning-bolt", [[214, 232, 255]], [100], null, 156],
+        ["concentrate", "Concentrate", "mdi:white-balance-sunny", [[255, 240, 214]], [100], null, 233],
+        ["read", "Read", "mdi:book-open-variant", [[255, 206, 150]], [95], null, 346],
+        ["relax", "Relax", "mdi:sofa", [[255, 165, 80]], [56], null, 447],
+        ["dimmed", "Dimmed", "mdi:brightness-4", [[255, 152, 62]], [30], null, 370],
+        ["nightlight", "Nightlight", "mdi:weather-night", [[255, 92, 34]], [5], [[0.561, 0.4042]], 500],
+        ["bright", "Bright", "mdi:brightness-7", [[255, 224, 178]], [100], null, 370],
+        ["rest", "Rest", "mdi:candle", [[255, 148, 66]], [40], [[0.561, 0.4042]], 500],
+        ["cool_bright", "Cool bright", "mdi:white-balance-sunny", [[238, 244, 255]], [100], null, 250],
+        ["daylight_bright", "Daylight bright", "mdi:weather-sunny", [[214, 232, 255]], [100], null, 153],
+      ].map(([key, name, icon, rgb_colors, brightness, xy_colors, mirek]) => ({
         key,
         kind: "standard",
         name,
         icon,
         rgb_colors,
         brightness,
+        color_temperature: mockCt(mirek, brightness[0]),
         ...(xy_colors ? { xy_colors } : {}),
       })),
       ...[
@@ -372,18 +402,19 @@
         });
       }
       const standard = [
-        ["energize", "Energize", "mdi:lightning-bolt", [[214, 232, 255]], [100], null],
-        ["concentrate", "Concentrate", "mdi:white-balance-sunny", [[255, 240, 214]], [100], null],
-        ["read", "Read", "mdi:book-open-variant", [[255, 206, 150]], [95], null],
-        ["relax", "Relax", "mdi:sofa", [[255, 165, 80]], [56], null],
-        ["dimmed", "Dimmed", "mdi:brightness-4", [[255, 152, 62]], [30], null],
-        ["nightlight", "Nightlight", "mdi:weather-night", [[255, 92, 34]], [5], [[0.561, 0.4042]]],
+        ["energize", "Energize", "mdi:lightning-bolt", [[214, 232, 255]], [100], null, 156],
+        ["concentrate", "Concentrate", "mdi:white-balance-sunny", [[255, 240, 214]], [100], null, 233],
+        ["read", "Read", "mdi:book-open-variant", [[255, 206, 150]], [95], null, 346],
+        ["relax", "Relax", "mdi:sofa", [[255, 165, 80]], [56], null, 447],
+        ["dimmed", "Dimmed", "mdi:brightness-4", [[255, 152, 62]], [30], null, 370],
+        ["nightlight", "Nightlight", "mdi:weather-night", [[255, 92, 34]], [5], [[0.561, 0.4042]], 500],
       ];
-      for (const [key, name, icon, rgb_colors, brightness, xy_colors] of standard) {
+      for (const [key, name, icon, rgb_colors, brightness, xy_colors, mirek] of standard) {
         list.push({
           key, kind: "standard", name, icon,
           scene_entity_id: `scene.${prefix}_${key}`,
           rgb_colors, brightness,
+          color_temperature: mockCt(mirek, brightness[0]),
           ...(xy_colors ? { xy_colors } : {}),
         });
       }
@@ -936,6 +967,7 @@
           const xy_colors = msg.colors.map((c) => (Array.isArray(c.xy) && c.xy.length === 2 ? [...c.xy] : rgbToMockXy(c.rgb)));
           const brightness = msg.colors.map((c) => Math.min(100, Math.max(1, Math.round(Number(c.brightness) || 70))));
           const speed = typeof msg.speed === "number" ? Math.min(1, Math.max(0, msg.speed)) : 0.63;
+          const color_temperature = parseMockCt(msg.color_temperature);
           let paletteId = msg.palette_id;
           if (paletteId) {
             const existing = zone.scenes.find((s) => s.key === paletteId && s.kind === "palette" && s.source === "custom");
@@ -956,6 +988,10 @@
               existing.xy_colors = JSON.parse(JSON.stringify(xy_colors));
               existing.brightness = [...brightness];
               existing.speed = speed;
+              if ("color_temperature" in msg) {
+                if (color_temperature) existing.color_temperature = { ...color_temperature };
+                else delete existing.color_temperature;
+              }
             } else {
               targetZone.scenes.push({
                 key: paletteId,
@@ -968,6 +1004,7 @@
                 xy_colors: JSON.parse(JSON.stringify(xy_colors)),
                 brightness: [...brightness],
                 speed,
+                ...(color_temperature ? { color_temperature: { ...color_temperature } } : {}),
               });
             }
             const zoneCustoms = customPalettesByZone.get(String(targetZone.zone_id)) || [];
@@ -1137,7 +1174,11 @@
           setTimeout(window.publishShared, 0);
           return null;
         }
-        if (msg.type === "zha_scenes/preview_palette" || msg.type === "zha_scenes/end_preview") {
+        if (msg.type === "zha_scenes/preview_palette") {
+          parseMockCt(msg.color_temperature);
+          return null;
+        }
+        if (msg.type === "zha_scenes/end_preview") {
           return null;
         }
         if (msg.type === "zha_scenes/save_captured_scene") {

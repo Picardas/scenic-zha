@@ -109,6 +109,7 @@ from .models import (
     SMART_SCENE_KEYS,
     ActivationSource,
     CapturedScene,
+    ColorTemperature,
     EffectColorChip,
     EffectSettings,
     HueEffect,
@@ -135,6 +136,7 @@ from .protocol import (
     deciseconds,
     hue_effect_payload,
     level_from_percent,
+    nearest_planckian_mireds,
 )
 from .routine_warnings import collect_routine_warnings, sync_routine_repair_issues
 from .smart_scenes import (
@@ -954,6 +956,7 @@ class ZhaScenesManager:
         zone_id: str,
         colors: list[PaletteColor],
         *,
+        color_temperature: ColorTemperature | None = None,
         owner: object | None = None,
         context: Context | None = None,
     ) -> None:
@@ -987,6 +990,7 @@ class ZhaScenesManager:
                 source=PaletteSource.CUSTOM,
                 colors=colors,
                 speed=DEFAULT_SPEED,
+                color_temperature=color_temperature,
             )
             targets = assign_targets(lamps, zone.clusters, preview_palette)
             dynamic_lamps = [lamp for lamp in lamps if lamp.kind is LampKind.DYNAMIC]
@@ -1882,10 +1886,10 @@ class ZhaScenesManager:
         if lamp.kind in (LampKind.DYNAMIC, LampKind.COLOR):
             data[ATTR_XY_COLOR] = target.xy
         elif lamp.kind is LampKind.COLOR_TEMP:
-            if target.mirek:
-                data[ATTR_COLOR_TEMP_KELVIN] = color_temperature_mired_to_kelvin(target.mirek)
-            else:
-                data[ATTR_XY_COLOR] = target.xy
+            mireds = target.mirek or nearest_planckian_mireds(
+                target.xy, lamp.min_mireds, lamp.max_mireds
+            )
+            data[ATTR_COLOR_TEMP_KELVIN] = color_temperature_mired_to_kelvin(mireds)
         if transition is not None:
             data[ATTR_TRANSITION] = transition
         await self.hass.services.async_call(
@@ -2509,7 +2513,11 @@ class ZhaScenesManager:
             data[ATTR_BRIGHTNESS] = _ha_brightness(content.level)
             data[ATTR_TRANSITION] = transition / 10
             if content.xy is not None:
-                data[ATTR_XY_COLOR] = content.xy
+                if lamp.kind is LampKind.COLOR_TEMP:
+                    mireds = nearest_planckian_mireds(content.xy, lamp.min_mireds, lamp.max_mireds)
+                    data[ATTR_COLOR_TEMP_KELVIN] = color_temperature_mired_to_kelvin(mireds)
+                else:
+                    data[ATTR_XY_COLOR] = content.xy
             elif content.mireds is not None:
                 data[ATTR_COLOR_TEMP_KELVIN] = color_temperature_mired_to_kelvin(content.mireds)
         try:

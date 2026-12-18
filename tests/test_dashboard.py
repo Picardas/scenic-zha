@@ -597,6 +597,7 @@ async def test_config_all_five_scene_kinds_and_swatches(
         entry.runtime_data.palettes["savanna_sunset"].colors
     )
     assert scenes["custom:zero_ct"]["rgb_colors"] == [[255, 167, 88]]
+    assert "color_temperature" not in scenes["custom:zero_ct"]
 
     # Every swatch channel in 0..255 and brightness in 1..100.
     for scene in scenes.values():

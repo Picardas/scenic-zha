@@ -86,6 +86,11 @@ _ZCL_MAX_XY = 0xFEFF
 # Kelvin where the cubic splines of the Planckian locus (Kang et al. 2002) change
 _LOCUS_SPLIT = 4000
 _LOCUS_WARM_SPLIT = 2222
+DEFAULT_MIN_MIREDS: Final = 153
+DEFAULT_MAX_MIREDS: Final = 500
+_PLANCKIAN_MIN_MIREDS: Final = 40
+_PLANCKIAN_MAX_MIREDS: Final = 600
+_PLANCKIAN_COARSE_STEP: Final = 8
 
 # D65 white point and Philips Hue Gamut C triangle vertices (R, G, B)
 WHITE_D65: Final = (0.3127, 0.3290)
@@ -237,6 +242,45 @@ def planckian_xy(mireds: float) -> tuple[float, float]:
     else:
         y = 3.0817580 * x**3 - 5.87338670 * x**2 + 3.75112997 * x - 0.37001483
     return x, y
+
+
+def _cie1960_uv(x: float, y: float) -> tuple[float, float]:
+    """Return CIE 1960 UCS `(u, v)` coordinates for chromaticity `(x, y)`."""
+    denom = -2.0 * x + 12.0 * y + 3.0
+    if denom <= 0.0:
+        return (0.0, 0.0)
+    return (4.0 * x / denom, 6.0 * y / denom)
+
+
+def nearest_planckian_mireds(
+    xy: tuple[float, float],
+    min_mireds: int | None = None,
+    max_mireds: int | None = None,
+) -> int:
+    """
+    Return the integer mired on the Planckian locus closest to `xy` in CIE 1960 UCS.
+
+    :param xy: Target CIE 1931 xy colour.
+    :param min_mireds: Coolest lower mired bound; defaults to 153.
+    :param max_mireds: Warmest upper mired bound; defaults to 500.
+    """
+    lo_raw = DEFAULT_MIN_MIREDS if min_mireds is None or min_mireds <= 0 else min_mireds
+    hi_raw = DEFAULT_MAX_MIREDS if max_mireds is None or max_mireds <= 0 else max_mireds
+    lo = max(_PLANCKIAN_MIN_MIREDS, min(_PLANCKIAN_MAX_MIREDS, lo_raw))
+    hi = max(lo, min(_PLANCKIAN_MAX_MIREDS, hi_raw))
+    u0, v0 = _cie1960_uv(xy[0], xy[1])
+
+    def _dist_sq(mireds: int) -> float:
+        u, v = _cie1960_uv(*planckian_xy(mireds))
+        return (u - u0) ** 2 + (v - v0) ** 2
+
+    coarse = list(range(lo, hi + 1, _PLANCKIAN_COARSE_STEP))
+    if coarse[-1] != hi:
+        coarse.append(hi)
+    best = min(coarse, key=_dist_sq)
+    fine_lo = max(lo, best - _PLANCKIAN_COARSE_STEP)
+    fine_hi = min(hi, best + _PLANCKIAN_COARSE_STEP)
+    return min(range(fine_lo, fine_hi + 1), key=_dist_sq)
 
 
 def zcl_frame(
