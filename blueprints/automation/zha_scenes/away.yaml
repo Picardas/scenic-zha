@@ -18,47 +18,47 @@ blueprint:
           filter:
             - integration: zha_scenes
               domain: select
-    mimic_scene:
-      name: Scene
-      description: Scene for each room. Rooms without it are skipped.
-      default: Natural light
-      selector:
-        state:
-          entity_id: sensor.zha_scenes_scenes
-          hide_states:
-            - unavailable
-            - unknown
-    sunset_offset:
-      name: Offset from sunset
-      description: Start relative to sunset (negative = before).
-      default:
-        hours: -1
-        minutes: 0
-        seconds: 0
-      selector:
-        duration:
-          mode: offset
-    bedtime:
-      name: Stop time
-      description: When to fade off and stop. Times before 05:00 count as after midnight.
-      default: "23:00:00"
-      selector:
-        time: {}
-    away_delay_minutes:
-      name: Delay after leaving
-      description: Minutes everyone must be away before starting.
-      default: 30
-      selector:
-        number:
-          min: 1
-          max: 120
-          step: 1
-          unit_of_measurement: min
-          mode: slider
     advanced:
       name: Advanced
       collapsed: true
       input:
+        mimic_scene:
+          name: Scene
+          description: Scene for each room. Rooms without it are skipped.
+          default: Natural light
+          selector:
+            state:
+              entity_id: sensor.zha_scenes_scenes
+              hide_states:
+                - unavailable
+                - unknown
+        sunset_offset:
+          name: Offset from sunset
+          description: Start relative to sunset (negative = before).
+          default:
+            hours: 1
+            minutes: 0
+            seconds: 0
+          selector:
+            duration:
+              mode: offset
+        bedtime:
+          name: Stop time
+          description: When to fade off and stop. Times before 05:00 count as after midnight.
+          default: "23:00:00"
+          selector:
+            time: {}
+        away_delay_minutes:
+          name: Delay after leaving
+          description: Minutes everyone must be away before starting.
+          default: 10
+          selector:
+            number:
+              min: 1
+              max: 120
+              step: 1
+              unit_of_measurement: min
+              mode: slider
         mimic_min_minutes:
           name: Min minutes per room
           description: Shortest time before switching rooms.
@@ -195,7 +195,7 @@ actions:
           -1
         {%- else -%}
           {%- set elapsed = as_timestamp(now()) - as_timestamp(states[presence_entity].last_changed) -%}
-          {%- set delay_sec = away_delay_minutes | int(30) * 60 -%}
+          {%- set delay_sec = away_delay_minutes | int(10) * 60 -%}
           {{ [(delay_sec - elapsed) | round(0, 'ceil') | int, 0] | max }}
         {%- endif -%}
   - if:

@@ -882,6 +882,9 @@
     },
     "invalid_event_type": {
       "message": "\"{event_type}\" is geen geldige eigen gebeurtenisnaam of is gereserveerd door Home Assistant."
+    },
+    "scene_not_found": {
+      "message": "Scène \"{scene}\" bestaat niet voor deze kamer."
     }
   },
   "services": {
@@ -889,6 +892,36 @@
       "name": "Activeren",
       "description": "Start een scène. Je kunt helderheid, overgang, snelheid of effectkleuren aanpassen.",
       "fields": {
+        "speed": {
+          "name": "Snelheid",
+          "description": "Animatiesnelheid, 0–1. Alleen voor dynamische scènes en effecten."
+        },
+        "brightness": {
+          "name": "Helderheid",
+          "description": "Helderheid voor alle lampen, 1–255."
+        },
+        "transition": {
+          "name": "Overgang",
+          "description": "Duur van de overgang naar de scène."
+        },
+        "dynamic": {
+          "name": "Dynamisch",
+          "description": "Laat de kleuren bewegen. Uit toont ze stilstaand."
+        },
+        "color_preset": {
+          "name": "Kleurvoorinstelling",
+          "description": "Kleurvoorinstelling voor effecten, 1–4."
+        }
+      }
+    },
+    "activate_scene": {
+      "name": "Scène activeren",
+      "description": "Start een scène uit de ZHA Scenes-bibliotheek of van deze kamer, ook als deze niet aan die kamer is toegevoegd.",
+      "fields": {
+        "scene": {
+          "name": "Scène",
+          "description": "Naam of sleutel van de scène uit de ZHA Scenes-bibliotheek of deze kamer."
+        },
         "speed": {
           "name": "Snelheid",
           "description": "Animatiesnelheid, 0–1. Alleen voor dynamische scènes en effecten."

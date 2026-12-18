@@ -1708,18 +1708,18 @@ async def test_away_sunset_positive_offset_lengthening_days_starts_mimic(
 
 
 @pytest.mark.parametrize(
-    ("filename", "has_switches", "scene_input"),
+    ("filename", "has_switches", "scene_input", "scene_in_advanced"),
     [
-        ("evening_lights.yaml", True, "scene"),
-        ("coming_home.yaml", True, "scene"),
-        ("leaving_home.yaml", True, None),
-        ("bedtime.yaml", True, "nightlight_scene"),
-        ("wake_up.yaml", False, "after_wake"),
-        ("away.yaml", False, "mimic_scene"),
+        ("evening_lights.yaml", True, "scene", False),
+        ("coming_home.yaml", True, "scene", False),
+        ("leaving_home.yaml", True, None, False),
+        ("bedtime.yaml", True, "nightlight_scene", False),
+        ("wake_up.yaml", False, "after_wake", False),
+        ("away.yaml", False, "mimic_scene", True),
     ],
 )
 def test_all_routine_blueprints_validate_against_schema(
-    filename: str, has_switches: bool, scene_input: str | None
+    filename: str, has_switches: bool, scene_input: str | None, scene_in_advanced: bool
 ) -> None:
     """Every routine blueprint validates against AUTOMATION_BLUEPRINT_SCHEMA."""
     raw = yaml_util.load_yaml(str(AUTO_BP_DIR / filename))
@@ -1732,12 +1732,23 @@ def test_all_routine_blueprints_validate_against_schema(
     )
     assert ("switches" in blueprint.inputs) is has_switches
     top_inputs = raw["blueprint"]["input"]
+    adv_inputs = top_inputs["advanced"]["input"]
     assert "switches" not in top_inputs
-    assert ("switches" in top_inputs["advanced"]["input"]) is has_switches
+    assert ("switches" in adv_inputs) is has_switches
     if scene_input is not None:
         assert scene_input in blueprint.inputs
-        assert scene_input in top_inputs
-        assert scene_input not in top_inputs["advanced"]["input"]
+        assert (scene_input in adv_inputs) is scene_in_advanced
+        assert (scene_input in top_inputs) is (not scene_in_advanced)
+    if filename == "away.yaml":
+        assert [k for k in top_inputs if k != "advanced"] == ["mimic_zones"]
+        for key in ("mimic_scene", "sunset_offset", "bedtime", "away_delay_minutes"):
+            assert key in adv_inputs
+        assert adv_inputs["mimic_scene"]["default"] == "Natural light"
+        assert adv_inputs["sunset_offset"]["default"] == {"hours": 1, "minutes": 0, "seconds": 0}
+        assert adv_inputs["bedtime"]["default"] == "23:00:00"
+        assert adv_inputs["away_delay_minutes"]["default"] == 10
+    if filename == "bedtime.yaml":
+        assert adv_inputs["nightlight_auto_off"]["default"] is True
 
 
 async def test_coming_home_switches_respect_dark_window_and_empty_zones(
@@ -3306,3 +3317,82 @@ async def test_bedtime_custom_nightlight_scene_and_hold_check(
     await _trigger(hass, "automation.bedtime_blank")
     assert len(activate_calls) == 2
     assert len(log_calls) == 1
+
+
+async def test_bedtime_nightlight_auto_off_disabled_leaves_nightlight_on(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """With nightlight_auto_off off, nightlight rooms stay lit past Nightlight time."""
+    await hass.config.async_set_time_zone("UTC")
+    start_dt = datetime(2026, 12, 18, 22, 49, 0, tzinfo=UTC)
+    events = _capture_routine_events(hass)
+    off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+    switch_off_calls = async_mock_service(hass, SWITCH_DOMAIN, SERVICE_TURN_OFF)
+    activate_calls = _mock_stateful_activate(
+        hass,
+        {
+            "scene.bedroom_nightlight": (
+                "select.bedroom_scene",
+                "light.bedroom",
+                "bedroom",
+                "nightlight",
+            )
+        },
+    )
+
+    freezer.move_to(start_dt)
+    hass.states.async_set("zone.home", "1")
+    hass.states.async_set("light.living", STATE_ON)
+    hass.states.async_set("switch.accent_lamp", STATE_ON)
+    _set_zone(
+        hass,
+        "select.bedroom_scene",
+        "light.bedroom",
+        "bedroom",
+        light_state=STATE_ON,
+        scene_key="relax",
+        keys=("nightlight", "relax"),
+        friendly_name="Bedroom",
+    )
+
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "bedtime.yaml",
+                f"{DOMAIN}/bedtime.yaml",
+                "bedtime_stay_lit",
+                "Bedtime Stay Lit",
+                {
+                    "bedtime": "23:00:00",
+                    "weekdays": ["fri"],
+                    "lights": ["light.living"],
+                    "nightlight_zones": ["select.bedroom_scene"],
+                    "nightlight_scene": "Nightlight",
+                    "switches": ["switch.accent_lamp"],
+                    "fade_minutes": 10,
+                    "nightlight_auto_off": False,
+                    "nightlight_minutes": 20,
+                },
+            ),
+        ],
+    )
+
+    # 22:50: fade starts -> light.living fades off; +1s activates scene.bedroom_nightlight.
+    await _advance(hass, freezer, timedelta(minutes=1))
+    await _advance(hass, freezer, timedelta(seconds=1))
+    assert len(off_calls) == 1
+    assert off_calls[0].data == {ATTR_ENTITY_ID: ["light.living"], "transition": 600}
+    assert len(activate_calls) == 1
+    assert activate_calls[0].data == {ATTR_ENTITY_ID: ["scene.bedroom_nightlight"], "transition": 5}
+
+    # +10m: Bedtime reached -> switches turn off, lights_off & finished fire immediately.
+    await _advance(hass, freezer, timedelta(minutes=10))
+    assert len(switch_off_calls) == 1
+    assert [e.data["phase"] for e in events] == ["started", "lights_off", "finished"]
+    assert hass.states.get("light.bedroom").state == STATE_ON
+
+    # +30m (well past nightlight_minutes: 20): light.bedroom is still not turned off.
+    await _advance(hass, freezer, timedelta(minutes=30))
+    assert len(off_calls) == 1
+    assert hass.states.get("light.bedroom").state == STATE_ON

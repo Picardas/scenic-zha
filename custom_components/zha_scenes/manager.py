@@ -12,7 +12,7 @@ from functools import partial
 import logging
 import math
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from homeassistant.components.automation import EVENT_AUTOMATION_RELOADED
 from homeassistant.components.light import (
@@ -169,6 +169,11 @@ STORE_KEY_CUSTOM_SMART_SCENES = "fork_smart_scenes"
 _MIN_ANIMATED_COLORS = 2
 # empty zone used to evaluate built-in smart scene schedules without zone overrides
 _DEFAULT_ZONE = ZoneConfig(group_id=None, entity_id="")
+# canonical English fallbacks for routine/dimmer display names when HA runs in another locale
+_ENGLISH_SCENE_ALIASES: Final[dict[str, str]] = {
+    "natural light": "natural_light",
+    "nightlight": "nightlight",
+}
 
 
 class _Unset(Enum):
@@ -1216,6 +1221,37 @@ class ZhaScenesManager:
             return SceneKind.EFFECT
         if key in self.palettes:
             return SceneKind.PALETTE
+        return None
+
+    @callback
+    def resolve_scene_key(self, zone: ZoneConfig | None, scene: str) -> str | None:
+        """
+        Resolve a scene key or display name into a canonical key for `zone` (or shared library).
+
+        Checks canonical keys first, then zone-offered and saved labels (exact before
+        case-insensitive), then shared library labels, and finally English aliases.
+        """
+        raw = scene.strip()
+        if not raw:
+            return None
+        if self.resolve_scene_kind(zone, raw) is not None:
+            return raw
+        raw_folded = raw.casefold()
+        sources: tuple[Iterable[tuple[str, str]], ...] = (
+            (
+                ((item.key, item.label) for item in self.zone_ordered_scenes(zone)),
+                ((captured.key, captured.name) for captured in zone.captured_scenes),
+            )
+            if zone is not None
+            else ()
+        ) + (((key, label) for _kind, key, label in self.available_scene_options()),)
+        for pairs in sources:
+            if (match := _match_scene_label(pairs, raw, raw_folded)) is not None:
+                return match
+        if (alias := _ENGLISH_SCENE_ALIASES.get(raw_folded)) is not None and (
+            self.resolve_scene_kind(zone, alias) is not None
+        ):
+            return alias
         return None
 
     @callback
@@ -2564,6 +2600,17 @@ class ZhaScenesManager:
             if (kelvin := self._corrections.get(lamp.ieee)) is not None:
                 mireds = corrected_mireds(mireds, lamp.max_mireds, 1_000_000 / kelvin)
         return StaticSceneContent(level, mireds)
+
+
+def _match_scene_label(pairs: Iterable[tuple[str, str]], raw: str, raw_folded: str) -> str | None:
+    """Return the key matching `raw` exactly, or the first case-insensitive match."""
+    folded_match: str | None = None
+    for key, label in pairs:
+        if label == raw:
+            return key
+        if folded_match is None and label.casefold() == raw_folded:
+            folded_match = key
+    return folded_match
 
 
 def _kept_uniform_level(

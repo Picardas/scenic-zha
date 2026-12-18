@@ -68,10 +68,12 @@ custom_components/zha_scenes/
                       corrections
   scene.py            one scene entity per smart/standard/saved scene, effect and palette offered
   select.py           one select entity per zone
-  sensor.py           hub enum catalog sensor (`sensor.zha_scenes_scenes`) for routine blueprint pickers
+  sensor.py           hub enum catalog sensors (`sensor.zha_scenes_scenes` for routine pickers and
+                      `sensor.zha_scenes_library` for the full library)
   switch.py           one dynamic playback switch per zone
   routine_warnings.py proactive missing-scene checks for routine blueprints and Home Assistant Repairs sync
-  services.py         `activate` on scene entities, `rewrite_scenes` on select entities, `fire_routine_event`
+  services.py         `activate` on scene entities, `activate_scene` and `rewrite_scenes` on select
+                      entities, `fire_routine_event`
   dashboard_store.py  store key `fork_dashboard` layout and linked automation parsing and normalization
   dashboard.py        static frontend assets, umbrella detection, WS API
   icons.json          entity and service icon mappings
@@ -108,12 +110,13 @@ effect's `color_preset` (1 to 4). The scene entities follow the library and the 
 of scenes a zone no longer offers are removed, also from the entity registry. Every `ZoneScene`
 (`scene.py`) exposes an unrecorded `scene_key` attribute so routine blueprints can resolve custom
 scenes across all selected zones. Each zone's `ZoneSceneSelect`
-(`select.py`) also exposes three read-only metadata attributes so routine blueprints only need a single
-`select` entity per zone: `light_entity_id` (resolved from `ZhaScenesManager.zone_light_entity_id`, omitted
-when `None`), `scene_key` (canonical language-independent `ZoneStateRecord.active_key`, omitted when
-`None`), and `scene_entities` (`{key: entity_id}` mapping built from the entity registry for offered
-enabled scenes, omitting disabled entities, omitted when empty and listed in `_unrecorded_attributes` to
-avoid Recorder bloat). The select listens to `entity_registry_updated` scoped to this zone's own
+(`select.py`) also exposes read-only metadata attributes so routine and remote blueprints only need a
+single `select` entity per zone: `light_entity_id` (resolved from `ZhaScenesManager.zone_light_entity_id`,
+omitted when `None`), `scene_key` (canonical language-independent `ZoneStateRecord.active_key`, omitted
+when `None`), `active_scene` (display name of `ZoneStateRecord.active_key`, even when unoffered and the
+select state is `unknown`), and `scene_entities` (`{key: entity_id}` mapping built from the entity registry
+for offered enabled scenes, omitting disabled entities, omitted when empty and listed in
+`_unrecorded_attributes` to avoid Recorder bloat). The select listens to `entity_registry_updated` scoped to this zone's own
 `zha_scenes` scene entities (by cached entity ID or `{unique_id}_` unique-id prefix) and the zone's
 light entity so renames, enable/disable toggles and platform setup stay current without writing state for
 unrelated domains or other zones. The **Dynamic playback**

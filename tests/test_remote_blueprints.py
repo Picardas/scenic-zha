@@ -8,32 +8,39 @@ import shutil
 from typing import Any
 from unittest.mock import patch
 
-from homeassistant.components.automation.config import async_validate_config_item
+from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
+from homeassistant.components.automation.config import (
+    AUTOMATION_BLUEPRINT_SCHEMA,
+    async_validate_config_item,
+)
+from homeassistant.components.blueprint.models import Blueprint
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
 )
-from homeassistant.components.select import (
-    ATTR_OPTION,
-    DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_OPTION,
-)
 from homeassistant.components.zha.helpers import get_zha_data
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON
+from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
+from homeassistant.util import yaml as yaml_util
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 from zhaquirks.philips import PhilipsRwlRemoteCluster
 from zhaquirks.philips.rdm002 import PhilipsRDM002
 
-from custom_components.zha_scenes.const import DOMAIN
+from custom_components.zha_scenes.const import (
+    ATTR_SCENE,
+    ATTR_SCENE_KEY,
+    DOMAIN,
+    SERVICE_ACTIVATE_SCENE,
+)
+from custom_components.zha_scenes.select import ATTR_ACTIVE_SCENE
 
-from .common import AUTO_BP_DIR, setup_blueprint_automations
+from .common import AUTO_BP_DIR, SELECT, setup_blueprint_automations
 
 pytestmark = pytest.mark.usefixtures("cleanup_automations")
 
@@ -202,6 +209,9 @@ DIMMER_OPTIONS = ["Natural light", "Nature's colours", "Cool bright", "Prism"]
 async def _setup_dimmer_automation(
     hass: HomeAssistant,
     extra_inputs: dict[str, Any] | None = None,
+    *,
+    scene_select: str = DIMMER_SELECT,
+    mock_activate: bool = True,
 ) -> dict[str, list[ServiceCall]]:
     """Validate and set up the Hue Dimmer blueprint automation with mocked ZHA triggers."""
     zha_entry = MockConfigEntry(domain="zha")
@@ -228,18 +238,20 @@ async def _setup_dimmer_automation(
                 "Living Room Dimmer",
                 {
                     "dimmer": dimmer_device.id,
-                    "scene_select": DIMMER_SELECT,
+                    "scene_select": scene_select,
                     **(extra_inputs or {}),
                 },
             )
         ],
     )
 
-    return {
-        "select": async_mock_service(hass, SELECT_DOMAIN, SERVICE_SELECT_OPTION),
+    calls: dict[str, list[ServiceCall]] = {
         "on": async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON),
         "off": async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF),
     }
+    if mock_activate:
+        calls["activate_scene"] = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
+    return calls
 
 
 async def _fire_dimmer(hass: HomeAssistant, command: str) -> None:
@@ -260,10 +272,10 @@ async def test_hue_dimmer_blueprint_cycles_and_resets_after_off(hass: HomeAssist
 
     # Off + On -> starts at option 0 using light_entity_id rather than advancing from old state.
     await _fire_dimmer(hass, "on_short_release")
-    assert len(calls["select"]) == 1
-    assert calls["select"][-1].data == {
+    assert len(calls["activate_scene"]) == 1
+    assert calls["activate_scene"][-1].data == {
         ATTR_ENTITY_ID: [DIMMER_SELECT],
-        ATTR_OPTION: "Natural light",
+        ATTR_SCENE: "Natural light",
     }
 
     # Light is now on Natural light; pressing On steps through scenes and wraps to 0.
@@ -274,7 +286,7 @@ async def test_hue_dimmer_blueprint_cycles_and_resets_after_off(hass: HomeAssist
         {"options": DIMMER_OPTIONS, "light_entity_id": DIMMER_LIGHT},
     )
     await _fire_dimmer(hass, "on_short_release")
-    assert calls["select"][-1].data[ATTR_OPTION] == "Nature's colours"
+    assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Nature's colours"
 
     hass.states.async_set(
         DIMMER_SELECT,
@@ -282,7 +294,7 @@ async def test_hue_dimmer_blueprint_cycles_and_resets_after_off(hass: HomeAssist
         {"options": DIMMER_OPTIONS, "light_entity_id": DIMMER_LIGHT},
     )
     await _fire_dimmer(hass, "on_double_press")
-    assert calls["select"][-1].data[ATTR_OPTION] == "Prism"
+    assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Prism"
 
     hass.states.async_set(
         DIMMER_SELECT,
@@ -290,7 +302,7 @@ async def test_hue_dimmer_blueprint_cycles_and_resets_after_off(hass: HomeAssist
         {"options": DIMMER_OPTIONS, "light_entity_id": DIMMER_LIGHT},
     )
     await _fire_dimmer(hass, "on_short_release")
-    assert calls["select"][-1].data[ATTR_OPTION] == "Natural light"
+    assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Natural light"
 
     # Long release jumps straight back to first scene even when already mid-cycle.
     hass.states.async_set(
@@ -299,7 +311,7 @@ async def test_hue_dimmer_blueprint_cycles_and_resets_after_off(hass: HomeAssist
         {"options": DIMMER_OPTIONS, "light_entity_id": DIMMER_LIGHT},
     )
     await _fire_dimmer(hass, "on_long_release")
-    assert calls["select"][-1].data[ATTR_OPTION] == "Natural light"
+    assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Natural light"
 
     # Light switched off externally -> next On restarts from index 0.
     hass.states.async_set(DIMMER_LIGHT, STATE_OFF)
@@ -309,7 +321,7 @@ async def test_hue_dimmer_blueprint_cycles_and_resets_after_off(hass: HomeAssist
         {"options": DIMMER_OPTIONS, "light_entity_id": DIMMER_LIGHT},
     )
     await _fire_dimmer(hass, "on_short_release")
-    assert calls["select"][-1].data[ATTR_OPTION] == "Natural light"
+    assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Natural light"
 
 
 async def test_hue_dimmer_blueprint_ignores_off_and_dim_buttons(hass: HomeAssistant) -> None:
@@ -333,46 +345,171 @@ async def test_hue_dimmer_blueprint_ignores_off_and_dim_buttons(hass: HomeAssist
     ):
         await _fire_dimmer(hass, cmd)
 
-    assert calls["select"] == []
+    assert calls["activate_scene"] == []
     assert calls["on"] == []
     assert calls["off"] == []
 
 
-async def test_hue_dimmer_blueprint_subset_filtering(hass: HomeAssistant) -> None:
-    """Advanced scene_subset filters and orders the cycle."""
+async def test_hue_dimmer_blueprint_missing_light_attr_cycles_all_options(
+    hass: HomeAssistant,
+) -> None:
+    """Empty 1st press falls back to all room options, and missing light_entity_id still cycles."""
+    calls = await _setup_dimmer_automation(hass)
+    hass.states.async_set(DIMMER_SELECT, STATE_UNKNOWN, {"options": DIMMER_OPTIONS})
+
+    await _fire_dimmer(hass, "on_short_release")
+    assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Natural light"
+
+    hass.states.async_set(DIMMER_SELECT, "Natural light", {"options": DIMMER_OPTIONS})
+    await _fire_dimmer(hass, "on_short_release")
+    assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Nature's colours"
+
+
+async def test_hue_dimmer_blueprint_progressive_library_slots_schema_and_cycling(
+    hass: HomeAssistant,
+) -> None:
+    """Blueprint exposes progressive library slots scene_1..scene_10 and cycles unoffered scenes."""
+    raw = yaml_util.load_yaml(str(AUTO_BP_DIR / "hue_dimmer.yaml"))
+    assert isinstance(raw, dict)
+    Blueprint(
+        raw,
+        path=f"{DOMAIN}/hue_dimmer.yaml",
+        expected_domain=AUTOMATION_DOMAIN,
+        schema=AUTOMATION_BLUEPRINT_SCHEMA,
+    )
+    bp_inputs = raw["blueprint"]["input"]
+    assert "advanced" not in bp_inputs
+    expected_selector = {
+        "state": {
+            "entity_id": "sensor.zha_scenes_library",
+            "hide_states": ["unavailable", "unknown"],
+        }
+    }
+    for n in range(1, 11):
+        slot = bp_inputs[f"scene_{n}"]
+        assert slot["default"] == ""
+        assert slot["selector"] == expected_selector
+        if n == 1:
+            assert "visible" not in slot
+        else:
+            assert slot["visible"] == {"field": f"scene_{n - 1}", "operator": "exists"}
+
     calls = await _setup_dimmer_automation(
         hass,
-        {"scene_subset": "Prism\nNonexistent Scene, Natural light"},
+        {
+            "scene_1": "Savanna sunset",
+            "scene_2": "Relax",
+            "scene_3": "blossom",
+            "scene_4": "RELAX",
+        },
+    )
+    hass.states.async_set(DIMMER_LIGHT, STATE_ON, {ATTR_BRIGHTNESS: 120})
+
+    # Unknown select state with active_scene + scene_key from an unoffered scene advances cleanly.
+    hass.states.async_set(
+        DIMMER_SELECT,
+        STATE_UNKNOWN,
+        {
+            "options": DIMMER_OPTIONS,
+            "light_entity_id": DIMMER_LIGHT,
+            ATTR_ACTIVE_SCENE: "Savanna sunset",
+            ATTR_SCENE_KEY: "savanna_sunset",
+        },
+    )
+    await _fire_dimmer(hass, "on_short_release")
+    assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Relax"
+
+    hass.states.async_set(
+        DIMMER_SELECT,
+        STATE_UNKNOWN,
+        {
+            "options": DIMMER_OPTIONS,
+            "light_entity_id": DIMMER_LIGHT,
+            ATTR_ACTIVE_SCENE: "Relax",
+            ATTR_SCENE_KEY: "relax",
+        },
+    )
+    await _fire_dimmer(hass, "on_short_release")
+    assert calls["activate_scene"][-1].data[ATTR_SCENE] == "blossom"
+
+    # Case-insensitive duplicate scene_4="RELAX" is dropped so double press from Blossom -> Relax.
+    hass.states.async_set(
+        DIMMER_SELECT,
+        STATE_UNKNOWN,
+        {
+            "options": DIMMER_OPTIONS,
+            "light_entity_id": DIMMER_LIGHT,
+            ATTR_ACTIVE_SCENE: "Blossom",
+            ATTR_SCENE_KEY: "blossom",
+        },
+    )
+    await _fire_dimmer(hass, "on_double_press")
+    assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Relax"
+
+    # Long press jumps back to 1st slot.
+    await _fire_dimmer(hass, "on_long_release")
+    assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Savanna sunset"
+
+
+async def test_hue_dimmer_blueprint_stops_at_first_blank_slot(hass: HomeAssistant) -> None:
+    """Clearing an intermediate slot hides trailing slots in the UI and stops the cycle there."""
+    calls = await _setup_dimmer_automation(
+        hass,
+        {"scene_1": "Relax", "scene_2": "", "scene_3": "Energize"},
     )
     hass.states.async_set(DIMMER_LIGHT, STATE_ON, {ATTR_BRIGHTNESS: 120})
     hass.states.async_set(
         DIMMER_SELECT,
-        "Natural light",
-        {"options": DIMMER_OPTIONS, "light_entity_id": DIMMER_LIGHT},
+        "Relax",
+        {"options": DIMMER_OPTIONS, "light_entity_id": DIMMER_LIGHT, ATTR_ACTIVE_SCENE: "Relax"},
     )
 
     await _fire_dimmer(hass, "on_short_release")
-    assert calls["select"][-1].data[ATTR_OPTION] == "Prism"
-
-    hass.states.async_set(
-        DIMMER_SELECT,
-        "Prism",
-        {"options": DIMMER_OPTIONS, "light_entity_id": DIMMER_LIGHT},
-    )
-    await _fire_dimmer(hass, "on_short_release")
-    assert calls["select"][-1].data[ATTR_OPTION] == "Natural light"
+    assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Relax"
 
 
-async def test_hue_dimmer_blueprint_subset_fallback_and_missing_light_attr(
-    hass: HomeAssistant,
+async def test_hue_dimmer_blueprint_end_to_end_with_unoffered_library_scenes(
+    hass: HomeAssistant, loaded: MockConfigEntry
 ) -> None:
-    """Unmatched scene_subset falls back to all options, and missing light_entity_id cycles."""
-    calls = await _setup_dimmer_automation(hass, {"scene_subset": "Missing Scene"})
-    hass.states.async_set(DIMMER_SELECT, "unknown", {"options": DIMMER_OPTIONS})
+    """Real loaded zone cycles between offered and unoffered library scenes end-to-end."""
+    calls = await _setup_dimmer_automation(
+        hass,
+        {"scene_1": "Relax", "scene_2": "Blossom"},
+        scene_select=SELECT,
+        mock_activate=False,
+    )
+    assert calls["on"] == []
+    hass.states.async_set("light.zone_group", STATE_ON, {ATTR_BRIGHTNESS: 200})
 
+    # First press starts Relax (offered on the room).
     await _fire_dimmer(hass, "on_short_release")
-    assert calls["select"][-1].data[ATTR_OPTION] == "Natural light"
+    state = hass.states.get(SELECT)
+    assert state is not None
+    assert state.state == "Relax"
+    assert state.attributes[ATTR_ACTIVE_SCENE] == "Relax"
+    assert state.attributes[ATTR_SCENE_KEY] == "relax"
 
-    hass.states.async_set(DIMMER_SELECT, "Natural light", {"options": DIMMER_OPTIONS})
+    # Second press starts Blossom (unoffered on the room -> select state unknown, active_scene set).
     await _fire_dimmer(hass, "on_short_release")
-    assert calls["select"][-1].data[ATTR_OPTION] == "Nature's colours"
+    state = hass.states.get(SELECT)
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes[ATTR_ACTIVE_SCENE] == "Blossom"
+    assert state.attributes[ATTR_SCENE_KEY] == "blossom"
+
+    # Third press reads active_scene="Blossom" and wraps cleanly back to Relax.
+    await _fire_dimmer(hass, "on_short_release")
+    state = hass.states.get(SELECT)
+    assert state is not None
+    assert state.state == "Relax"
+    assert state.attributes[ATTR_ACTIVE_SCENE] == "Relax"
+    assert state.attributes[ATTR_SCENE_KEY] == "relax"
+
+    # Hold On from Blossom jumps back to Relax.
+    await _fire_dimmer(hass, "on_short_release")
+    assert hass.states.get(SELECT).attributes[ATTR_ACTIVE_SCENE] == "Blossom"
+    await _fire_dimmer(hass, "on_long_release")
+    state = hass.states.get(SELECT)
+    assert state is not None
+    assert state.state == "Relax"
+    assert state.attributes[ATTR_ACTIVE_SCENE] == "Relax"

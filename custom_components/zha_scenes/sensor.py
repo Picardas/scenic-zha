@@ -1,4 +1,4 @@
-"""Hub-level enum sensor listing all ZHA Scenes scene names for routine blueprints."""
+"""Hub-level enum sensors listing ZHA Scenes names for routine and remote blueprints."""
 
 from __future__ import annotations
 
@@ -21,24 +21,22 @@ async def async_setup_entry(
     entry: ZhaScenesConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the ZHA Scenes hub catalog sensor."""
-    async_add_entities([ZhaScenesCatalogSensor(entry.runtime_data)])
+    """Set up the ZHA Scenes hub catalog and full library sensors."""
+    manager = entry.runtime_data
+    async_add_entities([ZhaScenesCatalogSensor(manager), ZhaScenesLibrarySensor(manager)])
 
 
-class ZhaScenesCatalogSensor(SensorEntity):
-    """Enum sensor exposing every offered and custom ZHA Scenes display name."""
+class _ZhaScenesOptionSensor(SensorEntity):
+    """Shared base for hub-level enum sensors refreshed on library updates."""
 
     _attr_has_entity_name = False
-    _attr_name = "ZHA Scenes scenes"
-    _attr_unique_id = f"{DOMAIN}_scenes"
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_icon = "mdi:palette-outline"
     _attr_should_poll = False
     _attr_native_value = None
 
     def __init__(self, manager: ZhaScenesManager) -> None:
-        """Initialize the catalog sensor."""
+        """Initialize the enum sensor."""
         self._manager = manager
         self._attr_options = []
 
@@ -57,6 +55,19 @@ class ZhaScenesCatalogSensor(SensorEntity):
         """Refresh the scene options when zones or custom scenes change."""
         self._refresh_options()
         self.async_write_ha_state()
+
+    @callback
+    def _refresh_options(self) -> None:
+        """Populate `self._attr_options` from the manager."""
+        raise NotImplementedError
+
+
+class ZhaScenesCatalogSensor(_ZhaScenesOptionSensor):
+    """Enum sensor exposing every offered and custom ZHA Scenes display name."""
+
+    _attr_name = "ZHA Scenes scenes"
+    _attr_unique_id = f"{DOMAIN}_scenes"
+    _attr_icon = "mdi:palette-outline"
 
     @callback
     def _refresh_options(self) -> None:
@@ -83,4 +94,23 @@ class ZhaScenesCatalogSensor(SensorEntity):
             for key in DEFAULT_ZONE_SCENES:
                 if (label := self._manager.scene_label(None, key)) is not None:
                     seen.setdefault(label, None)
+        self._attr_options = list(seen)
+
+
+class ZhaScenesLibrarySensor(_ZhaScenesOptionSensor):
+    """Enum sensor exposing every scene name in the full ZHA Scenes library and saved scenes."""
+
+    _attr_name = "ZHA Scenes library"
+    _attr_unique_id = f"{DOMAIN}_library"
+    _attr_icon = "mdi:palette-swatch-outline"
+
+    @callback
+    def _refresh_options(self) -> None:
+        """Collect deduplicated scene names across the entire library and zone saved scenes."""
+        seen: dict[str, None] = {}
+        for _kind, _key, label in self._manager.available_scene_options():
+            seen.setdefault(label, None)
+        for zone in self._manager.zones.values():
+            for captured in zone.captured_scenes:
+                seen.setdefault(captured.name, None)
         self._attr_options = list(seen)

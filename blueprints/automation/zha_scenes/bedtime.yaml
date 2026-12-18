@@ -1,7 +1,8 @@
 blueprint:
   name: "ZHA Scenes: Bedtime fade"
   description: >-
-    Fades your lights off by bedtime. Nightlight rooms stay dim a little longer.
+    Fades your lights off by bedtime. Nightlight rooms switch to a dim scene and optionally turn
+    off later.
   domain: automation
   source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/bedtime.yaml
   homeassistant:
@@ -97,9 +98,19 @@ blueprint:
               step: 1
               unit_of_measurement: min
               mode: slider
+        nightlight_auto_off:
+          name: Turn off nightlight rooms afterwards
+          description: >-
+            Turn nightlight rooms off after Nightlight time. Turn off to leave them on the
+            nightlight scene.
+          default: true
+          selector:
+            boolean: {}
         nightlight_minutes:
           name: Nightlight time
-          description: Minutes nightlight rooms stay on afterwards.
+          description: >-
+            Used only when Turn off nightlight rooms afterwards is on. Minutes nightlight rooms stay
+            on after Bedtime.
           default: 30
           selector:
             number:
@@ -208,6 +219,7 @@ variables:
   nightlight_scene: !input nightlight_scene
   switches_input: !input switches
   fade_minutes: !input fade_minutes
+  nightlight_auto_off: !input nightlight_auto_off
   nightlight_minutes: !input nightlight_minutes
   only_when_home: !input only_when_home
   presence_entity: !input presence_entity
@@ -354,7 +366,7 @@ actions:
       zones: "{{ nl_zones_list }}"
   - if:
       - condition: template
-        value_template: "{{ active_nl | length > 0 }}"
+        value_template: "{{ active_nl | length > 0 and (nightlight_auto_off | bool(true)) }}"
     then:
       - if:
           - condition: template

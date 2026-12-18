@@ -168,6 +168,17 @@ data:
   color_preset: 2 # 1 to 4, Hue effects only
 ```
 
+To start any ZHA Scenes library or room scene by name on a room's `select` entity — even if that scene is not added to the room — use **Activate scene**:
+
+```yaml
+action: zha_scenes.activate_scene
+target:
+  entity_id: select.living_room_scene
+data:
+  scene: Savanna sunset
+  transition: 2
+```
+
 Turn a zone's **Dynamic playback** switch off to recall dynamic scenes statically by default, or
 toggle it while a dynamic scene is playing to switch between static and animated playback while
 keeping a uniformly dimmed brightness. Dimming and switching the ZHA group work as usual, and a
@@ -212,7 +223,8 @@ last scene started.
 ### ZHA Scenes: Hue Dimmer switch
 
 Pairs a Hue Dimmer switch (`RWL020`, `RWL021` or `RWL022`) on ZHA with any room: **On** cycles
-through every scene configured on the room (or an optional subset under **Advanced**), and holding
+through every scene configured on the room (or up to 10 scenes picked from the full ZHA Scenes
+library via **1st press** to **10th press**, playing even scenes not added to the room), and holding
 **On** jumps back to the first scene. The room's light is resolved automatically from the scene select
 entity; bind the dimmer to the room's ZHA group in ZHA for hardware **Off** and **Up** / **Down**
 dimming.
@@ -291,8 +303,8 @@ Fades normal lights (or a group such as Whole House) off over a configurable dur
 they finish turning off at your chosen **Bedtime** (starting **Fade-off duration** earlier), turns off any
 currently-on **Switches / plugs (optional)** right at Bedtime once the fade finishes (before
 `goodnight/lights_off`), and switches currently-on nightlight rooms to your chosen **Nightlight scene**
-(default `Nightlight`), holding them after normal lights finish turning off before fading them off only
-if they are still on that scene. Runs on
+(default `Nightlight`), optionally fading them off after **Nightlight time** when **Turn off nightlight
+rooms afterwards** is on (and only if they are still on that scene), or leaving them on when toggled off. Runs on
 schedule on selected nights (times before `05:00` count toward the previous evening's weekday, so `00:30`
 Saturday matches Friday night; emits `reason: schedule`), or anytime from the dashboard's **Run now**
 button (`reason: manual`), with fade/hold durations, presence gating, and an optional **Bedtime helper**
@@ -310,11 +322,11 @@ Waits a short delay after everyone leaves the presence zone, turns off selected 
 
 #### ZHA Scenes: Away presence
 
-After the home has been empty for the configured delay after leaving during the evening window,
+After the home has been empty for the delay after leaving during the evening window,
 rotates **one room at a time** at random intervals to simulate presence while saving power,
 resumes after Home Assistant restarts, leaves the lit room on if someone comes home, and fades
-everything off at **Stop time** (optional **Stop time helper**, rotation intervals, and presence zone
-live under **Advanced**).
+everything off at **Stop time** (**Scene**, `+1h` sunset offset, `23:00` **Stop time**, `10 min` delay
+after leaving, rotation intervals, Stop-time helper, and presence zone live under **Advanced**).
 
 [![Open your Home Assistant instance and show the blueprint import dialog with the ZHA Scenes: Away presence blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/away.yaml)
 

@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from pytest_homeassistant.common import MockConfigEntry
 
 CATALOG_ENTITY = "sensor.zha_scenes_scenes"
+LIBRARY_ENTITY = "sensor.zha_scenes_library"
 
 
 async def test_catalog_sensor_lists_deduped_scene_names_and_updates_live(
@@ -124,3 +125,91 @@ async def test_catalog_sensor_falls_back_to_default_scenes_when_empty(
         if empty_entry.runtime_data.scene_label(None, key) is not None
     ]
     assert state.attributes["options"] == expected
+
+
+async def test_library_sensor_lists_full_library_and_saved_scenes(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Library sensor exposes the full ZHA Scenes library plus saved scenes and updates live."""
+    entry, _z1, _z2 = await setup_two_zones(hass, device_registry, entity_registry, FakeTransport())
+    manager = entry.runtime_data
+    zone_one_id = str(GROUP)
+
+    reg_entry = entity_registry.async_get(LIBRARY_ENTITY)
+    assert reg_entry is not None
+    assert reg_entry.unique_id == f"{DOMAIN}_library"
+    assert reg_entry.entity_category is EntityCategory.DIAGNOSTIC
+
+    await manager.async_set_zone_scenes(zone_one_id, ["relax"])
+    await manager.async_set_zone_scenes(ZONE_TWO_ID, ["energize"])
+    await hass.async_block_till_done()
+
+    state = hass.states.get(LIBRARY_ENTITY)
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
+    options = state.attributes["options"]
+    assert len(options) == len(set(options))
+    for name in ("Natural light", "Relax", "Nightlight", "Candle", "Savanna sunset", "Blossom"):
+        assert name in options
+
+    schedule = SmartSceneSchedule(
+        key="smart:01JLIB",
+        slots=(
+            SmartSceneSlot(TimeSlotKind.TIME, "relax", 8, 0),
+            SmartSceneSlot(TimeSlotKind.TIME, "nightlight", 22, 0),
+        ),
+        transition=60,
+        name="Library 24hr",
+    )
+    await manager.async_save_custom_smart_scene(None, schedule)
+    manager.async_update_palettes([palette("custom:solo", name="Library Glow")])
+    manager.async_save_captured_scene(
+        zone_one_id,
+        CapturedScene(key="captured:01JLIB", name="Captured Look", scene_id=32, lamps={}),
+        is_new=True,
+    )
+    await hass.async_block_till_done()
+
+    options = hass.states.get(LIBRARY_ENTITY).attributes["options"]
+    assert "Library 24hr" in options
+    assert "Library Glow" in options
+    assert "Captured Look" in options
+
+    await manager.async_save_custom_smart_scene(
+        None,
+        SmartSceneSchedule(
+            key="smart:01JLIB",
+            slots=schedule.slots,
+            transition=60,
+            name="Renamed Library 24hr",
+        ),
+    )
+    await manager.async_delete_captured_scene(zone_one_id, "captured:01JLIB")
+    await hass.async_block_till_done()
+
+    options = hass.states.get(LIBRARY_ENTITY).attributes["options"]
+    assert "Library 24hr" not in options
+    assert "Renamed Library 24hr" in options
+    assert "Captured Look" not in options
+
+
+async def test_library_sensor_populates_full_builtin_library_when_empty(
+    hass: HomeAssistant,
+    make_entry: Callable[..., MockConfigEntry],
+    zha: None,
+) -> None:
+    """Even with no zones, the library sensor exposes the entire built-in library."""
+    empty_entry = make_entry(zones=[])
+    assert await hass.config_entries.async_setup(empty_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(LIBRARY_ENTITY)
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+    options = state.attributes["options"]
+    assert options == [
+        label for _kind, _key, label in empty_entry.runtime_data.available_scene_options()
+    ]

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from homeassistant.components.light import ATTR_BRIGHTNESS, ATTR_TRANSITION
 from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN
 from homeassistant.components.select import DOMAIN as SELECT_DOMAIN, SelectEntity
 from homeassistant.core import Context, Event, HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device import async_entity_id_to_device
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -14,7 +16,10 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import ZhaScenesConfigEntry
 from .const import (
+    ATTR_COLOR_PRESET,
+    ATTR_DYNAMIC,
     ATTR_SCENE_KEY,
+    ATTR_SPEED,
     DOMAIN,
     SIGNAL_LIBRARY_UPDATED,
     SIGNAL_SMART_SCENE_SLOT,
@@ -28,6 +33,8 @@ PARALLEL_UPDATES = 0
 
 # the option the zone showed before it was cleared or another scene started
 ATTR_PREVIOUS_OPTION = "previous_option"
+# display name of the active scene even when it is not offered in the select's options
+ATTR_ACTIVE_SCENE = "active_scene"
 # the current schedule scene when a smart scene is active on the zone
 ATTR_SMART_SCENE_SLOT = "smart_scene_slot"
 # the zone's group or single light entity id
@@ -140,6 +147,11 @@ class ZoneSceneSelect(SelectEntity):
             attributes[ATTR_LIGHT_ENTITY_ID] = light_entity_id
         if record.active_key is not None:
             attributes[ATTR_SCENE_KEY] = record.active_key
+            if (
+                active_scene := self._labels.get(record.active_key)
+                or self._manager.scene_label(self._zone, record.active_key)
+            ) is not None:
+                attributes[ATTR_ACTIVE_SCENE] = active_scene
         scene_entities, scene_entities_by_name = self._zone_scene_entity_maps()
         if scene_entities:
             attributes[ATTR_SCENE_ENTITIES] = scene_entities
@@ -151,6 +163,26 @@ class ZoneSceneSelect(SelectEntity):
         """Start the selected scene with its default brightness, colour preset and speed."""
         await self._manager.async_activate(
             self._zone.zone_id, self._keys[option], context=self._context
+        )
+
+    async def async_activate_scene(self, scene: str, **kwargs: Any) -> None:  # noqa: ANN401
+        """Start any library or zone scene by name or key on this zone."""
+        key = self._keys.get(scene) or self._manager.resolve_scene_key(self._zone, scene)
+        if key is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="scene_not_found",
+                translation_placeholders={"scene": scene},
+            )
+        await self._manager.async_activate(
+            self._zone.zone_id,
+            key,
+            speed=kwargs.get(ATTR_SPEED),
+            brightness=kwargs.get(ATTR_BRIGHTNESS),
+            transition=kwargs.get(ATTR_TRANSITION),
+            dynamic=kwargs.get(ATTR_DYNAMIC),
+            color_preset=kwargs.get(ATTR_COLOR_PRESET),
+            context=self._context,
         )
 
     async def async_rewrite_scenes(self) -> None:

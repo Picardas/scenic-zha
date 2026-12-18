@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Final
+from typing import Any, Final
 
 from homeassistant.components.light import ATTR_BRIGHTNESS, ATTR_TRANSITION
 from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN
@@ -16,10 +16,12 @@ import probatio
 from .const import (
     ATTR_COLOR_PRESET,
     ATTR_DYNAMIC,
+    ATTR_SCENE,
     ATTR_SPEED,
     DOMAIN,
     EVENT_ROUTINE,
     SERVICE_ACTIVATE,
+    SERVICE_ACTIVATE_SCENE,
     SERVICE_FIRE_ROUTINE_EVENT,
     SERVICE_REWRITE_SCENES,
 )
@@ -88,6 +90,21 @@ def _strict_int(value: object) -> int:
     raise probatio.Invalid("expected an integer")
 
 
+_ACTIVATE_OVERRIDE_SCHEMA: Final[dict[Any, Any]] = {
+    probatio.Optional(ATTR_SPEED): probatio.All(
+        probatio.Coerce(float), probatio.Range(min=0, max=1)
+    ),
+    probatio.Optional(ATTR_BRIGHTNESS): probatio.All(
+        probatio.Coerce(int), probatio.Range(min=1, max=255)
+    ),
+    probatio.Optional(ATTR_TRANSITION): probatio.All(
+        probatio.Coerce(float), probatio.Range(min=0, max=6553)
+    ),
+    probatio.Optional(ATTR_DYNAMIC): cv.boolean,
+    probatio.Optional(ATTR_COLOR_PRESET): probatio.All(_strict_int, probatio.Range(min=1, max=4)),
+}
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register ZHA Scenes entity and routine event services."""
@@ -96,23 +113,20 @@ def async_setup_services(hass: HomeAssistant) -> None:
         DOMAIN,
         SERVICE_ACTIVATE,
         entity_domain=SCENE_DOMAIN,
-        schema={
-            probatio.Optional(ATTR_SPEED): probatio.All(
-                probatio.Coerce(float), probatio.Range(min=0, max=1)
-            ),
-            probatio.Optional(ATTR_BRIGHTNESS): probatio.All(
-                probatio.Coerce(int), probatio.Range(min=1, max=255)
-            ),
-            probatio.Optional(ATTR_TRANSITION): probatio.All(
-                probatio.Coerce(float), probatio.Range(min=0, max=6553)
-            ),
-            probatio.Optional(ATTR_DYNAMIC): cv.boolean,
-            probatio.Optional(ATTR_COLOR_PRESET): probatio.All(
-                _strict_int, probatio.Range(min=1, max=4)
-            ),
-        },
+        schema=_ACTIVATE_OVERRIDE_SCHEMA,
         # the entry point of `scene.turn_on`, which records the activation
         func="_async_activate",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        SERVICE_ACTIVATE_SCENE,
+        entity_domain=SELECT_DOMAIN,
+        schema={
+            probatio.Required(ATTR_SCENE): cv.string,
+            **_ACTIVATE_OVERRIDE_SCHEMA,
+        },
+        func="async_activate_scene",
     )
     service.async_register_platform_entity_service(
         hass,

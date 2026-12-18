@@ -18,6 +18,9 @@
     "activate": {
       "service": "mdi:play"
     },
+    "activate_scene": {
+      "service": "mdi:play"
+    },
     "rewrite_scenes": {
       "service": "mdi:database-refresh"
     },

@@ -882,6 +882,9 @@
     },
     "invalid_event_type": {
       "message": "\"{event_type}\" is not a valid custom event name or is reserved by Home Assistant."
+    },
+    "scene_not_found": {
+      "message": "Scene \"{scene}\" does not exist for this room."
     }
   },
   "services": {
@@ -889,6 +892,36 @@
       "name": "Activate",
       "description": "Starts a scene. You can override brightness, fade, speed or effect colours.",
       "fields": {
+        "speed": {
+          "name": "Speed",
+          "description": "Animation speed, 0–1. Dynamic scenes and effects only."
+        },
+        "brightness": {
+          "name": "Brightness",
+          "description": "Brightness for all lights, 1–255."
+        },
+        "transition": {
+          "name": "Transition",
+          "description": "Duration of the fade to the scene."
+        },
+        "dynamic": {
+          "name": "Dynamic",
+          "description": "Animate the colours. Off shows them standing still."
+        },
+        "color_preset": {
+          "name": "Colour preset",
+          "description": "Effect colour preset, 1–4."
+        }
+      }
+    },
+    "activate_scene": {
+      "name": "Activate scene",
+      "description": "Starts any ZHA Scenes library or room scene on a room, even if it is not added to that room.",
+      "fields": {
+        "scene": {
+          "name": "Scene",
+          "description": "Scene name or key from the ZHA Scenes library or this room."
+        },
         "speed": {
           "name": "Speed",
           "description": "Animation speed, 0–1. Dynamic scenes and effects only."
