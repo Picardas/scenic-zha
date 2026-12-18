@@ -427,6 +427,12 @@
       "candle": {
         "name": "Kaars"
       },
+      "candle_2": {
+        "name": "Kaars · Oranje"
+      },
+      "candle_3": {
+        "name": "Kaars · Warm wit"
+      },
       "chinatown": {
         "name": "Chinatown"
       },
@@ -447,6 +453,15 @@
       },
       "cosmos": {
         "name": "Kosmos"
+      },
+      "cosmos_2": {
+        "name": "Kosmos · Goud"
+      },
+      "cosmos_3": {
+        "name": "Kosmos · Blauw"
+      },
+      "cosmos_4": {
+        "name": "Kosmos · Roze"
       },
       "crocus": {
         "name": "Krokus"
@@ -493,6 +508,12 @@
       "fire": {
         "name": "Haardvuur"
       },
+      "fire_2": {
+        "name": "Haardvuur · Paars"
+      },
+      "fire_3": {
+        "name": "Haardvuur · Groen"
+      },
       "first_light": {
         "name": "Eerste licht"
       },
@@ -513,6 +534,12 @@
       },
       "glisten": {
         "name": "Glinsteren"
+      },
+      "glisten_2": {
+        "name": "Glinsteren · Paars"
+      },
+      "glisten_3": {
+        "name": "Glinsteren · Roze"
       },
       "glitz_and_glam": {
         "name": "Glitter en glamour"
@@ -640,6 +667,9 @@
       "opal": {
         "name": "Opaal"
       },
+      "opal_2": {
+        "name": "Opaal · Paars"
+      },
       "orange_fields": {
         "name": "Oranje velden"
       },
@@ -666,6 +696,9 @@
       },
       "prism": {
         "name": "Prisma"
+      },
+      "prism_2": {
+        "name": "Prisma · Pastel"
       },
       "promise": {
         "name": "Belofte"
@@ -751,6 +784,15 @@
       "sparkle": {
         "name": "Sprankelen"
       },
+      "sparkle_2": {
+        "name": "Sprankelen · Oranje"
+      },
+      "sparkle_3": {
+        "name": "Sprankelen · Rood"
+      },
+      "sparkle_4": {
+        "name": "Sprankelen · Koel wit"
+      },
       "spellbound": {
         "name": "In de ban"
       },
@@ -777,6 +819,12 @@
       },
       "sunbeam": {
         "name": "Zonnestraal"
+      },
+      "sunbeam_2": {
+        "name": "Zonnestraal · Oranje"
+      },
+      "sunbeam_3": {
+        "name": "Zonnestraal · Paars"
       },
       "sunday_morning": {
         "name": "Zondagochtend"
@@ -813,6 +861,15 @@
       },
       "underwater": {
         "name": "Onderwater"
+      },
+      "underwater_2": {
+        "name": "Onderwater · Groen"
+      },
+      "underwater_3": {
+        "name": "Onderwater · Turkoois"
+      },
+      "underwater_4": {
+        "name": "Onderwater · Lichtblauw"
       },
       "unwind": {
         "name": "Ontladen"

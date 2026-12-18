@@ -557,8 +557,10 @@ async def test_config_all_five_scene_kinds_and_swatches(
     candle = scenes["candle"]
     assert (
         candle["kind"],
-        candle["chips"],
-        candle["color_preset"],
+        candle["source"],
+        candle["base"],
+        candle["preset"],
+        candle["chip_name"],
         candle["speed"],
         candle["default_speed"],
         candle["min_speed"],
@@ -567,16 +569,20 @@ async def test_config_all_five_scene_kinds_and_swatches(
         candle["brightness"],
     ) == (
         SceneKind.EFFECT.value,
-        len(HUE_EFFECTS["candle"].chips),
+        "builtin",
+        "candle",
         1,
+        "Default",
         HUE_EFFECTS["candle"].default_speed,
         HUE_EFFECTS["candle"].default_speed,
         0.0,
         1.0,
-        3,
-        [26, 26, 26],
+        1,
+        [26],
     )
-    assert scenes["sparkle"]["chips"] == 4
+    assert "chips" not in candle
+    assert "color_preset" not in candle
+    assert candle["xy_colors"] == [[0.49, 0.41]]
 
     # 5. Built-in and custom palettes (including zero-mireds color_temperature fallback).
     custom = scenes["custom:a"]

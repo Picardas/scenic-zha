@@ -27,6 +27,10 @@ MAX_SMART_TRANSITION = 1800
 MAX_SOLAR_OFFSET_MINUTES = 720
 MAX_NAME_LENGTH = 50
 MAX_EFFECT_COLOR_PRESETS = 4
+_MIN_EFFECT_VARIANT_PRESET = 2
+_MIN_EFFECT_BRIGHTNESS_PCT = 1.0
+_MAX_EFFECT_BRIGHTNESS_PCT = 100.0
+_XY_PAIR_LEN = 2
 _MAX_HOUR = 23
 _MAX_MINUTE = 59
 _MIN_GAP_FIXED_SLOTS = 2
@@ -76,6 +80,27 @@ EFFECT_KEYS = (
     "prism",
     "opal",
 )
+
+
+def effect_translation_key(key: str) -> str:
+    """Return the entity translation key corresponding to a built-in effect scene key."""
+    return key.replace(":", "_")
+
+
+def parse_builtin_effect_key(key: str) -> tuple[str, int] | None:
+    """Return `(base, preset)` if `key` matches a built-in effect key syntax, else None."""
+    if key in EFFECT_KEYS:
+        return (key, 1)
+    base, sep, suffix = key.partition(":")
+    if (
+        sep
+        and base in EFFECT_KEYS
+        and suffix.isdigit()
+        and _MIN_EFFECT_VARIANT_PRESET <= (preset := int(suffix)) <= MAX_EFFECT_COLOR_PRESETS
+        and suffix == str(preset)
+    ):
+        return (base, preset)
+    return None
 
 
 class PaletteSource(StrEnum):
@@ -242,10 +267,12 @@ class EffectColorChip:
 
     :param xy: Colour as CIE 1931 xy, None when `mireds` is set.
     :param mireds: Colour temperature in mired, None when `xy` is set.
+    :param name: Official English Hue colour preset label.
     """
 
     xy: tuple[float, float] | None = None
     mireds: int | None = None
+    name: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,29 +299,133 @@ class HueEffect:
 
 
 @dataclass(frozen=True, slots=True)
+class EffectScene:
+    """
+    A selectable Hue effect scene: built-in colour preset or user-defined custom effect.
+
+    :param key: Stable id: `base`, `base:<2..N>`, or `effect:<ulid>`.
+    :param base: Key of the underlying firmware effect in `EFFECT_KEYS`.
+    :param xy: Colour as CIE 1931 xy, None when `mireds` is set.
+    :param mireds: Colour temperature in mired, None when `xy` is set.
+    :param brightness: Default brightness in percent (1..100).
+    :param speed: Custom effect animation speed 0..1; None for built-in presets.
+    :param name: Custom display name, or the built-in preset colour label (`"Purple"`).
+    :param preset: 1-based preset index for built-in presets; `1` for custom effects.
+    :param source: Built-in or custom.
+    """
+
+    key: str
+    base: str
+    xy: tuple[float, float] | None = None
+    mireds: int | None = None
+    brightness: float = 100.0
+    speed: float | None = None
+    name: str = ""
+    preset: int = 1
+    source: PaletteSource = PaletteSource.BUILTIN
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON serializable dict for a custom effect."""
+        data: dict[str, Any] = {
+            "key": self.key,
+            "base": self.base,
+            "name": self.name,
+            "brightness": self.brightness,
+            "speed": DEFAULT_EFFECT_SPEED if self.speed is None else self.speed,
+        }
+        if self.xy is not None:
+            data["xy"] = [self.xy[0], self.xy[1]]
+        if self.mireds is not None:
+            data["mireds"] = self.mireds
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> EffectScene:
+        """Create a custom `EffectScene` from the stored dict."""
+        key = data["key"]
+        base = data["base"]
+        name = data["name"]
+        raw_brightness = data["brightness"]
+        raw_speed = data["speed"]
+        raw_xy = data.get("xy")
+        raw_mireds = data.get("mireds")
+        if (
+            not isinstance(key, str)
+            or not key.startswith("effect:")
+            or len(key) <= len("effect:")
+            or not isinstance(base, str)
+            or base not in EFFECT_KEYS
+            or not isinstance(name, str)
+            or not name.strip()
+            or len(name) > MAX_NAME_LENGTH
+        ):
+            raise ValueError("Invalid custom effect metadata")
+        if (
+            isinstance(raw_brightness, bool)
+            or not isinstance(raw_brightness, int | float)
+            or not math.isfinite(float(raw_brightness))
+            or not _MIN_EFFECT_BRIGHTNESS_PCT <= float(raw_brightness) <= _MAX_EFFECT_BRIGHTNESS_PCT
+        ):
+            raise ValueError("Invalid custom effect brightness")
+        if (
+            isinstance(raw_speed, bool)
+            or not isinstance(raw_speed, int | float)
+            or not math.isfinite(float(raw_speed))
+            or not 0.0 <= float(raw_speed) <= 1.0
+        ):
+            raise ValueError("Invalid custom effect speed")
+        if (raw_xy is None) == (raw_mireds is None):
+            raise ValueError("Custom effect needs either xy or mireds")
+        xy: tuple[float, float] | None = None
+        mireds: int | None = None
+        if raw_xy is not None:
+            if (
+                not isinstance(raw_xy, list | tuple)
+                or len(raw_xy) != _XY_PAIR_LEN
+                or any(
+                    isinstance(c, bool)
+                    or not isinstance(c, int | float)
+                    or not math.isfinite(float(c))
+                    or not 0.0 <= float(c) <= 1.0
+                    for c in raw_xy
+                )
+            ):
+                raise ValueError("Invalid custom effect xy")
+            xy = (float(raw_xy[0]), float(raw_xy[1]))
+        else:
+            if isinstance(raw_mireds, bool) or not isinstance(raw_mireds, int) or raw_mireds <= 0:
+                raise ValueError("Invalid custom effect mireds")
+            mireds = raw_mireds
+        return cls(
+            key=key,
+            base=base,
+            xy=xy,
+            mireds=mireds,
+            brightness=float(raw_brightness),
+            speed=float(raw_speed),
+            name=name.strip(),
+            preset=1,
+            source=PaletteSource.CUSTOM,
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class EffectSettings:
     """
-    Per-zone saved preferences for a native Hue effect.
+    Per-zone saved speed preference for a built-in Hue effect preset.
 
-    :param color_preset: Saved 1-based colour preset index (`2..N`), or None for default preset 1.
     :param speed: Saved animation speed `0..1`, or None for the effect's default speed.
     """
 
-    color_preset: int | None = None
     speed: float | None = None
 
     def is_default(self) -> bool:
-        """Return whether both preset and speed match the effect defaults."""
-        return self.color_preset is None and self.speed is None
+        """Return whether the speed matches the effect default."""
+        return self.speed is None
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON serializable dict containing only non-default overrides."""
-        data: dict[str, Any] = {}
-        if self.color_preset is not None:
-            data["color_preset"] = self.color_preset
-        if self.speed is not None:
-            data["speed"] = self.speed
-        return data
+        return {} if self.speed is None else {"speed": self.speed}
 
 
 @dataclass(frozen=True, slots=True)
@@ -468,8 +599,8 @@ class ZoneConfig:
     :param captured_scenes: Scenes saved from the zone's lamps.
     :param track_manual_changes: Whether a colour change or switching off from outside the
         integration makes the zone stop showing its scene.
-    :param effects: Keys of the native Hue effects offered in the zone, in the order of
-        `EFFECT_KEYS`.
+    :param effects: Keys of the native Hue effects offered in the zone (built-in keys in
+        `EFFECT_KEYS` / `base:preset` form and custom `effect:<ulid>` keys).
     :param smart_scenes: Keys of the smart scenes offered in the zone, in the order of
         `SMART_SCENE_KEYS`.
     :param smart_scene_schedules: Custom schedules overriding built-in smart scenes by key.
@@ -557,7 +688,15 @@ class ZoneConfig:
                 CapturedScene.from_dict(scene) for scene in data.get("captured_scenes", [])
             ],
             track_manual_changes=bool(data.get("track_manual_changes", True)),
-            effects=list(data.get("effects", [])),
+            effects=[
+                key
+                for key in dict.fromkeys(data.get("effects", []))
+                if isinstance(key, str)
+                and (
+                    parse_builtin_effect_key(key) is not None
+                    or (key.startswith("effect:") and len(key) > len("effect:"))
+                )
+            ],
             effect_settings=_parse_effect_settings(data.get("effect_settings")),
             smart_scenes=[
                 key
@@ -572,35 +711,22 @@ class ZoneConfig:
         )
 
 
-def resolve_effect_settings(zone: ZoneConfig | None, effect: HueEffect) -> tuple[int, float]:
-    """Return `(color_preset, speed)` for `effect`, preferring saved per-zone overrides."""
-    saved = zone.effect_settings.get(effect.key) if zone is not None else None
-    preset = (
-        saved.color_preset
-        if saved is not None
-        and saved.color_preset is not None
-        and 1 <= saved.color_preset <= len(effect.chips)
-        else 1
+def resolve_effect_speed(
+    zone: ZoneConfig | None, scene: EffectScene, base_effect: HueEffect
+) -> float:
+    """Return the effective animation speed `0..1` for `scene` on `zone`."""
+    if scene.source is PaletteSource.CUSTOM:
+        return base_effect.default_speed if scene.speed is None else scene.speed
+    saved = zone.effect_settings.get(scene.key) if zone is not None else None
+    return (
+        saved.speed if saved is not None and saved.speed is not None else base_effect.default_speed
     )
-    speed = saved.speed if saved is not None and saved.speed is not None else effect.default_speed
-    return preset, speed
 
 
 def _parse_one_effect_settings(value: object) -> EffectSettings | None:
     """Parse one stored effect settings mapping, returning None if malformed."""
     if not isinstance(value, dict):
         return None
-    raw_preset = value.get("color_preset")
-    if raw_preset is None:
-        preset = None
-    elif (
-        isinstance(raw_preset, bool)
-        or not isinstance(raw_preset, int)
-        or not 1 <= raw_preset <= MAX_EFFECT_COLOR_PRESETS
-    ):
-        return None
-    else:
-        preset = None if raw_preset == 1 else raw_preset
     raw_speed = value.get("speed")
     if raw_speed is None:
         speed = None
@@ -611,7 +737,7 @@ def _parse_one_effect_settings(value: object) -> EffectSettings | None:
         if not math.isfinite(speed_float) or not 0.0 <= speed_float <= 1.0:
             return None
         speed = speed_float
-    return EffectSettings(color_preset=preset, speed=speed)
+    return EffectSettings(speed=speed)
 
 
 def _parse_effect_settings(raw: object) -> dict[str, EffectSettings]:
@@ -620,7 +746,7 @@ def _parse_effect_settings(raw: object) -> dict[str, EffectSettings]:
         return {}
     parsed: dict[str, EffectSettings] = {}
     for key, value in raw.items():
-        if isinstance(key, str) and key in EFFECT_KEYS:
+        if isinstance(key, str) and parse_builtin_effect_key(key) is not None:
             settings = _parse_one_effect_settings(value)
             if settings is not None and not settings.is_default():
                 parsed[key] = settings

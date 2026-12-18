@@ -37,10 +37,18 @@ from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.ulid import ulid_now
 import probatio as vol
 
-from .builtin import HUE_EFFECTS, PALETTE_CATEGORIES, SMART_SCENES, STANDARD_SCENES
+from .builtin import (
+    BUILTIN_EFFECT_SCENES,
+    EFFECT_CATEGORIES,
+    HUE_EFFECTS,
+    PALETTE_CATEGORIES,
+    SMART_SCENES,
+    STANDARD_SCENES,
+)
 from .const import (
     DEFAULT_SPEED,
     DOMAIN,
+    MAX_CUSTOM_EFFECTS,
     MAX_CUSTOM_PALETTES,
     MAX_CUSTOM_SMART_SCENES,
     MIN_PALETTE_COLORS,
@@ -59,14 +67,14 @@ from .dashboard_store import (
 )
 from .models import (
     DEFAULT_SMART_TRANSITION,
-    MAX_EFFECT_COLOR_PRESETS,
+    EFFECT_KEYS,
     MAX_NAME_LENGTH,
     MAX_SMART_SCENE_SLOTS,
     MAX_SMART_TRANSITION,
     MAX_SOLAR_OFFSET_MINUTES,
     MIN_SMART_SCENE_SLOTS,
     ColorTemperature,
-    HueEffect,
+    EffectScene,
     Lamp,
     LampKind,
     Palette,
@@ -77,7 +85,7 @@ from .models import (
     SmartSceneSlot,
     TimeSlotKind,
     ZoneConfig,
-    resolve_effect_settings,
+    resolve_effect_speed,
     smart_schedule_error,
 )
 from .protocol import MAX_PALETTE_COLORS
@@ -222,12 +230,13 @@ def _valid_automation_control_entity_id(value: Any) -> str:  # noqa: ANN401
     raise vol.Invalid("Expected a supported control entity_id")
 
 
+_RGB_SCHEMA = vol.All(
+    list,
+    vol.Length(_RGB_LEN, _RGB_LEN),
+    [vol.All(_strict_json_int, vol.Range(0, _MAX_RGB))],
+)
 _COLOR_STOP_SCHEMA = {
-    vol.Required("rgb"): vol.All(
-        list,
-        vol.Length(_RGB_LEN, _RGB_LEN),
-        [vol.All(_strict_json_int, vol.Range(0, _MAX_RGB))],
-    ),
+    vol.Required("rgb"): _RGB_SCHEMA,
     vol.Required("brightness"): vol.All(
         _strict_json_int, vol.Range(_MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT)
     ),
@@ -304,10 +313,13 @@ async def async_register(hass: HomeAssistant) -> None:
         websocket_save_smart_scene,
         websocket_delete_smart_scene,
         websocket_preview_palette,
+        websocket_preview_effect,
         websocket_end_preview,
         websocket_save_captured_scene,
         websocket_delete_captured_scene,
         websocket_save_effect_settings,
+        websocket_save_custom_effect,
+        websocket_delete_custom_effect,
     ):
         websocket_api.async_register_command(hass, command)
     hass.data[DATA_URL] = url
@@ -640,27 +652,13 @@ async def websocket_set_zone_scenes(
         connection.send_error(msg["id"], ERR_UNKNOWN_SCENE, "Scene not found")
         return
     chosen_set = set(chosen)
-    if not connection.user.is_admin:
-        if _has_unassigned_custom_palette(manager, chosen_set):
-            connection.send_error(
-                msg["id"],
-                websocket_api.ERR_UNAUTHORIZED,
-                "Only an admin can add this scene",
-            )
-            return
-        assigned_custom_smart_scenes = {
-            key for other in manager.zones.values() for key in other.smart_scenes
-        }
-        if any(
-            key not in assigned_custom_smart_scenes and key in manager.custom_smart_scenes
-            for key in chosen_set
-        ):
-            connection.send_error(
-                msg["id"],
-                websocket_api.ERR_UNAUTHORIZED,
-                "Only an admin can add this scene",
-            )
-            return
+    if not connection.user.is_admin and _has_unassigned_custom_scene(manager, chosen_set):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNAUTHORIZED,
+            "Only an admin can add this scene",
+        )
+        return
     old_keys = zone.offered_keys
     removed_keys = old_keys - chosen_set
     if removed_keys and any(
@@ -700,12 +698,12 @@ def _effect_settings_target(
     connection: websocket_api.ActiveConnection,
     manager: ZhaScenesManager,
     msg: dict[str, Any],
-) -> HueEffect | None:
-    """Validate target zone, permission and effect membership, replying on error."""
+) -> EffectScene | None:
+    """Validate target zone, permission and built-in effect membership, replying on error."""
     if (zone := _controlled_zone(connection, manager, msg)) is None:
         return None
     effect_key: str = msg["effect_key"]
-    if (effect := HUE_EFFECTS.get(effect_key)) is None or effect_key not in zone.effects:
+    if (effect := BUILTIN_EFFECT_SCENES.get(effect_key)) is None or effect_key not in zone.effects:
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Effect not found")
         return None
     return effect
@@ -716,9 +714,6 @@ def _effect_settings_target(
         vol.Required("type"): f"{DOMAIN}/save_effect_settings",
         vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
         vol.Required("effect_key"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
-        vol.Optional("color_preset"): vol.Any(
-            None, vol.All(_strict_json_int, vol.Range(1, MAX_EFFECT_COLOR_PRESETS))
-        ),
         vol.Optional("speed"): vol.Any(None, _validate_speed),
         vol.Optional("apply", default=False): bool,
     }
@@ -731,12 +726,12 @@ async def websocket_save_effect_settings(
     msg: dict[str, Any],
     manager: ZhaScenesManager,
 ) -> None:
-    """Save per-zone colour preset and speed preferences for a native Hue effect."""
+    """Save per-zone speed preference for a built-in Hue effect preset."""
     if (effect := _effect_settings_target(connection, manager, msg)) is None:
         return
     zone_id: str = msg["zone_id"]
     effect_key: str = msg["effect_key"]
-    kwargs: dict[str, Any] = {key: msg[key] for key in ("color_preset", "speed") if key in msg}
+    kwargs: dict[str, Any] = {"speed": msg["speed"]} if "speed" in msg else {}
     try:
         updated = await manager.async_save_effect_settings(
             zone_id,
@@ -755,15 +750,191 @@ async def websocket_save_effect_settings(
         if updated is None:
             connection.send_error(msg["id"], ERR_NOT_LOADED, "ZHA Scenes is not loaded")
             return
-        resolved_preset, resolved_speed = resolve_effect_settings(
-            manager.zones.get(zone_id), effect
+        resolved_speed = resolve_effect_speed(
+            manager.zones.get(zone_id), effect, HUE_EFFECTS[effect.base]
         )
-        connection.send_result(
-            msg["id"],
-            {"color_preset": resolved_preset, "speed": resolved_speed},
-        )
+        connection.send_result(msg["id"], {"speed": resolved_speed})
         return
     connection.send_error(msg["id"], error[0], error[1])
+
+
+def _build_effect_color(
+    msg: dict[str, Any], existing: EffectScene | None = None
+) -> tuple[tuple[float, float] | None, int | None] | None:
+    """Resolve exactly one of `xy`, `rgb` or `kelvin` into `(xy, mireds)`, or None if invalid."""
+    sources = [key for key in ("xy", "rgb", "kelvin") if key in msg]
+    if len(sources) != 1:
+        return None
+    source = sources[0]
+    if source == "xy":
+        return (msg["xy"], None)
+    if source == "rgb":
+        rgb: list[int] = msg["rgb"]
+        if existing is not None and existing.xy is not None and _xy_to_rgb(existing.xy) == rgb:
+            return (existing.xy, None)
+        raw_x, raw_y = color_util.color_RGB_to_xy(rgb[0], rgb[1], rgb[2])
+        return ((round(raw_x, _XY_DECIMALS), round(raw_y, _XY_DECIMALS)), None)
+    kelvin: int = msg["kelvin"]
+    if (
+        existing is not None
+        and existing.mireds is not None
+        and existing.mireds > 0
+        and color_util.color_temperature_mired_to_kelvin(existing.mireds) == kelvin
+    ):
+        return (None, existing.mireds)
+    return (None, color_util.color_temperature_kelvin_to_mired(kelvin))
+
+
+def _custom_effect_target_and_access(
+    connection: websocket_api.ActiveConnection,
+    manager: ZhaScenesManager,
+    msg: dict[str, Any],
+) -> tuple[ZoneConfig, EffectScene | None] | None:
+    """Validate target zone, optional existing custom effect, permissions and capacity."""
+    if (zone := _controlled_zone(connection, manager, msg, control=False)) is None:
+        return None
+    effect_key: str | None = msg.get("effect_key")
+    existing: EffectScene | None = None
+    if effect_key is not None:
+        existing = manager.effects.get(effect_key)
+        if existing is None or existing.source is not PaletteSource.CUSTOM:
+            connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Effect not found")
+            return None
+    apply_to_all: bool = msg["apply_to_all_zones"]
+    if not _may_modify_library_scene(connection, manager, zone, effect_key) or (
+        apply_to_all
+        and not all(
+            _may_control_zone(connection, manager, other) for other in manager.zones.values()
+        )
+    ):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNAUTHORIZED,
+            _unauthorized_library_message(connection, manager, zone),
+        )
+        return None
+    if (
+        effect_key is None
+        and sum(1 for e in manager.effects.values() if e.source is PaletteSource.CUSTOM)
+        >= MAX_CUSTOM_EFFECTS
+    ):
+        connection.send_error(msg["id"], ERR_TOO_MANY, "Scene limit reached. Delete one first.")
+        return None
+    return zone, existing
+
+
+def _validate_save_custom_effect(
+    connection: websocket_api.ActiveConnection,
+    manager: ZhaScenesManager,
+    msg: dict[str, Any],
+) -> tuple[ZoneConfig, EffectScene, bool] | None:
+    """Validate `save_custom_effect` input and permissions, replying on error."""
+    if (target := _custom_effect_target_and_access(connection, manager, msg)) is None:
+        return None
+    zone, existing = target
+    effect_key: str | None = msg.get("effect_key")
+    name = msg["name"].strip()
+    if not name:
+        connection.send_error(msg["id"], ERR_INVALID, "Give it a name.")
+        return None
+    check_zones = _name_check_zones(
+        manager, zone, effect_key, apply_to_all=msg["apply_to_all_zones"]
+    )
+    if manager.is_name_taken(name, effect_key, check_zones):
+        connection.send_error(msg["id"], ERR_NAME_TAKEN, "A scene with that name already exists")
+        return None
+    if (color := _build_effect_color(msg, existing)) is None:
+        connection.send_error(msg["id"], ERR_INVALID, "Pick one colour or white temperature.")
+        return None
+    xy, mireds = color
+    new_effect = EffectScene(
+        key=existing.key if existing is not None else f"effect:{ulid_now()}",
+        base=existing.base if existing is not None else msg["base"],
+        xy=xy,
+        mireds=mireds,
+        brightness=float(msg["brightness"]),
+        speed=float(msg["speed"]),
+        name=name,
+        preset=1,
+        source=PaletteSource.CUSTOM,
+    )
+    return zone, new_effect, effect_key is None
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/save_custom_effect",
+        vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+        vol.Optional("effect_key"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
+        vol.Required("base"): vol.In(EFFECT_KEYS),
+        vol.Required("name"): vol.All(str, vol.Length(1, MAX_NAME_LENGTH)),
+        vol.Required("brightness"): vol.All(
+            _strict_json_int, vol.Range(_MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT)
+        ),
+        vol.Required("speed"): _validate_speed,
+        vol.Optional("xy"): _validate_xy,
+        vol.Optional("rgb"): _RGB_SCHEMA,
+        vol.Optional("kelvin"): vol.All(_strict_json_int, vol.Range(_MIN_KELVIN, _MAX_KELVIN)),
+        vol.Optional("apply_to_all_zones", default=False): bool,
+    }
+)
+@websocket_api.async_response
+@_with_async_manager
+async def websocket_save_custom_effect(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+) -> None:
+    """Create or edit a custom Hue effect."""
+    if (validated := _validate_save_custom_effect(connection, manager, msg)) is None:
+        return
+    zone, new_effect, is_new = validated
+    try:
+        await manager.async_save_custom_effect(
+            zone.zone_id,
+            new_effect,
+            add_to_zone=is_new,
+            add_to_all_zones=msg["apply_to_all_zones"],
+            context=connection.context(msg),
+        )
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
+        return
+    connection.send_result(msg["id"], {"effect_key": new_effect.key})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/delete_custom_effect",
+        vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+        vol.Required("effect_key"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
+    }
+)
+@_with_manager
+def websocket_delete_custom_effect(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+) -> None:
+    """Delete a custom Hue effect from the library and all zones."""
+    if (zone := _controlled_zone(connection, manager, msg, control=False)) is None:
+        return
+    effect_key: str = msg["effect_key"]
+    existing = manager.effects.get(effect_key)
+    if existing is None or existing.source is not PaletteSource.CUSTOM:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Effect not found")
+        return
+    if not _may_modify_library_scene(connection, manager, zone, effect_key):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNAUTHORIZED,
+            _unauthorized_library_message(connection, manager, zone),
+        )
+        return
+    manager.async_delete_custom_effect(effect_key, context=connection.context(msg))
+    connection.send_result(msg["id"])
 
 
 @websocket_api.websocket_command(
@@ -968,7 +1139,7 @@ def _validate_save_smart_scene(
     if (target := _smart_scene_target_and_access(connection, manager, msg)) is None:
         return None
     zone, existing = target
-    if not connection.user.is_admin and _has_unassigned_custom_palette(
+    if not connection.user.is_admin and _has_unassigned_custom_scene(
         manager, (raw["scene_key"] for raw in msg["slots"])
     ):
         connection.send_error(
@@ -1068,6 +1239,32 @@ async def websocket_delete_smart_scene(
     connection.send_result(msg["id"])
 
 
+def _register_preview_cleanup(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    manager: ZhaScenesManager,
+    zone_id: str,
+) -> tuple[tuple[str, str, str], bool]:
+    """Ensure closing the websocket restores any active preview snapshot owned by `connection`."""
+    sub_key = (DOMAIN, "preview", zone_id)
+    registered = sub_key not in connection.subscriptions
+    if registered:
+
+        @callback
+        def _cleanup_preview(
+            _zone_id: str = zone_id,
+            _conn: websocket_api.ActiveConnection = connection,
+        ) -> None:
+            if not hass.is_stopping and manager.has_preview(_zone_id, owner=_conn):
+                hass.async_create_task(
+                    manager.async_end_preview(_zone_id, restore=True, owner=_conn),
+                    f"{DOMAIN} end preview {_zone_id}",
+                )
+
+        connection.subscriptions[sub_key] = _cleanup_preview
+    return sub_key, registered
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/preview_palette",
@@ -1090,22 +1287,7 @@ async def websocket_preview_palette(
     zone_id = zone.zone_id
     colors = _build_palette_colors(msg["colors"])
     color_temperature = _build_color_temperature(msg.get("color_temperature"))
-    sub_key = (DOMAIN, "preview", zone_id)
-    registered = sub_key not in connection.subscriptions
-    if registered:
-
-        @callback
-        def _cleanup_preview(
-            _zone_id: str = zone_id,
-            _conn: websocket_api.ActiveConnection = connection,
-        ) -> None:
-            if not hass.is_stopping and manager.has_preview(_zone_id, owner=_conn):
-                hass.async_create_task(
-                    manager.async_end_preview(_zone_id, restore=True, owner=_conn),
-                    f"{DOMAIN} end preview {_zone_id}",
-                )
-
-        connection.subscriptions[sub_key] = _cleanup_preview
+    sub_key, registered = _register_preview_cleanup(hass, connection, manager, zone_id)
     try:
         await manager.async_preview_palette(
             zone_id,
@@ -1118,6 +1300,64 @@ async def websocket_preview_palette(
         if registered:
             connection.subscriptions.pop(sub_key, None)
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, str(err))
+        return
+    if sub_key not in connection.subscriptions and manager.has_preview(zone_id, owner=connection):
+        await manager.async_end_preview(zone_id, restore=True, owner=connection)
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/preview_effect",
+        vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+        vol.Required("base"): vol.In(EFFECT_KEYS),
+        vol.Required("brightness"): vol.All(
+            _strict_json_int, vol.Range(_MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT)
+        ),
+        vol.Required("speed"): _validate_speed,
+        vol.Optional("xy"): _validate_xy,
+        vol.Optional("rgb"): _RGB_SCHEMA,
+        vol.Optional("kelvin"): vol.All(_strict_json_int, vol.Range(_MIN_KELVIN, _MAX_KELVIN)),
+    }
+)
+@websocket_api.async_response
+@_with_async_manager
+async def websocket_preview_effect(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+) -> None:
+    """Preview a Hue effect live on a zone's lamps without saving it."""
+    if (zone := _controlled_zone(connection, manager, msg)) is None:
+        return
+    if (color := _build_effect_color(msg)) is None:
+        connection.send_error(msg["id"], ERR_INVALID, "Pick one colour or white temperature.")
+        return
+    xy, mireds = color
+    zone_id = zone.zone_id
+    preview = EffectScene(
+        key="_preview_effect",
+        base=msg["base"],
+        xy=xy,
+        mireds=mireds,
+        brightness=float(msg["brightness"]),
+        speed=float(msg["speed"]),
+        name="Preview",
+        source=PaletteSource.CUSTOM,
+    )
+    sub_key, registered = _register_preview_cleanup(hass, connection, manager, zone_id)
+    try:
+        await manager.async_preview_effect(
+            zone_id,
+            preview,
+            owner=connection,
+            context=connection.context(msg),
+        )
+    except HomeAssistantError as err:
+        if registered:
+            connection.subscriptions.pop(sub_key, None)
+        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
         return
     if sub_key not in connection.subscriptions and manager.has_preview(zone_id, owner=connection):
         await manager.async_end_preview(zone_id, restore=True, owner=connection)
@@ -1139,7 +1379,7 @@ async def websocket_end_preview(
     msg: dict[str, Any],
     manager: ZhaScenesManager,
 ) -> None:
-    """End palette preview on a zone, optionally restoring its prior scene or lamp states."""
+    """End palette or effect preview on a zone, restoring prior scene or lamp state."""
     if (zone := _controlled_zone(connection, manager, msg)) is None:
         return
     zone_id = zone.zone_id
@@ -1256,15 +1496,27 @@ def _controlled_zone(
     return zone
 
 
-def _has_unassigned_custom_palette(manager: ZhaScenesManager, keys: Iterable[str]) -> bool:
-    """Return whether any key in `keys` is a custom palette not offered on any zone."""
-    assigned = {key for other in manager.zones.values() for key in other.palettes}
-    return any(
-        key not in assigned
-        and (palette := manager.palettes.get(key)) is not None
-        and palette.source is PaletteSource.CUSTOM
-        for key in keys
-    )
+def _has_unassigned_custom_scene(manager: ZhaScenesManager, keys: Iterable[str]) -> bool:
+    """Return whether any key in `keys` is a custom scene offered in zero zones."""
+    assigned_palettes = {key for other in manager.zones.values() for key in other.palettes}
+    assigned_effects = {key for other in manager.zones.values() for key in other.effects}
+    assigned_smart = {key for other in manager.zones.values() for key in other.smart_scenes}
+    for key in keys:
+        if (
+            key not in assigned_palettes
+            and (palette := manager.palettes.get(key)) is not None
+            and palette.source is PaletteSource.CUSTOM
+        ):
+            return True
+        if (
+            key not in assigned_effects
+            and (effect := manager.effects.get(key)) is not None
+            and effect.source is PaletteSource.CUSTOM
+        ):
+            return True
+        if key not in assigned_smart and key in manager.custom_smart_scenes:
+            return True
+    return False
 
 
 def _name_check_zones(
@@ -1664,14 +1916,14 @@ def _zone_icon(
     return "mdi:lightbulb-group" if zone.group_id is not None else "mdi:lightbulb"
 
 
-def _scene_icon(kind: SceneKind, key: str) -> str:
+def _scene_icon(kind: SceneKind, key: str, base: str | None = None) -> str:
     """Return the MDI icon for a scene by kind and key."""
     if kind is SceneKind.SMART:
         return _SMART_ICONS.get(key, _KIND_DEFAULT_ICONS[kind])
     if kind is SceneKind.STANDARD:
         return _STANDARD_ICONS.get(key, _KIND_DEFAULT_ICONS[kind])
     if kind is SceneKind.EFFECT:
-        return _EFFECT_ICONS.get(key, _KIND_DEFAULT_ICONS[kind])
+        return _EFFECT_ICONS.get(base or key, _KIND_DEFAULT_ICONS[kind])
     return _KIND_DEFAULT_ICONS[kind]
 
 
@@ -1750,16 +2002,13 @@ def _non_smart_swatch(
                 [_mireds_to_rgb(palette.color_temperature.mirek)],
                 [_clamp_brightness(palette.color_temperature.brightness)],
             )
-    if kind is SceneKind.EFFECT and (effect := HUE_EFFECTS.get(key)) is not None:
-        rgb_colors = [
-            _xy_to_rgb(chip.xy)
-            if chip.xy is not None
-            else _mireds_to_rgb(chip.mireds or _DEFAULT_WARM_MIREDS)
-            for chip in effect.chips
-        ]
-        if rgb_colors:
-            pct = _clamp_brightness(effect.default_brightness)
-            return rgb_colors, [pct] * len(rgb_colors)
+    if kind is SceneKind.EFFECT and (effect := manager.effects.get(key)) is not None:
+        rgb = (
+            _xy_to_rgb(effect.xy)
+            if effect.xy is not None
+            else _mireds_to_rgb(effect.mireds or _DEFAULT_WARM_MIREDS)
+        )
+        return [rgb], [_clamp_brightness(effect.brightness)]
     if kind is SceneKind.SAVED and zone is not None:
         return _saved_scene_swatch(zone, key)
     return _default_swatch()
@@ -1811,6 +2060,30 @@ def _add_palette_metadata(payload: dict[str, Any], palette: Palette) -> None:
         payload["category"] = palette.category
 
 
+def _add_effect_metadata(
+    payload: dict[str, Any], zone: ZoneConfig | None, effect: EffectScene
+) -> None:
+    """Attach effect icon, speed range, preset and colour metadata to a scene payload."""
+    base_effect = HUE_EFFECTS[effect.base]
+    payload["icon"] = _scene_icon(SceneKind.EFFECT, effect.key, effect.base)
+    payload["source"] = effect.source.value
+    payload["base"] = effect.base
+    payload["speed"] = resolve_effect_speed(zone, effect, base_effect)
+    payload["default_speed"] = base_effect.default_speed
+    payload["min_speed"] = base_effect.min_speed
+    payload["max_speed"] = base_effect.max_speed
+    if effect.source is PaletteSource.BUILTIN:
+        payload["preset"] = effect.preset
+        payload["chip_name"] = effect.name
+    if effect.xy is not None:
+        payload["xy_colors"] = [[effect.xy[0], effect.xy[1]]]
+    if (
+        effect.mireds is not None
+        and (ct := _serialize_color_temperature(effect.mireds, effect.brightness)) is not None
+    ):
+        payload["color_temperature"] = ct
+
+
 def _scene_entry(
     manager: ZhaScenesManager,
     zone: ZoneConfig | None,
@@ -1846,14 +2119,8 @@ def _scene_entry(
             payload["xy_colors"] = [[standard.xy[0], standard.xy[1]]]
         if (ct := _serialize_color_temperature(standard.mireds, standard.brightness)) is not None:
             payload["color_temperature"] = ct
-    elif kind is SceneKind.EFFECT and (effect := HUE_EFFECTS.get(key)) is not None:
-        preset, speed = resolve_effect_settings(zone, effect)
-        payload["chips"] = len(effect.chips)
-        payload["color_preset"] = preset
-        payload["speed"] = speed
-        payload["default_speed"] = effect.default_speed
-        payload["min_speed"] = effect.min_speed
-        payload["max_speed"] = effect.max_speed
+    elif kind is SceneKind.EFFECT and (effect := manager.effects.get(key)) is not None:
+        _add_effect_metadata(payload, zone, effect)
     elif kind is SceneKind.PALETTE and (palette := manager.palettes.get(key)) is not None:
         _add_palette_metadata(payload, palette)
     return payload
@@ -1864,6 +2131,10 @@ def _build_library(manager: ZhaScenesManager, zone: ZoneConfig | None) -> dict[s
     """Assemble the `zha_scenes/library` response payload."""
     return {
         "palette_categories": list(PALETTE_CATEGORIES),
+        "effect_categories": [
+            {"key": key, "name": name, "effects": list(effects)}
+            for key, name, effects in EFFECT_CATEGORIES
+        ],
         "scenes": [
             _scene_entry(manager, zone, kind, key, label)
             for kind, key, label in manager.available_scene_options()

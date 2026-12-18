@@ -24,6 +24,7 @@ from custom_components.zha_scenes.manager import ZhaScenesManager
 from custom_components.zha_scenes.models import (
     DEFAULT_ZONE_SCENES,
     CapturedScene,
+    EffectScene,
     Lamp,
     Palette,
     PaletteColor,
@@ -349,7 +350,25 @@ async def test_commands_return_not_loaded_when_entry_unloaded(
             "type": f"{DOMAIN}/save_effect_settings",
             "zone_id": ZONE_ID,
             "effect_key": "candle",
-            "color_preset": 2,
+            "speed": 0.4,
+        },
+        {
+            "type": f"{DOMAIN}/save_custom_effect",
+            "zone_id": ZONE_ID,
+            "base": "candle",
+            "name": "Test effect",
+            "brightness": 50,
+            "speed": 0.5,
+            "rgb": [255, 160, 40],
+        },
+        {"type": f"{DOMAIN}/delete_custom_effect", "zone_id": ZONE_ID, "effect_key": "effect:a"},
+        {
+            "type": f"{DOMAIN}/preview_effect",
+            "zone_id": ZONE_ID,
+            "base": "candle",
+            "brightness": 50,
+            "speed": 0.5,
+            "rgb": [255, 160, 40],
         },
     ):
         reply = await _send(admin, **msg)
@@ -419,7 +438,7 @@ async def test_captured_scene_and_effect_settings_permissions(
                 type=f"{DOMAIN}/save_effect_settings",
                 zone_id=ZONE_ID,
                 effect_key="candle",
-                color_preset=2,
+                speed=0.4,
             )
         )
         == websocket_api.ERR_UNAUTHORIZED
@@ -435,11 +454,176 @@ async def test_captured_scene_and_effect_settings_permissions(
                 type=f"{DOMAIN}/save_effect_settings",
                 zone_id=ZONE_ID,
                 effect_key="candle",
-                color_preset=2,
+                speed=0.4,
             )
         )
         == websocket_api.ERR_UNAUTHORIZED
     )
+    assert (
+        _error(
+            await _send(
+                reader,
+                type=f"{DOMAIN}/preview_effect",
+                zone_id=ZONE_ID,
+                base="candle",
+                brightness=50,
+                speed=0.5,
+                rgb=[255, 160, 40],
+            )
+        )
+        == websocket_api.ERR_UNAUTHORIZED
+    )
+    assert (
+        _error(
+            await _send(
+                other_ws,
+                type=f"{DOMAIN}/preview_effect",
+                zone_id=ZONE_ID,
+                base="candle",
+                brightness=50,
+                speed=0.5,
+                rgb=[255, 160, 40],
+            )
+        )
+        == websocket_api.ERR_UNAUTHORIZED
+    )
+    assert (
+        _error(
+            await _send(
+                reader,
+                type=f"{DOMAIN}/save_custom_effect",
+                zone_id=ZONE_ID,
+                base="candle",
+                name="Denied",
+                brightness=50,
+                speed=0.5,
+                rgb=[255, 160, 40],
+            )
+        )
+        == websocket_api.ERR_UNAUTHORIZED
+    )
+
+
+async def test_custom_effect_multi_zone_all_zones_and_unassigned_permissions(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    transport: FakeTransport,
+    hass_ws_client: WebSocketGenerator,
+    local_auth: Any,
+) -> None:
+    """Custom effect edits, deletes, apply_to_all_zones and unassigned attaches enforce auth."""
+    entry, _l1, _l2 = await _setup_two_zones(hass, device_registry, entity_registry, transport)
+    manager: ZhaScenesManager = entry.runtime_data
+    zone1_id = str(next(iter(manager.zones)))
+    zone2_id = ZONE_TWO_ID
+    shared_effect = EffectScene(
+        key="effect:shared1",
+        base="fire",
+        xy=(0.58, 0.38),
+        brightness=80.0,
+        speed=0.5,
+        name="Shared fire",
+        preset=1,
+        source=PaletteSource.CUSTOM,
+    )
+    unassigned_effect = EffectScene(
+        key="effect:orphan1",
+        base="candle",
+        mireds=500,
+        brightness=50.0,
+        speed=0.5,
+        name="Orphan candle",
+        preset=1,
+        source=PaletteSource.CUSTOM,
+    )
+    manager.effects[shared_effect.key] = shared_effect
+    manager.effects[unassigned_effect.key] = unassigned_effect
+    manager.zones[zone1_id].effects = [shared_effect.key]
+    manager.zones[zone2_id].effects = [shared_effect.key]
+
+    partial = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
+    partial.mock_policy({"entities": {"entity_ids": {"light.zone_one": True}}})
+    partial_ws = await hass_ws_client(hass, await _token(hass, partial))
+
+    for bad_msg in (
+        {
+            "type": f"{DOMAIN}/save_custom_effect",
+            "zone_id": zone1_id,
+            "effect_key": shared_effect.key,
+            "base": "fire",
+            "name": "Hijack",
+            "brightness": 80,
+            "speed": 0.5,
+            "xy": [0.58, 0.38],
+        },
+        {
+            "type": f"{DOMAIN}/save_custom_effect",
+            "zone_id": zone1_id,
+            "base": "candle",
+            "name": "Everywhere",
+            "brightness": 50,
+            "speed": 0.5,
+            "rgb": [255, 160, 40],
+            "apply_to_all_zones": True,
+        },
+        {
+            "type": f"{DOMAIN}/delete_custom_effect",
+            "zone_id": zone1_id,
+            "effect_key": shared_effect.key,
+        },
+        {
+            "type": f"{DOMAIN}/set_zone_scenes",
+            "zone_id": zone1_id,
+            "scenes": [unassigned_effect.key],
+        },
+    ):
+        assert _error(await _send(partial_ws, **bad_msg)) == websocket_api.ERR_UNAUTHORIZED, bad_msg
+
+    # Verify partial user CAN create a single-zone custom effect on zone_one.
+    single_ok = await _send(
+        partial_ws,
+        type=f"{DOMAIN}/save_custom_effect",
+        zone_id=zone1_id,
+        base="candle",
+        name="Mine only",
+        brightness=50,
+        speed=0.5,
+        rgb=[255, 160, 40],
+    )
+    assert _error(single_ok) is None
+
+    both = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
+    both.mock_policy({"entities": {"entity_ids": {"light.zone_one": True, "light.zone_two": True}}})
+    both_ws = await hass_ws_client(hass, await _token(hass, both))
+    assert (
+        _error(
+            await _send(
+                both_ws,
+                type=f"{DOMAIN}/save_custom_effect",
+                zone_id=zone1_id,
+                effect_key=shared_effect.key,
+                base="fire",
+                name="Updated fire",
+                brightness=70,
+                speed=0.4,
+                xy=[0.58, 0.38],
+            )
+        )
+        is None
+    )
+    assert (
+        _error(
+            await _send(
+                both_ws,
+                type=f"{DOMAIN}/delete_custom_effect",
+                zone_id=zone1_id,
+                effect_key=shared_effect.key,
+            )
+        )
+        is None
+    )
+    assert shared_effect.key not in manager.effects
 
 
 async def test_palette_multi_zone_edit_and_delete_permissions(

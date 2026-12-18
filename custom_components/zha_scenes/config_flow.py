@@ -56,7 +56,7 @@ from homeassistant.util.color import (
 from homeassistant.util.ulid import ulid_now
 import probatio
 
-from .builtin import HUE_EFFECTS, SMART_SCENES
+from .builtin import SMART_SCENES
 from .const import (
     CONF_CORRECTIONS,
     CONF_DEFAULT_SCENES,
@@ -572,7 +572,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
                 if smart_key in SMART_SCENES or smart_key in self._manager.custom_smart_scenes
             ),
             *zone.standard_scenes,
-            *(effect_key for effect_key in zone.effects if effect_key in HUE_EFFECTS),
+            *(effect_key for effect_key in zone.effects if effect_key in self._manager.effects),
             *(palette_id for palette_id in zone.palettes if palette_id in palettes),
         ]
         return self.async_show_form(

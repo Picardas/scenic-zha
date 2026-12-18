@@ -125,21 +125,19 @@ administrator opening Home Assistant automatically gets a **Lights** dashboard i
   Dragging the brightness slider on **Whole House** or any multi-lamp room scales currently-on dimmable
   lights proportionally (leaving off lights and on/off relays untouched), pinning any light that hits 100% or
   its 1% collar while continuing to scale the remaining lights to the target level and preserving the
-  original balance when dragging back from a clip. When a native Hue effect is active in a zone, an inline
-  effect bar appears below the light bars with colour preset chips, a speed slider (`0%`–`100%` of each effect's Hue speed window) and reset,
-  saving your preferences per zone without reloading. Rooms can be collapsed or reordered per user, and
+  original balance when dragging back from a clip. Rooms can be collapsed or reordered per user, and
   active smart scenes show their current schedule slot live.
 - **Edit scenes:** drag scene tiles to reorder them, drag past **More** to move infrequently used scenes into
   the two-row fold, hide/show tiles (persisted per zone across users), or reset back to your configured default scenes and order.
-- **In-dashboard scene editor:** select **Manage scenes** in **Edit scenes** to open a four-tab dialog
-  defaulting to **Hue scenes** (browse ZHA Scenes' library split into **Dynamic** — grouped by the 21 Philips
-  Hue Scene Gallery categories plus **Effects** and **Custom** — **Static**, **24hr**, and **Selected**, with global search
-  across all three types, updating ZHA Scenes configuration, Home Assistant scene and select entities, dashboard
-  tiles and stored lamp scenes without reloading), or switch to **Custom scene**, **24hr scene** or **Save lights**;
-  click the pencil icon on a palette, Hue effect, saved scene or custom 24hr scene to adjust effect
-  preset/speed or edit, copy, replace or delete it (with 1 to 9 colour stops, CIE xy preservation, brightness,
-  speed for multi-colour palettes and live **Preview on lights**), or on a built-in 24hr or standard
-  scene to copy it as a custom scene.
+- **In-dashboard scene editor:** select **Manage scenes** in **Edit scenes** to open the editor dialog
+  defaulting to **Library**, split into **Dynamic** (grouped by the 21 Philips Hue Scene Gallery categories
+  plus **Custom**), **Effects** (grouped into the 5 Hue categories — Flames, Sparkly, Wavy, Drops and Loops —
+  with individual colour preset cards, a contextual `0%`–`100%` speed slider mapped to each effect's Hue speed
+  window, and inline **Custom** effect creation with colour/white temperature, brightness, speed and live
+  **Preview on lights**), **Static**, **24hr**, and **Selected**, with global search across all types
+  updating ZHA Scenes configuration, Home Assistant scene and select entities, dashboard tiles and stored
+  lamp scenes without reloading; or switch to **New scene** (`Static`, `Dynamic`, `24hr`). Click the pencil
+  icon on a palette, Hue effect, saved scene or custom 24hr scene to jump straight to editing or copying it.
 - **Automations card:** lets an administrator link routine automations, Bedtime scripts and inline helpers
   by hand (**Edit → Add automation or script**) onto the **Lights** dashboard so you can toggle routines,
   adjust wake-up or bedtime schedules, see proactive missing-scene warning banners, and run scripts without
@@ -152,7 +150,7 @@ add it back.
 
 ## Automations
 
-Every scene is a scene entity, so `scene.turn_on` works everywhere (Hue effects default to Hue's midpoint speed `0.5` plus any zone preset/speed saved on the dashboard). The **Activate** action can also
+Every scene is a scene entity, so `scene.turn_on` works everywhere (Hue effects default to Hue's midpoint speed `0.5` plus any per-room speed saved on the dashboard; built-in colour presets are separate scenes, and any legacy saved preset migrates automatically to its preset scene). The **Activate** action can also
 set the brightness, the transition, the speed of a dynamic scene or Hue effect, whether a dynamic scene
 animates, and the colour preset (`1` to `4`, where supported) of a Hue effect:
 

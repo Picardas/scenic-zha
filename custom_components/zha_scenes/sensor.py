@@ -81,6 +81,15 @@ class ZhaScenesCatalogSensor(_ZhaScenesOptionSensor):
             key=lambda item: item.name.casefold(),
         ):
             seen.setdefault(schedule.name, None)
+        for effect in sorted(
+            (
+                item
+                for item in self._manager.effects.values()
+                if item.source is PaletteSource.CUSTOM
+            ),
+            key=lambda item: item.name.casefold(),
+        ):
+            seen.setdefault(effect.name, None)
         for palette in sorted(
             (
                 item

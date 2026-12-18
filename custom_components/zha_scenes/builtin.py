@@ -14,6 +14,7 @@ from homeassistant.helpers.translation import async_get_translations
 from .const import DOMAIN
 from .models import (
     EffectColorChip,
+    EffectScene,
     HueEffect,
     Palette,
     PaletteSource,
@@ -79,6 +80,15 @@ STANDARD_SCENES = {
     )
 }
 
+# Philips Hue effect categories, in Hue app display order
+EFFECT_CATEGORIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("flames", "Flames", ("candle", "fire")),
+    ("sparkly", "Sparkly", ("glisten", "sparkle")),
+    ("wavy", "Wavy", ("underwater", "cosmos")),
+    ("drops", "Drops", ("sunbeam", "enchant")),
+    ("loops", "Loops", ("prism", "opal")),
+)
+
 # the native Hue effects and their Bridge-captured colour presets, in the order zones offer them
 HUE_EFFECTS: dict[str, HueEffect] = {
     effect.key: effect
@@ -88,9 +98,9 @@ HUE_EFFECTS: dict[str, HueEffect] = {
             EFFECT_CANDLE,
             26.09,
             (
-                EffectColorChip(xy=(0.4900, 0.4100)),
-                EffectColorChip(xy=(0.5798, 0.3922)),
-                EffectColorChip(mireds=500),
+                EffectColorChip(xy=(0.4900, 0.4100), name="Default"),
+                EffectColorChip(xy=(0.5798, 0.3922), name="Orange"),
+                EffectColorChip(mireds=500, name="Warm White"),
             ),
         ),
         HueEffect(
@@ -98,9 +108,9 @@ HUE_EFFECTS: dict[str, HueEffect] = {
             EFFECT_FIRE,
             84.19,
             (
-                EffectColorChip(xy=(0.5800, 0.3800)),
-                EffectColorChip(xy=(0.1741, 0.0577)),
-                EffectColorChip(xy=(0.1620, 0.3909)),
+                EffectColorChip(xy=(0.5800, 0.3800), name="Default"),
+                EffectColorChip(xy=(0.1741, 0.0577), name="Purple"),
+                EffectColorChip(xy=(0.1620, 0.3909), name="Green"),
             ),
         ),
         HueEffect(
@@ -108,9 +118,9 @@ HUE_EFFECTS: dict[str, HueEffect] = {
             EFFECT_GLISTEN,
             100.0,
             (
-                EffectColorChip(mireds=357),
-                EffectColorChip(xy=(0.2202, 0.1100)),
-                EffectColorChip(xy=(0.3837, 0.2460)),
+                EffectColorChip(mireds=357, name="Default"),
+                EffectColorChip(xy=(0.2202, 0.1100), name="Purple"),
+                EffectColorChip(xy=(0.3837, 0.2460), name="Pink"),
             ),
         ),
         HueEffect(
@@ -118,10 +128,10 @@ HUE_EFFECTS: dict[str, HueEffect] = {
             EFFECT_SPARKLE,
             100.0,
             (
-                EffectColorChip(mireds=370),
-                EffectColorChip(xy=(0.5899, 0.3846)),
-                EffectColorChip(xy=(0.6915, 0.3083)),
-                EffectColorChip(mireds=153),
+                EffectColorChip(mireds=370, name="Default"),
+                EffectColorChip(xy=(0.5899, 0.3846), name="Orange"),
+                EffectColorChip(xy=(0.6915, 0.3083), name="Red"),
+                EffectColorChip(mireds=153, name="Cool White"),
             ),
         ),
         HueEffect(
@@ -129,10 +139,10 @@ HUE_EFFECTS: dict[str, HueEffect] = {
             EFFECT_UNDERWATER,
             100.0,
             (
-                EffectColorChip(xy=(0.1698, 0.1824)),
-                EffectColorChip(xy=(0.1617, 0.3761)),
-                EffectColorChip(xy=(0.1598, 0.3048)),
-                EffectColorChip(xy=(0.2245, 0.2707)),
+                EffectColorChip(xy=(0.1698, 0.1824), name="Blue"),
+                EffectColorChip(xy=(0.1617, 0.3761), name="Green"),
+                EffectColorChip(xy=(0.1598, 0.3048), name="Turquoise"),
+                EffectColorChip(xy=(0.2245, 0.2707), name="Light Blue"),
             ),
             min_speed=0.1984,
             max_speed=0.5,
@@ -142,10 +152,10 @@ HUE_EFFECTS: dict[str, HueEffect] = {
             EFFECT_COSMOS,
             100.0,
             (
-                EffectColorChip(xy=(0.1853, 0.0635)),
-                EffectColorChip(xy=(0.5450, 0.3944)),
-                EffectColorChip(xy=(0.1532, 0.0476)),
-                EffectColorChip(xy=(0.2567, 0.0977)),
+                EffectColorChip(xy=(0.1853, 0.0635), name="Purple"),
+                EffectColorChip(xy=(0.5450, 0.3944), name="Gold"),
+                EffectColorChip(xy=(0.1532, 0.0476), name="Blue"),
+                EffectColorChip(xy=(0.2567, 0.0977), name="Pink"),
             ),
             min_speed=0.25,
             max_speed=0.6151,
@@ -155,24 +165,24 @@ HUE_EFFECTS: dict[str, HueEffect] = {
             EFFECT_SUNBEAM,
             100.0,
             (
-                EffectColorChip(xy=(0.2195, 0.2472)),
-                EffectColorChip(xy=(0.4556, 0.3622)),
-                EffectColorChip(xy=(0.2180, 0.1496)),
+                EffectColorChip(xy=(0.2195, 0.2472), name="Default"),
+                EffectColorChip(xy=(0.4556, 0.3622), name="Orange"),
+                EffectColorChip(xy=(0.2180, 0.1496), name="Purple"),
             ),
         ),
         HueEffect(
             "enchant",
             EFFECT_ENCHANT,
             50.2,
-            (EffectColorChip(xy=(0.1532, 0.0476)),),
+            (EffectColorChip(xy=(0.1532, 0.0476), name="Default"),),
         ),
         HueEffect(
             "prism",
             EFFECT_PRISM,
             100.0,
             (
-                EffectColorChip(xy=(0.2116, 0.0759)),
-                EffectColorChip(xy=(0.2969, 0.2427)),
+                EffectColorChip(xy=(0.2116, 0.0759), name="Default"),
+                EffectColorChip(xy=(0.2969, 0.2427), name="Pastel"),
             ),
         ),
         HueEffect(
@@ -180,14 +190,35 @@ HUE_EFFECTS: dict[str, HueEffect] = {
             EFFECT_OPAL,
             100.0,
             (
-                EffectColorChip(xy=(0.2969, 0.2427)),
-                EffectColorChip(xy=(0.2694, 0.1039)),
+                EffectColorChip(xy=(0.2969, 0.2427), name="Default"),
+                EffectColorChip(xy=(0.2694, 0.1039), name="Purple"),
             ),
             min_speed=0.3889,
             max_speed=0.5794,
         ),
     )
 }
+
+# selectable built-in effect scenes (preset 1 uses bare base key; presets 2..N use `base:preset`)
+BUILTIN_EFFECT_SCENES: dict[str, EffectScene] = {
+    scene.key: scene
+    for effect in HUE_EFFECTS.values()
+    for idx, chip in enumerate(effect.chips, start=1)
+    for scene in (
+        EffectScene(
+            key=effect.key if idx == 1 else f"{effect.key}:{idx}",
+            base=effect.key,
+            xy=chip.xy,
+            mireds=chip.mireds,
+            brightness=effect.default_brightness,
+            speed=None,
+            name=chip.name,
+            preset=idx,
+            source=PaletteSource.BUILTIN,
+        ),
+    )
+}
+BUILTIN_EFFECT_KEYS: tuple[str, ...] = tuple(BUILTIN_EFFECT_SCENES)
 
 
 # the built-in smart scene schedules of the Hue app, in canonical 00:00 chronological order

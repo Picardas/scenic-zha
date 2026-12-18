@@ -44,3 +44,4 @@ DEFAULT_SPEED: Final = 0.627  # speed of the Hue gallery scenes
 MIN_PALETTE_COLORS: Final = 1  # 1 colour recalls statically; 2..9 colours animate dynamically
 MAX_CUSTOM_PALETTES: Final = 50
 MAX_CUSTOM_SMART_SCENES: Final = 50
+MAX_CUSTOM_EFFECTS: Final = 50

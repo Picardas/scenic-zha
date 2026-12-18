@@ -22,7 +22,11 @@ import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 
-from custom_components.zha_scenes.builtin import PALETTES_FILE, STANDARD_SCENES
+from custom_components.zha_scenes.builtin import (
+    BUILTIN_EFFECT_KEYS,
+    PALETTES_FILE,
+    STANDARD_SCENES,
+)
 from custom_components.zha_scenes.config_flow import AFTER_SCENE_START
 from custom_components.zha_scenes.const import (
     CONF_CORRECTIONS,
@@ -36,7 +40,6 @@ from custom_components.zha_scenes.models import (
     DEFAULT_SMART_TRANSITION,
     DEFAULT_ZONE_SCENES,
     DEFAULT_ZONE_STANDARD_SCENES,
-    EFFECT_KEYS,
     SMART_SCENE_KEYS,
     STANDARD_SCENE_KEYS,
     CapturedScene,
@@ -215,9 +218,9 @@ async def test_add_zone_with_cluster(
     assert options[0]["label"] == "Natural light"
     assert [option["value"] for option in options[3:13]] == list(STANDARD_SCENE_KEYS)
     assert options[4]["label"] == "Relax"
-    assert [option["value"] for option in options[13:23]] == list(EFFECT_KEYS)
+    assert [option["value"] for option in options[13:42]] == list(BUILTIN_EFFECT_KEYS)
     assert options[13]["label"] == "Candle"
-    labels = [option["label"] for option in options[23:]]
+    labels = [option["label"] for option in options[42:]]
     assert len(labels) == 134
     assert labels == sorted(labels, key=str.casefold)
     assert labels[:2] == ["Adrift", "Amber bloom"]

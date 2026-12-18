@@ -8,8 +8,6 @@
 //   custom:zha-scenes-light-bar   a zone or lamp bar (slide to dim): tap to
 //                                 toggle, optional dynamic playback button,
 //                                 hold any bar for its light dialog
-//   custom:zha-scenes-effect-bar  inline preset & speed bar shown when a
-//                                 native Hue effect is active in a zone
 //   custom:zha-scenes-scene-tile  a scene tile (smart, standard, saved, effect,
 //                                 or palette) that lights up while active
 //   custom:zha-scenes-rooms       collapsible, reorderable zone blocks, each
@@ -80,6 +78,12 @@
     return hsvToRgb(h + deg, s > 0.08 ? Math.max(s, 0.25) : s, v);
   }
 
+  // Shift hue without running shownColour so white/mired effect chips stay crisp instead of grey.
+  function rawShiftHue(rgb, deg) {
+    const [h, s, v] = rgbToHsv(rgb);
+    return hsvToRgb(h + deg, s, v);
+  }
+
   function coloursDiffer(a, b) {
     const [ha, sa] = rgbToHsv(a);
     const [hb, sb] = rgbToHsv(b);
@@ -104,16 +108,43 @@
     return out;
   }
 
-  function effectBarGradient(key, preset, chipRgb) {
-    if (key === "prism") {
+  function effectBarGradient(key, preset, chipRgb, rawWhite = false, isCustom = false) {
+    if (key === "prism" && !isCustom) {
       return Number(preset) === 2
         ? [[255, 148, 204], [255, 210, 134], [132, 232, 204], [142, 148, 255]]
         : [[116, 86, 255], [255, 78, 176], [255, 192, 74], [52, 220, 214]];
     }
+    const shift = rawWhite ? rawShiftHue : shiftHue;
     if (key === "opal") {
-      return [shiftHue(chipRgb, -36), chipRgb, shiftHue(chipRgb, 48)];
+      return [shift(chipRgb, -36), chipRgb, shift(chipRgb, 48)];
     }
-    return [shiftHue(chipRgb, -18), chipRgb, shiftHue(chipRgb, 24)];
+    return [shift(chipRgb, -18), chipRgb, shift(chipRgb, 24)];
+  }
+
+  function rawEffectChip(scene) {
+    const rgbs = Array.isArray(scene?.rgb_colors)
+      ? scene.rgb_colors.filter((c) => Array.isArray(c) && c.length >= 3)
+      : [];
+    if (rgbs.length) return rgbs[0];
+    const ct = colorTempFromScene(scene);
+    if (ct) return kelvinToRgb(ct.kelvin);
+    return AMBER;
+  }
+
+  function isWhiteEffectChip(chip, scene) {
+    if (scene?.color_temperature) return true;
+    const [, s] = rgbToHsv(chip);
+    return s < 0.15;
+  }
+
+  function effectStops(scene) {
+    const raw = rawEffectChip(scene);
+    const white = isWhiteEffectChip(raw, scene);
+    const chip = white ? raw : shownColour(raw);
+    const base = scene?.base || scene?.key || "";
+    const preset = Number(scene?.preset) || 1;
+    const isCustom = scene?.source === "custom";
+    return { chip, white, stops: effectBarGradient(base, preset, chip, white, isCustom) };
   }
 
   function liveLightStates(entityState, onMembers) {
@@ -123,10 +154,8 @@
 
   function barColourState(scene, zoneId, entityState, onMembers) {
     if (scene?.kind === "effect") {
-      const rgbs = Array.isArray(scene.rgb_colors) ? scene.rgb_colors.filter((c) => Array.isArray(c) && c.length >= 3) : [];
-      const preset = rgbs.length ? Math.max(1, Math.min(rgbs.length, Number(scene.color_preset) || 1)) : 1;
-      const chip = shownColour(rgbs[preset - 1] || null);
-      return { rgb: chip, gradient: effectBarGradient(scene.key, preset, chip) };
+      const { chip, stops } = effectStops(scene);
+      return { rgb: chip, gradient: stops };
     }
     if (scene?.kind === "smart" || scene?.kind === "palette") {
       const slot = scene.kind === "smart"
@@ -178,8 +207,11 @@
   // How a scene tile looks, from its scene's colours (as shown): a tint that
   // runs through them, a fill for while it's on, a swatch, and the ink that
   // reads on the fill and swatch (white on dark ones).
-  function sceneLook(rgbs) {
-    const colours = (rgbs?.length ? rgbs : [null]).map(shownColour);
+  function sceneLook(rgbs, { raw = false } = {}) {
+    const valid = Array.isArray(rgbs) ? rgbs.filter((c) => Array.isArray(c) && c.length >= 3) : [];
+    const colours = raw
+      ? (valid.length ? valid.map((c) => [...c]) : [AMBER])
+      : (rgbs?.length ? rgbs : [null]).map(shownColour);
     if (colours.length === 1) colours.push(colours[0]);
     return {
       "--tint": `linear-gradient(115deg, ${gradientStops(colours, (f) => 0.32 - 0.28 * f, 85)})`,
@@ -482,7 +514,6 @@
   const deferMicrotask = (fn) => (typeof queueMicrotask === "function" ? queueMicrotask(fn) : Promise.resolve().then(fn));
 
   const lightBars = new Set();
-  const effectBars = new Set();
 
   // The tile last tapped per zone_id, shown optimistically until the select
   // entity reports it or PENDING_MS elapses.
@@ -493,9 +524,6 @@
     for (const bar of lightBars) {
       if (!want || String(bar._config?.zone_id ?? "") === want) bar.refreshShared();
     }
-    for (const bar of effectBars) {
-      if (!want || String(bar._config?.zone_id ?? "") === want) bar.refreshShared();
-    }
   }
 
   function activeZoneScene(hass, zoneId, selectEntityId, fallbackScenes = null) {
@@ -504,9 +532,8 @@
       || (zid && findZone(lastSetup, { zone_id: zid })?.scenes)
       || fallbackScenes
       || [];
-    const picked = zid
-      ? pickedTiles.get(zid)
-      : (selectEntityId ? pickedTiles.get(String(selectEntityId)) : null);
+    const pickedKey = String(zoneId ?? selectEntityId ?? "");
+    const picked = pickedKey ? pickedTiles.get(pickedKey) : null;
     if (picked) return scenes.find((s) => s.key === picked.scene?.key) || picked.scene || null;
     if (!selectEntityId) return null;
     const selectEntity = hass?.states?.[selectEntityId] || null;
@@ -1150,283 +1177,6 @@
     return Math.round(raw * 10000) / 10000;
   }
 
-  function renderEffectChips(container, rgbs, activePreset, onSelect) {
-    container._onSelectPreset = onSelect;
-    const key = JSON.stringify(rgbs || []);
-    if (container.dataset.chipsKey !== key) {
-      container.replaceChildren();
-      container.dataset.chipsKey = key;
-      rgbs.forEach((rgb, i) => {
-        const preset = i + 1;
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "effect-chip";
-        btn.dataset.preset = String(preset);
-        btn.setAttribute("aria-label", `Colour preset ${preset}`);
-        btn.title = `Colour preset ${preset}`;
-        btn.style.background = `rgb(${shownColour(rgb).join(", ")})`;
-        btn.style.color = chipInk(rgb);
-        const icon = document.createElement("ha-icon");
-        icon.setAttribute("icon", "mdi:check");
-        btn.appendChild(icon);
-        btn.addEventListener("pointerdown", (ev) => ev.stopPropagation());
-        onActivate(btn, () => container._onSelectPreset?.(preset));
-        container.appendChild(btn);
-      });
-    }
-    for (const btn of container.querySelectorAll(".effect-chip")) {
-      const active = Number(btn.dataset.preset) === activePreset;
-      btn.classList.toggle("active", active);
-      btn.setAttribute("aria-pressed", String(active));
-    }
-  }
-
-  const EFFECT_CHIPS_CSS = `
-    .effect-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    .effect-chip { width: 28px; height: 28px; padding: 0; border: none; border-radius: 50%; flex: none;
-                   cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
-                   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); transition: box-shadow 140ms, transform 140ms; }
-    .effect-chip ha-icon { display: none; --mdc-icon-size: 16px; pointer-events: none; }
-    .effect-chip.active { box-shadow: 0 0 0 2px var(--ha-card-background, var(--card-background-color, #fff)), 0 0 0 4px var(--primary-color); }
-    .effect-chip.active ha-icon { display: block; }`;
-
-  // ---- Inline effect bar ---------------------------------------------------
-
-  class ZhaScenesEffectBar extends ZhaScenesCard {
-    _validate(config) {
-      if (config?.zone_id == null || config.zone_id === "") {
-        throw new Error("zone_id is required");
-      }
-      this._draggingSpeed = null;
-      this._pending = null;
-      this._reqId = 0;
-      this._lastEffectKey = null;
-      this._activeRange = null;
-      clearTimeout(this._pendingTimer);
-      this._pendingTimer = null;
-      clearTimeout(this._dragEndTimer);
-      this._dragEndTimer = null;
-    }
-
-    _watching() {
-      return [this._config.select_entity_id].filter(Boolean);
-    }
-
-    connectedCallback() {
-      effectBars.add(this);
-    }
-
-    disconnectedCallback() {
-      effectBars.delete(this);
-      clearTimeout(this._pendingTimer);
-      this._pendingTimer = null;
-      clearTimeout(this._dragEndTimer);
-      this._dragEndTimer = null;
-    }
-
-    refreshShared() {
-      this._update();
-    }
-
-    _render() {
-      this._root.innerHTML = `
-        <style>
-          ${FOCUS_CSS}
-          ${SLIDER_CSS}
-          ${EFFECT_CHIPS_CSS}
-          :host { display: block; --light-rgb: var(--rgb-primary-color, 3, 169, 244); }
-          :host([hidden]) { display: none !important; }
-          .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px;
-                 border-radius: 12px; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04); }
-          .speed-wrap { flex: 1 1 180px; min-width: 0; display: flex; align-items: center; gap: 8px; }
-          .speed-label { font-size: 12px; font-weight: 500; color: var(--secondary-text-color); white-space: nowrap; }
-          .speed-val { min-width: 34px; text-align: right; font-size: 12px; font-weight: 500;
-                       color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
-          input[type="range"] { height: 28px; min-width: 72px; }
-          input[type="range"]::-webkit-slider-runnable-track { height: 8px; }
-          input[type="range"]::-webkit-slider-thumb { width: 16px; height: 16px; }
-          input[type="range"]::-moz-range-track, input[type="range"]::-moz-range-progress { height: 8px; }
-          input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; }
-          .reset-btn { border: none; background: none; font: inherit; font-size: 12px; font-weight: 500;
-                       color: var(--secondary-text-color); cursor: pointer; display: inline-flex; align-items: center;
-                       gap: 4px; padding: 4px 8px; border-radius: 14px; --mdc-icon-size: 16px; }
-          .reset-btn:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); color: var(--primary-text-color); }
-          [hidden] { display: none !important; }
-        </style>
-        <div class="bar">
-          <div class="effect-chips" role="group" aria-label="Effect colour presets"></div>
-          <div class="speed-wrap">
-            <span class="speed-label">Speed</span>
-            <input class="speed" type="range" min="0" max="100" step="1" aria-label="Effect speed">
-            <span class="speed-val"></span>
-          </div>
-          <button type="button" class="reset-btn" title="Reset to default">
-            <ha-icon icon="mdi:restore"></ha-icon><span>Reset</span>
-          </button>
-        </div>`;
-
-      const $ = (sel) => this._root.querySelector(sel);
-      this._el = {
-        bar: $(".bar"),
-        chips: $(".effect-chips"),
-        slider: $(".speed"),
-        speedVal: $(".speed-val"),
-        reset: $(".reset-btn"),
-      };
-      const { slider, reset } = this._el;
-      const clearDrag = () => {
-        clearTimeout(this._dragEndTimer);
-        this._dragEndTimer = setTimeout(() => {
-          this._dragEndTimer = null;
-          if (this._draggingSpeed != null) {
-            this._draggingSpeed = null;
-            this._update();
-          }
-        }, 0);
-      };
-      slider.addEventListener("pointerdown", (ev) => ev.stopPropagation());
-      slider.addEventListener("click", (ev) => ev.stopPropagation());
-      slider.addEventListener("input", () => {
-        clearTimeout(this._dragEndTimer);
-        this._dragEndTimer = null;
-        this._draggingSpeed = Number(slider.value);
-        this._update();
-      });
-      slider.addEventListener("pointerup", clearDrag);
-      slider.addEventListener("pointercancel", clearDrag);
-      slider.addEventListener("blur", clearDrag);
-      slider.addEventListener("change", () => {
-        clearTimeout(this._dragEndTimer);
-        this._dragEndTimer = null;
-        const pct = Math.max(0, Math.min(100, Math.round(Number(slider.value))));
-        this._draggingSpeed = null;
-        const range = this._activeRange || { min: 0, max: 1, def: 0.5 };
-        this._save({ speed: sliderPctToSpeed(pct, range) });
-      });
-      reset.addEventListener("pointerdown", (ev) => ev.stopPropagation());
-      onActivate(reset, () => this._save({ color_preset: null, speed: null }));
-    }
-
-    async _save(patch) {
-      if (!this._hass || !this._activeKey) return;
-      const key = this._activeKey;
-      const defaultSpeed = this._activeRange?.def ?? 0.5;
-      clearTimeout(this._dragEndTimer);
-      this._dragEndTimer = null;
-      this._draggingSpeed = null;
-      const reqId = (this._reqId = (this._reqId || 0) + 1);
-      const nextPending = { ...(this._pending?.key === key ? this._pending : {}), key };
-      if ("color_preset" in patch) nextPending.color_preset = patch.color_preset == null ? 1 : patch.color_preset;
-      if ("speed" in patch) nextPending.speed = patch.speed == null ? defaultSpeed : patch.speed;
-      this._pending = nextPending;
-      clearTimeout(this._pendingTimer);
-      this._pendingTimer = setTimeout(() => {
-        if (this._reqId === reqId) {
-          this._pending = null;
-          this._update();
-        }
-      }, PENDING_MS);
-      this._update();
-
-      try {
-        await this._hass.callWS({
-          type: `${DOMAIN}/save_effect_settings`,
-          zone_id: String(this._config.zone_id),
-          effect_key: key,
-          ...patch,
-          apply: true,
-        });
-      } catch (err) {
-        if (this._reqId === reqId) {
-          clearTimeout(this._pendingTimer);
-          this._pendingTimer = null;
-          this._pending = null;
-          this._update();
-        }
-        toast(editorErrorText(err));
-      }
-    }
-
-    _update() {
-      if (!this._el) return;
-      const scene = this._hass
-        ? activeZoneScene(this._hass, this._config.zone_id, this._config.select_entity_id, this._config.scenes)
-        : null;
-      if (!scene || scene.kind !== "effect") {
-        this._activeKey = null;
-        this._lastEffectKey = null;
-        this._activeRange = null;
-        this._draggingSpeed = null;
-        if (this._pending) {
-          this._pending = null;
-          clearTimeout(this._pendingTimer);
-          this._pendingTimer = null;
-        }
-        this.hidden = true;
-        return;
-      }
-
-      if (this._lastEffectKey && this._lastEffectKey !== scene.key) {
-        this._draggingSpeed = null;
-      }
-      this._lastEffectKey = scene.key;
-      this._activeKey = scene.key;
-      const range = effectSpeedRange(scene);
-      const defaultSpeed = range.def;
-      this._activeRange = range;
-
-      const confirmedPreset = Number(scene.color_preset) || 1;
-      const confirmedSpeed = typeof scene.speed === "number" && Number.isFinite(scene.speed)
-        ? Math.min(1, Math.max(0, scene.speed))
-        : defaultSpeed;
-
-      if (this._pending) {
-        if (this._pending.key !== scene.key) {
-          this._pending = null;
-          clearTimeout(this._pendingTimer);
-          this._pendingTimer = null;
-        } else {
-          if (this._pending.color_preset != null && confirmedPreset === this._pending.color_preset) {
-            delete this._pending.color_preset;
-          }
-          if (this._pending.speed != null && sameSpeed(confirmedSpeed, this._pending.speed)) {
-            delete this._pending.speed;
-          }
-          if (this._pending.color_preset == null && this._pending.speed == null) {
-            this._pending = null;
-            clearTimeout(this._pendingTimer);
-            this._pendingTimer = null;
-          }
-        }
-      }
-
-      const rgbs = Array.isArray(scene.rgb_colors) ? scene.rgb_colors.filter((c) => Array.isArray(c) && c.length >= 3) : [];
-      const activePreset = rgbs.length
-        ? Math.max(1, Math.min(rgbs.length, this._pending?.color_preset ?? confirmedPreset))
-        : 1;
-      const activeSpeed = this._pending?.speed ?? confirmedSpeed;
-
-      this.hidden = false;
-      const { chips, slider, speedVal, reset } = this._el;
-      chips.hidden = rgbs.length <= 1;
-      if (rgbs.length > 1) {
-        renderEffectChips(chips, rgbs, activePreset, (preset) => this._save({ color_preset: preset }));
-      }
-      const chipRgb = rgbs[activePreset - 1];
-      if (chipRgb) this.style.setProperty("--light-rgb", shownColour(chipRgb).join(", "));
-      else this.style.removeProperty("--light-rgb");
-
-      const pct = this._draggingSpeed != null
-        ? Math.max(0, Math.min(100, Math.round(this._draggingSpeed)))
-        : speedToSliderPct(activeSpeed, range);
-      if (this._draggingSpeed == null) slider.value = String(pct);
-      slider.style.setProperty("--pct", `${pct}%`);
-      speedVal.textContent = `${pct}%`;
-
-      reset.hidden = activePreset === 1 && sameSpeed(activeSpeed, defaultSpeed);
-    }
-  }
-
   // ---- Scene tile ----------------------------------------------------------
 
   class ZhaScenesSceneTile extends ZhaScenesCard {
@@ -1462,10 +1212,7 @@
     sceneColours() {
       const slot = this._sharedSlot();
       if (slot?.rgb_colors?.length) return slot.rgb_colors;
-      if (this._scene.kind === "effect" && Array.isArray(this._scene.rgb_colors) && this._scene.rgb_colors.length) {
-        const idx = Math.max(0, Math.min(this._scene.rgb_colors.length - 1, (Number(this._scene.color_preset) || 1) - 1));
-        return [this._scene.rgb_colors[idx]];
-      }
+      if (this._scene.kind === "effect") return effectStops(this._scene).stops;
       return this._scene.rgb_colors;
     }
 
@@ -1495,6 +1242,7 @@
                     cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; overflow: hidden;
                     background: var(--tint, none), var(--card-bg); }
           .circle { background: var(--swatch); color: var(--ink); }
+          .circle.white-swatch { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); }
           .text { max-width: 100%; }
           .name, .now { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
           .name { font-size: 12px; font-weight: 500; line-height: 16px; color: var(--primary-text-color); }
@@ -1503,6 +1251,7 @@
           .check { display: none; position: absolute; top: 6px; right: 6px; --mdc-icon-size: 18px; }
           ha-card.on { background: var(--fill), var(--card-bg); }
           ha-card.on .circle { background: rgba(255, 255, 255, 0.3); }
+          ha-card.on .circle.white-swatch { box-shadow: none; }
           ha-card.on :is(.name, .now, .check) { color: var(--ink); }
           ha-card.on .check { display: block; }
         </style>
@@ -1558,11 +1307,14 @@
 
     _update() {
       if (!this._card) return;
-      const rgbs = this.sceneColours();
-      const colourKey = JSON.stringify(rgbs || null);
+      const isEffect = this._scene.kind === "effect";
+      const effectLook = isEffect ? effectStops(this._scene) : null;
+      const rgbs = effectLook ? effectLook.stops : this.sceneColours();
+      const colourKey = JSON.stringify([rgbs || null, Boolean(effectLook?.white)]);
       if (colourKey !== this._colours) {
         this._colours = colourKey;
-        for (const [name, value] of Object.entries(sceneLook(rgbs))) this._card.style.setProperty(name, value);
+        for (const [name, value] of Object.entries(sceneLook(rgbs, { raw: isEffect }))) this._card.style.setProperty(name, value);
+        this._root.querySelector(".circle")?.classList.toggle("white-swatch", Boolean(effectLook?.white));
       }
 
       const actual = this._selected();
@@ -2081,7 +1833,7 @@
 
   function editSceneLabel(scene) {
     const name = scene?.name || scene?.key || "scene";
-    if (scene?.kind === "effect") return `Adjust ${name}`;
+    if (scene?.kind === "effect") return scene.source === "custom" ? `Edit ${name}` : `Adjust ${name}`;
     if (scene?.kind === "saved") return `Edit ${name}`;
     if ((scene?.kind === "palette" || scene?.kind === "smart") && scene?.source === "custom") return `Edit ${name}`;
     return `Make a copy of ${name}`;
@@ -2427,12 +2179,6 @@
               body.appendChild(drawer);
             }
             if (Array.isArray(r.scenes)) {
-              body.appendChild(this._card({
-                type: "custom:zha-scenes-effect-bar",
-                zone_id: r.id,
-                select_entity_id: r.select_entity_id,
-                scenes: r.head.scenes,
-              }));
               this._sceneSet(r.id, r.scenes, body, r);
             }
           });
@@ -2490,7 +2236,6 @@
       this._arrange();
       for (const el of this._blocks.values()) {
         el.querySelector(".head > zha-scenes-light-bar")?.refreshShared?.();
-        el.querySelector(".body > zha-scenes-effect-bar")?.refreshShared?.();
       }
       for (const set of this._sets.values()) {
         for (const { card } of set.tiles) card.refreshShared?.();
@@ -4059,6 +3804,21 @@
   // ---- Scene editor --------------------------------------------------------
 
   const DEFAULT_SPEED = 0.627;
+  const MAX_CUSTOM_EFFECTS = 50;
+  const DEFAULT_EFFECT_CATEGORIES = [
+    { key: "flames", name: "Flames", effects: ["candle", "fire"] },
+    { key: "sparkly", name: "Sparkly", effects: ["glisten", "sparkle"] },
+    { key: "wavy", name: "Wavy", effects: ["underwater", "cosmos"] },
+    { key: "drops", name: "Drops", effects: ["sunbeam", "enchant"] },
+    { key: "loops", name: "Loops", effects: ["prism", "opal"] },
+  ];
+  const EFFECT_CATEGORY_VISUALS = {
+    flames: { icon: "mdi:fire", gradient: "linear-gradient(135deg, #ff9a3c, #ff4d00)" },
+    sparkly: { icon: "mdi:shimmer", gradient: "linear-gradient(135deg, #ffd36e, #9542ff)" },
+    wavy: { icon: "mdi:waves", gradient: "linear-gradient(135deg, #0097ff, #6d3dff)" },
+    drops: { icon: "mdi:water-outline", gradient: "linear-gradient(135deg, #63bfff, #ff9474)" },
+    loops: { icon: "mdi:looks", gradient: "linear-gradient(135deg, #7456ff, #ff4eb0, #ffc04a, #34dcd6)" },
+  };
   const CT_MIN_KELVIN = 2000;
   const CT_MAX_KELVIN = 6500;
   const CT_HARD_MIN_KELVIN = 1500;
@@ -4390,6 +4150,7 @@
 
   const LIBRARY_SPLITS = [
     ["dynamic", "Dynamic"],
+    ["effect", "Effects"],
     ["static", "Static"],
     ["smart", "24hr"],
   ];
@@ -4406,6 +4167,7 @@
 
   function librarySceneSplit(scene) {
     if (scene?.kind === "smart") return "smart";
+    if (scene?.kind === "effect") return "effect";
     if (scene?.kind === "standard" || scene?.kind === "saved" || isStaticCustomScene(scene)) return "static";
     return "dynamic";
   }
@@ -4417,7 +4179,7 @@
     }
     if (scene.kind === "standard") return "Standard";
     if (scene.kind === "saved") return "Saved";
-    if (scene.kind === "effect") return "Effect";
+    if (scene.kind === "effect") return scene.source === "custom" ? "Custom · Effect" : "Effect";
     if (isCustomLibraryScene(scene)) return isStaticCustomScene(scene) ? "Custom · Static" : "Custom · Dynamic";
     if (scene.kind === "palette") {
       return typeof scene.category === "string" && scene.category.trim() ? scene.category.trim() : "Dynamic";
@@ -4434,7 +4196,7 @@
   function matchesLibrarySearch(scene, query) {
     if (!scene) return false;
     if (!query) return true;
-    const identityFields = [scene.name, scene.key, scene.category, scene.slot_label];
+    const identityFields = [scene.name, scene.key, scene.category, scene.slot_label, scene.chip_name, scene.base];
     if (identityFields.some((value) => value && String(value).toLowerCase().includes(query))) {
       return true;
     }
@@ -4445,8 +4207,10 @@
       if (scene.source === "custom") kindSynonyms.push("custom", "custom 24hr", "custom smart");
     } else if (scene.kind === "standard") kindSynonyms.push("standard", "white");
     else if (scene.kind === "saved") kindSynonyms.push("saved", "saved scene");
-    else if (scene.kind === "effect") kindSynonyms.push("effect", "effects", "hue effect");
-    else if (isCustomLibraryScene(scene)) {
+    else if (scene.kind === "effect") {
+      kindSynonyms.push("effect", "effects", "hue effect");
+      if (scene.source === "custom") kindSynonyms.push("custom", "custom effect");
+    } else if (isCustomLibraryScene(scene)) {
       if (isStaticCustomScene(scene)) kindSynonyms.push("custom", "static", "custom static");
       else kindSynonyms.push("custom", "custom palette");
     } else kindSynonyms.push("dynamic scene");
@@ -4478,8 +4242,8 @@
       this._hasLights = zoneHasLights != null ? Boolean(zoneHasLights) : this._lights.length > 0;
       this._selectEntityId = context?.selectEntityId || config?.select_entity_id || zone?.select_entity_id || null;
 
-      const isCreate = !scene;
-      const isEditEffect = Boolean(scene && scene.kind === "effect");
+      const isDeepLinkEffect = Boolean(scene && scene.kind === "effect");
+      const isCreate = !scene || isDeepLinkEffect;
       const isEditCustomPalette = Boolean(scene && scene.kind === "palette" && scene.source === "custom");
       const isEditCustomSmart = Boolean(scene && scene.kind === "smart" && scene.source === "custom");
       const isCopyBuiltInSmart = Boolean(scene && scene.kind === "smart" && scene.source !== "custom");
@@ -4504,7 +4268,6 @@
         : null;
       const startsStaticPalette = Boolean(rawPaletteStops && rawPaletteStops.length <= 1);
       this._isCreate = isCreate;
-      this._isEditEffect = isEditEffect;
       this._isEditCustomPalette = isEditCustomPalette;
       this._isEditCustomSmart = isEditCustomSmart;
       this._isCopyBuiltIn = isCopyBuiltIn;
@@ -4514,11 +4277,9 @@
         ? "library"
         : (isEditSaved
           ? "saved"
-          : (isEditEffect
-            ? "effect"
-            : ((isEditCustomSmart || isCopyBuiltInSmart)
-              ? "smart"
-              : (startsStaticPalette ? "static" : "dynamic"))));
+          : ((isEditCustomSmart || isCopyBuiltInSmart)
+            ? "smart"
+            : (startsStaticPalette ? "static" : "dynamic")));
       this._paletteId = isEditCustomPalette ? scene.key : null;
       this._smartKey = isEditCustomSmart ? scene.key : null;
       this._smartIcon = (isEditCustomSmart || isCopyBuiltInSmart)
@@ -4528,24 +4289,7 @@
       this._existingRgbs = isEditSaved && Array.isArray(scene.rgb_colors) ? scene.rgb_colors : [];
       this._name = isCopyBuiltIn
         ? truncateName(`Copy of ${scene.name || scene.key}`)
-        : (scene ? truncateName(scene.name || scene.key || "") : "");
-      this._effectKey = isEditEffect ? scene.key : null;
-      this._effectIcon = isEditEffect ? (scene.icon || "mdi:shimmer") : null;
-      this._effectChips = isEditEffect && Array.isArray(scene.rgb_colors)
-        ? scene.rgb_colors.filter((c) => Array.isArray(c) && c.length >= 3)
-        : [];
-      this._effectRange = isEditEffect ? effectSpeedRange(scene) : { min: 0, max: 1, def: 0.5 };
-      this._effectDefaultSpeed = this._effectRange.def;
-      this._effectPreset = isEditEffect && this._effectChips.length
-        ? Math.max(1, Math.min(this._effectChips.length, Number(scene.color_preset) || 1))
-        : 1;
-      this._effectSpeed = isEditEffect && typeof scene.speed === "number" && Number.isFinite(scene.speed)
-        ? Math.min(1, Math.max(0, scene.speed))
-        : this._effectDefaultSpeed;
-      const activeSceneNow = isEditEffect
-        ? activeZoneScene(this._hass, this._zoneId, this._selectEntityId, zone?.scenes || (scene ? [scene] : null))
-        : null;
-      this._effectApply = Boolean(this._hasLights && isEditEffect && activeSceneNow?.key === scene.key);
+        : (!isCreate && scene ? truncateName(scene.name || scene.key || "") : "");
       if (rawPaletteStops) {
         this._staticColour = cloneColourStop(rawPaletteStops[0]);
         if (rawPaletteStops.length >= 2) {
@@ -4584,10 +4328,20 @@
       this._selectedKeys = new Set(offeredKeys);
       this._libraryScenes = [];
       this._paletteCategories = DEFAULT_PALETTE_CATEGORIES;
+      this._effectCategories = DEFAULT_EFFECT_CATEGORIES;
+      this._effectCategory = "flames";
+      this._focusedEffectKey = null;
+      this._customEffectEditor = null;
+      this._pendingEffectSpeeds = new Map();
+      this._pendingCustomSpeeds = new Map();
+      this._armedDeleteEffectKey = null;
+      this._pendingEffectDeepLink = isDeepLinkEffect
+        ? { key: scene.key, base: scene.base || scene.key, editCustom: scene.source === "custom" }
+        : null;
       this._libraryStatus = (isCreate || this._mode === "smart") ? "loading" : "idle";
       this._libraryError = "";
       this._librarySearch = "";
-      this._librarySplit = "dynamic";
+      this._librarySplit = isDeepLinkEffect ? "effect" : "dynamic";
       this._libraryCategory = "all";
       this._librarySearchSplit = null;
       this._librarySelectedOnly = false;
@@ -4596,6 +4350,10 @@
       this._replace = false;
       this._trying = false;
       this._previewed = false;
+      this._effectPreviewing = false;
+      this._effectPreviewed = false;
+      this._effectTrial = null;
+      this._effectTried = null;
       this._saved = false;
       this._sending = false;
       this._tried = null;
@@ -4639,6 +4397,9 @@
           .name-input:focus, .library-search:focus { outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
           .library-controls { display: flex; flex-direction: column; gap: 8px; }
           .library-splits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+          .library-controls .library-splits { display: flex; gap: 6px; }
+          .library-controls .split-pill { flex: 1 1 auto; min-width: 0; padding: 7px 6px; }
+          .pill-label { overflow: hidden; text-overflow: ellipsis; }
           .new-kind-bar { margin-bottom: 14px; }
           .new-kind-bar.two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
           .split-pill { min-width: 0; white-space: nowrap; justify-content: center; gap: 5px; padding: 7px 4px; border-radius: 10px;
@@ -4692,6 +4453,7 @@
           .lib-swatch { width: 34px; height: 34px; border-radius: 50%; flex: none;
                         display: inline-flex; align-items: center; justify-content: center;
                         background: var(--swatch); color: var(--ink); --mdc-icon-size: 18px; }
+          .lib-swatch.white-swatch { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); }
           .lib-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
           .lib-name, .lib-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
           .lib-name { font-size: 13px; font-weight: 500; line-height: 17px; color: var(--primary-text-color); }
@@ -4788,9 +4550,123 @@
                        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
           .lamp-dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
           .remove { padding: 6px; color: var(--secondary-text-color); }
-          ${EFFECT_CHIPS_CSS}
-          .effect-default { font-weight: 400; color: var(--secondary-text-color); }
-          .effect-reset { margin-top: 8px; }
+          .effects-panel { max-height: min(420px, 52vh); overflow-y: auto; padding: 2px 1px 4px; }
+          .fx-cat-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+          .fx-cat-tab { flex: 1 0 auto; border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.16));
+                        background: none; border-radius: 18px; padding: 5px 9px 5px 6px; cursor: pointer; display: inline-flex;
+                        align-items: center; justify-content: center; gap: 5px; font-size: 12.5px; font-weight: 500;
+                        color: var(--secondary-text-color); white-space: nowrap; }
+          .fx-cat-tab:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
+          .fx-cat-tab.on { border-color: var(--primary-color); color: var(--primary-color);
+                           background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12); }
+          .fx-orb { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center;
+                    justify-content: center; color: #fff; background: var(--fx-g); flex: none; --mdc-icon-size: 12px; }
+          .fx-group + .fx-group { margin-top: 12px; padding-top: 12px;
+                                  border-top: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12)); }
+          .fx-gh { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500;
+                   color: var(--primary-text-color); margin-bottom: 7px; --mdc-icon-size: 16px; }
+          .fx-gh ha-icon { color: var(--secondary-text-color); }
+          .fx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
+          .fx-card { position: relative; border-radius: 12px; padding: 8px; box-sizing: border-box;
+                     background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04);
+                     display: flex; flex-direction: column; gap: 7px; cursor: pointer;
+                     border: 2px solid transparent; transition: border-color 140ms, background-color 140ms;
+                     user-select: none; }
+          .fx-card:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.07); }
+          .fx-card:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+          .fx-card.sel { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.09);
+                         border-color: rgba(var(--rgb-primary-color, 3, 169, 244), 0.35); }
+          .fx-card.focused { border-color: var(--primary-color); }
+          .fx-bar { height: 36px; border-radius: 8px; background: var(--fx-g); display: flex; align-items: center;
+                    padding-left: 9px; color: var(--fx-ink, #fff); --mdc-icon-size: 18px; }
+          .fx-bar.white-swatch { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); }
+          .fx-tick { position: absolute; top: 5px; right: 5px; z-index: 2; width: 22px; height: 22px; border-radius: 50%;
+                     border: 1.5px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.24));
+                     background: var(--ha-card-background, var(--card-background-color, #fff)); padding: 0;
+                     display: flex; align-items: center; justify-content: center; color: transparent; --mdc-icon-size: 13px;
+                     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28); }
+          .fx-tick:hover { background: var(--ha-card-background, var(--card-background-color, #fff)); }
+          .fx-card.sel .fx-tick, .fx-card.sel .fx-tick:hover { background: var(--primary-color); border-color: var(--primary-color); color: #fff; }
+          .fx-row-foot { display: flex; align-items: center; gap: 3px; min-height: 22px; }
+          .fx-ln { font-weight: 500; font-size: 12.5px; line-height: 1.25; flex: 1; min-width: 0; color: var(--primary-text-color);
+                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .fx-acts { display: inline-flex; gap: 0; flex: none; margin: -2px -4px -2px 0; }
+          .fx-act-btn { width: 24px; height: 24px; padding: 0; border-radius: 50%; justify-content: center;
+                        color: var(--secondary-text-color); --mdc-icon-size: 14px; }
+          .fx-act-btn:hover { color: var(--primary-text-color); }
+          .fx-act-btn.armed, .fx-act-btn.armed:hover { color: var(--error-color, #db4437);
+                                                       background: rgba(219, 68, 55, 0.12); }
+          .fx-addcard { align-items: center; justify-content: center; gap: 4px; width: 100%; border-radius: 12px;
+                        border: 1.5px dashed var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.24));
+                        background: none; color: var(--primary-color); min-height: 83px; padding: 8px;
+                        flex-direction: column; font-weight: 500; font-size: 13px; --mdc-icon-size: 22px; }
+          .fx-addcard:hover { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.07);
+                              border-color: rgba(var(--rgb-primary-color, 3, 169, 244), 0.5); }
+          .fx-speedbar { margin-top: 8px; border-radius: 12px; padding: 8px 12px;
+                         background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04);
+                         display: flex; align-items: center; gap: 10px; }
+          .fx-speed-lbl { font-size: 12.5px; font-weight: 500; color: var(--secondary-text-color); flex: none; }
+          .fx-speed-val, .fx-range-val { min-width: 38px; text-align: right; font-size: 12px; font-weight: 500;
+                                         color: var(--secondary-text-color); font-variant-numeric: tabular-nums; flex: none; }
+          .fx-speed-reset { width: 28px; height: 28px; padding: 0; border-radius: 50%; justify-content: center;
+                            color: var(--secondary-text-color); --mdc-icon-size: 16px; flex: none; }
+          .fx-custom-ed { margin-top: 8px; border-radius: 14px; padding: 12px; display: grid; gap: 10px;
+                          border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.16));
+                          background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.02); }
+          .fx-ce-head { display: flex; align-items: center; gap: 8px; }
+          .fx-ce-title { flex: 1; font-weight: 500; font-size: 14px; color: var(--primary-text-color); }
+          .fx-ce-close { width: 30px; height: 30px; padding: 0; border-radius: 50%; justify-content: center;
+                         color: var(--secondary-text-color); --mdc-icon-size: 18px; }
+          .fx-ce-preview { height: 10px; border-radius: 6px; background: var(--fx-g); }
+          .fx-ce-preview.white-swatch { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); }
+          .fx-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+          .fx-lbl { font-size: 12px; font-weight: 500; color: var(--secondary-text-color); width: 72px; flex: none; }
+          .fx-cchip { width: 28px; height: 28px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; flex: none;
+                      display: inline-flex; align-items: center; justify-content: center; position: relative;
+                      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); color: #fff; --mdc-icon-size: 15px; }
+          .fx-cchip.on { box-shadow: 0 0 0 2px var(--ha-card-background, var(--card-background-color, #fff)), 0 0 0 4px var(--primary-color); }
+          .fx-cchip.picker { background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); }
+          .fx-cchip.white { background: linear-gradient(90deg, #ffa65a, #fff3e0, #cfe3ff); color: rgba(0, 0, 0, 0.72); }
+          .fx-cchip input[type="color"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+          .fx-kelvin-val { font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+          .fx-range { flex: 1 1 150px; min-width: 0; display: flex; align-items: center; gap: 8px; }
+          input[type="range"].fx-kelvin { -webkit-appearance: none; appearance: none; width: 100%; height: 10px; border-radius: 5px;
+                                          background: linear-gradient(90deg, #ff8a2b, #ffd2a1, #fff6ec, #d6e6ff);
+                                          box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14); accent-color: auto; }
+          input[type="range"].fx-kelvin::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%;
+                                                                background: #fff; border: 1px solid rgba(0, 0, 0, 0.2); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }
+          input[type="range"].fx-kelvin::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%;
+                                                            background: #fff; border: 1px solid rgba(0, 0, 0, 0.2); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }
+          .fx-presets { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 82px; margin-top: -4px; }
+          .fx-preset-chip { border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.16));
+                            background: none; border-radius: 14px; padding: 3px 9px; font-size: 11.5px; font-weight: 500;
+                            color: var(--secondary-text-color); }
+          .fx-preset-chip.on { background: var(--primary-text-color); color: var(--ha-card-background, var(--card-background-color, #fff));
+                               border-color: var(--primary-text-color); }
+          .fx-ce-foot { display: grid; gap: 8px; padding-top: 2px; }
+          .fx-ce-name { box-sizing: border-box; width: 100%; font: inherit; font-size: 14px; padding: 7px 10px;
+                        border-radius: 8px; border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.24));
+                        background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color); }
+          .fx-ce-name:focus { outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
+          .fx-ce-checks { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+          .fx-ce-check { display: inline-flex; gap: 6px; align-items: center; font-size: 12.5px; cursor: pointer;
+                         color: var(--primary-text-color); }
+          .fx-ce-check input { accent-color: var(--primary-color); width: 15px; height: 15px; }
+          .fx-ce-hint { font-size: 11.5px; color: var(--error-color, #db4437); min-height: 15px; }
+          .fx-ce-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+          .fx-ce-submit { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+          .fx-ce-submit:hover { background: var(--primary-color); filter: brightness(1.08); }
+          @media (max-width: 440px) {
+            .library-controls .library-splits { gap: 4px; }
+            .library-controls .split-pill { padding: 6px 6px; font-size: 12px; gap: 4px; }
+            .library-controls .split-pill .pill-count { display: none; }
+            .fx-cat-tabs { gap: 4px; }
+            .fx-cat-tab { padding: 6px 6px; font-size: 12px; gap: 4px; }
+            .fx-orb { display: none; }
+            .fx-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .fx-lbl { width: 64px; }
+            .fx-presets { padding-left: 0; }
+          }
           .smart-quickstart { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
           .qs-label { font-size: 12px; font-weight: 500; color: var(--secondary-text-color); }
           .smart-templates { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -4859,6 +4735,7 @@
               <span class="library-summary-meta"><span class="library-summary"></span><button type="button" class="library-clear" hidden>Clear search</button></span>
             </div>
             <div class="library-status" hidden></div>
+            <div class="effects-panel" hidden></div>
             <div class="library-grid" role="group" aria-label="Scenes"></div>
             <div class="library-empty" hidden>
               <p class="library-empty-text"></p>
@@ -4958,17 +4835,6 @@
               <div class="live-lamps"></div>
             </div>
           </div>
-          <div class="effect-section">
-            <p class="subtitle">Default colours and speed for this effect in this room.</p>
-            <div class="effect-chips-wrap">
-              <div class="label">Colour preset</div>
-              <div class="effect-chips" role="group" aria-label="Colour preset"></div>
-            </div>
-            <div class="label">Speed <span class="effect-default"></span></div>
-            <div class="row"><input class="effect-speed" type="range" min="0" max="100" step="1" aria-label="Effect speed"><span class="value effect-speed-value"></span></div>
-            <label class="check-row effect-apply"><input type="checkbox">Apply now</label>
-            <button type="button" class="effect-reset"><ha-icon icon="mdi:restore"></ha-icon><span>Reset to defaults</span></button>
-          </div>
           <div class="error" role="alert"></div>
           <div class="actions">
             <button type="button" class="delete"></button>
@@ -5014,6 +4880,8 @@
       librarySearch.addEventListener("input", () => {
         this._librarySearch = librarySearch.value;
         this._librarySearchSplit = null;
+        this._closeCustomEffectEditor({ restore: true });
+        this._armedDeleteEffectKey = null;
         this._clearError();
         this._renderLibrary();
       });
@@ -5022,6 +4890,8 @@
         this._librarySearchSplit = null;
         this._libraryCategory = "all";
         this._librarySelectedOnly = false;
+        this._closeCustomEffectEditor({ restore: true });
+        this._armedDeleteEffectKey = null;
         librarySearch.value = "";
         this._clearError();
         this._renderLibrary();
@@ -5030,6 +4900,8 @@
         if (this._sending) return;
         this._librarySelectedOnly = !this._librarySelectedOnly;
         this._librarySearchSplit = null;
+        this._closeCustomEffectEditor({ restore: true });
+        this._armedDeleteEffectKey = null;
         this._clearError();
         this._renderLibrary();
       });
@@ -5274,25 +5146,6 @@
         this._updateSavedPreview();
       });
 
-      const effectSpeed = $(".effect-speed");
-      effectSpeed.addEventListener("input", () => {
-        this._effectSpeed = sliderPctToSpeed(Number(effectSpeed.value), this._effectRange);
-        this._clearError();
-        this._renderEffect();
-      });
-      $(".effect-apply").hidden = !this._hasLights;
-      const effectApplyInput = $(".effect-apply input");
-      effectApplyInput.checked = this._effectApply;
-      effectApplyInput.addEventListener("change", (ev) => {
-        this._effectApply = ev.target.checked;
-      });
-      onActivate($(".effect-reset"), () => {
-        this._effectPreset = 1;
-        this._effectSpeed = this._effectDefaultSpeed;
-        this._clearError();
-        this._renderEffect();
-      });
-
       const remove = $(".delete");
       onActivate(remove, () => {
         if (remove.textContent === "Delete") {
@@ -5315,8 +5168,10 @@
         openEditors.delete(this);
         this._libraryToken = null;
         clearTimeout(this._trial);
-        if (this._previewed) {
+        clearTimeout(this._effectTrial);
+        if (this._previewed || this._effectPreviewed) {
           this._previewed = false;
+          this._effectPreviewed = false;
           this._hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this._zoneId, restore: !this._saved })
             .catch((err) => toast(`Couldn't put the lights back: ${errText(err)}`));
         }
@@ -5349,9 +5204,12 @@
       openEditors.delete(this);
       this._libraryToken = null;
       clearTimeout(this._trial);
+      clearTimeout(this._effectTrial);
       this._trial = null;
-      if (this._previewed) {
+      this._effectTrial = null;
+      if (this._previewed || this._effectPreviewed) {
         this._previewed = false;
+        this._effectPreviewed = false;
         this._hass?.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this._zoneId, restore: !this._saved })
           ?.catch(() => {});
       }
@@ -5366,10 +5224,10 @@
       remove.textContent = "Delete";
 
       const copyBtn = root.querySelector(".copy-scene");
-      const canCopy = this._isEditCustomSmart || this._isEditCustomPalette || this._isEditSaved || this._isEditEffect;
+      const canCopy = this._isEditCustomSmart || this._isEditCustomPalette || this._isEditSaved;
       copyBtn.hidden = !canCopy;
       const copyLabel = copyBtn.querySelector("span");
-      if (copyLabel) copyLabel.textContent = this._isEditEffect ? "Copy as custom scene" : "Make a copy";
+      if (copyLabel) copyLabel.textContent = "Make a copy";
     }
 
     _syncApplyAllCheckboxes() {
@@ -5420,22 +5278,6 @@
         this._isEditSaved = false;
         const replaceInput = root.querySelector(".replace input");
         if (replaceInput) replaceInput.checked = false;
-      } else if (this._isEditEffect) {
-        baseName = this._sourceScene?.name || this._effectKey || "effect";
-        const idx = Math.max(0, this._effectPreset - 1);
-        const rgb = this._effectChips[idx] || this._sourceScene?.rgb_colors?.[0] || [255, 170, 90];
-        const rawBri = Array.isArray(this._sourceScene?.brightness) ? this._sourceScene.brightness[idx] : null;
-        const brightness = Math.min(100, Math.max(1, Math.round(Number(rawBri) || 70)));
-        const stop = { rgb: [Number(rgb[0]) || 0, Number(rgb[1]) || 0, Number(rgb[2]) || 0], brightness };
-        this._staticColour = cloneColourStop(stop);
-        this._colours = [cloneColourStop(stop), { rgb: shiftHue(stop.rgb, 45), brightness }];
-        this._seededDynamicFromStatic = true;
-        this._speed = Math.min(1, Math.max(0, Math.round(this._effectSpeed * 100) / 100));
-        this._staticColorTemp = null;
-        this._dynamicColorTemp = null;
-        this._isEditEffect = false;
-        this._effectKey = null;
-        targetMode = "static";
       } else {
         return;
       }
@@ -5464,7 +5306,6 @@
       if (this._isEditCustomSmart) title.textContent = "Edit 24hr scene";
       else if (this._isEditCustomPalette) title.textContent = "Edit custom scene";
       else if (this._isEditSaved) title.textContent = "Edit saved scene";
-      else if (this._isEditEffect) title.textContent = `Adjust ${this._name || "effect"}`;
       else if (this._isCopyBuiltIn && this._mode === "smart") title.textContent = "Copy 24hr scene";
       else if (this._isCopyBuiltIn) title.textContent = "Copy scene";
       else if (this._isCreate) title.textContent = "Manage scenes";
@@ -5495,6 +5336,13 @@
           ? res.palette_categories.filter((c) => typeof c === "string" && c.trim()).map((c) => c.trim())
           : [];
         this._paletteCategories = rawCats.length ? rawCats : DEFAULT_PALETTE_CATEGORIES;
+        const rawFxCats = Array.isArray(res?.effect_categories)
+          ? res.effect_categories.filter((c) => c && typeof c.key === "string" && Array.isArray(c.effects) && c.effects.length)
+          : [];
+        this._effectCategories = rawFxCats.length ? rawFxCats : DEFAULT_EFFECT_CATEGORIES;
+        if (!this._effectCategories.some((c) => c.key === this._effectCategory)) {
+          this._effectCategory = this._effectCategories[0].key;
+        }
         if (this._isCreate) {
           const validKeys = new Set(this._libraryScenes.map((s) => s.key));
           for (const key of [...this._initialLibraryKeys]) {
@@ -5502,6 +5350,26 @@
           }
           for (const key of [...this._selectedKeys]) {
             if (!validKeys.has(key)) this._selectedKeys.delete(key);
+          }
+          for (const key of [...this._pendingEffectSpeeds.keys()]) {
+            if (!validKeys.has(key)) this._pendingEffectSpeeds.delete(key);
+          }
+          for (const key of [...this._pendingCustomSpeeds.keys()]) {
+            if (!validKeys.has(key)) this._pendingCustomSpeeds.delete(key);
+          }
+          if (this._focusedEffectKey && !validKeys.has(this._focusedEffectKey)) {
+            this._focusedEffectKey = null;
+          }
+        }
+        if (this._pendingEffectDeepLink) {
+          const link = this._pendingEffectDeepLink;
+          this._pendingEffectDeepLink = null;
+          const cat = this._effectCategories.find((c) => c.effects.includes(link.base));
+          if (cat) this._effectCategory = cat.key;
+          this._focusedEffectKey = link.key;
+          if (link.editCustom) {
+            const target = this._libraryScenes.find((s) => s.key === link.key && s.kind === "effect" && s.source === "custom");
+            if (target) this._openCustomEffectEditor(target.base || link.base, target);
           }
         }
         if (wasClean) this._opened = this._snapshot();
@@ -5547,9 +5415,11 @@
       const clearBtn = root.querySelector(".library-clear");
       const added = [...this._selectedKeys].filter((k) => !this._initialLibraryKeys.has(k)).length;
       const removed = [...this._initialLibraryKeys].filter((k) => !this._selectedKeys.has(k)).length;
+      const speedChanges = this._pendingEffectSpeeds.size + this._pendingCustomSpeeds.size;
       const deltas = [];
       if (added) deltas.push(`+${added} added`);
       if (removed) deltas.push(`-${removed} removed`);
+      if (speedChanges) deltas.push("speed updated");
       summary.textContent = deltas.length ? deltas.join(", ") : "tap to add or remove";
       const selectedChip = root.querySelector(".library-selected-chip");
       if (selectedChip) {
@@ -5591,9 +5461,11 @@
       card.className = selected ? "library-card selected" : "library-card";
       card.dataset.key = scene.key;
       card.setAttribute("aria-pressed", String(selected));
-      const look = sceneLook(scene.rgb_colors);
+      const isEffect = scene.kind === "effect";
+      const effectLook = isEffect ? effectStops(scene) : null;
+      const look = sceneLook(effectLook ? effectLook.stops : scene.rgb_colors, { raw: isEffect });
       const swatch = document.createElement("span");
-      swatch.className = "lib-swatch";
+      swatch.className = effectLook?.white ? "lib-swatch white-swatch" : "lib-swatch";
       swatch.style.setProperty("--swatch", look["--swatch"]);
       swatch.style.setProperty("--ink", look["--ink"]);
       const icon = document.createElement("ha-icon");
@@ -5636,20 +5508,18 @@
         : this._libraryScenes;
       const splitBuckets = {
         dynamic: [],
+        effect: [],
         static: [],
         smart: [],
       };
       for (const scene of pool) splitBuckets[librarySceneSplit(scene)].push(scene);
 
       const allDynamic = this._libraryScenes.filter((scene) => librarySceneSplit(scene) === "dynamic");
-      const effectScenes = [];
       const customScenes = [];
       const builtinByCategory = new Map();
       const uncategorizedBuiltins = [];
       for (const scene of allDynamic) {
-        if (scene.kind === "effect") {
-          effectScenes.push(scene);
-        } else if (isCustomLibraryScene(scene)) {
+        if (isCustomLibraryScene(scene)) {
           customScenes.push(scene);
         } else {
           const cat = typeof scene.category === "string" ? scene.category.trim() : "";
@@ -5678,7 +5548,6 @@
 
       const categoryChips = [
         ["all", "All", allDynamic.length],
-        ["effect", "Effects", effectScenes.length],
         ...(customScenes.length ? [["custom", "Custom", customScenes.length]] : []),
         ...orderedCategories.map((cat) => [`cat:${cat}`, cat, builtinByCategory.get(cat).length]),
         ...(uncategorizedBuiltins.length ? [["uncategorized", "Other", uncategorizedBuiltins.length]] : []),
@@ -5705,6 +5574,10 @@
           countEl.textContent = "0";
           pill.append(textEl, countEl);
           pill.addEventListener("click", () => {
+            if (id !== "effect" || this._librarySearch.trim() || this._librarySelectedOnly) {
+              this._closeCustomEffectEditor({ restore: true });
+              this._armedDeleteEffectKey = null;
+            }
             this._librarySelectedOnly = false;
             if (this._librarySearch.trim()) {
               this._librarySearchSplit = this._librarySearchSplit === id ? null : id;
@@ -5767,6 +5640,7 @@
       if (this._mode === "library") this._updateLibrarySwatch();
 
       const statusEl = root.querySelector(".library-status");
+      const effectsPanel = root.querySelector(".effects-panel");
       const grid = root.querySelector(".library-grid");
       const emptyEl = root.querySelector(".library-empty");
 
@@ -5774,6 +5648,7 @@
         statusEl.replaceChildren();
         statusEl.textContent = "Loading scenes…";
         statusEl.hidden = false;
+        effectsPanel.hidden = true;
         grid.hidden = true;
         emptyEl.hidden = true;
         return;
@@ -5789,22 +5664,33 @@
         retry.addEventListener("click", () => this._loadLibrary());
         statusEl.append(msg, retry);
         statusEl.hidden = false;
+        effectsPanel.hidden = true;
         grid.hidden = true;
         emptyEl.hidden = true;
         return;
       }
 
       statusEl.hidden = true;
+      if (!query && !this._librarySelectedOnly && this._librarySplit === "effect") {
+        grid.hidden = true;
+        emptyEl.hidden = true;
+        effectsPanel.hidden = false;
+        this._renderEffectsPanel();
+        return;
+      }
+      effectsPanel.hidden = true;
+
       let sections = [];
       if (this._librarySelectedOnly) {
         const candidates = pool.filter(
           (scene) => this._selectedKeys.has(scene.key) || this._initialLibraryKeys.has(scene.key),
         );
-        const bySplit = { smart: [], static: [], dynamic: [] };
+        const bySplit = { smart: [], static: [], effect: [], dynamic: [] };
         for (const scene of candidates) bySplit[librarySceneSplit(scene)].push(scene);
         sections = [
           ["smart", "24hr"],
           ["static", "Static"],
+          ["effect", "Effects"],
           ["dynamic", "Dynamic"],
         ]
           .map(([id, label]) => ({ title: label, scenes: bySplit[id], showHeader: true }))
@@ -5822,7 +5708,6 @@
         }
       } else if (this._librarySplit === "dynamic") {
         if (this._libraryCategory === "all") {
-          if (effectScenes.length) sections.push({ title: "Effects", scenes: effectScenes, showHeader: true });
           if (customScenes.length) sections.push({ title: "Custom", scenes: customScenes, showHeader: true });
           for (const cat of orderedCategories) {
             const list = builtinByCategory.get(cat);
@@ -5833,8 +5718,7 @@
           }
         } else {
           let list = [];
-          if (this._libraryCategory === "effect") list = effectScenes;
-          else if (this._libraryCategory === "custom") list = customScenes;
+          if (this._libraryCategory === "custom") list = customScenes;
           else if (this._libraryCategory === "uncategorized") list = uncategorizedBuiltins;
           else if (this._libraryCategory.startsWith("cat:")) {
             list = builtinByCategory.get(this._libraryCategory.slice(4)) || [];
@@ -5935,8 +5819,763 @@
       }
     }
 
+    _effectSceneBase(scene) {
+      return scene?.base || scene?.key || "";
+    }
+
+    _effectSceneByKey(key) {
+      return this._libraryScenes.find((s) => s.kind === "effect" && s.key === key) || null;
+    }
+
+    _baseEffectScene(base) {
+      return this._libraryScenes.find(
+        (s) => s.kind === "effect" && s.source !== "custom" && this._effectSceneBase(s) === base && (s.preset || 1) === 1,
+      ) || this._libraryScenes.find(
+        (s) => s.kind === "effect" && s.source !== "custom" && this._effectSceneBase(s) === base,
+      ) || null;
+    }
+
+    _effectSavedSpeed(scene) {
+      const range = effectSpeedRange(scene);
+      return typeof scene?.speed === "number" && Number.isFinite(scene.speed)
+        ? Math.min(1, Math.max(0, scene.speed))
+        : range.def;
+    }
+
+    _effectCurrentSpeed(scene) {
+      const pending = scene.source === "custom" ? this._pendingCustomSpeeds : this._pendingEffectSpeeds;
+      return pending.has(scene.key) ? pending.get(scene.key) : this._effectSavedSpeed(scene);
+    }
+
+    _queueEffectSpeed(scene, nextSpeed) {
+      const pending = scene.source === "custom" ? this._pendingCustomSpeeds : this._pendingEffectSpeeds;
+      if (sameSpeed(nextSpeed, this._effectSavedSpeed(scene))) pending.delete(scene.key);
+      else pending.set(scene.key, nextSpeed);
+      this._updateLibrarySummary();
+    }
+
+    _suggestCustomEffectName(baseName) {
+      const taken = new Set(this._libraryScenes.map((s) => String(s.name || "").trim().toLowerCase()));
+      const stem = `Custom ${baseName || "effect"}`;
+      if (!taken.has(stem.toLowerCase())) return truncateName(stem);
+      for (let i = 2; i < 100; i++) {
+        const candidate = truncateName(`${stem} ${i}`);
+        if (!taken.has(candidate.toLowerCase())) return candidate;
+      }
+      return truncateName(stem);
+    }
+
+    _customEffectNameError(editor) {
+      const trimmed = String(editor.name || "").trim();
+      if (!trimmed) return "Give it a name.";
+      if (Array.from(trimmed).length > 50) return "Keep the name to 50 characters.";
+      const clash = this._libraryScenes.some(
+        (s) => s.key !== editor.editKey && String(s.name || "").trim().toLowerCase() === trimmed.toLowerCase(),
+      );
+      return clash ? "A scene with that name already exists." : "";
+    }
+
+    _effectColorPayload(editor) {
+      if (editor.colorMode === "white") {
+        return { kelvin: Math.min(CT_MAX_KELVIN, Math.max(CT_MIN_KELVIN, Math.round(editor.kelvin))) };
+      }
+      if (Array.isArray(editor.xy) && editor.xy.length === 2) {
+        return { xy: [editor.xy[0], editor.xy[1]] };
+      }
+      return { rgb: editor.rgb.map((c) => Math.max(0, Math.min(255, Math.round(c)))) };
+    }
+
+    _openCustomEffectEditor(base, existing = null) {
+      const baseScene = this._baseEffectScene(base) || existing;
+      const range = effectSpeedRange(baseScene);
+      const source = existing || baseScene;
+      const ct = colorTempFromScene(source);
+      const rawRgb = Array.isArray(source?.rgb_colors?.[0]) && source.rgb_colors[0].length >= 3
+        ? source.rgb_colors[0].map((c) => Math.max(0, Math.min(255, Math.round(Number(c) || 0))))
+        : [255, 170, 90];
+      const rawXy = Array.isArray(source?.xy_colors?.[0]) && source.xy_colors[0].length === 2
+        ? [source.xy_colors[0][0], source.xy_colors[0][1]]
+        : null;
+      const rawBri = Number(source?.brightness?.[0]);
+      const baseName = baseScene?.name || base;
+      if (this._customEffectEditor?.editKey !== (existing?.key || null) && (this._effectPreviewing || this._effectPreviewed)) {
+        this._stopEffectPreview(true);
+      }
+      this._armedDeleteEffectKey = null;
+      this._customEffectEditor = {
+        base,
+        baseName,
+        editKey: existing ? existing.key : null,
+        name: existing ? truncateName(existing.name || existing.key) : this._suggestCustomEffectName(baseName),
+        colorMode: ct ? "white" : "color",
+        kelvin: ct ? Math.min(CT_MAX_KELVIN, Math.max(CT_MIN_KELVIN, Math.round(ct.kelvin))) : 2700,
+        rgb: rawRgb,
+        xy: ct ? null : rawXy,
+        brightness: Number.isFinite(rawBri) && rawBri >= 1 ? Math.min(100, Math.round(rawBri)) : 100,
+        speed: existing ? this._effectCurrentSpeed(existing) : range.def,
+        range,
+        applyToAll: false,
+      };
+      if (existing) this._focusedEffectKey = existing.key;
+    }
+
+    _stopEffectPreview(restore) {
+      clearTimeout(this._effectTrial);
+      this._effectTrial = null;
+      this._effectPreviewing = false;
+      this._effectTried = null;
+      if (this._effectPreviewed) {
+        this._effectPreviewed = false;
+        return this._hass?.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this._zoneId, restore })
+          ?.catch((err) => toast(`Couldn't put the lights back: ${errText(err)}`))
+          ?? Promise.resolve();
+      }
+      return Promise.resolve();
+    }
+
+    _closeCustomEffectEditor({ restore = true } = {}) {
+      const done = (restore && (this._effectPreviewing || this._effectPreviewed))
+        ? this._stopEffectPreview(true)
+        : Promise.resolve();
+      this._customEffectEditor = null;
+      return done;
+    }
+
+    _scheduleEffectPreview() {
+      const editor = this._customEffectEditor;
+      if (!editor || !this._effectPreviewing || !this._hasLights || !this._hass?.callWS) return;
+      const colorPayload = this._effectColorPayload(editor);
+      const payload = {
+        type: `${DOMAIN}/preview_effect`,
+        zone_id: this._zoneId,
+        base: editor.base,
+        brightness: editor.brightness,
+        speed: editor.speed,
+        ...colorPayload,
+      };
+      const key = JSON.stringify(payload);
+      if (key === this._effectTried) return;
+      clearTimeout(this._effectTrial);
+      this._effectTrial = setTimeout(() => {
+        this._effectTried = key;
+        this._effectPreviewed = true;
+        this._hass.callWS(payload)
+          .catch((err) => toast(`Couldn't preview effect: ${errText(err)}`));
+      }, 300);
+    }
+
+    async _saveCustomEffect() {
+      const editor = this._customEffectEditor;
+      if (!editor || this._sending) return;
+      const errTextMsg = this._customEffectNameError(editor);
+      if (errTextMsg) {
+        this.shadowRoot.querySelector(".error").textContent = errTextMsg;
+        return;
+      }
+      const name = String(editor.name).trim();
+      const isNew = !editor.editKey;
+      const wasPreviewing = this._effectPreviewing;
+      this._sending = true;
+      this._clearError();
+      clearTimeout(this._effectTrial);
+      this._effectTrial = null;
+      const submitBtn = this.shadowRoot?.querySelector(".fx-ce-submit");
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        const res = await this._hass.callWS({
+          type: `${DOMAIN}/save_custom_effect`,
+          zone_id: this._zoneId,
+          ...(editor.editKey ? { effect_key: editor.editKey } : {}),
+          base: editor.base,
+          name,
+          brightness: editor.brightness,
+          speed: editor.speed,
+          ...this._effectColorPayload(editor),
+          apply_to_all_zones: Boolean(editor.applyToAll),
+        });
+        const savedKey = res?.effect_key || editor.editKey;
+        if (isNew && savedKey) {
+          this._initialLibraryKeys.add(savedKey);
+          this._selectedKeys.add(savedKey);
+        } else if (editor.applyToAll && savedKey) {
+          this._initialLibraryKeys.add(savedKey);
+          this._selectedKeys.add(savedKey);
+        }
+        const shouldActivate = Boolean(wasPreviewing && savedKey && this._initialLibraryKeys.has(savedKey));
+        if (this._effectPreviewed) {
+          this._effectPreviewed = false;
+          await this._hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this._zoneId, restore: !shouldActivate }).catch(() => {});
+        }
+        this._effectPreviewing = false;
+        this._effectTried = null;
+        if (savedKey) {
+          this._pendingCustomSpeeds.delete(savedKey);
+          this._focusedEffectKey = savedKey;
+        }
+        if (shouldActivate) {
+          await this._activateSavedPalette(savedKey, name);
+        }
+        this._customEffectEditor = null;
+        this._sending = false;
+        await this._loadLibrary();
+      } catch (err) {
+        this.shadowRoot.querySelector(".error").textContent = editorErrorText(err);
+      } finally {
+        this._sending = false;
+        if (submitBtn && submitBtn.isConnected) submitBtn.disabled = Boolean(this._customEffectNameError(editor));
+      }
+    }
+
+    async _deleteCustomEffect(scene) {
+      if (!scene || this._sending) return;
+      this._sending = true;
+      this._clearError();
+      try {
+        await this._hass.callWS({
+          type: `${DOMAIN}/delete_custom_effect`,
+          zone_id: this._zoneId,
+          effect_key: scene.key,
+        });
+        this._initialLibraryKeys.delete(scene.key);
+        this._selectedKeys.delete(scene.key);
+        this._pendingCustomSpeeds.delete(scene.key);
+        this._armedDeleteEffectKey = null;
+        if (this._customEffectEditor?.editKey === scene.key) {
+          this._closeCustomEffectEditor({ restore: true });
+        }
+        if (this._focusedEffectKey === scene.key) this._focusedEffectKey = null;
+        this._sending = false;
+        await this._loadLibrary();
+      } catch (err) {
+        this.shadowRoot.querySelector(".error").textContent = editorErrorText(err);
+      } finally {
+        this._sending = false;
+      }
+    }
+
+    _makeEffectSpeedBar(scene) {
+      const range = effectSpeedRange(scene);
+      const current = this._effectCurrentSpeed(scene);
+      const pct = speedToSliderPct(current, range);
+      const bar = document.createElement("div");
+      bar.className = "fx-speedbar";
+      const lbl = document.createElement("span");
+      lbl.className = "fx-speed-lbl";
+      lbl.textContent = "Speed";
+      const slider = document.createElement("input");
+      slider.type = "range";
+      slider.className = "fx-speed-range";
+      slider.min = "0";
+      slider.max = "100";
+      slider.step = "1";
+      slider.value = String(pct);
+      slider.setAttribute("aria-label", `Speed for ${scene.name || scene.base}`);
+      const val = document.createElement("span");
+      val.className = "fx-speed-val";
+      val.textContent = `${pct}%`;
+      const reset = document.createElement("button");
+      reset.type = "button";
+      reset.className = "fx-speed-reset";
+      reset.title = "Reset to default speed";
+      reset.setAttribute("aria-label", "Reset to default speed");
+      reset.hidden = sameSpeed(current, range.def);
+      const icon = document.createElement("ha-icon");
+      icon.setAttribute("icon", "mdi:restore");
+      reset.appendChild(icon);
+      slider.addEventListener("input", () => {
+        const nextPct = Math.max(0, Math.min(100, Math.round(Number(slider.value))));
+        const nextSpeed = sliderPctToSpeed(nextPct, range);
+        val.textContent = `${nextPct}%`;
+        reset.hidden = sameSpeed(nextSpeed, range.def);
+        this._queueEffectSpeed(scene, nextSpeed);
+      });
+      onActivate(reset, () => {
+        const defPct = speedToSliderPct(range.def, range);
+        slider.value = String(defPct);
+        val.textContent = `${defPct}%`;
+        reset.hidden = true;
+        this._queueEffectSpeed(scene, range.def);
+      });
+      bar.append(lbl, slider, val, reset);
+      return bar;
+    }
+
+    _makeCustomEffectEditor() {
+      const editor = this._customEffectEditor;
+      const box = document.createElement("div");
+      box.className = "fx-custom-ed";
+      const head = document.createElement("div");
+      head.className = "fx-ce-head";
+      const title = document.createElement("span");
+      title.className = "fx-ce-title";
+      title.textContent = editor.editKey ? `Edit ${editor.baseName}` : `Custom ${editor.baseName}`;
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "fx-ce-close";
+      closeBtn.setAttribute("aria-label", "Close custom effect editor");
+      const closeIcon = document.createElement("ha-icon");
+      closeIcon.setAttribute("icon", "mdi:close");
+      closeBtn.appendChild(closeIcon);
+      onActivate(closeBtn, () => {
+        this._closeCustomEffectEditor({ restore: true });
+        this._renderEffectsPanel();
+      });
+      head.append(title, closeBtn);
+
+      const previewBar = document.createElement("div");
+      previewBar.className = "fx-ce-preview";
+
+      const colourRow = document.createElement("div");
+      colourRow.className = "fx-row";
+      const colourLbl = document.createElement("span");
+      colourLbl.className = "fx-lbl";
+      colourLbl.textContent = "Colour";
+      const pickerWrap = document.createElement("label");
+      pickerWrap.className = "fx-cchip picker";
+      pickerWrap.title = "Pick colour";
+      const colorInput = document.createElement("input");
+      colorInput.type = "color";
+      colorInput.value = hex(editor.rgb);
+      colorInput.setAttribute("aria-label", "Effect colour");
+      const pickerIcon = document.createElement("ha-icon");
+      pickerIcon.setAttribute("icon", "mdi:eyedropper-variant");
+      pickerWrap.append(pickerIcon, colorInput);
+
+      const whiteBtn = document.createElement("button");
+      whiteBtn.type = "button";
+      whiteBtn.className = "fx-cchip white";
+      whiteBtn.title = "White temperature";
+      whiteBtn.setAttribute("aria-label", "White temperature");
+      const whiteIcon = document.createElement("ha-icon");
+      whiteIcon.setAttribute("icon", "mdi:white-balance-sunny");
+      whiteBtn.appendChild(whiteIcon);
+
+      const kelvinVal = document.createElement("span");
+      kelvinVal.className = "fx-kelvin-val";
+      colourRow.append(colourLbl, pickerWrap, whiteBtn, kelvinVal);
+
+      const whiteControls = document.createElement("div");
+      whiteControls.className = "fx-ce-foot";
+      const kelvinRow = document.createElement("div");
+      kelvinRow.className = "fx-row";
+      const kelvinLbl = document.createElement("span");
+      kelvinLbl.className = "fx-lbl";
+      kelvinLbl.textContent = "White";
+      const kelvinRangeWrap = document.createElement("div");
+      kelvinRangeWrap.className = "fx-range";
+      const kelvinSlider = document.createElement("input");
+      kelvinSlider.type = "range";
+      kelvinSlider.className = "fx-kelvin";
+      kelvinSlider.min = String(CT_MIN_KELVIN);
+      kelvinSlider.max = String(CT_MAX_KELVIN);
+      kelvinSlider.step = "50";
+      kelvinSlider.value = String(editor.kelvin);
+      kelvinSlider.setAttribute("aria-label", "White temperature (K)");
+      kelvinRangeWrap.appendChild(kelvinSlider);
+      kelvinRow.append(kelvinLbl, kelvinRangeWrap);
+
+      const presetRow = document.createElement("div");
+      presetRow.className = "fx-presets";
+      const presetBtns = QUICK_WHITES.map((qw) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "fx-preset-chip";
+        b.dataset.kelvin = String(qw.kelvin);
+        b.textContent = qw.name;
+        onActivate(b, () => {
+          editor.colorMode = "white";
+          editor.kelvin = qw.kelvin;
+          kelvinSlider.value = String(qw.kelvin);
+          syncVisuals();
+          this._scheduleEffectPreview();
+        });
+        presetRow.appendChild(b);
+        return b;
+      });
+      whiteControls.append(kelvinRow, presetRow);
+
+      const briRow = document.createElement("div");
+      briRow.className = "fx-row";
+      const briLbl = document.createElement("span");
+      briLbl.className = "fx-lbl";
+      briLbl.textContent = "Brightness";
+      const briWrap = document.createElement("div");
+      briWrap.className = "fx-range";
+      const briSlider = document.createElement("input");
+      briSlider.type = "range";
+      briSlider.min = "1";
+      briSlider.max = "100";
+      briSlider.step = "1";
+      briSlider.value = String(editor.brightness);
+      briSlider.setAttribute("aria-label", "Effect brightness");
+      const briVal = document.createElement("span");
+      briVal.className = "fx-range-val";
+      briWrap.append(briSlider, briVal);
+      briRow.append(briLbl, briWrap);
+
+      const speedRow = document.createElement("div");
+      speedRow.className = "fx-row";
+      const speedLbl = document.createElement("span");
+      speedLbl.className = "fx-lbl";
+      speedLbl.textContent = "Speed";
+      const speedWrap = document.createElement("div");
+      speedWrap.className = "fx-range";
+      const speedSlider = document.createElement("input");
+      speedSlider.type = "range";
+      speedSlider.min = "0";
+      speedSlider.max = "100";
+      speedSlider.step = "1";
+      speedSlider.value = String(speedToSliderPct(editor.speed, editor.range));
+      speedSlider.setAttribute("aria-label", "Custom effect speed");
+      const speedVal = document.createElement("span");
+      speedVal.className = "fx-range-val";
+      speedWrap.append(speedSlider, speedVal);
+      speedRow.append(speedLbl, speedWrap);
+
+      const foot = document.createElement("div");
+      foot.className = "fx-ce-foot";
+      const nameInput = document.createElement("input");
+      nameInput.type = "text";
+      nameInput.className = "fx-ce-name";
+      nameInput.maxLength = 50;
+      nameInput.value = editor.name;
+      nameInput.placeholder = "Effect name";
+      nameInput.setAttribute("aria-label", "Custom effect name");
+      const nameHint = document.createElement("div");
+      nameHint.className = "fx-ce-hint";
+
+      const checks = document.createElement("div");
+      checks.className = "fx-ce-checks";
+      if (this._hasLights) {
+        const prevLabel = document.createElement("label");
+        prevLabel.className = "fx-ce-check";
+        const prevInput = document.createElement("input");
+        prevInput.type = "checkbox";
+        prevInput.checked = Boolean(this._effectPreviewing);
+        prevInput.addEventListener("change", () => {
+          this._effectPreviewing = prevInput.checked;
+          if (this._effectPreviewing) this._scheduleEffectPreview();
+          else this._stopEffectPreview(true);
+        });
+        prevLabel.append(prevInput, document.createTextNode("Preview on lights"));
+        checks.appendChild(prevLabel);
+      }
+      if ((lastSetup?.zones?.length || 0) > 1) {
+        const allLabel = document.createElement("label");
+        allLabel.className = "fx-ce-check";
+        const allInput = document.createElement("input");
+        allInput.type = "checkbox";
+        allInput.checked = Boolean(editor.applyToAll);
+        allInput.addEventListener("change", () => {
+          editor.applyToAll = allInput.checked;
+        });
+        allLabel.append(allInput, document.createTextNode("Add to all rooms"));
+        checks.appendChild(allLabel);
+      }
+
+      const acts = document.createElement("div");
+      acts.className = "fx-ce-actions";
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.textContent = "Cancel";
+      onActivate(cancelBtn, () => {
+        this._closeCustomEffectEditor({ restore: true });
+        this._renderEffectsPanel();
+      });
+      const submitBtn = document.createElement("button");
+      submitBtn.type = "button";
+      submitBtn.className = "fx-ce-submit";
+      submitBtn.textContent = editor.editKey ? "Save" : "Add";
+      onActivate(submitBtn, () => this._saveCustomEffect());
+      acts.append(cancelBtn, submitBtn);
+
+      foot.append(nameInput, nameHint, ...(checks.childNodes.length ? [checks] : []), acts);
+
+      const syncVisuals = () => {
+        const isWhite = editor.colorMode === "white";
+        const chip = isWhite ? kelvinToRgb(editor.kelvin) : editor.rgb;
+        const stops = effectBarGradient(editor.base, 1, isWhite ? chip : shownColour(chip), isWhite, true);
+        previewBar.style.setProperty("--fx-g", `linear-gradient(90deg, ${stops.map((c) => `rgb(${c})`).join(", ")})`);
+        previewBar.classList.toggle("white-swatch", isWhite || rgbToHsv(chip)[1] < 0.15);
+        pickerWrap.classList.toggle("on", !isWhite);
+        whiteBtn.classList.toggle("on", isWhite);
+        whiteControls.hidden = !isWhite;
+        kelvinVal.textContent = isWhite ? `${editor.kelvin} K` : hex(editor.rgb);
+        for (const b of presetBtns) {
+          b.classList.toggle("on", isWhite && Math.abs(Number(b.dataset.kelvin) - editor.kelvin) <= 25);
+        }
+        briVal.textContent = `${editor.brightness}%`;
+        speedVal.textContent = `${speedToSliderPct(editor.speed, editor.range)}%`;
+        const nameErr = this._customEffectNameError(editor);
+        nameHint.textContent = nameErr;
+        nameHint.hidden = !nameErr;
+        submitBtn.disabled = Boolean(nameErr);
+      };
+
+      colorInput.addEventListener("input", () => {
+        editor.colorMode = "color";
+        editor.rgb = rgbOf(colorInput.value);
+        editor.xy = null;
+        syncVisuals();
+        this._scheduleEffectPreview();
+      });
+      onActivate(whiteBtn, () => {
+        editor.colorMode = "white";
+        syncVisuals();
+        this._scheduleEffectPreview();
+      });
+      kelvinSlider.addEventListener("input", () => {
+        editor.colorMode = "white";
+        editor.kelvin = Math.round(Number(kelvinSlider.value));
+        syncVisuals();
+        this._scheduleEffectPreview();
+      });
+      briSlider.addEventListener("input", () => {
+        editor.brightness = Math.max(1, Math.min(100, Math.round(Number(briSlider.value))));
+        syncVisuals();
+        this._scheduleEffectPreview();
+      });
+      speedSlider.addEventListener("input", () => {
+        const nextPct = Math.max(0, Math.min(100, Math.round(Number(speedSlider.value))));
+        editor.speed = sliderPctToSpeed(nextPct, editor.range);
+        syncVisuals();
+        this._scheduleEffectPreview();
+      });
+      nameInput.addEventListener("input", () => {
+        editor.name = nameInput.value;
+        this._clearError();
+        syncVisuals();
+      });
+      nameInput.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          this._saveCustomEffect();
+        }
+      });
+
+      syncVisuals();
+      box.append(head, previewBar, colourRow, whiteControls, briRow, speedRow, foot);
+      return box;
+    }
+
+    _renderEffectsPanel() {
+      const panel = this.shadowRoot?.querySelector(".effects-panel");
+      if (!panel) return;
+      panel.replaceChildren();
+      const cats = this._effectCategories.length ? this._effectCategories : DEFAULT_EFFECT_CATEGORIES;
+      let activeCat = cats.find((c) => c.key === this._effectCategory) || cats[0];
+      this._effectCategory = activeCat.key;
+
+      const tabs = document.createElement("div");
+      tabs.className = "fx-cat-tabs";
+      tabs.setAttribute("role", "tablist");
+      tabs.setAttribute("aria-label", "Effect categories");
+      for (const cat of cats) {
+        const vis = EFFECT_CATEGORY_VISUALS[cat.key] || { icon: "mdi:shimmer", gradient: "linear-gradient(135deg, #888, #444)" };
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = cat.key === activeCat.key ? "fx-cat-tab on" : "fx-cat-tab";
+        btn.setAttribute("role", "tab");
+        btn.setAttribute("aria-selected", String(cat.key === activeCat.key));
+        const orb = document.createElement("span");
+        orb.className = "fx-orb";
+        orb.style.setProperty("--fx-g", vis.gradient);
+        const orbIcon = document.createElement("ha-icon");
+        orbIcon.setAttribute("icon", vis.icon);
+        orb.appendChild(orbIcon);
+        const lbl = document.createElement("span");
+        lbl.textContent = cat.name;
+        btn.append(orb, lbl);
+        btn.addEventListener("click", () => {
+          if (cat.key === this._effectCategory) return;
+          this._closeCustomEffectEditor({ restore: true });
+          this._armedDeleteEffectKey = null;
+          this._effectCategory = cat.key;
+          this._focusedEffectKey = null;
+          this._clearError();
+          this._renderEffectsPanel();
+        });
+        tabs.appendChild(btn);
+      }
+      panel.appendChild(tabs);
+
+      const allEffects = this._libraryScenes.filter((s) => s.kind === "effect");
+      const customCount = allEffects.filter((s) => s.source === "custom").length;
+      const catEffects = allEffects.filter((s) => activeCat.effects.includes(this._effectSceneBase(s)));
+      let focused = this._focusedEffectKey ? catEffects.find((s) => s.key === this._focusedEffectKey) : null;
+      if (!focused) {
+        focused = catEffects.find((s) => this._selectedKeys.has(s.key)) || catEffects[0] || null;
+        this._focusedEffectKey = focused ? focused.key : null;
+      }
+
+      for (const base of activeCat.effects) {
+        const groupScenes = catEffects.filter((s) => this._effectSceneBase(s) === base);
+        const baseScene = this._baseEffectScene(base) || groupScenes[0];
+        if (!baseScene) continue;
+        const group = document.createElement("div");
+        group.className = "fx-group";
+        const gh = document.createElement("div");
+        gh.className = "fx-gh";
+        const gIcon = document.createElement("ha-icon");
+        gIcon.setAttribute("icon", baseScene.icon || "mdi:shimmer");
+        const gLabel = document.createElement("span");
+        gLabel.textContent = baseScene.name || base;
+        gh.append(gIcon, gLabel);
+        group.appendChild(gh);
+
+        const grid = document.createElement("div");
+        grid.className = "fx-grid";
+        for (const scene of groupScenes) {
+          const isSelected = this._selectedKeys.has(scene.key);
+          const isFocused = !this._customEffectEditor && focused?.key === scene.key;
+          const isCustom = scene.source === "custom";
+          const ef = effectStops(scene);
+          const card = document.createElement("div");
+          card.className = `fx-card${isSelected ? " sel" : ""}${isFocused ? " focused" : ""}`;
+          card.dataset.key = scene.key;
+          card.setAttribute("role", "button");
+          card.setAttribute("tabindex", "0");
+          card.setAttribute("aria-pressed", String(isSelected));
+
+          const bar = document.createElement("div");
+          bar.className = ef.white ? "fx-bar white-swatch" : "fx-bar";
+          bar.style.setProperty("--fx-g", `linear-gradient(90deg, ${ef.stops.map((c) => `rgb(${c})`).join(", ")})`);
+          bar.style.setProperty("--fx-ink", inkFor(average(ef.stops)));
+          const barIcon = document.createElement("ha-icon");
+          barIcon.setAttribute("icon", scene.icon || baseScene.icon || "mdi:shimmer");
+          bar.appendChild(barIcon);
+
+          const tick = document.createElement("button");
+          tick.type = "button";
+          tick.className = "fx-tick";
+          tick.setAttribute("aria-label", `${isSelected ? "Remove" : "Add"} ${scene.name || scene.key}`);
+          tick.setAttribute("aria-pressed", String(isSelected));
+          const tickIcon = document.createElement("ha-icon");
+          tickIcon.setAttribute("icon", "mdi:check");
+          tick.appendChild(tickIcon);
+          tick.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            if (this._sending) return;
+            this._armedDeleteEffectKey = null;
+            if (this._selectedKeys.has(scene.key)) this._selectedKeys.delete(scene.key);
+            else this._selectedKeys.add(scene.key);
+            this._clearError();
+            this._updateLibrarySummary();
+            this._updateLibrarySwatch();
+            this._renderEffectsPanel();
+          });
+
+          const foot = document.createElement("div");
+          foot.className = "fx-row-foot";
+          const ln = document.createElement("span");
+          ln.className = "fx-ln";
+          ln.textContent = isCustom ? (scene.name || scene.key) : (scene.chip_name || scene.name || scene.key);
+          foot.appendChild(ln);
+
+          if (isCustom) {
+            const acts = document.createElement("span");
+            acts.className = "fx-acts";
+            const editBtn = document.createElement("button");
+            editBtn.type = "button";
+            editBtn.className = "fx-act-btn";
+            editBtn.title = `Edit ${scene.name || scene.key}`;
+            editBtn.setAttribute("aria-label", `Edit ${scene.name || scene.key}`);
+            const editIcon = document.createElement("ha-icon");
+            editIcon.setAttribute("icon", "mdi:pencil-outline");
+            editBtn.appendChild(editIcon);
+            editBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              if (this._sending) return;
+              this._openCustomEffectEditor(base, scene);
+              this._clearError();
+              this._renderEffectsPanel();
+            });
+
+            const armed = this._armedDeleteEffectKey === scene.key;
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = armed ? "fx-act-btn armed" : "fx-act-btn";
+            delBtn.title = armed ? "Tap again to delete" : `Delete ${scene.name || scene.key}`;
+            delBtn.setAttribute("aria-label", armed ? `Confirm delete ${scene.name || scene.key}` : `Delete ${scene.name || scene.key}`);
+            const delIcon = document.createElement("ha-icon");
+            delIcon.setAttribute("icon", armed ? "mdi:delete-alert" : "mdi:delete-outline");
+            delBtn.appendChild(delIcon);
+            delBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              if (this._sending) return;
+              if (armed) {
+                this._deleteCustomEffect(scene);
+              } else {
+                this._armedDeleteEffectKey = scene.key;
+                this._renderEffectsPanel();
+              }
+            });
+            acts.append(editBtn, delBtn);
+            foot.appendChild(acts);
+          }
+
+          const activateCard = () => {
+            if (this._sending) return;
+            this._armedDeleteEffectKey = null;
+            const wasFocused = !this._customEffectEditor && this._focusedEffectKey === scene.key;
+            this._closeCustomEffectEditor({ restore: true });
+            this._focusedEffectKey = scene.key;
+            if (wasFocused) {
+              if (this._selectedKeys.has(scene.key)) this._selectedKeys.delete(scene.key);
+              else this._selectedKeys.add(scene.key);
+            } else if (!this._selectedKeys.has(scene.key)) {
+              this._selectedKeys.add(scene.key);
+            }
+            this._clearError();
+            this._updateLibrarySummary();
+            this._updateLibrarySwatch();
+            this._renderEffectsPanel();
+          };
+          card.addEventListener("click", activateCard);
+          card.addEventListener("keydown", (ev) => {
+            if (ev.target !== card) return;
+            if (ev.key === "Enter" || ev.key === " ") {
+              ev.preventDefault();
+              activateCard();
+            }
+          });
+
+          card.append(tick, bar, foot);
+          grid.appendChild(card);
+        }
+
+        const addCard = document.createElement("button");
+        addCard.type = "button";
+        addCard.className = "fx-addcard";
+        addCard.disabled = customCount >= MAX_CUSTOM_EFFECTS;
+        addCard.title = customCount >= MAX_CUSTOM_EFFECTS ? "Custom effect limit reached" : `Create custom ${baseScene.name || base}`;
+        const addIcon = document.createElement("ha-icon");
+        addIcon.setAttribute("icon", "mdi:plus");
+        const addLbl = document.createElement("span");
+        addLbl.textContent = "Custom";
+        addCard.append(addIcon, addLbl);
+        addCard.addEventListener("click", () => {
+          if (this._sending) return;
+          this._openCustomEffectEditor(base, null);
+          this._clearError();
+          this._renderEffectsPanel();
+        });
+        grid.appendChild(addCard);
+        group.appendChild(grid);
+
+        if (this._customEffectEditor?.base === base) {
+          group.appendChild(this._makeCustomEffectEditor());
+        } else if (focused && this._effectSceneBase(focused) === base) {
+          group.appendChild(this._makeEffectSpeedBar(focused));
+        }
+        panel.appendChild(group);
+      }
+    }
+
     _isLibraryDirty() {
       if (!this._isCreate) return false;
+      if (this._customEffectEditor) return true;
+      if (this._pendingEffectSpeeds.size > 0 || this._pendingCustomSpeeds.size > 0) return true;
       const before = [...this._initialLibraryKeys].sort();
       const after = [...this._selectedKeys].sort();
       return before.length !== after.length || before.some((k, i) => k !== after[i]);
@@ -5963,6 +6602,10 @@
 
     _resetLibraryDraft() {
       this._selectedKeys = new Set(this._initialLibraryKeys);
+      this._pendingEffectSpeeds.clear();
+      this._pendingCustomSpeeds.clear();
+      this._closeCustomEffectEditor({ restore: true });
+      this._armedDeleteEffectKey = null;
       this._renderLibrary();
     }
 
@@ -6039,7 +6682,6 @@
     _canUseMode(mode) {
       if (mode === "library") return this._isCreate;
       if (mode === "saved") return this._isEditSaved;
-      if (mode === "effect") return this._isEditEffect;
       if (mode === "smart") return this._isCreate || this._isEditCustomSmart || (this._isCopyBuiltIn && this._sourceScene?.kind === "smart");
       if (mode === "static" || mode === "dynamic") {
         return this._isCreate || this._isEditCustomPalette || (this._isCopyBuiltIn && this._sourceScene?.kind !== "smart");
@@ -6072,6 +6714,10 @@
       if (!this._canUseMode(mode)) return false;
       if (!force && mode === this._mode) return true;
       if (!force && !this._confirmDiscardModeSwitch(mode)) return false;
+      if (this._mode === "library" && mode !== "library") {
+        this._closeCustomEffectEditor({ restore: true });
+        this._armedDeleteEffectKey = null;
+      }
       const isColourMode = (m) => m === "static" || m === "dynamic";
       if (isColourMode(this._mode) && !isColourMode(mode) && (this._trying || this._previewed)) {
         this._stopPreview(true);
@@ -6108,16 +6754,13 @@
       if (mode === "library") {
         swatchIcon.setAttribute("icon", "mdi:palette-swatch-variant");
         swatchIcon.hidden = false;
-      } else if (mode === "effect") {
-        swatchIcon.setAttribute("icon", this._effectIcon || "mdi:shimmer");
-        swatchIcon.hidden = false;
       } else if (mode === "smart") {
         swatchIcon.setAttribute("icon", this._smartIcon || "mdi:theme-light-dark");
         swatchIcon.hidden = false;
       } else {
         swatchIcon.hidden = true;
       }
-      root.querySelector(".field").hidden = mode === "library" || mode === "effect";
+      root.querySelector(".field").hidden = mode === "library";
       root.querySelector(".library-section").hidden = mode !== "library";
       root.querySelector(".static-section").hidden = mode !== "static";
       root.querySelector(".palette-section").hidden = mode !== "dynamic";
@@ -6125,7 +6768,6 @@
       root.querySelector(".colour-options").hidden = mode !== "static" && mode !== "dynamic";
       root.querySelector(".smart-section").hidden = mode !== "smart";
       root.querySelector(".saved-section").hidden = mode !== "saved";
-      root.querySelector(".effect-section").hidden = mode !== "effect";
       this._syncApplyAllCheckboxes();
       if (mode === "library") {
         this._updateLibrarySummary();
@@ -6136,8 +6778,6 @@
         this._showValues();
       } else if (mode === "smart") {
         this._renderSmart();
-      } else if (mode === "effect") {
-        this._renderEffect();
       } else {
         this._updateSavedPreview();
       }
@@ -6705,35 +7345,6 @@
       }
     }
 
-    _renderEffect() {
-      const root = this.shadowRoot;
-      if (!root || !this._isEditEffect) return;
-      const chipRgb = this._effectChips[this._effectPreset - 1];
-      for (const [name, value] of Object.entries(sceneLook(chipRgb ? [chipRgb] : []))) {
-        this._dialog.style.setProperty(name, value);
-      }
-      const chipsWrap = root.querySelector(".effect-chips-wrap");
-      const chipsHost = root.querySelector(".effect-chips");
-      chipsWrap.hidden = this._effectChips.length <= 1;
-      if (this._effectChips.length > 1) {
-        renderEffectChips(chipsHost, this._effectChips, this._effectPreset, (preset) => {
-          this._effectPreset = preset;
-          this._clearError();
-          this._renderEffect();
-        });
-      }
-      const slider = root.querySelector(".effect-speed");
-      const pct = speedToSliderPct(this._effectSpeed, this._effectRange);
-      const defPct = speedToSliderPct(this._effectDefaultSpeed, this._effectRange);
-      slider.value = String(pct);
-      if (chipRgb) slider.style.accentColor = hex(shownColour(chipRgb));
-      root.querySelector(".effect-speed-value").textContent = `${pct}%`;
-      root.querySelector(".effect-default").textContent = `· default ${defPct}%`;
-      root.querySelector(".effect-reset").disabled = (
-        this._effectPreset === 1 && sameSpeed(this._effectSpeed, this._effectDefaultSpeed)
-      );
-    }
-
     _liveLamps() {
       const states = this._hass?.states || {};
       const entries = this._lights
@@ -6790,7 +7401,13 @@
 
     _snapshot() {
       if (this._mode === "library") {
-        return JSON.stringify(["library", [...this._selectedKeys].sort()]);
+        return JSON.stringify([
+          "library",
+          [...this._selectedKeys].sort(),
+          [...this._pendingEffectSpeeds.entries()].sort(),
+          [...this._pendingCustomSpeeds.entries()].sort(),
+          Boolean(this._customEffectEditor),
+        ]);
       }
       if (this._mode === "static") {
         return JSON.stringify(["static", this._name, this._staticColour, this._staticColorTemp, this._applyToAllZones]);
@@ -6803,9 +7420,6 @@
       }
       if (this._mode === "saved") {
         return JSON.stringify(["saved", this._name, this._replace]);
-      }
-      if (this._mode === "effect") {
-        return JSON.stringify(["effect", this._effectPreset, this._effectSpeed]);
       }
       return "";
     }
@@ -7033,35 +7647,8 @@
     }
 
     _save() {
-      if (this._mode === "effect") {
-        this._send({
-          type: `${DOMAIN}/save_effect_settings`,
-          zone_id: this._zoneId,
-          effect_key: this._effectKey,
-          color_preset: this._effectPreset,
-          speed: this._effectSpeed,
-          apply: Boolean(this._hasLights && this._effectApply),
-        });
-        return;
-      }
       if (this._mode === "library") {
-        if (this._libraryStatus === "loading") {
-          this.shadowRoot.querySelector(".error").textContent = "Still loading…";
-          return;
-        }
-        if (this._libraryStatus !== "ready") {
-          this.shadowRoot.querySelector(".error").textContent = "Couldn't load scenes. Try again.";
-          return;
-        }
-        const before = [...this._initialLibraryKeys].sort();
-        const after = [...this._selectedKeys].sort();
-        if (before.length === after.length && before.every((k, i) => k === after[i])) {
-          this._dialog.close();
-          return;
-        }
-        const libraryOrder = this._libraryScenes.map((s) => s.key);
-        const scenes = libraryOrder.filter((k) => this._selectedKeys.has(k));
-        this._send({ type: `${DOMAIN}/set_zone_scenes`, zone_id: this._zoneId, scenes });
+        this._saveLibrary();
         return;
       }
       const name = String(this._name || "").trim();
@@ -7197,13 +7784,102 @@
       }
     }
 
+    async _saveLibrary() {
+      if (this._sending) return;
+      if (this._libraryStatus === "loading") {
+        this.shadowRoot.querySelector(".error").textContent = "Still loading…";
+        return;
+      }
+      if (this._libraryStatus !== "ready") {
+        this.shadowRoot.querySelector(".error").textContent = "Couldn't load scenes. Try again.";
+        return;
+      }
+      if (this._customEffectEditor) {
+        if (!window.confirm("Save room scenes and discard the open custom effect?")) return;
+        await this._closeCustomEffectEditor({ restore: true });
+      }
+      if (!this._isLibraryDirty()) {
+        this._dialog.close();
+        return;
+      }
+      this._sending = true;
+      this._clearError();
+      const buttons = this.shadowRoot.querySelectorAll(".save, .cancel, .tab");
+      for (const b of buttons) b.disabled = true;
+      let reloadOnUnknown = false;
+      try {
+        const before = [...this._initialLibraryKeys].sort();
+        const after = [...this._selectedKeys].sort();
+        const keysChanged = before.length !== after.length || before.some((k, i) => k !== after[i]);
+        if (keysChanged) {
+          const libraryOrder = this._libraryScenes.map((s) => s.key);
+          const scenes = libraryOrder.filter((k) => this._selectedKeys.has(k));
+          try {
+            await this._hass.callWS({ type: `${DOMAIN}/set_zone_scenes`, zone_id: this._zoneId, scenes });
+          } catch (err) {
+            if (err?.code === "unknown_scene") reloadOnUnknown = true;
+            throw err;
+          }
+          this._initialLibraryKeys = new Set(this._selectedKeys);
+        }
+        const activeNow = activeZoneScene(this._hass, this._zoneId, this._selectEntityId);
+        for (const [effectKey, speed] of [...this._pendingEffectSpeeds.entries()]) {
+          if (!this._selectedKeys.has(effectKey)) {
+            this._pendingEffectSpeeds.delete(effectKey);
+            continue;
+          }
+          await this._hass.callWS({
+            type: `${DOMAIN}/save_effect_settings`,
+            zone_id: this._zoneId,
+            effect_key: effectKey,
+            speed,
+            apply: Boolean(this._hasLights && activeNow?.key === effectKey),
+          });
+          this._pendingEffectSpeeds.delete(effectKey);
+        }
+        for (const [effectKey, speed] of [...this._pendingCustomSpeeds.entries()]) {
+          const scene = this._libraryScenes.find((s) => s.key === effectKey && s.kind === "effect" && s.source === "custom");
+          if (!scene) {
+            this._pendingCustomSpeeds.delete(effectKey);
+            continue;
+          }
+          const ct = colorTempFromScene(scene);
+          const colorPayload = ct
+            ? { kelvin: Math.min(CT_MAX_KELVIN, Math.max(CT_MIN_KELVIN, Math.round(ct.kelvin))) }
+            : (Array.isArray(scene.xy_colors?.[0]) && scene.xy_colors[0].length === 2
+              ? { xy: [scene.xy_colors[0][0], scene.xy_colors[0][1]] }
+              : { rgb: scene.rgb_colors?.[0] || [255, 170, 90] });
+          const brightness = Math.min(100, Math.max(1, Math.round(Number(scene.brightness?.[0]) || 100)));
+          await this._hass.callWS({
+            type: `${DOMAIN}/save_custom_effect`,
+            zone_id: this._zoneId,
+            effect_key: effectKey,
+            base: this._effectSceneBase(scene),
+            name: scene.name || effectKey,
+            brightness,
+            speed,
+            ...colorPayload,
+          });
+          this._pendingCustomSpeeds.delete(effectKey);
+        }
+        this._saved = true;
+        this._dialog.close();
+      } catch (err) {
+        this.shadowRoot.querySelector(".error").textContent = editorErrorText(err);
+        if (reloadOnUnknown) this._loadLibrary();
+      } finally {
+        this._sending = false;
+        for (const b of buttons) b.disabled = false;
+      }
+    }
+
     async _send(message) {
       if (this._sending) return;
       this._sending = true;
       this._clearError();
       clearTimeout(this._trial);
       const buttons = this.shadowRoot.querySelectorAll(
-        ".save, .delete, .cancel, .tab, .new-kind-bar .split-pill, .library-selected-chip, .static-colour-input, .static-brightness, .quick-white, .ct-mode-pill, .ct-kelvin, .ct-brightness, .effect-reset, .copy-scene, .smart-add, .smart-library-retry, .smart-templates .chip, .smart-transition, .smart-slots input, .smart-slots select, .smart-slots button, .apply-all input",
+        ".save, .delete, .cancel, .tab, .new-kind-bar .split-pill, .library-selected-chip, .static-colour-input, .static-brightness, .quick-white, .ct-mode-pill, .ct-kelvin, .ct-brightness, .copy-scene, .smart-add, .smart-library-retry, .smart-templates .chip, .smart-transition, .smart-slots input, .smart-slots select, .smart-slots button, .apply-all input",
       );
       for (const b of buttons) b.disabled = true;
       let sentOk = false;
@@ -7225,7 +7901,6 @@
           message.type === `${DOMAIN}/save_smart_scene`
           || message.type === `${DOMAIN}/save_captured_scene`
           || message.type === `${DOMAIN}/set_zone_scenes`
-          || message.type === `${DOMAIN}/save_effect_settings`
         ) {
           this._saved = true;
         }
@@ -7240,7 +7915,6 @@
       } finally {
         this._sending = false;
         for (const b of buttons) b.disabled = false;
-        if (this._isEditEffect) this._renderEffect();
         if (this._mode === "smart") this._renderSmart(false);
         if (!sentOk && !this.shadowRoot.activeElement) {
           const saveBtn = this.shadowRoot.querySelector(".save");
@@ -7440,7 +8114,6 @@
     ["zha-scenes-light-card", ZhaScenesLightCard],
     ["zha-scenes-light-card-editor", ZhaScenesLightCardEditor],
     ["zha-scenes-light-bar", ZhaScenesLightBar],
-    ["zha-scenes-effect-bar", ZhaScenesEffectBar],
     ["zha-scenes-scene-tile", ZhaScenesSceneTile],
     ["zha-scenes-rooms", ZhaScenesRooms],
     ["zha-scenes-automations", ZhaScenesAutomations],

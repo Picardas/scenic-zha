@@ -23,7 +23,7 @@ from .const import (
     SIGNAL_ZONE_ACTIVATED,
 )
 from .manager import ZhaScenesManager
-from .models import PaletteSource, ZoneConfig
+from .models import PaletteSource, ZoneConfig, effect_translation_key
 
 PARALLEL_UPDATES = 0
 
@@ -182,7 +182,7 @@ class ZoneScene(BaseScene):
         self._key = key
         self._sync_area = sync_area
         if name is None:
-            self._attr_translation_key = key
+            self._attr_translation_key = effect_translation_key(key)
         else:
             self._attr_name = name
         self._attr_unique_id = _unique_id(zone, key)
@@ -243,6 +243,11 @@ class ZoneScene(BaseScene):
         # a removed scene's entity is being removed by the platform
         if (schedule := self._manager.custom_smart_scenes.get(self._key)) is not None:
             self._attr_name = schedule.name
+            self.async_write_ha_state()
+            return
+        effect = self._manager.effects.get(self._key)
+        if effect is not None and effect.source is PaletteSource.CUSTOM:
+            self._attr_name = effect.name
             self.async_write_ha_state()
             return
         palette = self._manager.palettes.get(self._key)

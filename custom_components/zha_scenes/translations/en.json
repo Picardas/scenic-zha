@@ -427,6 +427,12 @@
       "candle": {
         "name": "Candle"
       },
+      "candle_2": {
+        "name": "Candle · Orange"
+      },
+      "candle_3": {
+        "name": "Candle · Warm White"
+      },
       "chinatown": {
         "name": "Chinatown"
       },
@@ -447,6 +453,15 @@
       },
       "cosmos": {
         "name": "Cosmos"
+      },
+      "cosmos_2": {
+        "name": "Cosmos · Gold"
+      },
+      "cosmos_3": {
+        "name": "Cosmos · Blue"
+      },
+      "cosmos_4": {
+        "name": "Cosmos · Pink"
       },
       "crocus": {
         "name": "Crocus"
@@ -493,6 +508,12 @@
       "fire": {
         "name": "Fireplace"
       },
+      "fire_2": {
+        "name": "Fireplace · Purple"
+      },
+      "fire_3": {
+        "name": "Fireplace · Green"
+      },
       "first_light": {
         "name": "First light"
       },
@@ -513,6 +534,12 @@
       },
       "glisten": {
         "name": "Glisten"
+      },
+      "glisten_2": {
+        "name": "Glisten · Purple"
+      },
+      "glisten_3": {
+        "name": "Glisten · Pink"
       },
       "glitz_and_glam": {
         "name": "Glitz and glam"
@@ -640,6 +667,9 @@
       "opal": {
         "name": "Opal"
       },
+      "opal_2": {
+        "name": "Opal · Purple"
+      },
       "orange_fields": {
         "name": "Orange fields"
       },
@@ -666,6 +696,9 @@
       },
       "prism": {
         "name": "Prism"
+      },
+      "prism_2": {
+        "name": "Prism · Pastel"
       },
       "promise": {
         "name": "Promise"
@@ -751,6 +784,15 @@
       "sparkle": {
         "name": "Sparkle"
       },
+      "sparkle_2": {
+        "name": "Sparkle · Orange"
+      },
+      "sparkle_3": {
+        "name": "Sparkle · Red"
+      },
+      "sparkle_4": {
+        "name": "Sparkle · Cool White"
+      },
       "spellbound": {
         "name": "Spellbound"
       },
@@ -777,6 +819,12 @@
       },
       "sunbeam": {
         "name": "Sunbeam"
+      },
+      "sunbeam_2": {
+        "name": "Sunbeam · Orange"
+      },
+      "sunbeam_3": {
+        "name": "Sunbeam · Purple"
       },
       "sunday_morning": {
         "name": "Sunday morning"
@@ -813,6 +861,15 @@
       },
       "underwater": {
         "name": "Underwater"
+      },
+      "underwater_2": {
+        "name": "Underwater · Green"
+      },
+      "underwater_3": {
+        "name": "Underwater · Turquoise"
+      },
+      "underwater_4": {
+        "name": "Underwater · Light Blue"
       },
       "unwind": {
         "name": "Unwind"

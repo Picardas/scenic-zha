@@ -9,6 +9,9 @@ from homeassistant.util import slugify
 import pytest
 
 from custom_components.zha_scenes.builtin import (
+    BUILTIN_EFFECT_KEYS,
+    BUILTIN_EFFECT_SCENES,
+    EFFECT_CATEGORIES,
     HUE_EFFECTS,
     PALETTE_CATEGORIES,
     PALETTES_FILE,
@@ -30,6 +33,7 @@ from custom_components.zha_scenes.models import (
     PaletteSource,
     SmartSceneSlot,
     TimeSlotKind,
+    effect_translation_key,
     smart_schedule_error,
 )
 from custom_components.zha_scenes.protocol import (
@@ -51,7 +55,7 @@ TRANSLATIONS = PALETTES_FILE.parent / "translations"
 SCENE_REGISTRIES: tuple[Mapping[str, object], ...] = (
     SMART_SCENES,
     STANDARD_SCENES,
-    HUE_EFFECTS,
+    BUILTIN_EFFECT_SCENES,
 )
 
 
@@ -183,10 +187,24 @@ def test_hue_effects() -> None:
     ) == (0.3889, 0.5794)
     assert (HUE_EFFECTS["candle"].min_speed, HUE_EFFECTS["candle"].max_speed) == (0.0, 1.0)
     assert HUE_EFFECTS["candle"].chips == (
-        EffectColorChip(xy=(0.4900, 0.4100)),
-        EffectColorChip(xy=(0.5798, 0.3922)),
-        EffectColorChip(mireds=500),
+        EffectColorChip(xy=(0.4900, 0.4100), name="Default"),
+        EffectColorChip(xy=(0.5798, 0.3922), name="Orange"),
+        EffectColorChip(mireds=500, name="Warm White"),
     )
+    assert len(BUILTIN_EFFECT_KEYS) == 29
+    assert tuple(BUILTIN_EFFECT_SCENES) == BUILTIN_EFFECT_KEYS
+    assert all(
+        effect.name and effect.preset >= 1 and effect.source is PaletteSource.BUILTIN
+        for effect in BUILTIN_EFFECT_SCENES.values()
+    )
+    assert tuple(key for key, _, _ in EFFECT_CATEGORIES) == (
+        "flames",
+        "sparkly",
+        "wavy",
+        "drops",
+        "loops",
+    )
+    assert tuple(base for _, _, bases in EFFECT_CATEGORIES for base in bases) == EFFECT_KEYS
 
 
 def test_smart_scenes() -> None:
@@ -216,7 +234,7 @@ def test_every_scene_is_named_in_each_language() -> None:
     registries = [names.keys(), *(registry.keys() for registry in SCENE_REGISTRIES)]
     for first, second in itertools.combinations(registries, 2):
         assert not first & second
-    keys = set().union(*registries)
+    keys = {effect_translation_key(key) for key in set().union(*registries)}
     for language in ("en", "nl"):
         scenes = json.loads((TRANSLATIONS / f"{language}.json").read_text())["entity"]["scene"]
         assert scenes.keys() == keys
@@ -228,7 +246,7 @@ def test_every_scene_is_named_in_each_language() -> None:
 
 async def test_scene_names(hass: HomeAssistant) -> None:
     dutch = await async_scene_names(hass, "nl")
-    assert len(dutch) == 156
+    assert len(dutch) == 175
     assert dutch["natural_light"] == "Natuurlijk licht"
     assert dutch["rolling_hills"] == "Glooiende heuvels"
     assert dutch["babys_breath"] == "Gipskruid"
