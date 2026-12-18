@@ -4,7 +4,7 @@ blueprint:
     Fades normal room lights off so they finish turning off at Sleep time on schedule (starting
     Fade-off duration earlier), or whenever run manually from your dashboard with Run now, turns off
     optional smart plugs/switches at Sleep time, and keeps currently-on nightlight rooms (such as a
-    bedroom or hallway) on Nightlight until after the normal lights finish fading off. Sleep times
+    bedroom or hallway) on your chosen nightlight scene until after the normal lights finish fading off. Sleep times
     before 05:00 belong to the previous evening's weekday. Optionally fires custom Home Assistant
     Start and End events configured under Advanced (while keeping internal zha_scenes_routine
     events).
@@ -64,8 +64,8 @@ blueprint:
     nightlight_zones:
       name: Nightlight rooms
       description: >-
-        ZHA Scenes select entities that switch to Nightlight (if currently on) and stay lit until
-        after the normal lights finish fading off.
+        ZHA Scenes select entities that switch to the chosen nightlight scene (if currently on) and
+        stay lit until after the normal lights finish fading off.
       default: []
       selector:
         entity:
@@ -73,6 +73,19 @@ blueprint:
           filter:
             - integration: zha_scenes
               domain: select
+    nightlight_scene:
+      name: Nightlight scene
+      description: >-
+        Scene activated on each currently-on nightlight room while normal lights fade off (lists
+        all your ZHA Scenes scenes, including custom 24hr scenes, palettes, effects, and saved
+        scenes). Selected rooms without this scene are skipped with a warning.
+      default: Nightlight
+      selector:
+        state:
+          entity_id: sensor.zha_scenes_scenes
+          hide_states:
+            - unavailable
+            - unknown
     advanced:
       name: Advanced
       collapsed: true
@@ -208,6 +221,7 @@ triggers:
 variables:
   lights_input: !input lights
   nightlight_zones_input: !input nightlight_zones
+  nightlight_scene: !input nightlight_scene
   switches_input: !input switches
   fade_minutes: !input fade_minutes
   nightlight_minutes: !input nightlight_minutes
@@ -235,12 +249,15 @@ actions:
         {{ [nightlight_zones_input] if nightlight_zones_input is string else (nightlight_zones_input or []) }}
       switches_list: >-
         {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
+      req_nl_scene: "{{ (nightlight_scene or '') | string | trim }}"
       active_nl: >-
         {%- set ns = namespace(items=[]) -%}
         {%- for z in nl_zones_list -%}
           {%- set light_id = state_attr(z, 'light_entity_id') -%}
           {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
-          {%- if light_id is not none and is_state(light_id, 'on') and 'nightlight' in scenes -%}
+          {%- set by_name = state_attr(z, 'scene_entities_by_name') or {} -%}
+          {%- set target = scenes.get(req_nl_scene) or by_name.get(req_nl_scene) -%}
+          {%- if light_id is not none and is_state(light_id, 'on') and req_nl_scene != '' and target -%}
             {%- set ns.items = ns.items + [z] -%}
           {%- endif -%}
         {%- endfor -%}
@@ -248,15 +265,18 @@ actions:
       on_lights: "{{ lights_list | select('is_state', 'on') | list }}"
       missing_scene_details: >-
         {%- set ns = namespace(items=[]) -%}
-        {%- for z in nl_zones_list -%}
-          {%- if state_attr(z, 'light_entity_id') is not none -%}
-            {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
-            {%- if 'nightlight' not in scenes -%}
-              {%- set label = state_attr(z, 'friendly_name') or z -%}
-              {%- set ns.items = ns.items + [label ~ ' (nightlight)'] -%}
+        {%- if req_nl_scene != '' -%}
+          {%- for z in nl_zones_list -%}
+            {%- if state_attr(z, 'light_entity_id') is not none -%}
+              {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
+              {%- set by_name = state_attr(z, 'scene_entities_by_name') or {} -%}
+              {%- if not (scenes.get(req_nl_scene) or by_name.get(req_nl_scene)) -%}
+                {%- set label = state_attr(z, 'friendly_name') or z -%}
+                {%- set ns.items = ns.items + [label ~ ' (' ~ req_nl_scene ~ ')'] -%}
+              {%- endif -%}
             {%- endif -%}
-          {%- endif -%}
-        {%- endfor -%}
+          {%- endfor -%}
+        {%- endif -%}
         {{ ns.items | join('; ') }}
   - event: zha_scenes_routine
     event_data:
@@ -294,12 +314,26 @@ actions:
       - delay:
           seconds: 1
       - variables:
-          nl_scenes: "{{ active_nl | map('state_attr', 'scene_entities') | map(attribute='nightlight') | list }}"
-      - action: zha_scenes.activate
-        target:
-          entity_id: "{{ nl_scenes }}"
-        data:
-          transition: 5
+          nl_scenes: >-
+            {%- set ns = namespace(items=[]) -%}
+            {%- for z in active_nl -%}
+              {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
+              {%- set by_name = state_attr(z, 'scene_entities_by_name') or {} -%}
+              {%- set target = scenes.get(req_nl_scene) or by_name.get(req_nl_scene) -%}
+              {%- if target -%}
+                {%- set ns.items = ns.items + [target] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.items }}
+      - if:
+          - condition: template
+            value_template: "{{ nl_scenes | length > 0 }}"
+        then:
+          - action: zha_scenes.activate
+            target:
+              entity_id: "{{ nl_scenes }}"
+            data:
+              transition: 5
   - if:
       - condition: template
         value_template: "{{ missing_scene_details | length > 0 }}"
@@ -349,8 +383,15 @@ actions:
             {%- set ns = namespace(items=[]) -%}
             {%- for z in active_nl -%}
               {%- set light_id = state_attr(z, 'light_entity_id') -%}
-              {%- if light_id is not none and is_state(light_id, 'on')
-                  and state_attr(z, 'scene_key') == 'nightlight' -%}
+              {%- set cur_key = state_attr(z, 'scene_key') -%}
+              {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
+              {%- set by_name = state_attr(z, 'scene_entities_by_name') or {} -%}
+              {%- set target = scenes.get(req_nl_scene) or by_name.get(req_nl_scene) -%}
+              {%- set nl_match = cur_key is not none and (
+                  cur_key == req_nl_scene
+                  or (target and scenes.get(cur_key) == target)
+                ) -%}
+              {%- if light_id is not none and is_state(light_id, 'on') and nl_match -%}
                 {%- set ns.items = ns.items + [light_id] -%}
               {%- endif -%}
             {%- endfor -%}

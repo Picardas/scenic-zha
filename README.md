@@ -238,15 +238,15 @@ automation, and can fire optional custom Home Assistant bus events (configured v
 **End event** under **Advanced**, alongside internal `zha_scenes_routine` bus events) for follow-up
 automations.
 
-**Scenes in routines:** **At sunset**, **Coming home**, **Mimic presence**, and **Wake up with
-light** (**Scene after sunrise (optional)**) use a single **Scene** dropdown (`sensor.zha_scenes_scenes`)
-listing all your offered and custom ZHA Scenes scenes by name (without room prefixes), including
-custom 24hr scenes, gallery or custom palettes, Hue effects, and saved scenes, and activate the chosen
-scene across every selected room that offers it.
+**Scenes in routines:** **At sunset**, **Coming home**, **Mimic presence**, **Go to sleep** (**Nightlight
+scene**), and **Wake up with light** (**Scene after sunrise (optional)**) use a single scene dropdown
+(`sensor.zha_scenes_scenes`) listing all your offered and custom ZHA Scenes scenes by name (without
+room prefixes), including custom 24hr scenes, gallery or custom palettes, Hue effects, and saved
+scenes, and activate the chosen scene across every selected room that offers it.
 
 **Missing-scene warnings:** if a routine targets a room that is missing a required scene (for example
 `Nightlight`, `Rest`, `Relax` or `Energize` — plus any chosen **Scene after sunrise** — for
-*Wake up with light*, `Nightlight` for *Go to sleep*, or the selected scene for
+*Wake up with light*, the chosen **Nightlight scene** for *Go to sleep*, or the selected scene for
 *At sunset*, *Coming home* or *Mimic presence*), ZHA Scenes flags it proactively with a warning
 banner on the **Lights** dashboard, a Home Assistant **Repairs** issue (**Settings > System > Repairs**),
 and a runtime `system_log` warning (`custom_components.zha_scenes.blueprints`) when the routine runs
@@ -291,8 +291,9 @@ The Coming home automation has its own independent toggle on the Lights dashboar
 Fades normal lights (or an umbrella group such as Whole House) off over a configurable duration so
 they finish turning off at your chosen sleep time (starting **Fade-off duration** earlier), turns off any
 currently-on **Switches / plugs (optional)** right at Sleep time once the fade finishes (before
-`goodnight/lights_off`), and switches currently-on nightlight rooms to `Nightlight`, holding them after
-normal lights finish turning off before fading them off only if they are still on `Nightlight`. Runs on
+`goodnight/lights_off`), and switches currently-on nightlight rooms to your chosen **Nightlight scene**
+(default `Nightlight`), holding them after normal lights finish turning off before fading them off only
+if they are still on that scene. Runs on
 schedule on selected nights (times before `05:00` count toward the previous evening's weekday, so `00:30`
 Saturday matches Friday night; emits `reason: schedule`), or anytime from the dashboard's **Run now**
 button (`reason: manual`), with fade/hold durations, presence gating, and an optional dashboard bedtime

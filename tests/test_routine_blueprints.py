@@ -1713,7 +1713,7 @@ async def test_away_sunset_positive_offset_lengthening_days_starts_mimic(
         ("evening_lights.yaml", True, "scene"),
         ("coming_home.yaml", True, "scene"),
         ("leaving_home.yaml", True, None),
-        ("bedtime.yaml", True, None),
+        ("bedtime.yaml", True, "nightlight_scene"),
         ("wake_up.yaml", False, "after_wake"),
         ("away.yaml", False, "mimic_scene"),
     ],
@@ -2176,7 +2176,7 @@ async def test_bedtime_runtime_missing_scene_warning_and_clean_run(
     assert len(log_calls) == 1
     assert log_calls[0].data["level"] == "warning"
     assert log_calls[0].data["logger"] == "custom_components.zha_scenes.blueprints"
-    assert "Hallway (nightlight)" in log_calls[0].data["message"]
+    assert "Hallway (Nightlight)" in log_calls[0].data["message"]
     assert len(activate_calls) == 1
     assert activate_calls[0].data[ATTR_ENTITY_ID] == ["scene.bedroom_nightlight"]
     assert len(switch_off_calls) == 1
@@ -3128,4 +3128,181 @@ async def test_wake_up_after_wake_custom_24hr_handoff_and_auto_off(
 
     await _trigger(hass, "automation.wake_blank_after")
     await _trigger(hass, "automation.wake_keep_after")
+    assert len(log_calls) == 1
+
+
+async def test_bedtime_custom_nightlight_scene_and_hold_check(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Activate chosen nightlight scene by name, skip hold-off on change, and test key/blank."""
+    await hass.config.async_set_time_zone("UTC")
+    start_dt = datetime(2026, 12, 18, 22, 49, 0, tzinfo=UTC)
+    events = _capture_routine_events(hass)
+    assert await async_setup_component(hass, "system_log", {})
+    off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+    log_calls = async_mock_service(hass, "system_log", "write")
+
+    custom_key = "smart:01JBED"
+    base_keys = ("nightlight", "rest", "relax")
+    scene_map = {
+        "scene.bedroom_my_bedtime": (
+            "select.bedroom_scene",
+            "light.bedroom",
+            "bedroom",
+            custom_key,
+        ),
+        "scene.office_my_bedtime": ("select.office_scene", "light.office", "office", custom_key),
+        "scene.bedroom_rest": ("select.bedroom_scene", "light.bedroom", "bedroom", "rest"),
+    }
+    activate_calls = _mock_stateful_activate(hass, scene_map)
+
+    freezer.move_to(start_dt)
+    hass.states.async_set("zone.home", "1")
+    for select_id, light_id, prefix, friendly, extra, by_name in (
+        (
+            "select.bedroom_scene",
+            "light.bedroom",
+            "bedroom",
+            "Bedroom",
+            {custom_key: "scene.bedroom_my_bedtime"},
+            {"My Bedtime": "scene.bedroom_my_bedtime"},
+        ),
+        (
+            "select.office_scene",
+            "light.office",
+            "office",
+            "Office",
+            {custom_key: "scene.office_my_bedtime"},
+            {"My Bedtime": "scene.office_my_bedtime"},
+        ),
+        ("select.hall_scene", "light.hall", "hall", "Hallway", None, None),
+    ):
+        _set_zone(
+            hass,
+            select_id,
+            light_id,
+            prefix,
+            light_state=STATE_ON,
+            scene_key="relax",
+            keys=base_keys,
+            extra_scenes=extra,
+            scenes_by_name=by_name,
+            friendly_name=friendly,
+        )
+
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "bedtime.yaml",
+                f"{DOMAIN}/bedtime.yaml",
+                "bedtime_custom",
+                "Bedtime Custom",
+                {
+                    "bedtime": "23:00:00",
+                    "weekdays": ["fri"],
+                    "lights": [],
+                    "nightlight_zones": [
+                        "select.bedroom_scene",
+                        "select.office_scene",
+                        "select.hall_scene",
+                    ],
+                    "nightlight_scene": "My Bedtime",
+                    "fade_minutes": 10,
+                    "nightlight_minutes": 20,
+                },
+            ),
+            (
+                "bedtime.yaml",
+                f"{DOMAIN}/bedtime.yaml",
+                "bedtime_legacy",
+                "Bedtime Legacy Key",
+                {
+                    "bedtime": "23:30:00",
+                    "weekdays": ["fri"],
+                    "lights": [],
+                    "nightlight_zones": ["select.bedroom_scene"],
+                    "nightlight_scene": "rest",
+                    "fade_minutes": 0,
+                    "nightlight_minutes": 0,
+                },
+            ),
+            (
+                "bedtime.yaml",
+                f"{DOMAIN}/bedtime.yaml",
+                "bedtime_blank",
+                "Bedtime Blank",
+                {
+                    "bedtime": "23:45:00",
+                    "weekdays": ["fri"],
+                    "lights": [],
+                    "nightlight_zones": ["select.bedroom_scene"],
+                    "nightlight_scene": "",
+                    "fade_minutes": 0,
+                    "nightlight_minutes": 0,
+                },
+            ),
+        ],
+    )
+
+    # 22:50: fade starts -> warns Hallway (My Bedtime); +1s activates My Bedtime on bedroom/office.
+    await _advance(hass, freezer, timedelta(minutes=1))
+    await _advance(hass, freezer, timedelta(seconds=1))
+    assert len(log_calls) == 1
+    assert "Hallway (My Bedtime)" in log_calls[0].data["message"]
+    assert len(activate_calls) == 1
+    assert activate_calls[0].data == {
+        ATTR_ENTITY_ID: ["scene.bedroom_my_bedtime", "scene.office_my_bedtime"],
+        "transition": 5,
+    }
+
+    # +10m: fade finishes (lights_off), bedroom/office remain on My Bedtime.
+    await _advance(hass, freezer, timedelta(minutes=10))
+    assert events[-1].data["phase"] == "lights_off"
+    assert off_calls == []
+
+    # User switches Office manually to Relax during hold -> only Bedroom turns off after 20m.
+    _set_zone(
+        hass,
+        "select.office_scene",
+        "light.office",
+        "office",
+        light_state=STATE_ON,
+        scene_key="relax",
+        keys=base_keys,
+        extra_scenes={custom_key: "scene.office_my_bedtime"},
+        scenes_by_name={"My Bedtime": "scene.office_my_bedtime"},
+        friendly_name="Office",
+    )
+    await _advance(hass, freezer, timedelta(minutes=20))
+    assert len(off_calls) == 1
+    assert off_calls[0].data == {ATTR_ENTITY_ID: ["light.bedroom"], "transition": 60}
+    assert events[-1].data["phase"] == "finished"
+
+    # Legacy canonical key (`rest`) activates scene.bedroom_rest and turns light.bedroom off.
+    _set_zone(
+        hass,
+        "select.bedroom_scene",
+        "light.bedroom",
+        "bedroom",
+        light_state=STATE_ON,
+        scene_key="relax",
+        keys=base_keys,
+        friendly_name="Bedroom",
+    )
+    await hass.services.async_call(
+        AUTOMATION_DOMAIN,
+        "trigger",
+        {ATTR_ENTITY_ID: "automation.bedtime_legacy_key", "skip_condition": False},
+        blocking=False,
+    )
+    await _settle()
+    await _advance(hass, freezer, timedelta(seconds=1))
+    assert activate_calls[-1].data[ATTR_ENTITY_ID] == ["scene.bedroom_rest"]
+    assert off_calls[-1].data == {ATTR_ENTITY_ID: ["light.bedroom"], "transition": 60}
+
+    # Blank nightlight_scene (`""`) skips nightlight activation without logging a warning.
+    hass.states.async_set("light.bedroom", STATE_ON)
+    await _trigger(hass, "automation.bedtime_blank")
+    assert len(activate_calls) == 2
     assert len(log_calls) == 1

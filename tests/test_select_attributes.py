@@ -98,15 +98,21 @@ async def test_scene_key_stays_canonical_under_non_english_locale(
     assert state.state == "Ontspannen"
     assert state.attributes[ATTR_SCENE_KEY] == "relax"
 
-    # Enabling `natural_light` exposes both the Dutch label and English `"Natural light"` alias.
-    await loaded.runtime_data.async_set_zone_scenes(ZONE_ID, ["natural_light", "relax"])
+    # Enabling `natural_light` and `nightlight` exposes Dutch labels and English fallback aliases.
+    await loaded.runtime_data.async_set_zone_scenes(
+        ZONE_ID, ["natural_light", "nightlight", "relax"]
+    )
     await hass.async_block_till_done()
     state = hass.states.get(SELECT)
     assert state is not None
-    expected_nl_scene = state.attributes[ATTR_SCENE_ENTITIES]["natural_light"]
+    scene_entities = state.attributes[ATTR_SCENE_ENTITIES]
+    expected_nl_scene = scene_entities["natural_light"]
+    expected_nightlight_scene = scene_entities["nightlight"]
     by_name = state.attributes[ATTR_SCENE_ENTITIES_BY_NAME]
     assert by_name["Natuurlijk licht"] == expected_nl_scene
     assert by_name["Natural light"] == expected_nl_scene
+    assert by_name["Nachtlampje"] == expected_nightlight_scene
+    assert by_name["Nightlight"] == expected_nightlight_scene
 
 
 async def test_scene_registry_rename_and_new_scene_sync(

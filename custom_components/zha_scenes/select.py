@@ -202,8 +202,9 @@ class ZoneSceneSelect(SelectEntity):
                 continue
             scene_entities[key] = entity_id
             scene_entities_by_name[label] = entity_id
-        if "natural_light" in scene_entities:
-            scene_entities_by_name.setdefault("Natural light", scene_entities["natural_light"])
+        for key, alias in (("natural_light", "Natural light"), ("nightlight", "Nightlight")):
+            if key in scene_entities:
+                scene_entities_by_name.setdefault(alias, scene_entities[key])
         self._scene_entity_ids = set(scene_entities.values())
         return scene_entities, scene_entities_by_name
 

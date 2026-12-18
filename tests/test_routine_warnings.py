@@ -909,6 +909,27 @@ async def test_custom_scene_warnings_lifecycle_and_captured_scene(
         hass,
         [
             (
+                "bedtime.yaml",
+                f"{DOMAIN}/bedtime.yaml",
+                "bedtime_24",
+                "Bedtime Custom",
+                {"nightlight_zones": [select_one, select_two], "nightlight_scene": "My 24hr"},
+            ),
+            (
+                "bedtime.yaml",
+                f"{DOMAIN}/bedtime.yaml",
+                "bedtime_blank",
+                "Bedtime Blank",
+                {"nightlight_zones": [select_one, select_two], "nightlight_scene": ""},
+            ),
+            (
+                "bedtime.yaml",
+                f"{DOMAIN}/bedtime.yaml",
+                "bedtime_cap",
+                "Bedtime Captured",
+                {"nightlight_zones": [select_one, select_two], "nightlight_scene": "Movie night"},
+            ),
+            (
                 "coming_home.yaml",
                 f"{DOMAIN}/coming_home.yaml",
                 "ch_24",
@@ -971,31 +992,38 @@ async def test_custom_scene_warnings_lifecycle_and_captured_scene(
         }
     ]
     for auto_id in (
+        "automation.bedtime_custom",
         "automation.coming_custom",
         "automation.sunset_custom",
         "automation.away_custom",
         "automation.wake_custom",
     ):
         assert manager.automation_warnings(auto_id) == expected_zone2
-    assert manager.automation_warnings("automation.wake_blank") == []
-    assert manager.automation_warnings("automation.wake_keep") == []
-    assert manager.automation_warnings("automation.coming_captured") == [
-        {
-            "zone_id": ZONE_TWO_ID,
-            "zone_name": "Zone Two",
-            "scene_key": "Movie night",
-            "scene_name": "Movie night",
-        }
-    ]
+    for empty_id in (
+        "automation.bedtime_blank",
+        "automation.wake_blank",
+        "automation.wake_keep",
+    ):
+        assert manager.automation_warnings(empty_id) == []
+    for cap_id in ("automation.bedtime_captured", "automation.coming_captured"):
+        assert manager.automation_warnings(cap_id) == [
+            {
+                "zone_id": ZONE_TWO_ID,
+                "zone_name": "Zone Two",
+                "scene_key": "Movie night",
+                "scene_name": "Movie night",
+            }
+        ]
 
-    # Saving a matching saved scene on Zone Two clears the saved-scene warning.
+    # Saving a matching saved scene on Zone Two clears the saved-scene warnings.
     manager.async_save_captured_scene(
         ZONE_TWO_ID,
         CapturedScene(key="captured:02JCAP", name="Movie night", scene_id=32, lamps={}),
         is_new=True,
     )
     await hass.async_block_till_done()
-    assert manager.automation_warnings("automation.coming_captured") == []
+    for cap_id in ("automation.bedtime_captured", "automation.coming_captured"):
+        assert manager.automation_warnings(cap_id) == []
 
     with subscribed(hass) as sub:
         manager.set_dashboard_automations(
@@ -1042,3 +1070,41 @@ async def test_custom_scene_warnings_lifecycle_and_captured_scene(
         assert ws_events(sub)[-1]["automations"][0]["warnings"][0]["scene_name"] == "My 24hr"
         issue = _routine_issues(hass)[f"{ROUTINE_WARNING_ISSUE_PREFIX}automation.coming_custom"]
         assert issue.translation_placeholders["details"] == "Zone One (My 24hr); Zone Two (My 24hr)"
+
+
+async def test_bedtime_default_nightlight_locale_nl(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+) -> None:
+    """Default Nightlight resolves in Dutch without false warnings and warns with Nachtlampje."""
+    hass.config.language = "nl"
+    assert await hass.config_entries.async_reload(loaded.entry_id)
+    await hass.async_block_till_done()
+    manager = loaded.runtime_data
+
+    await manager.async_set_zone_scenes(ZONE_ID, ["nightlight", "relax"])
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "bedtime.yaml",
+                f"{DOMAIN}/bedtime.yaml",
+                "bedtime_nl_default",
+                "Bedtime NL Default",
+                {"nightlight_zones": [SELECT]},
+            )
+        ],
+    )
+    assert collect_routine_warnings(hass, manager) == {}
+
+    await manager.async_set_zone_scenes(ZONE_ID, ["relax"])
+    assert collect_routine_warnings(hass, manager) == {
+        "automation.bedtime_nl_default": [
+            {
+                "zone_id": ZONE_ID,
+                "zone_name": "Zone group",
+                "scene_key": "nightlight",
+                "scene_name": "Nachtlampje",
+            }
+        ]
+    }

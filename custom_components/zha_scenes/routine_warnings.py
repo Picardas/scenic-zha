@@ -27,6 +27,10 @@ if TYPE_CHECKING:
 ROUTINE_WARNING_ISSUE_PREFIX: Final = "routine_missing_scene_"
 _ACTIVATE_ACTION: Final = f"{DOMAIN}.{SERVICE_ACTIVATE}"
 _FIRE_EVENT_ACTION: Final = f"{DOMAIN}.{SERVICE_FIRE_ROUTINE_EVENT}"
+_DEFAULT_SCENE_ALIASES: Final[dict[str, str]] = {
+    "Natural light": "natural_light",
+    "Nightlight": "nightlight",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,7 +61,8 @@ _BLUEPRINT_SPECS: Final[dict[str, _BlueprintSpec]] = {
     ),
     "bedtime.yaml": _BlueprintSpec(
         zone_vars=("nightlight_zones_input",),
-        fixed_scenes=("nightlight",),
+        scene_var="nightlight_scene",
+        default_scene="Nightlight",
     ),
     "wake_up.yaml": _BlueprintSpec(
         zone_vars=("zones_input",),
@@ -108,8 +113,8 @@ def _resolve_scene_ref(manager: ZhaScenesManager, raw: str) -> tuple[str, str | 
     for _kind, key, label in manager.available_scene_options():
         if label == raw:
             return key, label
-    if raw == "Natural light":
-        return "natural_light", None
+    if (alias_key := _DEFAULT_SCENE_ALIASES.get(raw)) is not None:
+        return alias_key, None
     return raw, None
 
 
@@ -236,7 +241,6 @@ def _offered_scene_identifiers(
 ) -> set[str]:
     """Return offered scene keys and display labels for `zone`, excluding disabled entities."""
     offered: set[str] = set()
-    has_natural_light = False
     for scene in manager.zone_ordered_scenes(zone):
         scene_entity_id = entities.async_get_entity_id(
             "scene", DOMAIN, f"{zone.unique_id}_{scene.key}"
@@ -249,10 +253,9 @@ def _offered_scene_identifiers(
             continue
         offered.add(scene.key)
         offered.add(scene.label)
-        if scene.key == "natural_light":
-            has_natural_light = True
-    if has_natural_light:
-        offered.add("Natural light")
+    for alias, key in _DEFAULT_SCENE_ALIASES.items():
+        if key in offered:
+            offered.add(alias)
     return offered
 
 
