@@ -358,7 +358,7 @@
             title: "Lights",
             cards: [{
               type: "markdown",
-              content: "No ZHA Scenes zones configured yet. Add a zone in **Settings → Devices & services → ZHA Scenes**.",
+              content: "No rooms yet. Add one in **Settings → Devices & services → ZHA Scenes**.",
             }],
           }],
         };
@@ -701,7 +701,7 @@
       };
       const { card, light, slider, dynamic } = this._el;
       const which = this._single ? "on or off" : "all on or off";
-      card.title = `${expandable ? `Tap to show or hide ${this._single ? "its" : "the room's"} scenes` : `Tap to switch ${which}`}, hold for light controls`;
+      card.title = `${expandable ? `Tap: show or hide ${this._single ? "its" : "the room's"} scenes` : `Tap: switch ${which}`} · Hold: light controls`;
       if (expandable) light.title = `Switch ${which}`;
 
       if (dynamic) {
@@ -1104,10 +1104,10 @@
         dynamic.classList.toggle("on", dynOn);
         dynamic.classList.toggle("unavailable", dynUnavailable);
         dynamic.setAttribute("aria-pressed", String(dynOn));
-        dynamic.setAttribute("aria-label", `Dynamic playback ${dynOn ? "on" : "off"}`);
+        dynamic.setAttribute("aria-label", `Animate colours ${dynOn ? "on" : "off"}`);
         dynamic.title = dynOn
-          ? "Dynamic playback is on. Tap to pause."
-          : "Dynamic playback is off. Tap to play.";
+          ? "Moving colours on · tap to pause"
+          : "Moving colours off · tap to start";
         dynamicIcon.setAttribute("icon", dynOn ? "mdi:animation-play" : "mdi:animation-play-outline");
       }
     }
@@ -1250,7 +1250,7 @@
             <input class="speed" type="range" min="0" max="100" step="1" aria-label="Effect speed">
             <span class="speed-val"></span>
           </div>
-          <button type="button" class="reset-btn" title="Reset preset and speed to defaults">
+          <button type="button" class="reset-btn" title="Reset to default">
             <ha-icon icon="mdi:restore"></ha-icon><span>Reset</span>
           </button>
         </div>`;
@@ -2095,7 +2095,7 @@
       this.grid.className = "scenes";
       this.tiles = [];
       this.grid.innerHTML = `${editor
-        ? `<button class="add" title="Add, remove, or create scenes"><ha-icon icon="mdi:plus-minus-variant"></ha-icon><span>Manage scenes</span></button>` : ""}
+        ? `<button class="add" title="Add or create scenes"><ha-icon icon="mdi:plus-minus-variant"></ha-icon><span>Manage scenes</span></button>` : ""}
         <button class="expander" hidden><ha-icon></ha-icon><span class="what"></span><small></small></button>`;
       if (editor) onActivate(this.grid.querySelector(".add"), () => editor(null));
       onActivate(this.grid.querySelector(".expander"), () => {
@@ -2107,16 +2107,16 @@
         <div class="edit-row">
           <span class="hint"></span>
           <button class="reset"><ha-icon icon="mdi:restore"></ha-icon><span>Reset</span></button>
-          ${edit ? `<button class="edit" title="Put the scenes in another order or hide some"><ha-icon></ha-icon><span></span></button>` : ""}
+          ${edit ? `<button class="edit" title="Reorder or hide scenes"><ha-icon></ha-icon><span></span></button>` : ""}
         </div>`);
       this.grid.querySelector(".hint").textContent = hint
         || (editor
-          ? "Drag the scenes into the order you want (those after More are behind it); the eye shows or hides one, the pencil changes or copies one, Manage scenes adds or removes them."
-          : "Drag the scenes into the order you want (those after More are behind it); the eye shows or hides one.");
+          ? "Drag to reorder. Scenes after More are tucked away. 👁 show/hide · ✎ edit or copy."
+          : "Drag to reorder. Scenes after More are tucked away. 👁 show/hide.");
       const resetBtn = this.grid.querySelector(".reset");
       resetBtn.title = resetTitle || (reset
-        ? "Reset to the default scenes and order (your own saved and custom scenes stay)"
-        : "Back to the default order, with every scene shown");
+        ? "Restore default scenes and order. Your own scenes stay."
+        : "Restore default order and show all");
       onActivate(resetBtn, async () => {
         if (!reset) {
           save(null);
@@ -2333,7 +2333,7 @@
       more.querySelector(".what").textContent = open ? "Less" : "More";
       more.querySelector("small").textContent = this.editing ? "the rest go here" : open ? "" : `${behind} more`;
       more.title = this.editing
-        ? "Scenes after More are behind it: drag one in front to show it straight away"
+        ? "Drag a scene before More to keep it visible"
         : open ? "Show fewer scenes" : "Show the rest of the scenes";
     }
   }
@@ -2545,8 +2545,10 @@
     if (haystack.includes("wake")) return "mdi:weather-sunset-up";
     if (haystack.includes("evening") || haystack.includes("sunset")) return "mdi:weather-sunset";
     if (haystack.includes("goodnight") || haystack.includes("night") || haystack.includes("bed")) return "mdi:weather-night";
+    if (haystack.includes("coming") || haystack.includes("arriv")) return "mdi:home-import-outline";
     if (haystack.includes("leav")) return "mdi:home-export-outline";
     if (haystack.includes("away") || haystack.includes("mimic")) return "mdi:shield-home-outline";
+    if (haystack.includes("dial")) return "mdi:knob";
     if (haystack.includes("dimmer") || haystack.includes("switch")) return "mdi:light-switch";
     return entityDomain(entityId) === "script" ? "mdi:script-text-outline" : "mdi:robot-outline";
   }
@@ -2624,12 +2626,7 @@
     }
     const groups = [...byRoom.entries()];
     if (!groups.length) return "";
-    if (groups.length === 1) {
-      const [room, scenes] = groups[0];
-      if (scenes.length === 1) return `Missing scene: ${scenes[0]} in ${room}`;
-      return `Missing scenes in ${room}: ${scenes.join(", ")}`;
-    }
-    return `Missing scenes: ${groups.map(([r, ss]) => `${ss.join(", ")} in ${r}`).join("; ")}`;
+    return groups.map(([room, scenes]) => `${room} needs: ${scenes.join(", ")}`).join("; ");
   }
 
   function controlWidgetKind(entityId, state) {
@@ -3872,7 +3869,7 @@
       const atLimit = controls.length >= MAX_AUTOMATION_CONTROLS;
       entry.addHelperBtn.disabled = atLimit;
       entry.helperLimit.hidden = !atLimit;
-      entry.helperLimit.textContent = atLimit ? `Max ${MAX_AUTOMATION_CONTROLS} helpers` : "";
+      entry.helperLimit.textContent = atLimit ? `Limit: ${MAX_AUTOMATION_CONTROLS}` : "";
       if (atLimit && this._pickerFor === item.entity_id) {
         this._pickerFor = null;
       }
@@ -3927,7 +3924,7 @@
     _renderAddList() {
       const items = this._items();
       const atLimit = items.length >= MAX_AUTOMATION_ROWS;
-      this._el.addLimit.textContent = atLimit ? `Maximum ${MAX_AUTOMATION_ROWS} items reached` : "";
+      this._el.addLimit.textContent = atLimit ? `Limit: ${MAX_AUTOMATION_ROWS}` : "";
       this._el.addSearch.disabled = atLimit;
 
       const linked = new Set(items.map((a) => a.entity_id));
@@ -3995,7 +3992,7 @@
           this._el.editBtn.setAttribute("aria-pressed", String(this._editing));
           this._el.editBtnIcon.setAttribute("icon", this._editing ? "mdi:check" : "mdi:pencil-outline");
           this._el.editBtnText.textContent = this._editing ? "Done" : "Edit";
-          this._el.editBtn.title = this._editing ? "Finish editing automations" : "Add, remove, or reorder automations and helpers";
+          this._el.editBtn.title = this._editing ? "Finish editing" : "Edit list";
         } else {
           this._el.editBtn.setAttribute("aria-pressed", "false");
         }
@@ -4280,7 +4277,7 @@
 
   function formatSolarOffset(kind, offsetMinutes) {
     const event = kind === "sunrise" ? "sunrise" : "sunset";
-    if (!Number.isFinite(offsetMinutes)) return "Enter offset (-720 to 720 min)";
+    if (!Number.isFinite(offsetMinutes)) return "−720 to 720 min";
     const n = Math.trunc(offsetMinutes);
     if (n === 0) return `At ${event}`;
     if (n < 0) return `${Math.abs(n)} min before ${event}`;
@@ -4328,13 +4325,14 @@
   function editorErrorText(err) {
     const code = err?.code;
     if (code === "name_taken") return "A scene with that name already exists.";
-    if (code === "too_many") return "There are too many custom scenes: delete one first.";
-    if (code === "scene_in_use") return "This scene is in use and can't be removed right now.";
-    if (code === "unknown_scene") return "One of the selected scenes is no longer available.";
-    if (code === "unauthorized") return "You don't have permission to edit these scenes.";
-    if (code === "not_found") return "That zone or scene couldn't be found.";
+    if (code === "too_many") return "Scene limit reached. Delete one first.";
+    if (code === "scene_in_use") return "This scene is used in a 24hr scene. Remove it there first.";
+    if (code === "unknown_scene") return "One of those scenes is no longer available.";
+    if (code === "unauthorized") return "You can't edit these scenes.";
+    if (code === "not_found") return "Room or scene not found.";
     if (code === "not_loaded") return "ZHA Scenes isn't loaded right now.";
-    if (code === "invalid" || code === "invalid_format") return err?.message || "Please check the scene details and try again.";
+    if (code === "invalid_format") return "Something went wrong saving this scene.";
+    if (code === "invalid") return err?.message || "Please check the scene details and try again.";
     return `Couldn't do that: ${errText(err)}`;
   }
 
@@ -4405,17 +4403,14 @@
   function librarySceneSubtitle(scene) {
     if (!scene) return "";
     if (scene.kind === "smart") {
-      if (scene.source === "custom") {
-        return scene.slot_label ? `Custom · ${scene.slot_label}` : "Custom";
-      }
       return scene.slot_label ? `24hr · ${scene.slot_label}` : "24hr scene";
     }
     if (scene.kind === "standard") return "Standard";
-    if (scene.kind === "saved") return "Saved scene";
-    if (scene.kind === "effect") return "Hue effect";
-    if (isCustomLibraryScene(scene)) return isStaticCustomScene(scene) ? "Custom static" : "Custom palette";
+    if (scene.kind === "saved") return "Saved";
+    if (scene.kind === "effect") return "Effect";
+    if (isCustomLibraryScene(scene)) return isStaticCustomScene(scene) ? "Custom · Static" : "Custom · Dynamic";
     if (scene.kind === "palette") {
-      return typeof scene.category === "string" && scene.category.trim() ? scene.category.trim() : "Dynamic scene";
+      return typeof scene.category === "string" && scene.category.trim() ? scene.category.trim() : "Dynamic";
     }
     return scene.kind || "";
   }
@@ -4888,16 +4883,16 @@
             </div>
             <div class="palette-speed-wrap">
               <div class="label">Speed</div>
-              <div class="row"><input class="speed" type="range" min="0" max="1" step="0.01" aria-label="Transition speed"><span class="value speed-value"></span></div>
+              <div class="row"><input class="speed" type="range" min="0" max="1" step="0.01" aria-label="Animation speed"><span class="value speed-value"></span></div>
             </div>
           </div>
           <div class="ct-section" hidden>
             <div class="ct-head">
               <div class="ct-title-wrap">
-                <div class="ct-title">White Ambiance</div>
-                <div class="ct-subtitle">Colour temperature for white bulbs</div>
+                <div class="ct-title">White-only bulbs</div>
+                <div class="ct-subtitle">Shade of white for bulbs without colour</div>
               </div>
-              <div class="ct-mode-bar" role="group" aria-label="White Ambiance mode">
+              <div class="ct-mode-bar" role="group" aria-label="White bulbs mode">
                 <button type="button" class="split-pill ct-mode-pill" data-ct-mode="auto">Auto</button>
                 <button type="button" class="split-pill ct-mode-pill" data-ct-mode="custom">Custom</button>
               </div>
@@ -4912,17 +4907,17 @@
                 <span class="ct-kelvin-badge"><span class="ct-dot ct-kelvin-dot"></span><span class="ct-kelvin-value"></span></span>
               </div>
               <div class="ct-slider-wrap">
-                <input class="ct-kelvin" type="range" min="2000" max="6500" step="1" aria-label="White Ambiance colour temperature in Kelvin">
+                <input class="ct-kelvin" type="range" min="2000" max="6500" step="1" aria-label="White temperature (K)">
                 <div class="ct-scale"><span class="ct-scale-min">Warm · 2000 K</span><span class="ct-scale-max">6500 K · Cool</span></div>
               </div>
-              <div class="ct-presets" role="group" aria-label="White Ambiance presets"></div>
+              <div class="ct-presets" role="group" aria-label="White presets"></div>
               <div class="label ct-bri-label">Brightness</div>
-              <div class="row"><input class="ct-brightness" type="range" min="1" max="100" step="1" aria-label="White Ambiance brightness"><span class="value ct-brightness-value"></span></div>
+              <div class="row"><input class="ct-brightness" type="range" min="1" max="100" step="1" aria-label="White brightness"><span class="value ct-brightness-value"></span></div>
             </div>
           </div>
           <div class="colour-options" hidden>
-            <label class="check-row try"><input type="checkbox"><div class="check-text">Try on the lights<span class="try-hint">previews colour live</span></div></label>
-            <label class="check-row apply-all palette-apply-all"><input type="checkbox"><div class="check-text">Add to all zones<span>include this scene in every room</span></div></label>
+            <label class="check-row try"><input type="checkbox"><div class="check-text">Preview on lights</div></label>
+            <label class="check-row apply-all palette-apply-all"><input type="checkbox"><div class="check-text">Add to all rooms</div></label>
           </div>
           <div class="smart-section">
             <div class="smart-quickstart" hidden>
@@ -4932,7 +4927,7 @@
             <div class="label">Schedule</div>
             <div class="smart-library-status" hidden>
               <span class="smart-library-msg"></span>
-              <button type="button" class="smart-library-retry">Retry</button>
+              <button type="button" class="smart-library-retry">Try again</button>
             </div>
             <div class="smart-slots"></div>
             <button type="button" class="smart-add"><ha-icon icon="mdi:plus"></ha-icon><span>Add slot</span></button>
@@ -4940,28 +4935,28 @@
               <div class="label">Transition <span class="smart-transition-hint"></span></div>
               <div class="row">
                 <input class="smart-transition" type="number" min="0" max="1800" step="1" aria-label="Transition in seconds">
-                <span class="unit">sec</span>
+                <span class="unit">s</span>
               </div>
             </div>
-            <label class="check-row apply-all smart-apply-all"><input type="checkbox"><div class="check-text">Add to all zones<span>include this scene in every room</span></div></label>
+            <label class="check-row apply-all smart-apply-all"><input type="checkbox"><div class="check-text">Add to all rooms</div></label>
           </div>
           <div class="saved-section">
             <p class="subtitle"></p>
-            <label class="check-row replace"><input type="checkbox">Replace with current lights</label>
+            <label class="check-row replace"><input type="checkbox">Update to current lights</label>
             <div class="live-preview">
               <div class="live-summary"></div>
               <div class="live-lamps"></div>
             </div>
           </div>
           <div class="effect-section">
-            <p class="subtitle">Choose the default colour preset and animation speed for this effect in this zone.</p>
+            <p class="subtitle">Default colours and speed for this effect in this room.</p>
             <div class="effect-chips-wrap">
               <div class="label">Colour preset</div>
               <div class="effect-chips" role="group" aria-label="Colour preset"></div>
             </div>
             <div class="label">Speed <span class="effect-default"></span></div>
             <div class="row"><input class="effect-speed" type="range" min="0" max="100" step="1" aria-label="Effect speed"><span class="value effect-speed-value"></span></div>
-            <label class="check-row effect-apply"><input type="checkbox">Apply on the lights<span>· start with these settings now</span></label>
+            <label class="check-row effect-apply"><input type="checkbox">Apply now</label>
             <button type="button" class="effect-reset"><ha-icon icon="mdi:restore"></ha-icon><span>Reset to defaults</span></button>
           </div>
           <div class="error" role="alert"></div>
@@ -5257,8 +5252,8 @@
       });
 
       $(".subtitle").textContent = isEditSaved
-        ? "Rename this saved scene, or replace its stored lamp states with how the lights look right now."
-        : "Saves each lamp's current state (on/off, brightness, and colour) as a static scene in this zone.";
+        ? "Rename it, or update it to how the lights look now."
+        : "Saves how each light looks now: on/off, brightness and colour.";
 
       const replaceRow = $(".replace");
       replaceRow.hidden = !isEditSaved;
@@ -5291,7 +5286,7 @@
       const remove = $(".delete");
       onActivate(remove, () => {
         if (remove.textContent === "Delete") {
-          remove.textContent = this._smartKey ? "Delete everywhere?" : "Tap again to delete";
+          remove.textContent = this._smartKey ? "Delete from all rooms?" : "Tap again to delete";
         } else if (this._smartKey) {
           this._send({ type: `${DOMAIN}/delete_smart_scene`, zone_id: this._zoneId, scene_key: this._smartKey });
         } else if (this._paletteId) {
@@ -5463,7 +5458,7 @@
       else if (this._isCopyBuiltIn && this._mode === "smart") title.textContent = "Copy 24hr scene";
       else if (this._isCopyBuiltIn) title.textContent = "Copy scene";
       else if (this._isCreate) title.textContent = "Manage scenes";
-      else if (this._mode === "saved") title.textContent = "Save current lights";
+      else if (this._mode === "saved") title.textContent = "Save as scene";
       else title.textContent = "Manage scenes";
     }
 
@@ -6015,15 +6010,14 @@
     _confirmDiscardModeSwitch(targetMode) {
       if (!this._isCreate) return true;
       if (this._mode === "library" && this._isLibraryDirty()) {
-        if (!window.confirm("Discard your scene selection changes?")) return false;
+        if (!window.confirm("Discard changes?")) return false;
         this._resetLibraryDraft();
       } else if (
         (this._mode === "static" || this._mode === "dynamic" || this._mode === "smart")
         && targetMode === "library"
         && (this._isDraftDirty("static") || this._isDraftDirty("dynamic") || this._isDraftDirty("smart"))
       ) {
-        const msg = this._mode === "smart" ? "Discard your 24hr scene draft?" : "Discard your custom scene draft?";
-        if (!window.confirm(msg)) return false;
+        if (!window.confirm("Discard this scene?")) return false;
         this._stopPreview(true);
         this._resetStaticDraft({ keepName: false });
         this._resetPaletteDraft({ keepName: false });
@@ -6119,8 +6113,6 @@
       root.querySelector(".palette-section").hidden = mode !== "dynamic";
       root.querySelector(".ct-section").hidden = mode !== "static" && mode !== "dynamic";
       root.querySelector(".colour-options").hidden = mode !== "static" && mode !== "dynamic";
-      const tryHint = root.querySelector(".try-hint");
-      if (tryHint) tryHint.textContent = mode === "static" ? "previews colour live" : "previews colours live";
       root.querySelector(".smart-section").hidden = mode !== "smart";
       root.querySelector(".saved-section").hidden = mode !== "saved";
       root.querySelector(".effect-section").hidden = mode !== "effect";
@@ -6331,11 +6323,10 @@
       if (!hint) return;
       const minGap = smartFixedMinGapSeconds(this._smartSlots);
       if (minGap === 0) {
-        hint.textContent = "· fixed slot times must be unique";
+        hint.textContent = "· two slots share a time";
       } else if (minGap != null && minGap <= 1800) {
         const maxSec = smartMaxTransition(this._smartSlots);
-        const mins = Math.round(minGap / 60);
-        hint.textContent = `· max ${maxSec} s (${mins} min between closest fixed slots)`;
+        hint.textContent = `· up to ${maxSec} s`;
       } else {
         hint.textContent = "· 0–1800 s";
       }
@@ -6352,7 +6343,7 @@
       if (showError) {
         const msg = box.querySelector(".smart-library-msg");
         if (msg) {
-          msg.textContent = `Couldn't load the full Hue scene library (${this._libraryError || "unknown error"}) — showing scenes already in your zones.`;
+          msg.textContent = "Couldn't load all scenes. Showing the ones already in your rooms.";
         }
       } else if (hadFocus) {
         const target = root.querySelector(".smart-slot .slot-kind") || root.querySelector(".smart-add");
@@ -6382,7 +6373,7 @@
       const children = [];
       if (whites.length) {
         const group = document.createElement("optgroup");
-        group.label = "Static whites";
+        group.label = "Static";
         for (const s of whites) {
           const opt = document.createElement("option");
           opt.value = s.key;
@@ -6393,7 +6384,7 @@
       }
       if (palettes.length) {
         const group = document.createElement("optgroup");
-        group.label = "Dynamic palettes";
+        group.label = "Dynamic";
         for (const s of palettes) {
           const opt = document.createElement("option");
           opt.value = s.key;
@@ -6497,7 +6488,7 @@
         const kindSelect = document.createElement("select");
         kindSelect.className = "slot-kind";
         kindSelect.setAttribute("aria-label", `Slot ${i + 1} trigger`);
-        for (const [val, label] of [["time", "Time"], ["sunrise", "Sunrise"], ["sunset", "Sunset"]]) {
+        for (const [val, label] of [["time", "At time"], ["sunrise", "Sunrise"], ["sunset", "Sunset"]]) {
           const opt = document.createElement("option");
           opt.value = val;
           opt.textContent = label;
@@ -6813,8 +6804,8 @@
       if (!this._isDirty()) return true;
       return window.confirm(
         this._mode === "library"
-          ? "Discard your scene selection changes?"
-          : "Discard your changes to this scene?",
+          ? "Discard changes?"
+          : "Discard this scene?",
       );
     }
 
@@ -6889,11 +6880,7 @@
       const autoDot = root.querySelector(".ct-auto-dot");
       if (autoDot) autoDot.style.background = hex(kelvinToRgb(autoK));
       const autoText = root.querySelector(".ct-auto-text");
-      if (autoText) {
-        autoText.textContent = this._mode === "dynamic"
-          ? `Matches first colour (~${autoK} K)`
-          : `Matches colour (~${autoK} K)`;
-      }
+      if (autoText) autoText.textContent = `Auto: ~${autoK} K`;
 
       const controls = root.querySelector(".ct-controls");
       if (controls) controls.hidden = !isCustom;
@@ -7049,11 +7036,11 @@
       }
       if (this._mode === "library") {
         if (this._libraryStatus === "loading") {
-          this.shadowRoot.querySelector(".error").textContent = "Still loading scenes — wait a moment and try again.";
+          this.shadowRoot.querySelector(".error").textContent = "Still loading…";
           return;
         }
         if (this._libraryStatus !== "ready") {
-          this.shadowRoot.querySelector(".error").textContent = "Scenes couldn't be loaded. Try again before saving.";
+          this.shadowRoot.querySelector(".error").textContent = "Couldn't load scenes. Try again.";
           return;
         }
         const before = [...this._initialLibraryKeys].sort();
@@ -7076,15 +7063,15 @@
       }
       if (this._mode === "smart") {
         if (this._smartSlots.length < 2 || this._smartSlots.length > 24) {
-          this.shadowRoot.querySelector(".error").textContent = "A 24hr scene must have between 2 and 24 slots.";
+          this.shadowRoot.querySelector(".error").textContent = "Use 2 to 24 slots.";
           return;
         }
         if (!this._smartSlots.some((s) => s.kind === "time")) {
-          this.shadowRoot.querySelector(".error").textContent = "Include at least one fixed time slot.";
+          this.shadowRoot.querySelector(".error").textContent = "Add at least one slot at a set time.";
           return;
         }
         if (this._smartSlots.some((s) => s.kind === "time" && !isValidFixedSlotTime(s))) {
-          this.shadowRoot.querySelector(".error").textContent = "Enter a valid time for every fixed time slot.";
+          this.shadowRoot.querySelector(".error").textContent = "Every timed slot needs a valid time.";
           return;
         }
         if (this._sortFixedSmartSlots()) {
@@ -7103,13 +7090,13 @@
           const knownScene = knownScenes.get(slot.scene_key);
           if (knownScene && knownScene.kind !== "standard" && knownScene.kind !== "palette") {
             this.shadowRoot.querySelector(".error").textContent =
-              `Slot ${idx + 1} uses "${knownScene.name || slot.scene_key}" (${knownScene.kind}), which can't be used in a shared 24hr scene — pick a static white or dynamic palette.`;
+              `Slot ${idx + 1}: "${knownScene.name || slot.scene_key}" can't be used in a 24hr scene. Pick a static or dynamic scene.`;
             return;
           }
           if (slot.kind === "time") {
             const mins = slot.hour * 60 + slot.minute;
             if (seenTimes.has(mins)) {
-              this.shadowRoot.querySelector(".error").textContent = `Two fixed time slots can't use the same time (${formatSlotTime(slot.hour, slot.minute)}).`;
+              this.shadowRoot.querySelector(".error").textContent = `Two slots start at ${formatSlotTime(slot.hour, slot.minute)}.`;
               return;
             }
             seenTimes.add(mins);
@@ -7121,13 +7108,13 @@
             });
           } else {
             if (!Number.isInteger(slot.offset_minutes) || slot.offset_minutes < -720 || slot.offset_minutes > 720) {
-              this.shadowRoot.querySelector(".error").textContent = "Solar offsets must be whole minutes between -720 and 720.";
+              this.shadowRoot.querySelector(".error").textContent = "Offset must be −720 to 720 minutes.";
               return;
             }
             const solarKey = `${slot.kind}:${slot.offset_minutes}`;
             if (seenSolar.has(solarKey)) {
               this.shadowRoot.querySelector(".error").textContent =
-                `Two ${slot.kind} slots can't use the same offset (${formatSolarOffset(slot.kind, slot.offset_minutes)}).`;
+                `Two slots start at ${formatSolarOffset(slot.kind, slot.offset_minutes)}.`;
               return;
             }
             seenSolar.add(solarKey);
@@ -7140,12 +7127,12 @@
         }
         const transition = this._smartTransition;
         if (!Number.isInteger(transition) || transition < 0 || transition > 1800) {
-          this.shadowRoot.querySelector(".error").textContent = "Transition must be a whole number of seconds between 0 and 1800.";
+          this.shadowRoot.querySelector(".error").textContent = "Fade must be 0–1800 s.";
           return;
         }
         const minGap = smartFixedMinGapSeconds(serializedSlots);
         if (minGap != null && transition >= minGap) {
-          this.shadowRoot.querySelector(".error").textContent = `Transition must be less than ${minGap} seconds (max ${Math.max(0, minGap - 1)} s) for your closest fixed slots.`;
+          this.shadowRoot.querySelector(".error").textContent = `Fade must be under ${minGap} s (max ${Math.max(0, minGap - 1)} s).`;
           return;
         }
         const message = {
@@ -7408,7 +7395,7 @@
       if (!this._hass || !this._config) return;
       if (!this._form) {
         this._form = document.createElement("ha-form");
-        const labels = { zone_id: "Zone", entity: "Light entity" };
+        const labels = { zone_id: "Room", entity: "Light" };
         this._form.computeLabel = (field) => labels[field.name] || field.name;
         this._form.addEventListener("value-changed", (ev) => {
           const value = ev.detail.value || {};
@@ -7456,7 +7443,7 @@
     window.customCards.push({
       type: "zha-scenes-light-card",
       name: "ZHA Scenes light",
-      description: "A ZHA Scenes zone as on the Lights dashboard: toggle, dim, dynamic playback, and scenes.",
+      description: "One room: on/off, brightness and scenes.",
       preview: true,
     });
   }
@@ -7464,7 +7451,7 @@
     window.customCards.push({
       type: "zha-scenes-automations",
       name: "ZHA Scenes automations",
-      description: "Linked Home Assistant automations and scripts with inline timer and helper controls.",
+      description: "Your automations and scripts, with their timers and helpers.",
       preview: true,
     });
   }

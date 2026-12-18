@@ -1,10 +1,6 @@
 blueprint:
-  name: Leaving home
-  description: >-
-    Turns off selected lights and optional smart plugs/switches after everyone leaves the presence
-    zone for a short delay. Optionally fires a custom Home Assistant Start event configured under
-    Advanced (while keeping internal zha_scenes_routine events) so other automations can switch off
-    too.
+  name: "ZHA Scenes: Leaving home"
+  description: Turns lights (and optional plugs) off a few minutes after everyone leaves.
   domain: automation
   source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/leaving_home.yaml
   homeassistant:
@@ -12,7 +8,7 @@ blueprint:
   input:
     turn_off_lights:
       name: Lights to turn off
-      description: Light entities or groups to switch off when everyone leaves.
+      description: Lights or groups to turn off when everyone leaves.
       default: []
       selector:
         entity:
@@ -21,7 +17,7 @@ blueprint:
             - domain: light
     leaving_delay_minutes:
       name: Delay
-      description: Minutes the home must stay empty before turning lights off.
+      description: Minutes everyone must be away before turning lights off.
       default: 2
       selector:
         number:
@@ -36,9 +32,7 @@ blueprint:
       input:
         switches:
           name: Switches / plugs (optional)
-          description: >-
-            Smart plugs or switches to turn off when everyone leaves alongside this routine (e.g. accent
-            lamps or holiday lights).
+          description: Plugs or switches to turn off too.
           default: []
           selector:
             entity:
@@ -47,7 +41,7 @@ blueprint:
                 - domain: switch
         presence_entity:
           name: Presence zone
-          description: Zone entity whose numeric state counts people at home.
+          description: The zone that counts who's home (usually Home).
           default: zone.home
           selector:
             entity:
@@ -55,7 +49,7 @@ blueprint:
                 - domain: zone
         transition:
           name: Transition
-          description: Fade-off duration in seconds.
+          description: Fade-off time in seconds.
           default: 2
           selector:
             number:
@@ -67,8 +61,8 @@ blueprint:
         start_event:
           name: Start event
           description: >-
-            Optional Home Assistant event fired when this routine starts. Choose Auto to name it
-            from this automation (<automation_name>_started), or type your own event name.
+            Fire an event when this starts, for other automations. Auto names it
+            <automation_name>_started.
           default: "off"
           selector:
             select:
@@ -77,7 +71,7 @@ blueprint:
               options:
                 - label: "Off"
                   value: "off"
-                - label: "Auto (from automation name)"
+                - label: Auto
                   value: auto
 
 mode: single

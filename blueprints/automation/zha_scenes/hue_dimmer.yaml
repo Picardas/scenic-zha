@@ -1,10 +1,8 @@
 blueprint:
-  name: Hue Dimmer switch
+  name: "ZHA Scenes: Hue Dimmer switch"
   description: >-
-    Cycle through scenes configured on a ZHA Scenes zone using the On button of a Philips Hue
-    Dimmer Switch (RWL020, RWL021 or RWL022) paired to ZHA. Press On repeatedly to cycle through
-    all scenes in order (or an optional subset), hold On to jump back to the first scene, and bind
-    the dimmer directly to the zone's ZHA group for hardware Off and Up/Down dimming.
+    Press On to step through a room's scenes; hold On to go back to the first. Bind the dimmer to
+    the room's ZHA group for Off and dimming.
   domain: automation
   source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/hue_dimmer.yaml
   homeassistant:
@@ -12,7 +10,7 @@ blueprint:
   input:
     dimmer:
       name: Hue Dimmer switch
-      description: Philips Hue Dimmer Switch (RWL020, RWL021 or RWL022) paired with ZHA.
+      description: Philips Hue Dimmer switch (RWL020, RWL021 or RWL022) paired with ZHA.
       selector:
         device:
           filter:
@@ -23,10 +21,8 @@ blueprint:
             - integration: zha
               model: RWL022
     scene_select:
-      name: Room / zone
-      description: >-
-        The ZHA Scenes select entity for this dimmer's zone (the zone light is resolved
-        automatically).
+      name: Room
+      description: The room this dimmer controls.
       selector:
         entity:
           filter:
@@ -39,9 +35,8 @@ blueprint:
         scene_subset:
           name: Scenes to cycle through (optional)
           description: >-
-            Leave blank to cycle through all scenes currently configured on the zone in their
-            scene order. Or list scene names (separated by commas or new lines) to limit and order
-            the cycle.
+            Leave blank for all scenes in order, or list scene names (one per line or
+            comma-separated).
           default: ""
           selector:
             text:

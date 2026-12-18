@@ -796,14 +796,14 @@
           let zone = null;
           if (msg.zone_id != null && msg.zone_id !== "") {
             zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-            if (!zone) throw { code: "not_found", message: "Unknown zone" };
+            if (!zone) throw { code: "not_found", message: "Room not found" };
           }
           return { scenes: makeLibrary(zone), palette_categories: PALETTE_CATEGORIES };
         }
         if (msg.type === "zha_scenes/set_zone_scenes") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          if (!zone) throw { code: "not_found", message: "Room not found" };
           if (!Array.isArray(msg.scenes)) throw { code: "invalid_format", message: "scenes must be a list" };
           const catalog = makeLibrary(zone);
           const catalogByKey = new Map(catalog.map((s) => [s.key, s]));
@@ -811,7 +811,7 @@
           const nextKeys = new Set();
           for (const key of msg.scenes) {
             if (typeof key !== "string" || key.startsWith("saved_") || !catalogByKey.has(key)) {
-              throw { code: "unknown_scene", message: `Unknown scene key: ${key}` };
+              throw { code: "unknown_scene", message: "Scene not found" };
             }
             if (!nextKeys.has(key)) {
               nextKeys.add(key);
@@ -821,7 +821,7 @@
           const keepsSmart = deduped.some((k) => catalogByKey.get(k)?.kind === "smart");
           for (const s of zone.scenes) {
             if (keepsSmart && s.kind !== "saved" && !nextKeys.has(s.key) && isSceneInUse(s.key)) {
-              throw { code: "scene_in_use", message: "Scene is used in a smart scene schedule" };
+              throw { code: "scene_in_use", message: "This scene is used in a 24hr scene" };
             }
           }
           const existingByKey = new Map(zone.scenes.map((s) => [s.key, s]));
@@ -870,7 +870,7 @@
         if (msg.type === "zha_scenes/reset_zone_scenes") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          if (!zone) throw { code: "not_found", message: "Room not found" };
           const catalogByKey = new Map(makeLibrary(zone).map((s) => [s.key, s]));
           const defaultKeys = (
             Array.isArray(window.sharedData.default_scenes) ? window.sharedData.default_scenes : []
@@ -903,9 +903,9 @@
         if (msg.type === "zha_scenes/save_effect_settings") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          if (!zone) throw { code: "not_found", message: "Room not found" };
           const scene = zone.scenes.find((s) => s.key === msg.effect_key && s.kind === "effect");
-          if (!scene) throw { code: "not_found", message: "Unknown effect in zone" };
+          if (!scene) throw { code: "not_found", message: "Effect not found" };
           const chips = scene.chips ?? (Array.isArray(scene.rgb_colors) ? scene.rgb_colors.length : 1);
           if ("color_preset" in msg && msg.color_preset !== null) {
             if (typeof msg.color_preset !== "number" || !Number.isInteger(msg.color_preset) || msg.color_preset < 1 || msg.color_preset > 4) {
@@ -939,11 +939,11 @@
         if (msg.type === "zha_scenes/set_scenes") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          if (!zone) throw { code: "not_found", message: "Room not found" };
           if (msg.scenes) {
             const valid = new Set(zone.scenes.map((s) => s.key));
             const keys = [...(msg.scenes.order || []), ...(msg.scenes.hidden || []), ...(msg.scenes.more || [])];
-            if (keys.some((k) => !valid.has(k))) throw { code: "unknown_scene", message: "Unknown scene for this zone" };
+            if (keys.some((k) => !valid.has(k))) throw { code: "unknown_scene", message: "Scene not found" };
             window.sharedData.layouts[msg.zone_id] = msg.scenes;
           } else {
             delete window.sharedData.layouts[msg.zone_id];
@@ -954,7 +954,7 @@
         if (msg.type === "zha_scenes/save_palette") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          if (!zone) throw { code: "not_found", message: "Room not found" };
           const name = String(msg.name || "").trim();
           if (!name || name.length > 50 || !Array.isArray(msg.colors) || msg.colors.length < 1 || msg.colors.length > 9) {
             throw { code: "invalid", message: "Invalid palette payload" };
@@ -971,13 +971,13 @@
           let paletteId = msg.palette_id;
           if (paletteId) {
             const existing = zone.scenes.find((s) => s.key === paletteId && s.kind === "palette" && s.source === "custom");
-            if (!existing) throw { code: "not_found", message: "Custom palette not found" };
+            if (!existing) throw { code: "not_found", message: "Scene not found" };
           } else {
             const customCount = new Set([
               ...[...customPalettesByZone.values()].flat().map((p) => p.key),
               ...zones.flatMap((z) => z.scenes.filter((s) => s.kind === "palette" && s.source === "custom").map((s) => s.key)),
             ]).size;
-            if (customCount >= (window.maxPalettes ?? 50)) throw { code: "too_many", message: "Too many custom palettes" };
+            if (customCount >= (window.maxPalettes ?? 50)) throw { code: "too_many", message: "Scene limit reached. Delete one first." };
             paletteId = `custom_${Math.random().toString(16).slice(2, 8)}`;
           }
           for (const targetZone of targetZones) {
@@ -1024,7 +1024,7 @@
         if (msg.type === "zha_scenes/save_smart_scene") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          if (!zone) throw { code: "not_found", message: "Room not found" };
           const name = String(msg.name || "").trim();
           if (!name || name.length > 50) throw { code: "invalid", message: "Invalid 24hr scene name" };
           if (!Array.isArray(msg.slots) || msg.slots.length < 2 || msg.slots.length > 24) {
@@ -1136,10 +1136,10 @@
         if (msg.type === "zha_scenes/delete_smart_scene") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          if (!zone) throw { code: "not_found", message: "Room not found" };
           const exists = customSmartScenes.has(msg.scene_key)
             || zones.some((z) => z.scenes.some((s) => s.key === msg.scene_key && s.kind === "smart" && s.source === "custom"));
-          if (!exists) throw { code: "not_found", message: "Custom 24hr scene not found" };
+          if (!exists) throw { code: "not_found", message: "Scene not found" };
           customSmartScenes.delete(msg.scene_key);
           for (const z of zones) {
             const idx = z.scenes.findIndex((s) => s.key === msg.scene_key && s.kind === "smart" && s.source === "custom");
@@ -1160,10 +1160,10 @@
         if (msg.type === "zha_scenes/delete_palette") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          if (!zone) throw { code: "not_found", message: "Room not found" };
           const idx = zone.scenes.findIndex((s) => s.key === msg.palette_id && s.kind === "palette" && s.source === "custom");
-          if (idx < 0) throw { code: "not_found", message: "Custom palette not found" };
-          if (isSceneInUse(msg.palette_id)) throw { code: "scene_in_use", message: "Palette is used in a smart scene schedule" };
+          if (idx < 0) throw { code: "not_found", message: "Scene not found" };
+          if (isSceneInUse(msg.palette_id)) throw { code: "scene_in_use", message: "This scene is used in a 24hr scene" };
           zone.scenes.splice(idx, 1);
           const zoneCustoms = customPalettesByZone.get(String(zone.zone_id));
           if (zoneCustoms) {
@@ -1184,7 +1184,7 @@
         if (msg.type === "zha_scenes/save_captured_scene") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          if (!zone) throw { code: "not_found", message: "Room not found" };
           const name = String(msg.name || "").trim();
           if (!name || name.length > 50) throw { code: "invalid", message: "Invalid scene name" };
           const dup = zone.scenes.find((s) => s.key !== msg.scene_key && s.name.toLowerCase() === name.toLowerCase());
@@ -1213,10 +1213,10 @@
         if (msg.type === "zha_scenes/delete_captured_scene") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Unknown zone" };
+          if (!zone) throw { code: "not_found", message: "Room not found" };
           const idx = zone.scenes.findIndex((s) => s.key === msg.scene_key && s.kind === "saved");
-          if (idx < 0) throw { code: "not_found", message: "Saved scene not found" };
-          if (isSceneInUse(msg.scene_key)) throw { code: "scene_in_use", message: "Saved scene is used in a smart scene schedule" };
+          if (idx < 0) throw { code: "not_found", message: "Scene not found" };
+          if (isSceneInUse(msg.scene_key)) throw { code: "scene_in_use", message: "This scene is used in a 24hr scene" };
           zone.scenes.splice(idx, 1);
           forgetFromLayout(zone.zone_id, msg.scene_key);
           syncZoneScenes(zone);

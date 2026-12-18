@@ -578,7 +578,7 @@ def websocket_set_scenes(
         and zone_id not in manager.dashboard_layouts
         and len(manager.dashboard_layouts) >= MAX_LAYOUTS
     ):
-        connection.send_error(msg["id"], ERR_TOO_MANY, "Too many zone layouts stored")
+        connection.send_error(msg["id"], ERR_TOO_MANY, "Too many saved layouts")
         return
     normalized = None if raw_scenes is None else sanitize_scene_layout(raw_scenes, valid_keys)
     manager.set_dashboard_layout(zone_id, normalized)
@@ -637,7 +637,7 @@ async def websocket_set_zone_scenes(
         return
     chosen = list(dict.fromkeys(msg["scenes"]))
     if any(not manager.is_library_key(key) for key in chosen):
-        connection.send_error(msg["id"], ERR_UNKNOWN_SCENE, "Unknown scene")
+        connection.send_error(msg["id"], ERR_UNKNOWN_SCENE, "Scene not found")
         return
     chosen_set = set(chosen)
     if not connection.user.is_admin:
@@ -645,7 +645,7 @@ async def websocket_set_zone_scenes(
             connection.send_error(
                 msg["id"],
                 websocket_api.ERR_UNAUTHORIZED,
-                "Only administrators can attach unassigned custom palettes",
+                "Only an admin can add this scene",
             )
             return
         assigned_custom_smart_scenes = {
@@ -658,7 +658,7 @@ async def websocket_set_zone_scenes(
             connection.send_error(
                 msg["id"],
                 websocket_api.ERR_UNAUTHORIZED,
-                "Only administrators can attach unassigned custom smart scenes",
+                "Only an admin can add this scene",
             )
             return
     old_keys = zone.offered_keys
@@ -669,9 +669,7 @@ async def websocket_set_zone_scenes(
         if smart_key in chosen_set and smart_key in SMART_SCENES
         for slot in schedule.slots
     ):
-        connection.send_error(
-            msg["id"], ERR_SCENE_IN_USE, "Scene is used in a smart scene schedule"
-        )
+        connection.send_error(msg["id"], ERR_SCENE_IN_USE, "This scene is used in a 24hr scene")
         return
     await manager.async_set_zone_scenes(zone.zone_id, chosen, context=connection.context(msg))
     connection.send_result(msg["id"])
@@ -708,7 +706,7 @@ def _effect_settings_target(
         return None
     effect_key: str = msg["effect_key"]
     if (effect := HUE_EFFECTS.get(effect_key)) is None or effect_key not in zone.effects:
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown effect in zone")
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Effect not found")
         return None
     return effect
 
@@ -748,7 +746,7 @@ async def websocket_save_effect_settings(
             **kwargs,
         )
     except KeyError:
-        error: tuple[str, str] = (websocket_api.ERR_NOT_FOUND, "Unknown effect in zone")
+        error: tuple[str, str] = (websocket_api.ERR_NOT_FOUND, "Effect not found")
     except ValueError as val_err:
         error = (ERR_INVALID, str(val_err))
     except HomeAssistantError as ha_err:
@@ -795,7 +793,7 @@ def websocket_save_palette(
     if palette_id is not None:
         existing = manager.palettes.get(palette_id)
         if existing is None or existing.source is not PaletteSource.CUSTOM:
-            connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown custom palette")
+            connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
             return
     apply_to_all: bool = msg["apply_to_all_zones"]
     if not _may_modify_library_scene(connection, manager, zone, palette_id) or (
@@ -815,11 +813,11 @@ def websocket_save_palette(
         and sum(1 for p in manager.palettes.values() if p.source is PaletteSource.CUSTOM)
         >= MAX_CUSTOM_PALETTES
     ):
-        connection.send_error(msg["id"], ERR_TOO_MANY, "Too many custom palettes")
+        connection.send_error(msg["id"], ERR_TOO_MANY, "Scene limit reached. Delete one first.")
         return
     name = msg["name"].strip()
     if not name:
-        connection.send_error(msg["id"], ERR_INVALID, "Palette name must not be empty")
+        connection.send_error(msg["id"], ERR_INVALID, "Give it a name.")
         return
     check_zones = _name_check_zones(manager, zone, palette_id, apply_to_all=apply_to_all)
     if manager.is_name_taken(name, palette_id, check_zones):
@@ -866,7 +864,7 @@ def websocket_delete_palette(
     palette_id: str = msg["palette_id"]
     existing = manager.palettes.get(palette_id)
     if existing is None or existing.source is not PaletteSource.CUSTOM:
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown custom palette")
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
         return
     if not _may_modify_library_scene(connection, manager, zone, palette_id):
         connection.send_error(
@@ -876,25 +874,19 @@ def websocket_delete_palette(
         )
         return
     if manager.is_scene_in_smart_schedules(palette_id):
-        connection.send_error(
-            msg["id"], ERR_SCENE_IN_USE, "Palette is used in a smart scene schedule"
-        )
+        connection.send_error(msg["id"], ERR_SCENE_IN_USE, "This scene is used in a 24hr scene")
         return
     manager.async_delete_custom_palette(palette_id, context=connection.context(msg))
     connection.send_result(msg["id"])
 
 
 _SMART_SCHEDULE_ERRORS: dict[str, str] = {
-    "slot_count": (
-        f"Schedule must have between {MIN_SMART_SCENE_SLOTS} and {MAX_SMART_SCENE_SLOTS} slots"
-    ),
-    "invalid_slot": "Invalid smart scene slot",
-    "no_fixed_slot": "Schedule must include at least one fixed-time slot",
-    "duplicate_slot_time": "Schedule slots must have unique start times",
-    "slots_not_ascending": "Fixed-time slots must be in strictly ascending order",
-    "slot_gap_too_small": (
-        "Transition duration must be shorter than the smallest gap between fixed slots"
-    ),
+    "slot_count": f"Use {MIN_SMART_SCENE_SLOTS} to {MAX_SMART_SCENE_SLOTS} slots.",
+    "invalid_slot": "One of the slots isn't valid.",
+    "no_fixed_slot": "Add at least one slot at a set time.",
+    "duplicate_slot_time": "Two slots start at the same time.",
+    "slots_not_ascending": "Put timed slots in time order.",
+    "slot_gap_too_small": "Fade must be shorter than the gap between timed slots.",
 }
 
 
@@ -916,10 +908,10 @@ def _parse_ws_smart_slots(
         kind = TimeSlotKind(raw["kind"])
         slot_scene_key: str = raw["scene_key"]
         if manager.resolve_scene_kind(None, slot_scene_key) not in _SHARED_SMART_SLOT_KINDS:
-            return None, f"Slot scene {slot_scene_key!r} is not a shared standard or palette scene"
+            return None, "A 24hr scene can only use static or dynamic scenes."
         if kind is TimeSlotKind.TIME:
             if "hour" not in raw or "minute" not in raw:
-                return None, "Fixed-time slots require hour and minute"
+                return None, "Every timed slot needs a time."
             parsed.append(
                 SmartSceneSlot(
                     TimeSlotKind.TIME, slot_scene_key, hour=raw["hour"], minute=raw["minute"]
@@ -946,7 +938,7 @@ def _smart_scene_target_and_access(
     scene_key: str | None = msg.get("scene_key")
     existing: SmartSceneSchedule | None = None
     if scene_key is not None and (existing := manager.custom_smart_scenes.get(scene_key)) is None:
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown custom smart scene")
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
         return None
     apply_to_all: bool = msg["apply_to_all_zones"]
     if not _may_modify_library_scene(connection, manager, zone, scene_key) or (
@@ -962,7 +954,7 @@ def _smart_scene_target_and_access(
         )
         return None
     if scene_key is None and len(manager.custom_smart_scenes) >= MAX_CUSTOM_SMART_SCENES:
-        connection.send_error(msg["id"], ERR_TOO_MANY, "Too many custom smart scenes")
+        connection.send_error(msg["id"], ERR_TOO_MANY, "Scene limit reached. Delete one first.")
         return None
     return zone, existing
 
@@ -982,13 +974,13 @@ def _validate_save_smart_scene(
         connection.send_error(
             msg["id"],
             websocket_api.ERR_UNAUTHORIZED,
-            "Only administrators can reference unassigned custom palettes",
+            "Only an admin can add this scene",
         )
         return None
     scene_key: str | None = msg.get("scene_key")
     name = msg["name"].strip()
     if not name:
-        connection.send_error(msg["id"], ERR_INVALID, "Smart scene name must not be empty")
+        connection.send_error(msg["id"], ERR_INVALID, "Give it a name.")
         return None
     check_zones = _name_check_zones(
         manager, zone, scene_key, apply_to_all=msg["apply_to_all_zones"]
@@ -1063,7 +1055,7 @@ async def websocket_delete_smart_scene(
         return
     scene_key: str = msg["scene_key"]
     if scene_key not in manager.custom_smart_scenes:
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown custom smart scene")
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
         return
     if not _may_modify_library_scene(connection, manager, zone, scene_key):
         connection.send_error(
@@ -1185,12 +1177,12 @@ def websocket_save_captured_scene(
         else None
     )
     if scene_key is not None and existing is None:
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown saved scene")
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
         return
     name = msg["name"].strip()
     if not name or manager.is_name_taken(name, scene_key, [zone]):
         code, text = (
-            (ERR_INVALID, "Scene name must not be empty")
+            (ERR_INVALID, "Give it a name.")
             if not name
             else (ERR_NAME_TAKEN, "A scene with that name already exists")
         )
@@ -1203,7 +1195,7 @@ def websocket_save_captured_scene(
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, str(err))
         return
     if saved is None:
-        connection.send_error(msg["id"], ERR_TOO_MANY, "Too many saved scenes in this zone")
+        connection.send_error(msg["id"], ERR_TOO_MANY, "Scene limit reached. Delete one first.")
         return
     manager.async_save_captured_scene(
         zone_id, saved, is_new=(existing is None), replaced=should_replace
@@ -1231,12 +1223,10 @@ async def websocket_delete_captured_scene(
         return
     scene_key: str = msg["scene_key"]
     if not any(candidate.key == scene_key for candidate in zone.captured_scenes):
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown saved scene")
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
         return
     if manager.is_scene_in_smart_schedules(scene_key, [zone]):
-        connection.send_error(
-            msg["id"], ERR_SCENE_IN_USE, "Saved scene is used in a smart scene schedule"
-        )
+        connection.send_error(msg["id"], ERR_SCENE_IN_USE, "This scene is used in a 24hr scene")
         return
     await manager.async_delete_captured_scene(
         zone.zone_id, scene_key, context=connection.context(msg)
@@ -1254,13 +1244,13 @@ def _controlled_zone(
 ) -> ZoneConfig | None:
     """Look up `msg['zone_id']` and optionally verify zone control, replying on error."""
     if (zone := manager.zones.get(msg["zone_id"])) is None:
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown zone")
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Room not found")
         return None
     if control and not _may_control_zone(connection, manager, zone):
         connection.send_error(
             msg["id"],
             websocket_api.ERR_UNAUTHORIZED,
-            "You cannot control this zone's lights",
+            "You can't control this room",
         )
         return None
     return zone
@@ -1338,8 +1328,8 @@ def _unauthorized_library_message(
 ) -> str:
     """Return the single-zone or multi-zone unauthorized error message."""
     if not _may_control_zone(connection, manager, zone):
-        return "You cannot control this zone's lights"
-    return "You cannot control every zone that uses this scene"
+        return "You can't control this room"
+    return "You can't control every room that uses this scene"
 
 
 def _build_palette_colors(

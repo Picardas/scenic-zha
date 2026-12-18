@@ -1,21 +1,16 @@
 blueprint:
-  name: Mimic presence
+  name: "ZHA Scenes: Away presence"
   description: >-
-    Simulates presence while nobody is home during the evening window by rotating one ZHA Scenes
-    zone at a time at random intervals, saving power while keeping the home looking lived in.
-    Resumes after a Home Assistant restart, leaves the lit zone on if someone returns home, fades
-    everything off at the stop time, and optionally fires custom Home Assistant Start and End events
-    configured under Advanced.
+    While you're out in the evening, turns rooms on one at a time so the home looks lived in.
+    Resumes after a restart.
   domain: automation
   source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/away.yaml
   homeassistant:
     min_version: 2026.11.0
   input:
     mimic_zones:
-      name: Rooms / zones
-      description: >-
-        ZHA Scenes select entities to rotate one at a time while away (you can select multiple
-        zones).
+      name: Rooms
+      description: Rooms to rotate one at a time while away.
       default: []
       selector:
         entity:
@@ -24,11 +19,8 @@ blueprint:
             - integration: zha_scenes
               domain: select
     mimic_scene:
-      name: Mimic scene
-      description: >-
-        Scene activated on each zone during presence mimic (lists all your ZHA Scenes scenes,
-        including custom 24hr scenes, palettes, effects, and saved scenes). Selected rooms
-        without this scene are skipped with a warning.
+      name: Scene
+      description: Scene for each room. Rooms without it are skipped.
       default: Natural light
       selector:
         state:
@@ -38,8 +30,7 @@ blueprint:
             - unknown
     sunset_offset:
       name: Offset from sunset
-      description: >-
-        How far before (negative) or after (positive) sunset the mimic evening window starts.
+      description: Start relative to sunset (negative = before).
       default:
         hours: -1
         minutes: 0
@@ -48,16 +39,14 @@ blueprint:
         duration:
           mode: offset
     bedtime:
-      name: End time
-      description: >-
-        Clock time when presence mimic fades lights off and stops (times before 05:00 count as
-        after midnight).
+      name: Stop time
+      description: When to fade off and stop. Times before 05:00 count as after midnight.
       default: "23:00:00"
       selector:
         time: {}
     away_delay_minutes:
       name: Delay after leaving
-      description: Minutes the home must be empty before presence mimic starts.
+      description: Minutes everyone must be away before starting.
       default: 30
       selector:
         number:
@@ -71,8 +60,8 @@ blueprint:
       collapsed: true
       input:
         mimic_min_minutes:
-          name: Minimum step interval
-          description: Shortest time in minutes before rotating to another zone.
+          name: Min minutes per room
+          description: Shortest time before switching rooms.
           default: 10
           selector:
             number:
@@ -82,8 +71,8 @@ blueprint:
               unit_of_measurement: min
               mode: slider
         mimic_max_minutes:
-          name: Maximum step interval
-          description: Longest time in minutes before rotating to another zone.
+          name: Max minutes per room
+          description: Longest time before switching rooms.
           default: 30
           selector:
             number:
@@ -94,7 +83,7 @@ blueprint:
               mode: slider
         presence_entity:
           name: Presence zone
-          description: Zone entity whose numeric state counts people at home.
+          description: The zone that counts who's home (usually Home).
           default: zone.home
           selector:
             entity:
@@ -103,8 +92,7 @@ blueprint:
         bedtime_helper:
           name: Stop time helper (optional)
           description: >-
-            Optional time helper (input_datetime with a time part, or time) to override Stop time
-            from your dashboard.
+            A time helper that overrides Stop time, so you can change it from the dashboard.
           default: ""
           selector:
             entity:
@@ -115,8 +103,8 @@ blueprint:
         start_event:
           name: Start event
           description: >-
-            Optional Home Assistant event fired when this routine starts. Choose Auto to name it
-            from this automation (<automation_name>_started), or type your own event name.
+            Fire an event when this starts, for other automations. Auto names it
+            <automation_name>_started.
           default: "off"
           selector:
             select:
@@ -125,13 +113,13 @@ blueprint:
               options:
                 - label: "Off"
                   value: "off"
-                - label: "Auto (from automation name)"
+                - label: Auto
                   value: auto
         end_event:
           name: End event
           description: >-
-            Optional Home Assistant event fired when this routine ends. Choose Auto to name it from
-            this automation (<automation_name>_ended), or type your own event name.
+            Fire an event when this ends, for other automations. Auto names it
+            <automation_name>_ended.
           default: "off"
           selector:
             select:
@@ -140,7 +128,7 @@ blueprint:
               options:
                 - label: "Off"
                   value: "off"
-                - label: "Auto (from automation name)"
+                - label: Auto
                   value: auto
 
 mode: single

@@ -1,11 +1,7 @@
 blueprint:
-  name: Wake up with light
+  name: "ZHA Scenes: Wake up"
   description: >-
-    Gradually wakes one or more ZHA Scenes zones through a Hue-style sunrise: Nightlight at deep
-    dimming brightness, fading through Rest, Relax and Energize, then optionally handing off to
-    Natural light. Skips zones that are already on, cancels automatically if you switch the lights
-    off or pick another scene mid-fade, and optionally fires custom Home Assistant Start and End
-    events configured under Advanced (while keeping internal zha_scenes_routine events).
+    A slow sunrise in your rooms, finishing at wake-up time. Stops if you change the lights.
   domain: automation
   source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/wake_up.yaml
   homeassistant:
@@ -13,13 +9,13 @@ blueprint:
   input:
     wake_time:
       name: Wake-up time
-      description: Time when the sunrise finishes reaching Energize.
+      description: When the sunrise ends at full brightness.
       default: "07:00:00"
       selector:
         time: {}
     weekdays:
       name: Repeat
-      description: Days of the week on which the wake-up sunrise runs.
+      description: Days to run.
       default:
         - mon
         - tue
@@ -47,10 +43,8 @@ blueprint:
             - label: Sunday
               value: sun
     zones:
-      name: Rooms / zones
-      description: >-
-        ZHA Scenes select entities to wake up (you can select multiple zones — another selector
-        appears after each pick). Each zone needs Nightlight, Rest, Relax and Energize scenes.
+      name: Rooms
+      description: Rooms to wake up. Each room needs Nightlight, Rest, Relax and Energize.
       selector:
         entity:
           multiple: true
@@ -60,10 +54,8 @@ blueprint:
     after_wake:
       name: Scene after sunrise (optional)
       description: >-
-        Leave blank to keep Energize once sunrise finishes, or pick any ZHA Scenes scene
-        (including custom 24hr scenes, palettes, effects, or saved scenes) to activate across
-        all selected rooms. Natural light's default schedule runs Nightlight until 07:00, so
-        leave blank for alarms before 07:00 unless you have customized its schedule.
+        Leave blank to keep Energize. Natural light stays at Nightlight until 07:00, so leave blank
+        for earlier alarms.
       default: ""
       selector:
         state:
@@ -73,7 +65,7 @@ blueprint:
             - unknown
     fade_minutes:
       name: Fade duration
-      description: Total fade duration in minutes before the wake-up time.
+      description: Minutes the sunrise takes before wake-up time.
       default: 30
       selector:
         number:
@@ -83,17 +75,16 @@ blueprint:
           unit_of_measurement: min
           mode: slider
     auto_off:
-      name: Auto turn off after wake-up
-      description: >-
-        Switch this ON to automatically turn woke-up rooms off after the Auto-off delay below.
+      name: Turn off afterwards
+      description: Turn rooms off later if untouched.
       default: false
       selector:
         boolean: {}
     off_after_minutes:
-      name: Auto-off delay (requires toggle above)
+      name: Turn off after
       description: >-
-        Only used when "Auto turn off after wake-up" above is switched ON. Minutes after wake-up
-        finishes before turning untouched rooms off.
+        Used only when Turn off afterwards is on. Minutes after wake-up before turning untouched
+        rooms off.
       default: 60
       selector:
         number:
@@ -108,9 +99,7 @@ blueprint:
       input:
         start_brightness:
           name: Starting brightness
-          description: >-
-            Initial raw brightness (1 to 255) for Nightlight. Philips Hue bulbs stay lit at raw
-            level 2.
+          description: Starting brightness (1–255). Hue bulbs go dark below 2.
           default: 2
           selector:
             number:
@@ -119,13 +108,13 @@ blueprint:
               mode: box
         only_when_home:
           name: Only when someone is home
-          description: Skip the wake-up sunrise when nobody is in the presence zone.
+          description: Skip wake-up when nobody is home.
           default: true
           selector:
             boolean: {}
         presence_entity:
           name: Presence zone
-          description: Zone entity whose numeric state counts people at home.
+          description: The zone that counts who's home (usually Home).
           default: zone.home
           selector:
             entity:
@@ -134,8 +123,7 @@ blueprint:
         wake_time_helper:
           name: Wake-up time helper (optional)
           description: >-
-            Optional time helper (input_datetime with a time part, or time) to override Wake-up
-            time from your dashboard.
+            A time helper that overrides Wake-up time, so you can change it from the dashboard.
           default: ""
           selector:
             entity:
@@ -146,8 +134,8 @@ blueprint:
         start_event:
           name: Start event
           description: >-
-            Optional Home Assistant event fired when this routine starts. Choose Auto to name it
-            from this automation (<automation_name>_started), or type your own event name.
+            Fire an event when this starts, for other automations. Auto names it
+            <automation_name>_started.
           default: "off"
           selector:
             select:
@@ -156,13 +144,13 @@ blueprint:
               options:
                 - label: "Off"
                   value: "off"
-                - label: "Auto (from automation name)"
+                - label: Auto
                   value: auto
         end_event:
           name: End event
           description: >-
-            Optional Home Assistant event fired when this routine ends. Choose Auto to name it from
-            this automation (<automation_name>_ended), or type your own event name.
+            Fire an event when this ends, for other automations. Auto names it
+            <automation_name>_ended.
           default: "off"
           selector:
             select:
@@ -171,7 +159,7 @@ blueprint:
               options:
                 - label: "Off"
                   value: "off"
-                - label: "Auto (from automation name)"
+                - label: Auto
                   value: auto
 
 mode: single

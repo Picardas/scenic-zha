@@ -1,21 +1,15 @@
 blueprint:
-  name: Coming home
+  name: "ZHA Scenes: Coming home"
   description: >-
-    Turns currently-off ZHA Scenes zones (and optional smart plugs/switches) on to your chosen scene
-    when someone arrives home from your sunset offset through the night. Optionally fires a custom
-    Home Assistant Start event configured under Advanced (while keeping internal
-    zha_scenes_routine events). Supports leaving zones empty to control only switches or act
-    purely as an event source.
+    When someone gets home after dark, turns off rooms (and optional plugs) on to a scene.
   domain: automation
   source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/coming_home.yaml
   homeassistant:
     min_version: 2026.11.0
   input:
     zones:
-      name: Rooms / zones
-      description: >-
-        ZHA Scenes select entities to turn on (you can select multiple zones). Leave empty to emit
-        zha_scenes_routine events without controlling lights.
+      name: Rooms
+      description: Rooms to turn on. Leave empty to control only plugs or fire events.
       default: []
       selector:
         entity:
@@ -25,10 +19,7 @@ blueprint:
               domain: select
     scene:
       name: Scene
-      description: >-
-        Scene to activate on each off zone when arriving in the dark (lists all your ZHA Scenes
-        scenes, including custom 24hr scenes, palettes, effects, and saved scenes). Selected rooms
-        without this scene are skipped with a warning.
+      description: Scene for each room. Rooms without it are skipped.
       default: Natural light
       selector:
         state:
@@ -38,8 +29,7 @@ blueprint:
             - unknown
     sunset_offset:
       name: Offset from sunset
-      description: >-
-        How far before (negative) or after (positive) sunset coming-home lights start turning on.
+      description: When the dark window starts relative to sunset (negative = before).
       default:
         hours: -1
         minutes: 0
@@ -53,9 +43,7 @@ blueprint:
       input:
         switches:
           name: Switches / plugs (optional)
-          description: >-
-            Smart plugs or switches to turn on when arriving in the dark alongside this routine (e.g.
-            accent lamps or holiday lights).
+          description: Plugs or switches to turn on too.
           default: []
           selector:
             entity:
@@ -64,7 +52,7 @@ blueprint:
                 - domain: switch
         presence_entity:
           name: Presence zone
-          description: Zone entity whose numeric state counts people at home.
+          description: The zone that counts who's home (usually Home).
           default: zone.home
           selector:
             entity:
@@ -72,7 +60,7 @@ blueprint:
                 - domain: zone
         transition:
           name: Transition
-          description: Fade-in duration in seconds when activating arrival scenes.
+          description: Fade-in time in seconds.
           default: 5
           selector:
             number:
@@ -84,8 +72,8 @@ blueprint:
         start_event:
           name: Start event
           description: >-
-            Optional Home Assistant event fired when this routine starts. Choose Auto to name it
-            from this automation (<automation_name>_started), or type your own event name.
+            Fire an event when this starts, for other automations. Auto names it
+            <automation_name>_started.
           default: "off"
           selector:
             select:
@@ -94,7 +82,7 @@ blueprint:
               options:
                 - label: "Off"
                   value: "off"
-                - label: "Auto (from automation name)"
+                - label: Auto
                   value: auto
 
 mode: single

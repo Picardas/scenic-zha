@@ -1,9 +1,8 @@
 blueprint:
-  name: Hue Tap Dial for ZHA Scenes
+  name: "ZHA Scenes: Hue Tap Dial"
   description: >-
-    Each of the four buttons of a Hue Tap Dial paired to ZHA starts a ZHA Scenes scene (a standard,
-    saved or dynamic scene) with its own brightness. Bind the dial to the zone's ZHA group so dimming and off work without Home
-    Assistant.
+    Each button starts a scene. Bind the dial to the room's ZHA group so dimming and off work even
+    without Home Assistant.
   domain: automation
   source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/tap_dial.yaml
   homeassistant:
@@ -11,6 +10,7 @@ blueprint:
   input:
     tap_dial:
       name: Tap Dial
+      description: Philips Hue Tap Dial (RDM002) paired with ZHA.
       selector:
         device:
           filter:
@@ -25,7 +25,7 @@ blueprint:
               domain: scene
     button_1_brightness:
       name: Button 1 brightness
-      description: 0 keeps the scene's own brightness.
+      description: 0 = scene's own brightness.
       default: 0
       selector:
         number:
@@ -41,7 +41,7 @@ blueprint:
               domain: scene
     button_2_brightness:
       name: Button 2 brightness
-      description: 0 keeps the scene's own brightness.
+      description: 0 = scene's own brightness.
       default: 0
       selector:
         number:
@@ -57,7 +57,7 @@ blueprint:
               domain: scene
     button_3_brightness:
       name: Button 3 brightness
-      description: 0 keeps the scene's own brightness.
+      description: 0 = scene's own brightness.
       default: 0
       selector:
         number:
@@ -73,7 +73,7 @@ blueprint:
               domain: scene
     button_4_brightness:
       name: Button 4 brightness
-      description: 0 keeps the scene's own brightness.
+      description: 0 = scene's own brightness.
       default: 0
       selector:
         number:
@@ -82,7 +82,7 @@ blueprint:
           mode: slider
     transition:
       name: Transition
-      description: Fade time when a button starts a scene; empty keeps the default.
+      description: Fade time in seconds; leave empty for the default.
       default:
       selector:
         number:

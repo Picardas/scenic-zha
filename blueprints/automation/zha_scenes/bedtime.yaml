@@ -1,45 +1,34 @@
 blueprint:
-  name: Go to sleep
+  name: "ZHA Scenes: Bedtime fade"
   description: >-
-    Fades normal room lights off so they finish turning off at Sleep time on schedule (starting
-    Fade-off duration earlier), or whenever run manually from your dashboard with Run now, turns off
-    optional smart plugs/switches at Sleep time, and keeps currently-on nightlight rooms (such as a
-    bedroom or hallway) on your chosen nightlight scene until after the normal lights finish fading off. Sleep times
-    before 05:00 belong to the previous evening's weekday. Optionally fires custom Home Assistant
-    Start and End events configured under Advanced (while keeping internal zha_scenes_routine
-    events).
+    Fades your lights off by bedtime. Nightlight rooms stay dim a little longer.
   domain: automation
   source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/bedtime.yaml
   homeassistant:
     min_version: 2026.11.0
   input:
     bedtime:
-      name: Sleep time
+      name: Bedtime
       description: >-
-        Time when normal room lights should finish fading off (fade starts Fade-off duration
-        earlier; times before 05:00 belong to the previous evening).
+        When the lights should be off. Times before 05:00 count as the night before.
       default: "23:00:00"
       selector:
         time: {}
     weekdays:
       name: Repeat
-      description: >-
-        Nights on which scheduled bedtime runs. Times before 05:00 are matched against the previous
-        evening's weekday.
+      description: Nights to run.
       default:
-        - sun
         - mon
         - tue
         - wed
         - thu
         - fri
         - sat
+        - sun
       selector:
         select:
           multiple: true
           options:
-            - label: Sunday night
-              value: sun
             - label: Monday night
               value: mon
             - label: Tuesday night
@@ -52,9 +41,11 @@ blueprint:
               value: fri
             - label: Saturday night
               value: sat
+            - label: Sunday night
+              value: sun
     lights:
       name: Lights to fade off
-      description: Normal room lights or an umbrella group (such as Whole House) to fade off.
+      description: Lights or light groups to fade off.
       default: []
       selector:
         entity:
@@ -63,9 +54,7 @@ blueprint:
             - domain: light
     nightlight_zones:
       name: Nightlight rooms
-      description: >-
-        ZHA Scenes select entities that switch to the chosen nightlight scene (if currently on) and
-        stay lit until after the normal lights finish fading off.
+      description: Rooms that stay dim after the rest go off (only if already on).
       default: []
       selector:
         entity:
@@ -76,9 +65,7 @@ blueprint:
     nightlight_scene:
       name: Nightlight scene
       description: >-
-        Scene activated on each currently-on nightlight room while normal lights fade off (lists
-        all your ZHA Scenes scenes, including custom 24hr scenes, palettes, effects, and saved
-        scenes). Selected rooms without this scene are skipped with a warning.
+        Scene for nightlight rooms while other lights fade off. Rooms without it are skipped.
       default: Nightlight
       selector:
         state:
@@ -92,9 +79,7 @@ blueprint:
       input:
         switches:
           name: Switches / plugs (optional)
-          description: >-
-            Smart plugs or switches to turn off at Sleep time alongside this routine (e.g. accent lamps
-            or holiday lights).
+          description: Plugs or switches to turn off too.
           default: []
           selector:
             entity:
@@ -103,7 +88,7 @@ blueprint:
                 - domain: switch
         fade_minutes:
           name: Fade-off duration
-          description: Minutes over which normal lights fade off.
+          description: Minutes for normal lights to fade off.
           default: 15
           selector:
             number:
@@ -113,8 +98,8 @@ blueprint:
               unit_of_measurement: min
               mode: slider
         nightlight_minutes:
-          name: Nightlight hold duration
-          description: Minutes nightlight zones stay lit after the normal lights finish fading off.
+          name: Nightlight time
+          description: Minutes nightlight rooms stay on afterwards.
           default: 30
           selector:
             number:
@@ -125,13 +110,13 @@ blueprint:
               mode: slider
         only_when_home:
           name: Only when someone is home
-          description: Skip scheduled bedtime when nobody is in the presence zone.
+          description: Skip scheduled bedtime when nobody is home.
           default: true
           selector:
             boolean: {}
         presence_entity:
           name: Presence zone
-          description: Zone entity whose numeric state counts people at home.
+          description: The zone that counts who's home (usually Home).
           default: zone.home
           selector:
             entity:
@@ -140,8 +125,7 @@ blueprint:
         bedtime_helper:
           name: Bedtime helper (optional)
           description: >-
-            Optional time helper (input_datetime with a time part, or time) to override Bedtime
-            from your dashboard.
+            A time helper that overrides Bedtime, so you can change it from the dashboard.
           default: ""
           selector:
             entity:
@@ -152,8 +136,8 @@ blueprint:
         start_event:
           name: Start event
           description: >-
-            Optional Home Assistant event fired when this routine starts. Choose Auto to name it
-            from this automation (<automation_name>_started), or type your own event name.
+            Fire an event when this starts, for other automations. Auto names it
+            <automation_name>_started.
           default: "off"
           selector:
             select:
@@ -162,13 +146,13 @@ blueprint:
               options:
                 - label: "Off"
                   value: "off"
-                - label: "Auto (from automation name)"
+                - label: Auto
                   value: auto
         end_event:
           name: End event
           description: >-
-            Optional Home Assistant event fired when this routine ends. Choose Auto to name it from
-            this automation (<automation_name>_ended), or type your own event name.
+            Fire an event when this ends, for other automations. Auto names it
+            <automation_name>_ended.
           default: "off"
           selector:
             select:
@@ -177,7 +161,7 @@ blueprint:
               options:
                 - label: "Off"
                   value: "off"
-                - label: "Auto (from automation name)"
+                - label: Auto
                   value: auto
 
 mode: restart
