@@ -55,9 +55,9 @@ async def test_all_five_blueprints_and_github_import_paths(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
 ) -> None:
-    """All 5 scene-targeting blueprints detect missing scenes under local and GitHub paths."""
+    """All scene-requiring blueprints warn under local and GitHub paths; wake_up never warns."""
     manager = loaded.runtime_data
-    # Restrict the zone to only `relax` so every blueprint misses scenes.
+    # Restrict the zone to only `relax` so scene-requiring blueprints miss scenes.
     await manager.async_set_zone_scenes(ZONE_ID, ["relax"])
 
     await setup_blueprint_automations(
@@ -94,16 +94,16 @@ async def test_all_five_blueprints_and_github_import_paths(
             (
                 "wake_up.yaml",
                 f"{DOMAIN}/wake_up.yaml",
-                "wake_keep",
-                "Wake Up Keep",
-                {"zones": [SELECT], "after_wake": "keep"},
+                "wake_default",
+                "Wake Up Default",
+                {"zones": [SELECT]},
             ),
             (
                 "wake_up.yaml",
                 "Picardas/wake_up.yaml",
-                "wake_nl",
-                "Wake Up Natural",
-                {"zones": [SELECT], "after_wake": "natural_light"},
+                "wake_energize",
+                "Wake Up Energize",
+                {"zones": [SELECT], "finish_scene": "energize"},
             ),
         ],
     )
@@ -114,8 +114,6 @@ async def test_all_five_blueprints_and_github_import_paths(
         "automation.coming_home",
         "automation.mimic_presence",
         "automation.go_to_sleep",
-        "automation.wake_up_keep",
-        "automation.wake_up_natural",
     }
 
     assert warnings["automation.at_sunset"] == [
@@ -149,19 +147,6 @@ async def test_all_five_blueprints_and_github_import_paths(
             "scene_key": "nightlight",
             "scene_name": "Nightlight",
         }
-    ]
-    # wake_up with after_wake=keep checks nightlight, rest, relax, energize; relax is present.
-    assert [w["scene_key"] for w in warnings["automation.wake_up_keep"]] == [
-        "nightlight",
-        "rest",
-        "energize",
-    ]
-    # wake_up with after_wake=natural_light additionally requires natural_light.
-    assert [w["scene_key"] for w in warnings["automation.wake_up_natural"]] == [
-        "nightlight",
-        "rest",
-        "energize",
-        "natural_light",
     ]
 
 
@@ -257,22 +242,32 @@ actions:
 
 async def test_repair_issues_lifecycle_and_unload_cleanup(
     hass: HomeAssistant,
-    loaded: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Repair issues auto-create, update, clear on scene edits, and clean up on unload."""
-    manager = loaded.runtime_data
-    # Remove nightlight and rest so wake_up is missing them, while relax and energize exist.
-    await manager.async_set_zone_scenes(ZONE_ID, ["relax", "energize"])
+    entry, _z1_lamps, _z2_lamps = await setup_two_zones(
+        hass, device_registry, entity_registry, FakeTransport()
+    )
+    manager = entry.runtime_data
+    zone_one_id = str(GROUP)
+    select_one = entity_registry.async_get_entity_id("select", DOMAIN, f"{GROUP:04x}")
+    select_two = entity_registry.async_get_entity_id("select", DOMAIN, f"{int(ZONE_TWO_ID):04x}")
+    assert select_one is not None
+    assert select_two is not None
+
+    await manager.async_set_zone_scenes(zone_one_id, ["relax"])
+    await manager.async_set_zone_scenes(ZONE_TWO_ID, ["relax"])
 
     await setup_blueprint_automations(
         hass,
         [
             (
-                "wake_up.yaml",
-                f"{DOMAIN}/wake_up.yaml",
-                "wake_uid",
-                "Morning Sunrise",
-                {"zones": [SELECT], "after_wake": "keep"},
+                "evening_lights.yaml",
+                f"{DOMAIN}/evening_lights.yaml",
+                "sunset_uid",
+                "Evening Sunset",
+                {"zones": [select_one, select_two]},
             ),
         ],
     )
@@ -282,7 +277,7 @@ async def test_repair_issues_lifecycle_and_unload_cleanup(
     await hass.async_block_till_done()
 
     issues = _routine_issues(hass)
-    expected_issue_id = f"{ROUTINE_WARNING_ISSUE_PREFIX}automation.morning_sunrise"
+    expected_issue_id = f"{ROUTINE_WARNING_ISSUE_PREFIX}automation.evening_sunset"
     assert list(issues) == [expected_issue_id]
     issue = issues[expected_issue_id]
     assert issue.is_fixable is False
@@ -290,25 +285,25 @@ async def test_repair_issues_lifecycle_and_unload_cleanup(
     assert issue.severity is ir.IssueSeverity.WARNING
     assert issue.translation_key == "routine_missing_scenes"
     assert issue.translation_placeholders == {
-        "automation": "Morning Sunrise",
-        "details": "Zone group (Nightlight, Rest)",
+        "automation": "Evening Sunset",
+        "details": "Zone One (Natural light); Zone Two (Natural light)",
     }
 
-    # Adding `nightlight` updates the Repair issue placeholders.
-    await manager.async_set_zone_scenes(ZONE_ID, ["nightlight", "relax", "energize"])
+    # Adding `natural_light` to Zone One updates the Repair issue placeholders.
+    await manager.async_set_zone_scenes(zone_one_id, ["natural_light", "relax"])
     await hass.async_block_till_done()
     assert _routine_issues(hass)[expected_issue_id].translation_placeholders == {
-        "automation": "Morning Sunrise",
-        "details": "Zone group (Rest)",
+        "automation": "Evening Sunset",
+        "details": "Zone Two (Natural light)",
     }
 
-    # Adding `rest` auto-clears the Repair issue completely.
-    await manager.async_set_zone_scenes(ZONE_ID, ["nightlight", "rest", "relax", "energize"])
+    # Adding `natural_light` to Zone Two auto-clears the Repair issue completely.
+    await manager.async_set_zone_scenes(ZONE_TWO_ID, ["natural_light", "relax"])
     await hass.async_block_till_done()
     assert _routine_issues(hass) == {}
 
-    # Removing `nightlight` recreates the Repair issue; unload clears only routine issues.
-    await manager.async_set_zone_scenes(ZONE_ID, ["rest", "relax", "energize"])
+    # Removing `natural_light` recreates the Repair issue; unload clears only routine issues.
+    await manager.async_set_zone_scenes(zone_one_id, ["relax"])
     await hass.async_block_till_done()
     assert expected_issue_id in _routine_issues(hass)
 
@@ -321,7 +316,7 @@ async def test_repair_issues_lifecycle_and_unload_cleanup(
         translation_key="routine_missing_scenes",
         translation_placeholders={"automation": "Other", "details": "Other"},
     )
-    assert await hass.config_entries.async_unload(loaded.entry_id)
+    assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert _routine_issues(hass) == {}
     assert ir.async_get(hass).async_get_issue(DOMAIN, "unrelated_issue") is not None
@@ -334,17 +329,17 @@ async def test_dashboard_ws_subscribe_warnings_and_registry_push(
 ) -> None:
     """WS subscribe includes `warnings` only when present and pushes live updates."""
     manager = loaded.runtime_data
-    await manager.async_set_zone_scenes(ZONE_ID, ["relax", "energize"])
+    await manager.async_set_zone_scenes(ZONE_ID, ["relax"])
 
     await setup_blueprint_automations(
         hass,
         [
             (
-                "wake_up.yaml",
-                f"{DOMAIN}/wake_up.yaml",
-                "wake_uid",
-                "Morning Sunrise",
-                {"zones": [SELECT], "after_wake": "keep"},
+                "bedtime.yaml",
+                f"{DOMAIN}/bedtime.yaml",
+                "bedtime_uid",
+                "Go To Sleep",
+                {"nightlight_zones": [SELECT], "nightlight_scene": "nightlight"},
             ),
             (
                 "evening_lights.yaml",
@@ -358,25 +353,25 @@ async def test_dashboard_ws_subscribe_warnings_and_registry_push(
     hass.bus.async_fire(EVENT_AUTOMATION_RELOADED)
     await hass.async_block_till_done()
 
-    expected_issue_id = f"{ROUTINE_WARNING_ISSUE_PREFIX}automation.morning_sunrise"
+    expected_issue_id = f"{ROUTINE_WARNING_ISSUE_PREFIX}automation.go_to_sleep"
     with subscribed(hass) as sub:
         assert len(ws_events(sub)) == 1
         manager.set_dashboard_automations(
             [
-                {"entity_id": "automation.morning_sunrise", "controls": []},
+                {"entity_id": "automation.go_to_sleep", "controls": []},
                 {"entity_id": "automation.evening_sunset", "controls": []},
             ]
         )
         assert len(ws_events(sub)) == 2
         auto_rows = ws_events(sub)[-1]["automations"]
-        assert auto_rows[0]["entity_id"] == "automation.morning_sunrise"
-        assert [w["scene_key"] for w in auto_rows[0]["warnings"]] == ["nightlight", "rest"]
+        assert auto_rows[0]["entity_id"] == "automation.go_to_sleep"
+        assert [w["scene_key"] for w in auto_rows[0]["warnings"]] == ["nightlight"]
         assert auto_rows[1]["entity_id"] == "automation.evening_sunset"
         assert "warnings" not in auto_rows[1]
 
         # Fixing missing scenes clears `warnings` in the very first live WS push.
         events_before = len(ws_events(sub))
-        await manager.async_set_zone_scenes(ZONE_ID, ["nightlight", "rest", "relax", "energize"])
+        await manager.async_set_zone_scenes(ZONE_ID, ["nightlight", "relax"])
         await hass.async_block_till_done()
         assert len(ws_events(sub)) > events_before
         assert "warnings" not in ws_events(sub)[events_before]["automations"][0]
@@ -384,7 +379,7 @@ async def test_dashboard_ws_subscribe_warnings_and_registry_push(
 
         # Dropping `nightlight` restores `warnings` in the very first live WS push.
         events_before = len(ws_events(sub))
-        await manager.async_set_zone_scenes(ZONE_ID, ["rest", "relax", "energize"])
+        await manager.async_set_zone_scenes(ZONE_ID, ["relax"])
         await hass.async_block_till_done()
         assert len(ws_events(sub)) > events_before
         assert [
@@ -953,23 +948,9 @@ async def test_custom_scene_warnings_lifecycle_and_captured_scene(
             (
                 "wake_up.yaml",
                 f"{DOMAIN}/wake_up.yaml",
-                "wu_24",
-                "Wake Custom",
-                {"zones": [select_one, select_two], "after_wake": "My 24hr"},
-            ),
-            (
-                "wake_up.yaml",
-                f"{DOMAIN}/wake_up.yaml",
-                "wu_blank",
-                "Wake Blank",
-                {"zones": [select_one, select_two], "after_wake": ""},
-            ),
-            (
-                "wake_up.yaml",
-                f"{DOMAIN}/wake_up.yaml",
-                "wu_keep",
-                "Wake Keep",
-                {"zones": [select_one, select_two], "after_wake": "keep"},
+                "wu_finish",
+                "Wake Finish",
+                {"zones": [select_one, select_two], "finish_scene": "cool_bright"},
             ),
             (
                 "coming_home.yaml",
@@ -996,14 +977,9 @@ async def test_custom_scene_warnings_lifecycle_and_captured_scene(
         "automation.coming_custom",
         "automation.sunset_custom",
         "automation.away_custom",
-        "automation.wake_custom",
     ):
         assert manager.automation_warnings(auto_id) == expected_zone2
-    for empty_id in (
-        "automation.bedtime_blank",
-        "automation.wake_blank",
-        "automation.wake_keep",
-    ):
+    for empty_id in ("automation.bedtime_blank", "automation.wake_finish"):
         assert manager.automation_warnings(empty_id) == []
     for cap_id in ("automation.bedtime_captured", "automation.coming_captured"):
         assert manager.automation_warnings(cap_id) == [

@@ -250,14 +250,13 @@ directly without a second automation, and can fire optional custom Home Assistan
 follow-up automations.
 
 **Scenes in routines:** **ZHA Scenes: Evening**, **ZHA Scenes: Coming home**, **ZHA Scenes: Away presence**,
-**ZHA Scenes: Bedtime fade** (**Nightlight scene**), and **ZHA Scenes: Wake up** (**Scene after sunrise (optional)**)
+and **ZHA Scenes: Bedtime fade** (**Nightlight scene**)
 use a single scene dropdown (`sensor.zha_scenes_scenes`) listing all your offered and custom ZHA Scenes scenes
 by name (without room prefixes), including custom 24hr scenes, gallery or custom dynamic scenes, Hue effects,
 and saved scenes, and activate the chosen scene across every selected room that offers it.
 
 **Missing-scene warnings:** if a routine targets a room that is missing a required scene (for example
-`Nightlight`, `Rest`, `Relax` or `Energize` — plus any chosen **Scene after sunrise** — for
-*ZHA Scenes: Wake up*, the chosen **Nightlight scene** for *ZHA Scenes: Bedtime fade*, or the selected scene for
+the chosen **Nightlight scene** for *ZHA Scenes: Bedtime fade*, or the selected scene for
 *ZHA Scenes: Evening*, *ZHA Scenes: Coming home* or *ZHA Scenes: Away presence*), ZHA Scenes flags it
 proactively with a warning banner on the **Lights** dashboard, a Home Assistant **Repairs** issue
 (**Settings > System > Repairs**), and a runtime `system_log` warning (`custom_components.zha_scenes.blueprints`)
@@ -271,12 +270,14 @@ into `<config>/blueprints/automation/zha_scenes/` on your Home Assistant instanc
 
 #### ZHA Scenes: Wake up
 
-Fades one or more off rooms simultaneously through a four-stage sunrise (`Nightlight` at raw
-brightness `2` → `Rest` → `Relax` → `Energize`), with an optional **Scene after sunrise** handoff,
-a direct wake-up time picker, and an explicit **Turn off afterwards** toggle + delay (with optional
-dashboard helper, `Starting brightness`, and `Only when someone is home` under **Advanced**), handles
-midnight wraparound, skips already-on rooms, and cancels automatically if you switch off or change
-scenes mid-fade.
+Fades one or more off rooms simultaneously through a Hue-matched sunrise (`Nightlight` at raw
+brightness `2` → `Rest` at 14% → `Relax` at 40% → `Bright` at 80% → a final 20% lift into your chosen
+**Finish scene**: `Bright`, `Read`, `Cool bright` by default, `Concentrate`, `Energize`, or
+`Daylight bright`), played directly via `zha_scenes.activate_scene` without needing any of those scenes
+added to each room. Includes a direct wake-up time picker and an explicit **Turn off afterwards** toggle
++ delay (with optional dashboard helper, `Starting brightness`, and `Only when someone is home` under
+**Advanced**), handles midnight wraparound, skips already-on rooms, and cancels automatically if you
+switch off or change scenes mid-fade.
 
 [![Open your Home Assistant instance and show the blueprint import dialog with the ZHA Scenes: Wake up blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/wake_up.yaml)
 

@@ -40,7 +40,6 @@ class _BlueprintSpec:
     zone_vars: tuple[str, ...]
     scene_var: str | None = None
     default_scene: str | None = None
-    fixed_scenes: tuple[str, ...] = ()
 
 
 _BLUEPRINT_SPECS: Final[dict[str, _BlueprintSpec]] = {
@@ -63,12 +62,6 @@ _BLUEPRINT_SPECS: Final[dict[str, _BlueprintSpec]] = {
         zone_vars=("nightlight_zones_input",),
         scene_var="nightlight_scene",
         default_scene="Nightlight",
-    ),
-    "wake_up.yaml": _BlueprintSpec(
-        zone_vars=("zones_input",),
-        scene_var="after_wake",
-        default_scene="",
-        fixed_scenes=("nightlight", "rest", "relax", "energize"),
     ),
 }
 
@@ -124,15 +117,11 @@ def _required_scene_keys(
     variables: Mapping[str, Any],
 ) -> tuple[list[str], dict[str, str]]:
     """Return deduplicated required scene keys and fallback labels for `spec`."""
-    keys: list[str] = list(spec.fixed_scenes)
+    keys: list[str] = []
     labels: dict[str, str] = {}
     if spec.scene_var is not None:
         raw_scene = variables.get(spec.scene_var, spec.default_scene)
-        if (
-            isinstance(raw_scene, str)
-            and (stripped := raw_scene.strip())
-            and not (spec.scene_var == "after_wake" and stripped == "keep")
-        ):
+        if isinstance(raw_scene, str) and (stripped := raw_scene.strip()):
             key, label = _resolve_scene_ref(manager, stripped)
             keys.append(key)
             if label:

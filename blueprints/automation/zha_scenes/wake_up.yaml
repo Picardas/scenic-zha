@@ -44,25 +44,33 @@ blueprint:
               value: sun
     zones:
       name: Rooms
-      description: Rooms to wake up. Each room needs Nightlight, Rest, Relax and Energize.
+      description: Rooms to wake up.
       selector:
         entity:
           multiple: true
           filter:
             - integration: zha_scenes
               domain: select
-    after_wake:
-      name: Scene after sunrise (optional)
-      description: >-
-        Leave blank to keep Energize. Natural light stays at Nightlight until 07:00, so leave blank
-        for earlier alarms.
-      default: ""
+    finish_scene:
+      name: Finish scene
+      description: Scene the final 20% of the sunrise lifts into at wake-up time.
+      default: cool_bright
       selector:
-        state:
-          entity_id: sensor.zha_scenes_scenes
-          hide_states:
-            - unavailable
-            - unknown
+        select:
+          mode: dropdown
+          options:
+            - label: Bright (2700 K)
+              value: bright
+            - label: Read (2900 K)
+              value: read
+            - label: Cool bright (4000 K)
+              value: cool_bright
+            - label: Concentrate (4300 K)
+              value: concentrate
+            - label: Energize (6400 K)
+              value: energize
+            - label: Daylight bright (6500 K)
+              value: daylight_bright
     fade_minutes:
       name: Fade duration
       description: Minutes the sunrise takes before wake-up time.
@@ -204,7 +212,10 @@ variables:
   zones_input: !input zones
   fade_minutes: !input fade_minutes
   start_brightness: !input start_brightness
-  after_wake: !input after_wake
+  finish_scene: !input finish_scene
+  finish_scene_key: >-
+    {%- set raw = (finish_scene | default('cool_bright', true) | string) | trim -%}
+    {{ raw if raw in ['bright', 'read', 'cool_bright', 'concentrate', 'energize', 'daylight_bright'] else 'cool_bright' }}
   auto_off: !input auto_off
   off_after_minutes: !input off_after_minutes
   only_when_home: !input only_when_home
@@ -231,59 +242,21 @@ actions:
         {%- set ns = namespace(items=[]) -%}
         {%- for z in zones_list -%}
           {%- set light_id = state_attr(z, 'light_entity_id') -%}
-          {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
-          {%- if light_id is not none and is_state(light_id, 'off')
-              and 'nightlight' in scenes and 'rest' in scenes
-              and 'relax' in scenes and 'energize' in scenes -%}
+          {%- if light_id is not none and is_state(light_id, 'off') -%}
             {%- set ns.items = ns.items + [z] -%}
           {%- endif -%}
         {%- endfor -%}
         {{ ns.items }}
       total_sec: "{{ fade_minutes | int(30) * 60 }}"
       step1: "{{ (total_sec * 0.40) | round | int }}"
-      step2: "{{ (total_sec * 0.30) | round | int }}"
-      step3: "{{ total_sec - step1 - step2 }}"
-      req_after_wake: >-
-        {{ '' if ((after_wake or '') | string | trim) in ['', 'keep'] else (after_wake | string | trim) }}
-      missing_scene_details: >-
-        {%- set ns = namespace(items=[]) -%}
-        {%- for z in zones_list -%}
-          {%- if state_attr(z, 'light_entity_id') is not none -%}
-            {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
-            {%- set by_name = state_attr(z, 'scene_entities_by_name') or {} -%}
-            {%- set missing = namespace(keys=[]) -%}
-            {%- for k in ['nightlight', 'rest', 'relax', 'energize'] -%}
-              {%- if k not in scenes -%}
-                {%- set missing.keys = missing.keys + [k] -%}
-              {%- endif -%}
-            {%- endfor -%}
-            {%- if req_after_wake != '' and not (scenes.get(req_after_wake) or by_name.get(req_after_wake))
-                and req_after_wake.lower() not in missing.keys -%}
-              {%- set missing.keys = missing.keys + [req_after_wake] -%}
-            {%- endif -%}
-            {%- if missing.keys | length > 0 -%}
-              {%- set label = state_attr(z, 'friendly_name') or z -%}
-              {%- set ns.items = ns.items + [label ~ ' (' ~ (missing.keys | join(', ')) ~ ')'] -%}
-            {%- endif -%}
-          {%- endif -%}
-        {%- endfor -%}
-        {{ ns.items | join('; ') }}
-  - if:
-      - condition: template
-        value_template: "{{ missing_scene_details | length > 0 }}"
-    then:
-      - action: system_log.write
-        continue_on_error: true
-        data:
-          level: warning
-          logger: custom_components.zha_scenes.blueprints
-          message: >-
-            {{ this.attributes.friendly_name | default(this.entity_id, true) }}: missing required ZHA Scenes ({{ missing_scene_details }})
+      step2: "{{ (total_sec * 0.25) | round | int }}"
+      step3: "{{ (total_sec * 0.23) | round | int }}"
+      step4: "{{ total_sec - step1 - step2 - step3 }}"
   - if:
       - condition: template
         value_template: "{{ eligible | length == 0 }}"
     then:
-      - stop: No eligible off zones with required wake-up scenes
+      - stop: No eligible off zones
   - event: zha_scenes_routine
     event_data:
       routine: wake_up
@@ -305,18 +278,24 @@ actions:
             phase: started
             reason: "{{ reason }}"
   - variables:
-      nightlight_scenes: "{{ eligible | map('state_attr', 'scene_entities') | map(attribute='nightlight') | list }}"
       active: "{{ eligible }}"
-  - action: zha_scenes.activate
+  - action: zha_scenes.activate_scene
     target:
-      entity_id: "{{ nightlight_scenes }}"
+      entity_id: "{{ active }}"
     data:
+      scene: nightlight
       brightness: "{{ start_brightness | int(2) }}"
       transition: 0
   - delay:
       seconds: 2
   - repeat:
-      for_each: "{{ [{'prev': 'nightlight', 'next': 'rest', 'secs': step1}, {'prev': 'rest', 'next': 'relax', 'secs': step2}, {'prev': 'relax', 'next': 'energize', 'secs': step3}] }}"
+      for_each: >-
+        {{ [
+          {'prev': 'nightlight', 'next': 'rest', 'brightness': 36, 'secs': step1},
+          {'prev': 'rest', 'next': 'relax', 'brightness': 102, 'secs': step2},
+          {'prev': 'relax', 'next': 'bright', 'brightness': 204, 'secs': step3},
+          {'prev': 'bright', 'next': finish_scene_key, 'brightness': 255, 'secs': step4},
+        ] }}
       sequence:
         - variables:
             active: >-
@@ -341,12 +320,12 @@ actions:
                 source: "{{ this.entity_id }}"
                 zones: "{{ eligible }}"
             - stop: Wake-up cancelled
-        - variables:
-            step_scenes: "{{ active | map('state_attr', 'scene_entities') | map(attribute=repeat.item.next) | list }}"
-        - action: zha_scenes.activate
+        - action: zha_scenes.activate_scene
           target:
-            entity_id: "{{ step_scenes }}"
+            entity_id: "{{ active }}"
           data:
+            scene: "{{ repeat.item.next }}"
+            brightness: "{{ repeat.item.brightness }}"
             transition: "{{ repeat.item.secs }}"
         - delay:
             seconds: "{{ repeat.item.secs }}"
@@ -356,7 +335,7 @@ actions:
         {%- for z in active -%}
           {%- set light_id = state_attr(z, 'light_entity_id') -%}
           {%- if light_id is not none and is_state(light_id, 'on')
-              and state_attr(z, 'scene_key') == 'energize' -%}
+              and state_attr(z, 'scene_key') == finish_scene_key -%}
             {%- set ns.items = ns.items + [z] -%}
           {%- endif -%}
         {%- endfor -%}
@@ -372,30 +351,7 @@ actions:
           reason: "{{ reason }}"
           source: "{{ this.entity_id }}"
           zones: "{{ eligible }}"
-      - stop: Wake-up cancelled during Energize step
-  - if:
-      - condition: template
-        value_template: "{{ req_after_wake != '' }}"
-    then:
-      - variables:
-          after_wake_scenes: >-
-            {%- set ns = namespace(items=[]) -%}
-            {%- for z in active -%}
-              {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
-              {%- set by_name = state_attr(z, 'scene_entities_by_name') or {} -%}
-              {%- set target = scenes.get(req_after_wake) or by_name.get(req_after_wake) -%}
-              {%- if target -%}
-                {%- set ns.items = ns.items + [target] -%}
-              {%- endif -%}
-            {%- endfor -%}
-            {{ ns.items }}
-      - if:
-          - condition: template
-            value_template: "{{ after_wake_scenes | length > 0 }}"
-        then:
-          - action: zha_scenes.activate
-            target:
-              entity_id: "{{ after_wake_scenes }}"
+      - stop: Wake-up cancelled during finish step
   - event: zha_scenes_routine
     event_data:
       routine: wake_up
@@ -427,15 +383,8 @@ actions:
             {%- set ns = namespace(items=[]) -%}
             {%- for z in active -%}
               {%- set light_id = state_attr(z, 'light_entity_id') -%}
-              {%- set cur_key = state_attr(z, 'scene_key') -%}
-              {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
-              {%- set by_name = state_attr(z, 'scene_entities_by_name') or {} -%}
-              {%- set after_match = req_after_wake != '' and (
-                  cur_key == req_after_wake
-                  or (cur_key and scenes.get(cur_key) and scenes.get(cur_key) == by_name.get(req_after_wake))
-                ) -%}
               {%- if light_id is not none and is_state(light_id, 'on')
-                  and (cur_key == 'energize' or after_match) -%}
+                  and state_attr(z, 'scene_key') == finish_scene_key -%}
                 {%- set ns.items = ns.items + [light_id] -%}
               {%- endif -%}
             {%- endfor -%}
