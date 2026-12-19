@@ -3740,6 +3740,8 @@
           .two .left { flex: none; width: 392px; overflow-y: auto; border-right: 1px solid var(--divider-color); }
           .right { flex: 1; min-width: 0; }
           .two .right { overflow-y: auto; }
+          /* on a phone an open page fills the screen, so a swipe anywhere below it still goes back */
+          .app:not(.two) .right { min-height: calc(100vh - var(--header-height, 56px)); }
           .col { --zha-scenes-pad: 16px; }
           .two .col { max-width: 588px; padding-top: 16px; --zha-scenes-pad: 28px; }
           .house { display: grid; gap: 8px; margin-bottom: 8px; }
@@ -3777,9 +3779,9 @@
       });
       // Touch events, not pointer events: a browser cancels the pointer when it
       // starts scrolling, but a touch still ends with touchend.
-      this._el.col.addEventListener("touchstart", this._swipeStart, { passive: true });
-      this._el.col.addEventListener("touchend", this._swipeEnd, { passive: true });
-      this._el.col.addEventListener("touchcancel", () => (this._swipe = null), { passive: true });
+      this._el.right.addEventListener("touchstart", this._swipeStart, { passive: true });
+      this._el.right.addEventListener("touchend", this._swipeEnd, { passive: true });
+      this._el.right.addEventListener("touchcancel", () => (this._swipe = null), { passive: true });
       if (this._hass) this._load();
     }
 
