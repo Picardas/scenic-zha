@@ -135,10 +135,10 @@ desktop the overview sits on the left and the open room on the right.
   library scenes the room lacks, plus **New Dynamic**, **New Static**, **New 24hr**, **New Effect** and
   **Save Current Lights**. The editors show a live preview on the room's lights; a saved scene also has
   **Update To Current Lights**. A scene that a switch or routine uses can't be removed, deleted or renamed.
-- **Automation page:** the time, number and list helpers the automation uses (found by themselves, for
+- **Automation page:** the time, number, list and toggle helpers the automation uses (found by themselves, for
   example a wake-up time or the minutes before sunset; anyone can change them, each with its normal Home
-  Assistant control), any helpers an administrator linked by hand, then when it last ran. A helper used by
-  several linked automations shows on each of them.
+  Assistant control) in the automation's own order, then any helpers an administrator linked by hand,
+  then when it last ran. A helper used by several linked automations shows on each of them.
 - **Edit (administrators only):** the small pencil just above **Rooms** on the overview (a tick while editing). Reorder the rooms for everyone, and link any automation or
   script, with the helpers you want beside it, to the **Automations** section. Hue Dimmer and Tap Dial
   automations aren't offered: they show under their room's **Accessories**.
@@ -243,9 +243,10 @@ room's ZHA group, so dimming and switching off also work without Home Assistant.
 Six native Home Assistant automation blueprints cover everyday Hue-style lighting routines (and adapt
 across timezone/DST changes). Each routine targets your rooms' ZHA Scenes `select` entities, sets schedule
 times directly with a clock picker (optional dashboard time helpers live under **Advanced**). **ZHA Scenes: Bedtime** also has an optional
-**Nightlight time helper**, and **ZHA Scenes: Evening** and **ZHA Scenes: Coming home** each an optional
+**Turn off nightlight rooms afterwards helper** (a toggle helper) and **Nightlight time helper**, and **ZHA Scenes: Evening** and **ZHA Scenes: Coming home** each an optional
 **Minutes before sunset helper** (a number helper, minutes before sunset, 0 or more); **ZHA Scenes: Evening**
-also has an optional **Fade-in time helper** (a number helper in minutes, replacing **Transition**). Each overrides the
+also has an optional **Fade-in time helper** (a number helper in minutes, replacing **Transition**). **ZHA Scenes: Wake up** also has an optional **Turn off afterwards helper** (a toggle helper) and **Turn off after helper**
+(a number helper in minutes), next to its **Wake-up time helper**. Each overrides the
 typed value while set, so you can change it from the dashboard, includes a
 **Switches / plugs (optional)** selector under **Advanced** on **ZHA Scenes: Evening**, **ZHA Scenes: Coming home**,
 **ZHA Scenes: Leaving home**, and **ZHA Scenes: Bedtime fade** so smart plugs or switch entities can follow

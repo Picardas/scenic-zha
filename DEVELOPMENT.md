@@ -635,11 +635,11 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     removals update the list and schedule a delayed save, while creates and `unique_id` updates dispatch
     `SIGNAL_DASHBOARD_UPDATED` without saving. It resolves `config_id` for HA editor deep links
     (sent to admins only; omitting restored or non-string-id entities). Each subscribe row also has
-    `helpers`: the `input_datetime`, `input_number` and `input_select` entity ids the routine uses, for every
+    `helpers`: the `input_datetime`, `input_number`, `input_select` and `input_boolean` entity ids the routine uses, for every
     user. `routines.routine_helpers` finds them from `automation.entities_in_automation` or
     `script.entities_in_script` (HA's referenced entities) plus every string in the automation entity's
     `raw_config` that is such a helper id (for a blueprint automation that config has its inputs filled in, so
-    this catches helpers a blueprint reads only in templates). They are sorted by domain, then id. A helper
+    this catches helpers a blueprint reads only in templates). They keep the automation's own order: a ZHA Scenes blueprint's helper inputs first (the fixed table `_BLUEPRINT_HELPER_INPUTS`, as the input dict order is not reliable), then order of appearance in `raw_config`, then those found only by reference (domain, then id; scripts use this order only). A helper
     used by several routines is listed on each; `dashboard._automations_payload` only drops the ones already
     in that row's own `controls`. They are recomputed on every subscribe push,
     including after automations reload. The Add picker leaves out the Hue Dimmer and Tap Dial automations

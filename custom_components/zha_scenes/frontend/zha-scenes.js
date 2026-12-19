@@ -1610,6 +1610,7 @@
     "number",
     "input_select",
     "select",
+    "input_boolean",
   ];
   const MAX_AUTOMATION_ROWS = 50;
   const MAX_AUTOMATION_CONTROLS = 8;
@@ -1905,6 +1906,7 @@
     if (domain === "input_datetime" || domain === "time") return "mdi:clock-outline";
     if (domain === "input_number" || domain === "number") return "mdi:ray-vertex";
     if (domain === "input_select" || domain === "select") return "mdi:form-dropdown";
+    if (domain === "input_boolean") return "mdi:toggle-switch-outline";
     return "mdi:tune";
   }
 
@@ -1962,6 +1964,7 @@
       return "box";
     }
     if (domain === "input_select" || domain === "select") return "select";
+    if (domain === "input_boolean") return "toggle";
     return "missing";
   }
 
@@ -2320,6 +2323,18 @@
         return;
       }
 
+      if (kind === "toggle") {
+        const input = customElements.get("ha-switch") ? document.createElement("ha-switch") : Object.assign(document.createElement("input"), { type: "checkbox" });
+        input.className = "ctrl-toggle";
+        input.addEventListener("change", () => {
+          if (!this._hass) return;
+          send(input.checked, () => this._hass.callService("input_boolean", input.checked ? "turn_on" : "turn_off", {}, { entity_id: ctrlId }));
+        });
+        node.input = input;
+        node.widget.appendChild(input);
+        return;
+      }
+
       if (kind === "range") {
         const input = document.createElement("input");
         input.type = "range";
@@ -2467,6 +2482,13 @@
             node.input.value = validNum ? String(num) : "";
           }
         }
+      } else if (kind === "toggle") {
+        const realVal = st.state === "on";
+        if (!force && node.pendingVal !== null) {
+          if (realVal === node.pendingVal) this._clearControlPending(node);
+          else return;
+        }
+        node.input.checked = realVal;
       } else if (kind === "select") {
         const realVal = typeof st.state === "string" ? st.state : null;
         if (!force && node.pendingVal !== null) {
@@ -4088,10 +4110,11 @@
     }
 
     // A one-finger swipe to the right presses the page's visible back arrow. It
-    // starts only on plain page or a strip scrolled to its start, not on Manage
-    // strips, sliders, light tiles, drag handles, form fields or open sheets.
+    // starts only on plain page or a strip scrolled to its start (light tiles
+    // included: their brightness drag is up and down only), not on Manage
+    // strips, sliders, drag handles, form fields or open sheets.
     _swipeStart = (ev) => {
-      const skip = ".strip[managing], input, textarea, select, ha-textfield, ha-select, .handle, zha-scenes-light-tile";
+      const skip = ".strip[managing], input, textarea, select, ha-textfield, ha-select, .handle";
       this._swipe = null;
       if (ev.touches.length !== 1 || this._editing || document.querySelector("zha-scenes-sheet")) return;
       const path = ev.composedPath();

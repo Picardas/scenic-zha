@@ -547,7 +547,7 @@ async def test_subscribe_finds_helpers_and_lists_shared_ones_on_each(
             ("wake_up.yaml", "zha_scenes/wake_up.yaml", "wake_2", "Wake 2", inputs),
         ],
     )
-    targets = ["input_number.timeout", "input_datetime.wake_time", "input_boolean.not_shown"]
+    targets = ["input_number.timeout", "input_datetime.wake_time", "input_text.not_shown"]
     assert await async_setup_component(
         hass,
         "script",

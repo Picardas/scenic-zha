@@ -12,6 +12,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.zha_scenes.const import DOMAIN
+from custom_components.zha_scenes.routines import routine_helpers
 
 from .common import SELECT, setup_blueprint_automations, subscribed, ws_error, ws_events, ws_send
 from .conftest import ZONE_ID
@@ -170,3 +171,97 @@ async def test_switches_in_subscribe(
         scene["name"] == manager.scene_label(manager.zones[ZONE_ID], scene["key"])
         for scene in scenes
     )
+
+
+async def test_routine_helpers_follow_the_automation_order(hass: HomeAssistant) -> None:
+    """Helpers come in blueprint input order, then order of appearance, then by reference."""
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "wake_up.yaml",
+                f"{DOMAIN}/wake_up.yaml",
+                "wake",
+                "Wake",
+                {
+                    "zones": [SELECT],
+                    "off_after_helper": "input_number.off_after",
+                    "auto_off_helper": "input_boolean.auto_off",
+                    "wake_time_helper": "input_datetime.wake",
+                },
+            )
+        ],
+    )
+    assert routine_helpers(hass, "automation.wake") == [
+        "input_datetime.wake",
+        "input_boolean.auto_off",
+        "input_number.off_after",
+    ]
+
+
+async def test_routine_helpers_keep_order_of_appearance(hass: HomeAssistant) -> None:
+    """A hand-written automation lists its helpers as written, toggles included."""
+    assert await async_setup_component(
+        hass,
+        AUTOMATION_DOMAIN,
+        {
+            AUTOMATION_DOMAIN: [
+                {
+                    "id": "plain",
+                    "alias": "Plain",
+                    "triggers": {"trigger": "state", "entity_id": "input_select.mode"},
+                    "actions": [
+                        {
+                            "action": "input_boolean.turn_on",
+                            "target": {"entity_id": "input_boolean.b"},
+                        },
+                        {
+                            "action": "input_number.set_value",
+                            "target": {"entity_id": "input_number.a"},
+                        },
+                    ],
+                }
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+    # Order of appearance in the config, not type then A-Z (input_select would come first).
+    assert routine_helpers(hass, "automation.plain") == [
+        "input_select.mode",
+        "input_boolean.b",
+        "input_number.a",
+    ]
+
+
+async def test_routine_helpers_found_in_old_style_action_list(hass: HomeAssistant) -> None:
+    """An automation written with the old `action:` list key still shows its helpers."""
+    assert await async_setup_component(
+        hass,
+        AUTOMATION_DOMAIN,
+        {
+            AUTOMATION_DOMAIN: [
+                {
+                    "id": "old",
+                    "alias": "Old",
+                    "trigger": {"platform": "time", "at": "input_datetime.when"},
+                    "action": [
+                        {
+                            "service": "input_boolean.turn_off",
+                            "target": {"entity_id": "input_boolean.guest"},
+                        },
+                        {
+                            "service": "input_number.set_value",
+                            "target": {"entity_id": "input_number.wait"},
+                            "data": {"value": 5},
+                        },
+                    ],
+                }
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+    assert routine_helpers(hass, "automation.old") == [
+        "input_datetime.when",
+        "input_boolean.guest",
+        "input_number.wait",
+    ]

@@ -139,6 +139,26 @@ blueprint:
                 - domain:
                     - input_datetime
                     - time
+        auto_off_helper:
+          name: Turn off afterwards helper (optional)
+          description: >-
+            A toggle helper that overrides Turn off afterwards, so you can change it from the
+            dashboard.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: input_boolean
+        off_after_helper:
+          name: Turn off after helper (optional)
+          description: >-
+            A number helper that overrides Turn off after, so you can change it from the
+            dashboard. Its value is in minutes.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: input_number
         start_event:
           name: Start event
           description: >-
@@ -218,6 +238,8 @@ variables:
     {{ raw if raw in ['bright', 'read', 'cool_bright', 'concentrate', 'energize', 'daylight_bright'] else 'cool_bright' }}
   auto_off: !input auto_off
   off_after_minutes: !input off_after_minutes
+  auto_off_helper: !input auto_off_helper
+  off_after_helper: !input off_after_helper
   only_when_home: !input only_when_home
   presence_entity: !input presence_entity
   auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'zha_scenes' }}"
@@ -374,10 +396,16 @@ actions:
             reason: "{{ reason }}"
   - if:
       - condition: template
-        value_template: "{{ auto_off | bool(false) }}"
+        value_template: >-
+          {%- set helper = auto_off_helper | default('', true) | string | trim -%}
+          {%- set helper_state = states(helper) if (helper and '.' in helper) else '' -%}
+          {{ (helper_state == 'on') if helper_state in ['on', 'off'] else (auto_off | bool(false)) }}
     then:
       - delay:
-          minutes: "{{ off_after_minutes | int(60) }}"
+          minutes: >-
+            {%- set helper = off_after_helper | default('', true) | string | trim -%}
+            {%- set helper_minutes = states(helper) | float(-1) if (helper and '.' in helper) else -1 -%}
+            {{ (helper_minutes | int) if helper_minutes >= 0 else (off_after_minutes | int(60)) }}
       - variables:
           auto_off_lights: >-
             {%- set ns = namespace(items=[]) -%}

@@ -1830,6 +1830,31 @@ def test_all_routine_blueprints_validate_against_schema(
         assert [
             opt["value"] for opt in top_inputs["finish_scene"]["selector"]["select"]["options"]
         ] == ["bright", "read", "cool_bright", "concentrate", "energize", "daylight_bright"]
+        keys = list(adv_inputs)
+        assert keys[keys.index("wake_time_helper") + 1 : keys.index("wake_time_helper") + 3] == [
+            "auto_off_helper",
+            "off_after_helper",
+        ]
+        for key, domain in (
+            ("auto_off_helper", "input_boolean"),
+            ("off_after_helper", "input_number"),
+        ):
+            assert adv_inputs[key]["default"] == ""
+            assert adv_inputs[key]["selector"]["entity"]["filter"] == [{"domain": domain}]
+    if filename == "evening_lights.yaml":
+        keys = list(adv_inputs)
+        assert keys.index("sunset_minutes_helper") + 1 == keys.index("fade_in_helper")
+    if filename == "bedtime.yaml":
+        keys = list(adv_inputs)
+        start = keys.index("bedtime_helper")
+        assert keys[start : start + 3] == [
+            "bedtime_helper",
+            "nightlight_auto_off_helper",
+            "nightlight_minutes_helper",
+        ]
+        assert adv_inputs["nightlight_auto_off_helper"]["selector"]["entity"]["filter"] == [
+            {"domain": "input_boolean"}
+        ]
 
 
 async def test_coming_home_switches_respect_dark_window_and_empty_zones(
@@ -2750,6 +2775,128 @@ async def test_bedtime_nightlight_auto_off_disabled_leaves_nightlight_on(
                     "switches": ["switch.accent_lamp"],
                     "fade_minutes": 10,
                     "nightlight_auto_off": False,
+                    "nightlight_minutes": 20,
+                },
+            ),
+        ],
+    )
+
+    # 22:50: fade starts -> light.living fades off; +1s activates nightlight on the bedroom.
+    await _advance(hass, freezer, timedelta(minutes=1))
+    await _advance(hass, freezer, timedelta(seconds=1))
+    assert len(off_calls) == 1
+    assert off_calls[0].data == {ATTR_ENTITY_ID: ["light.living"], "transition": 600}
+    assert len(activate_calls) == 1
+    assert activate_calls[0].data == {
+        ATTR_ENTITY_ID: ["select.bedroom_scene"],
+        "scene": "Nightlight",
+        "transition": 5,
+    }
+
+    # +10m: Bedtime reached -> switches turn off, lights_off & finished fire immediately.
+    await _advance(hass, freezer, timedelta(minutes=10))
+    assert len(switch_off_calls) == 1
+    assert [e.data["phase"] for e in events] == ["started", "lights_off", "finished"]
+    assert hass.states.get("light.bedroom").state == STATE_ON
+
+    # +30m (well past nightlight_minutes: 20): light.bedroom is still not turned off.
+    await _advance(hass, freezer, timedelta(minutes=30))
+    assert len(off_calls) == 1
+    assert hass.states.get("light.bedroom").state == STATE_ON
+
+
+async def test_wake_up_auto_off_helpers_override_typed_inputs(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """The toggle and number helpers decide Turn off afterwards and Turn off after."""
+    await hass.config.async_set_time_zone("UTC")
+    off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+    activate_calls = _mock_stateful_activate_scene(
+        hass, {"select.bedroom_scene": ("light.bedroom", "bedroom")}
+    )
+    freezer.move_to(datetime(2026, 12, 14, 6, 29, 0, tzinfo=UTC))
+    hass.states.async_set("zone.home", "1")
+    # The typed inputs say off after 60 minutes, but the helpers say yes and 20 minutes.
+    hass.states.async_set("input_boolean.auto_off", STATE_ON)
+    hass.states.async_set("input_number.off_after", "20")
+    _set_zone(hass, "select.bedroom_scene", "light.bedroom", "bedroom", light_state=STATE_OFF)
+
+    await _setup_automation_blueprint(
+        hass,
+        "wake_up.yaml",
+        {
+            "wake_time": "07:00:00",
+            "weekdays": ["mon"],
+            "zones": ["select.bedroom_scene"],
+            "fade_minutes": 30,
+            "auto_off": False,
+            "off_after_minutes": 60,
+            "auto_off_helper": "input_boolean.auto_off",
+            "off_after_helper": "input_number.off_after",
+        },
+        automation_id="wake_helpers",
+        alias="Wake Helpers",
+    )
+
+    await _advance(hass, freezer, timedelta(minutes=1))
+    for secs in (2, 720, 450, 414, 216):
+        await _advance(hass, freezer, timedelta(seconds=secs))
+    assert activate_calls
+    assert off_calls == []
+    await _advance(hass, freezer, timedelta(minutes=20))
+    assert [c.data[ATTR_ENTITY_ID] for c in off_calls] == [["light.bedroom"]]
+
+
+async def test_bedtime_nightlight_auto_off_helper_overrides_typed_input(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """A toggle helper that is off keeps nightlight rooms lit, whatever the typed input says."""
+    await hass.config.async_set_time_zone("UTC")
+    start_dt = datetime(2026, 12, 18, 22, 49, 0, tzinfo=UTC)
+    events = _capture_routine_events(hass)
+    off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+    switch_off_calls = async_mock_service(hass, SWITCH_DOMAIN, SERVICE_TURN_OFF)
+    activate_calls = _mock_stateful_activate_scene(
+        hass,
+        {
+            "select.bedroom_scene": ("light.bedroom", "bedroom"),
+        },
+    )
+
+    freezer.move_to(start_dt)
+    hass.states.async_set("zone.home", "1")
+    hass.states.async_set("light.living", STATE_ON)
+    hass.states.async_set("switch.accent_lamp", STATE_ON)
+    hass.states.async_set("input_boolean.nightlight_off", STATE_OFF)
+    _set_zone(
+        hass,
+        "select.bedroom_scene",
+        "light.bedroom",
+        "bedroom",
+        light_state=STATE_ON,
+        scene_key="relax",
+        keys=("nightlight", "relax"),
+        friendly_name="Bedroom",
+    )
+
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "bedtime.yaml",
+                f"{DOMAIN}/bedtime.yaml",
+                "bedtime_helper_lit",
+                "Bedtime Helper Lit",
+                {
+                    "bedtime": "23:00:00",
+                    "weekdays": ["fri"],
+                    "lights": ["light.living"],
+                    "nightlight_zones": ["select.bedroom_scene"],
+                    "nightlight_scene": "Nightlight",
+                    "switches": ["switch.accent_lamp"],
+                    "fade_minutes": 10,
+                    "nightlight_auto_off": True,
+                    "nightlight_auto_off_helper": "input_boolean.nightlight_off",
                     "nightlight_minutes": 20,
                 },
             ),

@@ -148,6 +148,7 @@
       { entity_id: "time.quiet_hours_start", state: "22:30:00", attributes: { friendly_name: "Quiet hours start" } },
       { entity_id: "input_number.nightlight_minutes", state: "30", attributes: { friendly_name: "Nightlight timer", min: 0, max: 90, step: 5, unit_of_measurement: "min", mode: "slider" } },
       { entity_id: "input_number.sunset_minutes", state: "60", attributes: { friendly_name: "Minutes before sunset", min: 0, max: 180, step: 5, unit_of_measurement: "min", mode: "box" } },
+      { entity_id: "input_boolean.wake_auto_off", state: "on", attributes: { friendly_name: "Turn off afterwards" } },
       { entity_id: "input_number.unavailable_slider", state: "unavailable", attributes: { friendly_name: "Unavailable slider", min: 0, max: 100, step: 5, unit_of_measurement: "%", mode: "slider" } },
       { entity_id: "number.fade_seconds", state: "30", attributes: { friendly_name: "Fade seconds", min: 0, max: 600, step: 1, unit_of_measurement: "s", mode: "box" } },
       { entity_id: "number.wide_auto", state: "1200", attributes: { friendly_name: "Auto wide range", min: 0, max: 65535, step: 1, mode: "auto" } },
@@ -693,8 +694,8 @@
       automations: [
         {
           entity_id: "automation.wake_up",
-          controls: ["input_datetime.wake_up_time"],
-          helpers: [],
+          controls: [],
+          helpers: ["input_datetime.wake_up_time", "input_boolean.wake_auto_off"],
           config_id: "1797200000001",
         },
         {
@@ -1502,6 +1503,13 @@
               stateMutated = true;
             }
           }
+        } else if (domain === "input_boolean" && (service === "turn_on" || service === "turn_off")) {
+          for (const id of targetIds) {
+            const cur = states[id];
+            if (!cur || cur.state === "unavailable") continue;
+            states[id] = { ...cur, state: service === "turn_on" ? "on" : "off" };
+            stateMutated = true;
+          }
         }
 
         if (stateMutated) {
@@ -1562,7 +1570,7 @@
         const tile = await until(() => [...appRoot.querySelectorAll("zha-scenes-room-tile")].find((t) => t.shadowRoot?.textContent.includes("Living Room")));
         tile.shadowRoot.querySelector(".tl").click();
         const room = await until(() => appRoot.querySelector("zha-scenes-room"));
-        (await until(() => room.shadowRoot.querySelector(".manage"))).click();
+        (await until(() => room.shadowRoot.querySelector(".pen"))).click();
         (await until(() => room.shadowRoot.querySelector(".add"))).click();
         const sheet = await until(() => document.querySelector("zha-scenes-sheet"));
         (await until(() => byText(sheet.shadowRoot, "button", "New Dynamic"))).click();

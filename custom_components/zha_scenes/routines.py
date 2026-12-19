@@ -46,7 +46,15 @@ _SWITCH_KINDS: Final[dict[str, Literal["hue_dimmer", "tap_dial"]]] = {
 }
 _DIMMER_SLOTS: Final = 10
 # The helpers the dashboard shows on a routine's page, in this order
-_HELPER_DOMAINS: Final = ("input_datetime", "input_number", "input_select")
+_HELPER_DOMAINS: Final = ("input_datetime", "input_number", "input_select", "input_boolean")
+# Each routine blueprint's helper inputs, in the order the page shows them
+_BLUEPRINT_HELPER_INPUTS: Final = {
+    "wake_up.yaml": ("wake_time_helper", "auto_off_helper", "off_after_helper"),
+    "evening_lights.yaml": ("sunset_minutes_helper", "fade_in_helper"),
+    "bedtime.yaml": ("bedtime_helper", "nightlight_auto_off_helper", "nightlight_minutes_helper"),
+    "coming_home.yaml": ("sunset_minutes_helper",),
+    "away.yaml": ("bedtime_helper",),
+}
 _HELPER_ID: Final = re.compile(rf"(?:{'|'.join(_HELPER_DOMAINS)})\.[a-z0-9_]+")
 
 
@@ -56,31 +64,58 @@ def _helper_ids_in(node: object) -> Iterator[str]:
         if _HELPER_ID.fullmatch(node):
             yield node
     elif isinstance(node, Mapping):
-        for value in node.values():
+        for key, value in node.items():
+            # an action name such as "input_boolean.turn_on" is not a helper, but an old-style
+            # "action:" key holds the whole list of steps
+            if key in ("action", "service") and isinstance(value, str):
+                continue
             yield from _helper_ids_in(value)
     elif isinstance(node, Sequence) and not isinstance(node, bytes):
         for item in node:
             yield from _helper_ids_in(item)
 
 
+def _config_helper_order(raw_config: object) -> list[str]:
+    """Return an automation's helpers: its blueprint's helper inputs, then order of appearance."""
+    inputs: Mapping[str, Any] = {}
+    if isinstance(raw_config, Mapping) and isinstance(
+        use := raw_config.get("use_blueprint"), Mapping
+    ):
+        path = use.get("path")
+        raw_inputs = use.get("input")
+        if isinstance(path, str) and isinstance(raw_inputs, Mapping):
+            inputs = {
+                k: raw_inputs.get(k)
+                for k in _BLUEPRINT_HELPER_INPUTS.get(PurePosixPath(path).name, ())
+            }
+    first = [v for v in inputs.values() if isinstance(v, str) and _HELPER_ID.fullmatch(v)]
+    return list(dict.fromkeys([*first, *_helper_ids_in(raw_config)]))
+
+
 @callback
 def routine_helpers(hass: HomeAssistant, entity_id: str) -> list[str]:
     """
-    Return the time, number and list helpers a linked automation or script uses.
+    Return the time, number, list and toggle helpers a linked automation or script uses.
 
     These are the entities it references, plus, for an automation, any helper id in its
     config. A blueprint automation's config has its inputs filled in, so this finds helpers
     the blueprint only reads inside templates.
+
+    An automation's helpers come in its own order: a ZHA Scenes blueprint's helper inputs
+    first, then the rest as they appear in its config, then any found only by reference.
     """
+    ordered: list[str] = []
     if entity_id.startswith("script."):
         found = set(entities_in_script(hass, entity_id))
     else:
         found = set(entities_in_automation(hass, entity_id))
         component = hass.data.get(AUTOMATION_DATA_COMPONENT)
         if component is not None and (entity := component.get_entity(entity_id)) is not None:
-            found.update(_helper_ids_in(entity.raw_config))
+            ordered = _config_helper_order(entity.raw_config)
+            found.update(ordered)
     helpers = (e for e in found if e.partition(".")[0] in _HELPER_DOMAINS)
-    return sorted(helpers, key=lambda e: (_HELPER_DOMAINS.index(e.partition(".")[0]), e))
+    rest = sorted(helpers, key=lambda e: (_HELPER_DOMAINS.index(e.partition(".")[0]), e))
+    return list(dict.fromkeys([*ordered, *rest]))
 
 
 def _config_references_zha_scenes(node: object) -> bool:

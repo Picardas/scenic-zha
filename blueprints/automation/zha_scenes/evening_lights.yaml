@@ -74,21 +74,21 @@ blueprint:
               step: 1
               unit_of_measurement: s
               mode: box
-        fade_in_helper:
-          name: Fade-in time helper (optional)
-          description: >-
-            A number helper that overrides Transition, so you can change it from the dashboard.
-            Its value is in minutes (not seconds).
-          default: ""
-          selector:
-            entity:
-              filter:
-                - domain: input_number
         sunset_minutes_helper:
           name: Minutes before sunset helper (optional)
           description: >-
             A number helper that overrides Offset from sunset, so you can change it from the
             dashboard. Its value is the minutes before sunset to start (0 or more).
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: input_number
+        fade_in_helper:
+          name: Fade-in time helper (optional)
+          description: >-
+            A number helper that overrides Transition, so you can change it from the dashboard.
+            Its value is in minutes (not seconds).
           default: ""
           selector:
             entity:
