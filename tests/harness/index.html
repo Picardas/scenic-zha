@@ -139,6 +139,7 @@
       { entity_id: "automation.leaving_home", state: "on", attributes: { friendly_name: "Leaving home", id: "1797200000004" } },
       { entity_id: "automation.away_presence", state: "off", attributes: { friendly_name: "Away presence", id: "1797200000005" } },
       { entity_id: "automation.living_room_dimmer", state: "on", attributes: { friendly_name: "Living Room Dimmer", id: "1797200000006" } },
+      { entity_id: "automation.hall_tap_dial", state: "on", attributes: { friendly_name: "Hall Tap Dial" } },
       { entity_id: "script.goodnight", state: "off", attributes: { friendly_name: "Goodnight", icon: "mdi:weather-night" } },
       { entity_id: "input_datetime.wake_up_time", state: "07:00:00", attributes: { friendly_name: "Wake-up time", has_time: true, has_date: false } },
       { entity_id: "input_datetime.bedtime", state: "23:00:00", attributes: { friendly_name: "Bedtime", has_time: true, has_date: false } },
@@ -146,6 +147,7 @@
       { entity_id: "input_datetime.next_alarm", state: "2026-12-17 07:15:00", attributes: { friendly_name: "Next alarm", has_time: true, has_date: true } },
       { entity_id: "time.quiet_hours_start", state: "22:30:00", attributes: { friendly_name: "Quiet hours start" } },
       { entity_id: "input_number.nightlight_minutes", state: "30", attributes: { friendly_name: "Nightlight timer", min: 0, max: 90, step: 5, unit_of_measurement: "min", mode: "slider" } },
+      { entity_id: "input_number.sunset_minutes", state: "60", attributes: { friendly_name: "Minutes before sunset", min: 0, max: 180, step: 5, unit_of_measurement: "min", mode: "box" } },
       { entity_id: "input_number.unavailable_slider", state: "unavailable", attributes: { friendly_name: "Unavailable slider", min: 0, max: 100, step: 5, unit_of_measurement: "%", mode: "slider" } },
       { entity_id: "number.fade_seconds", state: "30", attributes: { friendly_name: "Fade seconds", min: 0, max: 600, step: 1, unit_of_measurement: "s", mode: "box" } },
       { entity_id: "number.wide_auto", state: "1200", attributes: { friendly_name: "Auto wide range", min: 0, max: 65535, step: 1, mode: "auto" } },
@@ -675,11 +677,11 @@
       lamp_scenes: { "light.living_room_floor": { zone_id: "1001", key: "relax", paused: false } },
       switches: [
         {
-          entity_id: "event.living_room_dimmer", name: "Living Room Dimmer", kind: "hue_dimmer", config_id: "1797200000006", zone_ids: ["1001"],
+          entity_id: "automation.living_room_dimmer", name: "Living Room Dimmer", kind: "hue_dimmer", config_id: "1797200000006", zone_ids: ["1001"],
           scenes: [{ zone_id: "1001", key: "relax", name: "Relax" }, null, { zone_id: "1001", key: "nightlight", name: "Nightlight" }],
         },
         {
-          entity_id: "event.hall_tap_dial", name: "Hall Tap Dial", kind: "tap_dial", zone_ids: ["1001", "1002"],
+          entity_id: "automation.hall_tap_dial", name: "Hall Tap Dial", kind: "tap_dial", zone_ids: ["1001", "1002"],
           scenes: [{ zone_id: "1001", key: "read", name: "Read" }, { zone_id: "1002", key: "natural_light", name: "Natural light" }],
         },
       ],
@@ -692,11 +694,17 @@
         {
           entity_id: "automation.wake_up",
           controls: ["input_datetime.wake_up_time"],
+          helpers: [],
           config_id: "1797200000001",
         },
-        { entity_id: "automation.evening_lights", controls: ["time.quiet_hours_start", "select.away_mode", "number.fade_seconds", "input_number.unavailable_slider"], config_id: "1797200000002" },
-        { entity_id: "script.goodnight", controls: ["input_number.nightlight_minutes"], config_id: "goodnight" },
-        { entity_id: "automation.away_presence", controls: [], config_id: "1797200000005" },
+        {
+          entity_id: "automation.evening_lights",
+          controls: ["time.quiet_hours_start", "select.away_mode", "number.fade_seconds", "input_number.unavailable_slider"],
+          helpers: ["input_number.sunset_minutes"],
+          config_id: "1797200000002",
+        },
+        { entity_id: "script.goodnight", controls: ["input_number.nightlight_minutes"], helpers: ["input_datetime.bedtime"], config_id: "goodnight" },
+        { entity_id: "automation.away_presence", controls: [], helpers: [], config_id: "1797200000005" },
       ],
     };
     const syncZoneScenes = (zone) => {
@@ -1330,7 +1338,8 @@
               controls.push(ctrlId);
             }
             const configId = resolveConfigId(entityId);
-            const entry = configId ? { entity_id: entityId, controls, config_id: configId } : { entity_id: entityId, controls };
+            const helpers = window.sharedData.automations.find((a) => a.entity_id === entityId)?.helpers ?? [];
+            const entry = { entity_id: entityId, controls, helpers, ...(configId ? { config_id: configId } : {}) };
             next.push(entry);
           }
           window.sharedData.automations = next;

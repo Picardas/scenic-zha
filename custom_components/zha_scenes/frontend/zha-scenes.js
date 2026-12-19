@@ -653,6 +653,11 @@
         this.dispatchEvent(new CustomEvent("zha-scenes-back", { bubbles: true, composed: true }));
       });
       onActivate(light, () => this._toggle());
+      this._wireSlider(slider);
+    }
+
+    // The brightness slider: dragging shows at once, letting go sets the lights.
+    _wireSlider(slider) {
       slider.addEventListener("input", () => {
         this._dragging = Number(slider.value);
         this._update();
@@ -988,10 +993,13 @@
 
     // The header: icon, name, and the brightness slider (none without a dimmable light).
     _paint(s) {
-      const { icon, name, slider } = this._el;
-      const { unavailable, actualOn, pending, dragged, pct } = s;
-      icon.setAttribute("icon", this._icon(s));
-      name.textContent = this._name();
+      this._el.icon.setAttribute("icon", this._icon(s));
+      this._el.name.textContent = this._name();
+      this._paintSlider(s);
+    }
+
+    _paintSlider({ unavailable, actualOn, pending, dragged, pct }) {
+      const { name, slider } = this._el;
       const dimmable = (this._members || [this._config.entity]).some((id) => this._memberDimmable(id, this._hass.states[id]));
       slider.hidden = !dimmable;
       slider.disabled = unavailable;
@@ -1448,7 +1456,7 @@
   //   layouts:     { "<zone_id>": { order: [...], hidden: [...], more?: [...] } }
   //   smart_slots: { "<zone_id>": { "<smart_key>": { slot_key, slot_label, rgb_colors } } }
   //   zone_scenes: { "<zone_id>": [ { key, kind, name, icon, ... }, ... ] }
-  //   automations: [ { entity_id, controls: [...], config_id? }, ... ]
+  //   automations: [ { entity_id, controls: [...], helpers: [...], config_id? }, ... ]
   const shared = { data: null, cards: new Set(), listeners: new Set(), connection: null, onReady: null, unsub: null, generation: 0, retry: null };
 
   function notifySharedCards() {
@@ -1600,7 +1608,7 @@
         if (!configId && item.entity_id.startsWith("automation.") && typeof st?.attributes?.id === "string" && st.attributes.id) {
           configId = st.attributes.id;
         }
-        return configId ? { ...item, config_id: configId } : { ...item };
+        return { ...item, helpers: prev?.helpers ?? [], ...(configId ? { config_id: configId } : {}) };
       });
     });
   }
@@ -2006,8 +2014,14 @@
       return linkedAutomations().find((a) => a.entity_id === this._config.entity_id);
     }
 
+    // Rows below the name: the helpers found in the automation, then the ones linked by hand.
+    _rowIds() {
+      const item = this._item();
+      return [...new Set([...(item?.helpers ?? []), ...(item?.controls ?? [])])];
+    }
+
     _watching() {
-      return [this._config.entity_id, ...(this._item()?.controls ?? [])];
+      return [this._config.entity_id, ...this._rowIds()];
     }
 
     _sharedChanged() {
@@ -2107,20 +2121,21 @@
       pen.hidden = !(admin && item?.config_id);
       last.querySelector(".val").textContent = formatLastTriggered(st?.attributes?.last_triggered);
       const controls = item?.controls ?? [];
+      const rowIds = this._rowIds();
       for (const [ctrlId, node] of this._nodes) {
-        if (!controls.includes(ctrlId)) {
+        if (!rowIds.includes(ctrlId)) {
           this._cleanupControlNode(node);
           this._nodes.delete(ctrlId);
         }
       }
-      for (const ctrlId of controls) {
+      for (const ctrlId of rowIds) {
         let node = this._nodes.get(ctrlId);
         if (!node) this._nodes.set(ctrlId, (node = this._createControlRow(ctrlId)));
-        node.cross.hidden = !editing;
+        node.cross.hidden = !(editing && controls.includes(ctrlId));   // found helpers have no cross
         this._updateControlRow(node, ctrlId);
       }
       const want = [
-        ...controls.map((ctrlId) => this._nodes.get(ctrlId).row),
+        ...rowIds.map((ctrlId) => this._nodes.get(ctrlId).row),
         ...(editing && controls.length < MAX_AUTOMATION_CONTROLS ? [add] : []),
         last,
       ];
@@ -2867,7 +2882,10 @@
     cancel.addEventListener("click", () => sheet.close());
     const fill = () => {
       const linked = linkedAutomations();
-      const taken = new Set(helpersFor ? linked.find((a) => a.entity_id === helpersFor)?.controls : linked.map((a) => a.entity_id));
+      // Hue Dimmer and Tap Dial automations show under their room's Accessories, so they aren't offered.
+      const taken = new Set(helpersFor
+        ? linked.find((a) => a.entity_id === helpersFor)?.controls
+        : [...linked.map((a) => a.entity_id), ...(shared.data?.switches ?? []).map((sw) => sw.entity_id)]);
       const found = pickerCandidates(hass.states, helpersFor ? AUTOMATION_CONTROL_DOMAINS : AUTOMATION_ROW_DOMAINS, taken, input.value.trim().toLowerCase());
       list.replaceChildren(...found.map((st) => {
         const row = document.createElement("button");
@@ -3599,9 +3617,10 @@
     .name { min-width: 0; font-size: 14px; font-weight: 500; color: var(--primary-text-color);
             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }`;
 
-  // A room's tile in the overview: its icon switches the room, a tap opens it.
-  // When on, it carries a faint tint of the running scene's colours (or, with
-  // none running, of the lit lights). The app marks the open room with `sel`.
+  // A room's tile in the overview: its icon switches the room, a tap opens it,
+  // and its slider sets the brightness like the room page's does. When on, it
+  // carries a faint tint of the running scene's colours (or, with none running,
+  // of the lit lights). The app marks the open room with `sel`.
   class ZhaScenesRoomTile extends ZhaScenesLightBar {
     _render() {
       this._clearDragged();
@@ -3610,31 +3629,42 @@
         <style>
           ${CIRCLE_CSS}
           ${FOCUS_CSS}
+          ${SLIDER_CSS}
           ${TILE_CSS}
           :host { display: block; --light-rgb: ${AMBER}; }
           .tl.on { background: var(--tint), var(--ha-card-background, var(--card-background-color, #fff)); }
           :host([sel]) .tl { border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
           .tl.on .light { background: color-mix(in srgb, rgb(var(--light-rgb)) 28%, transparent);
                           color: color-mix(in srgb, rgb(var(--light-rgb)) 72%, var(--primary-text-color)); }
+          .name { flex: 0 0 104px; }
+          .tl.plain .name { flex: 1; }
+          .tl:not(.on) input[type="range"] { --fill: 150, 150, 150; }
+          [hidden] { display: none !important; }
         </style>
         <div class="tl" role="button" tabindex="0">
           <div class="circle light" role="button" tabindex="0"><ha-icon></ha-icon></div>
           <span class="name"></span>
+          <input type="range" min="1" max="100" step="1">
         </div>`;
       const $ = (sel) => this._root.querySelector(sel);
-      this._el = { card: $(".tl"), light: $(".light"), icon: $(".light ha-icon"), name: $(".name") };
+      this._el = { card: $(".tl"), light: $(".light"), icon: $(".light ha-icon"), name: $(".name"), slider: $("input") };
       onActivate(this._el.light, () => this._toggle());
       onActivate(this._el.card, () => {
         this.dispatchEvent(new CustomEvent("zha-scenes-open", {
           bubbles: true, composed: true, detail: { kind: "room", id: this._config.zone_id },
         }));
       });
+      this._wireSlider(this._el.slider);
+      // Using the slider doesn't open the room.
+      this._el.slider.addEventListener("click", (ev) => ev.stopPropagation());
     }
 
     _paint(s) {
-      const { card, icon, name } = this._el;
+      const { card, icon, name, slider } = this._el;
       icon.setAttribute("icon", this._icon(s));
       name.textContent = this._name();
+      this._paintSlider(s);
+      card.classList.toggle("plain", slider.hidden);
       const scene = this._activeScene();
       const colours = scene && sceneColours(scene, this._config.zone_id);
       const look = colours?.length
@@ -3675,7 +3705,7 @@
           .col { --zha-scenes-pad: 16px; }
           .two .col { max-width: 588px; padding-top: 16px; --zha-scenes-pad: 28px; }
           .house { display: grid; gap: 8px; margin-bottom: 8px; }
-          .rooms { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+          .rooms { display: grid; grid-template-columns: 1fr; gap: 8px; }
           ${CIRCLE_CSS}
           ${FOCUS_CSS}
           ${TILE_CSS}
@@ -3816,9 +3846,10 @@
       return Boolean(this._hass?.user?.is_admin);
     }
 
-    // Whole House tiles, full width, then the rooms two to a row, then the
-    // Automations card. For an admin, Edit swaps in flat tiles: rooms drag by
-    // their handle, routines get a cross, and Add links another.
+    // Whole House first, then the Rooms heading (an admin gets Edit) and the
+    // rooms, then the Automations card; every tile is one full-width row. Edit
+    // swaps in flat tiles: rooms drag by their handle, routines get a cross,
+    // and Add links another.
     _renderOverview(houseCount = this._houses) {
       this._houses = houseCount;
       const admin = this._isAdmin();
@@ -3853,14 +3884,16 @@
           changeShared(this._hass, { type: "set_room_order", order }, (data) => { data.room_order = order; });
         }, { handle: ".handle" }).sync();
       }
-      const head = el("div", "head", `<h2>Rooms</h2><button class="tbtn"></button>`);
-      head.lastChild.textContent = editing ? "Done" : "Edit";
-      head.lastChild.addEventListener("click", () => this._toggleEdit());
+      const head = el("div", "head", `<h2>Rooms</h2>${admin ? `<button class="tbtn"></button>` : ""}`);
+      if (admin) {
+        head.lastChild.textContent = editing ? "Done" : "Edit";
+        head.lastChild.addEventListener("click", () => this._toggleEdit());
+      }
       this._autos = el("div", "autos");
       this._autosSig = null;
       this._el.left.replaceChildren(
-        ...(admin ? [head] : []),
         ...(houseCount ? [part("house", tiles.slice(0, houseCount))] : []),
+        head,
         rooms,
         this._autos,
       );

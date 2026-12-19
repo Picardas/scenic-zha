@@ -9,6 +9,7 @@ from freezegun.api import FrozenDateTimeFactory
 from homeassistant.const import ATTR_RESTORED
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.zha_scenes import dashboard
@@ -22,7 +23,7 @@ from custom_components.zha_scenes.dashboard_store import (
 )
 from custom_components.zha_scenes.manager import SAVE_DELAY, STORE_KEY_DASHBOARD
 
-from .common import call_ws, stored_data, subscribed, ws_events
+from .common import call_ws, setup_blueprint_automations, stored_data, subscribed, ws_events
 from .conftest import ZONE_ID
 
 
@@ -171,46 +172,55 @@ async def test_set_automations_subscribe_push_and_config_id_resolution(
             {
                 "entity_id": reg_auto.entity_id,
                 "controls": ["input_datetime.wake"],
+                "helpers": [],
                 "config_id": "auto_uid_123",
             },
             {
                 "entity_id": reg_script.entity_id,
                 "controls": [],
+                "helpers": [],
                 "config_id": "bedtime_script_uid",
             },
             {
                 "entity_id": "automation.yaml_editable",
                 "controls": [],
+                "helpers": [],
                 "config_id": "yaml_cfg_42",
             },
             {
                 "entity_id": "automation.non_editable",
                 "controls": [],
+                "helpers": [],
                 "config_id": None,
             },
             {
                 "entity_id": "automation.int_id",
                 "controls": [],
+                "helpers": [],
                 "config_id": None,
             },
             {
                 "entity_id": "automation.bool_id",
                 "controls": [],
+                "helpers": [],
                 "config_id": None,
             },
             {
                 "entity_id": reg_orphan.entity_id,
                 "controls": [],
+                "helpers": [],
                 "config_id": None,
             },
             {
                 "entity_id": "script.yaml_script",
                 "controls": [],
+                "helpers": [],
                 "config_id": None,
             },
             {
                 "entity_id": "automation.pending_ui",
                 "controls": [],
+                "helpers": [],
                 "config_id": None,
             },
         ]
@@ -241,6 +251,7 @@ async def test_set_automations_subscribe_push_and_config_id_resolution(
         assert ws_events(sub)[-1]["automations"][8] == {
             "entity_id": "automation.pending_ui",
             "controls": [],
+            "helpers": [],
             "config_id": "uid_created_late",
         }
 
@@ -365,6 +376,7 @@ async def test_entity_registry_rename_sync_and_dedup(
         assert ws_events(sub)[-1]["automations"][0] == {
             "entity_id": "automation.morning_renamed",
             "controls": [ctrl_1.entity_id, ctrl_2.entity_id],
+            "helpers": [],
             "config_id": "uid_a",
         }
 
@@ -521,3 +533,42 @@ async def test_set_dashboard_automations_sanitizes_and_schedules_save(
     assert hass_storage[DOMAIN]["data"][STORE_KEY_DASHBOARD]["automations"] == [
         {"entity_id": "automation.save_auto", "controls": ["switch.save_ctrl"]}
     ]
+
+
+async def test_subscribe_finds_helpers_and_lists_shared_ones_on_each(
+    hass: HomeAssistant, loaded: MockConfigEntry
+) -> None:
+    """Helpers a routine uses, also through a blueprint input, show on each routine using them."""
+    inputs = {"zones": [], "wake_time_helper": "input_datetime.wake_time"}
+    await setup_blueprint_automations(
+        hass,
+        [
+            ("wake_up.yaml", "zha_scenes/wake_up.yaml", "wake", "Wake", inputs),
+            ("wake_up.yaml", "zha_scenes/wake_up.yaml", "wake_2", "Wake 2", inputs),
+        ],
+    )
+    targets = ["input_number.timeout", "input_datetime.wake_time", "input_boolean.not_shown"]
+    assert await async_setup_component(
+        hass,
+        "script",
+        {
+            "script": {
+                "motion": {
+                    "sequence": {
+                        "action": "input_number.set_value",
+                        "target": {"entity_id": targets},
+                        "data": {"value": 1},
+                    }
+                }
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    loaded.runtime_data.set_dashboard_automations(
+        [{"entity_id": e} for e in ("automation.wake", "automation.wake_2", "script.motion")]
+    )
+    with subscribed(hass) as sub:
+        wake, wake_2, motion = ws_events(sub)[0]["automations"]
+    assert wake["helpers"] == ["input_datetime.wake_time"]
+    assert wake_2["helpers"] == ["input_datetime.wake_time"]
+    assert motion["helpers"] == ["input_datetime.wake_time", "input_number.timeout"]

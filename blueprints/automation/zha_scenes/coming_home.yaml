@@ -1,7 +1,7 @@
 blueprint:
   name: "ZHA Scenes: Coming home"
   description: >-
-    When someone gets home after dark, turns off rooms (and optional plugs) on to a scene.
+    When someone gets home after dark, turns rooms (and optional plugs) on to a scene.
   domain: automation
   source_url: https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/coming_home.yaml
   homeassistant:
@@ -69,6 +69,16 @@ blueprint:
               step: 1
               unit_of_measurement: s
               mode: box
+        sunset_minutes_helper:
+          name: Minutes before sunset helper (optional)
+          description: >-
+            A number helper that overrides Offset from sunset, so you can change it from the
+            dashboard. Its value is the minutes before sunset (0 or more) the dark window starts.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: input_number
         start_event:
           name: Start event
           description: >-
@@ -100,6 +110,7 @@ variables:
   scene_key: !input scene
   switches_input: !input switches
   sunset_offset: !input sunset_offset
+  sunset_minutes_helper: !input sunset_minutes_helper
   transition: !input transition
   auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'zha_scenes' }}"
   start_event_raw: !input start_event
@@ -117,7 +128,11 @@ actions:
         {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
       trig_id: "{{ trigger.id if trigger is defined and trigger.id is defined else 'manual' }}"
       is_dark_window: >-
-        {%- if sunset_offset is mapping -%}
+        {%- set helper = sunset_minutes_helper | default('', true) | string | trim -%}
+        {%- set helper_minutes = (states(helper) | float(-1)) if (helper and '.' in helper) else -1 -%}
+        {%- if helper_minutes >= 0 -%}
+          {%- set offset_sec = 0 - helper_minutes * 60 -%}
+        {%- elif sunset_offset is mapping -%}
           {%- set offset_sec = (sunset_offset.get('days', 0) | float(0)) * 86400
             + (sunset_offset.get('hours', 0) | float(0)) * 3600
             + (sunset_offset.get('minutes', 0) | float(0)) * 60

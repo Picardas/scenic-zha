@@ -516,8 +516,8 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     page it sends `set_playing` for that lamp. Tapping a scene on a light page sends `start_lamp_scene`.
   - `SceneStrip`: the scene strip (1 to 3 rows by scene count, drag-scroll with a mouse, free momentum scroll).
     In Manage it adds drag to reorder, eye, pencil, cross and the Add tile.
-  - `zha-scenes-routine`: one linked automation or script. Enable or disable, its helpers with native HA
-    widgets, Last Ran, and an admin-only pencil to the HA editor.
+  - `zha-scenes-routine`: one linked automation or script. Enable or disable, its found helpers and
+    hand-linked controls with native HA widgets, Last Ran, and an admin-only pencil to the HA editor.
   - `zha-scenes-light-card` (`ZhaScenesLightCard` + `ZhaScenesLightCardEditor`): one room for any dashboard.
   - `zha-scenes-sheet`: the dialog (a bottom sheet on a phone) behind `openSheet`, `confirmAction`
     (question, the action and Cancel), `addSceneSheet` (Add To \<Room\>: search, type chips, library list,
@@ -572,7 +572,7 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   - `zha_scenes/subscribe` (any authenticated user): pushes `layouts`, `room_order` (the shared stored order
     pruned to live zones, then the remaining rooms in default order: umbrellas, floor level ascending,
     name, rooms without a floor last), `smart_slots`, `zone_scenes`,
-    `automations` (each row with `config_id` for admins only), and `switches` (Hue Dimmer and Tap Dial
+    `automations` (each row with `controls`, `helpers` and, for admins only, `config_id`), and `switches` (Hue Dimmer and Tap Dial
     automations from `routines.collect_switches`: `entity_id`, `name`, `kind`, `zone_ids` (umbrella rooms
     added to every switch), `scenes` as `{zone_id, key, name}` or null, and `config_id` for admins only),
     updating on layout changes, library/entry changes, automation reloads, `SIGNAL_SMART_SCENE_SLOT`,
@@ -634,7 +634,16 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     `STORE_KEY_DASHBOARD["automations"]`. `manager.py` tracks the entity registry live: renames and
     removals update the list and schedule a delayed save, while creates and `unique_id` updates dispatch
     `SIGNAL_DASHBOARD_UPDATED` without saving. It resolves `config_id` for HA editor deep links
-    (sent to admins only; omitting restored or non-string-id entities), and the overview Edit links them (shown in the Automations card of the Lights dashboard).
+    (sent to admins only; omitting restored or non-string-id entities). Each subscribe row also has
+    `helpers`: the `input_datetime`, `input_number` and `input_select` entity ids the routine uses, for every
+    user. `routines.routine_helpers` finds them from `automation.entities_in_automation` or
+    `script.entities_in_script` (HA's referenced entities) plus every string in the automation entity's
+    `raw_config` that is such a helper id (for a blueprint automation that config has its inputs filled in, so
+    this catches helpers a blueprint reads only in templates). They are sorted by domain, then id. A helper
+    used by several routines is listed on each; `dashboard._automations_payload` only drops the ones already
+    in that row's own `controls`. They are recomputed on every subscribe push,
+    including after automations reload. The Add picker leaves out the Hue Dimmer and Tap Dial automations
+    (the `switches` entity ids), and the overview Edit links them (shown in the Automations card of the Lights dashboard).
 
 ## Routine events
 

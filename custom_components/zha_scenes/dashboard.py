@@ -93,7 +93,7 @@ from .models import (
     smart_schedule_error,
 )
 from .protocol import MAX_PALETTE_COLORS
-from .routines import collect_switches, display_name, scene_users
+from .routines import collect_switches, display_name, routine_helpers, scene_users
 from .smart_scenes import ALLOWED_SMART_SLOT_KINDS
 
 if TYPE_CHECKING:
@@ -1899,10 +1899,7 @@ def _subscribe_payload(manager: ZhaScenesManager, *, is_admin: bool) -> dict[str
         ]
         for zone_id, zone in manager.zones.items()
     }
-    automations = [
-        _automation_subscribe_entry(manager, entities, item, is_admin=is_admin)
-        for item in manager.dashboard_automations
-    ]
+    automations = _automations_payload(manager, entities, is_admin=is_admin)
 
     resolved = _resolve_zones(manager, entities, dr.async_get(manager.hass))
     umbrellas = _umbrella_zone_ids(resolved)
@@ -1971,10 +1968,26 @@ def _lamp_scenes_payload(manager: ZhaScenesManager) -> dict[str, dict[str, Any]]
     return payload
 
 
+def _automations_payload(
+    manager: ZhaScenesManager, entities: er.EntityRegistry, *, is_admin: bool
+) -> list[dict[str, Any]]:
+    """Return the linked routines, each with the helpers it uses besides its own controls."""
+    automations = []
+    for item in manager.dashboard_automations:
+        helpers = [
+            h for h in routine_helpers(manager.hass, item["entity_id"]) if h not in item["controls"]
+        ]
+        automations.append(
+            _automation_subscribe_entry(manager, entities, item, helpers, is_admin=is_admin)
+        )
+    return automations
+
+
 def _automation_subscribe_entry(
     manager: ZhaScenesManager,
     entities: er.EntityRegistry,
     item: dict[str, Any],
+    helpers: list[str],
     *,
     is_admin: bool,
 ) -> dict[str, Any]:
@@ -1982,6 +1995,7 @@ def _automation_subscribe_entry(
     entry: dict[str, Any] = {
         "entity_id": item["entity_id"],
         "controls": list(item["controls"]),
+        "helpers": helpers,
     }
     if is_admin:
         entry["config_id"] = _automation_config_id(manager.hass, entities, item["entity_id"])

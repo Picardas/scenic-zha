@@ -119,6 +119,16 @@ blueprint:
               step: 5
               unit_of_measurement: min
               mode: slider
+        nightlight_minutes_helper:
+          name: Nightlight time helper (optional)
+          description: >-
+            A number helper (in minutes) that overrides Nightlight time, so you can change it from the
+            dashboard.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: input_number
         only_when_home:
           name: Only when someone is home
           description: Skip scheduled bedtime when nobody is home.
@@ -220,7 +230,11 @@ variables:
   switches_input: !input switches
   fade_minutes: !input fade_minutes
   nightlight_auto_off: !input nightlight_auto_off
-  nightlight_minutes: !input nightlight_minutes
+  nightlight_minutes_typed: !input nightlight_minutes
+  nightlight_minutes_helper: !input nightlight_minutes_helper
+  nightlight_minutes: >-
+    {%- set helper = nightlight_minutes_helper | default('', true) | string | trim -%}
+    {{ (states(helper) | float(nightlight_minutes_typed | float(30)) | int) if (helper and '.' in helper) else nightlight_minutes_typed }}
   only_when_home: !input only_when_home
   presence_entity: !input presence_entity
   auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'zha_scenes' }}"

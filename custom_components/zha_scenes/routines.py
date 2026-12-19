@@ -5,12 +5,15 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+import re
 from typing import TYPE_CHECKING, Any, Final, Literal
 
+from homeassistant.components.automation import entities_in_automation
 from homeassistant.components.automation.const import (
     DATA_COMPONENT as AUTOMATION_DATA_COMPONENT,
     DOMAIN as AUTOMATION_DOMAIN,
 )
+from homeassistant.components.script import entities_in_script
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -42,6 +45,42 @@ _SWITCH_KINDS: Final[dict[str, Literal["hue_dimmer", "tap_dial"]]] = {
     "tap_dial.yaml": "tap_dial",
 }
 _DIMMER_SLOTS: Final = 10
+# The helpers the dashboard shows on a routine's page, in this order
+_HELPER_DOMAINS: Final = ("input_datetime", "input_number", "input_select")
+_HELPER_ID: Final = re.compile(rf"(?:{'|'.join(_HELPER_DOMAINS)})\.[a-z0-9_]+")
+
+
+def _helper_ids_in(node: object) -> Iterator[str]:
+    """Yield every string in a raw config that is a helper entity id."""
+    if isinstance(node, str):
+        if _HELPER_ID.fullmatch(node):
+            yield node
+    elif isinstance(node, Mapping):
+        for value in node.values():
+            yield from _helper_ids_in(value)
+    elif isinstance(node, Sequence) and not isinstance(node, bytes):
+        for item in node:
+            yield from _helper_ids_in(item)
+
+
+@callback
+def routine_helpers(hass: HomeAssistant, entity_id: str) -> list[str]:
+    """
+    Return the time, number and list helpers a linked automation or script uses.
+
+    These are the entities it references, plus, for an automation, any helper id in its
+    config. A blueprint automation's config has its inputs filled in, so this finds helpers
+    the blueprint only reads inside templates.
+    """
+    if entity_id.startswith("script."):
+        found = set(entities_in_script(hass, entity_id))
+    else:
+        found = set(entities_in_automation(hass, entity_id))
+        component = hass.data.get(AUTOMATION_DATA_COMPONENT)
+        if component is not None and (entity := component.get_entity(entity_id)) is not None:
+            found.update(_helper_ids_in(entity.raw_config))
+    helpers = (e for e in found if e.partition(".")[0] in _HELPER_DOMAINS)
+    return sorted(helpers, key=lambda e: (_HELPER_DOMAINS.index(e.partition(".")[0]), e))
 
 
 def _config_references_zha_scenes(node: object) -> bool:

@@ -105,11 +105,13 @@ When ZHA Scenes is set up, an administrator opening Home Assistant automatically
 scenes: a room is first of all its scenes. On a phone it shows one page at a time with a back arrow; on a
 desktop the overview sits on the left and the open room on the right.
 
-- **Overview:** **Whole House** comes first, full width, then the other rooms two per row in one order shared
-  by every user. Tap a room's icon to switch its lights on or off, or tap the tile to open the room. A lit
-  room is tinted with the colours of its running scene. Below the rooms, the **Automations** card shows the
-  linked automations and scripts. Tap an icon to enable or disable an automation, or tap the tile to open it
-  and adjust its helpers (for example a wake-up time) and see when it last ran.
+- **Overview:** **Whole House** comes first, then the **Rooms** heading and the other rooms, one per row in
+  one order shared by every user. Each room tile has the room's brightness slider beside its name; it works
+  like the slider on the room page, and using it doesn't open the room (a room without a dimmable light has
+  none). Tap a room's icon to switch its lights on or off, or tap the tile to open the room. A lit room is
+  tinted with the colours of its running scene. Below the rooms, the **Automations** card shows the linked
+  automations and scripts, one per row. Tap an icon to enable or disable an automation, or tap the tile to
+  open it.
 - **Room page:** the header has the room's icon (tap to switch the room on or off) and a brightness slider.
   Moving it scales the lit dimmable lights proportionally: the average follows the slider, the lights keep
   their differences, and any light that hits 100% or its 1% floor stays pinned there. Lights that are off,
@@ -133,8 +135,13 @@ desktop the overview sits on the left and the open room on the right.
   library scenes the room lacks, plus **New Dynamic**, **New Static**, **New 24hr**, **New Effect** and
   **Save Current Lights**. The editors show a live preview on the room's lights; a saved scene also has
   **Update To Current Lights**. A scene that a switch or routine uses can't be removed, deleted or renamed.
+- **Automation page:** the time, number and list helpers the automation uses (found by themselves, for
+  example a wake-up time or the minutes before sunset; anyone can change them, each with its normal Home
+  Assistant control), any helpers an administrator linked by hand, then when it last ran. A helper used by
+  several linked automations shows on each of them.
 - **Edit (administrators only):** on the overview. Reorder the rooms for everyone, and link any automation or
-  script, with the helpers you want beside it, to the **Automations** card.
+  script, with the helpers you want beside it, to the **Automations** card. Hue Dimmer and Tap Dial
+  automations aren't offered: they show under their room's **Accessories**.
 - **Light card for any dashboard:** add the **ZHA Scenes light** card (`custom:zha-scenes-light-card`) from
   the Lovelace card picker to place a single room's bar and scenes on any view.
 
@@ -235,7 +242,11 @@ room's ZHA group, so dimming and switching off also work without Home Assistant.
 
 Six native Home Assistant automation blueprints cover everyday Hue-style lighting routines (and adapt
 across timezone/DST changes). Each routine targets your rooms' ZHA Scenes `select` entities, sets schedule
-times directly with a clock picker (optional dashboard time helpers live under **Advanced**), includes a
+times directly with a clock picker (optional dashboard time helpers live under **Advanced**). **ZHA Scenes: Bedtime** also has an optional
+**Nightlight time helper**, and **ZHA Scenes: Evening** and **ZHA Scenes: Coming home** each an optional
+**Minutes before sunset helper** (a number helper, minutes before sunset, 0 or more); **ZHA Scenes: Evening**
+also has an optional **Fade-in time helper** (a number helper in minutes, replacing **Transition**). Each overrides the
+typed value while set, so you can change it from the dashboard, includes a
 **Switches / plugs (optional)** selector under **Advanced** on **ZHA Scenes: Evening**, **ZHA Scenes: Coming home**,
 **ZHA Scenes: Leaving home**, and **ZHA Scenes: Bedtime fade** so smart plugs or switch entities can follow
 directly without a second automation, and can fire optional custom Home Assistant events (configured via

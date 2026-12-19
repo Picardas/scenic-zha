@@ -488,6 +488,42 @@ async def test_evening_lights_sunset_lead_and_empty_zones_event(
     }
 
 
+async def test_evening_lights_minutes_before_sunset_helper_starts_once(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """The helper sets how long before sunset Evening starts: once, and not at the typed offset."""
+    await hass.config.async_set_time_zone("UTC")
+    await hass.config.async_update(latitude=51.5074, longitude=-0.1278)
+    events = _capture_routine_events(hass)
+
+    noon = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
+    freezer.move_to(noon)
+    next_sunset = get_astral_event_next(hass, "sunset", noon)
+    assert next_sunset is not None
+    hass.states.async_set("sun.sun", "above_horizon", {"next_setting": next_sunset.isoformat()})
+    hass.states.async_set("input_number.lead", "30")
+    hass.states.async_set("zone.home", "1")
+
+    await _setup_automation_blueprint(
+        hass,
+        "evening_lights.yaml",
+        {
+            "zones": [],
+            "sunset_offset": {"hours": -1, "minutes": 0, "seconds": 0},
+            "sunset_minutes_helper": "input_number.lead",
+        },
+        automation_id="evening_helper",
+        alias="Evening Helper",
+    )
+
+    # The typed hour-before offset passes without starting anything.
+    await _advance(hass, freezer, next_sunset - timedelta(minutes=31) - noon)
+    assert events == []
+    for _ in range(5):
+        await _advance(hass, freezer, timedelta(minutes=1))
+    assert [e.data["reason"] for e in events] == ["sunset"]
+
+
 async def test_evening_lights_activates_off_zones_only_and_skips_when_away(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
@@ -506,6 +542,7 @@ async def test_evening_lights_activates_off_zones_only_and_skips_when_away(
     hass.states.async_set("sun.sun", "above_horizon", {"next_setting": next_sunset.isoformat()})
     hass.states.async_set("zone.home", "0")
     hass.states.async_set("switch.accent_lamp", STATE_OFF)
+    hass.states.async_set("input_number.fade", "2")  # minutes, overrides the typed 6 s
     hass.states.async_set("switch.holiday_lights", STATE_ON)
     _set_zone(hass, "select.living_scene", "light.living", "living", light_state=STATE_OFF)
     _set_zone(hass, "select.hall_scene", "light.hall", "hall", light_state=STATE_ON)
@@ -522,6 +559,7 @@ async def test_evening_lights_activates_off_zones_only_and_skips_when_away(
             "sunset_offset": {"hours": -1, "minutes": 0, "seconds": 0},
             "only_when_home": True,
             "transition": 6,
+            "fade_in_helper": "input_number.fade",
         },
         automation_id="evening_home_gate",
         alias="Evening Home Gate",
@@ -541,7 +579,7 @@ async def test_evening_lights_activates_off_zones_only_and_skips_when_away(
     assert activate_calls[0].data == {
         ATTR_ENTITY_ID: ["select.living_scene"],
         "scene": "relax",
-        "transition": 6.0,
+        "transition": 120.0,
     }
     assert len(switch_on_calls) == 1
     assert switch_on_calls[0].data == {ATTR_ENTITY_ID: ["switch.accent_lamp"]}
@@ -679,6 +717,40 @@ async def test_coming_home_positive_sunset_offset_dusk_gate(
     assert events[-1].data["reason"] == "arrival"
 
 
+async def test_coming_home_minutes_before_sunset_helper_overrides_offset(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """A helper of 0 minutes opens the dark window at sunset, whatever sunset_offset says."""
+    await hass.config.async_set_time_zone("UTC")
+    events = _capture_routine_events(hass)
+    activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
+
+    freezer.move_to(datetime(2026, 12, 15, 18, 10, 0, tzinfo=UTC))
+    hass.states.async_set("sun.sun", "below_horizon", {"next_setting": "2026-12-16T18:00:00+00:00"})
+    hass.states.async_set("zone.home", "0")
+    hass.states.async_set("input_number.lead", "0")
+    _set_zone(hass, "select.living_scene", "light.living", "living", light_state=STATE_OFF)
+
+    await _setup_automation_blueprint(
+        hass,
+        "coming_home.yaml",
+        {
+            "zones": ["select.living_scene"],
+            "scene": "relax",
+            "sunset_offset": {"hours": 0, "minutes": 30, "seconds": 0},
+            "sunset_minutes_helper": "input_number.lead",
+        },
+        automation_id="coming_home_helper",
+        alias="Coming Home Helper",
+    )
+
+    # 18:10 is before the typed +30 minutes, so only the helper lets this arrival through.
+    hass.states.async_set("zone.home", "1")
+    await _settle()
+    assert len(activate_calls) == 1
+    assert events[-1].data["reason"] == "arrival"
+
+
 async def test_coming_home_manual_trigger_and_empty_zones_event_only(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
@@ -740,6 +812,8 @@ async def test_bedtime_merged_schedule_fades_holds_nightlight_and_emits_events(
     }
     activate_calls = _mock_stateful_activate_scene(hass, scene_map)
 
+    # The helper (30) overrides the typed 60 minutes.
+    hass.states.async_set("input_number.nightlight", "30.0")
     freezer.move_to(start_dt)
     hass.states.async_set("zone.home", "1")
     hass.states.async_set("light.whole_house", STATE_ON)
@@ -781,7 +855,8 @@ async def test_bedtime_merged_schedule_fades_holds_nightlight_and_emits_events(
                 "select.guest_scene",
             ],
             "fade_minutes": 15,
-            "nightlight_minutes": 30,
+            "nightlight_minutes": 60,
+            "nightlight_minutes_helper": "input_number.nightlight",
             "only_when_home": True,
         },
         automation_id="bedtime_house",
