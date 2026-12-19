@@ -117,6 +117,14 @@ class ZhaScenesOptionsFlow(OptionsFlow):
         )
 
     @callback
+    def _zone_lamps(self, zone: ZoneConfig) -> list[Lamp]:
+        """Return a room's lamps; none when ZHA no longer has its group or light."""
+        try:
+            return self._manager.zone_lamps(zone, include_unavailable=True)
+        except HomeAssistantError:
+            return []
+
+    @callback
     def _room_options(self, zones: Iterable[ZoneConfig]) -> list[SelectOptionDict]:
         """Return rooms as selector options, sorted by name."""
         options = [SelectOptionDict(value=z.zone_id, label=self._zone_name(z)) for z in zones]
@@ -194,10 +202,12 @@ class ZhaScenesOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Confirm resetting a room."""
         assert self._zone_id is not None
+        if (zone := self._manager.zones.get(self._zone_id)) is None:
+            return self.async_abort(reason="room_gone")
         return self.async_show_menu(
             step_id="reset_room_ask",
             menu_options=["confirm_reset_room", "default_scenes"],
-            description_placeholders={"room": self._zone_name(self._manager.zones[self._zone_id])},
+            description_placeholders={"room": self._zone_name(zone)},
         )
 
     async def async_step_confirm_reset_room(
@@ -228,11 +238,7 @@ class ZhaScenesOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Choose a room with more than one light."""
-        zones = [
-            zone
-            for zone in self._manager.zones.values()
-            if len(self._manager.zone_lamps(zone, include_unavailable=True)) > 1
-        ]
+        zones = [zone for zone in self._manager.zones.values() if len(self._zone_lamps(zone)) > 1]
         if not zones:
             return self.async_abort(reason="no_matched_rooms")
         if user_input is not None:
@@ -245,8 +251,10 @@ class ZhaScenesOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Choose the lights of a room that always start with the same colour."""
         assert self._zone_id is not None
-        zone = self._manager.zones[self._zone_id]
-        lamps = self._manager.zone_lamps(zone, include_unavailable=True)
+        if (zone := self._manager.zones.get(self._zone_id)) is None or not (
+            lamps := self._zone_lamps(zone)
+        ):
+            return self.async_abort(reason="room_gone")
         ieee_by_entity = {lamp.entity_id: lamp.ieee for lamp in lamps}
         errors: dict[str, str] = {}
         if user_input is not None:

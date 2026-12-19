@@ -799,4 +799,4 @@ async def test_zll_lct015_energize_integration_keeps_scene_active_on_ct_report(
         )
         await hass.async_block_till_done()
         assert manager.zone_record(ZONE_ID).active_key == "energize"
-        assert manager._tracker.zone_state(ZONE_ID) is not None
+        assert manager.zone_expected_on(ZONE_ID)

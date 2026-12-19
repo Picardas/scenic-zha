@@ -11,10 +11,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
-    issue_registry as ir,
 )
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from pytest_homeassistant.common import MockConfigEntry, async_mock_service
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
 from custom_components.zha_scenes.zigbee import async_listen_scene_losses
@@ -44,7 +43,6 @@ async def test_select_lists_and_starts_palettes(
     assert state is not None
     # the standard scenes, then the palettes
     assert state.attributes["options"] == [*STANDARD_NAMES, "custom:a", "custom:b"]
-    async_mock_service(hass, "light", "turn_on")
 
     await hass.services.async_call(
         "select",
@@ -59,7 +57,6 @@ async def test_select_lists_and_starts_palettes(
 async def test_rewrite_scenes_service(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    async_mock_service(hass, "light", "turn_on")
     select = {ATTR_ENTITY_ID: ENTITY_ID, ATTR_OPTION: "custom:a"}
     await hass.services.async_call("select", SERVICE_SELECT_OPTION, select, blocking=True)
     await hass.services.async_call("select", SERVICE_SELECT_OPTION, select, blocking=True)
@@ -73,7 +70,6 @@ async def test_rewrite_scenes_service(
 
 
 async def test_last_palette_is_restored(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
-    async_mock_service(hass, "light", "turn_on")
     await hass.services.async_call(
         "select",
         SERVICE_SELECT_OPTION,
@@ -133,21 +129,16 @@ async def test_setup_drops_legacy_data(
     hass_storage: dict[str, Any],
 ) -> None:
     hass_storage[DOMAIN] = stored_data({"fork_zones": {ZONE_ID: {"dynamic_preference": False}}})
-    entry = make_entry(track_manual_changes=False)
-    issue_id = "routine_missing_scene_automation.evening"
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        issue_id,
-        is_fixable=False,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key="routine_missing_scenes",
+    entry = make_entry(
+        smart_scenes=["natural_light"],
+        smart_scene_schedules={"natural_light": {"key": "natural_light", "slots": []}},
     )
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    assert all("track_manual_changes" not in zone for zone in entry.options[CONF_ZONES])
-    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+    # the per-room 24hr schedules of v0.4.1 and older are dropped; the room keeps the scene
+    assert entry.options[CONF_ZONES][0]["smart_scenes"] == ["natural_light"]
+    assert "smart_scene_schedules" not in entry.options[CONF_ZONES][0]
     # a stored playback preference is ignored: the zone plays
     assert not entry.runtime_data.is_paused(ZONE_ID)
 

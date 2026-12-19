@@ -47,7 +47,7 @@ from .models import (
 )
 from .schedule import ScheduleWindow, current_and_next_slot
 from .tracker import zone_is_definitely_off
-from .zigbee import async_listen_device_announces
+from .zigbee import async_listen_device_announces, send_failed
 
 if TYPE_CHECKING:
     from .manager import ZhaScenesManager
@@ -55,7 +55,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 # closed union of scene kinds a smart scene slot may target
-ALLOWED_SMART_SLOT_KINDS = frozenset({SceneKind.STANDARD, SceneKind.PALETTE, SceneKind.SAVED})
+ALLOWED_SMART_SLOT_KINDS = frozenset({SceneKind.STANDARD, SceneKind.PALETTE})
 
 # single-lamp power-recovery tuning during an active smart scene
 CATCHUP_TRANSITION_SECONDS = 1.0
@@ -89,10 +89,20 @@ class SmartSceneRunner:
         self._recovery_generations: dict[str, int] = {}
         self._stop_epoch = 0
 
+    @property
+    def _closed(self) -> bool:
+        """Return whether the manager closed: then nothing is armed any more."""
+        return self._manager._closed  # noqa: SLF001
+
+    @callback
+    def is_scheduled(self, zone_id: str) -> bool:
+        """Return whether a slot boundary timer or catch-up is armed for `zone_id`."""
+        return zone_id in self._unsub_timers or zone_id in self._unsub_catchups
+
     @callback
     def resolve_schedule(self, zone: ZoneConfig, key: str) -> SmartSceneSchedule:
         """Return the schedule for a smart scene key on `zone`."""
-        schedule = self._manager.resolve_smart_schedule(zone, key)
+        schedule = self._manager.resolve_smart_schedule(key)
         if schedule is None:
             raise KeyError(key)
         return schedule
@@ -122,7 +132,7 @@ class SmartSceneRunner:
         """
         Apply one slot of `smart_key` on `zone`; the caller must hold the zone's lock.
 
-        Enforces the closed slot target union (`STANDARD | PALETTE | SAVED`) before touching any
+        Enforces the closed slot target union (`STANDARD | PALETTE`) before touching any
         lamps and always recalls palette slots statically (`dynamic=False`).
 
         :raises HomeAssistantError: The slot scene is missing, disallowed, or failed to send.
@@ -170,11 +180,7 @@ class SmartSceneRunner:
         try:
             window = self.current_window(zone, smart_key)
         except ValueError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="send_failed",
-                translation_placeholders={"error": str(err)},
-            ) from err
+            raise send_failed(err) from err
         outcome = await self.async_apply_slot(
             zone,
             smart_key,
@@ -185,7 +191,7 @@ class SmartSceneRunner:
             emit_activated=emit_activated,
             lamps=lamps,
         )
-        if self._manager.zone_record(zone.zone_id).active_key != smart_key:
+        if self._closed or self._manager.zone_record(zone.zone_id).active_key != smart_key:
             return outcome
         self._schedule_boundary(zone.zone_id, smart_key, window)
         self._attach_recovery(zone, smart_key)
@@ -553,7 +559,7 @@ class SmartSceneRunner:
         """Arm the next UTC boundary timer for `zone_id`."""
         self._cancel_zone_callbacks(zone_id)
         generation = self._bump_generation(zone_id)
-        if window.next_fire_utc is None or window.next_slot is None:
+        if self._closed or window.next_fire_utc is None or window.next_slot is None:
             return
         epoch = self._stop_epoch
         next_fire_utc = window.next_fire_utc
@@ -582,11 +588,15 @@ class SmartSceneRunner:
         )
 
     @callback
-    def start_lamp(self, zone: ZoneConfig, smart_key: str, ieee: str) -> None:
-        """Arm the next slot boundary of the 24hr Own Scene `smart_key` on lamp `ieee`."""
+    def start_lamp(
+        self, zone: ZoneConfig, smart_key: str, ieee: str, now: datetime | None = None
+    ) -> None:
+        """Arm the slot boundary of the 24hr Own Scene `smart_key` on lamp `ieee` after `now`."""
         self.stop_lamp(ieee)
+        if self._closed:
+            return
         try:
-            window = self.current_window(zone, smart_key)
+            window = self.current_window(zone, smart_key, now)
         except (KeyError, ValueError) as err:
             _LOGGER.warning(
                 "Own Scene %s on lamp %s could not be scheduled: %s", smart_key, ieee, err
@@ -622,9 +632,12 @@ class SmartSceneRunner:
         epoch = self._stop_epoch
         async with manager._locks[zone_id]:  # noqa: SLF001
             own = manager.lamp_scenes.get(ieee)
-            if own is None or (own.zone_id, own.key) != (zone_id, smart_key):
+            if (
+                own is None
+                or (own.zone_id, own.key) != (zone_id, smart_key)
+                or (zone := manager.zones.get(zone_id)) is None
+            ):
                 return
-            zone = manager.zones[zone_id]
             try:
                 slot = self.current_window(zone, smart_key, max(dt_util.utcnow(), fire_utc))
                 all_lamps = manager.zone_lamps(zone)
@@ -641,13 +654,16 @@ class SmartSceneRunner:
                 )
             finally:
                 if self._stop_epoch == epoch and manager.lamp_scenes.get(ieee) == own:
-                    self.start_lamp(zone, smart_key, ieee)
+                    # a timer that fired early must not arm the same boundary again
+                    self.start_lamp(zone, smart_key, ieee, max(dt_util.utcnow(), fire_utc))
 
     @callback
     def _schedule_catchup(self, zone_id: str, smart_key: str, delay: float = 0) -> None:
         """Schedule a cancelable deferred catch-up tick, after setup finishes or a failed tick."""
         self._cancel_zone_callbacks(zone_id)
         generation = self._bump_generation(zone_id)
+        if self._closed:
+            return
         epoch = self._stop_epoch
 
         @callback

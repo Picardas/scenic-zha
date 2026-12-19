@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_mock_service
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.zha_scenes.builtin import STANDARD_SCENES
 from custom_components.zha_scenes.const import (
@@ -39,7 +39,6 @@ from .common import (
     SELECT,
     ZONE_TWO_ID,
     FakeTransport,
-    fake_astral,
     palette,
     setup_two_zones,
 )
@@ -52,7 +51,6 @@ async def test_select_exposes_light_scene_key_and_scene_entities(
     hass: HomeAssistant, loaded: MockConfigEntry
 ) -> None:
     """Select exposes light_entity_id, scene_entities, and language-independent scene_key."""
-    async_mock_service(hass, "light", "turn_on")
 
     assert ATTR_SCENE_ENTITIES in ZoneSceneSelect._unrecorded_attributes
     assert ATTR_SCENE_ENTITIES_BY_NAME in ZoneSceneSelect._unrecorded_attributes
@@ -111,7 +109,6 @@ async def test_scene_key_stays_canonical_under_non_english_locale(
     hass: HomeAssistant, loaded: MockConfigEntry
 ) -> None:
     """scene_key exposes the canonical key even when the select option is translated."""
-    async_mock_service(hass, "light", "turn_on")
     hass.config.language = "nl"
     assert await hass.config_entries.async_reload(loaded.entry_id)
     await hass.async_block_till_done()
@@ -290,7 +287,6 @@ async def test_activate_scene_service_plays_unoffered_and_offered_scenes(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
     """activate_scene plays any library scene on a room even when not offered in its options."""
-    async_mock_service(hass, "light", "turn_on")
 
     # Unoffered built-in palette by display name with dynamic=False and brightness/transition.
     await hass.services.async_call(
@@ -373,7 +369,6 @@ async def test_activate_scene_service_locale_aliases_and_saved_scene_scoping(
     entity_registry: er.EntityRegistry,
 ) -> None:
     """activate_scene resolves translated names, English aliases, and zone-scoped saved scenes."""
-    async_mock_service(hass, "light", "turn_on")
     hass.config.language = "nl"
     entry, z1, z2 = await setup_two_zones(hass, device_registry, entity_registry, FakeTransport())
     manager = entry.runtime_data
@@ -399,7 +394,6 @@ async def test_activate_scene_service_locale_aliases_and_saved_scene_scoping(
             f"{INTEGRATION}.manager.async_zone_lamps",
             side_effect=lambda _hass, zone, **_kwargs: z1 if zone.group_id == GROUP else z2,
         ),
-        patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral),
     ):
         await hass.services.async_call(
             DOMAIN,

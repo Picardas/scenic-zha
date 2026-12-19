@@ -1,16 +1,26 @@
 """The activation lifecycle: zone records, activation outcomes, clearing and restoring zones."""
 
-from unittest.mock import AsyncMock
+import asyncio
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+import json
+from typing import Literal
+from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_mock_service
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 
 from custom_components.zha_scenes.const import DOMAIN, SIGNAL_ZONE_ACTIVATED
 from custom_components.zha_scenes.engine import TransportError
 from custom_components.zha_scenes.manager import (
+    SAVE_DELAY,
     STORE_KEY_ZONES,
     OfferedScene,
     ZhaScenesManager,
@@ -21,8 +31,16 @@ from custom_components.zha_scenes.models import (
     SceneKind,
 )
 
-from .common import SELECT, FakeTransport, capture_signal, lamp, palette, stored_data
-from .conftest import ZONE_ID
+from .common import (
+    SELECT,
+    FakeTransport,
+    capture_signal,
+    gated_group_command,
+    lamp,
+    palette,
+    stored_data,
+)
+from .conftest import INTEGRATION, ZONE_ID
 
 
 @pytest.mark.usefixtures("zha")
@@ -41,7 +59,6 @@ async def test_zone_records_are_stored_without_defaults(
     assert STORE_KEY_ZONES not in hass_storage[DOMAIN]["data"]
     assert manager.zone_record("9999").is_default()
 
-    async_mock_service(hass, "light", "turn_on")
     await manager.async_activate(ZONE_ID, "custom:a", brightness=200)
     await manager.async_save()
     assert hass_storage[DOMAIN]["minor_version"] == 2
@@ -94,7 +111,6 @@ async def test_owned_start_records_the_owner_without_signal(
 ) -> None:
     manager = await ZhaScenesManager.async_load(hass, entry)
     manager.async_update_palettes([palette()])
-    async_mock_service(hass, "light", "turn_on")
     signals = capture_signal(hass, SIGNAL_ZONE_ACTIVATED.format(ZONE_ID))
     transport.answers[lamp(2).ieee] = [None]
 
@@ -132,7 +148,6 @@ async def test_activation_hooks_clean_up_on_transport_errors(
 ) -> None:
     manager = await ZhaScenesManager.async_load(hass, entry)
     manager.async_update_palettes([palette("custom:a"), palette("custom:b")])
-    async_mock_service(hass, "light", "turn_on")
     await manager.async_activate(ZONE_ID, "custom:a")
     before_record = manager.zone_record(ZONE_ID).to_dict()
     signals = capture_signal(hass, SIGNAL_ZONE_ACTIVATED.format(ZONE_ID))
@@ -185,3 +200,52 @@ async def test_zone_scenes_are_ordered_with_unique_labels(
         "Evening (palette)",
         "Rolling hills",
     ]
+
+
+@pytest.mark.usefixtures("zha", "group_device")
+@pytest.mark.parametrize("drained", [True, False], ids=["start ends meanwhile", "start outlives"])
+async def test_reload_during_a_start_leaves_no_manager_running(
+    hass: HomeAssistant,
+    make_entry: Callable[..., MockConfigEntry],
+    transport: FakeTransport,
+    hass_storage: dict,
+    freezer: FrozenDateTimeFactory,
+    drained: bool,
+) -> None:
+    freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
+    entry = make_entry(smart_scenes=["natural_light"])
+    with (
+        patch(f"{INTEGRATION}.manager.SHUTDOWN_DRAIN", 10 if drained else 0),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        old = entry.runtime_data
+        async with gated_group_command(transport) as (entered, gate):
+
+            class _Lock(asyncio.Lock):
+                """A zone lock that lets the start go on once the shutdown waits for it."""
+
+                async def acquire(self) -> Literal[True]:
+                    if drained and self.locked():
+                        gate.set()
+                    return await super().acquire()
+
+            old._locks[ZONE_ID] = _Lock()
+            start = hass.async_create_task(old.async_activate(ZONE_ID, "natural_light"))
+            await entered.wait()
+            assert await hass.config_entries.async_reload(entry.entry_id)
+            gate.set()
+            await start
+        new = entry.runtime_data
+        new.async_update_palettes([palette("custom:new")])
+        await new.async_save()
+        freezer.tick(timedelta(seconds=SAVE_DELAY + 1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    # the old manager saved, watched and armed nothing after it closed
+    assert "custom:new" in json.dumps(hass_storage[DOMAIN]["data"]["palettes"])
+    assert not old.zone_expected_on(ZONE_ID)
+    assert not old._smart_scenes.is_scheduled(ZONE_ID)
+    # a start that ended while the entry unloaded carries over to the new manager
+    assert new.zone_record(ZONE_ID).active_key == ("natural_light" if drained else None)
+    assert new._smart_scenes.is_scheduled(ZONE_ID) is drained

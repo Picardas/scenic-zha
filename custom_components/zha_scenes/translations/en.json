@@ -97,7 +97,8 @@
     "abort": {
       "not_loaded": "The integration is not running.",
       "no_color_temperature_lights": "There are no ZHA lights with colour temperature.",
-      "no_matched_rooms": "No room has more than one light."
+      "no_matched_rooms": "No room has more than one light.",
+      "room_gone": "This room no longer exists."
     }
   },
   "entity": {
@@ -644,6 +645,9 @@
     "switch": {
       "dynamic_playback": {
         "name": "Dynamic playback"
+      },
+      "recolour_light_cards": {
+        "name": "Recolour Home Assistant light cards"
       }
     }
   },
@@ -674,6 +678,9 @@
     },
     "no_own_scene": {
       "message": "This light has no moving scene of its own to pause or play."
+    },
+    "nothing_for_light": {
+      "message": "{scene} has nothing for this light."
     }
   },
   "services": {

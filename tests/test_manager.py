@@ -24,12 +24,14 @@ from custom_components.zha_scenes.models import (
 from custom_components.zha_scenes.protocol import (
     CMD_ADD_HUE_SCENE,
     CMD_ENHANCED_ADD_SCENE,
+    CMD_REMOVE_SCENE,
     GradientSceneContent,
     SceneContent,
     StaticSceneContent,
     add_scene_payload,
     dynamic_palette_payload,
     gradient_scene_payload,
+    remove_scene_payload,
 )
 
 from .common import (
@@ -266,7 +268,6 @@ async def test_deleting_palette_mid_activation_does_not_leave_dangling_active_sc
     """Deleting a palette while activation awaits the engine clears instead of recording it."""
     manager = await ZhaScenesManager.async_load(hass, entry)
     manager.async_update_palettes([palette("custom:a")])
-    async_mock_service(hass, "light", "turn_on")
 
     activated = capture_signal(hass, SIGNAL_ZONE_ACTIVATED.format(ZONE_ID))
     reached = asyncio.Event()
@@ -290,12 +291,29 @@ async def test_deleting_palette_mid_activation_does_not_leave_dangling_active_sc
 
 
 @pytest.mark.usefixtures("zha")
+async def test_deleting_palette_frees_its_slot_and_removes_its_scene(
+    hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
+) -> None:
+    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager.async_update_palettes([palette("custom:a")])
+    await manager.async_activate(ZONE_ID, "custom:a")
+    transport.requests.clear()
+
+    manager.async_delete_custom_palette("custom:a")
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert manager._cache.slot(ZONE_ID, "custom:a") is None
+    assert sorted(transport.requests) == sorted(
+        (lamp(n).ieee, CMD_REMOVE_SCENE, remove_scene_payload(0, 0x80)) for n in (1, 2)
+    )
+
+
+@pytest.mark.usefixtures("zha")
 async def test_library_and_cache_are_stored(
     hass: HomeAssistant, entry: MockConfigEntry, hass_storage: dict
 ) -> None:
     manager = await ZhaScenesManager.async_load(hass, entry)
     manager.async_update_palettes([palette()])
-    async_mock_service(hass, "light", "turn_on")
     await manager.async_activate(ZONE_ID, "custom:a")
     await manager.async_save()
 

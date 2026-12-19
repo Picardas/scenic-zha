@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 import json
+from typing import Any
 from unittest.mock import patch
 
 from homeassistant.config_entries import SOURCE_USER
@@ -9,6 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import (
     FlowResultType,
 )
+from homeassistant.exceptions import HomeAssistantError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 
@@ -25,6 +27,7 @@ from custom_components.zha_scenes.const import (
 from custom_components.zha_scenes.manager import zone_stored_scene_ids
 from custom_components.zha_scenes.models import (
     DEFAULT_ZONE_SCENES,
+    Lamp,
     LampKind,
     ZoneConfig,
 )
@@ -176,7 +179,18 @@ async def test_matched_lights(hass: HomeAssistant, loaded: MockConfigEntry) -> N
     # a room with one light has nothing to match
     single = ZoneConfig(group_id=None, ieee=lamp(1).ieee, entity_id="light.lamp_01")
     manager.zones[single.zone_id] = single
-    result = await _menu(hass, loaded, "matched_lights")
+    # a dormant room, whose ZHA group is gone, is left out
+    dormant = ZoneConfig(group_id=GROUP + 1, entity_id="light.gone")
+    manager.zones[dormant.zone_id] = dormant
+    zone_lamps = manager.zone_lamps
+
+    def _zone_lamps(zone: ZoneConfig, **kwargs: Any) -> list[Lamp]:
+        if zone is dormant:
+            raise HomeAssistantError("group gone")
+        return zone_lamps(zone, **kwargs)
+
+    with patch.object(manager, "zone_lamps", side_effect=_zone_lamps):
+        result = await _menu(hass, loaded, "matched_lights")
     assert [o["value"] for o in schema_field(result, "room").config["options"]] == [ZONE_ID]
 
     result = await _flow_steps(result, hass, {"room": ZONE_ID})
@@ -203,6 +217,15 @@ async def test_matched_lights(hass: HomeAssistant, loaded: MockConfigEntry) -> N
     result = await _flow_steps(result, hass, {"lights": []})
     assert result["step_id"] == "init"
     assert manager.zones[ZONE_ID].clusters == []
+
+    # a room removed while the flow is open ends it
+    result = await _menu(hass, loaded, "matched_lights")
+    result = await _flow_steps(result, hass, {"room": ZONE_ID})
+    zone = manager.zones.pop(ZONE_ID)
+    result = await _flow_steps(result, hass, {"lights": []})
+    manager.zones[ZONE_ID] = zone
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "room_gone"
 
 
 async def _menu(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> dict:

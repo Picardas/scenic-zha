@@ -144,6 +144,12 @@ desktop the overview sits on the left and the open room on the right.
   automations aren't offered: they show under their room's **Accessories**.
 - **Light card for any dashboard:** add the **ZHA Scenes light** card (`custom:zha-scenes-light-card`) from
   the Lovelace card picker to place a single room's bar and scenes on any view.
+- **Same colours in Home Assistant's own cards:** turn on the **Recolour Home Assistant light cards** switch
+  (on the ZHA Scenes integration page, under Configuration) to show lights in Home Assistant's tile cards
+  and in the brightness slider of a light's dialog with the dashboard's colours: whites tinted by temperature
+  instead of grey, and similar oranges spread apart. It is off by default. A tile with its own colour set
+  keeps it, and if a Home Assistant update changes how it colours lights, the cards go back to Home
+  Assistant's own colours by themselves.
 
 The standalone Automations card (`custom:zha-scenes-automations`) is removed; use overview **Edit** to link
 your automations and scripts instead.

@@ -1,0 +1,310 @@
+// Tests for the dashboard script's helpers, with stand-ins for the browser.
+// Run from the repo root: `node tests/js/test_frontend.js`, or on a Mac without node:
+// /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc tests/js/test_frontend.js
+
+const out = typeof print === "function" ? print : (text) => console.log(text);
+const read = typeof readFile === "function"
+  ? readFile
+  : (path) => require("fs").readFileSync(require("path").join(__dirname, "../..", path), "utf8");
+
+// ---- Browser stand-ins -------------------------------------------------------
+
+let onPage = []; // what document.querySelectorAll finds
+const fakeElement = (tag) => ({
+  localName: tag,
+  children: [],
+  append(...kids) { this.children.push(...kids.flat()); },
+  replaceChildren(...kids) { this.children = kids; },
+  setAttribute() {},
+  addEventListener() {},
+});
+
+// A customElements registry whose whenDefined resolves on define, as the browser's does.
+function registry() {
+  const classes = new Map();
+  const waits = new Map();
+  return {
+    get: (tag) => classes.get(tag),
+    define(tag, cls) {
+      classes.set(tag, cls);
+      waits.get(tag)?.();
+    },
+    whenDefined: (tag) => (classes.has(tag) ? Promise.resolve() : new Promise((resolve) => waits.set(tag, resolve))),
+  };
+}
+
+Object.assign(globalThis, {
+  window: globalThis,
+  zhaScenesRecolourFollowing: true, // don't start the page's background tasks
+  zhaScenesAddingDashboard: true,
+  HTMLElement: class {},
+  customElements: registry(),
+  document: { createElement: fakeElement, querySelector: () => null, querySelectorAll: () => onPage },
+  __zhaScenesTest: {},
+});
+globalThis.console ??= { log: out, warn() {}, error() {} };
+globalThis.clearTimeout ??= () => {}; // jsc has setTimeout only
+globalThis.queueMicrotask ??= (fn) => Promise.resolve().then(fn); // nor queueMicrotask
+
+(0, eval)(read("custom_components/zha_scenes/frontend/zha-scenes.js"));
+const T = globalThis.__zhaScenesTest;
+
+// ---- Runner ------------------------------------------------------------------
+
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+const flush = async () => { for (let i = 0; i < 10; i++) await null; };
+function check(ok, message) {
+  if (!ok) throw new Error(message);
+}
+const equal = (a, b, what) => check(JSON.stringify(a) === JSON.stringify(b), `${what}: ${JSON.stringify(a)} != ${JSON.stringify(b)}`);
+
+const shownHue = (h) => T.rgbToHsv(T.shownColour(T.hsvToRgb(h, 1, 255)))[0];
+const toHex = (rgb) => `#${rgb.map((n) => n.toString(16).padStart(2, "0")).join("")}`;
+
+// ---- Colours -----------------------------------------------------------------
+
+test("rgbToHsv and hsvToRgb round trip", () => {
+  for (const rgb of [[255, 0, 0], [255, 128, 0], [10, 200, 90], [40, 40, 220], [128, 128, 128]]) {
+    const [h, s, v] = T.rgbToHsv(rgb);
+    equal(T.hsvToRgb(h, s, v), rgb, `round trip of ${rgb}`);
+  }
+  equal(T.rgbToHsv([255, 255, 0]), [60, 1, 255], "yellow");
+});
+
+test("shownColour keeps red red and yellow yellow", () => {
+  check(shownHue(0) < 1, `red shows at hue ${shownHue(0)}`);
+  check(Math.abs(shownHue(60) - 60) < 1, `yellow shows at hue ${shownHue(60)}`);
+  check(Math.abs(shownHue(30) - 30) < 1, `orange shows at hue ${shownHue(30)}`);
+});
+
+test("shownColour spreads oranges along a smooth, rising curve", () => {
+  for (let h = 1; h <= 70; h++) check(shownHue(h) >= shownHue(h - 1), `hue ${h} shows below hue ${h - 1}`);
+  check(Math.abs(shownHue(61) - shownHue(60)) < 3, "a jump between hues 60 and 61");
+  check(shownHue(40) - shownHue(20) > 30, "oranges 20 and 40 aren't spread apart");
+});
+
+test("an effect's stops show as they are (raw)", () => {
+  const { stops } = T.effectStops({ kind: "effect", key: "candle", rgb_colors: [[255, 120, 20]] });
+  const look = T.sceneLook(stops, { raw: true });
+  for (const stop of stops) check(look["--swatch"].includes(`rgb(${stop})`), `stop ${stop} changed`);
+});
+
+// ---- Routine controls ------------------------------------------------------------
+
+test("a switch is a toggle control and is kept on save", () => {
+  equal(T.controlWidgetKind("switch.reading_plug", { state: "on" }), "toggle", "switch kind");
+  const sent = [];
+  T.setAutomations({ callWS: async (msg) => sent.push(msg) }, [
+    { entity_id: "script.goodnight", controls: ["switch.reading_plug", "input_boolean.wake_auto_off"] },
+  ]);
+  equal(sent[0].automations, [{ entity_id: "script.goodnight", controls: ["switch.reading_plug", "input_boolean.wake_auto_off"] }], "saved");
+});
+
+// ---- Scene editor ----------------------------------------------------------------
+
+test("changing a scene's colour or brightness clears its white point", () => {
+  const find = (node, type) => (node.type === type ? node : node.children?.map((c) => find(c, type)).find(Boolean));
+  for (const [type, value] of [["color", "#00ff00"], ["range", "100"]]) {
+    const scene = {
+      key: "custom:1", source: "custom", kind: "palette", name: "Night", rgb_colors: [[255, 140, 40]], brightness: [10],
+      color_temperature: { kelvin: 2200, brightness: 10 },
+    };
+    const editor = new T.SceneEditor({}, { zone_id: "9" }, scene, null, null);
+    equal(editor.previewMessage().color_temperature, { kelvin: 2200, brightness: 10 }, "untouched");
+    Object.assign(editor, { body: fakeElement("div"), saveBtn: {}, buttons: [] });
+    editor.render();
+    find(editor.body, type).oninput({ target: { value } });
+    let saved = null;
+    editor.send = (msg) => (saved = msg);
+    editor.save();
+    check(editor.previewMessage().color_temperature === null, `${type}: the preview keeps the old white point`);
+    check(saved.color_temperature === null && "color_temperature" in saved, `${type}: save keeps the old white point`);
+  }
+});
+
+// ---- Recolouring Home Assistant's light cards --------------------------------------
+
+const TILE = "hui-tile-card";
+const SLIDER = "ha-state-control-light-brightness";
+const RED = [255, 0, 0];
+const HA_RED = "#ff0000"; // Home Assistant's own colour for RED
+
+class LitStub {
+  updated() {}
+  requestUpdate() { this.requests = (this.requests || 0) + 1; }
+}
+const styled = (values) => ({
+  values,
+  style: { getPropertyValue: (p) => values[p] ?? "", setProperty: (p, v) => { values[p] = v; } },
+});
+const shadow = (node) => ({ querySelector: () => node, querySelectorAll: () => [] });
+
+// A fresh page: its own registry and tile and slider classes. `late`: the slider isn't defined yet.
+function freshPage({ late = false } = {}) {
+  globalThis.customElements = registry();
+  onPage = [];
+  const Tile = class extends LitStub {};
+  const Slider = class extends LitStub {};
+  customElements.define(TILE, Tile);
+  if (!late) customElements.define(SLIDER, Slider);
+  return { Tile, Slider };
+}
+function tile(Tile, value, config = {}) {
+  const node = styled({ "--tile-color": value });
+  const el = Object.assign(new Tile(), {
+    _config: { entity: "light.x", ...config },
+    hass: { states: { "light.x": { attributes: { rgb_color: RED } } } },
+    shadowRoot: shadow(node),
+  });
+  return { el, node: node.values };
+}
+function slider(Slider, values) {
+  const node = styled(values);
+  const el = Object.assign(new Slider(), { localName: SLIDER, stateObj: { attributes: { rgb_color: RED } }, shadowRoot: shadow(node) });
+  return { el, node: node.values };
+}
+const recolour = (opts = {}) => T.createLightRecolour({ colour: T.shownColour, log: { warn() {} }, ...opts });
+const OURS = toHex(T.shownColour(RED));
+
+test("recolours Home Assistant's colour, and puts it back when turned off", () => {
+  const { Tile } = freshPage();
+  const own = Tile.prototype.updated;
+  const r = recolour();
+  r.enable();
+  const { el, node } = tile(Tile, HA_RED);
+  el.updated();
+  equal(node["--tile-color"], OURS, "recoloured");
+  r.disable();
+  equal(node["--tile-color"], HA_RED, "restored");
+  check(Tile.prototype.updated === own, "updated() still wrapped");
+});
+
+test("leaves a card's own colour and unknown values alone", () => {
+  const { Tile } = freshPage();
+  recolour().enable();
+  const custom = tile(Tile, "#123456", { color: "teal" });
+  const variable = tile(Tile, "var(--state-light-active-color)");
+  custom.el.updated();
+  variable.el.updated();
+  equal(custom.node["--tile-color"], "#123456", "custom colour");
+  equal(variable.node["--tile-color"], "var(--state-light-active-color)", "variable");
+});
+
+test("backs off after a streak of colours it doesn't know", () => {
+  const { Tile } = freshPage();
+  const r = recolour({ maxMissStreak: 3 });
+  r.enable();
+  const ours = tile(Tile, HA_RED);
+  ours.el.updated();
+  const odd = tile(Tile, "#00ff00");
+  for (let i = 0; i < 3; i++) odd.el.updated();
+  check(r.status().backedOff, "not backed off");
+  equal(ours.node["--tile-color"], HA_RED, "ours restored");
+});
+
+test("backing off on the slider's first colour leaves the second alone", () => {
+  const { Slider } = freshPage();
+  const r = recolour({ maxMissStreak: 1 });
+  r.enable();
+  const { el, node } = slider(Slider, { "--control-slider-color": "#123456", "--control-slider-background": HA_RED });
+  el.updated();
+  check(r.status().backedOff, "not backed off");
+  equal(node["--control-slider-background"], HA_RED, "second colour");
+});
+
+test("turning off and on again under another script's wrapper doesn't wrap twice", () => {
+  const { Tile } = freshPage();
+  const r = recolour();
+  r.enable();
+  const ours = Tile.prototype.updated;
+  const theirs = function (...args) { return ours.apply(this, args); };
+  Tile.prototype.updated = theirs;
+  r.disable();
+  r.enable();
+  check(Tile.prototype.updated === theirs, "wrapped again on top of the other script");
+  const { el, node } = tile(Tile, HA_RED);
+  el.updated();
+  equal(node["--tile-color"], OURS, "recoloured through the other wrapper");
+});
+
+test("a slider defined late re-renders at once", async () => {
+  const { Slider } = freshPage({ late: true });
+  recolour().enable();
+  const { el } = slider(Slider, { "--control-slider-color": HA_RED });
+  onPage = [el];
+  customElements.define(SLIDER, Slider);
+  await flush();
+  check(el.requests === 1, `requestUpdate called ${el.requests ?? 0} times`);
+});
+
+// ---- Shared settings and the setup -------------------------------------------------
+
+test("the last card gone unsubscribes, and the next one subscribes afresh", async () => {
+  let subscribed = 0;
+  let unsubscribed = 0;
+  const hass = { connection: { subscribeMessage: async () => { subscribed++; return () => { unsubscribed++; }; } } };
+  const card = { _sharedChanged() {} };
+  T.watchShared(hass, card);
+  await flush();
+  T.unwatchShared(card);
+  await flush();
+  check(subscribed === 1 && unsubscribed === 1, `subscribed ${subscribed}, unsubscribed ${unsubscribed}`);
+  T.watchShared(hass, card);
+  await flush();
+  check(subscribed === 2, "not subscribed again");
+  T.unwatchShared(card);
+  await flush();
+});
+
+test("a renamed or added room loads the setup afresh for open cards", async () => {
+  let asked = 0;
+  const zone = { zone_id: 1, light_entity_id: "light.living", lamps: [{ entity_id: "light.a" }] };
+  const hass = (name) => ({
+    states: { "light.living": { attributes: { friendly_name: name } } },
+    callWS: async () => { asked++; return { zones: [zone] }; },
+  });
+  await T.loadSetup(hass("Living"), true);
+  const card = { changed: 0, _sharedChanged() { this.changed++; } };
+  T.shared.cards.add(card);
+  T.checkRooms(hass("Living"));
+  await flush();
+  check(asked === 1 && card.changed === 0, "loaded again with nothing changed");
+  T.checkRooms(hass("Lounge"));
+  await flush();
+  check(asked === 2 && card.changed === 1, `renamed: asked ${asked}, cards told ${card.changed}`);
+  T.shared.data = { zone_scenes: { 1: [], 2: [] } };
+  T.checkRooms();
+  await flush();
+  check(asked === 3, "a new room didn't load the setup");
+  T.shared.cards.delete(card);
+  T.shared.data = null;
+});
+
+// ---- Run ---------------------------------------------------------------------
+
+let failed = 0;
+let finished = false;
+const run = (async () => {
+  for (const [name, fn] of tests) {
+    try {
+      await fn();
+      out(`ok   ${name}`);
+    } catch (err) {
+      failed++;
+      out(`FAIL ${name}: ${err?.message ?? err}`);
+    }
+  }
+  finished = true;
+})();
+
+function report() {
+  if (!finished) failed++;
+  out(`${tests.length - failed} passed, ${failed} failed${finished ? "" : " (did not finish)"}`);
+  if (failed && typeof process !== "undefined") process.exitCode = 1;
+  else if (failed) throw new Error("frontend tests failed");
+}
+if (typeof drainMicrotasks === "function") { // jsc: run the queued promises now
+  drainMicrotasks();
+  report();
+} else run.then(report);

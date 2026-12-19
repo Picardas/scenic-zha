@@ -30,17 +30,15 @@ PARALLEL_UPDATES = 0
 @callback
 def _sync_scene_area(
     registry: er.EntityRegistry,
-    manager: ZhaScenesManager,
     synced_areas: dict[str, str | None],
     entity_id: str,
-    zone: ZoneConfig,
+    target: str | None,
 ) -> None:
-    """Keep a scene entity's area aligned with its zone unless manually overridden."""
+    """Keep a scene entity's area at its zone's area `target` unless manually overridden."""
     entity_entry = registry.async_get(entity_id)
     if entity_entry is None:
         return
     uid = entity_entry.unique_id
-    target = manager.zone_area_id(zone)
     if entity_entry.area_id is None:
         if target is not None:
             registry.async_update_entity(entity_id, area_id=target)
@@ -66,9 +64,10 @@ def _register_area_sync(
 
     @callback
     def _sync_live_scene_areas() -> None:
+        areas = {zone_id: manager.zone_area_id(zone) for zone_id, zone in manager.zones.items()}
         for scene in entities.values():
-            if scene.entity_id and (current_zone := manager.zones.get(scene.zone_id)) is not None:
-                _sync_scene_area(registry, manager, synced_areas, scene.entity_id, current_zone)
+            if scene.entity_id and scene.zone_id in areas:
+                _sync_scene_area(registry, synced_areas, scene.entity_id, areas[scene.zone_id])
 
     @callback
     def _handle_entity_registry_updated(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
@@ -108,7 +107,7 @@ async def async_setup_entry(
     @callback
     def _sync_added_scene_area(zone_id: str, entity_id: str) -> None:
         if (current_zone := manager.zones.get(zone_id)) is not None:
-            _sync_scene_area(registry, manager, synced_areas, entity_id, current_zone)
+            _sync_scene_area(registry, synced_areas, entity_id, manager.zone_area_id(current_zone))
 
     @callback
     def async_sync_entities() -> None:

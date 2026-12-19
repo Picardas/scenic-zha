@@ -101,6 +101,30 @@ async def test_capture_stores_the_lamp_states_and_offers_the_scene(
     assert options[8:] == ["Cool bright", "Daylight bright", "Evening", "custom:a", "custom:b"]
 
 
+@pytest.mark.parametrize(
+    ("attributes", "stored"),
+    [
+        # a lamp that just rejoined reports no brightness or colour yet
+        (
+            {"brightness": None, "color_mode": "color_temp", "color_temp_kelvin": None},
+            {"on": True, "level": 254},
+        ),
+        ({"brightness": 0, "color_mode": "xy", "xy_color": None}, {"on": True, "level": 1}),
+    ],
+)
+async def test_capture_of_a_lamp_without_brightness_or_colour(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    attributes: dict[str, Any],
+    stored: dict[str, Any],
+) -> None:
+    hass.states.async_set(HUE_COLOR.entity_id, "on", attributes)
+    await _capture(hass, loaded, "Evening")
+
+    (scene,) = loaded.options[CONF_ZONES][0]["captured_scenes"]
+    assert scene["lamps"][HUE_COLOR.ieee] == stored
+
+
 async def test_first_activation_stores_the_scene_then_recalls_it(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
@@ -272,10 +296,10 @@ async def test_delete_removes_the_scene_from_the_lamps(
     entity_registry: er.EntityRegistry,
 ) -> None:
     await _capture(hass, loaded, "Evening")
-    async_mock_service(hass, "light", "turn_on")
     await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE}, blocking=True)
     transport.requests.clear()
 
+    transport.answers[HUE_WHITE.ieee] = [None]  # misses the removal
     await _edit(hass, loaded, "Evening", {"name": "Evening", "delete": True})
 
     assert loaded.options[CONF_ZONES][0]["captured_scenes"] == []
@@ -287,16 +311,24 @@ async def test_delete_removes_the_scene_from_the_lamps(
         for dimmable in DIMMABLE
     ]
 
-    # the id is free again and the lamps are known to have no scene under it
+    # the id is free again; a lamp that missed the removal and is not in the new scene gets
+    # the removal at its first recall, so the groupcast cannot recall the old scene on it
     transport.requests.clear()
+    hass.states.async_set(HUE_WHITE.entity_id, "unavailable")
     await _capture(hass, loaded, "Morning")
+    hass.states.async_set(HUE_WHITE.entity_id, *STATES[HUE_WHITE])
     assert loaded.options[CONF_ZONES][0]["captured_scenes"][0]["scene_id"] == 0x20
     await hass.services.async_call(
         "scene", "turn_on", {ATTR_ENTITY_ID: "scene.zone_group_morning"}, blocking=True
     )
     assert {
         ieee for ieee, command, _ in transport.requests if command == CMD_ENHANCED_ADD_SCENE
-    } == {dimmable.ieee for dimmable in DIMMABLE}
+    } == {dimmable.ieee for dimmable in DIMMABLE if dimmable != HUE_WHITE}
+    assert (
+        HUE_WHITE.ieee,
+        CMD_REMOVE_SCENE,
+        remove_scene_payload(GROUP, 0x20),
+    ) in transport.requests
 
 
 async def test_saved_scenes_get_the_lowest_free_id(
@@ -319,7 +351,6 @@ async def test_forgotten_saved_scene_is_written_at_the_next_activation(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
     await _capture(hass, loaded, "Evening")
-    async_mock_service(hass, "light", "turn_on")
     await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE}, blocking=True)
     transport.requests.clear()
 

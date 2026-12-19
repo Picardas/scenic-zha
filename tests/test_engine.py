@@ -386,6 +386,21 @@ async def test_insufficient_space_without_slot_to_evict_fails_the_lamp() -> None
     assert len(transport.groupcasts) == 1
 
 
+async def test_insufficient_space_evicts_a_slot_of_another_zone_the_lamp_stores() -> None:
+    transport, cache, engine = make_engine()
+    await engine.async_start(OTHER_ZONE, palette("custom:a"), [(lamp(1), CONTENT_A)], speed=0.5)
+    transport.requests.clear()
+
+    # the lamp is full of the other zone's scenes; this zone has no slot to free
+    transport.answers[lamp(1).ieee] = [STATUS_INSUFFICIENT_SPACE]
+    failed = await engine.async_start(ZONE, palette("custom:b"), [(lamp(1), CONTENT_B)], speed=0.5)
+
+    assert failed == []
+    assert (lamp(1).ieee, CMD_REMOVE_SCENE, remove_scene_payload(0, 0x80)) in transport.requests
+    assert cache.slot(OTHER_ZONE.zone_id, "custom:a") is None
+    assert cache.stored(lamp(1).ieee, 0, cache.slot(ZONE.zone_id, "custom:b")) == CONTENT_B
+
+
 async def test_unreachable_lamp_fails_and_is_retried_next_time() -> None:
     transport, cache, engine = make_engine()
     transport.answers[lamp(1).ieee] = [None]
@@ -839,6 +854,20 @@ async def test_lamp_that_could_not_be_set_stores_nothing() -> None:
     assert [command for _, command, _ in transport.requests] == [CMD_ENHANCED_ADD_SCENE]
     assert cache.stored(OTHER.ieee, GROUP, 15) is None
     assert setter.calls == [(OTHER.ieee, WHITE, 0, 1), (OTHER.ieee, WHITE, 4, 1)]
+
+
+async def test_lamp_that_could_not_store_its_state_is_set_instead_of_recalled() -> None:
+    transport, cache, engine = make_engine()
+    setter = Setter(transport)
+    transport.answers[OTHER.ieee] = [STATUS_SUCCESS, STATUS_INSUFFICIENT_SPACE]  # the store fails
+    await engine.async_recall(ZONE, 15, [(OTHER, WHITE)], setter, brightness=50, groupcast=False)
+
+    # set to the scene to store it, then set again at the brightness instead of a recall of
+    # its empty scene
+    assert setter.calls == [(OTHER.ieee, WHITE, 0, 1), (OTHER.ieee, replace(WHITE, level=50), 4, 2)]
+    assert cache.stored(OTHER.ieee, GROUP, 15) is None
+    assert transport.commands == []
+    assert OTHER.ieee not in transport.assumed
 
 
 def test_forget_scenes_of_a_group() -> None:

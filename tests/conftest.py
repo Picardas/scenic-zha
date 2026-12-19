@@ -1,33 +1,67 @@
 """Fixtures for ZHA Scenes."""
 
 from collections.abc import AsyncIterator, Callable, Generator
+from pathlib import Path
+import shutil
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, UrlManager
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
+from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, MockUser
+from pytest_homeassistant.common import MockConfigEntry, MockUser, async_mock_service
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from custom_components.zha_scenes import engine as engine_module
 from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
 from custom_components.zha_scenes.models import Lamp, LampKind, ZoneConfig
 
-from .common import GROUP, INTEGRATION, FakeTransport, lamp, palette, ws_token
+from .common import (
+    AUTO_BP_DIR,
+    GROUP,
+    INTEGRATION,
+    FakeTransport,
+    fake_astral,
+    lamp,
+    palette,
+    ws_token,
+)
 
 ZONE_ID = str(GROUP)
+
+
+@pytest.fixture
+def hass_config_dir(hass_tmp_config_dir: str) -> str:
+    """Use a temporary configuration directory, holding the Tap Dial blueprint."""
+    target = Path(hass_tmp_config_dir, "blueprints", "automation", DOMAIN, "tap_dial.yaml")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(AUTO_BP_DIR / "tap_dial.yaml", target)
+    return hass_tmp_config_dir
 
 
 @pytest.fixture(autouse=True)
 def no_settle(monkeypatch: pytest.MonkeyPatch) -> None:
     """Do not sleep during Store Scene settle delays."""
     monkeypatch.setattr(engine_module, "SETTLE_TIME", 0)
+
+
+@pytest.fixture(autouse=True)
+async def utc_and_lights(hass: HomeAssistant) -> None:
+    """Run in UTC, with a light.turn_on that only records its calls."""
+    await hass.config.async_set_time_zone("UTC")
+    async_mock_service(hass, "light", SERVICE_TURN_ON)
+
+
+@pytest.fixture(autouse=True)
+def fake_sun() -> Generator[None]:
+    """Give every day a 06:00 sunrise and an 18:00 sunset, UTC."""
+    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
+        yield
 
 
 @pytest.fixture(autouse=True)

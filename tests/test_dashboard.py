@@ -26,6 +26,7 @@ from custom_components.zha_scenes.const import (
     CONF_USE_DASHBOARD,
     CONF_ZONES,
     DOMAIN,
+    SIGNAL_PLAYBACK_UPDATED,
     SIGNAL_SMART_SCENE_SLOT,
 )
 from custom_components.zha_scenes.manager import STORE_KEY_DASHBOARD
@@ -38,21 +39,18 @@ from custom_components.zha_scenes.models import (
     Palette,
     PaletteSource,
     SceneKind,
-    SmartSceneSchedule,
-    SmartSceneSlot,
-    TimeSlotKind,
     ZoneConfig,
 )
 
 from .common import (
     FakeTransport,
     call_ws,
-    fake_astral,
     lamp,
     palette,
     stored_data,
     subscribed,
     ws_events,
+    ws_pushed,
 )
 from .conftest import GROUP, INTEGRATION, ZONE_ID
 
@@ -314,7 +312,9 @@ async def test_config_umbrella_detection_subset(
     area_registry: ar.AreaRegistry,
     transport: FakeTransport,
 ) -> None:
-    """Umbrella detection flags only groups strictly containing another zone."""
+    """Umbrella detection flags only groups strictly containing another zone, which shows the plugs
+    of the rooms inside it; the live payload holds the same rooms as the config.
+    """
     hass.config.components.add("zha")
     zha_entry = MockConfigEntry(domain="zha")
     zha_entry.add_to_hass(hass)
@@ -329,18 +329,14 @@ async def test_config_umbrella_detection_subset(
         (l3, area_1.id),
         (l4, area_1.id),
     ):
-        dev = device_registry.async_get_or_create(
-            config_entry_id=zha_entry.entry_id,
-            identifiers={("zha", item.ieee)},
+        _register_lamp(
+            hass,
+            zha_entry,
+            device_registry,
+            entity_registry,
+            item,
             name=item.entity_id,
-        )
-        device_registry.async_update_device(dev.id, area_id=area_id)
-        entity_registry.async_get_or_create(
-            "light",
-            "zha",
-            item.ieee,
-            suggested_object_id=item.entity_id.split(".")[1],
-            device_id=dev.id,
+            area_id=area_id,
         )
 
     # Three group lights and one single light:
@@ -348,6 +344,7 @@ async def test_config_umbrella_detection_subset(
     # 0x1002: lamps {l3, l4} -> same area, but {l3} is a strict subset -> umbrella=True
     # l3:     single light {l3} -> not a group -> umbrella=False
     # 0x1005: lamps {l5} -> only 1 lamp -> umbrella=False
+    # 0x1009: its group light is gone -> dormant, left out
     groups = {
         0x1001: ("light.whole_house", [l1, l2]),
         0x1002: ("light.living_all", [l3, l4]),
@@ -364,7 +361,7 @@ async def test_config_umbrella_detection_subset(
         _hass: HomeAssistant, zone: ZoneConfig, *, include_unavailable: bool = False
     ) -> list[Lamp]:
         if zone.group_id is not None:
-            return groups[zone.group_id][1]
+            return groups[zone.group_id][1] if zone.group_id in groups else []
         return [l3]
 
     entry = MockConfigEntry(
@@ -384,6 +381,7 @@ async def test_config_umbrella_detection_subset(
                     "standard_scenes": ["relax"],
                 },
                 {"group_id": 0x1005, "entity_id": "light.solo_group", "standard_scenes": ["relax"]},
+                {"group_id": 0x1009, "entity_id": "0" * 32, "standard_scenes": ["relax"]},
             ]
         },
     )
@@ -393,11 +391,17 @@ async def test_config_umbrella_detection_subset(
         patch(f"{INTEGRATION}.async_zha_ready", return_value=True),
         patch(f"{INTEGRATION}.manager.ZhaSceneTransport", return_value=transport),
         patch(f"{INTEGRATION}.manager.async_zone_lamps", side_effect=zone_lamps),
+        patch(
+            f"{INTEGRATION}.manager.async_zone_plugs",
+            side_effect=lambda _hass, zone: [f"switch.plug_{zone.zone_id}"],
+        ),
         patch(f"{INTEGRATION}.async_listen_scene_losses", return_value=lambda: None),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         result = _last_result(call_ws(hass, dashboard.websocket_config))
+        with subscribed(hass) as sub:
+            (live,) = ws_events(sub)
 
     by_id = {zone["zone_id"]: zone for zone in result["zones"]}
     assert by_id[str(0x1001)]["umbrella"] is False
@@ -407,6 +411,11 @@ async def test_config_umbrella_detection_subset(
     assert by_id[l3.ieee]["umbrella"] is False
     assert by_id[str(0x1005)]["umbrella"] is False
     assert by_id[str(0x1005)]["icon"] == "mdi:lightbulb-group"
+    assert [plug["entity_id"] for plug in by_id[str(0x1002)]["plugs"]] == [
+        f"switch.plug_{0x1002}",
+        f"switch.plug_{l3.ieee}",
+    ]
+    assert live["zone_scenes"].keys() == by_id.keys()
 
 
 async def test_room_order_default_and_shared(
@@ -500,7 +509,7 @@ async def test_room_order_default_and_shared(
 
             new_order = [zone_ids["Zeta"], zone_ids["Beta"]]
             call_ws(hass, dashboard.websocket_set_room_order, {"order": new_order})
-            assert ws_events(sub)[-1]["room_order"] == [
+            assert (await ws_pushed(hass, sub))[-1]["room_order"] == [
                 *new_order,
                 *(zone_id for zone_id in default if zone_id not in new_order),
             ]
@@ -546,7 +555,6 @@ async def test_config_all_five_scene_kinds_and_swatches(
     group_device: dr.DeviceEntry,
 ) -> None:
     """Config returns valid metadata, icons and swatches for all five scene kinds."""
-    await hass.config.async_set_time_zone("UTC")
     saved_active = CapturedScene(
         key="captured:movie",
         name="Movie night",
@@ -601,7 +609,6 @@ async def test_config_all_five_scene_kinds_and_swatches(
     )
 
     with (
-        patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral),
         patch(
             f"{INTEGRATION}.smart_scenes.dt_util.utcnow",
             return_value=datetime(2026, 4, 15, 8, 30, tzinfo=UTC),
@@ -725,75 +732,12 @@ async def test_config_all_five_scene_kinds_and_swatches(
         assert all(isinstance(b, int) and 1 <= b <= 100 for b in scene["brightness"])
 
 
-async def test_smart_slot_fallback_for_missing_and_disallowed_targets(
-    hass: HomeAssistant,
-    zha: None,
-    group_device: dr.DeviceEntry,
-) -> None:
-    """Missing or disallowed smart slot targets fall back without leaking swatches."""
-    await hass.config.async_set_time_zone("UTC")
-    missing_sched = SmartSceneSchedule(
-        key="natural_light",
-        slots=(
-            SmartSceneSlot(TimeSlotKind.TIME, "captured:deleted", 0, 0),
-            SmartSceneSlot(TimeSlotKind.TIME, "relax", 12, 0),
-        ),
-    )
-    effect_sched = SmartSceneSchedule(
-        key="golden_hours",
-        slots=(
-            SmartSceneSlot(TimeSlotKind.TIME, "candle", 0, 0),
-            SmartSceneSlot(TimeSlotKind.TIME, "relax", 12, 0),
-        ),
-    )
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        options={
-            CONF_ZONES: [
-                {
-                    "group_id": GROUP,
-                    "entity_id": "light.zone_group",
-                    "smart_scenes": ["natural_light", "golden_hours"],
-                    "effects": ["candle"],
-                    "smart_scene_schedules": {
-                        "natural_light": missing_sched.to_dict(),
-                        "golden_hours": effect_sched.to_dict(),
-                    },
-                }
-            ]
-        },
-    )
-    entry.add_to_hass(hass)
-
-    with (
-        patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral),
-        patch(
-            f"{INTEGRATION}.smart_scenes.dt_util.utcnow",
-            return_value=datetime(2026, 4, 15, 8, 30, tzinfo=UTC),
-        ),
-    ):
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-        result = _last_result(call_ws(hass, dashboard.websocket_config))
-
-    (zone,) = result["zones"]
-    scenes = {scene["key"]: scene for scene in zone["scenes"]}
-    assert scenes["natural_light"]["slot_key"] == "captured:deleted"
-    assert scenes["natural_light"]["slot_label"] is None
-    assert scenes["natural_light"]["rgb_colors"] == [[255, 167, 88]]
-
-    assert scenes["golden_hours"]["slot_key"] == "candle"
-    assert scenes["golden_hours"]["slot_label"] == "Candle"
-    assert scenes["golden_hours"]["rgb_colors"] == [[255, 167, 88]]
-
-
 async def test_subscribe_initial_and_live_updates(
     hass: HomeAssistant,
     zha: None,
     group_device: dr.DeviceEntry,
 ) -> None:
     """Subscribe sends initial state, pushes layout/library/slot updates, and cleans up."""
-    await hass.config.async_set_time_zone("UTC")
     entry = MockConfigEntry(
         domain=DOMAIN,
         options={
@@ -811,7 +755,6 @@ async def test_subscribe_initial_and_live_updates(
     entry.add_to_hass(hass)
 
     with (
-        patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral),
         patch(
             f"{INTEGRATION}.smart_scenes.dt_util.utcnow",
             return_value=datetime(2026, 4, 15, 8, 30, tzinfo=UTC),
@@ -845,7 +788,7 @@ async def test_subscribe_initial_and_live_updates(
                     },
                 },
             )
-            assert len(ws_events(sub)) == 2
+            assert len(await ws_pushed(hass, sub)) == 2
             assert ws_events(sub)[-1]["layouts"][ZONE_ID] == {
                 "order": ["bright", "relax", "custom:a"],
                 "hidden": ["read"],
@@ -853,19 +796,21 @@ async def test_subscribe_initial_and_live_updates(
 
             # 2. Removing custom:b from library triggers push & omits stale scene key cleanly.
             manager.async_remove_palettes(["custom:b"])
-            assert len(ws_events(sub)) == 3
+            assert len(await ws_pushed(hass, sub)) == 3
             assert ws_events(sub)[-1]["layouts"][ZONE_ID] == {
                 "order": ["bright", "relax", "custom:a"],
                 "hidden": ["read"],
             }
 
-            # 3. Smart slot change triggers push with updated active slot.
+            # 3. Smart slot change triggers push with updated active slot; signals that arrive
+            # together are pushed once.
             record = manager._ensure_record(ZONE_ID)
             record.active_key = "natural_light"
             record.active_kind = SceneKind.SMART
             record.smart_slot_scene = "relax"
             async_dispatcher_send(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), "relax")
-            assert len(ws_events(sub)) == 4
+            async_dispatcher_send(hass, SIGNAL_PLAYBACK_UPDATED)
+            assert len(await ws_pushed(hass, sub)) == 4
             assert (
                 ws_events(sub)[-1]["smart_slots"][ZONE_ID]["natural_light"]["slot_key"] == "relax"
             )
@@ -879,14 +824,17 @@ async def test_subscribe_initial_and_live_updates(
                 dashboard.websocket_set_scenes,
                 {"zone_id": ZONE_ID, "scenes": {"order": ["relax"], "hidden": []}},
             )
-            assert ws_events(sub)[-1]["layouts"][ZONE_ID] == {"order": ["relax"], "hidden": []}
+            assert (await ws_pushed(hass, sub))[-1]["layouts"][ZONE_ID] == {
+                "order": ["relax"],
+                "hidden": [],
+            }
 
             entry.runtime_data.set_dashboard_layout(ZONE_ID, None)
-            assert ws_events(sub)[-1]["layouts"] == {}
+            assert (await ws_pushed(hass, sub))[-1]["layouts"] == {}
 
             # 5. An Own Scene is pushed, and a room scene press pushes its removal.
             await manager.async_start_lamp_scene(ZONE_ID, "light.lamp_01", "relax")
-            assert ws_events(sub)[-1]["lamp_scenes"] == {
+            assert (await ws_pushed(hass, sub))[-1]["lamp_scenes"] == {
                 "light.lamp_01": {
                     "zone_id": ZONE_ID,
                     "key": "relax",
@@ -895,7 +843,7 @@ async def test_subscribe_initial_and_live_updates(
                 }
             }
             await manager.async_activate(ZONE_ID, "read")
-            assert ws_events(sub)[-1]["lamp_scenes"] == {}
+            assert (await ws_pushed(hass, sub))[-1]["lamp_scenes"] == {}
 
         # 6. Unsubscribe cleans up all listeners.
         count_after_unsub = len(ws_events(sub))
@@ -951,7 +899,7 @@ async def test_subscribe_rebinds_slot_listeners_across_zone_changes(
         assert zone2_id in ws_events(sub)[-1]["smart_slots"]
 
         async_dispatcher_send(hass, SIGNAL_SMART_SCENE_SLOT.format(zone2_id), "energize")
-        assert len(ws_events(sub)) == count_after_add_reload + 1
+        assert len(await ws_pushed(hass, sub)) == count_after_add_reload + 1
 
         hass.config_entries.async_update_entry(
             entry,
@@ -972,7 +920,6 @@ async def test_subscribe_pushes_on_inactive_smart_scene_boundary(
     group_device: dr.DeviceEntry,
 ) -> None:
     """Inactive smart scenes still push updated smart_slots across time boundaries."""
-    await hass.config.async_set_time_zone("UTC")
     entry = MockConfigEntry(
         domain=DOMAIN,
         options={
@@ -996,7 +943,6 @@ async def test_subscribe_pushes_on_inactive_smart_scene_boundary(
         return current_now
 
     with (
-        patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral),
         patch(f"{INTEGRATION}.smart_scenes.dt_util.utcnow", side_effect=fake_now),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)

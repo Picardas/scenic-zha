@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+import functools
+import logging
 from pathlib import PurePosixPath
 import re
 from typing import TYPE_CHECKING, Any, Final, Literal
@@ -16,6 +18,7 @@ from homeassistant.components.automation.const import (
 from homeassistant.components.script import entities_in_script
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.entity import Entity
 
 from .const import (
     DOMAIN,
@@ -28,6 +31,8 @@ from .models import ZoneConfig
 
 if TYPE_CHECKING:
     from .manager import ZhaScenesManager
+
+_LOGGER = logging.getLogger(__name__)
 
 _ACTIVATE_ACTION: Final = f"{DOMAIN}.{SERVICE_ACTIVATE}"
 _ACTIVATE_SCENE_ACTION: Final = f"{DOMAIN}.{SERVICE_ACTIVATE_SCENE}"
@@ -46,7 +51,7 @@ _SWITCH_KINDS: Final[dict[str, Literal["hue_dimmer", "tap_dial"]]] = {
 }
 _DIMMER_SLOTS: Final = 10
 # The helpers the dashboard shows on a routine's page, in this order
-_HELPER_DOMAINS: Final = ("input_datetime", "input_number", "input_select", "input_boolean")
+_HELPER_DOMAINS: Final = ("input_datetime", "time", "input_number", "input_select", "input_boolean")
 # Each routine blueprint's helper inputs, in the order the page shows them
 _BLUEPRINT_HELPER_INPUTS: Final = {
     "wake_up.yaml": ("wake_time_helper", "auto_off_helper", "off_after_helper"),
@@ -56,6 +61,35 @@ _BLUEPRINT_HELPER_INPUTS: Final = {
     "away.yaml": ("bedtime_helper",),
 }
 _HELPER_ID: Final = re.compile(rf"(?:{'|'.join(_HELPER_DOMAINS)})\.[a-z0-9_]+")
+
+
+@functools.cache
+def _warn_automations_changed(error: str) -> None:
+    """Log once per error that Home Assistant's automations changed under ZHA Scenes."""
+    _LOGGER.warning(
+        "Can't read Home Assistant's automations (%s): routines show without their scenes "
+        "and helpers until ZHA Scenes is updated",
+        error,
+    )
+
+
+def _automation_configs(hass: HomeAssistant) -> Iterator[tuple[Entity, Any, Mapping[str, Any]]]:
+    """
+    Yield each automation entity with its blueprint path and its config as written.
+
+    These are internals of Home Assistant's automation integration; if they change, this logs
+    and yields nothing.
+    """
+    if (component := hass.data.get(AUTOMATION_DATA_COMPONENT)) is None:
+        return
+    for entity in component.entities:
+        try:
+            blueprint, raw_config = entity.referenced_blueprint, entity.raw_config
+        except AttributeError as err:
+            _warn_automations_changed(str(err))
+            return
+        if isinstance(raw_config, Mapping):
+            yield entity, blueprint, raw_config
 
 
 def _helper_ids_in(node: object) -> Iterator[str]:
@@ -109,10 +143,15 @@ def routine_helpers(hass: HomeAssistant, entity_id: str) -> list[str]:
         found = set(entities_in_script(hass, entity_id))
     else:
         found = set(entities_in_automation(hass, entity_id))
-        component = hass.data.get(AUTOMATION_DATA_COMPONENT)
-        if component is not None and (entity := component.get_entity(entity_id)) is not None:
-            ordered = _config_helper_order(entity.raw_config)
-            found.update(ordered)
+        ordered = next(
+            (
+                _config_helper_order(raw_config)
+                for entity, _, raw_config in _automation_configs(hass)
+                if entity.entity_id == entity_id
+            ),
+            [],
+        )
+        found.update(ordered)
     helpers = (e for e in found if e.partition(".")[0] in _HELPER_DOMAINS)
     rest = sorted(helpers, key=lambda e: (_HELPER_DOMAINS.index(e.partition(".")[0]), e))
     return list(dict.fromkeys([*ordered, *rest]))
@@ -182,12 +221,9 @@ def display_name(hass: HomeAssistant, entity_id: str, *, include_device: bool = 
 
 def _blueprint_automations(hass: HomeAssistant) -> Iterator[tuple[str, str, Mapping[str, Any]]]:
     """Yield `(entity_id, blueprint file, raw config)` for each enabled ZHA Scenes automation."""
-    if (component := hass.data.get(AUTOMATION_DATA_COMPONENT)) is None:
-        return
     entities = er.async_get(hass)
-    for entity in component.entities:
-        blueprint, raw_config = entity.referenced_blueprint, entity.raw_config
-        if not isinstance(blueprint, str) or not isinstance(raw_config, Mapping):
+    for entity, blueprint, raw_config in _automation_configs(hass):
+        if not isinstance(blueprint, str):
             continue
         name = PurePosixPath(blueprint).name
         if (

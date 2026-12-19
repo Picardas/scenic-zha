@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from pathlib import Path
-import shutil
 from typing import Any
 from unittest.mock import patch
 
@@ -49,20 +47,10 @@ pytestmark = pytest.mark.usefixtures("cleanup_automations")
 # ---------------------------------------------------------------------------
 
 TAP_DIAL_PATH = f"{DOMAIN}/tap_dial.yaml"
-TAP_DIAL_BLUEPRINT = AUTO_BP_DIR / "tap_dial.yaml"
 TAP_DIAL_IEEE = "00:17:88:01:0b:00:00:01"
 # the triggers ZHA offers for the Tap Dial
 TAP_DIAL_TRIGGERS = PhilipsRDM002.device_automation_triggers
 TAP_DIAL_SCENES = {f"button_{n}": f"scene.zone_group_palette_{n}" for n in (1, 2, 3, 4)}
-
-
-@pytest.fixture
-def hass_config_dir(hass_tmp_config_dir: str) -> str:
-    """Install the Tap Dial blueprint in the configuration directory."""
-    target = Path(hass_tmp_config_dir, "blueprints", "automation", TAP_DIAL_PATH)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy(TAP_DIAL_BLUEPRINT, target)
-    return hass_tmp_config_dir
 
 
 @pytest.fixture

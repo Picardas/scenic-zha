@@ -23,7 +23,14 @@ from custom_components.zha_scenes.dashboard_store import (
 )
 from custom_components.zha_scenes.manager import SAVE_DELAY, STORE_KEY_DASHBOARD
 
-from .common import call_ws, setup_blueprint_automations, stored_data, subscribed, ws_events
+from .common import (
+    call_ws,
+    setup_blueprint_automations,
+    stored_data,
+    subscribed,
+    ws_events,
+    ws_pushed,
+)
 from .conftest import ZONE_ID
 
 
@@ -167,7 +174,7 @@ async def test_set_automations_subscribe_push_and_config_id_resolution(
                 ]
             },
         )
-        assert len(ws_events(sub)) == 2
+        assert len(await ws_pushed(hass, sub)) == 2
         assert ws_events(sub)[-1]["automations"] == [
             {
                 "entity_id": reg_auto.entity_id,

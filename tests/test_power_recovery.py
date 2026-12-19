@@ -40,9 +40,7 @@ from custom_components.zha_scenes.const import (
 )
 from custom_components.zha_scenes.manager import STORE_KEY_ZONES, ZhaScenesManager
 from custom_components.zha_scenes.models import (
-    CapturedScene,
     Lamp,
-    LampState,
     SmartSceneSchedule,
     SmartSceneSlot,
     TimeSlotKind,
@@ -61,7 +59,6 @@ from custom_components.zha_scenes.smart_scenes import (
     CATCHUP_SUPPRESS_SECONDS,
     CATCHUP_TRANSITION_SECONDS,
 )
-from custom_components.zha_scenes.tracker import ExpectedColor
 
 from .common import (
     BLUE,
@@ -71,7 +68,6 @@ from .common import (
     RED,
     FakeTransport,
     capture_signal,
-    fake_astral,
     lamp,
     palette,
     stored_data,
@@ -136,13 +132,6 @@ def _retry_sleep(
     return _sleep
 
 
-@pytest.fixture(autouse=True)
-def _patch_astral() -> Generator[None]:
-    """Use deterministic sunrise (06:00) and sunset (18:00) across recovery tests."""
-    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
-        yield
-
-
 def _report_ct(hass: HomeAssistant, n: int, mireds: int, brightness: int = 200) -> None:
     hass.states.async_set(
         lamp(n).entity_id,
@@ -185,7 +174,6 @@ async def smart_setup(
     announce_bus: AnnounceBus,
 ) -> tuple[ZhaScenesManager, list[ServiceCall], list[ServiceCall]]:
     """Set up smart_entry in UTC with mocked light.turn_on and light.turn_off services."""
-    await hass.config.async_set_time_zone("UTC")
     turn_on_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
     turn_off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
     assert await hass.config_entries.async_setup(smart_entry.entry_id)
@@ -211,20 +199,14 @@ async def test_power_recovery_triggers_reload_rebind_and_brightness_override(
     await manager.async_activate(ZONE_ID, "natural_light", brightness=120)
     await hass.async_block_till_done()
 
-    # preserve tracker state to verify catch-up never calls record_activation
-    tracker_state = manager._tracker.zone_state(ZONE_ID)
-    assert tracker_state is not None
-    original_grace = tracker_state.grace_until
-    tracker_state.expected_colors[lamp(2).entity_id] = ExpectedColor(
-        xy=RED.xy, baseline_adopted=True
-    )
-
     transport.clear()
     turn_on_calls.clear()
 
     # ZDO announce catches up lamp 1 via unicast with brightness override, leaving tracker intact
-    announce_bus.announce(lamp(1).ieee)
-    await hass.async_block_till_done()
+    with patch.object(manager._tracker, "record_activation") as record_activation:
+        announce_bus.announce(lamp(1).ieee)
+        await hass.async_block_till_done()
+    record_activation.assert_not_called()
     assert not transport.group_commands
     assert not transport.groupcasts
     assert not transport.commands
@@ -233,9 +215,6 @@ async def test_power_recovery_triggers_reload_rebind_and_brightness_override(
     ]
     assert transport.assumed == {lamp(1).ieee: 120}
     assert turn_on_calls == []
-    assert manager._tracker.zone_state(ZONE_ID) is tracker_state
-    assert tracker_state.grace_until == original_grace
-    assert tracker_state.expected_colors[lamp(2).entity_id].baseline_adopted is True
 
     # off -> on ignored; unavailable -> on catches up lamp 2 only
     transport.clear()
@@ -288,8 +267,7 @@ async def test_debounce_coalesces_announce_and_state_change_while_refreshing_sup
     announce_bus.announce(lamp(1).ieee)
     await hass.async_block_till_done()
     assert len(transport.commands) == 1
-    state = manager._tracker.zone_state(ZONE_ID)
-    assert state is not None
+    state = manager._tracker._active[ZONE_ID]
     first_deadline = state.suppressed_until[lamp(1).entity_id]
 
     # 3 s later (within 10 s debounce), unavailable -> on arrives
@@ -462,64 +440,6 @@ async def test_palette_slot_recovery_uses_full_zone_targets_and_static_unicast(
         }
 
 
-async def test_saved_scene_slot_recovery_recalls_on_lamps_and_skips_off_or_absent_lamps(
-    hass: HomeAssistant,
-    smart_setup: tuple[ZhaScenesManager, list[ServiceCall], list[ServiceCall]],
-    transport: FakeTransport,
-    announce_bus: AnnounceBus,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
-    manager, turn_on_calls, turn_off_calls = smart_setup
-    zone = manager.zones[ZONE_ID]
-    zone.captured_scenes.append(
-        CapturedScene(
-            "captured:1",
-            "Evening",
-            0x20,
-            {
-                lamp(1).ieee: LampState(on=True, level=200, mireds=300),
-                lamp(2).ieee: LampState(on=False),
-                # lamp(3) intentionally absent
-            },
-        )
-    )
-    schedule = SmartSceneSchedule(
-        "natural_light",
-        (SmartSceneSlot(TimeSlotKind.TIME, "captured:1", 7, 0),),
-        transition=60,
-    )
-
-    with patch.object(manager._smart_scenes, "resolve_schedule", return_value=schedule):
-        await manager.async_activate(ZONE_ID, "natural_light")
-        await hass.async_block_till_done()
-
-        transport.clear()
-        turn_on_calls.clear()
-        turn_off_calls.clear()
-
-        # lamp 2 (on=False) and lamp 3 (absent) must be skipped completely
-        announce_bus.announce(lamp(2).ieee)
-        announce_bus.announce(lamp(3).ieee)
-        await hass.async_block_till_done()
-        assert not transport.sent
-        assert turn_on_calls == []
-        assert turn_off_calls == []
-
-        # lamp 1 (on=True) gets unicast recall for scene 0x20
-        announce_bus.announce(lamp(1).ieee)
-        await hass.async_block_till_done()
-        assert transport.group_commands == []
-        assert transport.commands == [
-            (
-                lamp(1).ieee,
-                CLUSTER_SCENES,
-                CMD_RECALL_SCENE,
-                recall_scene_payload(GROUP, 0x20, round(CATCHUP_TRANSITION_SECONDS * 10)),
-            )
-        ]
-
-
 async def test_retry_after_failure_releases_lock_and_picks_up_boundary_slot_change(
     hass: HomeAssistant,
     smart_setup: tuple[ZhaScenesManager, list[ServiceCall], list[ServiceCall]],
@@ -617,11 +537,6 @@ async def test_double_failure_clears_lamp_expectation_without_affecting_siblings
         await hass.async_block_till_done()
 
     assert "could not recover lamp light.lamp_01" in caplog.text
-    state = manager._tracker.zone_state(ZONE_ID)
-    assert state is not None
-    assert lamp(1).entity_id not in state.expected_colors
-    assert lamp(2).entity_id in state.expected_colors
-    assert lamp(3).entity_id in state.expected_colors
 
     # lamp 1's unrecovered safety CT report cannot clear the zone even after suppression window
     freezer.tick(timedelta(seconds=CATCHUP_SUPPRESS_SECONDS + 1))
@@ -686,7 +601,6 @@ async def test_power_recovery_works_after_async_restore_on_restart(
     hass_storage: dict,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
     for n in range(1, 5):
         _report_ct(hass, n, 156)

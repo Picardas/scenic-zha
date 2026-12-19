@@ -2,13 +2,12 @@
 
 from datetime import UTC, datetime
 from typing import Any
-from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed, async_mock_service
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.zha_scenes.const import SIGNAL_PLAYBACK_UPDATED
 from custom_components.zha_scenes.manager import STORE_KEY_LAMP_SCENES
@@ -25,8 +24,8 @@ from custom_components.zha_scenes.protocol import (
     recall_scene_payload,
 )
 
-from .common import BLUE, GREEN, RED, FakeTransport, capture_signal, fake_astral, lamp
-from .conftest import GROUP, INTEGRATION, ZONE_ID
+from .common import BLUE, GREEN, RED, FakeTransport, capture_signal, lamp
+from .conftest import GROUP, ZONE_ID
 
 LAMP = lamp(1)
 OTHER_ZONE_ID = str(GROUP + 1)
@@ -78,7 +77,6 @@ def _frame_targets(transport: FakeTransport) -> set[str]:
 async def test_start_lamp_scene(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport, key: str
 ) -> None:
-    async_mock_service(hass, "light", "turn_on")
     manager = loaded.runtime_data
     signals = capture_signal(hass, SIGNAL_PLAYBACK_UPDATED)
     await manager.async_activate(ZONE_ID, "relax")
@@ -103,6 +101,23 @@ async def test_start_lamp_scene(
     assert len(signals) == 1
 
 
+async def test_lamp_scene_without_the_lamp_is_refused(
+    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
+) -> None:
+    manager = loaded.runtime_data
+    await manager.async_activate(ZONE_ID, "relax")
+    transport.clear()
+
+    # the saved scene has no state for lamp 2
+    with pytest.raises(HomeAssistantError) as err:
+        await manager.async_start_lamp_scene(ZONE_ID, lamp(2).entity_id, "captured:a")
+
+    assert err.value.translation_key == "nothing_for_light"
+    assert manager.zone_record(ZONE_ID).active_key == "relax"
+    assert manager.lamp_scenes == {}
+    assert _frame_targets(transport) == set()
+
+
 @pytest.mark.parametrize(("lamp_state", "sent"), [("on", {LAMP.ieee}), ("off", set())])
 async def test_lamp_24hr_scene_follows_schedule(
     lamp_state: str,
@@ -112,22 +127,19 @@ async def test_lamp_24hr_scene_follows_schedule(
     transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    await hass.config.async_set_time_zone("UTC")
-    async_mock_service(hass, "light", "turn_on")
     manager = loaded.runtime_data
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
 
-    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
-        await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "natural_light")
-        assert manager.zone_record(ZONE_ID).active_key is None
-        hass.states.async_set(ENTITY_ID, lamp_state)
-        transport.clear()
+    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "natural_light")
+    assert manager.zone_record(ZONE_ID).active_key is None
+    hass.states.async_set(ENTITY_ID, lamp_state)
+    transport.clear()
 
-        # the lead-in of the 10:00 slot fires at 09:59
-        fire = datetime(2026, 4, 15, 9, 59, tzinfo=UTC)
-        freezer.move_to(fire)
-        async_fire_time_changed(hass, fire)
-        await hass.async_block_till_done()
+    # the lead-in of the 10:00 slot fires at 09:59
+    fire = datetime(2026, 4, 15, 9, 59, tzinfo=UTC)
+    freezer.move_to(fire)
+    async_fire_time_changed(hass, fire)
+    await hass.async_block_till_done()
 
     assert _frame_targets(transport) == sent
     assert transport.groupcasts == []
@@ -140,13 +152,13 @@ async def test_lamp_24hr_scene_follows_schedule(
     assert manager._smart_scenes._unsub_lamp_timers == {}
 
 
-@pytest.mark.parametrize("kind", ["24hr", "saved"])
-async def test_deleting_scene_drops_lamp_scene(
-    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport, kind: str
+@pytest.mark.parametrize(
+    "how", ["delete 24hr", "delete saved", "reset room", "forget lamp", "preview"]
+)
+async def test_lamp_scene_is_dropped(
+    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport, how: str
 ) -> None:
-    async_mock_service(hass, "light", "turn_on")
     manager = loaded.runtime_data
-    await hass.config.async_set_time_zone("UTC")
     schedule = SmartSceneSchedule(
         key="custom:day",
         slots=(
@@ -155,14 +167,22 @@ async def test_deleting_scene_drops_lamp_scene(
         ),
     )
     await manager.async_save_custom_smart_scene(ZONE_ID, schedule, add_to_zone=True)
-    key = schedule.key if kind == "24hr" else "captured:a"
+    # golden_hours is no default scene, so a reset drops it
+    await manager.async_set_zone_scenes(ZONE_ID, [schedule.key, "golden_hours", "custom:a"])
+    key = {"delete saved": "captured:a", "reset room": "golden_hours"}.get(how, schedule.key)
     await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, key)
     assert manager.lamp_scenes == {LAMP.ieee: LampScene(ZONE_ID, key)}
 
-    if kind == "24hr":
+    if how == "delete 24hr":
         await manager.async_delete_custom_smart_scene(key)
-    else:
+    elif how == "delete saved":
         await manager.async_delete_captured_scene(ZONE_ID, key)
+    elif how == "reset room":
+        await manager.async_reset_zone_scenes(ZONE_ID)
+    elif how == "forget lamp":
+        manager.forget_lamp(LAMP.ieee)
+    else:
+        await manager.async_preview_palette(ZONE_ID, manager.palettes["custom:a"].colors)
 
     assert manager.lamp_scenes == {}
     assert manager._smart_scenes._unsub_lamp_timers == {}
@@ -171,7 +191,6 @@ async def test_deleting_scene_drops_lamp_scene(
 async def test_room_scene_clears_lamp_scenes(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    async_mock_service(hass, "light", "turn_on")
     manager = loaded.runtime_data
     await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
     assert manager.lamp_scenes
@@ -187,7 +206,6 @@ async def test_lamp_pause_play_and_reload(
     transport: FakeTransport,
     hass_storage: dict[str, Any],
 ) -> None:
-    async_mock_service(hass, "light", "turn_on")
     manager = loaded.runtime_data
     await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "custom:a")
     signals = capture_signal(hass, SIGNAL_PLAYBACK_UPDATED)

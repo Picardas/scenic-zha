@@ -21,7 +21,9 @@ from custom_components.zha_scenes.dashboard import (
 from custom_components.zha_scenes.dashboard_store import MAX_AUTOMATION_CONTROLS, MAX_AUTOMATIONS
 
 from .common import (
+    ws_code as _code,
     ws_error as _error,
+    ws_ok as _ok,
     ws_send as _send,
     ws_token,
 )
@@ -32,28 +34,22 @@ async def test_config_and_subscribe_allowed_for_all_authenticated_users(
     hass: HomeAssistant, loaded: MockConfigEntry, ws_clients: dict[str, Any]
 ) -> None:
     """Admin, ordinary, and read-only users can read config, library and subscribe."""
-    for role, client in ws_clients.items():
-        config_reply = await _send(client, type=f"{DOMAIN}/config")
-        assert _error(config_reply) is None, role
-        assert len(config_reply["result"]["zones"]) == 1
+    for client in ws_clients.values():
+        config_reply = await _ok(client, "config")
+        assert len(config_reply["zones"]) == 1
 
-        library_reply = await _send(client, type=f"{DOMAIN}/library")
-        assert _error(library_reply) is None, role
-        assert library_reply["result"]["scenes"]
+        assert (await _ok(client, "library"))["scenes"]
 
-        zone_library_reply = await _send(client, type=f"{DOMAIN}/library", zone_id=ZONE_ID)
-        assert _error(zone_library_reply) is None, role
-        assert zone_library_reply["result"]["scenes"]
+        assert (await _ok(client, "library", zone_id=ZONE_ID))["scenes"]
 
-        sub_reply = await _send(client, type=f"{DOMAIN}/subscribe")
-        assert _error(sub_reply) is None, role
+        await _ok(client, "subscribe")
         event = await client.receive_json()
         assert event["type"] == "event"
         assert event["event"] == {
             "layouts": {},
             "room_order": [ZONE_ID],
             "smart_slots": {},
-            "zone_scenes": {ZONE_ID: config_reply["result"]["zones"][0]["scenes"]},
+            "zone_scenes": {ZONE_ID: config_reply["zones"][0]["scenes"]},
             "lamp_scenes": {},
             "automations": [],
             "switches": [],
@@ -65,18 +61,13 @@ async def test_claim_dashboard_requires_admin(
 ) -> None:
     """Only admins may claim or release the dashboard creation lock."""
     for role in ("user", "reader"):
-        reply = await _send(ws_clients[role], type=f"{DOMAIN}/claim_dashboard")
-        assert _error(reply) == websocket_api.ERR_UNAUTHORIZED
+        assert await _code(ws_clients[role], "claim_dashboard") == websocket_api.ERR_UNAUTHORIZED
     assert loaded.runtime_data.dashboard_added is False
 
-    claim = await _send(ws_clients["admin"], type=f"{DOMAIN}/claim_dashboard")
-    assert _error(claim) is None
-    assert claim["result"] == {"claimed": True}
+    assert await _ok(ws_clients["admin"], "claim_dashboard") == {"claimed": True}
     assert loaded.runtime_data.dashboard_added is True
 
-    release = await _send(ws_clients["admin"], type=f"{DOMAIN}/claim_dashboard", release=True)
-    assert _error(release) is None
-    assert release["result"] == {"claimed": False}
+    assert await _ok(ws_clients["admin"], "claim_dashboard", release=True) == {"claimed": False}
     assert loaded.runtime_data.dashboard_added is False
 
 
@@ -187,57 +178,48 @@ async def test_set_scenes_error_codes(loaded: MockConfigEntry, ws_clients: dict[
     admin = ws_clients["admin"]
 
     # Unknown zone -> not_found.
-    reply = await _send(
-        admin,
-        type=f"{DOMAIN}/set_scenes",
-        zone_id="999999",
-        scenes={"order": ["relax"], "hidden": []},
+    assert (
+        await _code(
+            admin, "set_scenes", zone_id="999999", scenes={"order": ["relax"], "hidden": []}
+        )
+        == websocket_api.ERR_NOT_FOUND
     )
-    assert _error(reply) == websocket_api.ERR_NOT_FOUND
 
     # Unknown scene in order or hidden -> unknown_scene.
     for bad_layout in (
         {"order": ["does_not_exist"], "hidden": []},
         {"order": ["relax"], "hidden": ["does_not_exist"]},
     ):
-        reply = await _send(admin, type=f"{DOMAIN}/set_scenes", zone_id=ZONE_ID, scenes=bad_layout)
-        assert _error(reply) == ERR_UNKNOWN_SCENE
+        assert (
+            await _code(admin, "set_scenes", zone_id=ZONE_ID, scenes=bad_layout)
+            == ERR_UNKNOWN_SCENE
+        )
 
     # Invalid format caught by schema (empty zone_id and non-list order).
-    reply = await _send(
-        admin, type=f"{DOMAIN}/set_scenes", zone_id="", scenes={"order": [], "hidden": []}
+    assert (
+        await _code(admin, "set_scenes", zone_id="", scenes={"order": [], "hidden": []})
+        == websocket_api.ERR_INVALID_FORMAT
     )
-    assert _error(reply) == websocket_api.ERR_INVALID_FORMAT
-    reply = await _send(
-        admin,
-        type=f"{DOMAIN}/set_scenes",
-        zone_id=ZONE_ID,
-        scenes={"order": "relax", "hidden": []},
+    assert (
+        await _code(admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": "relax", "hidden": []})
+        == websocket_api.ERR_INVALID_FORMAT
     )
-    assert _error(reply) == websocket_api.ERR_INVALID_FORMAT
 
     # Too many layouts blocks adding a new zone layout, while updating one still works.
     manager = loaded.runtime_data
     # Deliberate filler entry so MAX_LAYOUTS=1 hits capacity before ZONE_ID is added.
     manager.set_dashboard_layout("other_zone", {"order": [], "hidden": []})
     with patch("custom_components.zha_scenes.dashboard.MAX_LAYOUTS", 1):
-        reply = await _send(
-            admin,
-            type=f"{DOMAIN}/set_scenes",
-            zone_id=ZONE_ID,
-            scenes={"order": ["relax"], "hidden": []},
+        assert (
+            await _code(
+                admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": ["relax"], "hidden": []}
+            )
+            == ERR_TOO_MANY
         )
-        assert _error(reply) == ERR_TOO_MANY
 
         manager.set_dashboard_layout("other_zone", None)
         manager.set_dashboard_layout(ZONE_ID, {"order": ["bright"], "hidden": []})
-        reply = await _send(
-            admin,
-            type=f"{DOMAIN}/set_scenes",
-            zone_id=ZONE_ID,
-            scenes={"order": ["relax"], "hidden": []},
-        )
-        assert _error(reply) is None
+        await _ok(admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": ["relax"], "hidden": []})
 
 
 async def test_set_automations_requires_admin_and_validates_schema(
@@ -249,10 +231,10 @@ async def test_set_automations_requires_admin_and_validates_schema(
         {"entity_id": "script.bedtime"},
     ]
     for role in ("user", "reader"):
-        reply = await _send(
-            ws_clients[role], type=f"{DOMAIN}/set_automations", automations=valid_payload
+        assert (
+            await _code(ws_clients[role], "set_automations", automations=valid_payload)
+            == websocket_api.ERR_UNAUTHORIZED
         )
-        assert _error(reply) == websocket_api.ERR_UNAUTHORIZED
     assert loaded.runtime_data.dashboard_automations == ()
 
     admin = ws_clients["admin"]
@@ -282,13 +264,13 @@ async def test_set_automations_requires_admin_and_validates_schema(
         ],
     ]
     for bad in bad_payloads:
-        reply = await _send(admin, type=f"{DOMAIN}/set_automations", automations=bad)
-        assert _error(reply) == websocket_api.ERR_INVALID_FORMAT, bad
+        assert (
+            await _code(admin, "set_automations", automations=bad)
+            == websocket_api.ERR_INVALID_FORMAT
+        ), bad
     assert loaded.runtime_data.dashboard_automations == ()
 
-    ok = await _send(admin, type=f"{DOMAIN}/set_automations", automations=valid_payload)
-    assert _error(ok) is None
-    assert ok["result"] is None
+    assert await _ok(admin, "set_automations", automations=valid_payload) is None
     assert loaded.runtime_data.dashboard_automations == (
         {"entity_id": "automation.morning", "controls": ["input_datetime.wake_time"]},
         {"entity_id": "script.bedtime", "controls": []},

@@ -25,8 +25,8 @@ with another Signify Scenes command (`0x02`) that carries on, level, transition 
 - **Smart scene**: a 24-hour time-of-day schedule (`SmartSceneSchedule`) made of fixed local clock slots
   and solar (`sunrise`/`sunset` + offset) slots (`SmartSceneSlot`). Three built-in Hue schedules ship in
   `SMART_SCENES` (`natural_light`, `golden_hours`, `natures_colours`), offered per zone through
-  `ZoneConfig.smart_scenes` (empty by default and omitted when empty), with optional per-zone custom
-  schedule overrides stored in `ZoneConfig.smart_scene_schedules` (omitted when empty).
+  `ZoneConfig.smart_scenes` (empty by default and omitted when empty). Custom 24hr scenes are shared by
+  all rooms; the per-room schedules of v0.2.0 to v0.4.1 are dropped at load.
 - **Standard scene**: one of the ten whites of the Hue app (Dimmed, Relax, Read, Bright, Nightlight,
   Concentrate, Energize, Rest, Cool bright, Daylight bright) with a fixed brightness and colour temperature
   (or CIE xy on colour lamps for warm scenes such as Nightlight and Rest). A zone offers the ones chosen
@@ -202,7 +202,9 @@ records are stored next to the scene cache under the optional key `fork_zones`, 
 nothing known. Records of deleted zones are dropped on load; on setup `async_restore` clears zones whose
 scene no longer exists and fills missing scene kinds when the key still resolves, without sending
 anything to the lamps. `async_shutdown` runs after the entry's platforms have unloaded (and before the
-store is saved).
+store is saved): it waits up to `SHUTDOWN_DRAIN` seconds for the starts in flight (taking their zone
+locks), then closes the manager. A closed manager starts, records, arms and saves nothing, so a start
+that outlives a reload or removal cannot overwrite the new manager's storage or keep a timer running.
 
 ## Active scene tracking
 
@@ -213,8 +215,9 @@ change; the select shows no option then, and its `previous_option` attribute the
 
 - **Start.** `_before_dispatch` marks the zone in flight with the start's context id, and
   `_finish_dispatch` always ends that, so nothing the start does itself (light calls, state reports)
-  counts. `_after_dispatch` passes the lamps (unavailable ones included) and the `ActivationOutcome` to
-  `record_activation`: it clears every other watched zone that shares a lamp, then keeps per zone the
+  counts. The rooms inside the zone that will mirror the start are marked in flight with it, unless they
+  run a start of their own. `_after_dispatch` passes the lamps (unavailable ones included) and the
+  `ActivationOutcome` to `record_activation`: it clears every other watched zone that shares a lamp, then keeps per zone the
   lamps the scene switched on, the lamps that animate and the colour each other lamp should show (a
   colour temperature clamped to the lamp's range, or a colour). Lamps report their state up to a few
   seconds late, so reports are ignored for the transition (0.4 s by default) plus 3 seconds. An unknown
@@ -268,7 +271,7 @@ change; the select shows no option then, and its `previous_option` attribute the
 
 `SmartSceneRunner` (`smart_scenes.py`) runs active schedules via `async_track_point_in_utc_time` using
 `homeassistant.helpers.sun.get_astral_event_date`. Its public seams `resolve_schedule` and
-`async_apply_slot` enforce the closed slot target union (`STANDARD | PALETTE | SAVED`) and always recall
+`async_apply_slot` enforce the closed slot target union (`STANDARD | PALETTE`) and always recall
 palette slots statically (`dynamic=False`). Activating a smart scene applies the current slot with
 `emit_activated=True`, arms the next boundary timer and sends `SIGNAL_SMART_SCENE_SLOT` so the zone's
 select exposes `smart_scene_slot` (resolved via `ZhaScenesManager.scene_label` even when the slot scene
@@ -290,19 +293,10 @@ rebuilds the slot's expected lamp state (statically for palette slots) for `Zone
 cancelable deferred catch-up callback (`async_call_later(..., 0, ...)`) to run asynchronously once the
 setup tick yields (typically during platform forwarding).
 
-Per-zone custom schedule overrides live in `ZoneConfig.smart_scene_schedules` (`resolve_schedule` prefers
-`zone.smart_scene_schedules.get(key, SMART_SCENES[key])`). `ZoneConfig.from_dict` skips unknown keys,
-mismatched keys, invalid slots and `< 2`-slot schedules, while the options flow (`edit_smart_scene` ->
-`smart_scene`) validates everything edits can produce: `0..1800` s transitions strictly below the wraparound
-minimum gap between fixed slots, unique slot times, at least two slots and targets restricted to
-`STANDARD | SAVED | PALETTE`.
-
-Fixed slots stay in `00:00` chronological order, solar slots use `after_slot` (or a nominal 06:00/18:00
-anchor when added without one), redundant overrides equal to `SMART_SCENES[key]` are dropped and
-`reset_smart_scene` restores defaults. Unticking a smart scene prunes its override; delete guards
-(`scene_in_use`) block removing custom palettes or saved scenes referenced by an offered smart scene's
-custom schedule, `_stored_scene_ids` retains referenced standard scenes in the lamps and
-`restore_zone`'s deferred catch-up applies edits to an active smart scene automatically.
+Slots of built-in and custom 24hr scenes may only target `STANDARD | PALETTE` scenes. Delete guards
+(`scene_in_use`) block removing a custom palette a custom 24hr scene uses, `zone_stored_scene_ids`
+retains referenced standard scenes in the lamps and `restore_zone`'s deferred catch-up applies edits to an
+active smart scene automatically.
 
 Scenes in use: `routines.scene_users` names the Hue Dimmer or Tap Dial automations (and, for delete or
 rename, the four scene-using routines) that use a scene. `dashboard._refuse_in_use` turns that into
@@ -321,13 +315,12 @@ that window are dropped even after a double failure), and dispatches a tracked s
 task under the zone lock (`ZhaScenesManager.async_catchup_lamp_locked`, 1 s transition, forwarding the
 active `record.brightness` without calling `record_activation`). Catch-up uses unicast-only helpers
 (`SceneEngine.async_start_single_lamp` statically over full-zone `assign_targets` without zone cache
-eviction for palette slots, `SceneEngine.async_recall_single_lamp` for standard/saved slots, and
-`light.turn_on` for non-dynamic or store-fallback lamps), skipping lamps that are absent or `on=False`
-in a saved scene, and runs `ZoneStateTracker.check_zone_off` after `end_activation` in case all lamps
-went off mid-catch-up. If the first attempt fails, the task sleeps 3 s strictly outside the zone lock
-and tracker `_in_flight`, then retries once against the latest `smart_slot_scene`; a second failure calls
-`ZoneStateTracker.clear_lamp_expectation` so the unrecovered lamp's safety power-on state cannot clear
-the zone. Listeners cover lamps present at activation or restore (not lamps added later), an announce
+eviction for palette slots, `SceneEngine.async_recall_single_lamp` for standard slots, and
+`light.turn_on` for non-dynamic or store-fallback lamps), and runs `ZoneStateTracker.check_zone_off` after
+`end_activation` in case all lamps went off mid-catch-up. If the first attempt fails, the task sleeps 3 s
+strictly outside the zone lock and tracker `_in_flight`, then retries once against the latest
+`smart_slot_scene`; a second failure calls `ZoneStateTracker.clear_lamp_expectation` so the unrecovered
+lamp's safety power-on state cannot clear the zone. Listeners cover lamps present at activation or restore (not lamps added later), an announce
 without power loss switches the lamp on, and palette catch-up
 can temporarily duplicate a sibling's colour on a lamp that was unavailable at slot start until the next
 boundary. `stop_zone` and `async_stop` (called via `async_stop_tracking` on unload/shutdown) unsubscribe
@@ -364,7 +357,7 @@ first stops them with a best-effort unicast `200000` (`_STATE_EFFECT_TYPE` with 
 `_before_dispatch`; a lamp whose stop unicast fails is logged and untracked rather than retried so it never
 blocks switching scenes. Validation of unknown keys and out-of-range `color_preset` happens before
 `_before_dispatch` so invalid calls never interrupt a running effect. When a subsequent dispatch succeeds on a
-shared lamp, `ZoneStateTracker` clears the overlapped zone, except the zones whose lamps all lie inside the started one and that offer the scene: `_after_dispatch` mirrors the start into their records (`_nested_zones`, `_mirror_start`; the tracker `keep` argument) without sending anything and without a timer of their own, and every slot change of a 24hr scene repeats it; if a dispatch fails after stopping all effect
+shared lamp, `ZoneStateTracker` clears the overlapped zone, except the zones whose lamps all lie inside the started one and that offer the scene: `_after_dispatch` mirrors the start into their records (`_nested_zones`, `_mirror_start`; the tracker `keep` argument) without sending anything, and every slot change of a 24hr scene, partial start and pause repeats it for the rooms that still show the scene (a slot change or pause sends no `SIGNAL_ZONE_ACTIVATED` to them either). Only the outermost zone that shows a 24hr scene runs its timer (`_sync_smart_timers`, on restore and whenever a zone showing a 24hr scene clears; of zones with the same lamps the first one): when a room inside it changes scene or a lamp is changed by hand, the bigger zone clears and the rooms that still show the scene take its timer over without sending anything; if a dispatch fails after stopping all effect
 lamps of an `EFFECT` zone (or an unwatched zone loses all of its effect lamps), `_finish_dispatch` clears the
 affected zone record.
 
@@ -541,8 +534,9 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   uses `delete_palette`, `delete_smart_scene` and `delete_custom_effect`.
 - **Admin gating:** Manage, Edit, linking, room order and the HA-editor pencils show only when
   `hass.user.is_admin`; the backend refuses the same commands from non-admins.
-- **Colour temperature of new scenes:** New Dynamic and New Static send a `color_temperature` for white-only
-  lamps, worked out from the first colour with `rgbToXy` and `nearestPlanckianKelvin`. There is no field for it.
+- **Colour temperature of scenes:** the scene editor sends a scene's own `color_temperature` (for white-only lamps)
+  until its colour or brightness changes, then `null`: Home Assistant then works out the nearest white for each
+  lamp from the colours, and a saved one is cleared. New scenes send `null`. There is no field for it.
 - **Harness:** open [`tests/harness/index.html`](tests/harness/index.html) (see Tests and checks) to run the dashboard
   against a mock `hass` without Home Assistant.
 - **Storage & options:** `.storage/zha_scenes` gains the additive `fork_dashboard` key (`{"added": bool,
@@ -653,8 +647,7 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
 - **Routine blueprints:** Evening, Coming home, Away and Bedtime call `zha_scenes.activate_scene` on the room
   selects with the chosen scene name, so a room that lacks the scene still starts it. `routines.py` only reads
   these automations; the manager sends `SIGNAL_DASHBOARD_UPDATED` when automations reload, Home Assistant starts,
-  or a relevant registry entry changes. `_async_remove_legacy` in `__init__.py` deletes the old
-  `routine_missing_scene_*` Repairs issues at setup (remove it after two releases).
+  or a relevant registry entry changes.
 
 ## Tests and checks
 
@@ -668,3 +661,9 @@ node --check custom_components/zha_scenes/frontend/zha-scenes.js && node --check
 ```
 
 Open [`tests/harness/index.html`](tests/harness/index.html) from a local HTTP server at the repo root (supports `?dark`, `?readonly`, `?empty`, and `?editor`) to test the frontend without Home Assistant.
+
+**Frontend tests:** [`tests/js/test_frontend.js`](tests/js/test_frontend.js) tests the dashboard script's helpers (colours,
+routine controls, the scene editor, recolouring Home Assistant's light cards, the shared subscription) with
+stand-ins for the browser; it reaches them through `globalThis.__zhaScenesTest`, which the script fills in only
+when the test sets it. Run it from the repo root with `node tests/js/test_frontend.js` (CI does), or on macOS with
+`/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc tests/js/test_frontend.js`.

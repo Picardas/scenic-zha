@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
 import shutil
-from typing import Any
+from typing import Any, Literal
 from unittest.mock import Mock, patch
 
 from homeassistant.auth.models import Credentials
@@ -110,6 +110,18 @@ def ws_error(reply: dict[str, Any]) -> str | None:
     return None if reply["success"] else str(reply["error"]["code"])
 
 
+async def ws_code(client: Any, command: str, **msg: Any) -> str | None:
+    """Send the integration's websocket `command` and return its error code, or None."""
+    return ws_error(await ws_send(client, type=f"{DOMAIN}/{command}", **msg))
+
+
+async def ws_ok(client: Any, command: str, **msg: Any) -> Any:
+    """Send the integration's websocket `command`, check it succeeds and return its result."""
+    reply = await ws_send(client, type=f"{DOMAIN}/{command}", **msg)
+    assert reply["success"], reply
+    return reply["result"]
+
+
 def capture_signal(hass: HomeAssistant, signal: str) -> list[Any]:
     """Capture dispatcher payloads for `signal` synchronously on the event loop."""
     received: list[Any] = []
@@ -141,6 +153,12 @@ def call_ws(
 def ws_events(conn: Mock) -> list[dict[str, Any]]:
     """Return all event payloads sent via `send_message`."""
     return [call.args[0]["event"] for call in conn.send_message.call_args_list]
+
+
+async def ws_pushed(hass: HomeAssistant, conn: Mock) -> list[dict[str, Any]]:
+    """Return all event payloads once the subscription pushes waiting to go out are sent."""
+    await hass.async_block_till_done()
+    return ws_events(conn)
 
 
 @contextmanager
@@ -419,13 +437,24 @@ def make_engine(
     return transport, cache, SceneEngine(transport, cache)
 
 
+GATE_TIMEOUT = 10
+
+
+class TimedEvent(asyncio.Event):
+    """An event whose wait times out, so a mis-gated test fails instead of hanging."""
+
+    async def wait(self) -> Literal[True]:
+        async with asyncio.timeout(GATE_TIMEOUT):
+            return await super().wait()
+
+
 @asynccontextmanager
 async def gated_group_command(
     transport: FakeTransport,
 ) -> AsyncIterator[tuple[asyncio.Event, asyncio.Event]]:
-    """Gate `transport.async_group_command` behind `(entered, gate)` events."""
-    entered = asyncio.Event()
-    gate = asyncio.Event()
+    """Gate `transport.async_group_command` behind `(entered, gate)` events that time out."""
+    entered = TimedEvent()
+    gate = TimedEvent()
     real_group_cmd = transport.async_group_command
 
     async def _slow_group_command(*args: Any, **kwargs: Any) -> None:
@@ -447,7 +476,6 @@ async def setup_two_zones(
     transport: FakeTransport,
 ) -> tuple[MockConfigEntry, list[Lamp], list[Lamp]]:
     """Set up an entry with two distinct ZHA group zones and separate member lamps."""
-    await hass.config.async_set_time_zone("UTC")
     hass.config.components.add("zha")
     zha_entry = MockConfigEntry(domain="zha")
     zha_entry.add_to_hass(hass)
@@ -517,7 +545,6 @@ async def setup_two_zones(
         patch(f"{INTEGRATION}.manager.ZhaSceneTransport", return_value=transport),
         patch(f"{INTEGRATION}.manager.async_zone_lamps", side_effect=zone_lamps),
         patch(f"{INTEGRATION}.async_listen_scene_losses", return_value=lambda: None),
-        patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         entry.runtime_data.async_update_palettes([palette("custom:a", name="Warm Glow")])

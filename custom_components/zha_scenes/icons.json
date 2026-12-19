@@ -11,6 +11,9 @@
         "state": {
           "off": "mdi:animation-play-outline"
         }
+      },
+      "recolour_light_cards": {
+        "default": "mdi:palette"
       }
     }
   },

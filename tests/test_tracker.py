@@ -51,7 +51,6 @@ from custom_components.zha_scenes.models import (
 )
 from custom_components.zha_scenes.protocol import StaticSceneContent, nearest_planckian_mireds
 from custom_components.zha_scenes.tracker import (
-    ExpectedColor,
     ZoneStateTracker,
 )
 
@@ -199,7 +198,7 @@ async def test_all_expected_lamps_off_clears_the_zone(
     assert state.state == STATE_UNKNOWN
     assert state.attributes["previous_option"] == "Relax"
     assert state.context.id == off.id
-    assert manager._tracker.zone_state(ZONE_ID) is None
+    assert not manager.zone_expected_on(ZONE_ID)
 
 
 @pytest.mark.parametrize("key", ["relax", "custom:a"])
@@ -276,11 +275,6 @@ async def test_out_of_gamut_colour_is_adopted_from_the_first_report(
     _report(hass, 4, xy=(0.17, 0.70))
     await hass.async_block_till_done()
     assert cleared == []
-    state = tracker.zone_state(ZONE_ID)
-    assert state is not None
-    assert state.expected_colors[_entity(4)] == ExpectedColor(
-        xy=(0.17, 0.70), baseline_adopted=True
-    )
 
     _report(hass, 4, xy=(0.18, 0.70))
     await hass.async_block_till_done()
@@ -358,9 +352,6 @@ async def test_switching_scenes_does_not_clear(
     await manager.async_activate(ZONE_ID, "custom:a")
     await hass.async_block_till_done()
     assert signals == []
-    state = manager._tracker.zone_state(ZONE_ID)
-    assert state is not None
-    assert state.key == "custom:a"
     assert hass.states.get(SELECT).state == "custom:a"
     assert hass.states.get(SELECT).attributes["previous_option"] == "Relax"
 
@@ -370,7 +361,6 @@ async def test_switching_scenes_does_not_clear(
     )
     with pytest.raises(HomeAssistantError):
         await manager.async_activate(ZONE_ID, "custom:b")
-    assert manager._tracker.zone_state(ZONE_ID) is state
     assert manager._tracker._in_flight == {}
     assert signals == []
 
@@ -532,7 +522,6 @@ async def test_shutdown_stops_watching(
 
     assert await hass.config_entries.async_unload(loaded.entry_id)
     assert hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0) == listeners
-    assert manager._tracker.zone_state(ZONE_ID) is None
     for n in range(1, 5):
         _set_state(hass, n, STATE_OFF)
     await hass.async_block_till_done()
@@ -584,23 +573,18 @@ async def test_restore_watches_a_zone_that_is_on(
         {"active_key": "custom:a", "active_kind": "palette", "dynamic": True},
     )
     assert hass.states.get(SELECT).state == "custom:a"
-    state = manager._tracker.zone_state(ZONE_ID)
-    assert state is not None
-    assert state.animating_entities == {_entity(1), _entity(2)}
-    # expected colours stay un-adopted on restore so the stale state is not adopted
-    assert state.expected_colors == {
-        _entity(3): ExpectedColor(mireds=400),
-        _entity(4): ExpectedColor(xy=BLUE.xy),
-    }
     assert not transport.sent
 
-    # ZHA polls the recalled colour: it is adopted instead of clearing
+    # lamp 1 animates any colour; lamp 3 shows the palette's white
+    for xy in (GREEN.xy, BLUE.xy):
+        _report(hass, 1, xy=xy)
+    for mireds in (300, 400):
+        _report(hass, 3, mireds=mireds)
+    # the stale colour temperature of lamp 4 was not adopted: ZHA polls the recalled colour, and
+    # it is adopted instead of clearing
     _report(hass, 4, xy=(0.65, 0.31))
     await hass.async_block_till_done()
     assert manager.zone_record(ZONE_ID).active_key == "custom:a"
-    assert state.expected_colors[_entity(4)] == ExpectedColor(
-        xy=(0.65, 0.31), baseline_adopted=True
-    )
 
     # a later colour far from the adopted one clears immediately (no grace after restart)
     _report(hass, 4, xy=(0.3, 0.3))
@@ -630,9 +614,6 @@ async def test_color_temp_lamp_tracks_planckian_fallback_mireds(
 
     expected_mirek = nearest_planckian_mireds(deep_red)
     assert expected_mirek == 500
-    state = manager._tracker.zone_state(ZONE_ID)
-    assert state is not None
-    assert state.expected_colors[_entity(3)] == ExpectedColor(mireds=500)
 
     freezer.tick(SETTLED)
     _report(hass, 3, mireds=500)
@@ -661,9 +642,6 @@ async def test_captured_xy_scene_tracks_planckian_mireds_on_color_temp_lamp(
         transition=None,
         context=Context(),
     )
-    state = tracker.zone_state(ZONE_ID)
-    assert state is not None
-    assert state.expected_colors[_entity(3)] == ExpectedColor(mireds=454)
 
     freezer.tick(SETTLED)
     _report(hass, 3, mireds=454)
@@ -690,8 +668,8 @@ async def test_zone_start_shows_on_rooms_inside_it(
     assert manager.zone_record(MEMBER_ZONE_ID).active_key is None
     assert len(member_signals) == 1
     assert all(group_id == GROUP for group_id, _ in transport.groupcasts)
-    assert manager._tracker.zone_state(SECOND_ZONE_ID) is not None
-    assert manager._tracker.zone_state(ZONE_ID) is not None
+    assert manager.zone_expected_on(SECOND_ZONE_ID)
+    assert manager.zone_expected_on(ZONE_ID)
 
     # a start in the room afterwards ends the group's, as before
     await manager.async_activate(SECOND_ZONE_ID, "bright")

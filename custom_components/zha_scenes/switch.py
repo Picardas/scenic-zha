@@ -1,21 +1,25 @@
-"""Per zone switch entity that plays or pauses the running dynamic scene."""
+"""Switches: per zone dynamic playback, and the house-wide light card colour setting."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchEntity
+from homeassistant.const import STATE_ON, EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
 
 from . import ZhaScenesConfigEntry
-from .const import SIGNAL_PLAYBACK_UPDATED, SIGNAL_ZONE_ACTIVATED, SIGNAL_ZONE_CLEARED
+from .const import DOMAIN, SIGNAL_PLAYBACK_UPDATED, SIGNAL_ZONE_ACTIVATED, SIGNAL_ZONE_CLEARED
 from .manager import ZhaScenesManager
 from .models import ZoneConfig
 
 PARALLEL_UPDATES = 0
+
+RECOLOUR_UNIQUE_ID = f"{DOMAIN}_recolour_light_cards"
 
 
 async def async_setup_entry(
@@ -23,13 +27,14 @@ async def async_setup_entry(
     entry: ZhaScenesConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up a dynamic playback switch per zone and remove those of deleted zones."""
+    """Set up the light card colour switch and one playback switch per zone; remove stale ones."""
     manager = entry.runtime_data
     registry = er.async_get(hass)
-    expected = {_unique_id(zone) for zone in manager.zones.values()}
+    expected = {RECOLOUR_UNIQUE_ID} | {_unique_id(zone) for zone in manager.zones.values()}
     for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
         if entity.domain == SWITCH_DOMAIN and entity.unique_id not in expected:
             registry.async_remove(entity.entity_id)
+    async_add_entities([RecolourLightCardsSwitch()])
     async_add_entities(ZoneDynamicSwitch(hass, manager, zone) for zone in manager.zones.values())
 
 
@@ -90,3 +95,36 @@ class ZoneDynamicSwitch(SwitchEntity):
 def _unique_id(zone: ZoneConfig) -> str:
     """Return the unique id of a zone's dynamic playback switch."""
     return f"{zone.unique_id}_dynamic"
+
+
+class RecolourLightCardsSwitch(SwitchEntity, RestoreEntity):
+    """
+    Shows lights in Home Assistant's own cards with ZHA Scenes's colours.
+
+    The dashboard script, loaded on every page, reads this switch: on, it recolours Home
+    Assistant's tile card and the brightness slider in a light's dialog; off, it leaves them as
+    they are. Off by default; the setting survives restarts.
+    """
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "recolour_light_cards"
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_should_poll = False
+    _attr_unique_id = RECOLOUR_UNIQUE_ID
+    _attr_is_on = False
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the last setting."""
+        await super().async_added_to_hass()
+        if (last := await self.async_get_last_state()) is not None:
+            self._attr_is_on = last.state == STATE_ON
+
+    async def async_turn_on(self, **kwargs: Any) -> None:  # noqa: ANN401
+        """Use ZHA Scenes's colours in Home Assistant's light cards."""
+        self._attr_is_on = True
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:  # noqa: ANN401
+        """Leave Home Assistant's light cards in its own colours."""
+        self._attr_is_on = False
+        self.async_write_ha_state()

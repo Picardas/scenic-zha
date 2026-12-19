@@ -601,7 +601,6 @@ class ZoneConfig:
         `EFFECT_KEYS` / `base:preset` form and custom `effect:<ulid>` keys).
     :param smart_scenes: Keys of the smart scenes offered in the zone, in the order of
         `SMART_SCENE_KEYS`.
-    :param smart_scene_schedules: Custom schedules overriding built-in smart scenes by key.
     """
 
     group_id: int | None
@@ -614,7 +613,6 @@ class ZoneConfig:
     effects: list[str] = field(default_factory=list)
     effect_settings: dict[str, EffectSettings] = field(default_factory=dict)
     smart_scenes: list[str] = field(default_factory=list)
-    smart_scene_schedules: dict[str, SmartSceneSchedule] = field(default_factory=dict)
 
     @property
     def zone_id(self) -> str:
@@ -640,18 +638,11 @@ class ZoneConfig:
         """
         Return a JSON serializable dict.
 
-        Only a single-light zone has an IEEE, only a zone with effects, smart scenes or custom
-        smart scene schedules stores those fields, and only a zone that ignores manual changes
-        stores that choice.
+        Only a single-light zone has an IEEE, and only a zone with effects, effect settings or
+        smart scenes stores those fields.
         """
         data = asdict(self)
         data["captured_scenes"] = [scene.to_dict() for scene in self.captured_scenes]
-        if self.smart_scene_schedules:
-            data["smart_scene_schedules"] = {
-                key: schedule.to_dict() for key, schedule in self.smart_scene_schedules.items()
-            }
-        else:
-            del data["smart_scene_schedules"]
         if effect_settings := {
             key: settings.to_dict()
             for key, settings in self.effect_settings.items()
@@ -701,7 +692,6 @@ class ZoneConfig:
                     or (key.startswith("smart:") and len(key) > len("smart:"))
                 )
             ],
-            smart_scene_schedules=_parse_smart_scene_schedules(data.get("smart_scene_schedules")),
         )
 
 
@@ -816,58 +806,22 @@ def valid_raw_slot_ints(slot_data: Mapping[str, object]) -> bool:
     return True
 
 
-def smart_schedule_error(
-    slots: Sequence[SmartSceneSlot],
-    transition: int,
-    *,
-    stored: bool = False,
-    check_max_slots: bool | None = None,
-) -> str | None:
+def smart_schedule_error(slots: Sequence[SmartSceneSlot], transition: int) -> str | None:
     """Return the first validation error code for `slots` and `transition`, or None if valid."""
-    enforce_max = not stored if check_max_slots is None else check_max_slots
     error: str | None = None
-    if len(slots) < MIN_SMART_SCENE_SLOTS or (enforce_max and len(slots) > MAX_SMART_SCENE_SLOTS):
+    if not MIN_SMART_SCENE_SLOTS <= len(slots) <= MAX_SMART_SCENE_SLOTS:
         error = "slot_count"
     elif not all(valid_smart_slot(slot) for slot in slots):
         error = "invalid_slot"
-    elif not stored and not has_fixed_time_slot(slots):
+    elif not has_fixed_time_slot(slots):
         error = "no_fixed_slot"
     elif not has_unique_slot_times(slots):
         error = "duplicate_slot_time"
-    elif not stored and not fixed_slots_ascending(slots):
+    elif not fixed_slots_ascending(slots):
         error = "slots_not_ascending"
     elif not valid_smart_transition(transition, slots):
         error = "slot_gap_too_small"
     return error
-
-
-def _parse_smart_scene_schedules(raw: object) -> dict[str, SmartSceneSchedule]:
-    """Defensively parse custom smart scene schedules, skipping unknown or malformed entries."""
-    if not isinstance(raw, dict):
-        return {}
-    schedules: dict[str, SmartSceneSchedule] = {}
-    for key, value in raw.items():
-        if not isinstance(key, str) or key not in SMART_SCENE_KEYS or not isinstance(value, dict):
-            continue
-        raw_slots = value.get("slots")
-        if not isinstance(raw_slots, list | tuple) or not all(
-            isinstance(item, dict) and valid_raw_slot_ints(item) for item in raw_slots
-        ):
-            continue
-        raw_transition = value.get("transition", DEFAULT_SMART_TRANSITION)
-        if isinstance(raw_transition, bool) or not isinstance(raw_transition, int):
-            continue
-        try:
-            schedule = SmartSceneSchedule.from_dict(value)
-        except KeyError, TypeError, ValueError:
-            continue
-        if (
-            schedule.key != key
-            or smart_schedule_error(schedule.slots, schedule.transition, stored=True) is not None
-        ):
-            continue
-        schedules[key] = schedule
-    return schedules
 
 
 @dataclass(frozen=True, slots=True)
@@ -929,19 +883,7 @@ class ZoneStateRecord:
 
     def is_default(self) -> bool:
         """Return whether the record holds nothing worth storing."""
-        return all(
-            value is None
-            for value in (
-                self.active_key,
-                self.active_kind,
-                self.dynamic,
-                self.previous_key,
-                self.smart_slot_scene,
-                self.speed,
-                self.brightness,
-                self.updated_at,
-            )
-        )
+        return not self.to_dict()
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON serializable dict without the fields that hold their default."""

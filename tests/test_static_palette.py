@@ -55,7 +55,6 @@ def _clear_frames(transport: FakeTransport) -> None:
 async def test_starting_a_palette_after_a_pause_plays_and_turns_the_switch_on(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    async_mock_service(hass, "light", "turn_on")
     manager = loaded.runtime_data
 
     assert hass.states.get(SWITCH).state == STATE_ON
@@ -85,7 +84,6 @@ async def test_starting_a_palette_after_a_pause_plays_and_turns_the_switch_on(
 async def test_toggle_keeps_per_stop_levels_and_adopts_a_uniform_dim(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    async_mock_service(hass, "light", "turn_on")
     manager = loaded.runtime_data
 
     await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE_A}, blocking=True)
@@ -170,7 +168,6 @@ async def test_partial_on_toggle_unicasts_only_to_on_dynamic_lamp(
 async def test_pausing_without_a_moving_scene_does_nothing(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    async_mock_service(hass, "light", "turn_on")
     hass.states.async_set(lamp(1).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 200})
     hass.states.async_set(lamp(2).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 200})
 
@@ -194,7 +191,6 @@ async def test_pausing_without_a_moving_scene_does_nothing(
 async def test_toggle_rolls_back_on_transport_error(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    async_mock_service(hass, "light", "turn_on")
     manager = loaded.runtime_data
 
     await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE_A}, blocking=True)
@@ -214,7 +210,6 @@ async def test_toggle_rolls_back_on_transport_error(
 async def test_paused_scene_keeps_the_switch_off_across_reload(
     hass: HomeAssistant, loaded: MockConfigEntry
 ) -> None:
-    async_mock_service(hass, "light", "turn_on")
     await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE_A}, blocking=True)
     await hass.services.async_call(
         SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: SWITCH}, blocking=True

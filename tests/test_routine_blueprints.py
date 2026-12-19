@@ -227,7 +227,6 @@ async def test_wake_up_full_sunrise_skips_on_zones_and_auto_off(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Wake Up uses wake_time, works without room scenes, skips on zones, and auto-offs."""
-    await hass.config.async_set_time_zone("UTC")
     # 2026-12-14 is Monday; wake_time 07:00 with 30m fade starts at 06:30.
     start_dt = datetime(2026, 12, 14, 6, 29, 0, tzinfo=UTC)
     events = _capture_routine_events(hass)
@@ -354,7 +353,6 @@ async def test_wake_up_aborts_with_cancelled_on_manual_off_or_scene_change(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Wake Up emits cancelled and stops if the zone is turned off or changed mid-fade."""
-    await hass.config.async_set_time_zone("UTC")
     start_dt = datetime(2026, 12, 14, 6, 49, 0, tzinfo=UTC)
     events = _capture_routine_events(hass)
     activate_calls = _mock_stateful_activate_scene(
@@ -402,7 +400,6 @@ async def test_wake_up_midnight_wrap_and_weekday_filter(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """00:15 Saturday wake with 30m fade triggers Friday 23:45 and respects weekdays."""
-    await hass.config.async_set_time_zone("UTC")
     # 2026-12-18 is Friday; 2026-12-19 is Saturday.
     start_dt = datetime(2026, 12, 18, 23, 44, 0, tzinfo=UTC)
     events = _capture_routine_events(hass)
@@ -449,7 +446,6 @@ async def test_evening_lights_sunset_lead_and_empty_zones_event(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Sunset offset trigger fires 1h before sunset and emits evening/started even with zones=[]."""
-    await hass.config.async_set_time_zone("UTC")
     await hass.config.async_update(latitude=51.5074, longitude=-0.1278)
 
     events = _capture_routine_events(hass)
@@ -492,7 +488,6 @@ async def test_evening_lights_minutes_before_sunset_helper_starts_once(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """The helper sets how long before sunset Evening starts: once, and not at the typed offset."""
-    await hass.config.async_set_time_zone("UTC")
     await hass.config.async_update(latitude=51.5074, longitude=-0.1278)
     events = _capture_routine_events(hass)
 
@@ -528,7 +523,6 @@ async def test_evening_lights_activates_off_zones_only_and_skips_when_away(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Evening Lights turns on only currently-off zones/switches and respects only_when_home."""
-    await hass.config.async_set_time_zone("UTC")
     await hass.config.async_update(latitude=51.5074, longitude=-0.1278)
 
     events = _capture_routine_events(hass)
@@ -601,7 +595,6 @@ async def test_coming_home_sunset_lead_and_night_arrival(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Arriving during sunset lead or while dark activates off zones to the chosen scene."""
-    await hass.config.async_set_time_zone("UTC")
     events = _capture_routine_events(hass)
     activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
 
@@ -673,7 +666,6 @@ async def test_coming_home_positive_sunset_offset_dusk_gate(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """With positive sunset_offset, arriving at dusk before offset skips and after offset fires."""
-    await hass.config.async_set_time_zone("UTC")
     events = _capture_routine_events(hass)
     activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
 
@@ -721,7 +713,6 @@ async def test_coming_home_minutes_before_sunset_helper_overrides_offset(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """A helper of 0 minutes opens the dark window at sunset, whatever sunset_offset says."""
-    await hass.config.async_set_time_zone("UTC")
     events = _capture_routine_events(hass)
     activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
 
@@ -755,7 +746,6 @@ async def test_coming_home_manual_trigger_and_empty_zones_event_only(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Manual trigger bypasses dark check and emits evening/started even when zones is empty."""
-    await hass.config.async_set_time_zone("UTC")
     events = _capture_routine_events(hass)
     activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
 
@@ -800,7 +790,6 @@ async def test_bedtime_merged_schedule_fades_holds_nightlight_and_emits_events(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Go to sleep starts fade 15m early so lights finish off at 00:30, then holds nightlight."""
-    await hass.config.async_set_time_zone("UTC")
     # 2026-12-19 is Saturday; 00:30 Saturday counts as Friday night ('fri'), fade starts 00:15.
     start_dt = datetime(2026, 12, 19, 0, 14, 0, tzinfo=UTC)
     events = _capture_routine_events(hass)
@@ -923,7 +912,6 @@ async def test_bedtime_midnight_wraparound_fade_starts_previous_day(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """00:10 Saturday (Fri night) with 15m fade starts Friday at 23:55 and finishes at 00:10."""
-    await hass.config.async_set_time_zone("UTC")
     # 2026-12-18 is Friday; 00:10 Saturday counts as 'fri', fade begins 23:55 Friday.
     freezer.move_to(datetime(2026, 12, 18, 23, 54, 0, tzinfo=UTC))
     events = _capture_routine_events(hass)
@@ -965,7 +953,6 @@ async def test_bedtime_skips_when_away_and_manual_trigger_runs_with_reason_manua
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Scheduled bedtime skips when away; dashboard Run now runs with reason=manual."""
-    await hass.config.async_set_time_zone("UTC")
     start_dt = datetime(2026, 12, 19, 0, 29, 0, tzinfo=UTC)
     events = _capture_routine_events(hass)
     off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
@@ -1016,7 +1003,6 @@ async def test_leaving_home_delay_turns_off_lights_and_emits_event(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Leaving Home waits leaving_delay_minutes, turns off on lights/switches, emits event."""
-    await hass.config.async_set_time_zone("UTC")
     start_dt = datetime(2026, 12, 15, 9, 0, 0, tzinfo=UTC)
     events = _capture_routine_events(hass)
     off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
@@ -1075,7 +1061,6 @@ async def test_away_rotates_single_zone_and_stops_on_return_leaving_light_on(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Away waits 30m, rotates 1 zone at a time, and on return leaves the lit zone on."""
-    await hass.config.async_set_time_zone("UTC")
     start_dt = datetime(2026, 12, 15, 18, 0, 0, tzinfo=UTC)
     events = _capture_routine_events(hass)
     off_calls: list[ServiceCall] = []
@@ -1350,7 +1335,6 @@ async def test_wake_up_helper_override_and_custom_finish_scene(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Wake Up honours wake_time_helper, runs chosen finish_scene."""
-    await hass.config.async_set_time_zone("UTC")
     # Default wake_time is 09:00, overridden by wake_time_helper=06:30 -> fade starts 06:00.
     start_dt = datetime(2026, 12, 14, 5, 59, 0, tzinfo=UTC)
     events = _capture_routine_events(hass)
@@ -1406,7 +1390,6 @@ async def test_wake_up_manual_off_and_multi_zone_partial_cancel_auto_off(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Turning one zone off mid-fade cancels only that zone and spares it from auto_off."""
-    await hass.config.async_set_time_zone("UTC")
     start_dt = datetime(2026, 12, 14, 6, 49, 0, tzinfo=UTC)
     events = _capture_routine_events(hass)
     off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
@@ -1498,7 +1481,6 @@ async def test_away_sunset_delay_gate(
     expected_reason: str | None,
 ) -> None:
     """Away sunset trigger enforces away_delay_minutes, waits if needed, and cancels on return."""
-    await hass.config.async_set_time_zone("UTC")
     await hass.config.async_update(latitude=51.5074, longitude=-0.1278)
 
     events = _capture_routine_events(hass)
@@ -1672,7 +1654,6 @@ async def test_date_only_helper_does_not_error_in_wake_up_or_bedtime(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Date-only optional time helpers safely evaluate triggers to false without errors."""
-    await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 12, 20, 6, 30, 0, tzinfo=UTC))
     off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
     activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
@@ -1722,7 +1703,6 @@ async def test_away_sunset_positive_offset_lengthening_days_starts_mimic(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Astral +30m sunset offset on lengthening days starts mimic cleanly despite +102s drift."""
-    await hass.config.async_set_time_zone("UTC")
     await hass.config.async_update(latitude=51.5074, longitude=-0.1278)
 
     events = _capture_routine_events(hass)
@@ -1861,7 +1841,6 @@ async def test_coming_home_switches_respect_dark_window_and_empty_zones(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Coming home skips switches in daylight and turns on off switches in dark window."""
-    await hass.config.async_set_time_zone("UTC")
     events = _capture_routine_events(hass)
     activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
     switch_on_calls = async_mock_service(hass, SWITCH_DOMAIN, SERVICE_TURN_ON)
@@ -1914,7 +1893,6 @@ async def test_bedtime_switches_turn_off_after_fade_before_lights_off_event(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Go to sleep keeps switches on during fade, re-checks, turns off before lights_off."""
-    await hass.config.async_set_time_zone("UTC")
     # 2026-12-18 is Friday; bedtime 23:00 with 10m fade starts at 22:50.
     freezer.move_to(datetime(2026, 12, 18, 22, 49, 0, tzinfo=UTC))
 
@@ -1990,7 +1968,6 @@ async def test_wake_up_bright_finish_and_stage4_cancellation(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Wake Up handles finish_scene=bright cleanly and emits cancelled if changed in stage 4."""
-    await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 12, 14, 6, 49, 0, tzinfo=UTC))
     events = _capture_routine_events(hass)
     off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
@@ -2138,7 +2115,6 @@ async def test_bedtime_switch_error_does_not_abort_routine(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """A failing switch.turn_off call in bedtime never aborts lights_off, finished or nightlight."""
-    await hass.config.async_set_time_zone("UTC")
     switch_attempts: list[ServiceCall] = []
 
     async def _failing_switch(call: ServiceCall) -> None:
@@ -2261,7 +2237,6 @@ async def test_single_phase_blueprints_custom_start_events(
 ) -> None:
     """Single-phase blueprints respect off, auto, and custom Start event settings."""
     async_setup_services(hass)
-    await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 12, 15, 16, 0, 0, tzinfo=UTC))
     hass.states.async_set("zone.home", "1")
     hass.states.async_set("light.hall", STATE_ON)
@@ -2343,7 +2318,6 @@ async def test_multi_phase_blueprints_start_and_end_events(
 ) -> None:
     """Multi-phase blueprints fire start/end events and never abort on invalid event names."""
     async_setup_services(hass)
-    await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 12, 14, 18, 0, 0, tzinfo=UTC))
     hass.states.async_set("sun.sun", "below_horizon", {"next_setting": "2026-12-15T16:30:00+00:00"})
     hass.states.async_set("zone.home", "1")
@@ -2481,7 +2455,6 @@ async def test_single_dropdown_custom_24hr_and_saved_scene_across_routines(
     extra_inputs: dict[str, Any],
 ) -> None:
     """Routines start the scene only on off rooms that list it."""
-    await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 12, 15, 19, 0, 0, tzinfo=UTC))
     activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
 
@@ -2590,7 +2563,6 @@ async def test_bedtime_custom_nightlight_scene_and_hold_check(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """Activate chosen nightlight scene by name, skip hold-off on change, and test key/blank."""
-    await hass.config.async_set_time_zone("UTC")
     start_dt = datetime(2026, 12, 18, 22, 49, 0, tzinfo=UTC)
     events = _capture_routine_events(hass)
     off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
@@ -2727,11 +2699,19 @@ async def test_bedtime_custom_nightlight_scene_and_hold_check(
     assert len(activate_calls) == 2
 
 
+@pytest.mark.parametrize(
+    "auto_off",
+    [
+        {"nightlight_auto_off": False},
+        # a toggle helper that is off wins over the typed input
+        {"nightlight_auto_off": True, "nightlight_auto_off_helper": "input_boolean.nightlight_off"},
+    ],
+    ids=["input", "helper"],
+)
 async def test_bedtime_nightlight_auto_off_disabled_leaves_nightlight_on(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, auto_off: dict[str, Any]
 ) -> None:
-    """With nightlight_auto_off off, nightlight rooms stay lit past Nightlight time."""
-    await hass.config.async_set_time_zone("UTC")
+    """With nightlight_auto_off off by input or helper, nightlight rooms stay lit."""
     start_dt = datetime(2026, 12, 18, 22, 49, 0, tzinfo=UTC)
     events = _capture_routine_events(hass)
     off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
@@ -2747,6 +2727,7 @@ async def test_bedtime_nightlight_auto_off_disabled_leaves_nightlight_on(
     hass.states.async_set("zone.home", "1")
     hass.states.async_set("light.living", STATE_ON)
     hass.states.async_set("switch.accent_lamp", STATE_ON)
+    hass.states.async_set("input_boolean.nightlight_off", STATE_OFF)
     _set_zone(
         hass,
         "select.bedroom_scene",
@@ -2774,8 +2755,8 @@ async def test_bedtime_nightlight_auto_off_disabled_leaves_nightlight_on(
                     "nightlight_scene": "Nightlight",
                     "switches": ["switch.accent_lamp"],
                     "fade_minutes": 10,
-                    "nightlight_auto_off": False,
                     "nightlight_minutes": 20,
+                    **auto_off,
                 },
             ),
         ],
@@ -2809,7 +2790,6 @@ async def test_wake_up_auto_off_helpers_override_typed_inputs(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """The toggle and number helpers decide Turn off afterwards and Turn off after."""
-    await hass.config.async_set_time_zone("UTC")
     off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
     activate_calls = _mock_stateful_activate_scene(
         hass, {"select.bedroom_scene": ("light.bedroom", "bedroom")}
@@ -2845,81 +2825,6 @@ async def test_wake_up_auto_off_helpers_override_typed_inputs(
     assert off_calls == []
     await _advance(hass, freezer, timedelta(minutes=20))
     assert [c.data[ATTR_ENTITY_ID] for c in off_calls] == [["light.bedroom"]]
-
-
-async def test_bedtime_nightlight_auto_off_helper_overrides_typed_input(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
-) -> None:
-    """A toggle helper that is off keeps nightlight rooms lit, whatever the typed input says."""
-    await hass.config.async_set_time_zone("UTC")
-    start_dt = datetime(2026, 12, 18, 22, 49, 0, tzinfo=UTC)
-    events = _capture_routine_events(hass)
-    off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
-    switch_off_calls = async_mock_service(hass, SWITCH_DOMAIN, SERVICE_TURN_OFF)
-    activate_calls = _mock_stateful_activate_scene(
-        hass,
-        {
-            "select.bedroom_scene": ("light.bedroom", "bedroom"),
-        },
-    )
-
-    freezer.move_to(start_dt)
-    hass.states.async_set("zone.home", "1")
-    hass.states.async_set("light.living", STATE_ON)
-    hass.states.async_set("switch.accent_lamp", STATE_ON)
-    hass.states.async_set("input_boolean.nightlight_off", STATE_OFF)
-    _set_zone(
-        hass,
-        "select.bedroom_scene",
-        "light.bedroom",
-        "bedroom",
-        light_state=STATE_ON,
-        scene_key="relax",
-        keys=("nightlight", "relax"),
-        friendly_name="Bedroom",
-    )
-
-    await setup_blueprint_automations(
-        hass,
-        [
-            (
-                "bedtime.yaml",
-                f"{DOMAIN}/bedtime.yaml",
-                "bedtime_helper_lit",
-                "Bedtime Helper Lit",
-                {
-                    "bedtime": "23:00:00",
-                    "weekdays": ["fri"],
-                    "lights": ["light.living"],
-                    "nightlight_zones": ["select.bedroom_scene"],
-                    "nightlight_scene": "Nightlight",
-                    "switches": ["switch.accent_lamp"],
-                    "fade_minutes": 10,
-                    "nightlight_auto_off": True,
-                    "nightlight_auto_off_helper": "input_boolean.nightlight_off",
-                    "nightlight_minutes": 20,
-                },
-            ),
-        ],
-    )
-
-    # 22:50: fade starts -> light.living fades off; +1s activates nightlight on the bedroom.
-    await _advance(hass, freezer, timedelta(minutes=1))
-    await _advance(hass, freezer, timedelta(seconds=1))
-    assert len(off_calls) == 1
-    assert off_calls[0].data == {ATTR_ENTITY_ID: ["light.living"], "transition": 600}
-    assert len(activate_calls) == 1
-    assert activate_calls[0].data == {
-        ATTR_ENTITY_ID: ["select.bedroom_scene"],
-        "scene": "Nightlight",
-        "transition": 5,
-    }
-
-    # +10m: Bedtime reached -> switches turn off, lights_off & finished fire immediately.
-    await _advance(hass, freezer, timedelta(minutes=10))
-    assert len(switch_off_calls) == 1
-    assert [e.data["phase"] for e in events] == ["started", "lights_off", "finished"]
-    assert hass.states.get("light.bedroom").state == STATE_ON
 
     # +30m (well past nightlight_minutes: 20): light.bedroom is still not turned off.
     await _advance(hass, freezer, timedelta(minutes=30))

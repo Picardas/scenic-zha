@@ -19,7 +19,6 @@ from .conftest import ZONE_ID
 from .test_remote_blueprints import (  # noqa: F401
     TAP_DIAL_PATH,
     _setup_dimmer_automation,
-    hass_config_dir,
     tap_dial,
 )
 
@@ -173,7 +172,10 @@ async def test_switches_in_subscribe(
     )
 
 
-async def test_routine_helpers_follow_the_automation_order(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize("wake_time", ["input_datetime.wake", "time.wake"])
+async def test_routine_helpers_follow_the_automation_order(
+    hass: HomeAssistant, wake_time: str
+) -> None:
     """Helpers come in blueprint input order, then order of appearance, then by reference."""
     await setup_blueprint_automations(
         hass,
@@ -187,13 +189,13 @@ async def test_routine_helpers_follow_the_automation_order(hass: HomeAssistant) 
                     "zones": [SELECT],
                     "off_after_helper": "input_number.off_after",
                     "auto_off_helper": "input_boolean.auto_off",
-                    "wake_time_helper": "input_datetime.wake",
+                    "wake_time_helper": wake_time,
                 },
             )
         ],
     )
     assert routine_helpers(hass, "automation.wake") == [
-        "input_datetime.wake",
+        wake_time,
         "input_boolean.auto_off",
         "input_number.off_after",
     ]

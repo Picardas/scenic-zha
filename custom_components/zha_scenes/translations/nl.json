@@ -97,7 +97,8 @@
     "abort": {
       "not_loaded": "De integratie draait niet.",
       "no_color_temperature_lights": "Er zijn geen ZHA-lampen met kleurtemperatuur.",
-      "no_matched_rooms": "Geen enkele kamer heeft meer dan één lamp."
+      "no_matched_rooms": "Geen enkele kamer heeft meer dan één lamp.",
+      "room_gone": "Deze kamer bestaat niet meer."
     }
   },
   "entity": {
@@ -644,6 +645,9 @@
     "switch": {
       "dynamic_playback": {
         "name": "Dynamisch afspelen"
+      },
+      "recolour_light_cards": {
+        "name": "Home Assistant-lichtkaarten herkleuren"
       }
     }
   },
@@ -674,6 +678,9 @@
     },
     "no_own_scene": {
       "message": "Deze lamp heeft geen eigen bewegende scène om te pauzeren of af te spelen."
+    },
+    "nothing_for_light": {
+      "message": "{scene} heeft niets voor deze lamp."
     }
   },
   "services": {

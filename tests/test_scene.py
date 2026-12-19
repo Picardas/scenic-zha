@@ -68,7 +68,6 @@ async def test_scene_per_offered_palette(
 async def test_zone_without_palettes(
     hass: HomeAssistant, loaded: MockConfigEntry, entity_registry: er.EntityRegistry
 ) -> None:
-    async_mock_service(hass, "light", "turn_on")
     await _offer(hass, loaded, [])
 
     scenes = [
@@ -160,7 +159,6 @@ async def test_activate_service(
 async def test_select_shows_the_palette_started_last(
     hass: HomeAssistant, loaded: MockConfigEntry
 ) -> None:
-    async_mock_service(hass, "light", "turn_on")
     await _offer(hass, loaded, ["custom:a", "blossom"])
 
     await hass.services.async_call(
@@ -175,7 +173,6 @@ async def test_select_shows_the_palette_started_last(
 async def test_scene_records_starts_from_the_select(
     hass: HomeAssistant, loaded: MockConfigEntry
 ) -> None:
-    async_mock_service(hass, "light", "turn_on")
     context = Context()
     await hass.services.async_call(
         "select",
@@ -192,7 +189,6 @@ async def test_scene_records_starts_from_the_select(
 async def test_select_takes_the_context_of_a_scene_start(
     hass: HomeAssistant, loaded: MockConfigEntry
 ) -> None:
-    async_mock_service(hass, "light", "turn_on")
     context = Context()
     await hass.services.async_call(
         "scene", "turn_on", {ATTR_ENTITY_ID: SCENE_A}, blocking=True, context=context
@@ -204,7 +200,8 @@ async def test_select_takes_the_context_of_a_scene_start(
 async def test_failed_start_is_not_recorded(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    async_mock_service(hass, "light", "turn_on")
+    # pins the `_async_activate` override: if `scene.turn_on` stopped calling it, Home Assistant
+    # would record the start before it fails
     transport.async_start_dynamic = AsyncMock(side_effect=TransportError("down"))  # type: ignore[method-assign]
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE_A}, blocking=True)
@@ -252,7 +249,6 @@ async def test_deselected_standard_scene_is_removed(
     entity_registry: er.EntityRegistry,
     lamps: list[Lamp],
 ) -> None:
-    async_mock_service(hass, "light", "turn_on")
     await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE_RELAX}, blocking=True)
     transport.requests.clear()
 

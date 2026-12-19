@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 import itertools
@@ -344,11 +344,41 @@ class SceneCache:
         self._save()
         return scene_id
 
-    def least_recently_used(self, zone_id: str, exclude: str) -> str | None:
-        """Return the palette id of the zone's least recently used slot other than `exclude`."""
-        slots = self._slots.get(zone_id, {})
-        candidates = [palette_id for palette_id in slots if palette_id != exclude]
-        return min(candidates, key=lambda p: slots[p]["used"], default=None)
+    def slots(self, zone_id: str) -> dict[str, int]:
+        """Return the scene id of each palette that has a slot in a zone."""
+        return {palette: slot["scene_id"] for palette, slot in self._slots.get(zone_id, {}).items()}
+
+    def eviction_victim(
+        self, zone_id: str, exclude: str, ieees: Collection[str]
+    ) -> tuple[str, str] | None:
+        """
+        Return the least recently used slot to free for lamps that are out of space.
+
+        Takes a slot of any zone that one of the lamps is known to store, else one of the zone's
+        own, never the slot of palette `exclude` in the zone.
+
+        :return: Zone id and palette id of the slot, or None.
+        """
+        slots = [
+            (zone, palette, slot)
+            for zone, palettes in self._slots.items()
+            for palette, slot in palettes.items()
+            if (zone, palette) != (zone_id, exclude)
+        ]
+        held = [
+            entry
+            for entry in slots
+            if any(
+                scene_key(SCENE_GROUP, entry[2]["scene_id"]) in self._scenes.get(ieee, {})
+                for ieee in ieees
+            )
+        ]
+        victim = min(
+            held or [entry for entry in slots if entry[0] == zone_id],
+            key=lambda entry: entry[2]["used"],
+            default=None,
+        )
+        return None if victim is None else victim[:2]
 
     def touch(self, zone_id: str, palette_id: str) -> None:
         """Mark a palette's slot as the most recently used one, if it still exists."""
@@ -410,17 +440,9 @@ class SceneCache:
 
     def forget_zone(self, zone_id: str) -> None:
         """Forget what the lamps store for a zone's palettes, so they are written again."""
-        keys = {
-            scene_key(SCENE_GROUP, slot["scene_id"])
-            for slot in self._slots.get(zone_id, {}).values()
-        }
-        changed = False
-        for scenes in self._scenes.values():
-            for key in keys & scenes.keys():
-                del scenes[key]
-                changed = True
-        if changed:
-            self._save()
+        self.forget_scenes(
+            SCENE_GROUP, (slot["scene_id"] for slot in self._slots.get(zone_id, {}).values())
+        )
 
     def forget_scenes(
         self, group_id: int, scene_ids: Iterable[int], ieee: str | None = None
@@ -472,6 +494,7 @@ class SceneEngine:
         transition: int | None = None,
         dynamic: bool = True,
         groupcast: bool = True,
+        evict: bool = True,
     ) -> list[Lamp]:
         """
         Start a palette on a zone, dynamically or statically.
@@ -479,8 +502,9 @@ class SceneEngine:
         Writes the palette's scene to the lamps whose stored content is unknown or
         different, then starts the palette with one groupcast to the zone's group, so all
         lamps start together, or with unicasts when `groupcast` is False or the zone is a
-        single light. When `dynamic` is False, the stored scene is recalled statically
-        without starting the animation.
+        single light; the unicasts skip the lamps that could not store the scene. When
+        `dynamic` is False, the stored scene is recalled statically without starting the
+        animation.
 
         :param zone: The zone to start the palette on.
         :param palette: The palette to start.
@@ -493,6 +517,7 @@ class SceneEngine:
             statically.
         :param groupcast: Whether to groupcast to the zone's group when it has one; False
             unicasts to each lamp in `contents` instead.
+        :param evict: Whether a lamp out of space may free the slot of another palette.
         :return: Lamps that could not store the scene and will not animate.
         :raises TransportError: The start could not be sent.
         """
@@ -506,7 +531,12 @@ class SceneEngine:
                 for lamp, content in contents
                 if self._cache.stored(lamp.ieee, SCENE_GROUP, scene_id) != content
             ]
-            failed = await self._async_write(zone_id, palette.palette_id, scene_id, pending, lamps)
+            failed = await self._async_write(
+                zone_id, palette.palette_id, scene_id, pending, lamps if evict else None
+            )
+            if not groupcast or zone.group_id is None:
+                # a lamp without the scene would start an empty or stale slot
+                lamps = [lamp for lamp in lamps if lamp not in failed]
             if dynamic:
                 await self._async_start_dynamic(
                     zone,
@@ -553,11 +583,9 @@ class SceneEngine:
         transition: int | None = None,
     ) -> bool:
         """
-        Statically recall a palette on a single lamp using unicast only.
+        Statically recall a palette on one lamp by unicast, leaving its siblings alone.
 
-        Writes the palette's stored scene to `lamp` if unknown or different (without evicting
-        other zone palettes on insufficient space), then recalls it strictly via unicast so
-        sibling lamps in the zone are untouched.
+        A lamp out of space does not free the slot of another palette.
 
         :param zone: Zone owning the palette slot.
         :param palette: Palette to recall.
@@ -565,33 +593,22 @@ class SceneEngine:
         :param content: Scene or gradient content for `lamp`.
         :param brightness: Optional level 1..254 instead of the stored level.
         :param transition: Optional transition time in 1/10 s.
-        :return: False if storing the scene on `lamp` failed (caller should fall back to
-            `light.turn_on`), True once the unicast recall succeeded.
+        :return: False if `lamp` could not store the scene and got nothing (caller should fall
+            back to `light.turn_on`), True once the unicast recall was sent.
         :raises TransportError: The unicast recall could not be sent.
         """
-        zone_id = zone.zone_id
-        async with self._locks[zone_id]:
-            scene_id = self._cache.slot_or_allocate(zone_id, palette.palette_id)
-            self._cache.touch(zone_id, palette.palette_id)
-            if self._cache.stored(lamp.ieee, SCENE_GROUP, scene_id) != content:
-                status = await self._async_add(lamp, scene_id, content)
-                if status != STATUS_SUCCESS:
-                    _log_store_failure(lamp, scene_id, zone_id, status)
-                    return False
-            if brightness is not None:
-                payload = hue_recall_payload(
-                    SCENE_GROUP, scene_id, brightness=brightness, transition=transition
-                )
-                await self._transport.async_start_dynamic_lamp(lamp, payload)
-            else:
-                payload = recall_scene_payload(SCENE_GROUP, scene_id, transition=transition)
-                await self._transport.async_command(lamp, CLUSTER_SCENES, CMD_RECALL_SCENE, payload)
-            self._transport.assume_state(
-                lamp,
-                content.level if brightness is None else brightness,
-                xy=_palette_content_xy(content),
-            )
-            return True
+        failed = await self.async_start(
+            zone,
+            palette,
+            [(lamp, content)],
+            speed=0.0,
+            brightness=brightness,
+            transition=transition,
+            dynamic=False,
+            groupcast=False,
+            evict=False,
+        )
+        return not failed
 
     async def async_recall(
         self,
@@ -603,19 +620,20 @@ class SceneEngine:
         brightness: int | None = None,
         transition: int | None = None,
         groupcast: bool = True,
-    ) -> None:
+        absent: Sequence[Lamp] = (),
+    ) -> list[Lamp]:
         """
         Recall a standard or saved scene on a zone.
 
         First stores the scene in the lamps whose stored content is unknown or different:
         Signify lamps take it silently, other lamps are set to it with `set_lamp` and store
-        their state. Then recalls it with one groupcast to the zone's group, or a unicast to
-        the lamp of a single-light zone, followed by Move to Level for `brightness`. With
-        `brightness`, lamps with the Hue effects cluster get the scene at that level in one
-        Signify command instead; the other lamps of their zone then get the recall and Move
-        to Level as unicasts. Lamps that could not store the scene, or not get those
-        unicasts, are set with `set_lamp` instead. On/off lights store nothing; they are set
-        with `set_lamp` to their content, without `brightness`.
+        their state. Then recalls it with one groupcast to the zone's group, or unicasts when
+        `groupcast` is False or the zone is a single light, followed by Move to Level for
+        `brightness`. With `brightness`, lamps with the Hue effects cluster get the scene at
+        that level in one Signify command instead; the other lamps of their zone then get the
+        recall and Move to Level as unicasts. Lamps that could not store the scene, or not get
+        those unicasts, are set with `set_lamp` instead; the unicasts skip them. On/off lights
+        store nothing; they are set with `set_lamp` to their content, without `brightness`.
 
         :param zone: The zone to recall the scene on.
         :param scene_id: ZCL scene id; the scene is stored under the zone's group, under group
@@ -626,10 +644,15 @@ class SceneEngine:
         :param transition: Transition time in 1/10 s instead of the stored one.
         :param groupcast: Whether to groupcast the recall to the zone's group when it has one;
             False sends it to `contents` only.
+        :param absent: The zone's lamps the scene leaves alone. When the scene is written to
+            the lamps, they get a best-effort Remove Scene before a groupcast recall, so they
+            cannot recall an older scene they still hold under the id.
+        :return: Lamps that `set_lamp` could not set.
         :raises TransportError: The recall could not be sent.
         """
         group_id = zone.scene_group
         fade = SCENE_TRANSITION if transition is None else transition
+        unicast = not groupcast or zone.group_id is None
         on_off = [(lamp, content) for lamp, content in contents if lamp.kind is LampKind.ON_OFF]
         dimmable = [
             (lamp, content) for lamp, content in contents if lamp.kind is not LampKind.ON_OFF
@@ -645,11 +668,19 @@ class SceneEngine:
                 *(entry for entry in pending if _direct_static_add(*entry)),
                 *(entry for entry in pending if not _direct_static_add(*entry)),
             ]
-            added = await asyncio.gather(
-                *(
-                    self._async_add_static(lamp, group_id, scene_id, content)
-                    for lamp, content in ordered
-                )
+            stale = [
+                lamp
+                for lamp in (absent if pending and not unicast else ())
+                if lamp.kind is not LampKind.ON_OFF
+            ]
+            added, _ = await asyncio.gather(
+                asyncio.gather(
+                    *(
+                        self._async_add_static(lamp, group_id, scene_id, content)
+                        for lamp, content in ordered
+                    )
+                ),
+                asyncio.gather(*(self._async_remove(lamp, group_id, scene_id) for lamp in stale)),
             )
             missing: list[tuple[Lamp, StaticSceneContent]] = []
             to_store: list[tuple[Lamp, StaticSceneContent]] = []
@@ -667,16 +698,18 @@ class SceneEngine:
                     missing.append((lamp, content))
             missing += await self._async_store_state(zone, group_id, scene_id, to_store, set_lamp)
 
-            hue = [lamp for lamp, _ in dimmable if lamp.hue_effects]
-            if brightness is not None and hue:
+            skipped = {lamp.ieee for lamp, _ in missing}
+            # a lamp without the scene would recall an empty or stale slot
+            reached = [lamp for lamp, _ in dimmable if not (unicast and lamp.ieee in skipped)]
+            if brightness is not None and any(lamp.hue_effects for lamp, _ in dimmable):
                 # Hue lamps take the scene at the brightness in one command; a Move to Level after
                 # the Recall Scene would show them the scene's own level first
                 payload = hue_recall_payload(
                     group_id, scene_id, brightness=brightness, transition=transition
                 )
+                hue = [lamp for lamp in reached if lamp.hue_effects]
                 await self._async_send(zone, hue, payload, groupcast=groupcast)
                 # unicasts to the other lamps, so the Hue lamps do not get the Recall Scene
-                skipped = {lamp.ieee for lamp, _ in missing}
                 others = [
                     (lamp, content)
                     for lamp, content in dimmable
@@ -689,11 +722,10 @@ class SceneEngine:
                 )
                 missing += [entry for entry, ok in zip(others, sent, strict=True) if not ok]
             else:
-                dimmable_lamps = [lamp for lamp, _ in dimmable]
                 payload = recall_scene_payload(group_id, scene_id, transition)
                 await self._async_send(
                     zone,
-                    dimmable_lamps,
+                    reached,
                     payload,
                     command=(CLUSTER_SCENES, CMD_RECALL_SCENE),
                     groupcast=groupcast,
@@ -702,7 +734,7 @@ class SceneEngine:
                     payload = move_to_level_payload(brightness, fade)
                     await self._async_send(
                         zone,
-                        dimmable_lamps,
+                        reached,
                         payload,
                         command=(CLUSTER_LEVEL, CMD_MOVE_TO_LEVEL),
                         groupcast=groupcast,
@@ -711,17 +743,17 @@ class SceneEngine:
             for lamp, content in dimmable:
                 if lamp.ieee not in unset:
                     _assume_static_state(self._transport, lamp, content, brightness)
-            await asyncio.gather(
+            fallback = [
                 *(
-                    set_lamp(
-                        lamp,
-                        content if brightness is None else replace(content, level=brightness),
-                        fade,
-                    )
+                    (lamp, content if brightness is None else replace(content, level=brightness))
                     for lamp, content in missing
                 ),
-                *(set_lamp(lamp, content, fade) for lamp, content in on_off),
+                *on_off,
+            ]
+            done = await asyncio.gather(
+                *(set_lamp(lamp, content, fade) for lamp, content in fallback)
             )
+            return [lamp for (lamp, _), ok in zip(fallback, done, strict=True) if not ok]
 
     async def async_recall_single_lamp(
         self,
@@ -735,11 +767,7 @@ class SceneEngine:
         transition: int | None = None,
     ) -> None:
         """
-        Recall a standard or saved scene on a single lamp using unicast only.
-
-        Stores the scene on `lamp` if unknown or different, falling back to `set_lamp` when
-        storing fails, then recalls strictly via unicast (never groupcast) so sibling lamps in
-        the zone are untouched. On/off lights are set through `set_lamp` directly.
+        Recall a standard or saved scene on one lamp by unicast, leaving its siblings alone.
 
         :param zone: Zone owning the scene.
         :param scene_id: ZCL scene id stored under the zone's group (or `0x0000` for a single
@@ -751,57 +779,16 @@ class SceneEngine:
         :param transition: Optional transition time in 1/10 s.
         :raises TransportError: The unicast recall or fallback `set_lamp` failed.
         """
-        fade = SCENE_TRANSITION if transition is None else transition
-        if lamp.kind is LampKind.ON_OFF:
-            if not await set_lamp(lamp, content, fade):
-                raise TransportError(f"could not set {lamp.entity_id}")
-            return
-        group_id = zone.scene_group
-        async with self._locks[zone.zone_id]:
-            stored = True
-            expected_cached = _cached_static_content(lamp, content)
-            if self._cache.stored(lamp.ieee, group_id, scene_id) != expected_cached:
-                status = await self._async_add_static(lamp, group_id, scene_id, content)
-                if _direct_static_add(lamp, content):
-                    stored = self._record(
-                        zone, lamp, group_id, scene_id, expected_cached, status=status
-                    )
-                elif status == STATUS_SUCCESS:
-                    unset = await self._async_store_state(
-                        zone, group_id, scene_id, [(lamp, content)], set_lamp
-                    )
-                    stored = (
-                        not unset
-                        and self._cache.stored(lamp.ieee, group_id, scene_id) == expected_cached
-                    )
-                else:
-                    self._record(zone, lamp, group_id, scene_id, expected_cached, status=status)
-                    stored = False
-            if not stored:
-                fallback = content if brightness is None else replace(content, level=brightness)
-                if not await set_lamp(lamp, fallback, fade):
-                    raise TransportError(f"could not set {lamp.entity_id}")
-                return
-            if brightness is not None and lamp.hue_effects:
-                payload = hue_recall_payload(
-                    group_id, scene_id, brightness=brightness, transition=transition
-                )
-                await self._transport.async_start_dynamic_lamp(lamp, payload)
-            else:
-                await self._transport.async_command(
-                    lamp,
-                    CLUSTER_SCENES,
-                    CMD_RECALL_SCENE,
-                    recall_scene_payload(group_id, scene_id, transition),
-                )
-                if brightness is not None:
-                    await self._transport.async_command(
-                        lamp,
-                        CLUSTER_LEVEL,
-                        CMD_MOVE_TO_LEVEL,
-                        move_to_level_payload(brightness, fade),
-                    )
-            _assume_static_state(self._transport, lamp, content, brightness)
+        if await self.async_recall(
+            zone,
+            scene_id,
+            [(lamp, content)],
+            set_lamp,
+            brightness=brightness,
+            transition=transition,
+            groupcast=False,
+        ):
+            raise TransportError(f"could not set {lamp.entity_id}")
 
     async def async_start_effect(
         self,
@@ -917,23 +904,57 @@ class SceneEngine:
                     zone.zone_id,
                 )
 
+    async def async_release(
+        self, zone_id: str, lamps: Sequence[Lamp], palette_ids: Collection[str] | None = None
+    ) -> None:
+        """
+        Free palette slots of a zone and remove their scenes from the lamps known to store them.
+
+        A lamp that does not answer keeps a scene.
+
+        :param lamps: Lamps that may store the scenes, of any zone.
+        :param palette_ids: The palettes to free; None frees all of the zone's.
+        """
+        async with self._locks[zone_id]:
+            for palette_id, scene_id in self._cache.slots(zone_id).items():
+                if palette_ids is None or palette_id in palette_ids:
+                    holders = [
+                        lamp
+                        for lamp in lamps
+                        if self._cache.stored(lamp.ieee, SCENE_GROUP, scene_id) is not None
+                    ]
+                    await self._async_release(zone_id, palette_id, holders)
+
     async def _async_write(
         self,
         zone_id: str,
         palette_id: str,
         scene_id: int,
         pending: Sequence[tuple[Lamp, PaletteContent]],
-        lamps: Sequence[Lamp],
+        lamps: Sequence[Lamp] | None,
     ) -> list[Lamp]:
-        """Add the scene to the pending lamps; return the lamps that failed."""
+        """
+        Add the scene to the pending lamps; return the lamps that failed.
+
+        :param lamps: The lamps to remove a freed slot's scene from when a lamp is out of space;
+            None frees no slot.
+        """
         statuses = list(
             await asyncio.gather(
                 *(self._async_add(lamp, scene_id, content) for lamp, content in pending)
             )
         )
         full = [i for i, status in enumerate(statuses) if status == STATUS_INSUFFICIENT_SPACE]
-        if full and (victim := self._cache.least_recently_used(zone_id, exclude=palette_id)):
-            await self._async_evict(zone_id, victim, lamps)
+        if (
+            full
+            and lamps is not None
+            and (
+                victim := self._cache.eviction_victim(
+                    zone_id, palette_id, {pending[i][0].ieee for i in full}
+                )
+            )
+        ):
+            await self._async_release(*victim, lamps)
             retried = await asyncio.gather(
                 *(self._async_add(pending[i][0], scene_id, pending[i][1]) for i in full)
             )
@@ -958,7 +979,7 @@ class SceneEngine:
         """
         Set lamps that hold an empty scene entry to the scene and store their state in it.
 
-        :return: The lamps that could not be set; they store nothing.
+        :return: The lamps that could not be set or store the scene.
         """
         if not pending:
             return []
@@ -975,16 +996,13 @@ class SceneEngine:
                 for lamp, _ in to_store
             )
         )
-        for (lamp, content), status in zip(to_store, statuses, strict=True):
-            self._record(
-                zone,
-                lamp,
-                group_id,
-                scene_id,
-                _cached_static_content(lamp, content),
-                status=status,
+        return unset + [
+            (lamp, content)
+            for (lamp, content), status in zip(to_store, statuses, strict=True)
+            if not self._record(
+                zone, lamp, group_id, scene_id, _cached_static_content(lamp, content), status=status
             )
-        return unset
+        ]
 
     async def _async_start_dynamic(
         self,
@@ -1160,10 +1178,10 @@ class SceneEngine:
         )
         return status
 
-    async def _async_evict(self, zone_id: str, palette_id: str, lamps: Sequence[Lamp]) -> None:
-        """Remove a palette's scene from the zone's lamps and free its slot."""
+    async def _async_release(self, zone_id: str, palette_id: str, lamps: Sequence[Lamp]) -> None:
+        """Free a palette's slot and remove its scene from the lamps."""
         scene_id = self._cache.release(zone_id, palette_id)
-        _LOGGER.debug("Evicting scene 0x%02x of zone %s", scene_id, zone_id)
+        _LOGGER.debug("Freeing scene 0x%02x of zone %s", scene_id, zone_id)
         # a lamp without the scene or response is fine
         await asyncio.gather(*(self._async_remove(lamp, SCENE_GROUP, scene_id) for lamp in lamps))
 

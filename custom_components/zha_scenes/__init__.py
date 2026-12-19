@@ -6,9 +6,9 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
@@ -47,16 +47,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZhaScenesConfigEntry) ->
     )
     entry.async_on_unload(async_listen_room_changes(hass, manager.async_check_rooms))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    _async_remove_legacy(hass, entry)
     return True
-
-
-@callback
-def _async_remove_legacy(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Drop the old missing-scene Repairs issues. Remove this after two releases."""
-    for domain, issue_id in list(ir.async_get(hass).issues):
-        if domain == DOMAIN and issue_id.startswith("routine_missing_scene_"):
-            ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ZhaScenesConfigEntry) -> bool:

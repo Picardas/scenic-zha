@@ -145,8 +145,7 @@ class ZoneActiveState:
     :param expected_colors: Colour or colour temperature of each lamp that shows one still.
     :param allow_animating_color_temp: Whether animating lamps may change to colour
         temperature without ending the scene (for Hue effects with colour-temperature presets).
-    :param unsub_members: Stops listening to the lamps' states; None when the zone ignores
-        manual changes.
+    :param unsub_members: Stops listening to the lamps' states; set once the zone is tracked.
     :param suppressed_until: Per-entity UTC deadlines until which colour-drift reports are
         ignored (for example while a re-powered lamp is being caught up).
     """
@@ -239,31 +238,38 @@ class ZoneStateTracker:
         self._active: dict[str, ZoneActiveState] = {}
         # zone id -> id of the context of the start that runs on it
         self._in_flight: dict[str, str] = {}
+        # zone id -> context id and the rooms inside the zone its start marked in flight
+        self._nested_flights: dict[str, tuple[str, list[str]]] = {}
         self._unsub_service: CALLBACK_TYPE | None = None
 
     @callback
-    def zone_state(self, zone_id: str) -> ZoneActiveState | None:
-        """Return how the tracker watches a zone, or None when it shows no known scene."""
-        return self._active.get(zone_id)
+    def begin_activation(self, zone_id: str, context_id: str, nested: Iterable[str] = ()) -> None:
+        """
+        Ignore what a start on a zone does to its lamps until it ends.
 
-    @callback
-    def begin_activation(self, zone_id: str, context_id: str) -> None:
-        """Ignore what a start on a zone does to its lamps until it ends."""
+        :param nested: Zones inside the zone that show the start too; the start is ignored on
+            those not in flight for a start of their own.
+        """
         self._in_flight[zone_id] = context_id
+        marked = [other for other in nested if other not in self._in_flight]
+        self._in_flight.update(dict.fromkeys(marked, context_id))
+        self._nested_flights[zone_id] = (context_id, marked)
 
     @callback
     def end_activation(self, zone_id: str) -> None:
         """End a start on a zone, whether or not it worked."""
         self._in_flight.pop(zone_id, None)
+        context_id, marked = self._nested_flights.pop(zone_id, ("", []))
+        for other in marked:
+            if self._in_flight.get(other) == context_id:
+                del self._in_flight[other]
 
     @callback
     def check_zone_off(self, zone_id: str) -> None:
         """Invalidate a tracked zone if every expected-on lamp turned off while in flight."""
         if zone_id in self._in_flight or (state := self._active.get(zone_id)) is None:
             return
-        if state.unsub_members is not None and zone_is_definitely_off(
-            self._hass, state.expected_on_entities
-        ):
+        if zone_is_definitely_off(self._hass, state.expected_on_entities):
             self._invalidate(zone_id, None)
 
     @callback
@@ -393,6 +399,7 @@ class ZoneStateTracker:
         for zone_id in list(self._active):
             self.clear_zone(zone_id)
         self._in_flight.clear()
+        self._nested_flights.clear()
         if self._unsub_service is not None:
             self._unsub_service()
             self._unsub_service = None

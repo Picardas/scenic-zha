@@ -49,6 +49,7 @@ from custom_components.zha_scenes.protocol import (
     hue_effect_payload,
     hue_stop_effect_payload,
     level_from_percent,
+    nearest_planckian_mireds,
 )
 
 from .common import FakeTransport, lamp, palette
@@ -206,6 +207,10 @@ async def test_non_hue_effects_fallback_to_static_turn_on(
 
     assert transport.signify_commands == []
     assert transport.signify_group_commands == []
+    # the CT lamp gets the nearest white to the candle colour, as the tracker expects
+    candle = HUE_EFFECTS["candle"].chips[0].xy
+    mireds = nearest_planckian_mireds(candle, ct.min_mireds, ct.max_mireds)
+    kelvin = color_temperature_mired_to_kelvin(mireds)
     assert sorted((call.data for call in calls), key=lambda d: d["entity_id"]) == [
         {
             "entity_id": "light.lamp_01",
@@ -213,7 +218,12 @@ async def test_non_hue_effects_fallback_to_static_turn_on(
             "xy_color": HUE_EFFECTS["candle"].chips[0].xy,
             "transition": 1.5,
         },
-        {"entity_id": "light.lamp_02", "brightness": 2, "transition": 1.5},
+        {
+            "entity_id": "light.lamp_02",
+            "brightness": 2,
+            "color_temp_kelvin": kelvin,
+            "transition": 1.5,
+        },
         {"entity_id": "light.lamp_03", "brightness": 2, "transition": 1.5},
         {"entity_id": "light.lamp_04"},
     ]
@@ -225,7 +235,6 @@ async def test_invalid_color_preset_does_not_stop_running_effect(
     hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
 ) -> None:
     manager = await ZhaScenesManager.async_load(hass, entry)
-    async_mock_service(hass, "light", "turn_on")
     await manager.async_activate(ZONE_ID, "candle")
     transport.signify_commands.clear()
     transport.signify_group_commands.clear()
@@ -246,7 +255,6 @@ async def test_switching_from_effect_stops_effect_lamps_before_new_scene(
 ) -> None:
     manager = await ZhaScenesManager.async_load(hass, entry)
     manager.async_update_palettes([palette()])
-    async_mock_service(hass, "light", "turn_on")
 
     # lamps 1 to 3 run the effect; lamp 4 has no Hue effects and was set statically
     for next_key in ("custom:a", "relax"):
@@ -271,7 +279,6 @@ async def test_effect_lamps_persist_across_clear_and_reload(
     hass_storage: dict,
 ) -> None:
     manager = await ZhaScenesManager.async_load(hass, entry)
-    async_mock_service(hass, "light", "turn_on")
     await manager.async_activate(ZONE_ID, "candle")
 
     # clearing the zone record leaves the effect lamps tracked because nothing stopped them
@@ -305,7 +312,6 @@ async def test_unreachable_lamp_during_stop_logs_warning_untracks_and_continues(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     zone_lamps = [lamp(1), lamp(2)]
-    async_mock_service(hass, "light", "turn_on")
     with (
         patch(f"{INTEGRATION}.manager.ZhaSceneTransport", return_value=transport),
         patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=zone_lamps),
@@ -340,7 +346,6 @@ async def test_animating_effect_lamp_color_temp_does_not_clear_zone(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     manager = await ZhaScenesManager.async_load(hass, entry)
-    async_mock_service(hass, "light", "turn_on")
     for n in range(1, 5):
         hass.states.async_set(
             lamp(n).entity_id,
@@ -387,10 +392,15 @@ async def test_effect_zone_restore_and_off_clear(
     await hass.async_block_till_done()
 
     manager = effect_entry.runtime_data
-    state = manager._tracker.zone_state(ZONE_ID)
-    assert state is not None
-    assert state.allow_animating_color_temp is True
-    assert state.expected_on_entities == {lamp(n).entity_id for n in range(1, 5)}
+    assert manager.zone_expected_on(ZONE_ID) == {lamp(n).entity_id for n in range(1, 5)}
+    # a Hue effect with a colour temperature preset may show white without ending
+    for attributes in (
+        {ATTR_COLOR_MODE: ColorMode.XY, ATTR_XY_COLOR: (0.5, 0.4)},
+        {ATTR_COLOR_MODE: ColorMode.COLOR_TEMP, ATTR_COLOR_TEMP_KELVIN: 2700},
+    ):
+        hass.states.async_set(lamp(1).entity_id, STATE_ON, attributes)
+        await hass.async_block_till_done()
+    assert manager.zone_record(ZONE_ID).active_key == "candle"
 
     for n in range(1, 5):
         hass.states.async_set(lamp(n).entity_id, STATE_OFF)
@@ -414,7 +424,6 @@ async def test_zone_effect_settings_used_by_default_activations_and_overridable(
     with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=zone_lamps):
         assert await hass.config_entries.async_setup(custom_entry.entry_id)
         await hass.async_block_till_done()
-        async_mock_service(hass, "light", "turn_on")
 
         # scene.turn_on on sparkle:4 uses mireds=153 and saved speed 0.25.
         await hass.services.async_call(
@@ -623,7 +632,6 @@ async def test_custom_effect_persistence_brightness_preset_reject_and_preview_st
     with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=zone_lamps):
         assert await hass.config_entries.async_setup(test_entry.entry_id)
         await hass.async_block_till_done()
-        async_mock_service(hass, "light", "turn_on")
         manager: ZhaScenesManager = test_entry.runtime_data
         assert manager.effects["effect:custom1"] == custom
 

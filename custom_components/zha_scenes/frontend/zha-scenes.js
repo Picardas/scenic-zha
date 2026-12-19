@@ -63,11 +63,25 @@
   function shownColour(rgb) {
     if (!Array.isArray(rgb)) return AMBER;
     const [h, rawS, rawV] = rgbToHsv(rgb);
+    // Whites: tint by temperature. Cool whites go icy blue, warmer ones creamy.
+    if (rawS < 0.1) {
+      const t = Math.max(0, Math.min(1, ((rgb[0] - rgb[2]) / 255) / 0.12));
+      return t < 0.35 ? hsvToRgb(205, 0.2 + 0.2 * (0.35 - t) / 0.35, 242) : hsvToRgb(46, 0.18 + 0.3 * t, 245);
+    }
+    let hue = h;
     let s = rawS;
     let v = rawV;
-    if (s < 0.1) v = 225;
-    else if (s < 0.4) s = 0.4;
-    return hsvToRgb(h, s, v);
+    // Pale colours: stronger tint, soft peach rather than grey.
+    if (s < 0.4) s = 0.4 + (s - 0.1) * 0.35;
+    else {
+      // Spread similar oranges apart: deeper, richer ones get more saturation and a touch less light,
+      // and hues 0-60 spread around 30 along a tanh curve (twice as steep at 30) that keeps 0 and 60
+      // fixed, so red stays red and yellow stays yellow.
+      s = Math.min(1, Math.pow(s, 1.35) + 0.04);
+      if (h <= 60) hue = 30 + 30 * Math.tanh((2 * (h - 30)) / 30) / Math.tanh(2);
+      v = Math.round(v * (0.95 + 0.05 * (1 - s)));
+    }
+    return hsvToRgb((hue + 360) % 360, s, v);
   }
 
   function shiftHue(rgb, deg) {
@@ -204,15 +218,48 @@
   // How a scene tile looks, from its scene's colours (as shown): a tint that
   // runs through them, a wash, its richest colour, a swatch, and the ink that
   // reads on the swatch (white on dark ones).
-  function sceneLook(rgbs, { raw = false } = {}) {
+  // Scene contrast: two small steps on top of shownColour, for scene cards only.
+  // 1. Spread a scene's colours apart around their own average (in OKLab), so a
+  //    "mostly orange with a touch of red" scene shows its red.
+  // 2. Set lightness from the scene's own brightness: dimmer scenes a little darker.
+  const SPREAD = 1.5;
+  const toLin = (c) => { c /= 255; return c > 0.04045 ? ((c + 0.055) / 1.055) ** 2.4 : c / 12.92; };
+  const fromLin = (c) => Math.round(255 * Math.max(0, Math.min(1, c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055)));
+  function rgbToOklab([r, g, b]) {
+    r = toLin(r); g = toLin(g); b = toLin(b);
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+  }
+  function oklabToRgb([L, a, b]) {
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+    const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+    const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    return [fromLin(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s), fromLin(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s), fromLin(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s)];
+  }
+  function sceneContrast(colours, bri) {
+    const labs = colours.map(rgbToOklab);
+    const mean = [0, 1, 2].map((i) => labs.reduce((sum, x) => sum + x[i], 0) / labs.length);
+    const k = labs.length > 1 ? SPREAD : 1;
+    const light = Number.isFinite(bri) ? 0.9 + 0.1 * Math.min(100, Math.max(0, bri)) / 80 : 1;
+    return labs.map(([L, a, b]) => oklabToRgb([L * light, mean[1] + (a - mean[1]) * k, mean[2] + (b - mean[2]) * k]));
+  }
+  const sceneBri = (scene) => {
+    const list = Array.isArray(scene?.brightness) ? scene.brightness.filter(Number.isFinite) : [];
+    return list.length ? list.reduce((a, b) => a + b, 0) / list.length : null;
+  };
+  function sceneLook(rgbs, { raw = false, bri = null } = {}) {
     const valid = Array.isArray(rgbs) ? rgbs.filter((c) => Array.isArray(c) && c.length >= 3) : [];
     const colours = raw
       ? (valid.length ? valid.map((c) => [...c]) : [AMBER])
       : (rgbs?.length ? rgbs : [null]).map(shownColour);
+    const shown = raw ? colours : sceneContrast(colours, bri);
+    colours.splice(0, colours.length, ...shown);
     if (colours.length === 1) colours.push(colours[0]);
     return {
       "--tint": `linear-gradient(115deg, ${gradientStops(colours, (f) => 0.32 - 0.28 * f, 85)})`,
-      "--wash": `linear-gradient(135deg, ${gradientStops(colours, (f) => 0.62 - 0.22 * f, 100)})`,
+      "--wash": `linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 45%, rgba(0, 0, 0, 0.1)), linear-gradient(135deg, ${gradientStops(colours, (f) => 0.9 - 0.22 * f, 100)})`,
       "--c0": `rgb(${colours.reduce((a, c) => (rgbToHsv(c)[1] > rgbToHsv(a)[1] ? c : a))})`,
       "--swatch": `radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.55), transparent 60%),
         conic-gradient(from 200deg, ${[...colours, colours[0]].map((c) => `rgb(${c})`).join(", ")})`,
@@ -286,7 +333,10 @@
   function loadSetup(hass, force = false) {
     if (force || !setupAsked) {
       setupAsked = hass.callWS({ type: `${DOMAIN}/config` }).then((setup) => {
+        const fresh = Boolean(lastSetup);
         lastSetup = setup;
+        roomNames = setupNames(hass, setup);
+        if (fresh) notifySharedCards(); // the open cards take the new setup
         return setup;
       }).catch((err) => {
         setupAsked = null;
@@ -294,6 +344,31 @@
       });
     }
     return setupAsked;
+  }
+
+  // Rooms change while a page is open: ZHA Scenes finds rooms added or removed (the zone ids
+  // it pushes, see subscribeShared), and rooms, lamps and areas get renamed in Home Assistant.
+  // Either way the setup is loaded afresh, once for all cards, and they rebuild from it.
+  let roomNames = null; // the names the setup was loaded with
+  let roomIdsTried = null;
+  let roomsHass = null; // the newest hass a room or the app was given
+  const setupNames = (hass, setup) => JSON.stringify((setup?.zones ?? []).map((z) => [
+    hass?.states?.[z.light_entity_id]?.attributes?.friendly_name ?? null,
+    hass?.areas?.[z.area_id]?.name ?? null,
+    ...(z.lamps ?? []).map((l) => hass?.states?.[l.entity_id]?.attributes?.friendly_name ?? null),
+  ]));
+
+  function checkRooms(hass = roomsHass) {
+    roomsHass = hass;
+    if (!hass || !lastSetup) return;
+    const ids = shared.data && Object.keys(shared.data.zone_scenes || {}).sort().join();
+    // Ids that never match (a zone without a light isn't in the setup) are tried once.
+    const newIds = ids && ids !== lastSetup.zones.map((z) => String(z.zone_id)).sort().join() && ids !== roomIdsTried;
+    const names = setupNames(hass, lastSetup);
+    if (!newIds && names === roomNames) return;
+    if (newIds) roomIdsTried = ids;
+    roomNames = names; // asked once, even if the load fails
+    loadSetup(hass, true).catch(() => {});
   }
 
   // Count non-umbrella zones per non-null area_id.
@@ -387,10 +462,37 @@
 
   // ---- Shared card bits ----------------------------------------------------
 
+  // The tactile family: every card is a control that sits a hair above the
+  // page and goes in when pressed. Light themes get the depth from a soft
+  // shadow, dark ones from a faint top edge; the divider colour draws the rim.
+  const TACTILE_CSS = `
+    :host { --tt-card: var(--ha-card-background, var(--card-background-color, #fff));
+            --tt-rim: inset 0 0 0 1px var(--divider-color);
+            --tt-raise: 0 1px 1px rgba(0, 0, 0, 0.06), 0 3px 6px -2px rgba(0, 0, 0, 0.1), 0 10px 20px -8px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+            --tt-sink: inset 0 2px 5px rgba(0, 0, 0, 0.28), inset 0 0 0 1px rgba(0, 0, 0, 0.04);
+            --tt-groove: inset 0 1px 2px rgba(0, 0, 0, 0.14); }`;
+
+  // The disc: a small round push button. Unlit it is the card's colour with a
+  // rim; lit it takes the light's colour. Pressed, it goes in.
   const CIRCLE_CSS = `
-    .circle { --mdc-icon-size: 24px; width: 36px; height: 36px; border-radius: 50%; flex: none;
-              display: flex; align-items: center; justify-content: center; transition: background-color 180ms, color 180ms;
-              background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.05); color: var(--state-inactive-color, var(--secondary-text-color)); }`;
+    ${TACTILE_CSS}
+    .circle { --mdc-icon-size: 22px; width: 36px; height: 36px; border-radius: 50%; flex: none; box-sizing: border-box;
+              display: flex; align-items: center; justify-content: center;
+              transition: background-color 180ms, color 180ms, box-shadow 120ms, translate 80ms;
+              background: var(--disc-bg, var(--tt-card)); color: var(--disc-ink, var(--state-inactive-color, var(--secondary-text-color)));
+              box-shadow: 0 0 0 1px var(--disc-rim, var(--divider-color)), var(--disc-drop, 0 1px 2px rgba(0, 0, 0, 0.1));
+              -webkit-tap-highlight-color: transparent; }
+    /* A tappable circle reaches a finger-sized 44 px or more, past its drawn edge. */
+    .circle[role="button"] { position: relative; }
+    .circle[role="button"]::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+    .circle[role="button"]:active { translate: 0 1px; --disc-drop: inset 0 2px 4px rgba(0, 0, 0, 0.26); }
+    /* A glassy lip: light along the top edge, a soft drop below. */
+    .circle { background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0) 55%); }`;
+
+  // A lit disc, for a light (in its own colour) or an automation (in the theme's).
+  const litDisc = (rgb) => `--disc-bg: color-mix(in srgb, ${rgb} 24%, var(--tt-card));
+    --disc-ink: color-mix(in srgb, ${rgb} 78%, var(--primary-text-color));
+    --disc-rim: color-mix(in srgb, ${rgb} 45%, transparent);`;
 
   const FOCUS_CSS = `
     [tabindex]:focus { outline: none; }
@@ -399,11 +501,15 @@
   // A small pencil on its own line just above a heading: Edit or Manage for an admin.
   // It turns into a tick while editing.
   const PEN_CSS = `
-    .penrow { display: flex; justify-content: flex-end; height: 28px; margin-bottom: -10px; }
+    .penrow { display: flex; justify-content: flex-end; height: 28px; margin: 0 -5px -6px 0; }
     .pen { border: 0; background: none; padding: 0; width: 28px; height: 28px; border-radius: 50%; cursor: pointer;
-           display: grid; place-items: center; color: var(--primary-color); --mdc-icon-size: 18px; }
+           display: grid; place-items: center; color: var(--primary-color); --mdc-icon-size: 18px; transition: background-color 150ms; }
     .pen:hover { background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
-    .pen:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }`;
+    .pen:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    /* The pencil stays small to the eye but takes a 44 px tap. */
+    .penrow .pen { position: relative; -webkit-tap-highlight-color: transparent; transition: background-color 150ms; }
+    .penrow .pen::before { content: ""; position: absolute; inset: -8px; border-radius: 50%; }
+    .penrow .pen:active { background: color-mix(in srgb, var(--primary-color) 18%, transparent); }`;
 
   function penRow(label, editing, onClick) {
     const row = document.createElement("div");
@@ -481,21 +587,26 @@
   // ---- Light bar -----------------------------------------------------------
 
   const SLIDER_CSS = `
-    input[type="range"] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 60px; height: 36px; margin: 0;
-                          background: transparent; cursor: pointer; touch-action: pan-y; --pct: 0%; --fill: var(--light-rgb, var(--primary-color)); }
-    input[type="range"]::-webkit-slider-runnable-track { height: 12px; border-radius: 6px;
+    input[type="range"] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 60px; height: var(--bar-h, 36px); margin: 0;
+                          border-radius: var(--bar-r, 10px); background: transparent; cursor: pointer; touch-action: pan-y; -webkit-tap-highlight-color: transparent;
+                          --pct: 0%; --fill: var(--light-rgb, var(--primary-color)); }
+    input[type="range"]::-webkit-slider-runnable-track { height: var(--bar-h, 36px); border-radius: var(--bar-r, 10px);
+      box-shadow: var(--tt-groove, none);
       background-image:
         var(--slider-fill, linear-gradient(rgb(var(--fill)), rgb(var(--fill)))),
-        linear-gradient(rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12), rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12));
+        linear-gradient(rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08), rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08));
       background-size: var(--pct) 100%, 100% 100%;
       background-repeat: no-repeat; }
-    input[type="range"]::-moz-range-track { height: 12px; border-radius: 6px; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12); }
-    input[type="range"]::-moz-range-progress { height: 12px; border-radius: 6px; background: var(--slider-fill, rgb(var(--fill))); }
-    input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: -4px; border-radius: 50%;
-      background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }
-    input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; border: none; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }`;
-
-  const deferMicrotask = (fn) => (typeof queueMicrotask === "function" ? queueMicrotask(fn) : Promise.resolve().then(fn));
+    input[type="range"]::-moz-range-track { height: var(--bar-h, 36px); border-radius: var(--bar-r, 10px);
+      box-shadow: var(--tt-groove, none); background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); }
+    input[type="range"]::-moz-range-progress { height: var(--bar-h, 36px); border-radius: var(--bar-r, 10px) 0 0 var(--bar-r, 10px);
+      background: var(--slider-fill, rgb(var(--fill))); }
+    input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 4px; height: calc(var(--bar-h, 36px) * 0.46);
+      margin-top: calc(var(--bar-h, 36px) * 0.27); border-radius: 2px; background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, 0 0 2px rgba(0, 0, 0, 0.3)); }
+    input[type="range"]::-moz-range-thumb { width: 4px; height: calc(var(--bar-h, 36px) * 0.46); border: none; border-radius: 2px;
+      background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, 0 0 2px rgba(0, 0, 0, 0.3)); }
+    input[type="range"]:focus { outline: none; }
+    input[type="range"]:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }`;
 
   const lightBars = new Set();
 
@@ -648,20 +759,21 @@
           ${CIRCLE_CSS}
           ${FOCUS_CSS}
           ${SLIDER_CSS}
-          :host { display: block; --light-rgb: ${AMBER}; }
+          :host { display: block; --light-rgb: ${AMBER}; --bar-h: 40px; --bar-r: 10px; }
           .hd { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
           .hd.unavailable { opacity: 0.5; }
-          .top { display: flex; align-items: center; gap: 12px; height: 60px; }
-          .back { flex: none; width: 44px; height: 44px; margin: 0 -4px 0 -8px; border: 0; border-radius: 50%; background: none; cursor: pointer;
-                  display: grid; place-items: center; color: var(--primary-text-color); --mdc-icon-size: 24px; }
+          .top { display: flex; align-items: center; gap: 12px; height: 56px; }
+          .back { flex: none; width: 44px; height: 44px; margin: 0 -4px 0 -10px; border: 0; border-radius: 50%; background: none; cursor: pointer;
+                  display: grid; place-items: center; color: var(--primary-text-color); --mdc-icon-size: 24px;
+                  -webkit-tap-highlight-color: transparent; transition: background-color 150ms; }
           .back:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
+          .back:active { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12); }
           .light { width: 40px; height: 40px; cursor: pointer; }
-          .hd.on .light { background: color-mix(in srgb, rgb(var(--light-rgb)) 28%, transparent);
-                          color: color-mix(in srgb, rgb(var(--light-rgb)) 72%, var(--primary-text-color)); }
-          .name { flex: 1; min-width: 0; font-size: 20px; line-height: 28px; color: var(--primary-text-color);
-                  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-          .hd:not(.on) input[type="range"] { --fill: 150, 150, 150; }
-          input[type="range"] { width: 100%; margin-top: 2px; }
+          .hd.on .light { ${litDisc("rgb(var(--light-rgb))")} }
+          .name { flex: 1; min-width: 0; font-size: 22px; font-weight: 500; line-height: 28px; letter-spacing: -0.01em;
+                  color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .hd:not(.on) input[type="range"] { --fill: 150, 150, 150; --thumb: transparent; --thumb-shadow: none; }
+          input[type="range"] { display: block; width: 100%; margin-top: 4px; }
           [hidden] { display: none !important; }
         </style>
         <div class="hd">
@@ -905,7 +1017,7 @@
     }
 
     disconnectedCallback() {
-      deferMicrotask(() => {
+      queueMicrotask(() => {
         if (!this.isConnected) {
           lightBars.delete(this);
           this._settle();
@@ -1064,22 +1176,35 @@
           ${CIRCLE_CSS}
           ${FOCUS_CSS}
           :host { display: block; height: 100%; --light-rgb: ${AMBER}; }
-          .lt { position: relative; box-sizing: border-box; height: 100%; min-width: 0; padding: 9px 10px; overflow: hidden; isolation: isolate;
-                display: flex; flex-direction: column; justify-content: space-between; cursor: pointer; border-radius: 14px;
-                border: 1px solid var(--divider-color); background: var(--ha-card-background, var(--card-background-color, #fff));
+          /* A dimmer: the plate fills from the bottom to the level, and the
+             fill's top edge is the bit you push up or down. A plug is a switch
+             plate: the whole plate goes in on a tap and lights when on. */
+          .lt { position: relative; box-sizing: border-box; height: 100%; min-width: 0; padding: 10px; overflow: hidden; isolation: isolate;
+                display: flex; flex-direction: column; justify-content: space-between; cursor: pointer; border-radius: var(--ha-card-border-radius, 12px);
+                background: var(--tt-card); box-shadow: var(--tt-rim), var(--tt-raise);
                 user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
-                touch-action: ${plug ? "auto" : "pan-x"}; }
-          .lt.unavailable { opacity: 0.5; filter: grayscale(1); cursor: default; }
+                touch-action: ${plug ? "auto" : "pan-x"}; transition: translate 80ms, box-shadow 120ms; }
+          .lt:active:not(.adj):not(.unavailable):not(:has(.light:active)) { translate: 0 1px; box-shadow: var(--tt-rim), var(--tt-sink); }
+          .lt.unavailable { opacity: 0.5; filter: grayscale(1); cursor: default; box-shadow: var(--tt-rim); }
           .lv { position: absolute; left: 0; right: 0; bottom: 0; height: 0; z-index: -1; transition: height 350ms;
-                background: color-mix(in srgb, rgb(var(--light-rgb)) 26%, transparent); }
+                background: linear-gradient(0deg, color-mix(in srgb, rgb(var(--light-rgb)) 70%, transparent), color-mix(in srgb, rgb(var(--light-rgb)) 38%, transparent)); }
+          .lt.dim .lv { background: linear-gradient(color-mix(in srgb, rgb(var(--light-rgb)) 95%, #fff) 0 2px, transparent 2px),
+                  linear-gradient(0deg, color-mix(in srgb, rgb(var(--light-rgb)) 70%, transparent), color-mix(in srgb, rgb(var(--light-rgb)) 38%, transparent)); }
           .lt.on .lv { height: var(--lvl, 100%); }
-          .lt.adj .lv { transition: none; }
-          .light { width: 34px; height: 34px; --mdc-icon-size: 19px; cursor: ${plug ? "inherit" : "pointer"}; }
-          .lt.on .light { background: color-mix(in srgb, rgb(var(--light-rgb)) 28%, transparent);
-                          color: color-mix(in srgb, rgb(var(--light-rgb)) 72%, var(--primary-text-color)); }
-          .name { font-size: 12.5px; font-weight: 500; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+          .lt.on { box-shadow: var(--tt-rim), var(--tt-raise), 0 8px 18px -10px rgb(var(--light-rgb)); }
+          .lt.on:active:not(.adj):not(.unavailable):not(:has(.light:active)) { box-shadow: var(--tt-rim), var(--tt-sink); }
+          .lt.adj .lv { transition: none; background: linear-gradient(rgb(var(--light-rgb)) 0 3px,
+                  color-mix(in srgb, rgb(var(--light-rgb)) 48%, transparent) 3px); }
+          .light { width: 36px; height: 36px; --mdc-icon-size: 20px; cursor: ${plug ? "inherit" : "pointer"}; position: relative; }
+          ${plug ? `.lt:active .light { --disc-drop: none; }` : `.light::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+          .light:active { translate: 0 1px; --disc-drop: inset 0 1px 2px rgba(0, 0, 0, 0.2); }`}
+          .lt.on .light { ${litDisc("rgb(var(--light-rgb))")} }
+          .name { font-size: 13px; font-weight: 500; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
                   color: var(--primary-text-color); }
-          .state { font-size: 11.5px; line-height: 15px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+          .state { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+          .lt.on .state { color: color-mix(in srgb, rgb(var(--light-rgb)) 30%, var(--primary-text-color)); }
+          .lt { container-type: inline-size; }
+          @container (max-width: 104px) { .name { font-size: 12px; } .state { font-size: 11.5px; } }
         </style>
         <div class="lt" role="button" tabindex="0">
           <span class="lv"></span>
@@ -1151,6 +1276,7 @@
       const { entityState, unavailable, actualOn, dragged, pct, shownOn } = s;
       const dimmable = !this._config.plug && this._memberDimmable(this._config.entity, entityState);
       const level = dimmable ? dragged ?? pct : 0;
+      card.classList.toggle("dim", dimmable);
       icon.setAttribute("icon", this._icon(s));
       name.textContent = this._name();
       state.textContent = unavailable ? "Unavailable" : !shownOn ? "Off" : level ? `${level}%` : "On";
@@ -1237,29 +1363,60 @@
       this._root.innerHTML = `
         <style>
           ${FOCUS_CSS}
-          :host { display: block; height: 100%; --card-bg: var(--ha-card-background, var(--card-background-color, #fff));
+          ${TACTILE_CSS}
+          :host { display: block; height: 100%; --card-bg: var(--tt-card);
                   --page-bg: var(--primary-background-color, #fafafa); }
-          .t { position: relative; box-sizing: border-box; height: 100%; border-radius: 14px; cursor: pointer;
+          /* A lit push button: the scene's colours are its face, a soft lip
+             along the bottom edge shows it stands up, and a press takes it in. */
+          .t { position: relative; box-sizing: border-box; height: 100%; border-radius: var(--ha-card-border-radius, 12px); cursor: pointer;
                user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
-               background: var(--wash, none), var(--card-bg); box-shadow: inset 0 0 0 1px var(--divider-color); }
-          .t.run { box-shadow: 0 0 0 2px var(--page-bg), 0 0 0 4.5px var(--primary-text-color); }
-          .icon { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); --mdc-icon-size: 32px;
-                  color: color-mix(in srgb, var(--c0) 50%, var(--primary-text-color)); }
-          .name { position: absolute; left: 8px; right: 8px; bottom: 8px; text-align: center; font-size: 12.5px; font-weight: 500;
-                  line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--primary-text-color); }
+               background: var(--wash, none), var(--card-bg);
+               --face: inset 0 0 0 1px rgba(255, 255, 255, 0.14), inset 0 0 0 2px rgba(0, 0, 0, 0.04), inset 0 -3px 0 rgba(0, 0, 0, 0.08), inset 0 2px 0 rgba(255, 255, 255, 0.3);
+               box-shadow: var(--face), var(--tt-raise), 0 8px 18px -10px var(--c0);
+               transition: translate 120ms, scale 120ms, box-shadow 160ms; }
+          :host(:not([editing])) .t:active:not(:has(.pp:active)) { translate: 0 2px; scale: 0.985;
+               box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08), var(--tt-sink), inset 0 8px 14px -8px var(--c0); }
+          /* Running: a bright ring, a soft halo of the scene's own colour, and a slow glow. */
+          .t { --ring: color-mix(in srgb, var(--c0) 50%, var(--primary-text-color)); }
+          .t.run { box-shadow: 0 0 0 2px var(--page-bg), 0 0 0 4px var(--ring), 0 0 22px 4px color-mix(in srgb, var(--c0) 55%, transparent), var(--face), 0 10px 20px -8px var(--c0);
+                   animation: breathe 5s ease-in-out infinite; }
+          @keyframes breathe { 50% { filter: brightness(1.06) saturate(1.08); } }
+          @media (prefers-reduced-motion: reduce) { .t.run { animation: none; } .t, .pp, .lt, .circle { transition: none !important; } }
+          :host(:not([editing])) .t.run:active:not(:has(.pp:active)) {
+               box-shadow: 0 0 0 2px var(--page-bg), 0 0 0 4px var(--ring), inset 0 0 0 1px rgba(0, 0, 0, 0.08), var(--tt-sink); }
+          /* The icon sits in a small raised glass chip. */
+          .gw { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
+          .ghost { position: absolute; right: -22px; bottom: -28px; --mdc-icon-size: 112px; color: var(--ink); opacity: 0.13;
+                   rotate: -12deg; }
+          .icon { position: absolute; left: 8px; top: 9px; --mdc-icon-size: 26px; width: 26px; height: 26px;
+                  display: flex; align-items: center; justify-content: center; color: var(--ink); opacity: 0.85; }
+          .name { position: absolute; left: 10px; right: 8px; bottom: 20px; font-size: 13px; font-weight: 500; line-height: 16px;
+                  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word;
+                  color: var(--primary-text-color); }
           .chk { display: none; position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 50%; background: #fff;
                  color: #111; place-items: center; --mdc-icon-size: 14px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12); }
-          .pp { display: none; right: 5px; top: 5px; width: 28px; height: 28px; --mdc-icon-size: 18px; cursor: pointer; }
+          /* Pause and play: a small round button set into the face. */
+          .pp { display: none; right: 7px; top: 7px; width: 30px; height: 30px; --mdc-icon-size: 18px; cursor: pointer;
+                background: var(--card-bg); color: var(--primary-text-color);
+                box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.14);
+                -webkit-tap-highlight-color: transparent; transition: translate 80ms, box-shadow 120ms; }
+          .pp::before { content: ""; position: absolute; inset: -7px; border-radius: 50%; }
+          .pp:active { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 1px 2px rgba(0, 0, 0, 0.2); }
           .run.dyn .pp { display: grid; }
-          :host([editing]) .t { cursor: grab; box-shadow: inset 0 0 0 1px var(--divider-color); }
-          .now { display: none; position: absolute; left: 8px; right: 8px; bottom: 7px; text-align: center; font-size: 11px;
-                 line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--secondary-text-color); }
+          :host([editing]) .t { cursor: grab; box-shadow: var(--face); }
+          :host([editing]) .name { bottom: 38px; right: 8px; display: block; white-space: nowrap; text-overflow: ellipsis; }
+          :host([editing]) .icon { top: auto; bottom: 8px; left: 8px; width: 22px; height: 22px; --mdc-icon-size: 22px; }
+          .now { display: none; position: absolute; left: 10px; right: 8px; bottom: 6px; font-size: 11px;
+                 line-height: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+                 color: color-mix(in srgb, var(--primary-text-color) 80%, transparent); }
           .t.step .now { display: block; }
-          .t.step .name { bottom: 21px; }
-          .t.step .icon { top: 36%; }
-          :host([editing]) .chk, :host([editing]) .pp { display: none !important; }
+          .t.step .name { -webkit-line-clamp: 1; }
+          :host([editing]) .chk, :host([editing]) .pp, :host([editing]) .now { display: none !important; }
+          .t { container-type: inline-size; }
+          @container (max-width: 104px) { .name { font-size: 12px; } .now { font-size: 11px; } }
         </style>
         <div class="t" role="button" tabindex="0">
+          <span class="gw"><ha-icon class="ghost"></ha-icon></span>
           <ha-icon class="icon"></ha-icon>
           <span class="name"></span>
           <span class="now"></span>
@@ -1268,6 +1425,7 @@
         </div>`;
       // Scene names and icons are user-supplied text: never HTML.
       this._root.querySelector(".icon").setAttribute("icon", this._scene.icon);
+      this._root.querySelector(".ghost").setAttribute("icon", this._scene.icon);
       this._root.querySelector(".name").textContent = this._scene.name;
       this._card = this._root.querySelector(".t");
       this._colours = null;
@@ -1340,7 +1498,7 @@
     }
 
     disconnectedCallback() {
-      deferMicrotask(() => {
+      queueMicrotask(() => {
         if (!this.isConnected) this._settle();
       });
     }
@@ -1351,7 +1509,7 @@
       const colourKey = JSON.stringify(rgbs || null);
       if (colourKey !== this._colours) {
         this._colours = colourKey;
-        for (const [name, value] of Object.entries(sceneLook(rgbs, { raw: this._scene.kind === "effect" }))) this._card.style.setProperty(name, value);
+        for (const [name, value] of Object.entries(sceneLook(rgbs, { raw: this._scene.kind === "effect", bri: sceneBri(this._scene) }))) this._card.style.setProperty(name, value);
       }
       if (!this._hass) return;
       const actual = this._marked();
@@ -1505,10 +1663,18 @@
     }
   }
 
+  // Stops listening: a subscription still on its way unsubscribes itself (its generation is old).
+  function dropShared() {
+    clearTimeout(shared.retry);
+    shared.generation += 1;
+    if (shared.onReady) shared.connection?.removeEventListener?.("ready", shared.onReady);
+    if (shared.unsub) Promise.resolve().then(shared.unsub).catch(() => {});
+    Object.assign(shared, { connection: null, onReady: null, unsub: null });
+  }
+
   function ensureSharedConnection(hass) {
     if (!hass?.connection || shared.connection === hass.connection) return;
-    if (shared.connection && shared.onReady) shared.connection.removeEventListener?.("ready", shared.onReady);
-    if (shared.unsub) { Promise.resolve().then(shared.unsub).catch(() => {}); shared.unsub = null; }
+    dropShared();
     shared.connection = hass.connection;
     shared.onReady = () => { shared.unsub = null; subscribeShared(hass.connection); };
     subscribeShared(hass.connection);
@@ -1521,6 +1687,17 @@
     ensureSharedConnection(hass);
   }
 
+  // The last card gone (and not just moved: that reconnects it at once), stop listening;
+  // the next card to come subscribes afresh.
+  function unwatchShared(card) {
+    shared.cards.delete(card);
+    Promise.resolve().then(() => {
+      if (shared.cards.size || !shared.connection) return;
+      dropShared();
+      shared.data = null;
+    });
+  }
+
   function subscribeShared(connection, tries = 0) {
     clearTimeout(shared.retry);
     const generation = ++shared.generation;
@@ -1529,6 +1706,7 @@
       if (!current()) return;
       shared.data = data;
       notifySharedCards();
+      checkRooms();
       for (const fn of [...shared.listeners]) fn(data);
     }, { type: `${DOMAIN}/subscribe` }, { resubscribe: false }).then(
       (unsubscribe) => {
@@ -1611,6 +1789,7 @@
     "input_select",
     "select",
     "input_boolean",
+    "switch",
   ];
   const MAX_AUTOMATION_ROWS = 50;
   const MAX_AUTOMATION_CONTROLS = 8;
@@ -1694,7 +1873,7 @@
   // Three full columns and part of a fourth fill the width, so it is clear the strip scrolls.
   function stripSizes(width) {
     const cw = (width - 3 * 8) / 3.4;
-    return { cw, rh: Math.round(Math.max(86, Math.min(106, cw * 0.7))) };
+    return { cw, rh: Math.round(Math.max(86, Math.min(106, cw * 0.9))) };
   }
 
   const STRIP_CSS = `
@@ -1706,17 +1885,27 @@
     .strip > * { min-width: 0; }
     .strip > .off { opacity: 0.4; }
     .strip > .dragging { z-index: 5; box-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.5); }
+    /* Manage: small round buttons sitting on the tile, in the card's colour. */
     .eb, .handle { position: absolute; z-index: 5; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; display: grid;
-                   place-items: center; --mdc-icon-size: 16px; background: rgba(255, 255, 255, 0.94); color: #202124; cursor: pointer;
-                   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.1); }
+                   place-items: center; --mdc-icon-size: 16px; cursor: pointer;
+                   background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color);
+                   box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.14);
+                   -webkit-tap-highlight-color: transparent; transition: translate 80ms, box-shadow 120ms; }
+    .eb:active, .handle:active { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 1px 2px rgba(0, 0, 0, 0.2); }
     .eye { top: 5px; left: 5px; }
     .rm { top: 5px; right: 5px; }
     .pen { top: 5px; right: 37px; }
-    .handle { right: 3px; bottom: 3px; --mdc-icon-size: 18px; color: #fff; background: rgba(0, 0, 0, 0.35); cursor: grab; touch-action: none; }
-    .add { display: grid; place-items: center; align-content: center; gap: 4px; padding: 0; font: inherit; font-size: 12px; font-weight: 500;
-           --mdc-icon-size: 28px; cursor: pointer; background: none; border-radius: 14px; color: var(--secondary-text-color);
-           border: 1.5px dashed color-mix(in srgb, var(--primary-text-color) 28%, transparent); }
-    .add:hover { color: var(--primary-color); border-color: var(--primary-color); }`;
+    .handle { right: 5px; bottom: 5px; --mdc-icon-size: 18px; color: var(--secondary-text-color); cursor: grab; touch-action: none; }
+    .eb::before, .handle::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+    .strip { -webkit-tap-highlight-color: transparent; }
+    /* Add: an empty slot, set into the page where a new button would go. */
+    .add { display: grid; place-items: center; align-content: center; gap: 4px; padding: 0; font: inherit; font-size: 13px; font-weight: 500;
+           --mdc-icon-size: 28px; cursor: pointer; border-radius: var(--ha-card-border-radius, 12px); color: var(--secondary-text-color);
+           background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.03);
+           border: 1.5px dashed color-mix(in srgb, var(--primary-text-color) 26%, transparent);
+           box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.08); transition: translate 80ms, box-shadow 120ms; }
+    .add:hover { color: var(--primary-color); border-color: var(--primary-color); }
+    .add:active { translate: 0 1px; box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.16); }`;
 
   // One room's (or one lamp's) scenes as tiles in a free-scrolling strip.
   // `holder` makes the tile cards (`_card`) and lets go of them (`_forget`).
@@ -1906,7 +2095,7 @@
     if (domain === "input_datetime" || domain === "time") return "mdi:clock-outline";
     if (domain === "input_number" || domain === "number") return "mdi:ray-vertex";
     if (domain === "input_select" || domain === "select") return "mdi:form-dropdown";
-    if (domain === "input_boolean") return "mdi:toggle-switch-outline";
+    if (domain === "input_boolean" || domain === "switch") return "mdi:toggle-switch-outline";
     return "mdi:tune";
   }
 
@@ -1964,7 +2153,7 @@
       return "box";
     }
     if (domain === "input_select" || domain === "select") return "select";
-    if (domain === "input_boolean") return "toggle";
+    if (domain === "input_boolean" || domain === "switch") return "toggle";
     return "missing";
   }
 
@@ -2050,7 +2239,7 @@
     }
 
     disconnectedCallback() {
-      shared.cards.delete(this);
+      unwatchShared(this);
       for (const node of this._nodes?.values() ?? []) this._cleanupControlNode(node);
     }
 
@@ -2083,18 +2272,20 @@
           ${FOCUS_CSS}
           :host { display: block; padding: 0 var(--zha-scenes-pad, 16px) 32px; }
           [hidden] { display: none !important; }
-          .top { display: flex; align-items: center; gap: 12px; height: 60px; }
+          .top { display: flex; align-items: center; gap: 12px; height: 56px; }
           .ib { flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; cursor: pointer;
-                display: grid; place-items: center; color: var(--primary-text-color); --mdc-icon-size: 24px; }
+                display: grid; place-items: center; color: var(--primary-text-color); --mdc-icon-size: 24px;
+                -webkit-tap-highlight-color: transparent; transition: background-color 150ms; }
           .ib:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
-          .back { margin: 0 -4px 0 -8px; }
-          .pen { color: var(--secondary-text-color); }
+          .ib:active { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12); }
+          .back { margin: 0 -4px 0 -10px; }
+          .pen { margin-right: -10px; color: var(--secondary-text-color); }
           .disc { width: 40px; height: 40px; cursor: pointer; }
           .disc.inert { cursor: default; }
           .disc.on { background: color-mix(in srgb, var(--primary-color) 22%, transparent); color: var(--primary-color); }
-          .name { flex: 1; min-width: 0; font-size: 20px; line-height: 28px; color: var(--primary-text-color);
+          .name { flex: 1; min-width: 0; font-size: 22px; font-weight: 500; line-height: 28px; letter-spacing: -0.01em; color: var(--primary-text-color);
                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-          .rows { margin-top: 4px; border-radius: 12px; border: 1px solid var(--divider-color);
+          .rows { margin-top: 16px; border-radius: var(--ha-card-border-radius, 12px); border: 1px solid var(--divider-color);
                   background: var(--ha-card-background, var(--card-background-color, #fff)); }
           .row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 16px; font-size: 14px;
                  color: var(--primary-text-color); }
@@ -2103,23 +2294,29 @@
           .lb { flex: 0 1 45%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
           .val { margin-left: auto; color: var(--secondary-text-color); }
           button.add { width: 100%; box-sizing: border-box; border-width: 0 0 0 0; background: none; font: inherit; font-size: 14px;
-                       font-weight: 500; color: var(--primary-color); cursor: pointer; text-align: left; --mdc-icon-size: 22px; }
-          .x { flex: none; width: 32px; height: 32px; margin-right: -8px; border: 0; border-radius: 50%; background: none; cursor: pointer;
-               display: grid; place-items: center; color: var(--secondary-text-color); --mdc-icon-size: 20px; }
+                       font-weight: 500; color: var(--primary-color); cursor: pointer; text-align: left; --mdc-icon-size: 22px;
+                       border-radius: 14px; -webkit-tap-highlight-color: transparent; }
+          button.add:active { background: color-mix(in srgb, var(--primary-color) 8%, transparent); }
+          .x { flex: none; width: 40px; height: 40px; margin-right: -10px; border: 0; border-radius: 50%; background: none; cursor: pointer;
+               display: grid; place-items: center; color: var(--secondary-text-color); --mdc-icon-size: 20px; -webkit-tap-highlight-color: transparent; }
           .x:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
+          .x:active { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12); }
           .ctrl-widget { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
           .ctrl-time, .ctrl-date, .ctrl-number, .ctrl-select {
-            font: inherit; font-size: 13px; color: var(--primary-text-color);
+            font: inherit; font-size: 14px; color: var(--primary-text-color); min-height: 40px;
             background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.05);
-            border: 1px solid var(--divider-color); border-radius: 8px; padding: 6px 10px; max-width: 100%; box-sizing: border-box;
+            border: 1px solid var(--divider-color); border-radius: 10px; padding: 6px 12px; max-width: 100%; box-sizing: border-box;
           }
+          /* A phone zooms the page into a field with smaller text: 16 px keeps it still. */
+          @media (pointer: coarse) { .ctrl-time, .ctrl-date, .ctrl-number, .ctrl-select { font-size: 16px; } }
           .ctrl-time:focus, .ctrl-date:focus, .ctrl-number:focus, .ctrl-select:focus {
             outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color);
           }
           .ctrl-number { width: 76px; text-align: right; font-variant-numeric: tabular-nums; }
           .ctrl-select { min-width: 110px; max-width: 180px; cursor: pointer; }
           .ctrl-select option { background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color); }
-          .ctrl-range { flex: 1; min-width: 72px; margin: 0; accent-color: var(--primary-color); cursor: pointer; }
+          .ctrl-range { flex: 1; min-width: 72px; height: 40px; margin: 0; accent-color: var(--primary-color); cursor: pointer; }
+          input.ctrl-toggle { width: 20px; height: 20px; margin: 0; accent-color: var(--primary-color); cursor: pointer; }
           .ctrl-val, .ctrl-unit { font-size: 12px; color: var(--secondary-text-color); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
           .ctrl-missing { font-size: 12px; color: var(--secondary-text-color); font-style: italic; }
         </style>
@@ -2328,7 +2525,7 @@
         input.className = "ctrl-toggle";
         input.addEventListener("change", () => {
           if (!this._hass) return;
-          send(input.checked, () => this._hass.callService("input_boolean", input.checked ? "turn_on" : "turn_off", {}, { entity_id: ctrlId }));
+          send(input.checked, () => this._hass.callService(entityDomain(ctrlId), input.checked ? "turn_on" : "turn_off", {}, { entity_id: ctrlId }));
         });
         node.input = input;
         node.widget.appendChild(input);
@@ -2551,85 +2748,6 @@
   const CT_MAX_KELVIN = 6500;
   const CT_HARD_MIN_KELVIN = 1500;
   const CT_HARD_MAX_KELVIN = 9000;
-
-  function rgbToXy(rgb) {
-    const r0 = Math.max(0, Math.min(255, Number(rgb[0]) || 0));
-    const g0 = Math.max(0, Math.min(255, Number(rgb[1]) || 0));
-    const b0 = Math.max(0, Math.min(255, Number(rgb[2]) || 0));
-    if (r0 + g0 + b0 === 0) return [0, 0];
-    const lin = (v) => {
-      const c = v / 255;
-      return c > 0.04045 ? ((c + 0.055) / 1.055) ** 2.4 : c / 12.92;
-    };
-    const r = lin(r0);
-    const g = lin(g0);
-    const b = lin(b0);
-    const X = r * 0.664511 + g * 0.154324 + b * 0.162028;
-    const Y = r * 0.283881 + g * 0.668433 + b * 0.047685;
-    const Z = r * 0.000088 + g * 0.072310 + b * 0.986039;
-    const sum = X + Y + Z;
-    return sum > 0 ? [Number((X / sum).toFixed(3)), Number((Y / sum).toFixed(3))] : [0, 0];
-  }
-
-  function cie1960Uv(x, y) {
-    const denom = -2 * x + 12 * y + 3;
-    return denom > 0 ? [(4 * x) / denom, (6 * y) / denom] : [0, 0];
-  }
-
-  function planckianXy(mireds) {
-    const kelvin = Math.min(25000, Math.max(1667, 1_000_000 / mireds));
-    const t = 1000 / kelvin;
-    const x = kelvin <= 4000
-      ? -0.2661239 * (t ** 3) - 0.2343589 * (t ** 2) + 0.8776956 * t + 0.179910
-      : -3.0258469 * (t ** 3) + 2.1070379 * (t ** 2) + 0.2226347 * t + 0.240390;
-    let y;
-    if (kelvin <= 2222) {
-      y = -1.1063814 * (x ** 3) - 1.34811020 * (x ** 2) + 2.18555832 * x - 0.20219683;
-    } else if (kelvin <= 4000) {
-      y = -0.9549476 * (x ** 3) - 1.37418593 * (x ** 2) + 2.09137015 * x - 0.16748867;
-    } else {
-      y = 3.0817580 * (x ** 3) - 5.87338670 * (x ** 2) + 3.75112997 * x - 0.37001483;
-    }
-    return [x, y];
-  }
-
-  function nearestPlanckianKelvin(rgb, xy = null) {
-    const pt = (Array.isArray(xy) && xy.length === 2 && Number.isFinite(xy[0]) && Number.isFinite(xy[1]))
-      ? xy
-      : rgbToXy(rgb || AMBER);
-    const [u0, v0] = cie1960Uv(pt[0], pt[1]);
-    const distSq = (mireds) => {
-      const [px, py] = planckianXy(mireds);
-      const [u, v] = cie1960Uv(px, py);
-      return (u - u0) ** 2 + (v - v0) ** 2;
-    };
-    const lo = 153;
-    const hi = 500;
-    let best = lo;
-    let bestDist = Infinity;
-    for (let m = lo; m <= hi; m += 8) {
-      const d = distSq(m);
-      if (d < bestDist) {
-        bestDist = d;
-        best = m;
-      }
-    }
-    const endDist = distSq(hi);
-    if (endDist < bestDist) {
-      bestDist = endDist;
-      best = hi;
-    }
-    const fineLo = Math.max(lo, best - 8);
-    const fineHi = Math.min(hi, best + 8);
-    for (let m = fineLo; m <= fineHi; m++) {
-      const d = distSq(m);
-      if (d < bestDist) {
-        bestDist = d;
-        best = m;
-      }
-    }
-    return Math.min(CT_MAX_KELVIN, Math.max(CT_MIN_KELVIN, Math.floor(1_000_000 / best)));
-  }
 
   function kelvinToRgb(kelvin) {
     const k = Math.min(CT_HARD_MAX_KELVIN, Math.max(CT_HARD_MIN_KELVIN, Number(kelvin) || 2700)) / 100;
@@ -2869,12 +2987,15 @@
           dialog::backdrop { background: rgba(0, 0, 0, 0.42); }
           @media (max-width: 600px) {
             dialog { width: 100%; max-width: none; max-height: 86vh; margin: auto 0 0; border-radius: 24px 24px 0 0; }
+            dialog .foot { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+            .body:has(+ .foot:empty) { padding-bottom: env(safe-area-inset-bottom, 0px); }
           }
-          h2 { margin: 0; padding: 20px 24px 8px; font-size: 20px; font-weight: 400; line-height: 28px; }
+          h2 { margin: 0; padding: 22px 24px 10px; font-size: 22px; font-weight: 500; line-height: 28px; letter-spacing: -0.01em; }
           h2:empty { display: none; }
           .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
           .foot { display: flex; justify-content: flex-end; align-items: center; gap: 4px; padding: 12px 16px 16px; }
           .foot:empty { display: none; }
+          .foot > button { min-height: 40px; -webkit-tap-highlight-color: transparent; }
         </style>
         <dialog aria-labelledby="title"><h2 id="title"></h2><div class="body"></div><div class="foot"></div></dialog>`;
       this._dialog = root.querySelector("dialog");
@@ -2906,6 +3027,17 @@
     return sheet;
   }
 
+  const mk = (tag, props = {}, ...kids) => {
+    const node = Object.assign(document.createElement(tag), props);
+    node.append(...kids);
+    return node;
+  };
+  const textButton = (label, onclick, color = "var(--primary-color)") => mk("button", {
+    type: "button", textContent: label, onclick,
+    style: `border: 0; background: none; font: inherit; font-weight: 500; font-size: 14px; padding: 8px 12px; border-radius: 18px;
+            cursor: pointer; color: ${color};`,
+  });
+
   // Just the question, the action (in the destructive colour) and Cancel.
   function confirmAction(question, actionLabel) {
     return new Promise((resolve) => {
@@ -2915,12 +3047,8 @@
       const footer = document.createDocumentFragment();
       let sheet = null;
       for (const [label, answer] of [["Cancel", false], [actionLabel, true]]) {
-        const btn = document.createElement("button");
-        btn.textContent = label;
-        btn.style.cssText = `border: 0; background: none; font: inherit; font-weight: 500; font-size: 14px; padding: 8px 12px;
-          border-radius: 18px; cursor: pointer; color: ${answer ? "var(--error-color, #db4437)" : "var(--primary-color)"};`;
-        btn.addEventListener("click", () => { resolve(answer); sheet.close(); });
-        footer.append(btn);
+        const color = answer ? "var(--error-color, #db4437)" : undefined;
+        footer.append(textButton(label, () => { resolve(answer); sheet.close(); }, color));
       }
       sheet = openSheet({ title: "", body: q, footer });
       sheet.addEventListener("close", () => resolve(false));
@@ -2936,13 +3064,8 @@
       background: transparent; border: 1px solid var(--divider-color);"></div><div></div>`;
     const [input, list] = [body.querySelector("input"), body.lastChild];
     const footer = document.createDocumentFragment();
-    const cancel = document.createElement("button");
-    cancel.textContent = "Cancel";
-    cancel.style.cssText = `border: 0; background: none; font: inherit; font-weight: 500; font-size: 14px; padding: 8px 12px;
-      border-radius: 18px; cursor: pointer; color: var(--primary-color);`;
-    footer.append(cancel);
+    footer.append(textButton("Cancel", () => sheet.close()));
     const sheet = openSheet({ title: helpersFor ? "Add Helper" : "Link Automation", body, footer });
-    cancel.addEventListener("click", () => sheet.close());
     const fill = () => {
       const linked = linkedAutomations();
       // Hue Dimmer and Tap Dial automations show under their room's Accessories, so they aren't offered.
@@ -2989,9 +3112,10 @@
         .q { padding: 4px 24px 8px; }
         input { width: 100%; box-sizing: border-box; font: inherit; padding: 10px 12px; border-radius: 8px; color: var(--primary-text-color);
                 background: transparent; border: 1px solid var(--divider-color); }
+        @media (pointer: coarse) { input { font-size: 16px; } }
         .chips { display: flex; gap: 8px; padding: 0 24px 8px; overflow-x: auto; }
         button { font: inherit; font-size: 14px; color: var(--primary-text-color); cursor: pointer; }
-        .chip { flex: none; padding: 6px 14px; border-radius: 16px; background: none; border: 1px solid var(--divider-color); }
+        .chip { flex: none; min-height: 36px; padding: 6px 14px; border-radius: 18px; background: none; border: 1px solid var(--divider-color); }
         .chip[aria-pressed="true"] { color: var(--primary-color); border-color: var(--primary-color); }
         .row { display: flex; align-items: center; gap: 14px; width: 100%; padding: 8px 24px; border: 0; background: none; text-align: left; }
         .sw { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; --mdc-icon-size: 20px;
@@ -3021,7 +3145,7 @@
         row.innerHTML = `<span class="sw"><ha-icon></ha-icon></span><span></span>`;
         row.querySelector("ha-icon").setAttribute("icon", scene.icon || "mdi:palette");
         row.lastChild.textContent = scene.name || scene.key;
-        for (const [name, value] of Object.entries(sceneLook(sceneColours(scene, zid), { raw: scene.kind === "effect" }))) {
+        for (const [name, value] of Object.entries(sceneLook(sceneColours(scene, zid), { raw: scene.kind === "effect", bri: sceneBri(scene) }))) {
           row.firstChild.style.setProperty(name, value);
         }
         row.addEventListener("click", () => {
@@ -3067,16 +3191,6 @@
     new SceneEditor(hass, room, scene, kind, back).open();
   }
 
-  const mk = (tag, props = {}, ...kids) => {
-    const node = Object.assign(document.createElement(tag), props);
-    node.append(...kids);
-    return node;
-  };
-  const textButton = (label, onclick, color = "var(--primary-color)") => mk("button", {
-    type: "button", textContent: label, onclick,
-    style: `border: 0; background: none; font: inherit; font-weight: 500; font-size: 14px; padding: 8px 12px; border-radius: 18px;
-            cursor: pointer; color: ${color};`,
-  });
   const NEW_TITLES = { dynamic: "New Dynamic", static: "New Static", smart: "New 24hr", effect: "New Effect", saved: "Save Current Lights" };
   const EDITOR_CSS = `
     .f { display: flex; flex-direction: column; gap: 12px; padding: 8px 24px 12px; }
@@ -3085,6 +3199,7 @@
     input, select { font: inherit; font-size: 14px; color: var(--primary-text-color); background: transparent; box-sizing: border-box;
                     min-width: 0; padding: 8px 10px; border: 1px solid var(--divider-color); border-radius: 8px; }
     select option { background: var(--card-background-color); }
+    @media (pointer: coarse) { input:not([type="range"]):not([type="color"]), select { font-size: 16px; } }
     input[type="color"] { flex: none; width: 40px; height: 36px; padding: 2px; cursor: pointer; }
     input[type="range"] { flex: 1; padding: 0; border: 0; accent-color: var(--primary-color); }
     .grow { flex: 1; }
@@ -3114,6 +3229,8 @@
       if (this.kind === "static" || this.kind === "dynamic") {
         this.f.colours = scene ? stops.slice(0, this.kind === "static" ? 1 : 9) : this.kind === "static" ? [defaultStaticColour()] : defaultDynamicStops();
         this.f.speed = typeof scene?.speed === "number" ? Math.min(1, Math.max(0, scene.speed)) : DEFAULT_SPEED;
+        // The scene's own white point for white-only lamps, kept until the colour or brightness changes.
+        // Null lets Home Assistant work it out from the colours (and clears a saved one).
         this.ct = colorTempFromScene(scene);
       }
       if (this.kind === "smart") {
@@ -3187,16 +3304,10 @@
       return xy ? { xy: [...xy] } : { rgb: [...rgb] };
     }
 
-    // An existing scene keeps its white point; a new one gets it from the first colour, for white-only lamps.
-    colourTemp() {
-      const c = this.f.colours[0];
-      return cloneColorTemp(this.ct) ?? { kelvin: nearestPlanckianKelvin(c.rgb, c.xy), brightness: c.brightness };
-    }
-
     previewMessage() {
       const { kind, f, zid } = this;
       if (kind === "static" || kind === "dynamic") {
-        return { type: `${DOMAIN}/preview_palette`, zone_id: zid, colors: f.colours.map(cloneColourStop), color_temperature: this.colourTemp() };
+        return { type: `${DOMAIN}/preview_palette`, zone_id: zid, colors: f.colours.map(cloneColourStop), color_temperature: cloneColorTemp(this.ct) };
       }
       if (kind === "effect") {
         return { type: `${DOMAIN}/preview_effect`, zone_id: zid, base: f.base, brightness: f.bri, speed: f.speed, ...this.colourPayload() };
@@ -3243,10 +3354,10 @@
       if (kind === "static" || kind === "dynamic") {
         rows.push(row(f.colours.length > 1 ? "Colours" : "Colour", ...f.colours.map((c, i) => mk("input", {
           type: "color", value: hex(c.rgb), ariaLabel: `Colour ${i + 1}`,
-          oninput: (e) => { c.rgb = rgbOf(e.target.value); delete c.xy; this.queuePreview(); },
+          oninput: (e) => { c.rgb = rgbOf(e.target.value); delete c.xy; this.ct = null; this.queuePreview(); },
         }))));
         rows.push(kind === "static"
-          ? row("Brightness", slider(f.colours[0].brightness, (v) => { f.colours[0].brightness = v; this.queuePreview(); }, 1))
+          ? row("Brightness", slider(f.colours[0].brightness, (v) => { f.colours[0].brightness = v; this.ct = null; this.queuePreview(); }, 1))
           : row("Speed", slider(Math.round(f.speed * 100), (v) => { f.speed = v / 100; })));
       }
       if (kind === "effect") {
@@ -3316,7 +3427,7 @@
       const replaces = this.copy ? { replaces: s.key } : {};
       if (kind === "static" || kind === "dynamic") {
         return this.send({
-          type: `${DOMAIN}/save_palette`, ...common, colors: f.colours.map(cloneColourStop), color_temperature: this.colourTemp(),
+          type: `${DOMAIN}/save_palette`, ...common, colors: f.colours.map(cloneColourStop), color_temperature: cloneColorTemp(this.ct),
           speed: kind === "static" ? DEFAULT_SPEED : f.speed, ...(this.own ? { palette_id: s.key } : {}), ...replaces,
         }, true);
       }
@@ -3410,6 +3521,7 @@
       this._hass = hass;
       if (first && this._config) this._start();
       for (const child of this._children || []) child.hass = hass;
+      checkRooms(hass);
     }
 
     connectedCallback() {
@@ -3418,7 +3530,7 @@
     }
 
     disconnectedCallback() {
-      shared.cards.delete(this);
+      unwatchShared(this);
       this._ro?.disconnect();
     }
 
@@ -3450,17 +3562,25 @@
           :host { display: block; --pad: var(--zha-scenes-pad, 16px); }
           .body { padding: 0 var(--pad) 32px; }
           [hidden] { display: none !important; }
-          .head { display: flex; align-items: center; gap: 2px; margin: 20px 0 4px; min-height: 36px; }
-          .head h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 500; color: var(--primary-text-color); }
+          .head { display: flex; align-items: center; gap: 2px; margin: 18px 0 4px; min-height: 24px; }
+          .head h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 500; line-height: 24px; color: var(--primary-text-color); }
           ${PEN_CSS}
-          .penrow { margin-top: 6px; }
+          .penrow { margin-top: 0; }
           .penrow + .head { margin-top: 0; }
+          ${TACTILE_CSS}
+          /* A switch or remote: a plain plate like a light's, with its icon on a disc. */
           .sw { position: relative; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;
-                padding: 10px; border-radius: 14px; border: 1px solid var(--divider-color); text-align: left; cursor: pointer;
-                background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color); font: inherit; }
-          .sw .si { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; --mdc-icon-size: 18px;
-                    background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.05); color: var(--secondary-text-color); }
-          .sw .swn { font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+                padding: 10px; border-radius: var(--ha-card-border-radius, 12px); border: 0; text-align: left; cursor: pointer;
+                background: var(--tt-card); box-shadow: var(--tt-rim), var(--tt-raise); color: var(--primary-text-color); font: inherit;
+                -webkit-tap-highlight-color: transparent; transition: translate 80ms, box-shadow 120ms; }
+          .sw:active { translate: 0 1px; box-shadow: var(--tt-rim), var(--tt-sink); }
+          .sw .si { box-sizing: border-box; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; --mdc-icon-size: 20px;
+                    background: var(--tt-card); color: var(--secondary-text-color);
+                    box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.1); }
+          .sw:active .si { box-shadow: 0 0 0 1px var(--divider-color); }
+          .sw .swn { font-size: 13px; font-weight: 500; line-height: 16px; padding-bottom: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+          .sw { container-type: inline-size; }
+          @container (max-width: 104px) { .sw .swn { font-size: 12px; } }
         </style>
         <div class="body"></div>`;
       this._body = this._root.querySelector(".body");
@@ -3586,6 +3706,12 @@
     _sharedChanged() {
       const zone = this._zone;
       if (!zone || !this._body) return;
+      const fresh = findZone(lastSetup, this._config);
+      if (fresh && fresh !== zone) { // the setup was loaded afresh: lamps or names changed
+        this._zone = fresh;
+        this._display = zoneDisplay(fresh, areaCounts(lastSetup.zones));
+        return this._show();
+      }
       const zid = String(zone.zone_id);
       const [strip] = this._strips;
       strip.sync(shared.data?.zone_scenes?.[zid] ?? zone.scenes, shared.data?.layouts?.[zid]);
@@ -3598,7 +3724,7 @@
     _syncAccessories() {
       const zone = this._zone;
       const zid = String(zone.zone_id);
-      const switches = (shared.data?.switches ?? []).filter((sw) => zone.umbrella || (sw.zone_ids ?? []).map(String).includes(zid));
+      const switches = (shared.data?.switches ?? []).filter((sw) => (sw.zone_ids ?? []).map(String).includes(zid));
       const plugs = zone.plugs ?? [];
       const acc = this._acc;
       const key = JSON.stringify([switches, plugs]);
@@ -3646,11 +3772,8 @@
       });
       const footer = document.createDocumentFragment();
       const button = (label, onClick, extra = "") => {
-        const btn = document.createElement("button");
-        btn.style.cssText = `border: 0; background: none; font: inherit; font-weight: 500; font-size: 14px; padding: 8px 12px;
-          border-radius: 18px; cursor: pointer; color: var(--primary-color); ${extra}`;
-        btn.textContent = label;
-        btn.addEventListener("click", onClick);
+        const btn = textButton(label, onClick);
+        btn.style.cssText += extra;
         return btn;
       };
       let sheet = null;
@@ -3667,14 +3790,18 @@
   }
 
   // The overview's tile look, shared by room and routine tiles.
+  // A raised plate with a disc on the left; a room's brightness bar is a
+  // groove set into it. A tap on the plate takes it in.
   const TILE_CSS = `
-    .tl { display: flex; align-items: center; gap: 12px; box-sizing: border-box; height: 62px; padding: 0 12px; min-width: 0;
-          border-radius: 12px; border: 1px solid var(--divider-color); cursor: pointer;
-          background: var(--ha-card-background, var(--card-background-color, #fff));
-          user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+    .tl { display: flex; align-items: center; gap: 12px; box-sizing: border-box; height: 64px; padding: 0 14px 0 13px; min-width: 0;
+          border-radius: var(--ha-card-border-radius, 12px); cursor: pointer;
+          background: var(--tt-card); box-shadow: var(--tt-ring, var(--tt-rim)), var(--tt-raise);
+          user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; transition: translate 80ms, box-shadow 120ms; }
+    .tl[role="button"]:active:not(:has(input:active, .light:active, .eb:active, .handle:active)) { translate: 0 1px;
+          box-shadow: var(--tt-ring, var(--tt-rim)), var(--tt-sink); }
     .tl.unavailable { opacity: 0.5; }
     .light { width: 40px; height: 40px; cursor: pointer; }
-    .name { min-width: 0; font-size: 14px; font-weight: 500; color: var(--primary-text-color);
+    .name { min-width: 0; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--primary-text-color);
             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }`;
 
   // A room's tile in the overview: its icon switches the room, a tap opens it,
@@ -3691,14 +3818,13 @@
           ${FOCUS_CSS}
           ${SLIDER_CSS}
           ${TILE_CSS}
-          :host { display: block; --light-rgb: ${AMBER}; }
-          .tl.on { background: var(--tint), var(--ha-card-background, var(--card-background-color, #fff)); }
-          :host([sel]) .tl { border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
-          .tl.on .light { background: color-mix(in srgb, rgb(var(--light-rgb)) 28%, transparent);
-                          color: color-mix(in srgb, rgb(var(--light-rgb)) 72%, var(--primary-text-color)); }
+          :host { display: block; --light-rgb: ${AMBER}; --bar-h: 26px; --bar-r: 8px; }
+          .tl.on { background: var(--tint), var(--tt-card); }
+          :host([sel]) .tl { --tt-ring: inset 0 0 0 2px var(--primary-color); }
+          .tl.on .light { ${litDisc("rgb(var(--light-rgb))")} }
           .name { flex: 0 0 104px; }
           .tl.plain .name { flex: 1; }
-          .tl:not(.on) input[type="range"] { --fill: 150, 150, 150; }
+          .tl:not(.on) input[type="range"] { --fill: 150, 150, 150; --thumb: transparent; --thumb-shadow: none; }
           [hidden] { display: none !important; }
         </style>
         <div class="tl" role="button" tabindex="0">
@@ -3728,7 +3854,7 @@
       const scene = this._activeScene();
       const colours = scene && sceneColours(scene, this._config.zone_id);
       const look = colours?.length
-        ? sceneLook(colours)
+        ? sceneLook(colours, { raw: scene.kind === "effect" })
         : sceneLook([card.style.getPropertyValue("--light-rgb").split(",").map(Number)], { raw: true });
       if (s.shownOn) card.style.setProperty("--tint", look["--tint"]);
       else card.style.removeProperty("--tint");
@@ -3759,36 +3885,46 @@
           .app { display: flex; }
           .app.two { height: calc(100vh - var(--header-height, 56px)); }
           .left { box-sizing: border-box; flex: 1; min-width: 0; padding: 16px; }
-          .two .left { flex: none; width: 392px; overflow-y: auto; border-right: 1px solid var(--divider-color); }
+          .two .left { flex: none; width: 400px; padding: 24px; overflow-y: auto; border-right: 1px solid var(--divider-color); }
           .right { flex: 1; min-width: 0; }
           .two .right { overflow-y: auto; }
           /* on a phone an open page fills the screen, so a swipe anywhere below it still goes back */
           .app:not(.two) .right { min-height: calc(100vh - var(--header-height, 56px)); }
           .col { --zha-scenes-pad: 16px; }
-          .two .col { max-width: 588px; padding-top: 16px; --zha-scenes-pad: 28px; }
-          .house { display: grid; gap: 8px; margin-bottom: 8px; }
+          .two .col { max-width: 648px; padding-top: 24px; --zha-scenes-pad: 24px; }
+          .house { display: grid; gap: 8px; margin-bottom: 0; }
           .rooms { display: grid; grid-template-columns: 1fr; gap: 8px; }
           ${CIRCLE_CSS}
           ${FOCUS_CSS}
           ${TILE_CSS}
-          .head { display: flex; align-items: center; gap: 2px; margin-bottom: 4px; min-height: 36px; }
-          h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 500; color: var(--primary-text-color); }
+          .head { display: flex; align-items: center; gap: 2px; margin: 28px 0 10px; min-height: 24px; }
+          .left > .head:first-child, .penrow + .head { margin-top: 0; }
+          .house + .penrow { margin-top: 6px; }
+          h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 500; line-height: 24px; color: var(--primary-text-color); }
           ${PEN_CSS}
-          .autos { margin-top: 8px; }
-          .tl.on { background: color-mix(in srgb, var(--primary-color) 10%, var(--ha-card-background, var(--card-background-color, #fff))); }
-          .tl.on .light { background: color-mix(in srgb, var(--primary-color) 22%, transparent); color: var(--primary-color); }
-          .tl.sel { border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
+          .autos { margin-top: 0; }
+          .tl.on { background: color-mix(in srgb, var(--primary-color) 9%, var(--tt-card)); }
+          .tl.on .light { ${litDisc("var(--primary-color)")} }
+          .tl.sel { --tt-ring: inset 0 0 0 2px var(--primary-color); }
           .tl.edit { cursor: default; }
           .edit .light, .light.inert { cursor: default; }
-          .tl.dragging { position: relative; z-index: 2; cursor: grabbing; scale: 1.03; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3); }
-          .tl.add { justify-content: center; gap: 6px; background: none; color: var(--secondary-text-color); font-weight: 500;
-                    font-size: 14px; border: 1.5px dashed color-mix(in srgb, var(--primary-text-color) 28%, transparent); --mdc-icon-size: 22px; }
+          .edit .light { --disc-drop: none; }
+          .tl.dragging { position: relative; z-index: 2; cursor: grabbing; translate: 0 -2px;
+                         box-shadow: var(--tt-rim), 0 10px 24px -6px rgba(0, 0, 0, 0.35); }
+          /* Add: an empty slot set into the page. */
+          .tl.add { justify-content: center; gap: 6px; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.03);
+                    color: var(--secondary-text-color); font-weight: 500; font-size: 14px; --mdc-icon-size: 22px;
+                    border: 1.5px dashed color-mix(in srgb, var(--primary-text-color) 26%, transparent);
+                    box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.08); }
+          .tl.add:active { box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.16); }
           .tl.add:hover { color: var(--primary-color); border-color: var(--primary-color); }
-          .handle, .eb { margin-left: auto; flex: none; width: 32px; height: 32px; display: grid; place-items: center; border: 0;
-                         border-radius: 50%; background: none; color: var(--secondary-text-color); --mdc-icon-size: 22px; }
+          .handle, .eb { margin: 0 -6px 0 auto; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0;
+                         border-radius: 50%; background: none; color: var(--secondary-text-color); --mdc-icon-size: 22px;
+                         -webkit-tap-highlight-color: transparent; transition: background-color 120ms; }
           .handle { cursor: grab; touch-action: none; }
           .eb { cursor: pointer; }
           .eb:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
+          .eb:active { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12); }
         </style>
         <div class="note" hidden></div>
         <div class="app" hidden><div class="left"></div><div class="right"><div class="col"></div></div></div>`;
@@ -3813,6 +3949,7 @@
       if (first && this._config) this._load();
       for (const child of [...(this._tiles || []), this._detail]) if (child) child.hass = hass;
       this._syncRoutines();
+      checkRooms(hass);
     }
 
     connectedCallback() {
@@ -3832,7 +3969,7 @@
     disconnectedCallback() {
       clearTimeout(this._retryTimer);
       this._token = null;
-      shared.cards.delete(this);
+      unwatchShared(this);
       this._ro?.disconnect();
       window.removeEventListener("popstate", this._pop);
     }
@@ -3859,19 +3996,13 @@
       this._build();
     }
 
-    // Rooms are found automatically: new or removed ones mean a fresh config.
+    // Rooms are found automatically: when they change, checkRooms loads a fresh setup.
     _sharedChanged() {
-      if (!this._setup || !shared.data) return;
-      const ids = Object.keys(shared.data.zone_scenes || {}).sort().join();
-      if (ids !== this._setup.zones.map((z) => String(z.zone_id)).sort().join() && ids !== this._reloaded) {
-        this._reloaded = ids;
-        loadSetup(this._hass, true).then((setup) => {
-          this._setup = setup;
-          this._built = null;
-          this._build();
-        }, () => { this._reloaded = null; });
-        return;
-      }
+      if (!this._setup) return;
+      if (lastSetup && lastSetup !== this._setup) {
+        this._setup = lastSetup;
+        this._built = null;
+      } else if (!shared.data) return;
       this._build();
       this._syncRoutines();
     }
@@ -3936,7 +4067,10 @@
           flat.dataset.id = String(this._order[i].zone_id);
           flat.querySelector("ha-icon").setAttribute("icon", icon);
           flat.querySelector(".name").textContent = name;
-          if (i >= houseCount) flat.append(el("span", "handle", `<ha-icon icon="mdi:drag"></ha-icon>`));
+          if (i >= houseCount) {
+            flat.tabIndex = 0; // the arrow keys move a focused room
+            flat.append(el("span", "handle", `<ha-icon icon="mdi:drag"></ha-icon>`));
+          }
           return flat;
         });
       }
@@ -3950,6 +4084,8 @@
       const head = el("div", "head", "<h2>Rooms</h2>");
       this._autos = el("div", "autos");
       this._autosSig = null;
+      // A room moved with the arrow keys re-renders the list: its new row keeps the focus.
+      const focused = editing && this.shadowRoot?.activeElement?.closest?.(".rooms > [data-id]")?.dataset.id;
       this._el.left.replaceChildren(
         ...(houseCount ? [part("house", tiles.slice(0, houseCount))] : []),
         // An admin's Edit pencil, for rooms and automations, on a small line above Rooms.
@@ -3958,6 +4094,7 @@
         rooms,
         this._autos,
       );
+      if (focused) [...rooms.children].find((row) => row.dataset.id === focused)?.focus();
       this._syncRoutines();
     }
 
@@ -4350,6 +4487,246 @@
     });
   }
 
+  // ---- Our colours in Home Assistant's own light cards -----------------------
+  //
+  // Opt-in, through the "Recolour Home Assistant light cards" switch. Home
+  // Assistant works out a light's colour inside the tile card's and the light
+  // dialog's brightness slider's render() and writes it as an inline CSS
+  // variable. That code can't be replaced, so we wrap each element's updated()
+  // (Lit calls it after every render, before the browser paints, so nothing
+  // flickers). If the colour Home Assistant just wrote is exactly what its own
+  // rule gives for the light's rgb_color, we write shownColour's instead.
+  // Anything we don't recognise is left alone. If Home Assistant's colours stop
+  // matching its known rule, or we throw, we put its colours back and stop
+  // until the switch is turned on again.
+
+  function createLightRecolour({ colour, log = console, maxErrors = 3, maxMissStreak = 12 }) {
+    // Home Assistant's rule (hui-tile-card and ha-state-control-light-brightness):
+    // in HSV, a saturation under 0.1 sets the value to 225, under 0.4 lifts the saturation to 0.4.
+    const haRule = (rgb) => {
+      let [h, s, v] = rgbToHsv(rgb);
+      if (s < 0.1) v = 225;
+      else if (s < 0.4) s = 0.4;
+      return hsvToRgb(h, s, v);
+    };
+    const fromHex = (text) => {
+      const m = /^#([0-9a-f]{6})$/i.exec(text);
+      return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : null;
+    };
+    const close = (a, b) => a.every((n, i) => Math.abs(n - b[i]) <= 2);
+    const validRgb = (v) => Array.isArray(v) && v.length >= 3 && v.slice(0, 3).every((n) => Number.isFinite(n));
+
+    // find: the element Home Assistant writes the colour on; props: the variables it writes.
+    // skip: the card has a colour of its own set by the user.
+    const TARGETS = [
+      {
+        tag: "hui-tile-card", // icon, border, ripple and the brightness slider feature all use --tile-color
+        props: ["--tile-color"],
+        find: (el) => el.shadowRoot?.querySelector('ha-card[style*="--tile-color"]'),
+        stateObj: (el) => (el._config?.entity ? el.hass?.states?.[el._config.entity] : undefined),
+        skip: (el) => Boolean(el._config?.color),
+      },
+      {
+        tag: "ha-state-control-light-brightness", // the big slider in a light's dialog
+        props: ["--control-slider-color", "--control-slider-background"],
+        find: (el) => el.shadowRoot?.querySelector('ha-control-slider[style*="--control-slider-color"]'),
+        stateObj: (el) => el.stateObj,
+        skip: () => false,
+      },
+    ];
+
+    const info = { active: false, backedOff: false, reason: "", matched: 0, missed: 0, errors: 0 };
+    let missStreak = 0;
+    const installed = new Map(); // tag -> { proto, wrapper, previous }
+    const pending = new Set(); // tags waiting for customElements.whenDefined
+    const original = new WeakMap(); // node -> { prop: Home Assistant's value }
+    const ours = new WeakMap(); // node -> { prop: the value we wrote }
+    const touched = new Set(); // WeakRefs, to restore without walking the page
+    const tracked = new WeakSet();
+    const memo = new Map();
+
+    const newHex = (rgb) => {
+      const key = rgb.slice(0, 3).join(",");
+      if (!memo.has(key)) {
+        const out = colour(rgb.slice(0, 3));
+        if (!validRgb(out)) throw new Error("colour() didn't return an rgb triple");
+        if (memo.size > 500) memo.clear();
+        memo.set(key, hex(out));
+      }
+      return memo.get(key);
+    };
+
+    function backOff(reason) {
+      if (info.backedOff) return;
+      info.backedOff = true;
+      info.reason = reason;
+      log.warn?.(`ZHA Scenes: light cards are back in Home Assistant's own colours (${reason}).`);
+      restoreAll();
+    }
+
+    function apply(target, el) {
+      if (!info.active || info.backedOff) return;
+      try {
+        if (target.skip(el)) return;
+        const node = target.find(el);
+        const rgb = target.stateObj(el)?.attributes?.rgb_color;
+        if (!node || !validRgb(rgb)) return; // off, a dimmer-only lamp, or a shape we don't know
+        const known = haRule(rgb.slice(0, 3));
+        for (const prop of target.props) {
+          const current = node.style.getPropertyValue(prop).trim();
+          const mine = ours.get(node)?.[prop];
+          if (current === mine) continue; // not rewritten this render
+          const seen = fromHex(current);
+          if (!seen) continue; // var(--state-…) and the like: not a light colour
+          if (!close(seen, known)) {
+            info.missed += 1;
+            if (++missStreak >= maxMissStreak) return backOff("Home Assistant's light colours changed");
+            continue;
+          }
+          info.matched += 1;
+          missStreak = 0;
+          const hex = newHex(rgb);
+          original.set(node, { ...original.get(node), [prop]: current });
+          ours.set(node, { ...ours.get(node), [prop]: hex });
+          if (!tracked.has(node)) {
+            tracked.add(node);
+            touched.add(new WeakRef(node));
+          }
+          node.style.setProperty(prop, hex);
+        }
+      } catch (err) {
+        if (++info.errors >= maxErrors) backOff(`errors: ${err?.message ?? err}`);
+      }
+    }
+
+    function restoreAll() {
+      for (const ref of touched) {
+        const node = ref.deref();
+        if (!node) continue;
+        tracked.delete(node);
+        try {
+          const saved = original.get(node);
+          for (const [prop, mine] of Object.entries(ours.get(node) ?? {})) {
+            // Only undo what is still ours: if Home Assistant wrote since, its value stands.
+            if (node.style.getPropertyValue(prop).trim() === mine) node.style.setProperty(prop, saved[prop]);
+          }
+          original.delete(node);
+          ours.delete(node);
+        } catch { /* nothing to undo */ }
+      }
+      touched.clear();
+    }
+
+    function wrap(target, ctor) {
+      const proto = ctor?.prototype;
+      if (!proto || installed.has(target.tag)) return;
+      if (typeof proto.updated !== "function" || typeof proto.requestUpdate !== "function") {
+        log.warn?.(`ZHA Scenes: ${target.tag} isn't what it used to be, so its colours are left alone.`);
+        return;
+      }
+      const previous = Object.getOwnPropertyDescriptor(proto, "updated") ?? null;
+      const inherited = proto.updated;
+      const wrapper = function (...args) {
+        try {
+          return inherited.apply(this, args);
+        } finally {
+          apply(target, this); // never throws
+        }
+      };
+      Object.defineProperty(proto, "updated", { value: wrapper, writable: true, configurable: true });
+      installed.set(target.tag, { proto, wrapper, previous });
+    }
+
+    function unwrap(tag) {
+      const rec = installed.get(tag);
+      // Another script wrapped on top of ours: leave ours in place (it does nothing while off) and
+      // keep its record, so turning back on reuses it instead of stacking a second wrapper.
+      if (!rec || rec.proto.updated !== rec.wrapper) return;
+      installed.delete(tag);
+      if (rec.previous) Object.defineProperty(rec.proto, "updated", rec.previous);
+      else delete rec.proto.updated;
+    }
+
+    // Re-render the elements already on the page so they take (or drop) our colours at once.
+    function sweep() {
+      const tags = new Set(TARGETS.map((t) => t.tag));
+      const walk = (root, depth) => {
+        if (depth > 40) return;
+        for (const el of root.querySelectorAll("*")) {
+          if (tags.has(el.localName) && typeof el.requestUpdate === "function") el.requestUpdate();
+          if (el.shadowRoot) walk(el.shadowRoot, depth + 1);
+        }
+      };
+      try { walk(document, 0); } catch { /* best effort */ }
+    }
+
+    function enable() {
+      if (!window.customElements || typeof WeakRef !== "function") return false;
+      Object.assign(info, { active: true, backedOff: false, reason: "", errors: 0 });
+      missStreak = 0;
+      for (const target of TARGETS) {
+        if (installed.has(target.tag) || pending.has(target.tag)) continue;
+        const ctor = customElements.get(target.tag);
+        if (ctor) wrap(target, ctor);
+        else {
+          // Defined late: the dialog's slider only when a light's dialog first opens.
+          pending.add(target.tag);
+          customElements.whenDefined(target.tag).then(() => {
+            pending.delete(target.tag);
+            if (!info.active || info.backedOff) return;
+            wrap(target, customElements.get(target.tag));
+            sweep(); // a slider already on the page (the dialog that defined it) takes our colours now
+          });
+        }
+      }
+      sweep();
+      return true;
+    }
+
+    function disable() {
+      info.active = false;
+      restoreAll();
+      for (const tag of [...installed.keys()]) unwrap(tag);
+      sweep();
+    }
+
+    return { enable, disable, status: () => ({ ...info }) };
+  }
+
+  const RECOLOUR_KEY = "recolour_light_cards";
+
+  // Follows the switch: finds it among the page's entities, then listens to its state alone.
+  async function followRecolourSwitch() {
+    const hass = await pageHass();
+    if (!hass) return;
+    let entityId = null;
+    for (let i = 0; i < 60 && !entityId; i++) {
+      const entities = document.querySelector("home-assistant")?.hass?.entities ?? hass.entities ?? {};
+      entityId = Object.values(entities).find((e) => e.platform === DOMAIN && e.translation_key === RECOLOUR_KEY)?.entity_id;
+      if (!entityId) await new Promise((r) => setTimeout(r, 2000));
+    }
+    if (!entityId) return; // ZHA Scenes isn't set up, or the switch is gone
+    const recolour = createLightRecolour({ colour: shownColour });
+    window.__zhaScenesRecolour = recolour; // for checking from the browser console
+    let on = false;
+    const set = (want) => {
+      if (want === on) return;
+      on = want;
+      if (want) recolour.enable();
+      else recolour.disable();
+    };
+    hass.connection.subscribeMessage((msg) => {
+      const state = msg.a?.[entityId]?.s ?? msg.c?.[entityId]?.["+"]?.s;
+      if (state !== undefined) set(state === "on");
+      if (msg.r?.includes(entityId)) set(false);
+    }, { type: "subscribe_entities", entity_ids: [entityId] }).catch(() => {});
+  }
+
+  if (!window.zhaScenesRecolourFollowing) {
+    window.zhaScenesRecolourFollowing = true;
+    followRecolourSwitch();
+  }
+
   // ---- Adding the dashboard ------------------------------------------------
 
   async function pageHass() {
@@ -4393,5 +4770,13 @@
   if (!window.zhaScenesAddingDashboard) {
     window.zhaScenesAddingDashboard = true;
     addDashboard();
+  }
+
+  // tests/js/test_frontend.js sets this before loading the script, to reach its helpers.
+  if (globalThis.__zhaScenesTest) {
+    Object.assign(globalThis.__zhaScenesTest, {
+      rgbToHsv, hsvToRgb, shownColour, sceneLook, effectStops, controlWidgetKind, setAutomations, SceneEditor,
+      createLightRecolour, shared, watchShared, unwatchShared, loadSetup, checkRooms,
+    });
   }
 })();

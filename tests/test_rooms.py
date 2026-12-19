@@ -76,6 +76,7 @@ async def test_hand_made_zones_migrate(
         patch.object(
             ZhaScenesManager, "async_remove_scenes_best_effort", new_callable=AsyncMock
         ) as remove,
+        patch.object(ZhaScenesManager, "_async_release_palettes", new_callable=AsyncMock) as free,
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -84,6 +85,9 @@ async def test_hand_made_zones_migrate(
     (zone, scene_ids), _ = remove.call_args
     assert (remove.call_count, zone.ieee) == (1, IEEE)
     assert scene_ids
+    # the palettes of all dropped rooms are freed
+    (zones,), _ = free.call_args
+    assert [zone.zone_id for zone in zones] == [IEEE, ZONE_TWO_ID]
 
 
 async def test_group_below_two_lights_keeps_its_data(

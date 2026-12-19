@@ -1,8 +1,9 @@
 """A zone of one ZHA light next to a group zone: stored form, entities and the unicast start."""
 
 from collections.abc import Callable
+from dataclasses import replace
 
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN
+from homeassistant.const import ATTR_ENTITY_ID, STATE_ON, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 import pytest
@@ -10,7 +11,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 
 from custom_components.zha_scenes.builtin import STANDARD_SCENES
 from custom_components.zha_scenes.const import DOMAIN
-from custom_components.zha_scenes.models import ZoneConfig
+from custom_components.zha_scenes.models import EffectScene, Lamp, PaletteSource, ZoneConfig
 from custom_components.zha_scenes.protocol import (
     CLUSTER_SCENES,
     CMD_ENHANCED_ADD_SCENE,
@@ -110,6 +111,7 @@ async def test_entities_on_the_lamp_device(
         "dd92_custom:b": ("scene.zone_group_custom_b", group_device.id),
         "zha_scenes_scenes": ("sensor.zha_scenes_scenes", None),
         "zha_scenes_library": ("sensor.zha_scenes_library", None),
+        "zha_scenes_recolour_light_cards": ("switch.recolour_home_assistant_light_cards", None),
         IEEE: ("select.lamp_01_scene", lamp_light.device_id),
         f"{IEEE}_dynamic": ("switch.lamp_01_dynamic_playback", lamp_light.device_id),
         f"{IEEE}_custom:a": ("scene.lamp_01_custom_a", lamp_light.device_id),
@@ -196,3 +198,32 @@ async def test_standard_scene_is_stored_in_group_zero_and_recalled_with_a_unicas
     assert transport.requests == [
         (IEEE, CMD_ENHANCED_ADD_SCENE, add_static_scene_payload(0, 11, relax, 4))
     ]
+
+
+async def test_editing_a_shared_effect_refreshes_every_room_running_it(
+    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport, lamps: list[Lamp]
+) -> None:
+    manager = loaded.runtime_data
+    effect = EffectScene(
+        key="effect:glow",
+        base="candle",
+        xy=RED.xy,
+        brightness=40.0,
+        speed=0.5,
+        name="Glow",
+        source=PaletteSource.CUSTOM,
+    )
+    await manager.async_save_custom_effect(IEEE, effect, add_to_zone=True)
+    for item in lamps:
+        hass.states.async_set(item.entity_id, STATE_ON)
+    await manager.async_activate(str(GROUP), effect.key)
+    transport.clear()
+
+    # edited from the room of lamp 1, which shows the group's effect
+    await manager.async_save_custom_effect(IEEE, replace(effect, xy=BLUE.xy))
+
+    # the whole group is refreshed once, and the room of lamp 1 still mirrors it
+    assert {ieee for ieee, *_ in transport.signify_commands} == {item.ieee for item in lamps}
+    assert len(transport.signify_commands) == 2 * len(lamps)
+    assert manager.zone_record(str(GROUP)).active_key == effect.key
+    assert manager.zone_record(IEEE).active_key == effect.key

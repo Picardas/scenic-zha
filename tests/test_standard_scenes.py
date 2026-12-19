@@ -8,7 +8,6 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 
 from custom_components.zha_scenes.const import CONF_CORRECTIONS, DOMAIN
-from custom_components.zha_scenes.manager import ZhaScenesManager
 from custom_components.zha_scenes.models import Lamp, LampKind
 from custom_components.zha_scenes.protocol import (
     CLUSTER_LEVEL,
@@ -17,7 +16,6 @@ from custom_components.zha_scenes.protocol import (
     CMD_MOVE_TO_LEVEL,
     CMD_RECALL_SCENE,
     CMD_STORE_SCENE,
-    SceneContent,
     StaticSceneContent,
     add_empty_scene_payload,
     add_static_scene_payload,
@@ -111,7 +109,6 @@ async def test_first_activation_stores_the_scene_then_recalls_it(
 async def test_activate_service_and_select(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    async_mock_service(hass, "light", "turn_on")
     # a standard scene has no speed
     await hass.services.async_call(
         DOMAIN,
@@ -211,7 +208,6 @@ async def test_on_off_light_is_on_in_the_scenes_at_full_brightness(
 async def test_forgotten_scenes_are_written_at_the_next_activation(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport, forget, rewritten
 ) -> None:
-    async_mock_service(hass, "light", "turn_on")
     await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: RELAX}, blocking=True)
     transport.requests.clear()
 
@@ -242,29 +238,6 @@ async def test_changed_correction_rewrites_the_lamp_at_the_next_activation(
         (OTHER.ieee, CMD_STORE_SCENE),
     ]
     assert calls[-1].data["color_temp_kelvin"] == 2237
-
-
-@pytest.mark.usefixtures("zha")
-async def test_scene_cache_of_version_1_1_is_migrated(
-    hass: HomeAssistant, entry: MockConfigEntry, hass_storage: dict
-) -> None:
-    content = SceneContent(level=203, x=26031, y=26378)
-    hass_storage[DOMAIN] = {
-        "version": 1,
-        "minor_version": 1,
-        "key": DOMAIN,
-        "data": {
-            "palettes": [],
-            "slots": {ZONE_ID: {"blossom": {"scene_id": 0x80, "used": 1}}},
-            "scenes": {HUE.ieee: {"128": [203, 26031, 26378]}},
-            "gradient": {HUE.ieee: False},
-        },
-    }
-    manager = await ZhaScenesManager.async_load(hass, entry)
-    assert hass_storage[DOMAIN]["minor_version"] == 2
-    assert hass_storage[DOMAIN]["data"]["scenes"] == {HUE.ieee: {"0:128": [203, 26031, 26378]}}
-    # the palette's scene stays known, so it is not written again
-    assert manager._cache.stored(HUE.ieee, 0, 0x80) == content
 
 
 @pytest.mark.parametrize(

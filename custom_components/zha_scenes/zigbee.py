@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Collection, Iterator, Set as AbstractSet
 from contextlib import contextmanager
+import functools
 import logging
 from typing import TYPE_CHECKING, Any, Final
 
@@ -14,7 +15,7 @@ from homeassistant.components.zha.helpers import (
 )
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from zha.application.const import (
@@ -314,19 +315,33 @@ def _assume_light_color(
     # ZHA's Light entity does not listen to Color cluster reports, and
     # restore_external_state_attributes leaves the inactive attribute set across mode switches.
     if xy is not None and ColorMode.XY in supported:
-        light._color_mode = ColorMode.XY  # noqa: SLF001
-        light._xy_color = xy  # noqa: SLF001
-        light._color_temp = None  # noqa: SLF001
-        return True
+        return _set_light_color(light, ColorMode.XY, xy, None)
     if mireds is not None and ColorMode.COLOR_TEMP in supported:
         lo, hi = light.min_mireds, light.max_mireds
         if lo and hi and lo <= hi:
             mireds = min(max(mireds, lo), hi)
-        light._color_mode = ColorMode.COLOR_TEMP  # noqa: SLF001
-        light._color_temp = mireds  # noqa: SLF001
-        light._xy_color = None  # noqa: SLF001
-        return True
+        return _set_light_color(light, ColorMode.COLOR_TEMP, None, mireds)
     return False
+
+
+def _set_light_color(
+    light: Light, mode: ColorMode, xy: tuple[float, float] | None, mireds: int | None
+) -> bool:
+    """Set ZHA's private colour state of `light`; log and return False if ZHA changed it."""
+    if not all(hasattr(light, attr) for attr in ("_color_mode", "_xy_color", "_color_temp")):
+        _warn_light_changed()
+        return False
+    light._color_mode, light._xy_color, light._color_temp = mode, xy, mireds  # noqa: SLF001
+    return True
+
+
+@functools.cache
+def _warn_light_changed() -> None:
+    """Log once that ZHA's lights no longer keep their colour where ZHA Scenes sets it."""
+    _LOGGER.warning(
+        "ZHA changed how lights keep their colour: lights may show their old colour after a "
+        "scene until ZHA Scenes is updated"
+    )
 
 
 @callback
@@ -429,6 +444,27 @@ def async_zone_plugs(hass: HomeAssistant, zone: ZoneConfig) -> list[str]:
         refs = proxy.ha_entity_refs.get(member.device.ieee, [])
         plugs.extend(ref.ha_entity_id for ref in refs if ref.entity_data.entity is switch)
     return plugs
+
+
+def entity_area_id(
+    entity_id: str, entities: er.EntityRegistry, devices: dr.DeviceRegistry
+) -> str | None:
+    """Return an entity's area id from its registry entry or else its device."""
+    if (entry := entities.async_get(entity_id)) is None:
+        return None
+    if entry.area_id is None and entry.device_id is not None:
+        device = devices.async_get(entry.device_id)
+        return None if device is None else device.area_id
+    return entry.area_id
+
+
+def send_failed(err: Exception) -> HomeAssistantError:
+    """Return the error for a scene command that could not be sent."""
+    return HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key="send_failed",
+        translation_placeholders={"error": str(err)},
+    )
 
 
 @callback
