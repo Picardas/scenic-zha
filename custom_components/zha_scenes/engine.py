@@ -602,6 +602,7 @@ class SceneEngine:
         *,
         brightness: int | None = None,
         transition: int | None = None,
+        groupcast: bool = True,
     ) -> None:
         """
         Recall a standard or saved scene on a zone.
@@ -623,6 +624,8 @@ class SceneEngine:
         :param set_lamp: Sets a lamp to a scene state through Home Assistant.
         :param brightness: Level 1..254 for all lamps instead of the scene's.
         :param transition: Transition time in 1/10 s instead of the stored one.
+        :param groupcast: Whether to groupcast the recall to the zone's group when it has one;
+            False sends it to `contents` only.
         :raises TransportError: The recall could not be sent.
         """
         group_id = zone.scene_group
@@ -671,7 +674,7 @@ class SceneEngine:
                 payload = hue_recall_payload(
                     group_id, scene_id, brightness=brightness, transition=transition
                 )
-                await self._async_send(zone, hue, payload)
+                await self._async_send(zone, hue, payload, groupcast=groupcast)
                 # unicasts to the other lamps, so the Hue lamps do not get the Recall Scene
                 skipped = {lamp.ieee for lamp, _ in missing}
                 others = [
@@ -689,12 +692,20 @@ class SceneEngine:
                 dimmable_lamps = [lamp for lamp, _ in dimmable]
                 payload = recall_scene_payload(group_id, scene_id, transition)
                 await self._async_send(
-                    zone, dimmable_lamps, payload, command=(CLUSTER_SCENES, CMD_RECALL_SCENE)
+                    zone,
+                    dimmable_lamps,
+                    payload,
+                    command=(CLUSTER_SCENES, CMD_RECALL_SCENE),
+                    groupcast=groupcast,
                 )
                 if brightness is not None:
                     payload = move_to_level_payload(brightness, fade)
                     await self._async_send(
-                        zone, dimmable_lamps, payload, command=(CLUSTER_LEVEL, CMD_MOVE_TO_LEVEL)
+                        zone,
+                        dimmable_lamps,
+                        payload,
+                        command=(CLUSTER_LEVEL, CMD_MOVE_TO_LEVEL),
+                        groupcast=groupcast,
                     )
             unset = {lamp.ieee for lamp, _ in missing}
             for lamp, content in dimmable:
@@ -1008,10 +1019,12 @@ class SceneEngine:
                 await self._async_send(zone, lamps, rich_payload, groupcast=groupcast)
                 return
             base_payload = build(base_colors)
-            for lamp in lamps:
-                await self._transport.async_start_dynamic_lamp(
+            await _async_each_lamp(
+                lamps,
+                lambda lamp: self._transport.async_start_dynamic_lamp(
                     lamp, rich_payload if lamp.wide_gamut else base_payload
-                )
+                ),
+            )
             return
         await self._async_send(zone, lamps, build(base_colors), groupcast=groupcast)
 
@@ -1038,11 +1051,16 @@ class SceneEngine:
                     zone.group_id, command[0], command[1], payload
                 )
             return
-        for lamp in lamps:
-            if command is None:
-                await self._transport.async_start_dynamic_lamp(lamp, payload)
-            else:
-                await self._transport.async_command(lamp, command[0], command[1], payload)
+        if command is None:
+            await _async_each_lamp(
+                lamps, lambda lamp: self._transport.async_start_dynamic_lamp(lamp, payload)
+            )
+        else:
+            cluster_id, command_id = command
+            await _async_each_lamp(
+                lamps,
+                lambda lamp: self._transport.async_command(lamp, cluster_id, command_id, payload),
+            )
 
     async def _async_effect_lamp(
         self, zone_id: str, lamp: Lamp, payload: bytes, *, verb: str
@@ -1162,6 +1180,23 @@ class SceneEngine:
             _LOGGER.debug("Cannot read the Hue features of %s: %s", lamp.entity_id, err)
             return
         self._cache.set_gradient(lamp.ieee, bool(features & FEATURE_GRADIENT))
+
+
+async def _async_each_lamp(lamps: Sequence[Lamp], send: Callable[[Lamp], Awaitable[None]]) -> None:
+    """
+    Unicast to every lamp, so one lamp cut at the wall does not keep the others from it.
+
+    :raises TransportError: No lamp got it.
+    """
+    errors: list[TransportError] = []
+    for lamp in lamps:
+        try:
+            await send(lamp)
+        except TransportError as err:
+            _LOGGER.warning("%s did not get the command: %s", lamp.entity_id, err)
+            errors.append(err)
+    if errors and len(errors) == len(lamps):
+        raise errors[0]
 
 
 def _assume_effect_lamps(

@@ -9,6 +9,7 @@ from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser
 from pytest_homeassistant.typing import WebSocketGenerator
 
@@ -70,9 +71,11 @@ async def test_config_and_subscribe_allowed_for_all_authenticated_users(
         assert event["type"] == "event"
         assert event["event"] == {
             "layouts": {},
+            "room_order": [ZONE_ID],
             "smart_slots": {},
             "zone_scenes": {ZONE_ID: config_reply["result"]["zones"][0]["scenes"]},
             "automations": [],
+            "switches": [],
             "default_scenes": list(DEFAULT_ZONE_SCENES),
         }
 
@@ -104,6 +107,20 @@ async def test_claim_dashboard_requires_admin(
     assert _error(release) is None
     assert release["result"] == {"claimed": False}
     assert loaded.runtime_data.dashboard_added is False
+
+
+@pytest.mark.parametrize(
+    "msg",
+    [{"type": f"{DOMAIN}/set_room_order", "order": []}],
+    ids=lambda msg: msg["type"].split("/")[1],
+)
+async def test_manage_commands_require_admin(
+    loaded: MockConfigEntry, ws_clients: dict[str, Any], msg: dict[str, Any]
+) -> None:
+    """Admin-only Manage commands are refused for non-admin users."""
+    for role in ("user", "reader"):
+        assert _error(await _send(ws_clients[role], **msg)) == websocket_api.ERR_UNAUTHORIZED
+    assert _error(await _send(ws_clients["admin"], **msg)) is None
 
 
 async def test_set_scenes_permissions(
@@ -168,11 +185,10 @@ async def test_set_scenes_error_codes(loaded: MockConfigEntry, ws_clients: dict[
     )
     assert _error(reply) == websocket_api.ERR_NOT_FOUND
 
-    # Unknown scene in order, hidden, or more -> unknown_scene.
+    # Unknown scene in order or hidden -> unknown_scene.
     for bad_layout in (
         {"order": ["does_not_exist"], "hidden": []},
         {"order": ["relax"], "hidden": ["does_not_exist"]},
-        {"order": ["relax"], "hidden": [], "more": ["does_not_exist"]},
     ):
         reply = await _send(admin, type=f"{DOMAIN}/set_scenes", zone_id=ZONE_ID, scenes=bad_layout)
         assert _error(reply) == ERR_UNKNOWN_SCENE
@@ -328,6 +344,7 @@ async def test_commands_return_not_loaded_when_entry_unloaded(
         {"type": f"{DOMAIN}/claim_dashboard"},
         {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": None},
         {"type": f"{DOMAIN}/set_automations", "automations": []},
+        {"type": f"{DOMAIN}/set_room_order", "order": []},
         {"type": f"{DOMAIN}/set_zone_scenes", "zone_id": ZONE_ID, "scenes": ["relax"]},
         {"type": f"{DOMAIN}/reset_zone_scenes", "zone_id": ZONE_ID},
         {"type": f"{DOMAIN}/save_palette", "zone_id": ZONE_ID, "name": "Test", "colors": colors},

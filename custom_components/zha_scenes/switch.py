@@ -7,7 +7,6 @@ from typing import Any
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.device import async_entity_id_to_device
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import ZhaScenesConfigEntry
@@ -48,7 +47,7 @@ class ZoneDynamicSwitch(SwitchEntity):
         self._manager = manager
         self._zone = zone
         self._attr_unique_id = _unique_id(zone)
-        self.device_entry = async_entity_id_to_device(hass, zone.entity_id)
+        self.device_entry = manager.zone_device_entry(zone)
 
     @property
     def is_on(self) -> bool:

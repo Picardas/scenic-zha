@@ -597,8 +597,6 @@ class ZoneConfig:
     :param standard_scenes: Keys of the standard scenes offered in the zone, in the order of
         `STANDARD_SCENE_KEYS`.
     :param captured_scenes: Scenes saved from the zone's lamps.
-    :param track_manual_changes: Whether a colour change or switching off from outside the
-        integration makes the zone stop showing its scene.
     :param effects: Keys of the native Hue effects offered in the zone (built-in keys in
         `EFFECT_KEYS` / `base:preset` form and custom `effect:<ulid>` keys).
     :param smart_scenes: Keys of the smart scenes offered in the zone, in the order of
@@ -613,7 +611,6 @@ class ZoneConfig:
     ieee: str | None = None
     standard_scenes: list[str] = field(default_factory=lambda: list(STANDARD_SCENE_KEYS))
     captured_scenes: list[CapturedScene] = field(default_factory=list)
-    track_manual_changes: bool = True
     effects: list[str] = field(default_factory=list)
     effect_settings: dict[str, EffectSettings] = field(default_factory=dict)
     smart_scenes: list[str] = field(default_factory=list)
@@ -665,8 +662,6 @@ class ZoneConfig:
             del data["effect_settings"]
         if self.ieee is None:
             del data["ieee"]
-        if self.track_manual_changes:
-            del data["track_manual_changes"]
         if not self.effects:
             del data["effects"]
         if not self.smart_scenes:
@@ -687,7 +682,6 @@ class ZoneConfig:
             captured_scenes=[
                 CapturedScene.from_dict(scene) for scene in data.get("captured_scenes", [])
             ],
-            track_manual_changes=bool(data.get("track_manual_changes", True)),
             effects=[
                 key
                 for key in dict.fromkeys(data.get("effects", []))

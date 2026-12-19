@@ -116,6 +116,7 @@ def zha(hass: HomeAssistant, lamps: list[Lamp], transport: FakeTransport) -> Gen
         patch(f"{INTEGRATION}.config_flow.async_zha_ready", return_value=True),
         patch(f"{INTEGRATION}.manager.ZhaSceneTransport", return_value=transport),
         patch(f"{INTEGRATION}.manager.async_zone_lamps", side_effect=zone_lamps),
+        patch(f"{INTEGRATION}.manager.async_zone_plugs", return_value=[]),
         patch(f"{INTEGRATION}.config_flow.async_zone_lamps", side_effect=zone_lamps),
         patch(
             f"{INTEGRATION}.config_flow.async_group_lights",
@@ -125,6 +126,8 @@ def zha(hass: HomeAssistant, lamps: list[Lamp], transport: FakeTransport) -> Gen
         patch(f"{INTEGRATION}.config_flow.async_device_lights", return_value={}),
         patch(f"{INTEGRATION}.config_flow.async_group_name", return_value="Zone group"),
         patch(f"{INTEGRATION}.async_listen_scene_losses", return_value=lambda: None),
+        patch(f"{INTEGRATION}.manager.async_find_rooms", return_value=None),
+        patch(f"{INTEGRATION}.async_listen_room_changes", return_value=lambda: None),
     ):
         yield
 

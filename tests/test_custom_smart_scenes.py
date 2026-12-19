@@ -293,7 +293,7 @@ async def test_save_edit_delete_smart_scene_lifecycle(
     manager: ZhaScenesManager = loaded.runtime_data
     manager.set_dashboard_layout(
         ZONE_ID,
-        {"order": ["relax", "bright"], "hidden": ["read"], "more": ["bright"]},
+        {"order": ["relax", "bright"], "hidden": ["read"]},
     )
 
     admin = ws_clients["admin"]
@@ -320,9 +320,8 @@ async def test_save_edit_delete_smart_scene_lifecycle(
         assert loaded.runtime_data is manager
         assert scene_key in manager.zones[ZONE_ID].smart_scenes
         assert manager.dashboard_layouts[ZONE_ID] == {
-            "order": ["relax", scene_key, "bright"],
+            "order": ["relax", "bright", scene_key],
             "hidden": ["read"],
-            "more": ["bright"],
         }
 
         scene_entity_id = entity_registry.async_get_entity_id(
@@ -1346,7 +1345,7 @@ async def test_refresh_force_check_when_slot_missing(
     ws_clients: dict[str, Any],
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Refresh checks lamp states when smart_slot_scene is None even with manual tracking."""
+    """Refresh checks lamp states when smart_slot_scene is None."""
     await hass.config.async_set_time_zone("UTC")
     freezer.move_to(datetime(2026, 4, 15, 10, 0, tzinfo=UTC))
     async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
@@ -1363,7 +1362,6 @@ async def test_refresh_force_check_when_slot_missing(
     assert _error(created) is None
     key = created["result"]["scene_key"]
     zone = manager.zones[ZONE_ID]
-    zone.track_manual_changes = True
     await manager.async_activate(ZONE_ID, key)
     record = manager.zone_record(ZONE_ID)
     record.smart_slot_scene = None

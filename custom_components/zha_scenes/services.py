@@ -143,7 +143,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
         event_data = dict(call.data.get("event_data", {}))
         hass.bus.async_fire(event_type, event_data, context=call.context)
 
-    hass.services.async_register(
+    # Home Assistant only lets admins fire events; automations carry no user id and stay allowed
+    service.async_register_admin_service(
+        hass,
         DOMAIN,
         SERVICE_FIRE_ROUTINE_EVENT,
         _async_fire_routine_event,

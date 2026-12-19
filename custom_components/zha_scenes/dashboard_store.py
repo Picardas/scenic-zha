@@ -34,11 +34,10 @@ def sanitize_scene_layout(
     value: object, valid_keys: Collection[str] | None = None
 ) -> dict[str, list[str]] | None:
     """
-    Validate and normalize a zone scene layout (`{order, hidden, more?}`).
+    Validate and normalize a zone scene layout (`{order, hidden}`).
 
-    Deduplicates keys while preserving order, drops keys not in `valid_keys` when supplied,
-    omits `"more"` unless explicitly saved as a list, and places `"more"` keys at the end of
-    `"order"`. Returns None when `value` is malformed.
+    Deduplicates keys while preserving order and drops keys not in `valid_keys` when supplied.
+    A stored `"more"` is ignored. Returns None when `value` is malformed.
     """
     if not isinstance(value, dict):
         return None
@@ -58,32 +57,22 @@ def sanitize_scene_layout(
 
     order = _clean(raw_order)
     hidden = _clean(raw_hidden)
-    raw_more = value.get("more")
-    if not isinstance(raw_more, list):
-        return {"order": order, "hidden": hidden}
-    behind = _clean(raw_more)
-    return {
-        "order": [*(key for key in order if key not in behind), *behind],
-        "hidden": hidden,
-        "more": behind,
-    }
+    return {"order": order, "hidden": hidden}
 
 
 def append_visible_to_layout(layout: dict[str, list[str]], key: str) -> dict[str, list[str]]:
-    """Return a layout copy with `key` appended visibly (not hidden and before any `more` keys)."""
+    """Return a layout copy with `key` appended visibly (not hidden)."""
     candidate: dict[str, list[str]] = {
         "order": [*(item for item in layout["order"] if item != key), key],
         "hidden": [item for item in layout["hidden"] if item != key],
     }
-    if "more" in layout:
-        candidate["more"] = [item for item in layout["more"] if item != key]
     cleaned = sanitize_scene_layout(candidate)
     assert cleaned is not None
     return cleaned
 
 
 def drop_from_layout(layout: dict[str, list[str]], key: str) -> dict[str, list[str]]:
-    """Return a layout copy with `key` removed from order, hidden and optional more."""
+    """Return a layout copy with `key` removed from order and hidden."""
     valid = {item for values in layout.values() for item in values if item != key}
     cleaned = sanitize_scene_layout(layout, valid)
     assert cleaned is not None
@@ -92,10 +81,10 @@ def drop_from_layout(layout: dict[str, list[str]], key: str) -> dict[str, list[s
 
 def parse_dashboard_store(
     raw: object, valid_zone_ids: Collection[str]
-) -> tuple[bool, dict[str, dict[str, list[str]]]]:
-    """Parse stored dashboard settings, pruning deleted zones and malformed layouts."""
+) -> tuple[bool, dict[str, dict[str, list[str]]], list[str]]:
+    """Parse stored dashboard settings, pruning deleted zones and malformed layouts and order."""
     if not isinstance(raw, dict):
-        return False, {}
+        return False, {}, []
     added = raw.get("added") is True
     raw_layouts = raw.get("layouts")
     layouts: dict[str, dict[str, list[str]]] = {}
@@ -107,7 +96,19 @@ def parse_dashboard_store(
                 continue
             if (cleaned := sanitize_scene_layout(value)) is not None:
                 layouts[zone_id] = cleaned
-    return added, layouts
+    raw_order = raw.get("room_order")
+    room_order = (
+        list(
+            dict.fromkeys(
+                zone_id
+                for zone_id in raw_order
+                if isinstance(zone_id, str) and zone_id in valid_zone_ids
+            )
+        )
+        if isinstance(raw_order, list)
+        else []
+    )
+    return added, layouts, room_order
 
 
 def sanitize_dashboard_automations(value: object) -> list[dict[str, Any]] | None:

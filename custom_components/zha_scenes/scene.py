@@ -9,7 +9,6 @@ from homeassistant.components.light import ATTR_BRIGHTNESS
 from homeassistant.components.scene import ATTR_TRANSITION, DOMAIN as SCENE_DOMAIN, BaseScene
 from homeassistant.core import Context, Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.helpers.device import async_entity_id_to_device
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -187,7 +186,7 @@ class ZoneScene(BaseScene):
             self._attr_name = name
         self._attr_unique_id = _unique_id(zone, key)
         self._attr_extra_state_attributes = {ATTR_SCENE_KEY: key}
-        self.device_entry = async_entity_id_to_device(hass, zone.entity_id)
+        self.device_entry = manager.zone_device_entry(zone)
 
     @property
     def zone_id(self) -> str:

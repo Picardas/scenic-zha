@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Set as AbstractSet
 from contextlib import contextmanager
 import logging
 from typing import TYPE_CHECKING, Any, Final
@@ -12,9 +12,10 @@ from homeassistant.components.zha.helpers import (
     ZHAGatewayProxy,
     get_zha_gateway_proxy,
 )
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from zha.application.const import (
     ATTR_IEEE,
@@ -24,10 +25,13 @@ from zha.application.const import (
     ZHA_GW_MSG_DEVICE_JOINED,
     ZHA_GW_MSG_DEVICE_REMOVED,
     ZHA_GW_MSG_GROUP_INFO,
+    ZHA_GW_MSG_GROUP_MEMBER_ADDED,
     ZHA_GW_MSG_GROUP_MEMBER_REMOVED,
+    ZHA_GW_MSG_GROUP_REMOVED,
 )
 from zha.application.platforms.light import BaseLight, Light
 from zha.application.platforms.light.const import ColorMode
+from zha.application.platforms.switch import Switch
 from zigpy.exceptions import DeliveryError, ZigbeeException
 from zigpy.profiles import zha as zha_profile, zll as zll_profile
 from zigpy.types import EUI64
@@ -402,10 +406,143 @@ def async_zone_lamps(
 
 
 @callback
+def async_zone_plugs(hass: HomeAssistant, zone: ZoneConfig) -> list[str]:
+    """
+    Return the entity ids of the plugs in a zone's ZHA group.
+
+    A plug is a group member with ZHA's on/off switch entity, not one of its configuration
+    switches. A single light zone has none.
+
+    :raises HomeAssistantError: ZHA is not loaded, or the zone's group does not exist.
+    """
+    proxy = _gateway_proxy(hass)
+    if zone.group_id is None:
+        return []
+    plugs: list[str] = []
+    for member in _group(proxy, zone.group_id).members:
+        switch = next((e for e in member.associated_entities if isinstance(e, Switch)), None)
+        if switch is None:
+            continue
+        refs = proxy.ha_entity_refs.get(member.device.ieee, [])
+        plugs.extend(ref.ha_entity_id for ref in refs if ref.entity_data.entity is switch)
+    return plugs
+
+
+@callback
 def async_group_name(hass: HomeAssistant, group_id: int) -> str | None:
     """Return the name of a ZHA group."""
     group = _gateway_proxy(hass).gateway.groups.get(group_id)
     return group.name if group else None
+
+
+@callback
+def async_find_rooms(
+    hass: HomeAssistant, stored: AbstractSet[str] = frozenset()
+) -> tuple[dict[str, ZoneConfig], frozenset[str]] | None:
+    """
+    Find the rooms ZHA has: its light groups and the lights that are in no room group.
+
+    A group whose lights strictly contain those of another group is a Whole House group. It is
+    a room, but it does not count when deciding which lights are single rooms. Groups that have
+    lost their group light count for that when they are stored rooms, so a room losing a lamp
+    does not turn the Whole House group into an ordinary room. The lamps of such a group are
+    single rooms meanwhile. Other groups without a group light, like a stray one-lamp group,
+    are ignored.
+
+    :param stored: The zone ids of the rooms stored.
+
+    :return: None when ZHA is not running. Otherwise the bare zones of the rooms whose light
+        entity exists, by zone id, and the zone ids of all rooms in ZHA's library, whether or
+        not their entity exists yet.
+    """
+    if not async_zha_ready(hass):
+        return None
+    gateway = _gateway_proxy(hass).gateway
+    group_lights = {
+        int(group_id): {
+            str(m.device.ieee)
+            for m in group.members
+            if any(isinstance(e, BaseLight) for e in m.associated_entities)
+        }
+        for group_id, group in gateway.groups.items()
+    }
+    with_entity = {
+        int(group_id)
+        for group_id, group in gateway.groups.items()
+        if any(isinstance(e, BaseLight) for e in group.group_entities.values())
+    }
+    group_lights = {
+        group_id: ieees
+        for group_id, ieees in group_lights.items()
+        if ieees and (group_id in with_entity or str(group_id) in stored)
+    }
+    grouped = {
+        ieee
+        for group_id, ieees in group_lights.items()
+        if group_id in with_entity and not any(ieees > other for other in group_lights.values())
+        for ieee in ieees
+    }
+    single_ieees = {
+        str(ieee)
+        for ieee, device in gateway.devices.items()
+        if any(isinstance(e, Light) for e in device.platform_entities.values())
+    } - grouped
+
+    registry = er.async_get(hass)
+    zones: list[ZoneConfig] = []
+    for entity_id, group_id in async_group_lights(hass).items():
+        if group_id in with_entity and (entry := registry.async_get(entity_id)):
+            zones.append(ZoneConfig(group_id=group_id, entity_id=entry.id))
+    for entity_id, ieee in async_device_lights(hass).items():
+        if ieee in single_ieees and (entry := registry.async_get(entity_id)):
+            zones.append(ZoneConfig(group_id=None, entity_id=entry.id, ieee=ieee))
+    known = frozenset(str(group_id) for group_id in gateway.groups) | single_ieees
+    return {zone.zone_id: zone for zone in zones}, known
+
+
+@callback
+def async_listen_room_changes(hass: HomeAssistant, on_change: Callable[[], None]) -> CALLBACK_TYPE:
+    """
+    Report that the rooms may have changed, once after the changes settle.
+
+    A ZHA group or device change, or a light entity added to or removed from the entity
+    registry (a new group light, or a group dropping below two lights), calls `on_change`
+    five seconds after the last one.
+
+    :param on_change: Called with no arguments.
+    """
+
+    async def _notify() -> None:
+        on_change()
+
+    debouncer = Debouncer(hass, _LOGGER, cooldown=5, immediate=False, function=_notify)
+
+    @callback
+    def _handle_message(message: dict[str, Any]) -> None:
+        if message[ATTR_TYPE] in (
+            ZHA_GW_MSG_GROUP_MEMBER_ADDED,
+            ZHA_GW_MSG_GROUP_MEMBER_REMOVED,
+            ZHA_GW_MSG_GROUP_REMOVED,
+            ZHA_GW_MSG_DEVICE_REMOVED,
+        ):
+            debouncer.async_schedule_call()
+
+    @callback
+    def _handle_registry(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        data = event.data
+        if data["action"] in ("create", "remove") and data["entity_id"].startswith("light."):
+            debouncer.async_schedule_call()
+
+    unsub_zha = async_dispatcher_connect(hass, ZHA_GW_MSG, _handle_message)
+    unsub_registry = hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _handle_registry)
+
+    @callback
+    def _unsub() -> None:
+        unsub_zha()
+        unsub_registry()
+        debouncer.async_shutdown()
+
+    return _unsub
 
 
 @callback

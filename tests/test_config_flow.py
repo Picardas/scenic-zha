@@ -402,24 +402,7 @@ async def test_edit_zone_scenes(hass: HomeAssistant, loaded: MockConfigEntry) ->
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_ZONES][0]["palettes"] == []
-    # a zone tracks manual changes unless told otherwise, and stores only the other choice
-    assert "track_manual_changes" not in result["data"][CONF_ZONES][0]
     await hass.async_block_till_done()
-
-
-async def test_zone_can_ignore_manual_changes(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
-    result = await open_zone_flow(hass, loaded, "zone_scenes")
-    schema = result["data_schema"].schema
-    assert get_schema_suggested_value(schema, "track_manual_changes") is True
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"scenes": list(STANDARD_SCENE_KEYS), "track_manual_changes": False}
-    )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "save"}
-    )
-    assert result["data"][CONF_ZONES][0]["track_manual_changes"] is False
-    await hass.async_block_till_done()
-    assert loaded.runtime_data.zones[ZONE_ID].track_manual_changes is False
 
 
 async def test_delete_zone_whose_light_is_gone(

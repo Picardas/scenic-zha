@@ -10,7 +10,6 @@ from homeassistant.components.select import DOMAIN as SELECT_DOMAIN, SelectEntit
 from homeassistant.core import Context, Event, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.device import async_entity_id_to_device
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -84,7 +83,7 @@ class ZoneSceneSelect(SelectEntity):
         self._light_entity_id: str | None = None
         self._attr_options = []
         self._attr_unique_id = zone.unique_id
-        self.device_entry = async_entity_id_to_device(hass, zone.entity_id)
+        self.device_entry = manager.zone_device_entry(zone)
 
     async def async_added_to_hass(self) -> None:
         """Load the zone's scenes and the last started one."""

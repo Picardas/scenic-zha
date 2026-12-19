@@ -24,7 +24,7 @@ blueprint:
       input:
         mimic_scene:
           name: Scene
-          description: Scene for each room. Rooms without it are skipped.
+          description: Scene for each room.
           default: Natural light
           selector:
             state:
@@ -270,33 +270,6 @@ actions:
         value_template: "{{ mimic_zones_list | length == 0 or not (in_evening_window | bool(false)) }}"
     then:
       - stop: No mimic zones configured or outside evening window
-  - variables:
-      missing_scene_details: >-
-        {%- set ns = namespace(items=[]) -%}
-        {%- if req_scene != '' -%}
-          {%- for z in mimic_zones_list -%}
-            {%- if state_attr(z, 'light_entity_id') is not none -%}
-              {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
-              {%- set by_name = state_attr(z, 'scene_entities_by_name') or {} -%}
-              {%- if not (scenes.get(req_scene) or by_name.get(req_scene)) -%}
-                {%- set label = state_attr(z, 'friendly_name') or z -%}
-                {%- set ns.items = ns.items + [label ~ ' (' ~ req_scene ~ ')'] -%}
-              {%- endif -%}
-            {%- endif -%}
-          {%- endfor -%}
-        {%- endif -%}
-        {{ ns.items | join('; ') }}
-  - if:
-      - condition: template
-        value_template: "{{ missing_scene_details | length > 0 }}"
-    then:
-      - action: system_log.write
-        continue_on_error: true
-        data:
-          level: warning
-          logger: custom_components.zha_scenes.blueprints
-          message: >-
-            {{ this.attributes.friendly_name | default(this.entity_id, true) }}: missing required ZHA Scenes ({{ missing_scene_details }})
   - event: zha_scenes_routine
     event_data:
       routine: away
@@ -342,9 +315,9 @@ actions:
               {%- set ns = namespace(items=[]) -%}
               {%- for z in mimic_zones_list -%}
                 {%- set light_id = state_attr(z, 'light_entity_id') -%}
-                {%- set scenes = state_attr(z, 'scene_entities') or {} -%}
-                {%- set by_name = state_attr(z, 'scene_entities_by_name') or {} -%}
-                {%- if light_id is not none and is_state(light_id, 'off') and req_scene != '' and (scenes.get(req_scene) or by_name.get(req_scene)) -%}
+                {%- if light_id is not none and is_state(light_id, 'off') and req_scene != ''
+                    and (req_scene in (state_attr(z, 'scene_entities') or {})
+                      or req_scene in (state_attr(z, 'scene_entities_by_name') or {})) -%}
                   {%- set ns.items = ns.items + [z] -%}
                 {%- endif -%}
               {%- endfor -%}
@@ -356,11 +329,11 @@ actions:
               sequence:
                 - variables:
                     next_zone: "{{ off_candidates | random }}"
-                    next_scene: "{{ (state_attr(next_zone, 'scene_entities') or {}).get(req_scene) or (state_attr(next_zone, 'scene_entities_by_name') or {}).get(req_scene) }}"
-                - action: zha_scenes.activate
+                - action: zha_scenes.activate_scene
                   target:
-                    entity_id: "{{ next_scene }}"
+                    entity_id: "{{ next_zone }}"
                   data:
+                    scene: "{{ req_scene }}"
                     transition: 2
                 - delay:
                     seconds: 2

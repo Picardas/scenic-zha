@@ -241,10 +241,17 @@ async def test_config_multi_lamp_room_and_single_light(
         patch(f"{INTEGRATION}.async_zha_ready", return_value=True),
         patch(f"{INTEGRATION}.manager.ZhaSceneTransport", return_value=transport),
         patch(f"{INTEGRATION}.manager.async_zone_lamps", side_effect=zone_lamps),
+        patch(
+            f"{INTEGRATION}.manager.async_zone_plugs",
+            side_effect=lambda _hass, zone: (
+                ["switch.living_plug"] if zone.group_id == GROUP else []
+            ),
+        ),
         patch(f"{INTEGRATION}.async_listen_scene_losses", return_value=lambda: None),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
+        hass.states.async_set("switch.living_plug", "off", {"friendly_name": "Living Plug"})
         result = _last_result(call_ws(hass, dashboard.websocket_config))
 
     assert result["add_dashboard"] is True
@@ -271,6 +278,7 @@ async def test_config_multi_lamp_room_and_single_light(
         True,
     )
     assert [item["name"] for item in room_zone["lamps"]] == ["Alpha Lamp", "Zebra Lamp"]
+    assert room_zone["plugs"] == [{"entity_id": "switch.living_plug", "name": "Living Plug"}]
     assert room_zone["lamps"][0] == {
         "entity_id": lamp_b.entity_id,
         "ieee": lamp_b.ieee,
@@ -285,6 +293,7 @@ async def test_config_multi_lamp_room_and_single_light(
         False,
         False,
     )
+    assert single_zone["plugs"] == []
     assert (single_zone["name"], single_zone["icon"]) == ("Desk Lamp", "mdi:lightbulb")
     assert (single_zone["area_id"], single_zone["area_name"], single_zone["floor_level"]) == (
         study.id,
@@ -298,14 +307,14 @@ async def test_config_multi_lamp_room_and_single_light(
     )
 
 
-async def test_config_umbrella_detection_multi_area_and_subset(
+async def test_config_umbrella_detection_subset(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     area_registry: ar.AreaRegistry,
     transport: FakeTransport,
 ) -> None:
-    """Umbrella detection flags groups spanning >=2 areas OR strictly containing another zone."""
+    """Umbrella detection flags only groups strictly containing another zone."""
     hass.config.components.add("zha")
     zha_entry = MockConfigEntry(domain="zha")
     zha_entry.add_to_hass(hass)
@@ -313,7 +322,7 @@ async def test_config_umbrella_detection_multi_area_and_subset(
     area_1 = area_registry.async_create("Living")
     area_2 = area_registry.async_create("Kitchen")
 
-    l1, l2, l3, l4 = lamp(1), lamp(2), lamp(3), lamp(4)
+    l1, l2, l3, l4, l5 = lamp(1), lamp(2), lamp(3), lamp(4), lamp(5)
     for item, area_id in (
         (l1, area_1.id),
         (l2, area_2.id),
@@ -335,20 +344,19 @@ async def test_config_umbrella_detection_multi_area_and_subset(
         )
 
     # Three group lights and one single light:
-    # 0x1001: lamps {l1, l2} -> spans 2 areas -> umbrella=True
+    # 0x1001: lamps {l1, l2} -> spans 2 areas but holds no other zone -> umbrella=False
     # 0x1002: lamps {l3, l4} -> same area, but {l3} is a strict subset -> umbrella=True
     # l3:     single light {l3} -> not a group -> umbrella=False
-    # 0x1005: lamps {l1} -> only 1 lamp -> umbrella=False
+    # 0x1005: lamps {l5} -> only 1 lamp -> umbrella=False
     groups = {
         0x1001: ("light.whole_house", [l1, l2]),
         0x1002: ("light.living_all", [l3, l4]),
-        0x1005: ("light.solo_group", [l1]),
+        0x1005: ("light.solo_group", [l5]),
     }
     for gid, (eid, _) in groups.items():
         ent = entity_registry.async_get_or_create(
             "light", "zha", f"grp_{gid}", suggested_object_id=eid.split(".")[1]
         )
-        # Custom icon on 0x1001 should still be overridden by "mdi:home" when umbrella is True.
         if gid == 0x1001:
             entity_registry.async_update_entity(ent.entity_id, icon="mdi:lamps")
 
@@ -392,13 +400,115 @@ async def test_config_umbrella_detection_multi_area_and_subset(
         result = _last_result(call_ws(hass, dashboard.websocket_config))
 
     by_id = {zone["zone_id"]: zone for zone in result["zones"]}
-    assert by_id[str(0x1001)]["umbrella"] is True
-    assert by_id[str(0x1001)]["icon"] == "mdi:home"
+    assert by_id[str(0x1001)]["umbrella"] is False
+    assert by_id[str(0x1001)]["icon"] == "mdi:lamps"
     assert by_id[str(0x1002)]["umbrella"] is True
     assert by_id[str(0x1002)]["icon"] == "mdi:home"
     assert by_id[l3.ieee]["umbrella"] is False
     assert by_id[str(0x1005)]["umbrella"] is False
     assert by_id[str(0x1005)]["icon"] == "mdi:lightbulb-group"
+
+
+async def test_room_order_default_and_shared(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    area_registry: ar.AreaRegistry,
+    floor_registry: fr.FloorRegistry,
+    transport: FakeTransport,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Default order: umbrella, floor of most lamps, name, no floor last; set_room_order shares."""
+    hass.config.components.add("zha")
+    zha_entry = MockConfigEntry(domain="zha")
+    zha_entry.add_to_hass(hass)
+
+    ground_area = area_registry.async_create(
+        "Ground area", floor_id=floor_registry.async_create("Ground", level=0).floor_id
+    )
+    upper_area = area_registry.async_create(
+        "Upper area", floor_id=floor_registry.async_create("Upper", level=1).floor_id
+    )
+    lamps = [lamp(n) for n in range(1, 9)]
+    for item, area in zip(
+        lamps,
+        (
+            upper_area,
+            upper_area,
+            ground_area,
+            ground_area,
+            upper_area,
+            None,
+            upper_area,
+            upper_area,
+        ),
+        strict=True,
+    ):
+        _register_lamp(
+            hass,
+            zha_entry,
+            device_registry,
+            entity_registry,
+            item,
+            name=item.entity_id,
+            area_id=area.id if area else None,
+        )
+
+    # Whole holds every other room's lamps; Zeta is mostly upstairs, Alpha ties (lowest wins),
+    # Aardvark is upstairs, and Beta has no floor.
+    groups = {
+        0x2001: ("Whole", lamps[:6]),
+        0x2002: ("Zeta", lamps[:3]),
+        0x2003: ("alpha", lamps[3:5]),
+        0x2004: ("Aardvark", lamps[6:]),
+        0x2005: ("Beta", lamps[5:6]),
+    }
+    zones = []
+    for gid, (name, _) in groups.items():
+        object_id = name.lower()
+        ent = entity_registry.async_get_or_create(
+            "light", "zha", f"grp_{gid}", suggested_object_id=object_id
+        )
+        entity_registry.async_update_entity(ent.entity_id, name=name)
+        zones.append({"group_id": gid, "entity_id": ent.entity_id, "standard_scenes": ["relax"]})
+
+    entry = MockConfigEntry(domain=DOMAIN, options={CONF_ZONES: zones})
+    entry.add_to_hass(hass)
+    with (
+        patch(f"{INTEGRATION}.async_zha_ready", return_value=True),
+        patch(f"{INTEGRATION}.manager.ZhaSceneTransport", return_value=transport),
+        patch(
+            f"{INTEGRATION}.manager.async_zone_lamps",
+            side_effect=lambda _hass, zone, **_kw: groups[zone.group_id][1],
+        ),
+        patch(f"{INTEGRATION}.async_listen_scene_losses", return_value=lambda: None),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        zone_ids = {name: str(gid) for gid, (name, _) in groups.items()}
+        config = {
+            z["zone_id"]: z
+            for z in _last_result(call_ws(hass, dashboard.websocket_config))["zones"]
+        }
+        assert config[zone_ids["Zeta"]]["floor_level"] == 1
+        assert config[zone_ids["alpha"]]["floor_level"] == 0
+        assert config[zone_ids["Beta"]]["floor_level"] is None
+
+        default = [zone_ids[n] for n in ("Whole", "alpha", "Aardvark", "Zeta", "Beta")]
+        with subscribed(hass) as sub:
+            assert ws_events(sub)[-1]["room_order"] == default
+
+            new_order = [zone_ids["Zeta"], zone_ids["Beta"]]
+            call_ws(hass, dashboard.websocket_set_room_order, {"order": new_order})
+            assert ws_events(sub)[-1]["room_order"] == [
+                *new_order,
+                *(zone_id for zone_id in default if zone_id not in new_order),
+            ]
+            await entry.runtime_data.async_save()
+            assert hass_storage[DOMAIN]["data"][STORE_KEY_DASHBOARD]["room_order"] == new_order
+
+            conn = call_ws(hass, dashboard.websocket_set_room_order, {"order": ["nope"]})
+            assert conn.send_error.call_args.args[1] == "not_found"
 
 
 async def test_config_missing_zha_group_fallback(
@@ -717,11 +827,12 @@ async def test_subscribe_initial_and_live_updates(
             assert len(ws_events(sub)) == 1
             initial = ws_events(sub)[0]
             assert initial["layouts"] == {}
+            assert initial["switches"] == []
             assert initial["smart_slots"][ZONE_ID]["natural_light"]["slot_key"] == "energize"
             assert initial["smart_slots"][ZONE_ID]["natural_light"]["slot_label"] == "Energize"
             assert len(initial["smart_slots"][ZONE_ID]["natural_light"]["rgb_colors"]) == 1
 
-            # 1. set_scenes with `more` normalizes order (puts `more` at end) and pushes event.
+            # 1. set_scenes dedupes and ignores a `more` field (today's card still sends it).
             call_ws(
                 hass,
                 dashboard.websocket_set_scenes,
@@ -736,18 +847,16 @@ async def test_subscribe_initial_and_live_updates(
             )
             assert len(ws_events(sub)) == 2
             assert ws_events(sub)[-1]["layouts"][ZONE_ID] == {
-                "order": ["relax", "custom:a", "bright", "custom:b"],
+                "order": ["bright", "relax", "custom:a"],
                 "hidden": ["read"],
-                "more": ["bright", "custom:b"],
             }
 
             # 2. Removing custom:b from library triggers push & omits stale scene key cleanly.
             manager.async_remove_palettes(["custom:b"])
             assert len(ws_events(sub)) == 3
             assert ws_events(sub)[-1]["layouts"][ZONE_ID] == {
-                "order": ["relax", "custom:a", "bright"],
+                "order": ["bright", "relax", "custom:a"],
                 "hidden": ["read"],
-                "more": ["bright"],
             }
 
             # 3. Smart slot change triggers push with updated active slot.
@@ -764,14 +873,13 @@ async def test_subscribe_initial_and_live_updates(
                 ws_events(sub)[-1]["smart_slots"][ZONE_ID]["natural_light"]["slot_label"] == "Relax"
             )
 
-            # 4. set_scenes without `more` omits the `more` key; resetting with None removes zone.
+            # 4. Resetting with None removes the zone's layout.
             call_ws(
                 hass,
                 dashboard.websocket_set_scenes,
                 {"zone_id": ZONE_ID, "scenes": {"order": ["relax"], "hidden": []}},
             )
             assert ws_events(sub)[-1]["layouts"][ZONE_ID] == {"order": ["relax"], "hidden": []}
-            assert "more" not in ws_events(sub)[-1]["layouts"][ZONE_ID]
 
             call_ws(hass, dashboard.websocket_set_scenes, {"zone_id": ZONE_ID, "scenes": None})
             assert ws_events(sub)[-1]["layouts"] == {}
@@ -980,6 +1088,7 @@ async def test_dashboard_store_roundtrip_and_pruning(
                     "deleted_zone": {"order": ["relax"], "hidden": []},
                     "bad_type": "not-a-dict",
                 },
+                "room_order": [ZONE_ID, "deleted_zone", 5, ZONE_ID],
             },
         }
     )
@@ -993,6 +1102,7 @@ async def test_dashboard_store_roundtrip_and_pruning(
     assert "Skipping malformed stored palette entry" in caplog.text
     assert manager.dashboard_added is True
     assert manager.dashboard_layouts == {ZONE_ID: {"order": ["relax"], "hidden": ["read"]}}
+    assert manager.room_order == (ZONE_ID,)
 
     # Save & reload preserves cleaned state.
     assert await hass.config_entries.async_reload(entry.entry_id)
@@ -1000,24 +1110,25 @@ async def test_dashboard_store_roundtrip_and_pruning(
     assert hass_storage[DOMAIN]["data"][STORE_KEY_DASHBOARD] == {
         "added": True,
         "layouts": {ZONE_ID: {"order": ["relax"], "hidden": ["read"]}},
+        "room_order": [ZONE_ID],
     }
 
     # Resetting to default omits STORE_KEY_DASHBOARD on save.
     manager = entry.runtime_data
     manager.claim_dashboard(release=True)
     manager.set_dashboard_layout(ZONE_ID, None)
+    manager.set_room_order([])
     await manager.async_save()
     assert STORE_KEY_DASHBOARD not in hass_storage[DOMAIN]["data"]
 
 
 def test_parse_dashboard_store_malformed_inputs() -> None:
     """Malformed store blobs and layouts safely fall back to defaults."""
-    assert dashboard_store.parse_dashboard_store(None, {ZONE_ID}) == (False, {})
-    assert dashboard_store.parse_dashboard_store("bad", {ZONE_ID}) == (False, {})
-    assert dashboard_store.parse_dashboard_store({"added": "yes", "layouts": []}, {ZONE_ID}) == (
-        False,
-        {},
-    )
+    assert dashboard_store.parse_dashboard_store(None, {ZONE_ID}) == (False, {}, [])
+    assert dashboard_store.parse_dashboard_store("bad", {ZONE_ID}) == (False, {}, [])
+    assert dashboard_store.parse_dashboard_store(
+        {"added": "yes", "layouts": [], "room_order": "bad"}, {ZONE_ID}
+    ) == (False, {}, [])
     assert dashboard_store.parse_dashboard_store(
         {
             "added": True,
@@ -1026,6 +1137,6 @@ def test_parse_dashboard_store_malformed_inputs() -> None:
             },
         },
         {ZONE_ID},
-    ) == (True, {})
+    ) == (True, {}, [])
     assert dashboard_store.sanitize_scene_layout("bad") is None
     assert dashboard_store.sanitize_scene_layout({"order": [], "hidden": "bad"}) is None

@@ -93,7 +93,7 @@ from .models import (
     valid_smart_transition,
 )
 from .protocol import MAX_PALETTE_COLORS
-from .routine_warnings import display_name
+from .routines import display_name
 from .smart_scenes import ALLOWED_SMART_SLOT_KINDS
 from .zigbee import (
     async_color_temperature_lights,
@@ -129,7 +129,6 @@ CONF_SLOT = "slot"
 CONF_SLOTS = "slots"
 CONF_SPEED = "speed"
 CONF_TIME = "time"
-CONF_TRACK_MANUAL_CHANGES = "track_manual_changes"
 CONF_TRANSITION = "transition"
 CONF_WARMEST_WHITE = "warmest_white"
 CONF_ZONE = "zone"
@@ -549,20 +548,16 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
     async def async_step_zone_scenes(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Choose the standard scenes, Hue effects and palettes a zone offers, and tracking."""
+        """Choose the standard scenes, Hue effects and palettes a zone offers."""
         zone = self._current_zone
         if user_input is not None:
             self._manager.partition_zone_scenes(zone, user_input[CONF_SCENES])
-            zone.track_manual_changes = bool(
-                user_input.get(CONF_TRACK_MANUAL_CHANGES, zone.track_manual_changes)
-            )
             self._dirty_zone_ids.add(zone.zone_id)
             return await self.async_step_zone()
         palettes = self._manager.palettes
         schema = probatio.Schema(
             {
                 probatio.Optional(CONF_SCENES, default=list): self._scene_selector(),
-                probatio.Optional(CONF_TRACK_MANUAL_CHANGES): BooleanSelector(),
             }
         )
         chosen = [
@@ -577,10 +572,7 @@ class ZhaScenesOptionsFlow(OptionsFlowWithReload):
         ]
         return self.async_show_form(
             step_id="zone_scenes",
-            data_schema=self.add_suggested_values_to_schema(
-                schema,
-                {CONF_SCENES: chosen, CONF_TRACK_MANUAL_CHANGES: zone.track_manual_changes},
-            ),
+            data_schema=self.add_suggested_values_to_schema(schema, {CONF_SCENES: chosen}),
         )
 
     async def async_step_capture_scene(

@@ -11,6 +11,7 @@ from homeassistant.components.select import ATTR_OPTION, SERVICE_SELECT_OPTION
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     SERVICE_TURN_ON,
+    STATE_OFF,
     STATE_ON,
     STATE_UNKNOWN,
 )
@@ -191,7 +192,11 @@ async def test_boundary_tick_transitions_resets_brightness_and_skips_activated_s
         assert payload[2] == 15
         assert int.from_bytes(payload[3:5], "little") == 600
 
-        # next boundary (18:00 sunset -> read at 17:59:00) was automatically armed
+        # next boundary (18:00 sunset -> read at 17:59:00) was automatically armed; a lamp that was
+        # switched off on its own is not sent the slot
+        for n in range(1, 5):
+            hass.states.async_set(lamp(n).entity_id, STATE_ON)
+        hass.states.async_set(lamp(1).entity_id, STATE_OFF)
         transport.clear()
         fire_sunset = datetime(2026, 4, 15, 17, 59, 0, tzinfo=UTC)
         freezer.move_to(fire_sunset)
@@ -199,7 +204,69 @@ async def test_boundary_tick_transitions_resets_brightness_and_skips_activated_s
         await hass.async_block_till_done()
         assert manager.zone_record(ZONE_ID).smart_slot_scene == "read"
         assert slot_signals == ["energize", "concentrate", "read"]
+        assert transport.group_commands == []
+        recalled = {ieee for ieee, *_ in transport.commands}
+        assert recalled == {lamp(n).ieee for n in range(2, 5)}
         assert hass.states.get(SELECT).attributes[ATTR_SMART_SCENE_SLOT] == "Read"
+
+
+@pytest.mark.parametrize("left_off_by_slot", [False, True])
+async def test_slot_change_skips_only_lamps_switched_off_by_hand(
+    hass: HomeAssistant,
+    smart_loaded: MockConfigEntry,
+    transport: FakeTransport,
+    freezer: FrozenDateTimeFactory,
+    left_off_by_slot: bool,
+) -> None:
+    freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
+    manager: ZhaScenesManager = smart_loaded.runtime_data
+    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
+        await manager.async_activate(ZONE_ID, "natural_light")
+        await hass.async_block_till_done()
+        for n in range(1, 5):
+            hass.states.async_set(lamp(n).entity_id, STATE_ON)
+        hass.states.async_set(lamp(1).entity_id, STATE_OFF)
+        transport.clear()
+        expected_on = manager.zone_expected_on(ZONE_ID)
+        if left_off_by_slot:
+            expected_on = expected_on - {lamp(1).entity_id}
+        with patch.object(manager, "zone_expected_on", return_value=expected_on):
+            freezer.move_to(datetime(2026, 4, 15, 9, 59, 0, tzinfo=UTC))
+            async_fire_time_changed(hass, datetime(2026, 4, 15, 9, 59, 0, tzinfo=UTC))
+            await hass.async_block_till_done()
+    assert manager.zone_record(ZONE_ID).smart_slot_scene == "concentrate"
+    # the lamp the last slot left off gets the new slot with the group; one switched off by hand
+    # is left alone
+    assert len(transport.group_commands) == int(left_off_by_slot)
+    assert {ieee for ieee, *_ in transport.commands} == (
+        set() if left_off_by_slot else {lamp(n).ieee for n in range(2, 5)}
+    )
+
+
+async def test_failed_slot_change_is_retried_once(
+    hass: HomeAssistant,
+    smart_loaded: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
+    manager: ZhaScenesManager = smart_loaded.runtime_data
+    runner = manager._smart_scenes
+    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
+        await manager.async_activate(ZONE_ID, "natural_light")
+        await hass.async_block_till_done()
+
+        fail = AsyncMock(side_effect=HomeAssistantError("lamp unreachable"))
+        with patch.object(runner, "async_apply_slot", fail):
+            freezer.move_to(datetime(2026, 4, 15, 9, 59, 0, tzinfo=UTC))
+            async_fire_time_changed(hass, datetime(2026, 4, 15, 9, 59, 0, tzinfo=UTC))
+            await hass.async_block_till_done()
+        assert manager.zone_record(ZONE_ID).smart_slot_scene == "energize"
+
+        retry = datetime(2026, 4, 15, 9, 59, 31, tzinfo=UTC)
+        freezer.move_to(retry)
+        async_fire_time_changed(hass, retry)
+        await hass.async_block_till_done()
+    assert manager.zone_record(ZONE_ID).smart_slot_scene == "concentrate"
 
 
 @pytest.mark.parametrize("replacement", ["relax", "candle"])

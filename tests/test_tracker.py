@@ -478,8 +478,7 @@ async def test_overlapping_zones_clear_each_other(
     assert manager.zone_record(MEMBER_ZONE_ID).active_key is None
     assert manager.zone_record(ZONE_ID).active_key == "custom:a"
 
-    # a group sharing the lamps; it ends the other even when that ignores manual changes
-    manager.zones[ZONE_ID].track_manual_changes = False
+    # a group sharing the lamps ends the other
     await manager.async_activate(SECOND_ZONE_ID, "bright")
     assert len(group_signals) == 2
     assert manager.zone_record(ZONE_ID).active_key is None
@@ -517,29 +516,6 @@ async def test_light_service_calls(
     assert (manager.zone_record(ZONE_ID).active_key is None) is clears
     if clears:
         assert hass.states.get(SELECT).context.id == call.id
-
-
-async def test_ignoring_manual_changes(
-    hass: HomeAssistant, manager: ZhaScenesManager, freezer: FrozenDateTimeFactory
-) -> None:
-    zone = manager.zones[ZONE_ID]
-    zone.track_manual_changes = False
-    await manager.async_activate(ZONE_ID, "relax")
-    state = manager._tracker.zone_state(ZONE_ID)
-    assert state is not None
-    assert state.unsub_members is None
-    freezer.tick(SETTLED)
-
-    await hass.services.async_call(
-        LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "light.zone_group", ATTR_XY_COLOR: RED.xy},
-        blocking=True,
-    )
-    for n in range(1, 5):
-        _set_state(hass, n, STATE_OFF)
-    await hass.async_block_till_done()
-    assert manager.zone_record(ZONE_ID).active_key == "relax"
 
 
 async def test_shutdown_stops_watching(

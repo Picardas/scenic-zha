@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import dataclass
 from datetime import datetime
@@ -89,7 +90,7 @@ from .models import (
     smart_schedule_error,
 )
 from .protocol import MAX_PALETTE_COLORS
-from .routine_warnings import display_name
+from .routines import collect_switches, display_name, scene_users
 from .smart_scenes import ALLOWED_SMART_SLOT_KINDS
 
 if TYPE_CHECKING:
@@ -120,7 +121,6 @@ _MIN_KELVIN = 1500
 _MAX_KELVIN = 9000
 _DEFAULT_WARM_MIREDS = 370
 _MIN_UMBRELLA_LAMPS = 2
-_MIN_UMBRELLA_AREAS = 2
 _MAX_ZONE_ID_LENGTH = 255
 _MAX_SCENE_ID_LENGTH = 128
 _RGB_LEN = 3
@@ -177,7 +177,7 @@ SCENE_LAYOUT = vol.Any(
     {
         vol.Required("order"): SCENE_IDS,
         vol.Required("hidden"): SCENE_IDS,
-        vol.Optional("more"): SCENE_IDS,
+        vol.Optional("more"): SCENE_IDS,  # Ignored; the card still sends it.
     },
 )
 
@@ -306,6 +306,7 @@ async def async_register(hass: HomeAssistant) -> None:
         websocket_claim_dashboard,
         websocket_set_scenes,
         websocket_set_automations,
+        websocket_set_room_order,
         websocket_set_zone_scenes,
         websocket_reset_zone_scenes,
         websocket_save_palette,
@@ -580,7 +581,6 @@ def websocket_set_scenes(
         for scene_id in (
             *raw_scenes["order"],
             *raw_scenes["hidden"],
-            *raw_scenes.get("more", ()),
         )
     ):
         connection.send_error(msg["id"], ERR_UNKNOWN_SCENE, "Unknown scene for this zone")
@@ -631,6 +631,28 @@ def websocket_set_automations(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): f"{DOMAIN}/set_room_order",
+        vol.Required("order"): [vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH))],
+    }
+)
+@websocket_api.require_admin
+@_with_manager
+def websocket_set_room_order(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+) -> None:
+    """Save the shared room order."""
+    if any(zone_id not in manager.zones for zone_id in msg["order"]):
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown zone")
+        return
+    manager.set_room_order(msg["order"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): f"{DOMAIN}/set_zone_scenes",
         vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
         vol.Required("scenes"): SCENE_IDS,
@@ -668,6 +690,8 @@ async def websocket_set_zone_scenes(
         for slot in schedule.slots
     ):
         connection.send_error(msg["id"], ERR_SCENE_IN_USE, "This scene is used in a 24hr scene")
+        return
+    if any(_refuse_in_use(connection, msg, manager, key, zone.zone_id) for key in removed_keys):
         return
     await manager.async_set_zone_scenes(zone.zone_id, chosen, context=connection.context(msg))
     connection.send_result(msg["id"])
@@ -843,16 +867,28 @@ def _validate_save_custom_effect(
     if manager.is_name_taken(name, effect_key, check_zones):
         connection.send_error(msg["id"], ERR_NAME_TAKEN, "A scene with that name already exists")
         return None
+    if (
+        existing is not None
+        and existing.name != name
+        and _refuse_in_use(connection, msg, manager, existing.key)
+    ) or _refuse_replaces(connection, msg, manager, zone):
+        return None
     if (color := _build_effect_color(msg, existing)) is None:
         connection.send_error(msg["id"], ERR_INVALID, "Pick one colour or white temperature.")
         return None
     xy, mireds = color
+    base = msg["base"]
+    default_brightness = (
+        existing.brightness
+        if existing is not None and existing.base == base
+        else HUE_EFFECTS[base].default_brightness
+    )
     new_effect = EffectScene(
         key=existing.key if existing is not None else f"effect:{ulid_now()}",
-        base=existing.base if existing is not None else msg["base"],
+        base=base,
         xy=xy,
         mireds=mireds,
-        brightness=float(msg["brightness"]),
+        brightness=float(msg.get("brightness", default_brightness)),
         speed=float(msg["speed"]),
         name=name,
         preset=1,
@@ -868,13 +904,14 @@ def _validate_save_custom_effect(
         vol.Optional("effect_key"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
         vol.Required("base"): vol.In(EFFECT_KEYS),
         vol.Required("name"): vol.All(str, vol.Length(1, MAX_NAME_LENGTH)),
-        vol.Required("brightness"): vol.All(
+        vol.Optional("brightness"): vol.All(
             _strict_json_int, vol.Range(_MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT)
         ),
         vol.Required("speed"): _validate_speed,
         vol.Optional("xy"): _validate_xy,
         vol.Optional("rgb"): _RGB_SCHEMA,
         vol.Optional("kelvin"): vol.All(_strict_json_int, vol.Range(_MIN_KELVIN, _MAX_KELVIN)),
+        vol.Optional("replaces"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
         vol.Optional("apply_to_all_zones", default=False): bool,
     }
 )
@@ -896,6 +933,7 @@ async def websocket_save_custom_effect(
             new_effect,
             add_to_zone=is_new,
             add_to_all_zones=msg["apply_to_all_zones"],
+            replaces=msg.get("replaces"),
             context=connection.context(msg),
         )
     except HomeAssistantError as err:
@@ -933,6 +971,8 @@ def websocket_delete_custom_effect(
             _unauthorized_library_message(connection, manager, zone),
         )
         return
+    if _refuse_in_use(connection, msg, manager, effect_key):
+        return
     manager.async_delete_custom_effect(effect_key, context=connection.context(msg))
     connection.send_result(msg["id"])
 
@@ -946,11 +986,12 @@ def websocket_delete_custom_effect(
         vol.Required("colors"): _PALETTE_COLORS_SCHEMA,
         vol.Optional("speed"): _validate_speed,
         vol.Optional("color_temperature"): _COLOR_TEMPERATURE_SCHEMA,
+        vol.Optional("replaces"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
         vol.Optional("apply_to_all_zones", default=False): bool,
     }
 )
 @_with_manager
-def websocket_save_palette(
+def websocket_save_palette(  # noqa: C901, PLR0911
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
@@ -994,6 +1035,14 @@ def websocket_save_palette(
     if manager.is_name_taken(name, palette_id, check_zones):
         connection.send_error(msg["id"], ERR_NAME_TAKEN, "A scene with that name already exists")
         return
+    if (
+        existing is not None
+        and existing.name != name
+        and _refuse_in_use(connection, msg, manager, existing.palette_id)
+    ):
+        return
+    if _refuse_replaces(connection, msg, manager, zone):
+        return
     if "color_temperature" in msg:
         color_temperature = _build_color_temperature(msg["color_temperature"], existing)
     else:
@@ -1011,6 +1060,7 @@ def websocket_save_palette(
         new_palette,
         add_to_zone=(palette_id is None),
         add_to_all_zones=apply_to_all,
+        replaces=msg.get("replaces"),
     )
     connection.send_result(msg["id"], {"palette_id": new_palette.palette_id})
 
@@ -1046,6 +1096,8 @@ def websocket_delete_palette(
         return
     if manager.is_scene_in_smart_schedules(palette_id):
         connection.send_error(msg["id"], ERR_SCENE_IN_USE, "This scene is used in a 24hr scene")
+        return
+    if _refuse_in_use(connection, msg, manager, palette_id):
         return
     manager.async_delete_custom_palette(palette_id, context=connection.context(msg))
     connection.send_result(msg["id"])
@@ -1130,7 +1182,7 @@ def _smart_scene_target_and_access(
     return zone, existing
 
 
-def _validate_save_smart_scene(
+def _validate_save_smart_scene(  # noqa: PLR0911
     connection: websocket_api.ActiveConnection,
     manager: ZhaScenesManager,
     msg: dict[str, Any],
@@ -1159,6 +1211,14 @@ def _validate_save_smart_scene(
     if manager.is_name_taken(name, scene_key, check_zones):
         connection.send_error(msg["id"], ERR_NAME_TAKEN, "A scene with that name already exists")
         return None
+    if (
+        existing is not None
+        and existing.name != name
+        and _refuse_in_use(connection, msg, manager, existing.key)
+    ):
+        return None
+    if _refuse_replaces(connection, msg, manager, zone):
+        return None
     transition: int = msg.get(
         "transition", existing.transition if existing is not None else DEFAULT_SMART_TRANSITION
     )
@@ -1183,6 +1243,7 @@ def _validate_save_smart_scene(
         vol.Required("name"): vol.All(str, vol.Length(1, MAX_NAME_LENGTH)),
         vol.Required("slots"): _SMART_SLOTS_SCHEMA,
         vol.Optional("transition"): vol.All(_strict_json_int, vol.Range(0, MAX_SMART_TRANSITION)),
+        vol.Optional("replaces"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
         vol.Optional("apply_to_all_zones", default=False): bool,
     }
 )
@@ -1202,6 +1263,7 @@ async def websocket_save_smart_scene(
         new_schedule,
         add_to_zone=("scene_key" not in msg),
         add_to_all_zones=msg["apply_to_all_zones"],
+        replaces=msg.get("replaces"),
     )
     connection.send_result(msg["id"], {"scene_key": new_schedule.key})
 
@@ -1234,6 +1296,8 @@ async def websocket_delete_smart_scene(
             websocket_api.ERR_UNAUTHORIZED,
             _unauthorized_library_message(connection, manager, zone),
         )
+        return
+    if _refuse_in_use(connection, msg, manager, scene_key):
         return
     await manager.async_delete_custom_smart_scene(scene_key, context=connection.context(msg))
     connection.send_result(msg["id"])
@@ -1311,7 +1375,7 @@ async def websocket_preview_palette(
         vol.Required("type"): f"{DOMAIN}/preview_effect",
         vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
         vol.Required("base"): vol.In(EFFECT_KEYS),
-        vol.Required("brightness"): vol.All(
+        vol.Optional("brightness"): vol.All(
             _strict_json_int, vol.Range(_MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT)
         ),
         vol.Required("speed"): _validate_speed,
@@ -1341,7 +1405,7 @@ async def websocket_preview_effect(
         base=msg["base"],
         xy=xy,
         mireds=mireds,
-        brightness=float(msg["brightness"]),
+        brightness=float(msg.get("brightness", HUE_EFFECTS[msg["base"]].default_brightness)),
         speed=float(msg["speed"]),
         name="Preview",
         source=PaletteSource.CUSTOM,
@@ -1428,6 +1492,12 @@ def websocket_save_captured_scene(
         )
         connection.send_error(msg["id"], code, text)
         return
+    if (
+        existing is not None
+        and existing.name != name
+        and _refuse_in_use(connection, msg, manager, existing.key)
+    ):
+        return
     should_replace: bool = msg["replace"]
     try:
         saved = manager.build_captured_scene(zone, existing, name, replace=should_replace)
@@ -1468,10 +1538,44 @@ async def websocket_delete_captured_scene(
     if manager.is_scene_in_smart_schedules(scene_key, [zone]):
         connection.send_error(msg["id"], ERR_SCENE_IN_USE, "This scene is used in a 24hr scene")
         return
+    if _refuse_in_use(connection, msg, manager, scene_key):
+        return
     await manager.async_delete_captured_scene(
         zone.zone_id, scene_key, context=connection.context(msg)
     )
     connection.send_result(msg["id"])
+
+
+@callback
+def _refuse_replaces(
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+    zone: ZoneConfig,
+) -> bool:
+    """Reply with an error and return True when `replaces` is not offered or is in use."""
+    if (replaces := msg.get("replaces")) is None:
+        return False
+    if replaces not in zone.offered_keys:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
+        return True
+    return _refuse_in_use(connection, msg, manager, replaces, zone.zone_id)
+
+
+@callback
+def _refuse_in_use(
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+    key: str,
+    zone_id: str | None = None,
+) -> bool:
+    """Reply that a switch or routine uses scene `key` and return True, or return False."""
+    if not (users := scene_users(manager.hass, manager, key, zone_id=zone_id)):
+        return False
+    label = manager.scene_label(manager.zones.get(msg["zone_id"]), key)
+    connection.send_error(msg["id"], ERR_SCENE_IN_USE, f"{users[0]} uses {label}")
+    return True
 
 
 @callback
@@ -1641,6 +1745,15 @@ def _serialize_color_temperature(mirek: int, brightness: float) -> dict[str, int
 
 
 @callback
+def _safe_zone_plugs(manager: ZhaScenesManager, zone: ZoneConfig) -> list[str]:
+    """Return the plug entity ids of a zone, falling back to an empty list."""
+    try:
+        return manager.zone_plugs(zone)
+    except HomeAssistantError:
+        return []
+
+
+@callback
 def _safe_zone_lamps(manager: ZhaScenesManager, zone: ZoneConfig) -> list[Lamp]:
     """Return all lamps of a zone including unavailable ones, falling back to an empty list."""
     try:
@@ -1650,44 +1763,59 @@ def _safe_zone_lamps(manager: ZhaScenesManager, zone: ZoneConfig) -> list[Lamp]:
 
 
 def _umbrella_zone_ids(zones_info: list[_ResolvedZone]) -> set[str]:
-    """
-    Identify umbrella group zones.
-
-    A zone is an umbrella iff it is a group (`group_id is not None`) with at least 2 member lamps
-    and either its lamps span at least 2 distinct non-None areas OR another configured zone's
-    non-empty lamp IEEE set is a strict subset of its lamp IEEE set.
-    """
+    """Identify umbrella (Whole House) zones: groups whose lamps strictly contain another room's."""
     ieees_by_zone = {info.zone.zone_id: {lamp.ieee for lamp in info.lamps} for info in zones_info}
-    umbrellas: set[str] = set()
-    for info in zones_info:
-        zone = info.zone
-        if zone.group_id is None:
-            continue
-        lamp_ieees = ieees_by_zone[zone.zone_id]
-        if len(lamp_ieees) < _MIN_UMBRELLA_LAMPS:
-            continue
-        distinct_areas = {
-            area_id
-            for lamp in info.lamps
-            if (area_id := info.lamp_areas.get(lamp.entity_id)) is not None
-        }
-        if len(distinct_areas) >= _MIN_UMBRELLA_AREAS or any(
-            other_ieees and other_ieees < lamp_ieees
+    return {
+        info.zone.zone_id
+        for info in zones_info
+        if info.zone.group_id is not None
+        and len(ieees_by_zone[info.zone.zone_id]) >= _MIN_UMBRELLA_LAMPS
+        and any(
+            other_ieees and other_ieees < ieees_by_zone[info.zone.zone_id]
             for other_id, other_ieees in ieees_by_zone.items()
-            if other_id != zone.zone_id
-        ):
-            umbrellas.add(zone.zone_id)
-    return umbrellas
+            if other_id != info.zone.zone_id
+        )
+    }
+
+
+def _floor_level(
+    info: _ResolvedZone, areas: ar.AreaRegistry, floors: fr.FloorRegistry
+) -> int | None:
+    """Return the floor level most of a zone's lamps are on (ties go lowest), or None."""
+    levels = Counter(
+        floor.level
+        for area_id in info.lamp_areas.values()
+        if area_id is not None
+        and (area := areas.async_get_area(area_id)) is not None
+        and area.floor_id is not None
+        and (floor := floors.async_get_floor(area.floor_id)) is not None
+        and floor.level is not None
+    )
+    return min(levels, key=lambda level: (-levels[level], level)) if levels else None
+
+
+def _default_room_order(
+    hass: HomeAssistant,
+    resolved: list[_ResolvedZone],
+    umbrellas: set[str],
+    areas: ar.AreaRegistry,
+    floors: fr.FloorRegistry,
+) -> list[str]:
+    """Order rooms: umbrellas, then floor level ascending (none last), then name."""
+
+    def sort_key(info: _ResolvedZone) -> tuple[bool, bool, int, str]:
+        level = _floor_level(info, areas, floors)
+        name = display_name(hass, info.light_entity_id, include_device=True).casefold()
+        return (info.zone.zone_id not in umbrellas, level is None, level or 0, name)
+
+    return [info.zone.zone_id for info in sorted(resolved, key=sort_key)]
 
 
 @callback
-def _build_config(hass: HomeAssistant, manager: ZhaScenesManager) -> dict[str, Any]:
-    """Assemble the `zha_scenes/config` response payload."""
-    entities = er.async_get(hass)
-    devices = dr.async_get(hass)
-    areas = ar.async_get(hass)
-    floors = fr.async_get(hass)
-
+def _resolve_zones(
+    manager: ZhaScenesManager, entities: er.EntityRegistry, devices: dr.DeviceRegistry
+) -> list[_ResolvedZone]:
+    """Resolve each zone's light entity and lamps, skipping zones without a light."""
     resolved: list[_ResolvedZone] = []
     for zone in manager.zones.values():
         light_entity_id = manager.zone_light_entity_id(zone)
@@ -1698,7 +1826,18 @@ def _build_config(hass: HomeAssistant, manager: ZhaScenesManager) -> dict[str, A
             lamp.entity_id: _entity_area_id(lamp.entity_id, entities, devices) for lamp in lamps
         }
         resolved.append(_ResolvedZone(zone, light_entity_id, lamps, lamp_areas))
+    return resolved
 
+
+@callback
+def _build_config(hass: HomeAssistant, manager: ZhaScenesManager) -> dict[str, Any]:
+    """Assemble the `zha_scenes/config` response payload."""
+    entities = er.async_get(hass)
+    devices = dr.async_get(hass)
+    areas = ar.async_get(hass)
+    floors = fr.async_get(hass)
+
+    resolved = _resolve_zones(manager, entities, devices)
     umbrellas = _umbrella_zone_ids(resolved)
 
     zones_payload = [
@@ -1740,11 +1879,6 @@ def _zone_payload(
     entry = entities.async_get(light_entity_id)
     area_id = _entity_area_id(light_entity_id, entities, devices)
     area = areas.async_get_area(area_id) if area_id is not None else None
-    floor = (
-        floors.async_get_floor(area.floor_id)
-        if area is not None and area.floor_id is not None
-        else None
-    )
 
     lamp_entries = sorted(
         (
@@ -1766,6 +1900,12 @@ def _zone_payload(
         for scene in manager.zone_ordered_scenes(zone)
     ]
 
+    plug_ids = dict.fromkeys(
+        plug
+        for plug_zone in (manager.zones.values() if umbrella else [zone])
+        for plug in _safe_zone_plugs(manager, plug_zone)
+    )
+
     return {
         "zone_id": zone.zone_id,
         "unique_id": zone.unique_id,
@@ -1781,13 +1921,17 @@ def _zone_payload(
         "area_id": area_id,
         "area_name": area.name if area is not None else None,
         "area_icon": area.icon if area is not None else None,
-        "floor_level": floor.level if floor is not None else None,
+        "floor_level": _floor_level(info, areas, floors),
         "has_color": any(lamp.kind in (LampKind.DYNAMIC, LampKind.COLOR) for lamp in lamps)
         if lamps
         else True,
         "has_dynamic": any(lamp.kind is LampKind.DYNAMIC for lamp in lamps),
         "has_signify": any(lamp.signify for lamp in lamps),
         "lamps": lamp_entries,
+        "plugs": [
+            {"entity_id": plug, "name": display_name(hass, plug, include_device=True)}
+            for plug in plug_ids
+        ],
         "scenes": scenes_payload,
     }
 
@@ -1832,11 +1976,52 @@ def _subscribe_payload(manager: ZhaScenesManager, *, is_admin: bool) -> dict[str
         for item in manager.dashboard_automations
     ]
 
+    resolved = _resolve_zones(manager, entities, dr.async_get(manager.hass))
+    umbrellas = _umbrella_zone_ids(resolved)
+    stored_order = [zone_id for zone_id in manager.room_order if zone_id in manager.zones]
+    room_order = list(
+        dict.fromkeys(
+            (
+                *stored_order,
+                *_default_room_order(
+                    manager.hass,
+                    resolved,
+                    umbrellas,
+                    ar.async_get(manager.hass),
+                    fr.async_get(manager.hass),
+                ),
+            )
+        )
+    )
+    switches = []
+    for switch in collect_switches(manager.hass, manager):
+        entry: dict[str, Any] = {
+            "entity_id": switch.entity_id,
+            "name": switch.name,
+            "kind": switch.kind,
+            "zone_ids": list(dict.fromkeys((*switch.zone_ids, *umbrellas))),
+            "scenes": [
+                None
+                if scene is None
+                else {
+                    "zone_id": scene[0],
+                    "key": scene[1],
+                    "name": manager.scene_label(manager.zones.get(scene[0]), scene[1]),
+                }
+                for scene in switch.scenes
+            ],
+        }
+        if is_admin:
+            entry["config_id"] = _automation_config_id(manager.hass, entities, switch.entity_id)
+        switches.append(entry)
+
     return {
         "layouts": layouts,
+        "room_order": room_order,
         "smart_slots": smart_slots,
         "zone_scenes": zone_scenes,
         "automations": automations,
+        "switches": switches,
         "default_scenes": manager.default_zone_scenes(),
     }
 
@@ -1855,8 +2040,6 @@ def _automation_subscribe_entry(
     }
     if is_admin:
         entry["config_id"] = _automation_config_id(manager.hass, entities, item["entity_id"])
-    if warnings := manager.automation_warnings(item["entity_id"]):
-        entry["warnings"] = warnings
     return entry
 
 

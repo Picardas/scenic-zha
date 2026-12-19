@@ -154,11 +154,7 @@
         "title": "Room scenes",
         "description": "Pick the scenes this room offers. Saved scenes are always included.",
         "data": {
-          "scenes": "Scenes",
-          "track_manual_changes": "Clear scene on manual change"
-        },
-        "data_description": {
-          "track_manual_changes": "Stops showing the active scene when the lights are turned off or changed."
+          "scenes": "Scenes"
         }
       },
       "capture_scene": {
@@ -1018,12 +1014,6 @@
           "description": "Extra data to send with the event (optional)."
         }
       }
-    }
-  },
-  "issues": {
-    "routine_missing_scenes": {
-      "title": "{automation} needs scenes that rooms don't have",
-      "description": "**{automation}** uses scenes these rooms don't have: {details}.\n\nAdd them to the rooms (or change the automation). This message then goes away."
     }
   }
 }

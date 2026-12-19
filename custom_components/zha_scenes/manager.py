@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence, Set as AbstractSet
 from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
@@ -12,7 +12,7 @@ from functools import partial
 import logging
 import math
 from types import MappingProxyType
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, get_args
 
 from homeassistant.components.automation import EVENT_AUTOMATION_RELOADED
 from homeassistant.components.light import (
@@ -25,6 +25,7 @@ from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
 )
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -46,6 +47,7 @@ from homeassistant.core import (
 )
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.device import async_entity_id_to_device
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
@@ -142,7 +144,6 @@ from .protocol import (
     level_from_percent,
     nearest_planckian_mireds,
 )
-from .routine_warnings import collect_routine_warnings, sync_routine_repair_issues
 from .smart_scenes import (
     ALLOWED_SMART_SLOT_KINDS,
     CATCHUP_SUPPRESS_SECONDS,
@@ -150,7 +151,7 @@ from .smart_scenes import (
     SmartSceneRunner,
 )
 from .tracker import ZoneStateTracker, expected_lamps, zone_is_definitely_off
-from .zigbee import ZhaSceneTransport, async_zone_lamps
+from .zigbee import ZhaSceneTransport, async_find_rooms, async_zone_lamps, async_zone_plugs
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -292,9 +293,10 @@ class ZhaScenesStore(Store[dict[str, Any]]):
         return old_data
 
 
-def _drop_zone_attr_key(
-    zone: ZoneConfig, key: str, attr: Literal["palettes", "smart_scenes", "effects"] | None
-) -> bool:
+_SceneAttr = Literal["palettes", "smart_scenes", "effects", "standard_scenes"]
+
+
+def _drop_zone_attr_key(zone: ZoneConfig, key: str, attr: _SceneAttr | None) -> bool:
     """Remove `key` from `zone.<attr>` and any matching per-zone settings; return if changed."""
     if attr is None:
         return False
@@ -350,7 +352,10 @@ class ZhaScenesManager:
         self.zones: dict[str, ZoneConfig] = {
             zone.zone_id: zone for zone in map(ZoneConfig.from_dict, raw_zones)
         }
-        self._migrate_legacy_effect_presets(raw_zones)
+        self._migrate_legacy_zone_options(raw_zones)
+        # single-light zones dropped by the room sync, whose lamps still hold their scenes
+        self._dropped_light_zones: list[ZoneConfig] = []
+        self._sync_rooms(async_find_rooms(hass, self.zones.keys()))
         self._corrections: dict[str, int] = entry.options.get(CONF_CORRECTIONS, {})
         self._names = names
         self._store = store
@@ -377,13 +382,12 @@ class ZhaScenesManager:
         }
         # zones whose running effect lamps were stopped by an activation in progress
         self._stopped_effect_zones: dict[str, set[str]] = {}
-        self._dashboard_added, self._dashboard_layouts = parse_dashboard_store(
+        self._dashboard_added, self._dashboard_layouts, self._room_order = parse_dashboard_store(
             data.get(STORE_KEY_DASHBOARD), self.zones
         )
         self._dashboard_automations: list[dict[str, Any]] = parse_dashboard_automations(
             data.get(STORE_KEY_DASHBOARD)
         )
-        self._automation_warnings: dict[str, list[dict[str, Any]]] = {}
         self._unsub_entity_registry: CALLBACK_TYPE | None = None
         self._unsub_automation_reloaded: CALLBACK_TYPE | None = None
         self._unsub_ha_started: CALLBACK_TYPE | None = None
@@ -435,14 +439,20 @@ class ZhaScenesManager:
         return changed
 
     @callback
-    def _migrate_legacy_effect_presets(self, raw_zones: object) -> None:
-        """Migrate legacy per-zone `effect_settings[base].color_preset >= 2` to `base:N` keys."""
+    def _migrate_legacy_zone_options(self, raw_zones: object) -> None:
+        """
+        Migrate legacy zone options: `effect_settings[base].color_preset >= 2` to `base:N` keys.
+
+        Also drops the removed `track_manual_changes` key from the stored zones.
+        """
         if not isinstance(raw_zones, list):
             return
         migrated = False
         for raw_zone in raw_zones:
             if not isinstance(raw_zone, dict):
                 continue
+            if "track_manual_changes" in raw_zone:
+                migrated = True
             raw_settings = raw_zone.get("effect_settings")
             if not isinstance(raw_settings, dict):
                 continue
@@ -459,6 +469,52 @@ class ZhaScenesManager:
             and self.hass.config_entries.async_get_entry(self._entry.entry_id) is self._entry
         ):
             self._persist_zones()
+
+    @callback
+    def _sync_rooms(self, scan: tuple[dict[str, ZoneConfig], frozenset[str]] | None) -> None:
+        """
+        Make the zones the rooms ZHA has, keeping the data of the rooms that stay.
+
+        :param scan: The result of `async_find_rooms`; None leaves the zones alone.
+        """
+        if scan is None:
+            return
+        merged = merge_rooms(self.zones, *scan)
+        for zone_id, zone in merged.items():
+            if zone_id not in self.zones:
+                self.partition_zone_scenes(zone, self.default_zone_scenes())
+        self._dropped_light_zones = [
+            zone for zone_id, zone in self.zones.items() if zone_id not in merged and zone.ieee
+        ]
+        changed = _room_entities(merged) != _room_entities(self.zones)
+        self.zones.clear()
+        self.zones.update(merged)
+        if (
+            changed
+            and self.hass.config_entries.async_get_entry(self._entry.entry_id) is self._entry
+        ):
+            self._persist_zones()
+
+    @callback
+    def _remove_dropped_light_scenes(self) -> None:
+        """Remove the scenes dropped single lights still hold under the shared group."""
+        for zone in self._dropped_light_zones:
+            self._entry.async_create_background_task(
+                self.hass,
+                self.async_remove_scenes_best_effort(
+                    zone, zone_stored_scene_ids(zone, self.custom_smart_scenes)
+                ),
+                f"{DOMAIN} remove scenes of {zone.zone_id}",
+            )
+        self._dropped_light_zones = []
+
+    @callback
+    def async_check_rooms(self) -> None:
+        """Reload the entry when the rooms ZHA has no longer fit the zones."""
+        if (scan := async_find_rooms(self.hass, self.zones.keys())) is None:
+            return
+        if _room_entities(merge_rooms(self.zones, *scan)) != _room_entities(self.zones):
+            self.hass.config_entries.async_schedule_reload(self._entry.entry_id)
 
     @callback
     def resolve_smart_schedule(
@@ -539,6 +595,11 @@ class ZhaScenesManager:
         """Return the lamps of a zone through ZHA."""
         return async_zone_lamps(self.hass, zone, include_unavailable=include_unavailable)
 
+    @callback
+    def zone_plugs(self, zone: ZoneConfig) -> list[str]:
+        """Return the entity ids of the plugs in a zone's group through ZHA."""
+        return async_zone_plugs(self.hass, zone)
+
     @property
     def use_dashboard(self) -> bool:
         """Return whether the integration should add its Lights dashboard."""
@@ -553,6 +614,11 @@ class ZhaScenesManager:
     def dashboard_layouts(self) -> Mapping[str, dict[str, list[str]]]:
         """Return a read-only view of stored dashboard scene layouts by zone id."""
         return MappingProxyType(self._dashboard_layouts)
+
+    @property
+    def room_order(self) -> tuple[str, ...]:
+        """Return the shared stored room order (zone ids); empty means the default order."""
+        return tuple(self._room_order)
 
     @property
     def dashboard_automations(self) -> tuple[dict[str, Any], ...]:
@@ -594,30 +660,11 @@ class ZhaScenesManager:
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
-    def automation_warnings(self, entity_id: str) -> list[dict[str, Any]]:
-        """Return a defensive copy of missing-scene warnings for `entity_id`."""
-        return [dict(warning) for warning in self._automation_warnings.get(entity_id, ())]
-
-    @callback
-    def refresh_routine_warnings(self, *, push: bool = True) -> bool:
-        """Re-inspect routine blueprint automations, sync Repair issues, and optionally push."""
-        if self._closed:
-            return False
-        new_warnings = collect_routine_warnings(self.hass, self)
-        sync_routine_repair_issues(self.hass, new_warnings)
-        if new_warnings == self._automation_warnings:
-            return False
-        old_keys = set(self._automation_warnings)
-        new_keys = set(new_warnings)
-        affected = (old_keys ^ new_keys) | {
-            entity_id
-            for entity_id in old_keys & new_keys
-            if self._automation_warnings[entity_id] != new_warnings[entity_id]
-        }
-        self._automation_warnings = new_warnings
-        if push and any(item["entity_id"] in affected for item in self._dashboard_automations):
-            async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
-        return True
+    def set_room_order(self, order: Sequence[str]) -> None:
+        """Store the shared room order and notify subscribers."""
+        self._room_order = list(dict.fromkeys(order))
+        self._schedule_save()
+        async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
     def set_dashboard_automations(self, automations: Sequence[Mapping[str, Any]]) -> None:
@@ -625,7 +672,6 @@ class ZhaScenesManager:
         cleaned = sanitize_dashboard_automations(automations)
         self._dashboard_automations = [] if cleaned is None else cleaned
         self._schedule_save()
-        self.refresh_routine_warnings(push=False)
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
@@ -695,6 +741,34 @@ class ZhaScenesManager:
         ]
 
     @callback
+    def zones_sharing_lamps(self, zone: ZoneConfig) -> list[ZoneConfig]:
+        """Return the other zones that have at least one lamp in common with `zone`."""
+
+        def _ieees(other: ZoneConfig) -> set[str]:
+            try:
+                return {lamp.ieee for lamp in self.zone_lamps(other, include_unavailable=True)}
+            except HomeAssistantError:
+                return set()
+
+        if not (own := _ieees(zone)):
+            return []
+        return [
+            other
+            for other in self.zones.values()
+            if other.zone_id != zone.zone_id and own & _ieees(other)
+        ]
+
+    @callback
+    def _append_to_layout(self, zone: ZoneConfig, key: str) -> None:
+        """Append `key` visibly to a zone's layout, first creating one from the zone's order."""
+        layout = self._dashboard_layouts.get(zone.zone_id) or {
+            "order": [item.key for item in self.zone_ordered_scenes(zone)],
+            "hidden": [],
+        }
+        self._dashboard_layouts[zone.zone_id] = append_visible_to_layout(layout, key)
+        self._schedule_save()
+
+    @callback
     def _offer_on_zones(
         self,
         zone_id: str,
@@ -703,23 +777,45 @@ class ZhaScenesManager:
         *,
         add_to_zone: bool,
         add_to_all_zones: bool,
+        replaces: str | None = None,
     ) -> bool:
-        """Append `key` to one or all zones' scene list and visible layout; return if changed."""
-        target_zones = (
+        """
+        Append `key` to the zone, the zones sharing its lamps or all zones; return if changed.
+
+        With `replaces` (a built-in copy), the key takes the original's place in this zone's
+        layout and the original leaves this zone only.
+        """
+        zone = self.zones.get(zone_id)
+        targets = (
             list(self.zones.values())
             if add_to_all_zones
-            else ([self.zones[zone_id]] if add_to_zone else [])
+            else [zone, *self.zones_sharing_lamps(zone)]
+            if add_to_zone and zone is not None
+            else []
         )
         zones_changed = False
-        for target in target_zones:
+        for target in targets:
             offered = getattr(target, attr)
-            if key not in offered:
-                offered.append(key)
-                if attr == "effects":
-                    target.effects = self._ordered_effect_keys(set(target.effects))
-                zones_changed = True
-                if (layout := self._dashboard_layouts.get(target.zone_id)) is not None:
-                    self._dashboard_layouts[target.zone_id] = append_visible_to_layout(layout, key)
+            if key in offered:
+                continue
+            offered.append(key)
+            if attr == "effects":
+                target.effects = self._ordered_effect_keys(set(target.effects))
+            zones_changed = True
+            self._append_to_layout(target, key)
+            if replaces is not None and target is zone and replaces in zone.offered_keys:
+                layout = self._dashboard_layouts[zone_id]
+                order = [item for item in layout["order"] if item != key]
+                if replaces in order:
+                    order[order.index(replaces)] = key
+                hidden = [item for item in layout["hidden"] if item not in (key, replaces)]
+                if replaces in layout["hidden"]:
+                    hidden.append(key)
+                self._dashboard_layouts[zone_id] = {"order": order, "hidden": hidden}
+                original_attr = next(
+                    name for name in get_args(_SceneAttr) if replaces in getattr(zone, name)
+                )
+                self._withdraw_from_zones([zone], replaces, attr=original_attr)
         return zones_changed
 
     @callback
@@ -728,7 +824,7 @@ class ZhaScenesManager:
         zones: Iterable[ZoneConfig],
         key: str,
         *,
-        attr: Literal["palettes", "smart_scenes", "effects"] | None = None,
+        attr: _SceneAttr | None = None,
         context: Context | None = None,
         schedule_layout_save: bool = False,
     ) -> bool:
@@ -753,6 +849,7 @@ class ZhaScenesManager:
         *,
         add_to_zone: bool = False,
         add_to_all_zones: bool = False,
+        replaces: str | None = None,
     ) -> None:
         """Save a custom palette, optionally adding it to one or all zones without reloading."""
         self.palettes[palette.palette_id] = palette
@@ -762,6 +859,7 @@ class ZhaScenesManager:
             "palettes",
             add_to_zone=add_to_zone,
             add_to_all_zones=add_to_all_zones,
+            replaces=replaces,
         ):
             self._persist_zones()
         self.async_update_palettes([palette])
@@ -774,6 +872,7 @@ class ZhaScenesManager:
         *,
         add_to_zone: bool = False,
         add_to_all_zones: bool = False,
+        replaces: str | None = None,
     ) -> None:
         """Save a custom shared smart scene, optionally adding it to one or all zones."""
         self.custom_smart_scenes[schedule.key] = schedule
@@ -783,8 +882,8 @@ class ZhaScenesManager:
             "smart_scenes",
             add_to_zone=add_to_zone,
             add_to_all_zones=add_to_all_zones,
+            replaces=replaces,
         )
-        self.refresh_routine_warnings(push=False)
         if zones_changed:
             self._persist_zones()
         self._schedule_save()
@@ -823,7 +922,6 @@ class ZhaScenesManager:
                     self._smart_scenes.stop_zone(target_zone_id)
         if self._closed:
             return
-        self.refresh_routine_warnings(push=False)
         if zones_changed:
             self._persist_zones()
         self._schedule_save()
@@ -854,9 +952,7 @@ class ZhaScenesManager:
         zone = self.zones[zone_id]
         if is_new:
             zone.captured_scenes.append(scene)
-            if (layout := self._dashboard_layouts.get(zone_id)) is not None:
-                self._dashboard_layouts[zone_id] = append_visible_to_layout(layout, scene.key)
-                self._schedule_save()
+            self._append_to_layout(zone, scene.key)
         else:
             for index, existing in enumerate(zone.captured_scenes):
                 if existing.key == scene.key:
@@ -864,7 +960,6 @@ class ZhaScenesManager:
                     break
             if replaced:
                 self._cache.forget_scenes(zone.scene_group, [scene.scene_id], zone.ieee)
-        self.refresh_routine_warnings(push=False)
         self._persist_zones()
         async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
@@ -881,7 +976,6 @@ class ZhaScenesManager:
         scene = next(other for other in zone.captured_scenes if other.key == scene_key)
         zone.captured_scenes.remove(scene)
         self._withdraw_from_zones([zone], scene.key, context=context, schedule_layout_save=True)
-        self.refresh_routine_warnings(push=False)
         self._persist_zones()
         async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
         await self.async_remove_scenes_best_effort(zone, {scene.scene_id})
@@ -908,11 +1002,26 @@ class ZhaScenesManager:
             if (layout := self._dashboard_layouts.get(zone_id)) is not None:
                 for key in removed_keys:
                     layout = drop_from_layout(layout, key)
-                for key in (key for key in deduped if key not in old_keys):
-                    layout = append_visible_to_layout(layout, key)
                 self._dashboard_layouts[zone_id] = layout
                 self._schedule_save()
-            self.refresh_routine_warnings(push=False)
+            added = [key for key in deduped if key not in old_keys]
+            for key in added:
+                self._append_to_layout(zone, key)
+            for other in self.zones_sharing_lamps(zone):
+                if not (new_for_other := [key for key in added if key not in other.offered_keys]):
+                    continue
+                self.partition_zone_scenes(
+                    other,
+                    [
+                        *other.smart_scenes,
+                        *other.standard_scenes,
+                        *other.effects,
+                        *other.palettes,
+                        *new_for_other,
+                    ],
+                )
+                for key in new_for_other:
+                    self._append_to_layout(other, key)
             self._persist_zones()
             async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
             async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
@@ -966,7 +1075,6 @@ class ZhaScenesManager:
                 self.async_clear_zone(zone_id, context)
             if self._dashboard_layouts.pop(zone_id, None) is not None:
                 self._schedule_save()
-            self.refresh_routine_warnings(push=False)
             self._persist_zones()
             async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
             async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
@@ -1087,6 +1195,7 @@ class ZhaScenesManager:
         *,
         add_to_zone: bool = False,
         add_to_all_zones: bool = False,
+        replaces: str | None = None,
         context: Context | None = None,
     ) -> None:
         """Save a custom Hue effect, optionally offering it and refreshing the active zone."""
@@ -1097,6 +1206,7 @@ class ZhaScenesManager:
             "effects",
             add_to_zone=add_to_zone,
             add_to_all_zones=add_to_all_zones,
+            replaces=replaces,
         )
         if zones_changed:
             self._persist_zones()
@@ -1389,9 +1499,21 @@ class ZhaScenesManager:
         return earliest
 
     @callback
+    def zone_expected_on(self, zone_id: str) -> frozenset[str]:
+        """Return the lamps the zone's scene switched on; empty when the zone is not watched."""
+        return self._tracker.expected_on(zone_id)
+
+    @callback
     def zone_light_entity_id(self, zone: ZoneConfig) -> str | None:
         """Resolve the entity id of a zone's group or single light."""
         return er.async_resolve_entity_id(er.async_get(self.hass), zone.entity_id)
+
+    @callback
+    def zone_device_entry(self, zone: ZoneConfig) -> dr.AnyDeviceEntry | None:
+        """Return the device of a zone's group or light, None while its light entity is gone."""
+        if (entity_id := self.zone_light_entity_id(zone)) is None:
+            return None
+        return async_entity_id_to_device(self.hass, entity_id)
 
     @callback
     def zone_area_id(self, zone: ZoneConfig) -> str | None:
@@ -1805,7 +1927,7 @@ class ZhaScenesManager:
                 context=context,
                 emit_activated=False,
                 lamps=all_lamps,
-                only_dynamic=[lamp for lamp, _ in on_dynamic],
+                only=[lamp for lamp, _ in on_dynamic],
                 groupcast=len(on_dynamic) == len(all_dynamic),
             )
             self._ensure_record(zone_id).dynamic_preference = enabled
@@ -1872,8 +1994,11 @@ class ZhaScenesManager:
                 continue
             zone = self.zones[zone_id]
             resolved = self.resolve_scene_kind(zone, record.active_key)
-            if resolved is None or (
-                resolved is SceneKind.SMART and record.active_key not in zone.smart_scenes
+            # a room that lost its group light is dormant: nothing runs until it is back
+            if (
+                self.zone_light_entity_id(zone) is None
+                or resolved is None
+                or (resolved is SceneKind.SMART and record.active_key not in zone.smart_scenes)
             ):
                 self.async_clear_zone(zone_id)
             elif record.active_kind is None:
@@ -1889,18 +2014,17 @@ class ZhaScenesManager:
             self._unsub_entity_registry = self.hass.bus.async_listen(
                 er.EVENT_ENTITY_REGISTRY_UPDATED, self._handle_entity_registry_updated
             )
-        self._start_routine_warning_listeners()
+        self._start_routine_listeners()
+        self._remove_dropped_light_scenes()
 
     @callback
-    def _start_routine_warning_listeners(self) -> None:
-        """Subscribe to automation reload / startup events and perform initial inspection."""
+    def _start_routine_listeners(self) -> None:
+        """Refresh the dashboard when automations reload or Home Assistant finishes starting."""
         if self._unsub_automation_reloaded is None:
             self._unsub_automation_reloaded = self.hass.bus.async_listen(
-                EVENT_AUTOMATION_RELOADED, self._handle_automation_reloaded
+                EVENT_AUTOMATION_RELOADED, self._handle_automations_changed
             )
-        if self.hass.state is CoreState.running:
-            self.refresh_routine_warnings(push=False)
-        elif self._unsub_ha_started is None:
+        if self.hass.state is not CoreState.running and self._unsub_ha_started is None:
             self._unsub_ha_started = self.hass.bus.async_listen_once(
                 EVENT_HOMEASSISTANT_STARTED, self._handle_ha_started
             )
@@ -1921,34 +2045,26 @@ class ZhaScenesManager:
             self._unsub_ha_started = None
 
     @callback
-    def _handle_automation_reloaded(self, _event: Event) -> None:
-        """Re-inspect routine automations after Home Assistant reloads automations."""
-        self.refresh_routine_warnings(push=True)
+    def _handle_automations_changed(self, _event: Event) -> None:
+        """Tell the dashboard that the automations changed."""
+        async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
-    def _handle_ha_started(self, _event: Event) -> None:
-        """Inspect routine automations once Home Assistant finishes starting."""
+    def _handle_ha_started(self, event: Event) -> None:
+        """Tell the dashboard once Home Assistant finishes starting."""
         self._unsub_ha_started = None
-        self.refresh_routine_warnings(push=True)
+        self._handle_automations_changed(event)
 
     @callback
     def _handle_entity_registry_updated(
         self, event: Event[er.EventEntityRegistryUpdatedData]
     ) -> None:
-        """Keep routine warnings and linked dashboard automations synced with registry updates."""
+        """Refresh the dashboard when registry updates affect routines or linked automations."""
         data = event.data
-        should_refresh = self.hass.state is CoreState.running and _affects_routine_warnings(
-            self.hass, data
-        )
-        if not self._dashboard_automations:
-            if should_refresh:
-                self.refresh_routine_warnings(push=False)
-            return
-
-        dashboard_changed = self._sync_dashboard_automations_from_registry(data)
-        if should_refresh:
-            self.refresh_routine_warnings(push=not dashboard_changed)
-        if dashboard_changed:
+        changed = self.hass.state is CoreState.running and _affects_routines(self.hass, data)
+        if self._dashboard_automations and self._sync_dashboard_automations_from_registry(data):
+            changed = True
+        if changed:
             async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
@@ -2194,9 +2310,8 @@ class ZhaScenesManager:
 
     @callback
     def _library_updated(self) -> None:
-        """Persist the library, refresh routine warnings, and tell the zones."""
+        """Persist the library and tell the zones."""
         self._schedule_save()
-        self.refresh_routine_warnings(push=False)
         async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
 
     @callback
@@ -2234,7 +2349,12 @@ class ZhaScenesManager:
             data[STORE_KEY_ZONES] = saved_zones
         if self._active_effect_lamps:
             data[STORE_KEY_EFFECT_LAMPS] = dict(self._active_effect_lamps)
-        if self._dashboard_added or self._dashboard_layouts or self._dashboard_automations:
+        if (
+            self._dashboard_added
+            or self._dashboard_layouts
+            or self._dashboard_automations
+            or self._room_order
+        ):
             dashboard_data: dict[str, Any] = {
                 "added": self._dashboard_added,
                 "layouts": {
@@ -2242,6 +2362,8 @@ class ZhaScenesManager:
                     for zone_id, layout in self._dashboard_layouts.items()
                 },
             }
+            if self._room_order:
+                dashboard_data["room_order"] = list(self._room_order)
             if self._dashboard_automations:
                 dashboard_data["automations"] = [
                     {"entity_id": item["entity_id"], "controls": list(item["controls"])}
@@ -2266,7 +2388,7 @@ class ZhaScenesManager:
         owner_kind: SceneKind | None = None,
         emit_activated: bool = True,
         lamps: list[Lamp] | None = None,
-        only_dynamic: Sequence[Lamp] | None = None,
+        only: Sequence[Lamp] | None = None,
         groupcast: bool = True,
     ) -> ActivationOutcome:
         """
@@ -2282,8 +2404,8 @@ class ZhaScenesManager:
         :param owner_kind: Kind of the owning scene.
         :param emit_activated: Whether to send `SIGNAL_ZONE_ACTIVATED`.
         :param lamps: Pre-resolved available lamps of the zone; resolved from ZHA if omitted.
-        :param only_dynamic: When set for a palette, send only to these dynamic lamps and skip
-            non-dynamic lamps, still assigning start colours from all `lamps`.
+        :param only: When set for a standard, saved or palette scene, send only to these lamps;
+            the outcome and the zone's tracking still cover all `lamps`.
         :param groupcast: Whether a palette or Hue effect groupcasts to the zone's group when
             eligible.
         :return: What the lamps were set to.
@@ -2363,7 +2485,7 @@ class ZhaScenesManager:
             try:
                 await self._before_dispatch(activation)
                 outcome = await self._dispatch_activation(
-                    activation, only_dynamic=only_dynamic, groupcast=groupcast
+                    activation, only=only, groupcast=groupcast
                 )
             except TransportError as err:
                 raise HomeAssistantError(
@@ -2372,9 +2494,30 @@ class ZhaScenesManager:
                     translation_placeholders={"error": str(err)},
                 ) from err
             self._after_dispatch(activation, outcome)
+            if activation.emit_activated:
+                await self._async_switch_on_plugs(zone, activation.context)
         finally:
             self._finish_dispatch(activation, outcome)
         return outcome
+
+    async def _async_switch_on_plugs(self, zone: ZoneConfig, context: Context) -> None:
+        """Switch on the zone's plugs that are not on."""
+        try:
+            plugs = [
+                entity_id
+                for entity_id in self.zone_plugs(zone)
+                if (state := self.hass.states.get(entity_id)) is None or state.state != STATE_ON
+            ]
+            if plugs:
+                await self.hass.services.async_call(
+                    SWITCH_DOMAIN,
+                    SERVICE_TURN_ON,
+                    {ATTR_ENTITY_ID: plugs},
+                    blocking=False,
+                    context=context,
+                )
+        except HomeAssistantError as err:
+            _LOGGER.warning("Could not switch on the plugs of zone %s: %s", zone.zone_id, err)
 
     @callback
     def _validate_activation(self, activation: Activation) -> None:
@@ -2398,7 +2541,7 @@ class ZhaScenesManager:
         self,
         activation: Activation,
         *,
-        only_dynamic: Sequence[Lamp] | None = None,
+        only: Sequence[Lamp] | None = None,
         groupcast: bool = True,
     ) -> ActivationOutcome:
         """Send the scene start for `activation` according to its resolved kind."""
@@ -2410,6 +2553,8 @@ class ZhaScenesManager:
                 brightness=activation.brightness,
                 transition=activation.transition,
                 context=activation.context,
+                only=only,
+                groupcast=groupcast,
             )
         if activation.kind is SceneKind.EFFECT:
             return await self._async_start_effect(
@@ -2433,7 +2578,7 @@ class ZhaScenesManager:
             transition=activation.transition,
             dynamic=activation.dynamic,
             context=activation.context,
-            only_dynamic=only_dynamic,
+            only=only,
             groupcast=groupcast,
         )
 
@@ -2537,7 +2682,7 @@ class ZhaScenesManager:
             _LOGGER.debug("Not watching zone %s: %s", zone.zone_id, err)
             return
         expected = expected_lamps(lamps, self._restored_outcome(zone, lamps, record))
-        if zone.track_manual_changes and zone_is_definitely_off(self.hass, expected.on_entities):
+        if zone_is_definitely_off(self.hass, expected.on_entities):
             self.async_clear_zone(zone.zone_id)
             return
         self._tracker.restore_zone(
@@ -2598,9 +2743,13 @@ class ZhaScenesManager:
         brightness: int | None,
         transition: float | None,
         context: Context,
+        only: Sequence[Lamp] | None = None,
+        groupcast: bool = True,
     ) -> ActivationOutcome:
         """
         Recall a standard or saved scene on the lamps of a zone.
+
+        :param only: When set, recall it on these lamps only; the outcome still covers all `lamps`.
 
         :raises TransportError: The recall could not be sent.
         """
@@ -2610,10 +2759,11 @@ class ZhaScenesManager:
         await self._engine.async_recall(
             zone,
             scene_id,
-            contents,
+            contents if only is None else [(lamp, c) for lamp, c in contents if lamp in only],
             partial(self._async_set_lamp, context=context),
             brightness=None if brightness is None else min(MAX_LEVEL, brightness),
             transition=None if transition is None else deciseconds(transition),
+            groupcast=groupcast,
         )
         return ActivationOutcome(static_contents={lamp.ieee: content for lamp, content in contents})
 
@@ -2628,23 +2778,20 @@ class ZhaScenesManager:
         transition: float | None,
         dynamic: bool = True,
         context: Context,
-        only_dynamic: Sequence[Lamp] | None = None,
+        only: Sequence[Lamp] | None = None,
         groupcast: bool = True,
     ) -> ActivationOutcome:
         """
         Start a palette on the lamps of a zone.
 
-        :param only_dynamic: When set, send only to these dynamic lamps and skip non-dynamic
-            lamps (so off lamps stay off), still assigning start colours from all `lamps`.
+        :param only: When set, send only to these lamps and skip the others (so off lamps stay
+            off), still assigning start colours from all `lamps`.
         :param groupcast: Whether to groupcast to the zone's group when it has one.
         :raises TransportError: The start could not be sent.
         """
         targets = assign_targets(lamps, zone.clusters, palette)
-        dynamic_lamps = (
-            [lamp for lamp in lamps if lamp.kind is LampKind.DYNAMIC]
-            if only_dynamic is None
-            else list(only_dynamic)
-        )
+        send = lamps if only is None else [lamp for lamp in lamps if lamp in only]
+        dynamic_lamps = [lamp for lamp in send if lamp.kind is LampKind.DYNAMIC]
         gradient_lamps: set[str] = set()
         failed: list[Lamp] = []
         if dynamic_lamps:
@@ -2669,11 +2816,7 @@ class ZhaScenesManager:
             if lamp.ieee in gradient_lamps:
                 target = targets[lamp.ieee]
                 targets[lamp.ieee] = replace(target, xy=target.gradient.points[0])
-        static = (
-            [lamp for lamp in lamps if lamp.kind is not LampKind.DYNAMIC] + failed
-            if only_dynamic is None
-            else list(failed)
-        )
+        static = [lamp for lamp in send if lamp.kind is not LampKind.DYNAMIC] + failed
         results = await asyncio.gather(
             *(
                 self._async_turn_on(lamp, targets[lamp.ieee], brightness, transition, context)
@@ -3129,6 +3272,30 @@ def _parse_custom_smart_scenes(raw: object) -> dict[str, SmartSceneSchedule]:
     return schedules
 
 
+def merge_rooms(
+    zones: Mapping[str, ZoneConfig],
+    found: Mapping[str, ZoneConfig],
+    known: AbstractSet[str],
+) -> dict[str, ZoneConfig]:
+    """
+    Return the zones that fit the rooms ZHA has, in stored order, new rooms last.
+
+    A stored zone of a found room keeps its data and takes the found light entity. One of a room
+    that is known but not found yet is kept as it is; one of any other room is dropped.
+    """
+    merged = {
+        zone_id: replace(zone, entity_id=found[zone_id].entity_id) if zone_id in found else zone
+        for zone_id, zone in zones.items()
+        if zone_id in found or zone_id in known
+    }
+    return {**merged, **{zone_id: zone for zone_id, zone in found.items() if zone_id not in zones}}
+
+
+def _room_entities(zones: Mapping[str, ZoneConfig]) -> dict[str, str]:
+    """Return the light entity of each zone, by zone id."""
+    return {zone_id: zone.entity_id for zone_id, zone in zones.items()}
+
+
 def zone_stored_scene_ids(
     zone: ZoneConfig,
     custom_smart_scenes: Mapping[str, SmartSceneSchedule] | None = None,
@@ -3154,19 +3321,21 @@ def zone_stored_scene_ids(
     )
 
 
-def _affects_routine_warnings(hass: HomeAssistant, data: er.EventEntityRegistryUpdatedData) -> bool:
-    """Return whether an entity registry event can affect routine missing-scene warnings."""
+def _affects_routines(hass: HomeAssistant, data: er.EventEntityRegistryUpdatedData) -> bool:
+    """Return whether an entity registry event can affect the routines shown in the dashboard."""
     action = data["action"]
     if action not in ("create", "remove", "update"):
         return False
+    if data["action"] == "update" and set(data["changes"]) <= {"capabilities"}:
+        return False  # the select's option list follows the library, which pushes on its own
     entity_id = data["entity_id"]
     old_entity_id = data.get("old_entity_id")
     if entity_id.startswith("automation.") or (
         isinstance(old_entity_id, str) and old_entity_id.startswith("automation.")
     ):
         return True
-    if entity_id.startswith(("select.", "scene.")) or (
-        isinstance(old_entity_id, str) and old_entity_id.startswith(("select.", "scene."))
+    if entity_id.startswith("select.") or (
+        isinstance(old_entity_id, str) and old_entity_id.startswith("select.")
     ):
         if action == "remove":
             return True

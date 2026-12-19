@@ -71,7 +71,7 @@ custom_components/zha_scenes/
   sensor.py           hub enum catalog sensors (`sensor.zha_scenes_scenes` for routine pickers and
                       `sensor.zha_scenes_library` for the full library)
   switch.py           one dynamic playback switch per zone
-  routine_warnings.py proactive missing-scene checks for routine blueprints and Home Assistant Repairs sync
+  routines.py         reads the ZHA Scenes blueprint automations (names, zone selects, entities)
   services.py         `activate` on scene entities, `activate_scene` and `rewrite_scenes` on select
                       entities, `fire_routine_event`
   dashboard_store.py  store key `fork_dashboard` layout and linked automation parsing and normalization
@@ -231,8 +231,6 @@ change; the select shows no option then, and its `previous_option` attribute the
   first poll after a reload), and dynamic lamps animate unless the record says the
   palette did not. A zone whose lamps cannot be resolved (ZHA not ready, group gone) keeps its scene
   unwatched.
-- **Not tracking.** A zone with `track_manual_changes` off ignores light calls and lamp states, but a start
-  on lamps it shares still clears it. The option is stored on the zone only when off.
 - **Remotes.** Remotes bound to a lamp or group act without Home Assistant; their switching off and
   colour changes are seen through the lamps' reports only, and a scene recalled by a remote is not
   known.
@@ -263,8 +261,7 @@ is not individually offered on the zone).
 Boundary ticks run under the zone lock with `brightness=None` (resetting to the slot's native level),
 `transition=lead` and `emit_activated=False` (leaving scene entity timestamps untouched), emit
 `SIGNAL_SMART_SCENE_SLOT` on success, skip missing/disallowed or failed slots with a warning while
-keeping the schedule alive, and clear zones with `track_manual_changes=False` whose lamps are all
-definitely off without turning rooms back on. Any successful non-smart activation in `_after_dispatch`,
+keeping the schedule alive. Any successful non-smart activation in `_after_dispatch`,
 or `async_clear_zone`, stops the zone's smart scene timer and clears `smart_scene_slot`; a failed
 replacement activation leaves the smart scene running.
 
@@ -289,6 +286,11 @@ anchor when added without one), redundant overrides equal to `SMART_SCENES[key]`
 custom schedule, `_stored_scene_ids` retains referenced standard scenes in the lamps and `OptionsFlowWithReload`
 + `restore_zone`'s deferred catch-up applies edits to an active smart scene automatically.
 
+Scenes in use: `routines.scene_users` names the Hue Dimmer or Tap Dial automations (and, for delete or
+rename, the four scene-using routines) that use a scene. `dashboard._refuse_in_use` turns that into
+`scene_in_use` ("Bedtime uses Nightlight") when deleting or renaming; removing a scene from a room is refused
+only when a switch in that room uses it. A dimmer without a scene list uses none, so it never blocks.
+
 While a smart scene is active (after activation or `restore_zone`), `SmartSceneRunner` also attaches
 per-zone lamp power-recovery listeners for the zone's lamps (`include_unavailable=True`): ZDO
 `device_announce` callbacks via `zigbee.async_listen_device_announces` and Home Assistant
@@ -308,7 +310,7 @@ went off mid-catch-up. If the first attempt fails, the task sleeps 3 s strictly 
 and tracker `_in_flight`, then retries once against the latest `smart_slot_scene`; a second failure calls
 `ZoneStateTracker.clear_lamp_expectation` so the unrecovered lamp's safety power-on state cannot clear
 the zone. Listeners cover lamps present at activation or restore (not lamps added later), an announce
-without power loss (or in an untracked zone not yet cleared) switches the lamp on, and palette catch-up
+without power loss switches the lamp on, and palette catch-up
 can temporarily duplicate a sibling's colour on a lamp that was unavailable at slot start until the next
 boundary. `stop_zone` and `async_stop` (called via `async_stop_tracking` on unload/shutdown) unsubscribe
 all boundary timers, deferred catch-ups and recovery listeners and cancel any in-flight recovery tasks.
@@ -488,7 +490,7 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   editing and live `0xFC03` preview), and the reusable card `custom:zha-scenes-light-card`
   (`ZhaScenesLightCard` + `ZhaScenesLightCardEditor`).
 - **Storage & options:** `.storage/zha_scenes` gains the additive `fork_dashboard` key (`{"added": bool,
-  "layouts": {zone_id: {"order": [...], "hidden": [...], "more"?: [...]}}}`), pruned to live zones on load
+  "layouts": {zone_id: {"order": [...], "hidden": [...]}}, "room_order"?: [zone_id]}`), pruned to live zones on load
   and omitted when empty, `fork_smart_scenes` storing up to 50 shared custom 24-hour smart scene schedules
   (`key`, `name`, `transition`, `slots`), and `fork_custom_effects` storing up to 50 shared custom Hue effects
   (`EffectScene` records with `key`, `base`, `xy`/`mireds`, `brightness`, `speed`, `name`). On load,
@@ -505,16 +507,26 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     when `standard.xy` is defined, built-in palette `category`, `brightness`, `speed`, effect
     `source`/`base`/`preset`/`chip_name`/`speed`/`default_speed`/`min_speed`/`max_speed` (single-colour
     `rgb_colors`, plus `xy_colors` or `color_temperature`), and smart-scene
-    `source`/`transition`/`slots`/`slot_key`/`slot_label`).
-  - `zha_scenes/subscribe` (any authenticated user): pushes `layouts`, `smart_slots`, `zone_scenes`, and
-    `automations` (each row carrying optional `warnings`: `[{zone_id, zone_name, scene_key, scene_name}]`,
-    and `config_id` for admins only),
-    updating on layout changes, library/entry changes, automation/warning refreshes, `SIGNAL_SMART_SCENE_SLOT`,
+    `source`/`transition`/`slots`/`slot_key`/`slot_label`). Each zone also has `plugs`
+    (`[{entity_id, name}]`): the group members with ZHA's on/off switch entity (`async_zone_plugs`),
+    all rooms' plugs for an umbrella. Plugs are not lamps; a room scene start switches the ones that
+    are off on.
+  - `zha_scenes/subscribe` (any authenticated user): pushes `layouts`, `room_order` (the shared stored order
+    pruned to live zones, then the remaining rooms in default order: umbrellas, floor level ascending,
+    name, rooms without a floor last), `smart_slots`, `zone_scenes`,
+    `automations` (each row with `config_id` for admins only), and `switches` (Hue Dimmer and Tap Dial
+    automations from `routines.collect_switches`: `entity_id`, `name`, `kind`, `zone_ids` (umbrella rooms
+    added to every switch), `scenes` as `{zone_id, key, name}` or null, and `config_id` for admins only),
+    updating on layout changes, library/entry changes, automation reloads, `SIGNAL_SMART_SCENE_SLOT`,
     and a timer scheduled at the earliest inactive smart-scene boundary across zones.
+  - `zha_scenes/set_room_order` (admin): stores the shared room order (`order: [zone_id]`); unknown ids give
+    `not_found`. A zone's `floor_level` is the floor of most of its lamps (ties go lowest). An umbrella
+    (Whole House) is a group whose lamps strictly contain another room's lamps.
   - `zha_scenes/claim_dashboard` (admin): atomically claims one-time dashboard creation (supports
     `release=True` rollback).
   - `zha_scenes/set_scenes` (zone control via `_may_control_zone`): stores or clears normalized per-zone
-    `order`/`hidden`/`more` tile layouts.
+    `order`/`hidden` tile layouts. The card still sends `more` and `scenes: null`; `more` is accepted and
+    ignored.
   - `zha_scenes/library` (any authenticated user; optional `zone_id`): returns `palette_categories` (the 21
     Philips Hue Scene Gallery categories), `effect_categories` (the 5 Hue effect category tabs with ordered
     base keys), and the full `available_scene_options()` catalog in section order (`smart` -> `standard` ->
@@ -526,7 +538,10 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     `CONF_ZONES` options without reloading, preserving saved scenes, syncing HA `scene.*` and `select.*`
     entities and dashboard layouts under `self._locks[zone_id]`, enforcing smart-schedule `scene_in_use`,
     and best-effort removing dropped stored scenes from lamps outside the lock (keeping standard scenes
-    referenced by offered custom smart scenes).
+    referenced by offered custom smart scenes). Scenes added to a room are also added to every room that
+    shares one of its lamps (`zones_sharing_lamps`, one hop); removal stays per room. A new scene is always
+    appended visibly to the room's layout (`_append_to_layout`, which first creates a layout from the
+    room's order when there is none).
   - `zha_scenes/save_palette`, `zha_scenes/delete_palette`, `zha_scenes/save_custom_effect`,
     `zha_scenes/delete_custom_effect`, `zha_scenes/preview_effect`, `zha_scenes/save_smart_scene`,
     `zha_scenes/delete_smart_scene`, `zha_scenes/preview_palette`, `zha_scenes/end_preview`,
@@ -537,7 +552,10 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     scene, & saved-scene CRUD with live preview (connection-owned snapshots restored on close — stopping any
     tracked `0xFC03` effect lamps before restoring non-scene snapshots — and discarded on activation), CIE xy
     preservation, live active smart-scene and custom-effect refresh under zone locks, smart-schedule delete
-    guards (`scene_in_use`), and reload-free option persistence.
+    guards (`scene_in_use`), and reload-free option persistence. `save_palette`, `save_smart_scene` and
+    `save_custom_effect` accept `replaces` (a key the room offers, refused when in use): the new scene
+    takes the original's place and hidden state in this room's layout and the original leaves this room only.
+    `save_custom_effect` `brightness` is optional (the base effect's default, or the existing value).
   - `zha_scenes/save_effect_settings` (zone control via `_may_control_zone`): saves optional per-zone
     `speed` overrides (or resets to default speed with `None`) for built-in effect presets in `CONF_ZONES`
     options under `self._locks[zone_id]` without reloading, pushes updated `zone_scenes`, and when `apply=True`
@@ -552,18 +570,16 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     (sent to admins only; omitting restored or non-string-id entities), and renders on the Lights dashboard
     via `custom:zha-scenes-automations`.
 
-## Routine events and Repairs
+## Routine events
 
 - **Custom routine events (`services.py`):** `zha_scenes.fire_routine_event` validates custom event names
   (`_validate_routine_event_type`, rejecting invalid slugs and reserved Home Assistant event names/prefixes)
   before firing user-configured **Start event** / **End event** notifications from the routine blueprints.
-- **Missing-scene warnings and Repairs (`routine_warnings.py`):** `collect_routine_warnings` inspects loaded
-  ZHA Scenes routine automations against `_BLUEPRINT_SPECS` (resolving scene keys and display names
-  from the hub catalog / `scene_entities_by_name`) and each zone's enabled offered scenes, returning
-  per-automation `[{zone_id, zone_name, scene_key, scene_name}]` entries. `dashboard.py` attaches those
-  warnings to matching rows in `zha_scenes/subscribe`'s `automations` payload, while
-  `sync_routine_repair_issues` creates, updates, and prunes non-persistent `WARNING` Home Assistant Repair
-  issues (`routine_missing_scene_<entity_id>`) and `clear_routine_repair_issues` removes them on unload.
+- **Routine blueprints:** Evening, Coming home, Away and Bedtime call `zha_scenes.activate_scene` on the room
+  selects with the chosen scene name, so a room that lacks the scene still starts it. `routines.py` only reads
+  these automations; the manager sends `SIGNAL_DASHBOARD_UPDATED` when automations reload, Home Assistant starts,
+  or a relevant registry entry changes. `_async_remove_legacy` in `__init__.py` deletes the old
+  `routine_missing_scene_*` Repairs issues at setup (remove it after two releases).
 
 ## Tests and checks
 

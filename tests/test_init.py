@@ -1,12 +1,17 @@
 """Setup, the zone select entity and the services."""
 
+from collections.abc import Callable
 from unittest.mock import patch
 
 from homeassistant.components.select import ATTR_OPTION, SERVICE_SELECT_OPTION
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 
@@ -117,6 +122,29 @@ async def test_removing_the_entry_removes_its_storage(
     assert await hass.config_entries.async_remove(loaded.entry_id)
     await hass.async_block_till_done()
     assert DOMAIN not in hass_storage
+
+
+async def test_setup_drops_legacy_data(
+    hass: HomeAssistant,
+    make_entry: Callable[..., MockConfigEntry],
+    zha: None,
+    group_device: dr.DeviceEntry,
+) -> None:
+    entry = make_entry(track_manual_changes=False)
+    issue_id = "routine_missing_scene_automation.evening"
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="routine_missing_scenes",
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert all("track_manual_changes" not in zone for zone in entry.options[CONF_ZONES])
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
 
 
 async def test_deleted_zone_removes_its_entity(

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
 import math
 import struct
 from typing import Any
@@ -76,6 +75,7 @@ from custom_components.zha_scenes.models import (
     SmartSceneSchedule,
     SmartSceneSlot,
     TimeSlotKind,
+    ZoneConfig,
     ZoneStateRecord,
 )
 from custom_components.zha_scenes.protocol import (
@@ -235,6 +235,42 @@ async def test_subscribe_pushes_zone_scenes_on_captured_scene_lifecycle(
 # ---- save_palette -----------------------------------------------------------
 
 
+async def test_save_copy_replaces_original(
+    loaded: MockConfigEntry,
+    ws_clients: dict[str, Any],
+) -> None:
+    """A copy saved with `replaces` takes the built-in's place in this room only."""
+    manager = loaded.runtime_data
+    zone = manager.zones[ZONE_ID]
+    manager.set_dashboard_layout(
+        ZONE_ID, {"order": ["relax", "bright", "read"], "hidden": ["bright"]}
+    )
+    other = ZoneConfig(group_id=None, entity_id="light.lamp_02", ieee=lamp(2).ieee)
+    other.standard_scenes = ["bright"]
+    manager.zones[other.zone_id] = other
+
+    reply = await _send(
+        ws_clients["user"],
+        type=f"{DOMAIN}/save_palette",
+        zone_id=ZONE_ID,
+        name="My Bright",
+        colors=COLORS_TWO,
+        replaces="bright",
+    )
+    assert _error(reply) is None
+    copy_id = reply["result"]["palette_id"]
+    assert manager.dashboard_layouts[ZONE_ID] == {
+        "order": ["relax", copy_id, "read"],
+        "hidden": [copy_id],
+    }
+    assert "bright" not in zone.standard_scenes
+    assert copy_id in zone.palettes
+    # The sharing room keeps the original and just gets the copy.
+    assert other.standard_scenes == ["bright"]
+    assert copy_id in other.palettes
+    assert manager.dashboard_layouts[other.zone_id]["order"][-1] == copy_id
+
+
 async def test_save_palette_create_no_reload_updates_options_layout_and_entities(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
@@ -243,10 +279,7 @@ async def test_save_palette_create_no_reload_updates_options_layout_and_entities
 ) -> None:
     """Creating a palette persists options, updates layout visibly, adds entity without reload."""
     manager = loaded.runtime_data
-    manager.set_dashboard_layout(
-        ZONE_ID,
-        {"order": ["relax", "bright"], "hidden": ["read"], "more": ["bright"]},
-    )
+    assert ZONE_ID not in manager.dashboard_layouts
 
     reply = await _send(
         ws_clients["user"],
@@ -276,13 +309,13 @@ async def test_save_palette_create_no_reload_updates_options_layout_and_entities
     persisted_zone = loaded.options[CONF_ZONES][0]
     assert palette_id in persisted_zone["palettes"]
 
-    # Added visibly to saved layout (before `more`, not in `hidden`).
+    # The first add creates a layout from the room's order, with the new scene last and visible.
     layout = manager.dashboard_layouts[ZONE_ID]
-    assert layout == {
-        "order": ["relax", palette_id, "bright"],
-        "hidden": ["read"],
-        "more": ["bright"],
+    assert layout["order"][-1] == palette_id
+    assert set(layout["order"]) == {
+        scene.key for scene in manager.zone_ordered_scenes(manager.zones[ZONE_ID])
     }
+    assert layout["hidden"] == []
 
     # Scene entity created live without reload.
     scene_entity_id = entity_registry.async_get_entity_id(
@@ -1583,7 +1616,7 @@ async def test_set_zone_scenes_errors_and_smart_schedule_guard(
     assert manager._cache.stored(lamp(1).ieee, GROUP, relax_id) is None
 
 
-async def test_set_zone_scenes_updates_ha_entities_select_layout_and_lamps(
+async def test_set_zone_scenes_updates_ha_entities_select_layout_and_lamps(  # noqa: PLR0915
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     entity_registry: er.EntityRegistry,
@@ -1616,10 +1649,16 @@ async def test_set_zone_scenes_updates_ha_entities_select_layout_and_lamps(
     assert manager.zone_record(ZONE_ID).active_key == "dimmed"
     manager.set_dashboard_layout(
         ZONE_ID,
-        {"order": ["relax", "dimmed", "bright"], "hidden": ["read"], "more": ["bright"]},
+        {"order": ["relax", "dimmed", "bright"], "hidden": ["read"]},
     )
     await ws_drain(reader)
     transport.clear()
+
+    # A single-light room shares lamp 1 with the group, so scenes added to the group reach it.
+    shared = ZoneConfig(
+        group_id=None, entity_id="light.lamp_01", ieee=lamp(1).ieee, standard_scenes=[]
+    )
+    manager.zones[shared.zone_id] = shared
 
     # Update scenes as ordinary user: natural_light keeps relax/read/nightlight/concentrate/
     # energize/rest stored on lamps, while dimmed/cool_bright/daylight_bright are removed.
@@ -1640,10 +1679,13 @@ async def test_set_zone_scenes_updates_ha_entities_select_layout_and_lamps(
     assert any(s["key"] == saved_key for s in persisted["captured_scenes"])
     assert manager.zone_record(ZONE_ID).active_key is None
     assert manager.dashboard_layouts[ZONE_ID] == {
-        "order": ["natural_light", "candle", "savanna_sunset", "bright"],
+        "order": ["bright", "natural_light", "candle", "savanna_sunset"],
         "hidden": [],
-        "more": ["bright"],
     }
+
+    assert shared.effects == ["candle"]
+    assert "savanna_sunset" in shared.palettes
+    assert manager.dashboard_layouts[shared.zone_id]["order"][-1] == "savanna_sunset"
 
     # HA scene.* entities created for additions, kept for kept+saved, removed for removals.
     expected_keys = ("natural_light", "bright", "candle", "savanna_sunset", "custom:b", saved_key)
@@ -1917,7 +1959,6 @@ async def test_save_effect_settings_live_reapply_skips_off_lamps(
 ) -> None:
     """Re-applying an active effect sends only to on-lamps and persists even if send fails."""
     admin, user = ws_clients["admin"], ws_clients["user"]
-    manager = loaded.runtime_data
     candle = HUE_EFFECTS["candle"]
     default_level = level_from_percent(candle.default_brightness)
     three_dynamic = [lamp(1), lamp(2), lamp(3, LampKind.DYNAMIC)]
@@ -1977,28 +2018,7 @@ async def test_save_effect_settings_live_reapply_skips_off_lamps(
             (lamp(3).ieee, CLUSTER_HUE_EFFECTS, CMD_HUE_EFFECT, expected),
         ]
 
-        transport.clear()
-        manager.zones[ZONE_ID] = replace(manager.zones[ZONE_ID], track_manual_changes=False)
-        for item in (lamp(1), lamp(3)):
-            hass.states.async_set(item.entity_id, STATE_OFF)
-        assert (
-            _error(
-                await _send(
-                    user,
-                    type=f"{DOMAIN}/save_effect_settings",
-                    zone_id=ZONE_ID,
-                    effect_key="candle:2",
-                    speed=0.3,
-                    apply=True,
-                )
-            )
-            is None
-        )
-        assert transport.signify_group_commands == []
-        assert transport.signify_commands == []
-        assert loaded.options[CONF_ZONES][0]["effect_settings"]["candle:2"] == {"speed": 0.3}
-
-        hass.states.async_set(lamp(1).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 60})
+        hass.states.async_set(lamp(3).entity_id, STATE_OFF)
         transport.unreachable.add(lamp(1).ieee)
         fail_res = await _send(
             user,
@@ -2046,13 +2066,14 @@ async def test_custom_effect_crud_preview_disconnect_and_reset_preserves(
         zone_id=ZONE_ID,
         base="fire",
         name="My Fire",
-        brightness=55,
         speed=0.7,
         xy=[0.2, 0.65],
         apply_to_all_zones=True,
     )
     assert _error(created) is None
     eff_key = created["result"]["effect_key"]
+    # Brightness defaults to the base effect's default.
+    assert manager.effects[eff_key].brightness == HUE_EFFECTS["fire"].default_brightness
     assert eff_key.startswith("effect:")
     assert eff_key in manager.zones[ZONE_ID].effects
 
@@ -2068,7 +2089,7 @@ async def test_custom_effect_crud_preview_disconnect_and_reset_preserves(
     )
     assert _error(dup) == ERR_NAME_TAKEN
 
-    # Edit active custom effect to kelvin -> re-applies live using kelvin->mireds.
+    # Edit active custom effect to kelvin and another base -> re-applies live using kelvin->mireds.
     await manager.async_activate(ZONE_ID, eff_key)
     transport.clear()
     for n in range(1, 5):
@@ -2078,13 +2099,15 @@ async def test_custom_effect_crud_preview_disconnect_and_reset_preserves(
         type=f"{DOMAIN}/save_custom_effect",
         zone_id=ZONE_ID,
         effect_key=eff_key,
-        base="fire",
+        base="candle",
         name="Warm Fire",
         brightness=80,
         speed=0.3,
         kelvin=2700,
     )
     assert _error(edited) is None
+    # the edit honours the base the client picked
+    assert manager.effects[eff_key].base == "candle"
     assert manager.effects[eff_key].mireds == color_temperature_kelvin_to_mired(2700)
     assert transport.signify_commands
 
@@ -2093,7 +2116,7 @@ async def test_custom_effect_crud_preview_disconnect_and_reset_preserves(
     entry = next(s for s in lib["result"]["scenes"] if s["key"] == eff_key)
     assert (entry["source"], entry["base"], entry["name"], entry["brightness"], entry["speed"]) == (
         "custom",
-        "fire",
+        "candle",
         "Warm Fire",
         [80],
         0.3,
@@ -2302,7 +2325,7 @@ async def test_reset_zone_scenes_restores_defaults_syncs_entities_and_validates(
     assert manager.zone_record(ZONE_ID).active_key == "prism"
     manager.set_dashboard_layout(
         ZONE_ID,
-        {"order": ["custom:a", "prism"], "hidden": ["relax"], "more": ["prism"]},
+        {"order": ["custom:a", "prism"], "hidden": ["relax"]},
     )
 
     assert _error(await _send(reader, type=f"{DOMAIN}/subscribe")) is None

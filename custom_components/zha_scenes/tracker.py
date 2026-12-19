@@ -267,6 +267,12 @@ class ZoneStateTracker:
             self._invalidate(zone_id, None)
 
     @callback
+    def expected_on(self, zone_id: str) -> frozenset[str]:
+        """Return the lamps the scene of a watched zone switched on."""
+        state = self._active.get(zone_id)
+        return frozenset() if state is None else state.expected_on_entities
+
+    @callback
     def suppress_lamp(self, zone_id: str, entity_id: str, duration: float) -> None:
         """Ignore colour-drift reports from `entity_id` on `zone_id` for `duration` seconds."""
         if (state := self._active.get(zone_id)) is None:
@@ -375,7 +381,7 @@ class ZoneStateTracker:
         """Stop watching a zone; does nothing for a zone that is not watched."""
         if (state := self._active.pop(zone_id, None)) is not None and state.unsub_members:
             state.unsub_members()
-        if self._unsub_service is not None and not self._has_manual_tracking():
+        if self._unsub_service is not None and not self._active:
             self._unsub_service()
             self._unsub_service = None
 
@@ -390,22 +396,9 @@ class ZoneStateTracker:
             self._unsub_service = None
 
     @callback
-    def _has_manual_tracking(self) -> bool:
-        """Return whether any watched zone tracks manual changes."""
-        return any(
-            (zone := self._zones.get(zone_id)) is not None and zone.track_manual_changes
-            for zone_id in self._active
-        )
-
-    @callback
     def _track(self, zone_id: str, state: ZoneActiveState) -> None:
-        """Keep a zone's state and, when it tracks manual changes, listen to its lamps."""
+        """Keep a zone's state and listen to its lamps."""
         self._active[zone_id] = state
-        zone = self._zones.get(zone_id)
-        # a zone that ignores manual changes is still kept, so a start on lamps it shares
-        # ends its scene
-        if zone is None or not zone.track_manual_changes:
-            return
         if self._unsub_service is None:
             self._unsub_service = self._hass.bus.async_listen(
                 EVENT_CALL_SERVICE, self._handle_service_call, event_filter=_is_color_call
@@ -459,8 +452,7 @@ class ZoneStateTracker:
     @callback
     def _watches_call(self, zone_id: str, context: Context) -> bool:
         """Return whether a service call may end a zone's scene; the zone's own start may not."""
-        zone = self._zones.get(zone_id)
-        if zone is None or not zone.track_manual_changes:
+        if zone_id not in self._zones:
             return False
         in_flight = self._in_flight.get(zone_id)
         return in_flight is None or in_flight != context.id
@@ -480,7 +472,7 @@ class ZoneStateTracker:
         """End a zone's scene when its lamps are switched off or show a colour that misfits."""
         state = self._active.get(zone_id)
         zone = self._zones.get(zone_id)
-        if state is None or zone is None or not zone.track_manual_changes:
+        if state is None or zone is None:
             return
         if zone_id in self._in_flight or (new_state := event.data["new_state"]) is None:
             return

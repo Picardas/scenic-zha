@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from homeassistant.const import (
     ATTR_RESTORED,
+    STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     SUN_EVENT_SUNRISE,
@@ -61,6 +62,8 @@ CATCHUP_TRANSITION_SECONDS = 1.0
 CATCHUP_DEBOUNCE_SECONDS = 10.0
 CATCHUP_SUPPRESS_SECONDS = 5.0
 CATCHUP_RETRY_DELAY = 3.0
+# delay before a scheduled slot change that failed is tried once more
+SLOT_RETRY_DELAY = 30.0
 
 
 class SmartSceneRunner:
@@ -113,6 +116,7 @@ class SmartSceneRunner:
         context: Context | None = None,
         emit_activated: bool = False,
         lamps: list[Lamp] | None = None,
+        only: list[Lamp] | None = None,
     ) -> ActivationOutcome:
         """
         Apply one slot of `smart_key` on `zone`; the caller must hold the zone's lock.
@@ -141,6 +145,8 @@ class SmartSceneRunner:
             owner_kind=SceneKind.SMART,
             emit_activated=emit_activated,
             lamps=lamps,
+            only=only,
+            groupcast=only is None,
         )
 
     async def async_activate_locked(
@@ -210,7 +216,7 @@ class SmartSceneRunner:
             return
         self._schedule_boundary(zone.zone_id, smart_key, window)
         if window.current_slot.scene_key != record.smart_slot_scene:
-            if self._clear_if_untracked_zone_off(zone, force_check=record.smart_slot_scene is None):
+            if record.smart_slot_scene is None and self._clear_if_zone_off(zone):
                 return
             await self._async_dispatch_slot(zone, smart_key, window.current_slot, transition=None)
 
@@ -573,8 +579,8 @@ class SmartSceneRunner:
         )
 
     @callback
-    def _schedule_catchup(self, zone_id: str, smart_key: str) -> None:
-        """Schedule a cancelable deferred catch-up tick after setup finishes."""
+    def _schedule_catchup(self, zone_id: str, smart_key: str, delay: float = 0) -> None:
+        """Schedule a cancelable deferred catch-up tick, after setup finishes or a failed tick."""
         self._cancel_zone_callbacks(zone_id)
         generation = self._bump_generation(zone_id)
         epoch = self._stop_epoch
@@ -588,7 +594,7 @@ class SmartSceneRunner:
                 self._async_handle_catchup(zone_id, smart_key, epoch=epoch, generation=generation)
             )
 
-        self._unsub_catchups[zone_id] = async_call_later(self._hass, 0, _on_catchup)
+        self._unsub_catchups[zone_id] = async_call_later(self._hass, delay, _on_catchup)
 
     async def _async_handle_tick(
         self,
@@ -607,9 +613,8 @@ class SmartSceneRunner:
                 return
             zone = self._manager.zones[zone_id]
             now = max(dt_util.utcnow(), scheduled_fire_utc)
+            applied = True
             try:
-                if self._clear_if_untracked_zone_off(zone):
-                    return
                 target_slot = slot
                 target_transition: float | None = transition
                 try:
@@ -623,12 +628,16 @@ class SmartSceneRunner:
                         # clock jumped or host suspended past later boundaries; catch up now
                         target_slot = window.current_slot
                         target_transition = None
-                await self._async_dispatch_slot(
+                applied = await self._async_dispatch_slot(
                     zone, smart_key, target_slot, transition=target_transition
                 )
             finally:
                 if self._is_still_active(zone_id, smart_key, epoch, generation):
-                    self._reschedule(zone, smart_key, max(dt_util.utcnow(), scheduled_fire_utc))
+                    if applied:
+                        self._reschedule(zone, smart_key, max(dt_util.utcnow(), scheduled_fire_utc))
+                    else:
+                        # the catch-up applies the slot again, then arms the next boundary
+                        self._schedule_catchup(zone_id, smart_key, SLOT_RETRY_DELAY)
 
     async def _async_handle_catchup(
         self,
@@ -646,9 +655,7 @@ class SmartSceneRunner:
             record = self._manager.zone_record(zone_id)
             now = dt_util.utcnow()
             try:
-                if self._clear_if_untracked_zone_off(
-                    zone, force_check=record.smart_slot_scene is None
-                ):
+                if record.smart_slot_scene is None and self._clear_if_zone_off(zone):
                     return
                 try:
                     window = self.current_window(zone, smart_key, now)
@@ -675,8 +682,14 @@ class SmartSceneRunner:
         slot: SmartSceneSlot,
         *,
         transition: float | None,
-    ) -> None:
-        """Apply one slot during a tick or catch-up, logging and skipping invalid/failed slots."""
+    ) -> bool:
+        """
+        Apply one slot during a tick or catch-up, logging and skipping invalid/failed slots.
+
+        Lamps that were switched off by hand since the last slot are left off, like Hue does.
+
+        :return: False if the slot could not be sent, so a tick can try again.
+        """
         slot_kind = self._manager.resolve_scene_kind(zone, slot.scene_key)
         if slot_kind not in ALLOWED_SMART_SLOT_KINDS:
             _LOGGER.warning(
@@ -685,7 +698,8 @@ class SmartSceneRunner:
                 zone.zone_id,
                 slot.scene_key,
             )
-            return
+            return True
+        lamps, only = self._slot_targets(zone)
         try:
             await self.async_apply_slot(
                 zone,
@@ -694,6 +708,8 @@ class SmartSceneRunner:
                 transition=transition,
                 brightness=None,
                 emit_activated=False,
+                lamps=lamps,
+                only=only,
             )
         except HomeAssistantError as err:
             _LOGGER.warning(
@@ -703,16 +719,39 @@ class SmartSceneRunner:
                 slot.scene_key,
                 err,
             )
-            return
+            return False
         async_dispatcher_send(
             self._hass, SIGNAL_SMART_SCENE_SLOT.format(zone.zone_id), slot.scene_key
         )
+        return True
 
     @callback
-    def _clear_if_untracked_zone_off(self, zone: ZoneConfig, *, force_check: bool = False) -> bool:
-        """Clear an untracked zone whose lamps are all definitely off so ticks never re-light it."""
-        if zone.track_manual_changes and not force_check:
-            return False
+    def _slot_targets(self, zone: ZoneConfig) -> tuple[list[Lamp] | None, list[Lamp] | None]:
+        """
+        Return the lamps of the zone and the ones a slot change is sent to.
+
+        Lamps the zone's scene switched on that are off now were switched off by hand: they
+        are skipped. Both are None when no lamp is skipped, so the slot goes to the whole group.
+        """
+        try:
+            all_lamps = self._manager.zone_lamps(zone)
+        except HomeAssistantError:
+            return None, None
+        expected_on = self._manager.zone_expected_on(zone.zone_id)
+        send = [
+            lamp
+            for lamp in all_lamps
+            if lamp.entity_id not in expected_on
+            or (state := self._hass.states.get(lamp.entity_id)) is None
+            or state.state != STATE_OFF
+        ]
+        if len(send) == len(all_lamps):
+            return None, None
+        return all_lamps, send
+
+    @callback
+    def _clear_if_zone_off(self, zone: ZoneConfig) -> bool:
+        """Clear a zone whose lamps are all definitely off so ticks never re-light it."""
         try:
             all_lamps = self._manager.zone_lamps(zone, include_unavailable=True)
         except HomeAssistantError as err:

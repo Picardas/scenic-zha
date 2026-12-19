@@ -52,9 +52,15 @@ async def test_activate_mixed_zone(
     manager = await ZhaScenesManager.async_load(hass, entry)
     manager.async_update_palettes([palette()])
     calls = async_mock_service(hass, "light", "turn_on")
+    plug_calls = async_mock_service(hass, "switch", "turn_on")
+    hass.states.async_set("switch.plug_off", "off")
+    hass.states.async_set("switch.plug_on", "on")
 
-    await manager.async_activate(ZONE_ID, "custom:a")
+    with patch.object(manager, "zone_plugs", return_value=["switch.plug_off", "switch.plug_on"]):
+        await manager.async_activate(ZONE_ID, "custom:a")
 
+    # the room's plugs that are off are switched on
+    assert [call.data for call in plug_calls] == [{"entity_id": ["switch.plug_off"]}]
     # start colours by entity id: lamp 1 red, 2 green, 4 blue; the colour temperature lamp 3
     # takes no colour and shows the palette's white at its brightness
     assert sorted(transport.requests) == sorted(

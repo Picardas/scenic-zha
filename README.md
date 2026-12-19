@@ -140,7 +140,7 @@ administrator opening Home Assistant automatically gets a **Lights** dashboard i
   icon on a palette, Hue effect, saved scene or custom 24hr scene to jump straight to editing or copying it.
 - **Automations card:** lets an administrator link routine automations, Bedtime scripts and inline helpers
   by hand (**Edit → Add automation or script**) onto the **Lights** dashboard so you can toggle routines,
-  adjust wake-up or bedtime schedules, see proactive missing-scene warning banners, and run scripts without
+  adjust wake-up or bedtime schedules, and run scripts without
   leaving the dashboard.
 - **Light card for any dashboard:** add the **ZHA Scenes light** card (`custom:zha-scenes-light-card`) from
   the Lovelace card picker to place a single room's bar, sub-lights and scene grid on any view.
@@ -251,14 +251,7 @@ follow-up automations.
 and **ZHA Scenes: Bedtime fade** (**Nightlight scene**)
 use a single scene dropdown (`sensor.zha_scenes_scenes`) listing all your offered and custom ZHA Scenes scenes
 by name (without room prefixes), including custom 24hr scenes, gallery or custom dynamic scenes, Hue effects,
-and saved scenes, and activate the chosen scene across every selected room that offers it.
-
-**Missing-scene warnings:** if a routine targets a room that is missing a required scene (for example
-the chosen **Nightlight scene** for *ZHA Scenes: Bedtime fade*, or the selected scene for
-*ZHA Scenes: Evening*, *ZHA Scenes: Coming home* or *ZHA Scenes: Away presence*), ZHA Scenes flags it
-proactively with a warning banner on the **Lights** dashboard, a Home Assistant **Repairs** issue
-(**Settings > System > Repairs**), and a runtime `system_log` warning (`custom_components.zha_scenes.blueprints`)
-when the routine runs while still activating all eligible rooms.
+and saved scenes, and activate the chosen scene in every selected room (via the `zha_scenes.activate_scene` action).
 
 **Manual installation:** if you install manually instead of importing via the badges below (for example by
 copying `custom_components/zha_scenes`), also copy the YAML files from `blueprints/automation/zha_scenes/`
@@ -343,6 +336,9 @@ also provide an **End event** selector — with three options:
   from the automation's name (for example `evening_started` or `bedtime_fade_ended`).
 - **Custom name**: type any lowercase slug (`[a-z0-9][a-z0-9_]*`, max 64 characters; reserved Home
   Assistant event names are rejected by `zha_scenes.fire_routine_event`).
+
+`zha_scenes.fire_routine_event` is admin-only, like Home Assistant's own event firing. Automations,
+including these blueprints, are fine, but a script run by a non-admin user that calls it is refused.
 
 Each custom event carries `{ source, automation, phase, reason }` in `event_data`. Under the hood, every
 routine blueprint also continues firing internal `zha_scenes_routine` bus events (`routine`, `phase`,

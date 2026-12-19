@@ -221,25 +221,23 @@ async def test_set_automations_subscribe_push_and_config_id_resolution(
         assert len(ws_events(sub)) == 3
         assert ws_events(sub)[-1]["automations"][0]["config_id"] == "auto_uid_999"
 
-        # Unrelated entity registry attribute updates do NOT push.
+        # Any automation registry change pushes, so the dashboard's switches stay current.
         entity_registry.async_update_entity(reg_auto.entity_id, name="Renamed Friendly")
         await hass.async_block_till_done()
-        assert len(ws_events(sub)) == 3
+        assert len(ws_events(sub)) == 4
 
-        # Creating a registry entry for an already-linked entity pushes refreshed config_id,
-        # while creating an unrelated registry entry does not push.
         entity_registry.async_get_or_create(
             "automation", "automation", "uid_unrelated", suggested_object_id="unrelated_auto"
         )
         await hass.async_block_till_done()
-        assert len(ws_events(sub)) == 3
+        assert len(ws_events(sub)) == 5
 
         created = entity_registry.async_get_or_create(
             "automation", "automation", "uid_created_late", suggested_object_id="pending_ui"
         )
         assert created.entity_id == "automation.pending_ui"
         await hass.async_block_till_done()
-        assert len(ws_events(sub)) == 4
+        assert len(ws_events(sub)) == 6
         assert ws_events(sub)[-1]["automations"][8] == {
             "entity_id": "automation.pending_ui",
             "controls": [],
@@ -416,7 +414,8 @@ async def test_entity_registry_rename_sync_and_dedup(
             },
         )
 
-        # 4. Unrelated renames and domain-changing renames are ignored without pushing.
+        # 4. Unrelated renames and domain-changing renames leave the rows alone. Automation
+        # renames still push (3 of the 4), since the dashboard's switches may change.
         for old_id, new_id in (
             ("automation.unrelated", "automation.unrelated_renamed"),
             ("automation.morning_renamed", "light.living_room"),
@@ -433,7 +432,7 @@ async def test_entity_registry_rename_sync_and_dedup(
                 },
             )
             await hass.async_block_till_done()
-        assert len(ws_events(sub)) == 5
+        assert len(ws_events(sub)) == 8
         assert manager.dashboard_automations == (
             {
                 "entity_id": "automation.morning_renamed",

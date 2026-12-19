@@ -154,11 +154,7 @@
         "title": "Scènes van de kamer",
         "description": "Kies welke scènes deze kamer aanbiedt. Opgeslagen scènes staan er altijd bij.",
         "data": {
-          "scenes": "Scènes",
-          "track_manual_changes": "Scène wissen bij handmatige wijziging"
-        },
-        "data_description": {
-          "track_manual_changes": "Stopt met het tonen van de actieve scène zodra de lampen worden uitgeschakeld of aangepast."
+          "scenes": "Scènes"
         }
       },
       "capture_scene": {
@@ -1018,12 +1014,6 @@
           "description": "Extra gegevens om mee te sturen met de gebeurtenis (optioneel)."
         }
       }
-    }
-  },
-  "issues": {
-    "routine_missing_scenes": {
-      "title": "{automation} heeft scènes nodig die kamers missen",
-      "description": "**{automation}** gebruikt scènes die deze kamers missen: {details}.\n\nVoeg ze toe aan de kamers (of pas de automatisering aan). Deze melding verdwijnt dan vanzelf."
     }
   }
 }
