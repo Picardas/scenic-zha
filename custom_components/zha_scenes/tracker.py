@@ -9,7 +9,7 @@ that another zone shares also ends that zone's scene.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
@@ -302,23 +302,25 @@ class ZoneStateTracker:
         transition: float | None,
         context: Context,
         allow_animating_color_temp: bool = False,
+        keep: Collection[str] = (),
     ) -> None:
         """
         Watch a zone that started a scene.
 
-        Zones that share lamps with it stop showing their scene.
+        Zones that share lamps with it stop showing their scene, except those in `keep`.
 
         :param key: Key of the scene the zone shows.
         :param lamps: Lamps of the zone, unavailable ones included.
         :param outcome: What the start set the lamps to.
         :param transition: Transition time of the start in seconds.
         :param context: Context of the start.
+        :param keep: Zones that show the same scene on lamps inside this zone's; they stay watched.
         :param allow_animating_color_temp: Whether animating lamps may change to colour
             temperature without clearing the zone.
         """
         tracked = frozenset(lamp.entity_id for lamp in lamps)
         for other_id, other in list(self._active.items()):
-            if other_id != zone_id and other.tracked_entities & tracked:
+            if other_id != zone_id and other_id not in keep and other.tracked_entities & tracked:
                 self._invalidate(other_id, context)
         self.clear_zone(zone_id)
         self._in_flight.pop(zone_id, None)

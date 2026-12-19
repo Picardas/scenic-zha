@@ -364,7 +364,7 @@ first stops them with a best-effort unicast `200000` (`_STATE_EFFECT_TYPE` with 
 `_before_dispatch`; a lamp whose stop unicast fails is logged and untracked rather than retried so it never
 blocks switching scenes. Validation of unknown keys and out-of-range `color_preset` happens before
 `_before_dispatch` so invalid calls never interrupt a running effect. When a subsequent dispatch succeeds on a
-shared lamp, `ZoneStateTracker` clears the overlapped zone; if a dispatch fails after stopping all effect
+shared lamp, `ZoneStateTracker` clears the overlapped zone, except the zones whose lamps all lie inside the started one and that offer the scene: `_after_dispatch` mirrors the start into their records (`_nested_zones`, `_mirror_start`; the tracker `keep` argument) without sending anything and without a timer of their own, and every slot change of a 24hr scene repeats it; if a dispatch fails after stopping all effect
 lamps of an `EFFECT` zone (or an unwatched zone loses all of its effect lamps), `_finish_dispatch` clears the
 affected zone record.
 
@@ -498,8 +498,8 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   strategy `custom:zha-scenes` (`ZhaScenesStrategy`) returns one panel view holding `custom:zha-scenes-app`,
   which loads `zha_scenes/config` every time, so new rooms and scenes appear without editing anything.
 - **Elements:**
-  - `zha-scenes-app` (`ZhaScenesApp`): the dashboard. Overview of room tiles and the Automations card beside
-    the open room or routine (one pane at a time on a phone, with a back arrow). Holds the admin-only Edit
+  - `zha-scenes-app` (`ZhaScenesApp`): the dashboard. Overview of room tiles and the Automations section beside
+    the open room or routine (one pane at a time on a phone, with a back arrow). Holds the admin-only Edit pencil above Rooms
     (room order with drag, and the link sheet for automations, scripts and helpers).
   - `zha-scenes-room-tile`: a room's tile in the overview, tinted by its running scene.
   - `zha-scenes-room` (`ZhaScenesRoom`): a room page, and its light page. Header bar, Scenes (a `SceneStrip`),

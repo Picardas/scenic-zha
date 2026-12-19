@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence, Set as AbstractSet
+from collections.abc import Collection, Iterable, Mapping, Sequence, Set as AbstractSet
 from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
@@ -2826,6 +2826,47 @@ class ZhaScenesManager:
         ):
             self.async_clear_zone(zone_id, activation.context)
             return
+        was_smart = self._record_start(zone_id, activation, outcome)
+        stopped_smart = False
+        if activation.owner_kind is not SceneKind.SMART:
+            stopped_smart = self._smart_scenes.stop_zone(zone_id)
+        try:
+            lamps = async_zone_lamps(self.hass, zone, include_unavailable=True)
+        except HomeAssistantError:
+            lamps = activation.lamps
+        # rooms inside the zone show the scene too: Z's command already changed their lamps
+        nested = self._nested_zones(zone_id, lamps, activation, only)
+        keep = [zone_id, *(nested_zone.zone_id for nested_zone, _ in nested)]
+        self._tracker.record_activation(
+            zone_id,
+            activation.owner_key,
+            lamps,
+            outcome,
+            transition=activation.transition,
+            context=activation.context,
+            allow_animating_color_temp=activation.kind is SceneKind.EFFECT,
+            keep=keep,
+        )
+        if only is None:
+            for nested_zone, nested_lamps in nested:
+                self._mirror_start(nested_zone, nested_lamps, activation, outcome, keep)
+        # lamps the start skipped (switched off by hand) keep their Own Scene
+        self._clear_lamp_scenes(lamp.ieee for lamp in lamps if only is None or lamp in only)
+        if activation.emit_activated:
+            async_dispatcher_send(
+                self.hass,
+                SIGNAL_ZONE_ACTIVATED.format(zone_id),
+                activation.owner_key,
+                activation.context,
+            )
+        if activation.owner_kind is not SceneKind.SMART and (was_smart or stopped_smart):
+            async_dispatcher_send(self.hass, SIGNAL_SMART_SCENE_SLOT.format(zone_id), None)
+
+    @callback
+    def _record_start(
+        self, zone_id: str, activation: Activation, outcome: ActivationOutcome
+    ) -> bool:
+        """Store a start as the zone's record; return whether it showed a smart scene before."""
         record = self._ensure_record(zone_id)
         was_smart = record.active_kind is SceneKind.SMART
         if record.active_key is not None and record.active_key != activation.owner_key:
@@ -2845,13 +2886,62 @@ class ZhaScenesManager:
         record.brightness = activation.brightness
         record.updated_at = dt_util.utcnow().isoformat()
         self._schedule_save()
-        stopped_smart = False
-        if activation.owner_kind is not SceneKind.SMART:
-            stopped_smart = self._smart_scenes.stop_zone(zone_id)
-        try:
-            lamps = async_zone_lamps(self.hass, zone, include_unavailable=True)
-        except HomeAssistantError:
-            lamps = activation.lamps
+        return was_smart
+
+    @callback
+    def _nested_zones(
+        self,
+        zone_id: str,
+        lamps: Sequence[Lamp],
+        activation: Activation,
+        only: Sequence[Lamp] | None,
+    ) -> list[tuple[ZoneConfig, list[Lamp]]]:
+        """
+        Return the other zones whose lamps are all among `lamps` and that offer the scene.
+
+        A partial start only keeps the ones that already show it.
+        """
+        entity_ids = {lamp.entity_id for lamp in lamps}
+        found = []
+        for other in self.zones.values():
+            if other.zone_id == zone_id or self.zone_light_entity_id(other) is None:
+                continue
+            if (
+                (
+                    activation.owner_key not in other.offered_keys
+                    and all(
+                        captured.key != activation.owner_key for captured in other.captured_scenes
+                    )
+                )
+                or self.resolve_scene_kind(other, activation.key) is None
+                or (
+                    only is not None
+                    and self.zone_record(other.zone_id).active_key != activation.owner_key
+                )
+            ):
+                continue
+            try:
+                other_lamps = async_zone_lamps(self.hass, other, include_unavailable=True)
+            except HomeAssistantError:
+                continue
+            if other_lamps and {lamp.entity_id for lamp in other_lamps} <= entity_ids:
+                found.append((other, other_lamps))
+        return found
+
+    @callback
+    def _mirror_start(
+        self,
+        zone: ZoneConfig,
+        lamps: Sequence[Lamp],
+        activation: Activation,
+        outcome: ActivationOutcome,
+        keep: Collection[str],
+    ) -> None:
+        """Show a start of a bigger zone on `zone`, without sending anything to its lamps."""
+        zone_id = zone.zone_id
+        was_smart = self._record_start(zone_id, activation, outcome)
+        # the bigger zone drives the lamps, so this zone runs no timer of its own
+        stopped = self._smart_scenes.stop_zone(zone_id)
         self._tracker.record_activation(
             zone_id,
             activation.owner_key,
@@ -2860,17 +2950,19 @@ class ZhaScenesManager:
             transition=activation.transition,
             context=activation.context,
             allow_animating_color_temp=activation.kind is SceneKind.EFFECT,
+            keep=keep,
         )
-        # lamps the start skipped (switched off by hand) keep their Own Scene
-        self._clear_lamp_scenes(lamp.ieee for lamp in lamps if only is None or lamp in only)
-        if activation.emit_activated:
+        async_dispatcher_send(
+            self.hass,
+            SIGNAL_ZONE_ACTIVATED.format(zone_id),
+            activation.owner_key,
+            activation.context,
+        )
+        if activation.owner_kind is SceneKind.SMART:
             async_dispatcher_send(
-                self.hass,
-                SIGNAL_ZONE_ACTIVATED.format(zone_id),
-                activation.owner_key,
-                activation.context,
+                self.hass, SIGNAL_SMART_SCENE_SLOT.format(zone_id), activation.key
             )
-        if activation.owner_kind is not SceneKind.SMART and (was_smart or stopped_smart):
+        elif was_smart or stopped:
             async_dispatcher_send(self.hass, SIGNAL_SMART_SCENE_SLOT.format(zone_id), None)
 
     @callback

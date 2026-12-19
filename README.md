@@ -109,15 +109,15 @@ desktop the overview sits on the left and the open room on the right.
   one order shared by every user. Each room tile has the room's brightness slider beside its name; it works
   like the slider on the room page, and using it doesn't open the room (a room without a dimmable light has
   none). Tap a room's icon to switch its lights on or off, or tap the tile to open the room. A lit room is
-  tinted with the colours of its running scene. Below the rooms, the **Automations** card shows the linked
+  tinted with the colours of its running scene. Below the rooms, the **Automations** section shows the linked
   automations and scripts, one per row. Tap an icon to enable or disable an automation, or tap the tile to
-  open it.
+  open it. On a touch screen, swipe right on a page to go back.
 - **Room page:** the header has the room's icon (tap to switch the room on or off) and a brightness slider.
   Moving it scales the lit dimmable lights proportionally: the average follows the slider, the lights keep
   their differences, and any light that hits 100% or its 1% floor stays pinned there. Lights that are off,
   on/off-only lights and plugs are left alone. Below it:
   - **Scenes:** one strip in the room's order. Press a scene to start it on every light in the room. The
-    running scene is ringed and ticked. A running dynamic scene has a pause button: tap it to hold the lights
+    running scene is ringed, and a 24hr scene shows its current step under its name. Starting a scene on Whole House (or any room containing other rooms) shows it as running in the rooms inside it that offer it; the others show none. A running dynamic scene has a pause button: tap it to hold the lights
     still, and tap play to set them moving again (this is the room's **Dynamic Playback** switch, which stays
     available as an entity).
   - **Lights:** shown when the room has more than one light. Each tile fills to the light's brightness in its
@@ -128,7 +128,7 @@ desktop the overview sits on the left and the open room on the right.
 - **Light page:** that light's brightness slider and the same scene strip. A scene pressed here is the
   light's **Own Scene**: it runs on that light only (a dynamic one moves too, with its own pause button) until
   the next room scene press. Giving a light its own scene clears the room's running scene.
-- **Manage (administrators only):** next to **Scenes**. Drag a tile to move it, tap the eye to hide or show
+- **Manage (administrators only):** the small pencil just above **Scenes** (a tick while managing). Drag a tile to move it, tap the eye to hide or show
   it, the pencil to change it, or the cross to remove it from the room (your own saved scene is deleted
   instead). A built-in scene opens as a copy that takes the original's place in the room. A built-in effect
   opens its speed for that room. The **+** tile opens **Add To \<Room\>**, with search, type chips and the
@@ -139,8 +139,8 @@ desktop the overview sits on the left and the open room on the right.
   example a wake-up time or the minutes before sunset; anyone can change them, each with its normal Home
   Assistant control), any helpers an administrator linked by hand, then when it last ran. A helper used by
   several linked automations shows on each of them.
-- **Edit (administrators only):** on the overview. Reorder the rooms for everyone, and link any automation or
-  script, with the helpers you want beside it, to the **Automations** card. Hue Dimmer and Tap Dial
+- **Edit (administrators only):** the small pencil just above **Rooms** on the overview (a tick while editing). Reorder the rooms for everyone, and link any automation or
+  script, with the helpers you want beside it, to the **Automations** section. Hue Dimmer and Tap Dial
   automations aren't offered: they show under their room's **Accessories**.
 - **Light card for any dashboard:** add the **ZHA Scenes light** card (`custom:zha-scenes-light-card`) from
   the Lovelace card picker to place a single room's bar and scenes on any view.

@@ -46,6 +46,7 @@ from custom_components.zha_scenes.models import (
     Palette,
     PaletteColor,
     PaletteSource,
+    SceneKind,
     ZoneConfig,
 )
 from custom_components.zha_scenes.protocol import StaticSceneContent, nearest_planckian_mireds
@@ -442,7 +443,11 @@ async def overlapping(
         options={
             CONF_ZONES: [
                 {"group_id": GROUP, "entity_id": "light.zone_group", "palettes": ["custom:a"]},
-                {"group_id": SECOND_GROUP, "entity_id": "light.other_group"},
+                {
+                    "group_id": SECOND_GROUP,
+                    "entity_id": "light.other_group",
+                    "palettes": ["custom:a"],
+                },
                 {"group_id": None, "entity_id": _entity(4), "ieee": MEMBER_ZONE_ID},
             ]
         },
@@ -478,12 +483,12 @@ async def test_overlapping_zones_clear_each_other(
     assert manager.zone_record(MEMBER_ZONE_ID).active_key is None
     assert manager.zone_record(ZONE_ID).active_key == "custom:a"
 
-    # a group sharing the lamps ends the other
+    # a group of the same lamps shows the scene on the other too
     await manager.async_activate(SECOND_ZONE_ID, "bright")
-    assert len(group_signals) == 2
-    assert manager.zone_record(ZONE_ID).active_key is None
+    assert len(group_signals) == 1
+    assert manager.zone_record(ZONE_ID).active_key == "bright"
     assert manager.zone_record(SECOND_ZONE_ID).active_key == "bright"
-    assert second_signals == []
+    assert len(second_signals) == 1
 
 
 @pytest.mark.parametrize(
@@ -668,3 +673,26 @@ async def test_captured_xy_scene_tracks_planckian_mireds_on_color_temp_lamp(
     _report(hass, 3, mireds=250)
     await hass.async_block_till_done()
     assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
+
+
+async def test_zone_start_shows_on_rooms_inside_it(
+    hass: HomeAssistant, overlapping: ZhaScenesManager, transport: FakeTransport
+) -> None:
+    manager = overlapping
+    member_signals = _cleared_signals(hass, MEMBER_ZONE_ID)
+
+    # the group offers the palette to a room of the same lamps, but not to the lamp alone
+    await manager.async_activate(MEMBER_ZONE_ID, "read")
+    await manager.async_activate(ZONE_ID, "custom:a")
+
+    shown = manager.zone_record(SECOND_ZONE_ID)
+    assert (shown.active_key, shown.active_kind) == ("custom:a", SceneKind.PALETTE)
+    assert manager.zone_record(MEMBER_ZONE_ID).active_key is None
+    assert len(member_signals) == 1
+    assert all(group_id == GROUP for group_id, _ in transport.groupcasts)
+    assert manager._tracker.zone_state(SECOND_ZONE_ID) is not None
+    assert manager._tracker.zone_state(ZONE_ID) is not None
+
+    # a start in the room afterwards ends the group's, as before
+    await manager.async_activate(SECOND_ZONE_ID, "bright")
+    assert manager.zone_record(SECOND_ZONE_ID).active_key == "bright"

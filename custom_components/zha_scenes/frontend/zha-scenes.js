@@ -396,6 +396,33 @@
     [tabindex]:focus { outline: none; }
     [tabindex]:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }`;
 
+  // A small pencil on its own line just above a heading: Edit or Manage for an admin.
+  // It turns into a tick while editing.
+  const PEN_CSS = `
+    .penrow { display: flex; justify-content: flex-end; height: 28px; margin-bottom: -10px; }
+    .pen { border: 0; background: none; padding: 0; width: 28px; height: 28px; border-radius: 50%; cursor: pointer;
+           display: grid; place-items: center; color: var(--primary-color); --mdc-icon-size: 18px; }
+    .pen:hover { background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
+    .pen:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }`;
+
+  function penRow(label, editing, onClick) {
+    const row = document.createElement("div");
+    row.className = "penrow";
+    const btn = document.createElement("button");
+    btn.className = "pen";
+    const icon = document.createElement("ha-icon");
+    const show = (on) => {
+      icon.setAttribute("icon", on ? "mdi:check" : "mdi:pencil");
+      btn.title = on ? "Done" : label;
+      btn.setAttribute("aria-label", btn.title);
+    };
+    show(editing);
+    btn.append(icon);
+    btn.addEventListener("click", () => show(onClick()));
+    row.append(btn);
+    return row;
+  }
+
   function onActivate(el, fn) {
     el.addEventListener("click", (ev) => { ev.stopPropagation(); fn(); });
     el.addEventListener("keydown", (ev) => {
@@ -1222,17 +1249,20 @@
                   line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--primary-text-color); }
           .chk { display: none; position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 50%; background: #fff;
                  color: #111; place-items: center; --mdc-icon-size: 14px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12); }
-          .run .chk { display: grid; }
           .pp { display: none; right: 5px; top: 5px; width: 28px; height: 28px; --mdc-icon-size: 18px; cursor: pointer; }
-          .run.dyn .chk { display: none; }
           .run.dyn .pp { display: grid; }
           :host([editing]) .t { cursor: grab; box-shadow: inset 0 0 0 1px var(--divider-color); }
+          .now { display: none; position: absolute; left: 8px; right: 8px; bottom: 7px; text-align: center; font-size: 11px;
+                 line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--secondary-text-color); }
+          .t.step .now { display: block; }
+          .t.step .name { bottom: 21px; }
+          .t.step .icon { top: 36%; }
           :host([editing]) .chk, :host([editing]) .pp { display: none !important; }
         </style>
         <div class="t" role="button" tabindex="0">
           <ha-icon class="icon"></ha-icon>
           <span class="name"></span>
-          <span class="chk"><ha-icon icon="mdi:check"></ha-icon></span>
+          <span class="now"></span>
           <span class="chk pp" role="button" tabindex="0"><ha-icon></ha-icon></span>
           <slot></slot>
         </div>`;
@@ -1328,6 +1358,16 @@
       if (actual) this._settle();
       const marked = actual || Boolean(this._picked);
       this._card.classList.toggle("run", marked);
+      // A 24hr scene shows its current step under the name.
+      let step = "";
+      if (this._scene.kind === "smart") {
+        const slot = shared.data?.smart_slots?.[String(this._config.zone_id ?? "")]?.[this._scene.key];
+        const id = this._config.select_entity_id;
+        const st = id && this._hass.states[id];
+        step = slot ? slot.slot_label || "" : (actual && st?.attributes?.smart_scene_slot) || this._scene.slot_label || "";
+      }
+      this._root.querySelector(".now").textContent = step;
+      this._card.classList.toggle("step", Boolean(step));
       const paused = this._paused();
       this._card.classList.toggle("dyn", paused !== null);
       if (paused !== null) {
@@ -1705,6 +1745,7 @@
     // Manage: hidden scenes show dimmed, each tile gets its controls, and a "+" tile ends the strip.
     setEditing(on) {
       this.editing = on;
+      this.grid.toggleAttribute("managing", on);
       this.sorter.sync();
       if (this._last) this.sync(...this._last);
     }
@@ -3389,8 +3430,9 @@
           [hidden] { display: none !important; }
           .head { display: flex; align-items: center; gap: 2px; margin: 20px 0 4px; min-height: 36px; }
           .head h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 500; color: var(--primary-text-color); }
-          .manage { border: 0; background: none; font: inherit; font-size: 14px; font-weight: 500; padding: 8px 12px; border-radius: 18px;
-                    cursor: pointer; color: var(--primary-color); }
+          ${PEN_CSS}
+          .penrow { margin-top: 6px; }
+          .penrow + .head { margin-top: 0; }
           .sw { position: relative; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;
                 padding: 10px; border-radius: 14px; border: 1px solid var(--divider-color); text-align: left; cursor: pointer;
                 background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color); font: inherit; }
@@ -3460,16 +3502,12 @@
         strip.restoreScroll(this._scroll, key);
         this._strips.push(strip);
         this._scenes = this._section("Scenes", strip.grid);
-        // An admin's Manage button, on a room's page only.
+        // An admin's Manage pencil, on a room's page only, on a small line above the heading.
         if (strip.admin && target.kind === "room") {
-          const manage = document.createElement("button");
-          manage.className = "manage";
-          manage.textContent = "Manage";
-          manage.addEventListener("click", () => {
+          this._scenes.prepend(penRow("Manage scenes", strip.editing, () => {
             strip.setEditing(!strip.editing);
-            manage.textContent = strip.editing ? "Done" : "Manage";
-          });
-          this._scenes.querySelector(".slot").append(manage);
+            return strip.editing;
+          }));
         }
         return this._scenes;
       };
@@ -3711,12 +3749,8 @@
           ${TILE_CSS}
           .head { display: flex; align-items: center; gap: 2px; margin-bottom: 4px; min-height: 36px; }
           h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 500; color: var(--primary-text-color); }
-          .tbtn { border: 0; background: none; color: var(--primary-color); font: inherit; font-weight: 500; font-size: 14px;
-                  padding: 8px 12px; border-radius: 18px; cursor: pointer; }
-          .tbtn:hover { background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
-          .autos { margin-top: 16px; padding: 12px; border-radius: 12px; border: 1px solid var(--divider-color);
-                   background: var(--ha-card-background, var(--card-background-color, #fff)); }
-          .autos h2 { flex: none; padding: 2px 4px 12px; font-size: 15px; }
+          ${PEN_CSS}
+          .autos { margin-top: 8px; }
           .tl.on { background: color-mix(in srgb, var(--primary-color) 10%, var(--ha-card-background, var(--card-background-color, #fff))); }
           .tl.on .light { background: color-mix(in srgb, var(--primary-color) 22%, transparent); color: var(--primary-color); }
           .tl.sel { border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
@@ -3741,6 +3775,11 @@
         ev.stopPropagation();
         this._back();
       });
+      // Touch events, not pointer events: a browser cancels the pointer when it
+      // starts scrolling, but a touch still ends with touchend.
+      this._el.col.addEventListener("touchstart", this._swipeStart, { passive: true });
+      this._el.col.addEventListener("touchend", this._swipeEnd, { passive: true });
+      this._el.col.addEventListener("touchcancel", () => (this._swipe = null), { passive: true });
       if (this._hass) this._load();
     }
 
@@ -3884,15 +3923,13 @@
           changeShared(this._hass, { type: "set_room_order", order }, (data) => { data.room_order = order; });
         }, { handle: ".handle" }).sync();
       }
-      const head = el("div", "head", `<h2>Rooms</h2>${admin ? `<button class="tbtn"></button>` : ""}`);
-      if (admin) {
-        head.lastChild.textContent = editing ? "Done" : "Edit";
-        head.lastChild.addEventListener("click", () => this._toggleEdit());
-      }
+      const head = el("div", "head", "<h2>Rooms</h2>");
       this._autos = el("div", "autos");
       this._autosSig = null;
       this._el.left.replaceChildren(
         ...(houseCount ? [part("house", tiles.slice(0, houseCount))] : []),
+        // An admin's Edit pencil, for rooms and automations, on a small line above Rooms.
+        ...(admin ? [penRow("Edit rooms and automations", editing, () => { this._toggleEdit(); return this._editing; })] : []),
         head,
         rooms,
         this._autos,
@@ -3977,9 +4014,11 @@
         onActivate(add, () => linkSheet(this._hass));
         grid.append(add);
       }
-      const title = document.createElement("h2");
-      title.textContent = "Automations";
-      box.replaceChildren(title, grid);
+      // A heading like the Rooms one, with the tiles straight under it.
+      const head = document.createElement("div");
+      head.className = "head";
+      head.innerHTML = "<h2>Automations</h2>";
+      box.replaceChildren(head, grid);
       this._mark();
     }
 
@@ -4045,6 +4084,38 @@
       this._cur = null;
       this._show();
     }
+
+    // A one-finger swipe to the right presses the page's visible back arrow. It
+    // starts only on plain page or a strip scrolled to its start, not on Manage
+    // strips, sliders, light tiles, drag handles, form fields or open sheets.
+    _swipeStart = (ev) => {
+      const skip = ".strip[managing], input, textarea, select, ha-textfield, ha-select, .handle, zha-scenes-light-tile";
+      this._swipe = null;
+      if (ev.touches.length !== 1 || this._editing || document.querySelector("zha-scenes-sheet")) return;
+      const path = ev.composedPath();
+      if (path.some((n) => n.matches?.(skip))) return;
+      if (path.find((n) => n.matches?.(".strip"))?.scrollLeft > 0) return;
+      const t = ev.touches[0];
+      this._swipe = { x: t.clientX, y: t.clientY, t: ev.timeStamp };
+    };
+
+    _swipeEnd = (ev) => {
+      const s = this._swipe;
+      this._swipe = null;
+      const t = ev.changedTouches[0];
+      if (!s || !t || ev.touches.length) return;
+      const dx = t.clientX - s.x;
+      if (dx < 72 || Math.abs(t.clientY - s.y) > dx / 2 || ev.timeStamp - s.t > 600) return;
+      // The first back arrow that is shown (a hidden one has no box).
+      const find = (root) => {
+        for (const node of root.querySelectorAll("*")) {
+          const hit = node.matches(".back") && node.getClientRects().length ? node : node.shadowRoot && find(node.shadowRoot);
+          if (hit) return hit;
+        }
+        return null;
+      };
+      find(this._el.col)?.click();
+    };
 
     // Only our own entry is handled; going back past it closes the page.
     _pop = () => {
