@@ -2,7 +2,7 @@
   "config": {
     "step": {
       "user": {
-        "description": "Hue scenes for lights paired with ZHA. Add rooms and scenes afterwards under Configure."
+        "description": "Hue scenes for lights paired with ZHA. Rooms come from your ZHA groups."
       }
     },
     "abort": {
@@ -14,357 +14,90 @@
     "step": {
       "init": {
         "menu_options": {
-          "add_palette": "Add a custom scene",
-          "edit_palette": "Edit a custom scene",
-          "remove_palettes": "Remove custom scenes",
-          "add_zone": "Add a room",
-          "edit_zone": "Edit a room",
-          "default_scenes": "Default scenes",
-          "lamp_correction": "Lamp correction",
-          "dashboard": "Dashboard"
-        }
-      },
-      "add_palette": {
-        "title": "Add a custom scene",
-        "data": {
-          "scene_type": "Scene type",
-          "name": "Name",
-          "color": "Colour",
-          "brightness": "Brightness",
-          "colors": "Colours",
-          "speed": "Speed",
-          "slots": "Schedule",
-          "transition": "Transition",
-          "zones": "Rooms"
-        },
-        "data_description": {
-          "colors": "2 to 9 colours with individual brightness.",
-          "speed": "How fast the colours change. Hue's default is 0.63.",
-          "slots": "2–24 steps, each at a set time or relative to sunrise/sunset.",
-          "transition": "Fade before each step, 0–1800 s.",
-          "zones": "Rooms that show this scene."
-        }
-      },
-      "edit_palette": {
-        "title": "Edit a custom scene",
-        "data": {
-          "palette": "Scene"
-        }
-      },
-      "palette": {
-        "title": "Edit a custom scene",
-        "data": {
-          "scene_type": "Scene type",
-          "name": "Name",
-          "color": "Colour",
-          "brightness": "Brightness",
-          "colors": "Colours",
-          "speed": "Speed",
-          "zones": "Rooms",
-          "delete": "Delete this scene"
-        },
-        "data_description": {
-          "colors": "2 to 9 colours with individual brightness.",
-          "speed": "How fast the colours change. Hue's default is 0.63.",
-          "zones": "Rooms that show this scene."
-        }
-      },
-      "custom_smart_scene": {
-        "title": "Edit a 24hr scene",
-        "data": {
-          "name": "Name",
-          "slots": "Schedule",
-          "transition": "Transition",
-          "zones": "Rooms",
-          "delete": "Delete this scene"
-        },
-        "data_description": {
-          "slots": "2–24 steps, each at a set time or relative to sunrise/sunset.",
-          "transition": "Fade before each step, 0–1800 s.",
-          "zones": "Rooms that show this scene."
-        }
-      },
-      "remove_palettes": {
-        "title": "Remove custom scenes",
-        "data": {
-          "palettes": "Scenes"
-        }
-      },
-      "add_zone": {
-        "title": "Add a room",
-        "description": "A room is a ZHA group or a single ZHA light.",
-        "data": {
-          "light": "Light"
-        }
-      },
-      "edit_zone": {
-        "title": "Edit a room",
-        "data": {
-          "zone": "Room"
+          "default_scenes": "Default Scenes",
+          "matched_lights": "Matched Lights",
+          "light_correction": "Light Correction",
+          "add_dashboard": "Add Lights Dashboard"
         }
       },
       "default_scenes": {
-        "title": "Default scenes",
-        "description": "Scenes new rooms start with:\n{scenes}",
+        "title": "Default Scenes",
         "menu_options": {
-          "edit_default_scenes": "Choose default scenes",
-          "reorder_default_scenes": "Reorder default scenes",
-          "reset_default_scenes": "Reset to app defaults",
-          "save_default_scenes": "Save"
+          "edit_default_scenes": "Edit Default Scenes",
+          "reset_room": "Reset a Room",
+          "reset_default_scenes": "Reset to App Defaults"
         }
       },
       "edit_default_scenes": {
-        "title": "Choose default scenes",
-        "description": "Scenes that new or reset rooms start with.",
+        "title": "Edit Default Scenes",
         "data": {
-          "scenes": "Default scenes"
+          "scenes": "Default Scenes"
         }
       },
-      "reorder_default_scenes": {
-        "title": "Reorder default scenes",
-        "description": "Move a scene in the default order:\n{scenes}",
+      "reset_room": {
+        "title": "Reset a Room",
         "data": {
-          "scene": "Scene",
-          "after_scene": "Place after"
+          "room": "Room"
         }
       },
-      "reset_default_scenes": {
-        "title": "Reset to app defaults",
-        "description": "Restore the default scenes and order to the app defaults?\n{defaults}",
+      "reset_room_ask": {
+        "title": "Reset to Default Scenes?",
+        "description": "**{room}**",
         "menu_options": {
-          "confirm_reset_default_scenes": "Reset to app defaults",
+          "confirm_reset_room": "Reset",
           "default_scenes": "Cancel"
         }
       },
-      "zone": {
-        "title": "Edit a room",
-        "description": "**{zone}**\n\nMatched lights (always start with the same colour):\n{clusters}",
+      "reset_default_scenes": {
+        "title": "Reset Default Scenes to App Defaults?",
         "menu_options": {
-          "zone_scenes": "Choose the scenes",
-          "capture_scene": "Save lights as a scene",
-          "edit_captured_scene": "Edit a saved scene",
-          "edit_smart_scene": "Edit a 24hr scene",
-          "add_cluster": "Add matched lights",
-          "remove_clusters": "Remove matched lights",
-          "delete_zone": "Delete this room",
-          "save": "Save"
+          "confirm_reset_default_scenes": "Reset",
+          "default_scenes": "Cancel"
         }
       },
-      "zone_scenes": {
-        "title": "Room scenes",
-        "description": "Pick the scenes this room offers. Saved scenes are always included.",
+      "matched_lights": {
+        "title": "Matched Lights",
         "data": {
-          "scenes": "Scenes"
+          "room": "Room"
         }
       },
-      "capture_scene": {
-        "title": "Save lights as a scene",
-        "description": "Saves how each light looks now. Unreachable lights are left out.",
+      "matched_lights_room": {
+        "title": "{room}",
         "data": {
-          "name": "Name"
+          "lights": "Matched Lights"
         }
       },
-      "edit_captured_scene": {
-        "title": "Edit a saved scene",
-        "data": {
-          "scene": "Scene"
-        }
-      },
-      "captured_scene": {
-        "title": "Edit a saved scene",
-        "data": {
-          "name": "Name",
-          "replace": "Update to current lights",
-          "delete": "Delete this scene"
-        }
-      },
-      "edit_smart_scene": {
-        "title": "Edit a 24hr scene",
-        "data": {
-          "scene": "24hr scene"
-        }
-      },
-      "smart_scene": {
-        "title": "Edit a 24hr scene",
-        "description": "**{scene}**\n\nFade: {transition} s\n\nSteps:\n{slots}",
-        "menu_options": {
-          "smart_scene_transition": "Change fade",
-          "edit_slot": "Edit a step",
-          "add_slot": "Add a step",
-          "remove_slot": "Remove a step",
-          "reset_smart_scene": "Reset to default",
-          "zone": "Back to room"
-        }
-      },
-      "smart_scene_transition": {
-        "title": "Fade duration",
-        "description": "Fade before each step, 0 to {max} s.",
-        "data": {
-          "transition": "Fade"
-        }
-      },
-      "edit_slot": {
-        "title": "Edit a step",
-        "data": {
-          "slot": "Step"
-        }
-      },
-      "slot": {
-        "title": "Edit a step",
-        "data": {
-          "kind": "Start",
-          "time": "Time",
-          "offset_minutes": "Solar offset",
-          "after_slot": "Place after",
-          "scene": "Scene"
-        },
-        "data_description": {
-          "offset_minutes": "Minutes from sunrise or sunset (negative = before).",
-          "after_slot": "For sunrise/sunset steps: which step comes before this one."
-        }
-      },
-      "add_slot": {
-        "title": "Add a step",
-        "data": {
-          "kind": "Start",
-          "time": "Time",
-          "offset_minutes": "Solar offset",
-          "after_slot": "Place after",
-          "scene": "Scene"
-        },
-        "data_description": {
-          "offset_minutes": "Minutes from sunrise or sunset (negative = before).",
-          "after_slot": "For sunrise/sunset steps: which step comes before this one."
-        }
-      },
-      "remove_slot": {
-        "title": "Remove a step",
-        "data": {
-          "slot": "Step"
-        }
-      },
-      "add_cluster": {
-        "title": "Add matched lights",
-        "description": "Lights that always show the same colour, e.g. a pair either side of a door.",
-        "data": {
-          "lights": "Lights"
-        }
-      },
-      "remove_clusters": {
-        "title": "Remove matched lights",
-        "data": {
-          "clusters": "Matched lights"
-        }
-      },
-      "lamp_correction": {
-        "title": "Lamp correction",
-        "description": "For lights whose warm white looks too cold. Scenes will use a warmer setting on them.",
+      "light_correction": {
+        "title": "Light Correction",
+        "description": "For lights whose warm white looks too cold.",
         "data": {
           "light": "Light"
         }
       },
       "warmest_white": {
-        "title": "Lamp correction",
+        "title": "Light Correction",
         "description": "The warmest white {light} actually shows ({min}–{max} K). Leave empty to remove.",
         "data": {
-          "warmest_white": "Warmest white"
+          "warmest_white": "Warmest White"
         }
       },
-      "dashboard": {
-        "title": "Lights dashboard",
-        "description": "Lights dashboard in the sidebar.",
-        "data": {
-          "use_dashboard": "Add Lights dashboard"
-        },
-        "data_description": {
-          "use_dashboard": "Added when an admin next opens HA. If you delete it, it stays deleted: turn this off and on to add it back."
+      "add_dashboard": {
+        "title": "Add the Lights Dashboard?",
+        "menu_options": {
+          "confirm_add_dashboard": "Add",
+          "init": "Cancel"
         }
       }
     },
     "error": {
-      "name_taken": "Another scene already has this name.",
-      "invalid_name": "Enter a name of 1 to 50 characters.",
-      "too_many_palettes": "Limit reached. Delete a custom scene first.",
-      "too_many_smart_scenes": "Limit reached. Delete a 24hr scene first.",
-      "too_many_scenes": "Limit reached for this room. Delete a saved scene first.",
-      "capture_failed": "Could not read this room's lights.",
-      "invalid_dynamic_colors": "Add 2 to 9 colours for a dynamic scene.",
       "cluster_too_small": "Pick at least two lights.",
       "invalid_warmest_white": "Enter a value from the range above.",
-      "invalid_transition": "0–1800 s, and shorter than the gap between timed steps.",
-      "invalid_time": "Enter a time for this step.",
-      "invalid_scene": "Choose a standard, saved or dynamic scene.",
-      "invalid_light": "Choose a light from the list.",
-      "duplicate_slot_time": "Another step already starts at this time.",
-      "slot_gap_too_small": "Timed steps are too close for this fade.",
-      "no_fixed_slot": "Add at least one step at a set time.",
-      "slot_count": "A 24hr scene needs 2–24 steps.",
-      "slots_not_ascending": "Put timed steps in chronological order.",
-      "invalid_slot": "One or more steps have invalid settings.",
-      "scene_in_use": "This scene is used in a 24hr scene. Remove it there first."
+      "invalid_light": "Choose a light from the list."
     },
     "abort": {
       "not_loaded": "The integration is not running.",
-      "no_lights": "Every ZHA group and light is already a room.",
-      "no_color_temperature_lights": "There are no ZHA lights with colour temperature."
-    }
-  },
-  "selector": {
-    "scene_type": {
-      "options": {
-        "static": "Static",
-        "dynamic": "Dynamic",
-        "smart": "24hr"
-      }
-    },
-    "static_color": {
-      "choices": {
-        "color": "Colour",
-        "color_temp": "White"
-      }
-    },
-    "palette_color": {
-      "fields": {
-        "color": {
-          "name": "Colour"
-        },
-        "brightness": {
-          "name": "Brightness"
-        }
-      }
-    },
-    "smart_slot": {
-      "fields": {
-        "kind": {
-          "name": "Start"
-        },
-        "time": {
-          "name": "Time"
-        },
-        "offset_minutes": {
-          "name": "Solar offset"
-        },
-        "scene": {
-          "name": "Scene"
-        }
-      }
-    },
-    "slot_kind": {
-      "options": {
-        "time": "Fixed time",
-        "sunrise": "Sunrise",
-        "sunset": "Sunset"
-      }
-    },
-    "after_slot": {
-      "options": {
-        "start": "Start of day"
-      }
-    },
-    "after_scene": {
-      "options": {
-        "start": "Start of list"
-      }
+      "no_color_temperature_lights": "There are no ZHA lights with colour temperature.",
+      "no_matched_rooms": "No room has more than one light."
     }
   },
   "entity": {

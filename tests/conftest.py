@@ -14,7 +14,6 @@ from homeassistant.setup import async_setup_component
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser
 from pytest_homeassistant.typing import WebSocketGenerator
-from zigpy.types import Group
 
 from custom_components.zha_scenes import engine as engine_module
 from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
@@ -117,14 +116,6 @@ def zha(hass: HomeAssistant, lamps: list[Lamp], transport: FakeTransport) -> Gen
         patch(f"{INTEGRATION}.manager.ZhaSceneTransport", return_value=transport),
         patch(f"{INTEGRATION}.manager.async_zone_lamps", side_effect=zone_lamps),
         patch(f"{INTEGRATION}.manager.async_zone_plugs", return_value=[]),
-        patch(f"{INTEGRATION}.config_flow.async_zone_lamps", side_effect=zone_lamps),
-        patch(
-            f"{INTEGRATION}.config_flow.async_group_lights",
-            # ZHA hands out zigpy's group id type, an int that prints as hex
-            return_value={"light.zone_group": Group(GROUP)},
-        ),
-        patch(f"{INTEGRATION}.config_flow.async_device_lights", return_value={}),
-        patch(f"{INTEGRATION}.config_flow.async_group_name", return_value="Zone group"),
         patch(f"{INTEGRATION}.async_listen_scene_losses", return_value=lambda: None),
         patch(f"{INTEGRATION}.manager.async_find_rooms", return_value=None),
         patch(f"{INTEGRATION}.async_listen_room_changes", return_value=lambda: None),

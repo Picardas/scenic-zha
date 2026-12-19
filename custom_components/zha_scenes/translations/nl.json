@@ -2,7 +2,7 @@
   "config": {
     "step": {
       "user": {
-        "description": "Hue-scènes voor lampen gekoppeld aan ZHA. Voeg daarna kamers en scènes toe via Configureren."
+        "description": "Hue-scènes voor lampen gekoppeld aan ZHA. Kamers komen uit je ZHA-groepen."
       }
     },
     "abort": {
@@ -14,251 +14,62 @@
     "step": {
       "init": {
         "menu_options": {
-          "add_palette": "Aangepaste scène toevoegen",
-          "edit_palette": "Aangepaste scène bewerken",
-          "remove_palettes": "Aangepaste scènes verwijderen",
-          "add_zone": "Kamer toevoegen",
-          "edit_zone": "Kamer bewerken",
           "default_scenes": "Standaardscènes",
-          "lamp_correction": "Lampcorrectie",
-          "dashboard": "Dashboard"
-        }
-      },
-      "add_palette": {
-        "title": "Aangepaste scène toevoegen",
-        "data": {
-          "scene_type": "Scènetype",
-          "name": "Naam",
-          "color": "Kleur",
-          "brightness": "Helderheid",
-          "colors": "Kleuren",
-          "speed": "Snelheid",
-          "slots": "Schema",
-          "transition": "Overgang",
-          "zones": "Kamers"
-        },
-        "data_description": {
-          "colors": "2 tot 9 kleuren met eigen helderheid.",
-          "speed": "Hoe snel de kleuren veranderen. De standaard van Hue is 0,63.",
-          "slots": "2–24 stappen, op een vaste tijd of rond zonsopkomst/zonsondergang.",
-          "transition": "Overgang vóór elke stap, 0–1800 s.",
-          "zones": "Kamers waarin deze scène staat."
-        }
-      },
-      "edit_palette": {
-        "title": "Aangepaste scène bewerken",
-        "data": {
-          "palette": "Scène"
-        }
-      },
-      "palette": {
-        "title": "Aangepaste scène bewerken",
-        "data": {
-          "scene_type": "Scènetype",
-          "name": "Naam",
-          "color": "Kleur",
-          "brightness": "Helderheid",
-          "colors": "Kleuren",
-          "speed": "Snelheid",
-          "zones": "Kamers",
-          "delete": "Deze scène verwijderen"
-        },
-        "data_description": {
-          "colors": "2 tot 9 kleuren met eigen helderheid.",
-          "speed": "Hoe snel de kleuren veranderen. De standaard van Hue is 0,63.",
-          "zones": "Kamers waarin deze scène staat."
-        }
-      },
-      "custom_smart_scene": {
-        "title": "24-uursscène bewerken",
-        "data": {
-          "name": "Naam",
-          "slots": "Schema",
-          "transition": "Overgang",
-          "zones": "Kamers",
-          "delete": "Deze scène verwijderen"
-        },
-        "data_description": {
-          "slots": "2–24 stappen, op een vaste tijd of rond zonsopkomst/zonsondergang.",
-          "transition": "Overgang vóór elke stap, 0–1800 s.",
-          "zones": "Kamers waarin deze scène staat."
-        }
-      },
-      "remove_palettes": {
-        "title": "Aangepaste scènes verwijderen",
-        "data": {
-          "palettes": "Scènes"
-        }
-      },
-      "add_zone": {
-        "title": "Kamer toevoegen",
-        "description": "Een kamer is een ZHA-groep of een enkele ZHA-lamp.",
-        "data": {
-          "light": "Lamp"
-        }
-      },
-      "edit_zone": {
-        "title": "Kamer bewerken",
-        "data": {
-          "zone": "Kamer"
+          "matched_lights": "Gekoppelde lampen",
+          "light_correction": "Lampcorrectie",
+          "add_dashboard": "Verlichtingsdashboard toevoegen"
         }
       },
       "default_scenes": {
         "title": "Standaardscènes",
-        "description": "Scènes waarmee nieuwe kamers starten:\n{scenes}",
         "menu_options": {
-          "edit_default_scenes": "Standaardscènes kiezen",
-          "reorder_default_scenes": "Standaardscènes herschikken",
-          "reset_default_scenes": "Herstellen naar app-standaarden",
-          "save_default_scenes": "Opslaan"
+          "edit_default_scenes": "Standaardscènes bewerken",
+          "reset_room": "Een kamer herstellen",
+          "reset_default_scenes": "Herstellen naar app-standaarden"
         }
       },
       "edit_default_scenes": {
-        "title": "Standaardscènes kiezen",
-        "description": "Scènes waarmee nieuwe of herstelde kamers starten.",
+        "title": "Standaardscènes bewerken",
         "data": {
           "scenes": "Standaardscènes"
         }
       },
-      "reorder_default_scenes": {
-        "title": "Standaardscènes herschikken",
-        "description": "Verplaats een scène in de standaardvolgorde:\n{scenes}",
+      "reset_room": {
+        "title": "Een kamer herstellen",
         "data": {
-          "scene": "Scène",
-          "after_scene": "Plaatsen na"
+          "room": "Kamer"
         }
       },
-      "reset_default_scenes": {
-        "title": "Herstellen naar app-standaarden",
-        "description": "De standaardscènes en volgorde herstellen naar de app-standaarden?\n{defaults}",
+      "reset_room_ask": {
+        "title": "Herstellen naar standaardscènes?",
+        "description": "**{room}**",
         "menu_options": {
-          "confirm_reset_default_scenes": "Herstellen naar app-standaarden",
+          "confirm_reset_room": "Herstellen",
           "default_scenes": "Annuleren"
         }
       },
-      "zone": {
-        "title": "Kamer bewerken",
-        "description": "**{zone}**\n\nGekoppelde lampen (starten altijd met dezelfde kleur):\n{clusters}",
+      "reset_default_scenes": {
+        "title": "Standaardscènes herstellen naar app-standaarden?",
         "menu_options": {
-          "zone_scenes": "Scènes kiezen",
-          "capture_scene": "Huidige lampen opslaan als scène",
-          "edit_captured_scene": "Opgeslagen scène bewerken",
-          "edit_smart_scene": "24-uursscène bewerken",
-          "add_cluster": "Gekoppelde lampen toevoegen",
-          "remove_clusters": "Gekoppelde lampen verwijderen",
-          "delete_zone": "Deze kamer verwijderen",
-          "save": "Opslaan"
+          "confirm_reset_default_scenes": "Herstellen",
+          "default_scenes": "Annuleren"
         }
       },
-      "zone_scenes": {
-        "title": "Scènes van de kamer",
-        "description": "Kies welke scènes deze kamer aanbiedt. Opgeslagen scènes staan er altijd bij.",
+      "matched_lights": {
+        "title": "Gekoppelde lampen",
         "data": {
-          "scenes": "Scènes"
+          "room": "Kamer"
         }
       },
-      "capture_scene": {
-        "title": "Huidige lampen opslaan als scène",
-        "description": "Slaat op hoe elke lamp nu staat. Onbereikbare lampen worden overgeslagen.",
+      "matched_lights_room": {
+        "title": "{room}",
         "data": {
-          "name": "Naam"
+          "lights": "Gekoppelde lampen"
         }
       },
-      "edit_captured_scene": {
-        "title": "Opgeslagen scène bewerken",
-        "data": {
-          "scene": "Scène"
-        }
-      },
-      "captured_scene": {
-        "title": "Opgeslagen scène bewerken",
-        "data": {
-          "name": "Naam",
-          "replace": "Bijwerken naar huidige lampen",
-          "delete": "Deze scène verwijderen"
-        }
-      },
-      "edit_smart_scene": {
-        "title": "24-uursscène bewerken",
-        "data": {
-          "scene": "24-uursscène"
-        }
-      },
-      "smart_scene": {
-        "title": "24-uursscène bewerken",
-        "description": "**{scene}**\n\nOvergang: {transition} s\n\nStappen:\n{slots}",
-        "menu_options": {
-          "smart_scene_transition": "Overgang wijzigen",
-          "edit_slot": "Stap bewerken",
-          "add_slot": "Stap toevoegen",
-          "remove_slot": "Stap verwijderen",
-          "reset_smart_scene": "Herstellen naar standaard",
-          "zone": "Terug naar kamer"
-        }
-      },
-      "smart_scene_transition": {
-        "title": "Overgangsduur",
-        "description": "Overgang vóór elke stap, 0 tot {max} s.",
-        "data": {
-          "transition": "Overgang"
-        }
-      },
-      "edit_slot": {
-        "title": "Stap bewerken",
-        "data": {
-          "slot": "Stap"
-        }
-      },
-      "slot": {
-        "title": "Stap bewerken",
-        "data": {
-          "kind": "Start",
-          "time": "Tijd",
-          "offset_minutes": "Zon-offset",
-          "after_slot": "Plaatsen na",
-          "scene": "Scène"
-        },
-        "data_description": {
-          "offset_minutes": "Minuten vanaf zonsopkomst of zonsondergang (negatief = ervoor).",
-          "after_slot": "Voor stappen bij zonsopkomst/zonsondergang: welke stap hiervoor komt."
-        }
-      },
-      "add_slot": {
-        "title": "Stap toevoegen",
-        "data": {
-          "kind": "Start",
-          "time": "Tijd",
-          "offset_minutes": "Zon-offset",
-          "after_slot": "Plaatsen na",
-          "scene": "Scène"
-        },
-        "data_description": {
-          "offset_minutes": "Minuten vanaf zonsopkomst of zonsondergang (negatief = ervoor).",
-          "after_slot": "Voor stappen bij zonsopkomst/zonsondergang: welke stap hiervoor komt."
-        }
-      },
-      "remove_slot": {
-        "title": "Stap verwijderen",
-        "data": {
-          "slot": "Stap"
-        }
-      },
-      "add_cluster": {
-        "title": "Gekoppelde lampen toevoegen",
-        "description": "Lampen die altijd dezelfde kleur tonen, bijvoorbeeld een paar aan weerszijden van een deur.",
-        "data": {
-          "lights": "Lampen"
-        }
-      },
-      "remove_clusters": {
-        "title": "Gekoppelde lampen verwijderen",
-        "data": {
-          "clusters": "Gekoppelde lampen"
-        }
-      },
-      "lamp_correction": {
+      "light_correction": {
         "title": "Lampcorrectie",
-        "description": "Voor lampen waarvan warm wit te koud oogt. Scènes gebruiken daarop een warmere instelling.",
+        "description": "Voor lampen waarvan warm wit te koud oogt.",
         "data": {
           "light": "Lamp"
         }
@@ -270,101 +81,23 @@
           "warmest_white": "Warmste wit"
         }
       },
-      "dashboard": {
-        "title": "Verlichtingsdashboard",
-        "description": "Verlichtingsdashboard in de zijbalk.",
-        "data": {
-          "use_dashboard": "Verlichtingsdashboard toevoegen"
-        },
-        "data_description": {
-          "use_dashboard": "Toegevoegd zodra een beheerder HA opnieuw opent. Als je het verwijdert blijft het weg; zet dit uit en weer aan om het terug te plaatsen."
+      "add_dashboard": {
+        "title": "Verlichtingsdashboard toevoegen?",
+        "menu_options": {
+          "confirm_add_dashboard": "Toevoegen",
+          "init": "Annuleren"
         }
       }
     },
     "error": {
-      "name_taken": "Een andere scène heeft deze naam al.",
-      "invalid_name": "Geef een naam van 1 tot 50 tekens op.",
-      "too_many_palettes": "Limiet bereikt. Verwijder eerst een aangepaste scène.",
-      "too_many_smart_scenes": "Limiet bereikt. Verwijder eerst een 24-uursscène.",
-      "too_many_scenes": "Limiet voor deze kamer bereikt. Verwijder eerst een opgeslagen scène.",
-      "capture_failed": "Kon de lampen van deze kamer niet uitlezen.",
-      "invalid_dynamic_colors": "Voeg 2 tot 9 kleuren toe voor een dynamische scène.",
       "cluster_too_small": "Kies minstens twee lampen.",
       "invalid_warmest_white": "Geef een waarde uit het bereik hierboven.",
-      "invalid_transition": "0–1800 s, en korter dan de tussenruimte tussen vaste stappen.",
-      "invalid_time": "Geef een tijd op voor deze stap.",
-      "invalid_scene": "Kies een standaard-, opgeslagen of dynamische scène.",
-      "invalid_light": "Kies een lamp uit de lijst.",
-      "duplicate_slot_time": "Er begint al een andere stap op dit tijdstip.",
-      "slot_gap_too_small": "Vaste stappen liggen te dicht op elkaar voor deze overgang.",
-      "no_fixed_slot": "Voeg minstens één stap op een vaste tijd toe.",
-      "slot_count": "Een 24-uursscène heeft 2–24 stappen nodig.",
-      "slots_not_ascending": "Zet vaste stappen in chronologische volgorde.",
-      "invalid_slot": "Een of meer stappen hebben ongeldige instellingen.",
-      "scene_in_use": "Deze scène wordt gebruikt in een 24-uursscène. Verwijder hem daar eerst."
+      "invalid_light": "Kies een lamp uit de lijst."
     },
     "abort": {
       "not_loaded": "De integratie draait niet.",
-      "no_lights": "Elke ZHA-groep en -lamp is al een kamer.",
-      "no_color_temperature_lights": "Er zijn geen ZHA-lampen met kleurtemperatuur."
-    }
-  },
-  "selector": {
-    "scene_type": {
-      "options": {
-        "static": "Statisch",
-        "dynamic": "Dynamisch",
-        "smart": "24-uurs"
-      }
-    },
-    "static_color": {
-      "choices": {
-        "color": "Kleur",
-        "color_temp": "Wit"
-      }
-    },
-    "palette_color": {
-      "fields": {
-        "color": {
-          "name": "Kleur"
-        },
-        "brightness": {
-          "name": "Helderheid"
-        }
-      }
-    },
-    "smart_slot": {
-      "fields": {
-        "kind": {
-          "name": "Start"
-        },
-        "time": {
-          "name": "Tijd"
-        },
-        "offset_minutes": {
-          "name": "Zon-offset"
-        },
-        "scene": {
-          "name": "Scène"
-        }
-      }
-    },
-    "slot_kind": {
-      "options": {
-        "time": "Vaste tijd",
-        "sunrise": "Zonsopkomst",
-        "sunset": "Zonsondergang"
-      }
-    },
-    "after_slot": {
-      "options": {
-        "start": "Begin van de dag"
-      }
-    },
-    "after_scene": {
-      "options": {
-        "start": "Begin van de lijst"
-      }
+      "no_color_temperature_lights": "Er zijn geen ZHA-lampen met kleurtemperatuur.",
+      "no_matched_rooms": "Geen enkele kamer heeft meer dan één lamp."
     }
   },
   "entity": {

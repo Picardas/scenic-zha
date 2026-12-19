@@ -51,7 +51,7 @@ from custom_components.zha_scenes.protocol import (
     level_from_percent,
 )
 
-from .common import FakeTransport, lamp, open_zone_flow, palette
+from .common import FakeTransport, lamp, palette
 from .conftest import GROUP, INTEGRATION, ZONE_ID
 
 
@@ -542,11 +542,11 @@ async def test_legacy_color_preset_migrates_once_on_load(
 
 
 @pytest.mark.usefixtures("zha", "group_device")
-async def test_effect_settings_pruned_when_effect_removed_in_set_zone_scenes_and_options_flow(
+async def test_effect_settings_pruned_when_effect_removed_in_set_zone_scenes(
     hass: HomeAssistant,
     make_entry: Callable[..., MockConfigEntry],
 ) -> None:
-    """Removing an effect preset prunes saved effect_settings in both WS and options flow paths."""
+    """Removing an effect preset prunes its saved effect_settings."""
     test_entry = make_entry(
         palettes=[],
         effects=["candle", "fire:2"],
@@ -562,14 +562,8 @@ async def test_effect_settings_pruned_when_effect_removed_in_set_zone_scenes_and
     await manager.async_set_zone_scenes(ZONE_ID, ["fire:2", "relax"])
     assert set(manager.zones[ZONE_ID].effect_settings) == {"fire:2"}
 
-    # Remove remaining effect via config flow zone_scenes step and save options flow.
-    flow = await open_zone_flow(hass, test_entry, "zone_scenes")
-    flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"scenes": ["relax"]})
-    flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"next_step_id": "save"}
-    )
-    await hass.async_block_till_done()
-    assert test_entry.runtime_data.zones[ZONE_ID].effect_settings == {}
+    await manager.async_set_zone_scenes(ZONE_ID, ["relax"])
+    assert manager.zones[ZONE_ID].effect_settings == {}
     assert "effect_settings" not in test_entry.options[CONF_ZONES][0]
 
 

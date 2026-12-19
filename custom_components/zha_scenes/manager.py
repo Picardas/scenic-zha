@@ -356,7 +356,6 @@ class ZhaScenesManager:
         # single-light zones dropped by the room sync, whose lamps still hold their scenes
         self._dropped_light_zones: list[ZoneConfig] = []
         self._sync_rooms(async_find_rooms(hass, self.zones.keys()))
-        self._corrections: dict[str, int] = entry.options.get(CONF_CORRECTIONS, {})
         self._names = names
         self._store = store
         self._cache = SceneCache(data, self._schedule_save)
@@ -385,6 +384,7 @@ class ZhaScenesManager:
         self._dashboard_added, self._dashboard_layouts, self._room_order = parse_dashboard_store(
             data.get(STORE_KEY_DASHBOARD), self.zones
         )
+        self._migrate_use_dashboard()
         self._dashboard_automations: list[dict[str, Any]] = parse_dashboard_automations(
             data.get(STORE_KEY_DASHBOARD)
         )
@@ -469,6 +469,19 @@ class ZhaScenesManager:
             and self.hass.config_entries.async_get_entry(self._entry.entry_id) is self._entry
         ):
             self._persist_zones()
+
+    @callback
+    def _migrate_use_dashboard(self) -> None:
+        """Drop the legacy `use_dashboard` option; turned off, it keeps the dashboard unadded."""
+        if CONF_USE_DASHBOARD not in self._entry.options:
+            return
+        if not self._entry.options[CONF_USE_DASHBOARD] and not self._dashboard_added:
+            self._dashboard_added = True
+            self._schedule_save()
+        if self.hass.config_entries.async_get_entry(self._entry.entry_id) is self._entry:
+            options = dict(self._entry.options)
+            del options[CONF_USE_DASHBOARD]
+            self.hass.config_entries.async_update_entry(self._entry, options=options)
 
     @callback
     def _sync_rooms(self, scan: tuple[dict[str, ZoneConfig], frozenset[str]] | None) -> None:
@@ -601,11 +614,6 @@ class ZhaScenesManager:
         return async_zone_plugs(self.hass, zone)
 
     @property
-    def use_dashboard(self) -> bool:
-        """Return whether the integration should add its Lights dashboard."""
-        return bool(self._entry.options.get(CONF_USE_DASHBOARD, True))
-
-    @property
     def dashboard_added(self) -> bool:
         """Return whether the Lights dashboard has already been claimed."""
         return self._dashboard_added
@@ -636,7 +644,7 @@ class ZhaScenesManager:
                 self._dashboard_added = False
                 self._schedule_save()
             return False
-        claimed = self.use_dashboard and not self._dashboard_added
+        claimed = not self._dashboard_added
         if claimed:
             self._dashboard_added = True
             self._schedule_save()
@@ -644,7 +652,7 @@ class ZhaScenesManager:
 
     @callback
     def reset_dashboard_added(self) -> None:
-        """Clear the dashboard-added flag so re-enabling the option can add it again."""
+        """Clear the dashboard-added flag so the dashboard can be added again."""
         if self._dashboard_added:
             self._dashboard_added = False
             self._schedule_save()
@@ -1402,6 +1410,12 @@ class ZhaScenesManager:
                 lamps = []
             await self._async_stop_tracked_effect_lamps(zone_id, lamps)
             await self._async_restore_lamp_states(zone, snapshot.lamp_states, context)
+
+    @callback
+    def set_zone_clusters(self, zone_id: str, clusters: list[list[str]]) -> None:
+        """Set the matched lights of a zone and save; start colours are worked out at each start."""
+        self.zones[zone_id].clusters = clusters
+        self._persist_zones()
 
     @callback
     def _persist_zones(self) -> None:
@@ -3027,7 +3041,7 @@ class ZhaScenesManager:
         mireds = None
         if lamp.max_mireds is not None:
             mireds = scene.mireds
-            if (kelvin := self._corrections.get(lamp.ieee)) is not None:
+            if (kelvin := self._entry.options.get(CONF_CORRECTIONS, {}).get(lamp.ieee)) is not None:
                 mireds = corrected_mireds(mireds, lamp.max_mireds, 1_000_000 / kelvin)
         return StaticSceneContent(level, mireds)
 

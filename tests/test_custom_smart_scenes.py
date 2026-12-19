@@ -13,7 +13,6 @@ from homeassistant.components import websocket_api
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.const import SERVICE_TURN_ON, STATE_OFF
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -24,7 +23,6 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from custom_components.zha_scenes.builtin import SMART_SCENES, STANDARD_SCENES
-from custom_components.zha_scenes.config_flow import CONF_PALETTES
 from custom_components.zha_scenes.const import (
     CONF_ZONES,
     DOMAIN,
@@ -1002,15 +1000,15 @@ async def test_edit_active_custom_smart_scene_reschedules_and_tolerates_lamp_err
         ) + timedelta(hours=14, minutes=1)
 
 
-# ---- Zone operations, reset preservation & config_flow compatibility --------
+# ---- Zone operations, reset preservation --------
 
 
-async def test_set_reset_zone_scenes_and_config_flow_with_custom_smart_scenes(
+async def test_set_and_reset_zone_scenes_with_custom_smart_scenes(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     ws_clients: dict[str, Any],
 ) -> None:
-    """Custom smart scenes partition cleanly, keep stored scene IDs, survive reset & options."""
+    """Custom smart scenes partition cleanly, keep stored scene IDs, survive reset."""
     manager: ZhaScenesManager = loaded.runtime_data
     zone = manager.zones[ZONE_ID]
     admin = ws_clients["admin"]
@@ -1049,54 +1047,11 @@ async def test_set_reset_zone_scenes_and_config_flow_with_custom_smart_scenes(
     assert zone.standard_scenes == []
     assert zone.palettes == ["custom:a"]
 
-    # Config flow: zone with ONLY custom smart scenes hides edit_smart_scene (no KeyError).
-    flow = await hass.config_entries.options.async_init(loaded.entry_id)
-    flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"next_step_id": "edit_zone"}
-    )
-    flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"zone": ZONE_ID})
-    assert flow["type"] is FlowResultType.MENU
-    assert "edit_smart_scene" not in flow["menu_options"]
-
     # reset_zone_scenes preserves custom smart scenes alongside custom palettes.
     reset = await _send(admin, type=f"{DOMAIN}/reset_zone_scenes", zone_id=ZONE_ID)
     assert _error(reset) is None
     assert zone.smart_scenes == ["natural_light", a_key, z_key]
     assert zone.palettes == ["custom:a"]
-
-    # Config flow: zone with built-in + custom smart scenes only offers built-in in edit_smart_scene
-    # and keeps custom smart scenes selected in zone_scenes.
-    flow2 = await hass.config_entries.options.async_init(loaded.entry_id)
-    flow2 = await hass.config_entries.options.async_configure(
-        flow2["flow_id"], {"next_step_id": "edit_zone"}
-    )
-    flow2 = await hass.config_entries.options.async_configure(flow2["flow_id"], {"zone": ZONE_ID})
-    assert "edit_smart_scene" in flow2["menu_options"]
-
-    edit_smart = await hass.config_entries.options.async_configure(
-        flow2["flow_id"], {"next_step_id": "edit_smart_scene"}
-    )
-    assert edit_smart["type"] is FlowResultType.FORM
-    selector_cfg = edit_smart["data_schema"].schema["scene"].config
-    assert [opt["value"] for opt in selector_cfg["options"]] == ["natural_light"]
-
-    # Options flow zone_scenes keeps custom smart scenes pre-selected.
-    flow3 = await hass.config_entries.options.async_init(loaded.entry_id)
-    flow3 = await hass.config_entries.options.async_configure(
-        flow3["flow_id"], {"next_step_id": "edit_zone"}
-    )
-    flow3 = await hass.config_entries.options.async_configure(flow3["flow_id"], {"zone": ZONE_ID})
-    zone_scenes_step = await hass.config_entries.options.async_configure(
-        flow3["flow_id"], {"next_step_id": "zone_scenes"}
-    )
-    assert zone_scenes_step["type"] is FlowResultType.FORM
-    scenes_key = next(
-        key
-        for key in zone_scenes_step["data_schema"].schema
-        if getattr(key, "schema", None) == "scenes"
-    )
-    suggested = scenes_key.description["suggested_value"]
-    assert ["natural_light", a_key, z_key] == suggested[:3]
 
 
 # ---- Regression & mutant-pinning tests (Round 2) ----------------------------
@@ -1458,14 +1413,15 @@ async def test_unload_under_lock_skips_save_refresh_and_delete_dispatch(
     assert dashboard_signals == []
 
 
-async def test_transport_scene_id_protection_and_options_flow_guards(
+async def test_transport_scene_id_protection(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     transport: FakeTransport,
     ws_clients: dict[str, Any],
 ) -> None:
-    """WS/options scene cleanup and palette deletion guard respect custom smart scenes."""
+    """Scene cleanup on lamps respects scene ids used by custom smart scenes."""
     admin = ws_clients["admin"]
+    manager: ZhaScenesManager = loaded.runtime_data
     # Create custom smart scene using standard scenes `concentrate` and `rest` + palette `custom:b`.
     created = await _send(
         admin,
@@ -1514,7 +1470,7 @@ async def test_transport_scene_id_protection_and_options_flow_guards(
     )
     assert remove_scene_payload(GROUP, STANDARD_SCENES["rest"].scene_id) not in remove_payloads
 
-    # Re-add bright & rest, then drop ONLY `bright` vs dropping `key` through options-flow save.
+    # Re-add bright & rest, then drop ONLY `bright` vs dropping `key`.
     assert (
         _error(
             await _send(
@@ -1527,20 +1483,7 @@ async def test_transport_scene_id_protection_and_options_flow_guards(
         is None
     )
     transport.clear()
-    flow = await hass.config_entries.options.async_init(loaded.entry_id)
-    flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"next_step_id": "edit_zone"}
-    )
-    flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"zone": ZONE_ID})
-    flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"next_step_id": "zone_scenes"}
-    )
-    # Keep `key`, drop `bright` via options flow -> concentrate/rest must NOT be removed from lamps.
-    await hass.config_entries.options.async_configure(flow["flow_id"], {"scenes": [key]})
-    saved1 = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"next_step_id": "save"}
-    )
-    assert saved1["type"] is FlowResultType.CREATE_ENTRY
+    await manager.async_set_zone_scenes(ZONE_ID, [key])
     await hass.async_block_till_done()
     remove_payloads_cf = {
         payload for _, cmd, payload in transport.requests if cmd == CMD_REMOVE_SCENE
@@ -1552,21 +1495,9 @@ async def test_transport_scene_id_protection_and_options_flow_guards(
     )
     assert remove_scene_payload(GROUP, STANDARD_SCENES["rest"].scene_id) not in remove_payloads_cf
 
-    # Now drop `key` via options flow -> concentrate and rest MUST be removed from lamps.
+    # Now drop `key` -> concentrate and rest MUST be removed from lamps.
     transport.clear()
-    flow2 = await hass.config_entries.options.async_init(loaded.entry_id)
-    flow2 = await hass.config_entries.options.async_configure(
-        flow2["flow_id"], {"next_step_id": "edit_zone"}
-    )
-    flow2 = await hass.config_entries.options.async_configure(flow2["flow_id"], {"zone": ZONE_ID})
-    flow2 = await hass.config_entries.options.async_configure(
-        flow2["flow_id"], {"next_step_id": "zone_scenes"}
-    )
-    await hass.config_entries.options.async_configure(flow2["flow_id"], {"scenes": ["relax"]})
-    saved2 = await hass.config_entries.options.async_configure(
-        flow2["flow_id"], {"next_step_id": "save"}
-    )
-    assert saved2["type"] is FlowResultType.CREATE_ENTRY
+    await manager.async_set_zone_scenes(ZONE_ID, ["relax"])
     await hass.async_block_till_done()
     remove_payloads_cf2 = {
         payload for _, cmd, payload in transport.requests if cmd == CMD_REMOVE_SCENE
@@ -1575,15 +1506,3 @@ async def test_transport_scene_id_protection_and_options_flow_guards(
         remove_scene_payload(GROUP, STANDARD_SCENES["concentrate"].scene_id) in remove_payloads_cf2
     )
     assert remove_scene_payload(GROUP, STANDARD_SCENES["rest"].scene_id) in remove_payloads_cf2
-
-    # Options-flow remove_palettes blocks deleting `custom:b` while smart scene uses it.
-    flow3 = await hass.config_entries.options.async_init(loaded.entry_id)
-    rem_form = await hass.config_entries.options.async_configure(
-        flow3["flow_id"], {"next_step_id": "remove_palettes"}
-    )
-    assert rem_form["type"] is FlowResultType.FORM
-    blocked = await hass.config_entries.options.async_configure(
-        flow3["flow_id"], {CONF_PALETTES: ["custom:b"]}
-    )
-    assert blocked["type"] is FlowResultType.FORM
-    assert blocked["errors"] == {CONF_PALETTES: ERR_SCENE_IN_USE}

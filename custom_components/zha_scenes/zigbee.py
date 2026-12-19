@@ -429,13 +429,6 @@ def async_zone_plugs(hass: HomeAssistant, zone: ZoneConfig) -> list[str]:
 
 
 @callback
-def async_group_name(hass: HomeAssistant, group_id: int) -> str | None:
-    """Return the name of a ZHA group."""
-    group = _gateway_proxy(hass).gateway.groups.get(group_id)
-    return group.name if group else None
-
-
-@callback
 def async_find_rooms(
     hass: HomeAssistant, stored: AbstractSet[str] = frozenset()
 ) -> tuple[dict[str, ZoneConfig], frozenset[str]] | None:

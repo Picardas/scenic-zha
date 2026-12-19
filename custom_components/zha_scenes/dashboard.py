@@ -1854,7 +1854,7 @@ def _build_config(hass: HomeAssistant, manager: ZhaScenesManager) -> dict[str, A
         for info in resolved
     ]
     return {
-        "add_dashboard": manager.use_dashboard and not manager.dashboard_added,
+        "add_dashboard": not manager.dashboard_added,
         "zones": zones_payload,
     }
 

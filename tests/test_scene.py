@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock
 
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 import probatio
@@ -377,22 +376,8 @@ async def test_scene_exposes_unrecorded_scene_key(
 
 
 async def _choose(hass: HomeAssistant, entry: MockConfigEntry, scenes: list[str]) -> None:
-    """Choose the scenes the zone offers in the options flow and save the zone."""
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "edit_zone"}
-    )
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"zone": ZONE_ID})
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "zone_scenes"}
-    )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"scenes": scenes}
-    )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "save"}
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
+    """Choose the scenes the zone offers."""
+    await entry.runtime_data.async_set_zone_scenes(ZONE_ID, scenes)
     await hass.async_block_till_done()
 
 

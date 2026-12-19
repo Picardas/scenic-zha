@@ -40,10 +40,11 @@ with another Signify Scenes command (`0x02`) that carries on, level, transition 
   Glisten, Sparkle, Underwater, Cosmos, Sunbeam, Enchant, Prism, Opal), each with a default brightness and
   1 to 4 Bridge-captured colour presets (CIE xy or colour temperature in mired). A zone offers the ones
   chosen for it (`ZoneConfig.effects`, empty by default and omitted when empty).
-- **Zone**: a ZHA group. A start is one groupcast to the group, so all lamps start at the same moment. A
-  zone can also be a single ZHA light (ZHA makes no group light for a group of one): its starts are unicasts
-  to the lamp, and it has no clusters. A zone offers the standard scenes and palettes chosen for it, and
-  its saved scenes.
+- **Zone** (a room in the app): found from ZHA, never made by hand. It is a ZHA group with a light group
+  entity, and its id is the group id. A start is one groupcast to the group, so all lamps start at the same
+  moment. A zone can also be a single ZHA light that is in no room group: its id is the lamp's IEEE, its
+  starts are unicasts to the lamp, and it has no clusters. A zone offers the standard scenes and palettes
+  chosen for it, and its saved scenes.
 - **Cluster**: lamps of a zone that must share a start colour, for example a pair of lamps on both sides
   of a door. Every other lamp is a cluster of its own.
 
@@ -64,8 +65,8 @@ custom_components/zha_scenes/
                       and their translated names
   models.py           palettes, smart/standard/saved scenes, Hue effects, zones, zone records, lamps,
                       stdlib-only (no Home Assistant or zigpy imports)
-  config_flow.py      setup and the options flow for palettes, zones and their scenes, clusters and lamp
-                      corrections
+  config_flow.py      setup and the options flow (Configure): default scenes, matched lights, light
+                      corrections, adding the dashboard
   scene.py            one scene entity per smart/standard/saved scene, effect and palette offered
   select.py           one select entity per zone
   sensor.py           hub enum catalog sensors (`sensor.zha_scenes_scenes` for routine pickers and
@@ -88,6 +89,19 @@ Dependencies point inwards: `protocol` and `models` are stdlib-only (no Home Ass
 `schedule` imports only `models`, `dashboard_store` holds layout and automation store parsing outside the
 WebSocket layer, `engine` only knows `protocol` and `models`, `zigbee` is the only module that touches ZHA
 and zigpy, and `manager` wires them together.
+
+## Rooms
+
+Rooms are not edited. `zigbee.async_find_rooms` finds them: each ZHA group with a light group entity (two or
+more lights) is a room, and each light in no room group is a room of its own. A group that holds all the
+lights of another room group is the Whole House: it stays a room, but lights only in it are rooms of their
+own. `ZhaScenesManager._sync_rooms` merges them into `zones` at every setup through `merge_rooms`: a found
+room keeps its data, and any other zone is dropped, hand-made ones included, with its saved scenes. The scan
+also returns the `known` set: the groups and lights ZHA has, found or not. A room in `known` that is not
+found yet is kept, because its Home Assistant entity may still be loading at startup. Without it a restart
+would drop the room and its saved scenes. `async_listen_room_changes` watches ZHA group and device changes and
+light entities added to or removed from the registry. Five seconds after the last one, `async_check_rooms`
+reloads the entry if the rooms no longer fit `zones`.
 
 ## Entities
 
@@ -283,8 +297,8 @@ Fixed slots stay in `00:00` chronological order, solar slots use `after_slot` (o
 anchor when added without one), redundant overrides equal to `SMART_SCENES[key]` are dropped and
 `reset_smart_scene` restores defaults. Unticking a smart scene prunes its override; delete guards
 (`scene_in_use`) block removing custom palettes or saved scenes referenced by an offered smart scene's
-custom schedule, `_stored_scene_ids` retains referenced standard scenes in the lamps and `OptionsFlowWithReload`
-+ `restore_zone`'s deferred catch-up applies edits to an active smart scene automatically.
+custom schedule, `_stored_scene_ids` retains referenced standard scenes in the lamps and
+`restore_zone`'s deferred catch-up applies edits to an active smart scene automatically.
 
 Scenes in use: `routines.scene_users` names the Hue Dimmer or Tap Dial automations (and, for delete or
 rename, the four scene-using routines) that use a scene. `dashboard._refuse_in_use` turns that into
@@ -390,8 +404,9 @@ zone's brightness and transition.
 
 ### Lamp correction
 
-Some LED controllers assume warmer LEDs than the strip has, so warm whites look too cold. The options take
-per lamp the warmest white it really shows, in Kelvin (`corrections` in the entry options, by IEEE). It
+Some LED controllers assume warmer LEDs than the strip has, so warm whites look too cold. Configure takes
+per lamp the warmest white it really shows, in Kelvin (`corrections` in the entry options, by IEEE). The
+manager reads it live from the options, so a change needs no reload. It
 only changes the colour temperature of the standard scenes on that lamp (colour lamps still store their xy
 colour for `Nightlight` and `Rest`). With W that white and M the lamp's
 warmest setting (ZHA's `max_mireds`), both in mired, and the pivot P = 300 mired, a colour temperature m
@@ -496,8 +511,10 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   (`EffectScene` records with `key`, `base`, `xy`/`mireds`, `brightness`, `speed`, `name`). On load,
   `ZhaScenesManager` performs a one-time migration of any legacy `effect_settings[base].color_preset >= 2`
   into `<base>:<N>` entries in `zone.effects` with the migrated speed before dropping `color_preset`. The
-  `use_dashboard` entry option (`CONF_USE_DASHBOARD`, default `True`) toggles auto-creation; toggling off
-  calls `reset_dashboard_added()`.
+  legacy `use_dashboard` entry option is removed on load by `_migrate_use_dashboard`: when it was off, the
+  dashboard stays unadded (`added` is set). Configure's **Add Lights Dashboard** is shown only when `added`
+  is set and the dashboard is gone; it calls `reset_dashboard_added()`, and the frontend loader then adds
+  the dashboard on the next page load.
 - **Umbrella detection:** a ZHA group zone is marked `umbrella: True` when it has at least 2 lamps
   spanning 2 or more distinct non-null areas, or its non-empty lamp IEEE set strictly contains another
   configured zone's non-empty IEEE set. Sole zones in an area inherit the area's name and icon.

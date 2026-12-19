@@ -13,7 +13,6 @@ from homeassistant.auth.models import Credentials
 from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.setup import async_setup_component
@@ -181,31 +180,6 @@ def schema_field(schema: Any, key: str) -> Any:
     """Return the field validator for `key` from a Voluptuous schema or flow result dict."""
     resolved = schema["data_schema"] if isinstance(schema, Mapping) else schema
     return next(value for marker, value in resolved.schema.items() if marker == key)
-
-
-async def open_zone_flow(
-    hass: HomeAssistant,
-    entry: MockConfigEntry,
-    step: str | None = None,
-    *,
-    zone_id: str | None = None,
-) -> Any:
-    """Open the options flow for a zone, optionally advancing to `step`."""
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["type"] is FlowResultType.MENU
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "edit_zone"}
-    )
-    if zone_id is None:
-        first_zone = entry.options[CONF_ZONES][0]
-        group_id = first_zone.get("group_id")
-        zone_id = str(group_id) if group_id is not None else first_zone["ieee"]
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"zone": zone_id})
-    if step is None:
-        return result
-    return await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": step}
-    )
 
 
 async def setup_blueprint_automations(

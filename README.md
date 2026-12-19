@@ -68,51 +68,41 @@ configuration and restart Home Assistant.
 ## Getting started
 
 1. Go to **Settings > Devices & services > Add integration** and pick **ZHA Scenes**.
-2. Select **Configure** on ZHA Scenes, then **Add a room**. A room is a ZHA group whose lights change
-   scene together, or a single ZHA light.
-3. Choose the scenes the room offers and select **Save**. A new room has all ten standard scenes; add the
-   dynamic scenes you like. Existing rooms that saved a standard scenes list keep it and can opt into
-   **Daylight bright** under **Edit a room > Choose the scenes**.
-4. Start a scene with the room's **Scene** select, or with its scene entities from a dashboard, an
-   automation or a voice assistant. Use the room's **Dynamic playback** switch to choose whether
-   dynamic scenes animate or recall their start colours statically.
+2. Rooms appear by themselves. Each ZHA group with two or more lights is a room. Each light that is in no
+   room group is a room of its own. A group that holds all the lights of another room is the Whole House:
+   it stays a room, but lights only in it are rooms of their own. Make groups in ZHA to make rooms.
+3. Choose and start scenes on the **Lights** dashboard. You can also use a room's **Scene** select, or its
+   scene entities in an automation or a voice assistant. Use the room's **Dynamic playback** switch to
+   choose whether dynamic scenes animate or recall their start colours statically.
 
 The first start of a scene stores it in the lamps, which takes a moment. After that it starts right
 away.
 
-## Managing a room
+Rooms follow ZHA. When you change a ZHA group or light, ZHA Scenes reloads after 5 seconds and updates its
+rooms. A room that is still found keeps its scenes. A room that is gone is removed with its saved scenes.
 
-Select **Configure > Edit a room**, make your changes and select **Save**:
+## Configure
 
-- **Choose the scenes:** untick the standard scenes a room never uses, and add or remove 24hr scenes,
-  Hue effects or dynamic scenes. Standard scenes you untick are also removed from the lamps when you save
-  the room (unless still referenced by an enabled 24hr scene). Here you also choose whether to
-  **Clear scene on manual change** (on by default, see below).
-- **Save lights as a scene:** set the lights the way you like first. Every lamp keeps its
-  on or off state, brightness and colour. Rename, update or delete it later with **Edit a saved scene**
-  (saved scenes and custom dynamic scenes referenced by a customized 24hr scene cannot be deleted
-  until repointed or reset).
-- **Edit a 24hr scene:** available when a room offers at least one 24hr scene. Customize the fade
-  duration (0 to 1800 seconds, shorter than the smallest gap between timed steps), edit, add or remove
-  fixed-time and sunrise/sunset steps targeting standard, saved or dynamic scenes (minimum two steps), or
-  reset back to the built-in Hue default. Saving changes while a 24hr scene is running reloads the
-  integration and automatically catches up if the active step changed.
-- **Matched lights:** lamps that always share the same colour in a dynamic scene, for example the two lamps on
-  either side of a door.
+Select **Configure** on ZHA Scenes. Scenes are not set here: choose, save, edit and make them on the
+dashboard. Every screen saves when you select **Submit** and goes back.
 
-In the main **Configure** menu:
-
-- **Custom scenes:** make a static or dynamic scene from your own colours, or build a 24hr scene, and optionally assign it across multiple rooms at once.
-- **Default scenes:** choose which 24hr scenes, standard scenes, Hue effects and dynamic scenes newly added or reset rooms offer by default, change their default order, or reset to app defaults.
-- **Lamp correction:** some LED controllers show warm white colder than asked. Enter the warmest white
+- **Default Scenes:** the scenes new rooms start with.
+  - **Edit Default Scenes:** choose the 24hr scenes, standard scenes, Hue effects and dynamic scenes, and
+    their order.
+  - **Reset a Room:** give one room the default scenes again.
+  - **Reset to App Defaults:** put the default scenes back to those of the app.
+- **Matched Lights:** pick a room, then the lights that always share the same colour in a dynamic scene,
+  for example the two lamps on either side of a door.
+- **Light Correction:** some LED controllers show warm white colder than asked. Enter the warmest white
   such a light really shows, and the colour-temperature standard scenes look right on it.
-- **Dashboard:** control whether ZHA Scenes adds the **Lights** dashboard to the sidebar for admins.
+- **Add Lights Dashboard:** shown only when the **Lights** dashboard was added and then deleted. Select it
+  to add the dashboard again. It appears the next time the page loads.
 
 ## Lights dashboard
 
-When ZHA Scenes is set up (with **Add Lights dashboard** enabled in **Configure > Dashboard**), an
-administrator opening Home Assistant automatically gets a **Lights** dashboard in the sidebar (at
-`/lights`, or `/zha-scenes-lights` if another panel or dashboard already uses `lights`):
+When ZHA Scenes is set up, an administrator opening Home Assistant automatically gets a **Lights**
+dashboard in the sidebar (at `/lights`, or `/zha-scenes-lights` if another panel or dashboard already
+uses `lights`):
 
 - **Umbrella and room blocks:** umbrella zones (ZHA groups spanning multiple areas or strictly containing
   another zone's lights) pin to the top of the view without inline sub-lights. Multi-lamp rooms expand to
@@ -145,8 +135,7 @@ administrator opening Home Assistant automatically gets a **Lights** dashboard i
 - **Light card for any dashboard:** add the **ZHA Scenes light** card (`custom:zha-scenes-light-card`) from
   the Lovelace card picker to place a single room's bar, sub-lights and scene grid on any view.
 
-Deleting the sidebar dashboard keeps it deleted; turn **Configure > Dashboard** off and on again to
-add it back.
+Deleting the sidebar dashboard keeps it deleted; use **Configure > Add Lights Dashboard** to add it back.
 
 ## Automations
 

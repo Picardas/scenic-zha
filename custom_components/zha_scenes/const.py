@@ -11,6 +11,7 @@ CONF_ZONES: Final = "zones"
 CONF_DEFAULT_SCENES: Final = "default_scenes"
 # per lamp IEEE, the warmest white in Kelvin the lamp really shows
 CONF_CORRECTIONS: Final = "corrections"
+# legacy option, read only by the manager's migration
 CONF_USE_DASHBOARD: Final = "use_dashboard"
 
 ATTR_COLOR_PRESET: Final = "color_preset"

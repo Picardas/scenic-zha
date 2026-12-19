@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import Mock, patch
 
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
@@ -1007,10 +1007,8 @@ async def test_subscribe_pushes_on_inactive_smart_scene_boundary(
             assert slot["slot_label"] == "Energize"
 
 
-async def test_claim_dashboard_and_options_toggle(
-    hass: HomeAssistant, loaded: MockConfigEntry
-) -> None:
-    """Claiming, double-claiming, releasing, and toggling options dashboard reset."""
+async def test_claim_and_add_lights_dashboard(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
+    """Claiming, double-claiming, releasing, and adding the dashboard again from the options."""
     assert _last_result(call_ws(hass, dashboard.websocket_config))["add_dashboard"] is True
 
     # First claim succeeds.
@@ -1028,38 +1026,33 @@ async def test_claim_dashboard_and_options_toggle(
     assert _last_result(call_ws(hass, dashboard.websocket_claim_dashboard)) == {"claimed": True}
     assert loaded.runtime_data.dashboard_added is True
 
-    # Turning dashboard off via options flow resets dashboard_added and reloads.
-    flow = await hass.config_entries.options.async_init(loaded.entry_id)
+    # The options offer to add the dashboard only when it was added and is missing.
+    for exists, offered in ((True, False), (False, True)):
+        with patch(f"{INTEGRATION}.config_flow._async_dashboard_exists", return_value=exists):
+            flow = await hass.config_entries.options.async_init(loaded.entry_id)
+        assert ("add_dashboard" in flow["menu_options"]) is offered
     flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"next_step_id": "dashboard"}
-    )
-    assert flow["type"] is FlowResultType.FORM
-    assert flow["step_id"] == "dashboard"
-    flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {CONF_USE_DASHBOARD: False}
-    )
-    assert flow["type"] is FlowResultType.CREATE_ENTRY
-    await hass.async_block_till_done()
-
-    assert loaded.runtime_data.use_dashboard is False
-    assert loaded.runtime_data.dashboard_added is False
-    assert _last_result(call_ws(hass, dashboard.websocket_config))["add_dashboard"] is False
-    assert _last_result(call_ws(hass, dashboard.websocket_claim_dashboard)) == {"claimed": False}
-
-    # Turning dashboard back on makes add_dashboard True again.
-    flow = await hass.config_entries.options.async_init(loaded.entry_id)
-    flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"next_step_id": "dashboard"}
+        flow["flow_id"], {"next_step_id": "add_dashboard"}
     )
     flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {CONF_USE_DASHBOARD: True}
+        flow["flow_id"], {"next_step_id": "confirm_add_dashboard"}
     )
-    assert flow["type"] is FlowResultType.CREATE_ENTRY
-    await hass.async_block_till_done()
-
-    assert loaded.runtime_data.use_dashboard is True
+    assert flow["step_id"] == "init"
     assert loaded.runtime_data.dashboard_added is False
     assert _last_result(call_ws(hass, dashboard.websocket_config))["add_dashboard"] is True
+
+
+async def test_use_dashboard_option_migrates(
+    hass: HomeAssistant,
+    make_entry: Callable[..., MockConfigEntry],
+    zha: None,
+    group_device: dr.DeviceEntry,
+) -> None:
+    """The removed `use_dashboard: False` option is dropped and keeps the dashboard unadded."""
+    entry = make_entry(options={CONF_USE_DASHBOARD: False})
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    assert CONF_USE_DASHBOARD not in entry.options
+    assert entry.runtime_data.dashboard_added is True
 
 
 async def test_dashboard_store_roundtrip_and_pruning(

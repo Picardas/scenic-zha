@@ -587,7 +587,7 @@ class CapturedScene:
 @dataclass(slots=True)
 class ZoneConfig:
     """
-    A zone: a ZHA group whose lamps play palettes together, or a single ZHA light.
+    A room found from ZHA: a ZHA group whose lamps play scenes together, or a single ZHA light.
 
     :param group_id: Zigbee group id of the ZHA group, None for a single light.
     :param entity_id: Entity registry id of the ZHA group light or of the single light.
@@ -777,14 +777,6 @@ def valid_smart_transition(transition: int, slots: Sequence[SmartSceneSlot]) -> 
         return False
     min_gap = min_fixed_gap_seconds(slots)
     return min_gap is None or transition < min_gap
-
-
-def max_valid_smart_transition(slots: Sequence[SmartSceneSlot]) -> int:
-    """Return the highest valid transition duration in seconds for `slots`."""
-    min_gap = min_fixed_gap_seconds(slots)
-    if min_gap is None:
-        return MAX_SMART_TRANSITION
-    return max(0, min(MAX_SMART_TRANSITION, min_gap - 1))
 
 
 def has_fixed_time_slot(slots: Sequence[SmartSceneSlot]) -> bool:
