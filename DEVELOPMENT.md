@@ -94,10 +94,10 @@ and zigpy, and `manager` wires them together.
 
 Rooms are not edited. `zigbee.async_find_rooms` finds them: each ZHA group with a light group entity (two or
 more lights) is a room, and each light in no room group is a room of its own. A group that holds all the
-lights of another room group is the Whole House: it stays a room, but lights only in it are rooms of their
-own. `ZhaScenesManager._sync_rooms` merges them into `zones` at every setup through `merge_rooms`: a found
-room keeps its data, and any other zone is dropped, hand-made ones included, with its saved scenes. The scan
-also returns the `known` set: the groups and lights ZHA has, found or not. A room in `known` that is not
+lights of another room group, or every light ZHA has, is the Whole House: it stays a room, but lights only
+in it are rooms of their own. `ZhaScenesManager._sync_rooms` merges them into `zones` at every setup
+through `merge_rooms`: a found room keeps its data, and any other zone is dropped, hand-made ones included,
+with its saved scenes. The scan also returns the `known` set: the groups and lights ZHA has, found or not. A room in `known` that is not
 found yet is kept, because its Home Assistant entity may still be loading at startup. Without it a restart
 would drop the room and its saved scenes. `async_listen_room_changes` watches ZHA group and device changes and
 light entities added to or removed from the registry. Five seconds after the last one, `async_check_rooms`

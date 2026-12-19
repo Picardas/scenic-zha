@@ -595,3 +595,11 @@ async def test_find_rooms(hass: HomeAssistant, entity_registry: er.EntityRegistr
         groups[7] = MagicMock(members=members(1), group_entities={})
         assert lamp(1).ieee not in async_find_rooms(hass)[1]
         assert lamp(1).ieee in async_find_rooms(hass, {"7"})[1]
+
+        # with no room groups, a group holding every light is a Whole House group
+        del groups[7], groups[GROUP]
+        assert lamp(1).ieee not in async_find_rooms(hass)[1]
+        groups[GROUP_TWO].members = members(1, 2, 3, 4)
+        found, known = async_find_rooms(hass)
+        assert str(GROUP_TWO) in found
+        assert {lamp(n).ieee for n in range(1, 5)} <= known

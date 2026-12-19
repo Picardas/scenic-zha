@@ -68,8 +68,9 @@ configuration and restart Home Assistant.
 
 1. Go to **Settings > Devices & services > Add integration** and pick **ZHA Scenes**.
 2. Rooms appear by themselves. Each ZHA group with two or more lights is a room. Each light that is in no
-   room group is a room of its own. A group that holds all the lights of another room is the Whole House:
-   it stays a room, but lights only in it are rooms of their own. Make groups in ZHA to make rooms.
+   room group is a room of its own. A group that holds all the lights of another room, or every light, is
+   the Whole House: it stays a room, but lights only in it are rooms of their own. Make groups in ZHA to
+   make rooms.
 3. Choose and start scenes on the **Lights** dashboard. You can also use a room's **Scene** select, or its
    scene entities in an automation or a voice assistant. Use the room's **Dynamic playback** switch to
    pause a running dynamic scene on its start colours and play it again.

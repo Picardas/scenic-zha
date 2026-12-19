@@ -59,6 +59,9 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+# a group holding every light is a Whole House group from this many lights
+_MIN_WHOLE_HOUSE_LIGHTS: Final = 2
+
 # manufacturer names of Signify lamps, as ZHA matches them for its Hue light
 SIGNIFY_MANUFACTURERS = frozenset({"Philips", "Signify Netherlands B.V."})
 # older Hue colour models limited to Gamut A or Gamut B rather than Hue's widest Gamut C
@@ -435,8 +438,9 @@ def async_find_rooms(
     """
     Find the rooms ZHA has: its light groups and the lights that are in no room group.
 
-    A group whose lights strictly contain those of another group is a Whole House group. It is
-    a room, but it does not count when deciding which lights are single rooms. Groups that have
+    A group whose lights strictly contain those of another group, or that holds every light ZHA
+    has (two or more), is a Whole House group. It is a room, but it does not count when deciding
+    which lights are single rooms. Groups that have
     lost their group light count for that when they are stored rooms, so a room losing a lamp
     does not turn the Whole House group into an ordinary room. The lamps of such a group are
     single rooms meanwhile. Other groups without a group light, like a stray one-lamp group,
@@ -469,17 +473,24 @@ def async_find_rooms(
         for group_id, ieees in group_lights.items()
         if ieees and (group_id in with_entity or str(group_id) in stored)
     }
-    grouped = {
-        ieee
-        for group_id, ieees in group_lights.items()
-        if group_id in with_entity and not any(ieees > other for other in group_lights.values())
-        for ieee in ieees
-    }
-    single_ieees = {
+    all_lights = {
         str(ieee)
         for ieee, device in gateway.devices.items()
         if any(isinstance(e, Light) for e in device.platform_entities.values())
-    } - grouped
+    }
+
+    def is_whole_house(ieees: set[str]) -> bool:
+        return any(ieees > other for other in group_lights.values()) or (
+            len(ieees) >= _MIN_WHOLE_HOUSE_LIGHTS and ieees >= all_lights
+        )
+
+    grouped = {
+        ieee
+        for group_id, ieees in group_lights.items()
+        if group_id in with_entity and not is_whole_house(ieees)
+        for ieee in ieees
+    }
+    single_ieees = all_lights - grouped
 
     registry = er.async_get(hass)
     zones: list[ZoneConfig] = []
