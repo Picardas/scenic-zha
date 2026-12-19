@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Coroutine, Iterable
+from collections.abc import Callable, Coroutine, Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime
 import functools
@@ -55,7 +55,10 @@ from .const import (
     MIN_PALETTE_COLORS,
     SIGNAL_DASHBOARD_UPDATED,
     SIGNAL_LIBRARY_UPDATED,
+    SIGNAL_PLAYBACK_UPDATED,
     SIGNAL_SMART_SCENE_SLOT,
+    SIGNAL_ZONE_ACTIVATED,
+    SIGNAL_ZONE_CLEARED,
 )
 from .dashboard_store import (
     AUTOMATION_CONTROL_DOMAINS,
@@ -172,14 +175,10 @@ SCENE_IDS = vol.All(
     vol.Length(max=MAX_SCENE_IDS),
     [vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH))],
 )
-SCENE_LAYOUT = vol.Any(
-    None,
-    {
-        vol.Required("order"): SCENE_IDS,
-        vol.Required("hidden"): SCENE_IDS,
-        vol.Optional("more"): SCENE_IDS,  # Ignored; the card still sends it.
-    },
-)
+SCENE_LAYOUT = {
+    vol.Required("order"): SCENE_IDS,
+    vol.Required("hidden"): SCENE_IDS,
+}
 
 
 def _strict_json_int(value: Any) -> int:  # noqa: ANN401
@@ -308,7 +307,8 @@ async def async_register(hass: HomeAssistant) -> None:
         websocket_set_automations,
         websocket_set_room_order,
         websocket_set_zone_scenes,
-        websocket_reset_zone_scenes,
+        websocket_start_lamp_scene,
+        websocket_set_playing,
         websocket_save_palette,
         websocket_delete_palette,
         websocket_save_smart_scene,
@@ -448,6 +448,7 @@ class _DashboardSubscription:
         self._global_unsubs: list[CALLBACK_TYPE] = [
             async_dispatcher_connect(hass, SIGNAL_DASHBOARD_UPDATED, self._rebind_and_send),
             async_dispatcher_connect(hass, SIGNAL_LIBRARY_UPDATED, self._rebind_and_send),
+            async_dispatcher_connect(hass, SIGNAL_PLAYBACK_UPDATED, self._send_current),
             async_dispatcher_connect(hass, SIGNAL_CONFIG_ENTRY_CHANGED, self._handle_entry_changed),
         ]
 
@@ -484,10 +485,9 @@ class _DashboardSubscription:
     def _bind_slots(self, manager: ZhaScenesManager) -> None:
         self._clear_slots()
         self._slot_unsubs.extend(
-            async_dispatcher_connect(
-                self._hass, SIGNAL_SMART_SCENE_SLOT.format(zone_id), self._send_current
-            )
+            async_dispatcher_connect(self._hass, signal.format(zone_id), self._send_current)
             for zone_id in manager.zones
+            for signal in (SIGNAL_SMART_SCENE_SLOT, SIGNAL_ZONE_ACTIVATED, SIGNAL_ZONE_CLEARED)
         )
 
     @callback
@@ -506,7 +506,7 @@ class _DashboardSubscription:
             self.send(current)
 
     @callback
-    def _send_current(self, _ignored: object = None) -> None:
+    def _send_current(self, *_ignored: object) -> None:
         if (current := _get_loaded_manager(self._hass)) is not None:
             self.send(current)
 
@@ -563,6 +563,7 @@ def websocket_claim_dashboard(
         vol.Required("scenes"): SCENE_LAYOUT,
     }
 )
+@websocket_api.require_admin
 @_with_manager
 def websocket_set_scenes(
     hass: HomeAssistant,
@@ -570,29 +571,21 @@ def websocket_set_scenes(
     msg: dict[str, Any],
     manager: ZhaScenesManager,
 ) -> None:
-    """Save or reset a zone's dashboard scene layout."""
-    if (zone := _controlled_zone(connection, manager, msg)) is None:
+    """Save a zone's dashboard scene layout."""
+    if (zone := _zone_or_error(connection, manager, msg)) is None:
         return
     zone_id = zone.zone_id
-    raw_scenes: dict[str, list[str]] | None = msg["scenes"]
+    raw_scenes: dict[str, list[str]] = msg["scenes"]
     valid_keys = {scene.key for scene in manager.zone_ordered_scenes(zone)}
-    if raw_scenes is not None and any(
-        scene_id not in valid_keys
-        for scene_id in (
-            *raw_scenes["order"],
-            *raw_scenes["hidden"],
-        )
+    if any(
+        scene_id not in valid_keys for scene_id in (*raw_scenes["order"], *raw_scenes["hidden"])
     ):
         connection.send_error(msg["id"], ERR_UNKNOWN_SCENE, "Unknown scene for this zone")
         return
-    if (
-        raw_scenes is not None
-        and zone_id not in manager.dashboard_layouts
-        and len(manager.dashboard_layouts) >= MAX_LAYOUTS
-    ):
+    if zone_id not in manager.dashboard_layouts and len(manager.dashboard_layouts) >= MAX_LAYOUTS:
         connection.send_error(msg["id"], ERR_TOO_MANY, "Too many saved layouts")
         return
-    normalized = None if raw_scenes is None else sanitize_scene_layout(raw_scenes, valid_keys)
+    normalized = sanitize_scene_layout(raw_scenes, valid_keys)
     manager.set_dashboard_layout(zone_id, normalized)
     connection.send_result(msg["id"])
 
@@ -658,6 +651,7 @@ def websocket_set_room_order(
         vol.Required("scenes"): SCENE_IDS,
     }
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 @_with_async_manager
 async def websocket_set_zone_scenes(
@@ -667,29 +661,16 @@ async def websocket_set_zone_scenes(
     manager: ZhaScenesManager,
 ) -> None:
     """Replace the library scenes offered by a zone, syncing entities, layout and lamps."""
-    if (zone := _controlled_zone(connection, manager, msg)) is None:
+    if (zone := _zone_or_error(connection, manager, msg)) is None:
         return
     chosen = list(dict.fromkeys(msg["scenes"]))
     if any(not manager.is_library_key(key) for key in chosen):
         connection.send_error(msg["id"], ERR_UNKNOWN_SCENE, "Scene not found")
         return
     chosen_set = set(chosen)
-    if not connection.user.is_admin and _has_unassigned_custom_scene(manager, chosen_set):
-        connection.send_error(
-            msg["id"],
-            websocket_api.ERR_UNAUTHORIZED,
-            "Only an admin can add this scene",
-        )
-        return
     old_keys = zone.offered_keys
     removed_keys = old_keys - chosen_set
-    if removed_keys and any(
-        slot.scene_key in removed_keys
-        for smart_key, schedule in zone.smart_scene_schedules.items()
-        if smart_key in chosen_set and smart_key in SMART_SCENES
-        for slot in schedule.slots
-    ):
-        connection.send_error(msg["id"], ERR_SCENE_IN_USE, "This scene is used in a 24hr scene")
+    if _refuse_in_24hr(connection, msg, zone, removed_keys, chosen_set):
         return
     if any(_refuse_in_use(connection, msg, manager, key, zone.zone_id) for key in removed_keys):
         return
@@ -697,25 +678,117 @@ async def websocket_set_zone_scenes(
     connection.send_result(msg["id"])
 
 
+@callback
+def _may_control_zone(
+    connection: websocket_api.ActiveConnection,
+    manager: ZhaScenesManager,
+    zone: ZoneConfig,
+) -> bool:
+    """Return whether the caller may control the zone's light or any resolved member lamp."""
+    user = connection.user
+    if user.is_admin:
+        return True
+    candidates: list[str] = []
+    if (light_entity_id := manager.zone_light_entity_id(zone)) is not None:
+        candidates.append(light_entity_id)
+    candidates.extend(lamp.entity_id for lamp in _safe_zone_lamps(manager, zone))
+    return any(
+        user.permissions.check_entity(entity_id, POLICY_CONTROL)
+        for entity_id in dict.fromkeys(candidates)
+    )
+
+
+def _lamp_scene_target(
+    connection: websocket_api.ActiveConnection,
+    manager: ZhaScenesManager,
+    msg: dict[str, Any],
+) -> ZoneConfig | None:
+    """Look up the room and check that the caller may control it and the light."""
+    if (zone := _zone_or_error(connection, manager, msg)) is None:
+        return None
+    user = connection.user
+    if not _may_control_zone(connection, manager, zone):
+        connection.send_error(
+            msg["id"], websocket_api.ERR_UNAUTHORIZED, "You can't control this room"
+        )
+        return None
+    if not user.is_admin and not user.permissions.check_entity(msg["entity_id"], POLICY_CONTROL):
+        connection.send_error(
+            msg["id"], websocket_api.ERR_UNAUTHORIZED, "You can't control this light"
+        )
+        return None
+    return zone
+
+
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): f"{DOMAIN}/reset_zone_scenes",
+        vol.Required("type"): f"{DOMAIN}/start_lamp_scene",
         vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+        vol.Required("entity_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+        vol.Required("scene_key"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
     }
 )
 @websocket_api.async_response
 @_with_async_manager
-async def websocket_reset_zone_scenes(
+async def websocket_start_lamp_scene(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
     manager: ZhaScenesManager,
 ) -> None:
-    """Reset a zone's built-in scenes and dashboard layout back to defaults."""
-    if (zone := _controlled_zone(connection, manager, msg)) is None:
+    """Start a scene on one light of a room as its Own Scene."""
+    if (zone := _lamp_scene_target(connection, manager, msg)) is None:
         return
-    await manager.async_reset_zone_scenes(zone.zone_id, context=connection.context(msg))
-    connection.send_result(msg["id"])
+    try:
+        await manager.async_start_lamp_scene(
+            zone.zone_id, msg["entity_id"], msg["scene_key"], context=connection.context(msg)
+        )
+    except KeyError:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
+    else:
+        connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_playing",
+        vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+        vol.Required("entity_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+        vol.Required("playing"): bool,
+    }
+)
+@websocket_api.async_response
+@_with_async_manager
+async def websocket_set_playing(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ZhaScenesManager,
+) -> None:
+    """Pause or play the moving Own Scene of one light."""
+    if (zone := _lamp_scene_target(connection, manager, msg)) is None:
+        return
+    try:
+        own_zone_id = manager.lamp_scene_zone_id(zone.zone_id, msg["entity_id"])
+        if own_zone_id not in (None, zone.zone_id) and not _may_control_zone(
+            connection, manager, manager.zones[own_zone_id]
+        ):
+            connection.send_error(
+                msg["id"], websocket_api.ERR_UNAUTHORIZED, "You can't control this room"
+            )
+            return
+        await manager.async_set_playing(
+            zone.zone_id,
+            msg["playing"],
+            entity_id=msg["entity_id"],
+            context=connection.context(msg),
+        )
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
+    else:
+        connection.send_result(msg["id"])
 
 
 def _effect_settings_target(
@@ -724,7 +797,7 @@ def _effect_settings_target(
     msg: dict[str, Any],
 ) -> EffectScene | None:
     """Validate target zone, permission and built-in effect membership, replying on error."""
-    if (zone := _controlled_zone(connection, manager, msg)) is None:
+    if (zone := _zone_or_error(connection, manager, msg)) is None:
         return None
     effect_key: str = msg["effect_key"]
     if (effect := BUILTIN_EFFECT_SCENES.get(effect_key)) is None or effect_key not in zone.effects:
@@ -742,6 +815,7 @@ def _effect_settings_target(
         vol.Optional("apply", default=False): bool,
     }
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 @_with_async_manager
 async def websocket_save_effect_settings(
@@ -814,8 +888,8 @@ def _custom_effect_target_and_access(
     manager: ZhaScenesManager,
     msg: dict[str, Any],
 ) -> tuple[ZoneConfig, EffectScene | None] | None:
-    """Validate target zone, optional existing custom effect, permissions and capacity."""
-    if (zone := _controlled_zone(connection, manager, msg, control=False)) is None:
+    """Validate target zone, optional existing custom effect and capacity."""
+    if (zone := _zone_or_error(connection, manager, msg)) is None:
         return None
     effect_key: str | None = msg.get("effect_key")
     existing: EffectScene | None = None
@@ -824,19 +898,6 @@ def _custom_effect_target_and_access(
         if existing is None or existing.source is not PaletteSource.CUSTOM:
             connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Effect not found")
             return None
-    apply_to_all: bool = msg["apply_to_all_zones"]
-    if not _may_modify_library_scene(connection, manager, zone, effect_key) or (
-        apply_to_all
-        and not all(
-            _may_control_zone(connection, manager, other) for other in manager.zones.values()
-        )
-    ):
-        connection.send_error(
-            msg["id"],
-            websocket_api.ERR_UNAUTHORIZED,
-            _unauthorized_library_message(connection, manager, zone),
-        )
-        return None
     if (
         effect_key is None
         and sum(1 for e in manager.effects.values() if e.source is PaletteSource.CUSTOM)
@@ -861,10 +922,7 @@ def _validate_save_custom_effect(
     if not name:
         connection.send_error(msg["id"], ERR_INVALID, "Give it a name.")
         return None
-    check_zones = _name_check_zones(
-        manager, zone, effect_key, apply_to_all=msg["apply_to_all_zones"]
-    )
-    if manager.is_name_taken(name, effect_key, check_zones):
+    if manager.is_name_taken(name, effect_key, manager.zones.values()):
         connection.send_error(msg["id"], ERR_NAME_TAKEN, "A scene with that name already exists")
         return None
     if (
@@ -912,9 +970,9 @@ def _validate_save_custom_effect(
         vol.Optional("rgb"): _RGB_SCHEMA,
         vol.Optional("kelvin"): vol.All(_strict_json_int, vol.Range(_MIN_KELVIN, _MAX_KELVIN)),
         vol.Optional("replaces"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
-        vol.Optional("apply_to_all_zones", default=False): bool,
     }
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 @_with_async_manager
 async def websocket_save_custom_effect(
@@ -932,7 +990,6 @@ async def websocket_save_custom_effect(
             zone.zone_id,
             new_effect,
             add_to_zone=is_new,
-            add_to_all_zones=msg["apply_to_all_zones"],
             replaces=msg.get("replaces"),
             context=connection.context(msg),
         )
@@ -949,6 +1006,7 @@ async def websocket_save_custom_effect(
         vol.Required("effect_key"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
     }
 )
+@websocket_api.require_admin
 @_with_manager
 def websocket_delete_custom_effect(
     hass: HomeAssistant,
@@ -957,19 +1015,12 @@ def websocket_delete_custom_effect(
     manager: ZhaScenesManager,
 ) -> None:
     """Delete a custom Hue effect from the library and all zones."""
-    if (zone := _controlled_zone(connection, manager, msg, control=False)) is None:
+    if _zone_or_error(connection, manager, msg) is None:
         return
     effect_key: str = msg["effect_key"]
     existing = manager.effects.get(effect_key)
     if existing is None or existing.source is not PaletteSource.CUSTOM:
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Effect not found")
-        return
-    if not _may_modify_library_scene(connection, manager, zone, effect_key):
-        connection.send_error(
-            msg["id"],
-            websocket_api.ERR_UNAUTHORIZED,
-            _unauthorized_library_message(connection, manager, zone),
-        )
         return
     if _refuse_in_use(connection, msg, manager, effect_key):
         return
@@ -987,18 +1038,18 @@ def websocket_delete_custom_effect(
         vol.Optional("speed"): _validate_speed,
         vol.Optional("color_temperature"): _COLOR_TEMPERATURE_SCHEMA,
         vol.Optional("replaces"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
-        vol.Optional("apply_to_all_zones", default=False): bool,
     }
 )
+@websocket_api.require_admin
 @_with_manager
-def websocket_save_palette(  # noqa: C901, PLR0911
+def websocket_save_palette(  # noqa: PLR0911
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
     manager: ZhaScenesManager,
 ) -> None:
     """Create or edit a custom dynamic palette."""
-    if (zone := _controlled_zone(connection, manager, msg, control=False)) is None:
+    if (zone := _zone_or_error(connection, manager, msg)) is None:
         return
     palette_id: str | None = msg.get("palette_id")
     existing: Palette | None = None
@@ -1007,19 +1058,6 @@ def websocket_save_palette(  # noqa: C901, PLR0911
         if existing is None or existing.source is not PaletteSource.CUSTOM:
             connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
             return
-    apply_to_all: bool = msg["apply_to_all_zones"]
-    if not _may_modify_library_scene(connection, manager, zone, palette_id) or (
-        apply_to_all
-        and not all(
-            _may_control_zone(connection, manager, other) for other in manager.zones.values()
-        )
-    ):
-        connection.send_error(
-            msg["id"],
-            websocket_api.ERR_UNAUTHORIZED,
-            _unauthorized_library_message(connection, manager, zone),
-        )
-        return
     if (
         palette_id is None
         and sum(1 for p in manager.palettes.values() if p.source is PaletteSource.CUSTOM)
@@ -1031,8 +1069,7 @@ def websocket_save_palette(  # noqa: C901, PLR0911
     if not name:
         connection.send_error(msg["id"], ERR_INVALID, "Give it a name.")
         return
-    check_zones = _name_check_zones(manager, zone, palette_id, apply_to_all=apply_to_all)
-    if manager.is_name_taken(name, palette_id, check_zones):
+    if manager.is_name_taken(name, palette_id, manager.zones.values()):
         connection.send_error(msg["id"], ERR_NAME_TAKEN, "A scene with that name already exists")
         return
     if (
@@ -1059,7 +1096,6 @@ def websocket_save_palette(  # noqa: C901, PLR0911
         zone.zone_id,
         new_palette,
         add_to_zone=(palette_id is None),
-        add_to_all_zones=apply_to_all,
         replaces=msg.get("replaces"),
     )
     connection.send_result(msg["id"], {"palette_id": new_palette.palette_id})
@@ -1072,6 +1108,7 @@ def websocket_save_palette(  # noqa: C901, PLR0911
         vol.Required("palette_id"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
     }
 )
+@websocket_api.require_admin
 @_with_manager
 def websocket_delete_palette(
     hass: HomeAssistant,
@@ -1080,19 +1117,12 @@ def websocket_delete_palette(
     manager: ZhaScenesManager,
 ) -> None:
     """Delete a custom dynamic palette from the library and all zones."""
-    if (zone := _controlled_zone(connection, manager, msg, control=False)) is None:
+    if _zone_or_error(connection, manager, msg) is None:
         return
     palette_id: str = msg["palette_id"]
     existing = manager.palettes.get(palette_id)
     if existing is None or existing.source is not PaletteSource.CUSTOM:
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
-        return
-    if not _may_modify_library_scene(connection, manager, zone, palette_id):
-        connection.send_error(
-            msg["id"],
-            websocket_api.ERR_UNAUTHORIZED,
-            _unauthorized_library_message(connection, manager, zone),
-        )
         return
     if manager.is_scene_in_smart_schedules(palette_id):
         connection.send_error(msg["id"], ERR_SCENE_IN_USE, "This scene is used in a 24hr scene")
@@ -1155,26 +1185,13 @@ def _smart_scene_target_and_access(
     manager: ZhaScenesManager,
     msg: dict[str, Any],
 ) -> tuple[ZoneConfig, SmartSceneSchedule | None] | None:
-    """Validate target zone, optional existing custom smart scene, permissions and capacity."""
-    if (zone := _controlled_zone(connection, manager, msg, control=False)) is None:
+    """Validate target zone, optional existing custom smart scene and capacity."""
+    if (zone := _zone_or_error(connection, manager, msg)) is None:
         return None
     scene_key: str | None = msg.get("scene_key")
     existing: SmartSceneSchedule | None = None
     if scene_key is not None and (existing := manager.custom_smart_scenes.get(scene_key)) is None:
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
-        return None
-    apply_to_all: bool = msg["apply_to_all_zones"]
-    if not _may_modify_library_scene(connection, manager, zone, scene_key) or (
-        apply_to_all
-        and not all(
-            _may_control_zone(connection, manager, other) for other in manager.zones.values()
-        )
-    ):
-        connection.send_error(
-            msg["id"],
-            websocket_api.ERR_UNAUTHORIZED,
-            _unauthorized_library_message(connection, manager, zone),
-        )
         return None
     if scene_key is None and len(manager.custom_smart_scenes) >= MAX_CUSTOM_SMART_SCENES:
         connection.send_error(msg["id"], ERR_TOO_MANY, "Scene limit reached. Delete one first.")
@@ -1191,24 +1208,12 @@ def _validate_save_smart_scene(  # noqa: PLR0911
     if (target := _smart_scene_target_and_access(connection, manager, msg)) is None:
         return None
     zone, existing = target
-    if not connection.user.is_admin and _has_unassigned_custom_scene(
-        manager, (raw["scene_key"] for raw in msg["slots"])
-    ):
-        connection.send_error(
-            msg["id"],
-            websocket_api.ERR_UNAUTHORIZED,
-            "Only an admin can add this scene",
-        )
-        return None
     scene_key: str | None = msg.get("scene_key")
     name = msg["name"].strip()
     if not name:
         connection.send_error(msg["id"], ERR_INVALID, "Give it a name.")
         return None
-    check_zones = _name_check_zones(
-        manager, zone, scene_key, apply_to_all=msg["apply_to_all_zones"]
-    )
-    if manager.is_name_taken(name, scene_key, check_zones):
+    if manager.is_name_taken(name, scene_key, manager.zones.values()):
         connection.send_error(msg["id"], ERR_NAME_TAKEN, "A scene with that name already exists")
         return None
     if (
@@ -1244,9 +1249,9 @@ def _validate_save_smart_scene(  # noqa: PLR0911
         vol.Required("slots"): _SMART_SLOTS_SCHEMA,
         vol.Optional("transition"): vol.All(_strict_json_int, vol.Range(0, MAX_SMART_TRANSITION)),
         vol.Optional("replaces"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
-        vol.Optional("apply_to_all_zones", default=False): bool,
     }
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 @_with_async_manager
 async def websocket_save_smart_scene(
@@ -1262,7 +1267,6 @@ async def websocket_save_smart_scene(
         msg["zone_id"],
         new_schedule,
         add_to_zone=("scene_key" not in msg),
-        add_to_all_zones=msg["apply_to_all_zones"],
         replaces=msg.get("replaces"),
     )
     connection.send_result(msg["id"], {"scene_key": new_schedule.key})
@@ -1275,6 +1279,7 @@ async def websocket_save_smart_scene(
         vol.Required("scene_key"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
     }
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 @_with_async_manager
 async def websocket_delete_smart_scene(
@@ -1284,18 +1289,11 @@ async def websocket_delete_smart_scene(
     manager: ZhaScenesManager,
 ) -> None:
     """Delete a custom shared smart scene from the library and all zones."""
-    if (zone := _controlled_zone(connection, manager, msg, control=False)) is None:
+    if _zone_or_error(connection, manager, msg) is None:
         return
     scene_key: str = msg["scene_key"]
     if scene_key not in manager.custom_smart_scenes:
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
-        return
-    if not _may_modify_library_scene(connection, manager, zone, scene_key):
-        connection.send_error(
-            msg["id"],
-            websocket_api.ERR_UNAUTHORIZED,
-            _unauthorized_library_message(connection, manager, zone),
-        )
         return
     if _refuse_in_use(connection, msg, manager, scene_key):
         return
@@ -1337,6 +1335,7 @@ def _register_preview_cleanup(
         vol.Optional("color_temperature"): _COLOR_TEMPERATURE_SCHEMA,
     }
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 @_with_async_manager
 async def websocket_preview_palette(
@@ -1346,7 +1345,7 @@ async def websocket_preview_palette(
     manager: ZhaScenesManager,
 ) -> None:
     """Preview palette colours live on a zone's lamps."""
-    if (zone := _controlled_zone(connection, manager, msg)) is None:
+    if (zone := _zone_or_error(connection, manager, msg)) is None:
         return
     zone_id = zone.zone_id
     colors = _build_palette_colors(msg["colors"])
@@ -1384,6 +1383,7 @@ async def websocket_preview_palette(
         vol.Optional("kelvin"): vol.All(_strict_json_int, vol.Range(_MIN_KELVIN, _MAX_KELVIN)),
     }
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 @_with_async_manager
 async def websocket_preview_effect(
@@ -1393,7 +1393,7 @@ async def websocket_preview_effect(
     manager: ZhaScenesManager,
 ) -> None:
     """Preview a Hue effect live on a zone's lamps without saving it."""
-    if (zone := _controlled_zone(connection, manager, msg)) is None:
+    if (zone := _zone_or_error(connection, manager, msg)) is None:
         return
     if (color := _build_effect_color(msg)) is None:
         connection.send_error(msg["id"], ERR_INVALID, "Pick one colour or white temperature.")
@@ -1435,6 +1435,7 @@ async def websocket_preview_effect(
         vol.Required("restore"): bool,
     }
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 @_with_async_manager
 async def websocket_end_preview(
@@ -1444,7 +1445,7 @@ async def websocket_end_preview(
     manager: ZhaScenesManager,
 ) -> None:
     """End palette or effect preview on a zone, restoring prior scene or lamp state."""
-    if (zone := _controlled_zone(connection, manager, msg)) is None:
+    if (zone := _zone_or_error(connection, manager, msg)) is None:
         return
     zone_id = zone.zone_id
     connection.subscriptions.pop((DOMAIN, "preview", zone_id), None)
@@ -1463,6 +1464,7 @@ async def websocket_end_preview(
         vol.Optional("replace", default=False): bool,
     }
 )
+@websocket_api.require_admin
 @_with_manager
 def websocket_save_captured_scene(
     hass: HomeAssistant,
@@ -1471,7 +1473,7 @@ def websocket_save_captured_scene(
     manager: ZhaScenesManager,
 ) -> None:
     """Capture a new saved scene or rename/replace an existing one on a zone."""
-    if (zone := _controlled_zone(connection, manager, msg)) is None:
+    if (zone := _zone_or_error(connection, manager, msg)) is None:
         return
     zone_id = zone.zone_id
     scene_key: str | None = msg.get("scene_key")
@@ -1520,6 +1522,7 @@ def websocket_save_captured_scene(
         vol.Required("scene_key"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
     }
 )
+@websocket_api.require_admin
 @websocket_api.async_response
 @_with_async_manager
 async def websocket_delete_captured_scene(
@@ -1529,7 +1532,7 @@ async def websocket_delete_captured_scene(
     manager: ZhaScenesManager,
 ) -> None:
     """Delete a saved scene from a zone and best-effort remove it from the lamps."""
-    if (zone := _controlled_zone(connection, manager, msg)) is None:
+    if (zone := _zone_or_error(connection, manager, msg)) is None:
         return
     scene_key: str = msg["scene_key"]
     if not any(candidate.key == scene_key for candidate in zone.captured_scenes):
@@ -1547,6 +1550,26 @@ async def websocket_delete_captured_scene(
 
 
 @callback
+def _refuse_in_24hr(
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    zone: ZoneConfig,
+    removed_keys: AbstractSet[str],
+    kept_keys: AbstractSet[str],
+) -> bool:
+    """Reply with an error and return True when a kept 24hr scene uses a removed scene."""
+    if removed_keys and any(
+        slot.scene_key in removed_keys
+        for smart_key, schedule in zone.smart_scene_schedules.items()
+        if smart_key in kept_keys and smart_key in SMART_SCENES
+        for slot in schedule.slots
+    ):
+        connection.send_error(msg["id"], ERR_SCENE_IN_USE, "This scene is used in a 24hr scene")
+        return True
+    return False
+
+
+@callback
 def _refuse_replaces(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
@@ -1558,6 +1581,8 @@ def _refuse_replaces(
         return False
     if replaces not in zone.offered_keys:
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
+        return True
+    if _refuse_in_24hr(connection, msg, zone, {replaces}, zone.offered_keys):
         return True
     return _refuse_in_use(connection, msg, manager, replaces, zone.zone_id)
 
@@ -1579,113 +1604,16 @@ def _refuse_in_use(
 
 
 @callback
-def _controlled_zone(
+def _zone_or_error(
     connection: websocket_api.ActiveConnection,
     manager: ZhaScenesManager,
     msg: dict[str, Any],
-    *,
-    control: bool = True,
 ) -> ZoneConfig | None:
-    """Look up `msg['zone_id']` and optionally verify zone control, replying on error."""
+    """Look up `msg['zone_id']`, replying with an error when it is unknown."""
     if (zone := manager.zones.get(msg["zone_id"])) is None:
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Room not found")
         return None
-    if control and not _may_control_zone(connection, manager, zone):
-        connection.send_error(
-            msg["id"],
-            websocket_api.ERR_UNAUTHORIZED,
-            "You can't control this room",
-        )
-        return None
     return zone
-
-
-def _has_unassigned_custom_scene(manager: ZhaScenesManager, keys: Iterable[str]) -> bool:
-    """Return whether any key in `keys` is a custom scene offered in zero zones."""
-    assigned_palettes = {key for other in manager.zones.values() for key in other.palettes}
-    assigned_effects = {key for other in manager.zones.values() for key in other.effects}
-    assigned_smart = {key for other in manager.zones.values() for key in other.smart_scenes}
-    for key in keys:
-        if (
-            key not in assigned_palettes
-            and (palette := manager.palettes.get(key)) is not None
-            and palette.source is PaletteSource.CUSTOM
-        ):
-            return True
-        if (
-            key not in assigned_effects
-            and (effect := manager.effects.get(key)) is not None
-            and effect.source is PaletteSource.CUSTOM
-        ):
-            return True
-        if key not in assigned_smart and key in manager.custom_smart_scenes:
-            return True
-    return False
-
-
-def _name_check_zones(
-    manager: ZhaScenesManager,
-    zone: ZoneConfig,
-    key: str | None,
-    *,
-    apply_to_all: bool,
-) -> Iterable[ZoneConfig]:
-    """Return the zones whose saved scene names must not collide with `key`."""
-    if apply_to_all:
-        return manager.zones.values()
-    if key is None:
-        return [zone]
-    return [zone, *(other for other in manager.zones.values() if key in other.offered_keys)]
-
-
-@callback
-def _may_control_zone(
-    connection: websocket_api.ActiveConnection,
-    manager: ZhaScenesManager,
-    zone: ZoneConfig,
-) -> bool:
-    """Return whether the caller may control the zone's light or any resolved member lamp."""
-    user = connection.user
-    if user.is_admin:
-        return True
-    candidates: list[str] = []
-    if (light_entity_id := manager.zone_light_entity_id(zone)) is not None:
-        candidates.append(light_entity_id)
-    candidates.extend(lamp.entity_id for lamp in _safe_zone_lamps(manager, zone))
-    return any(
-        user.permissions.check_entity(entity_id, POLICY_CONTROL)
-        for entity_id in dict.fromkeys(candidates)
-    )
-
-
-@callback
-def _may_modify_library_scene(
-    connection: websocket_api.ActiveConnection,
-    manager: ZhaScenesManager,
-    zone: ZoneConfig,
-    key: str | None,
-) -> bool:
-    """Return whether the caller may modify a library scene across all affected zones."""
-    if not _may_control_zone(connection, manager, zone):
-        return False
-    if key is None:
-        return True
-    using = manager.zones_using_scene(key)
-    if not using:
-        return connection.user.is_admin
-    return all(_may_control_zone(connection, manager, other) for other in using)
-
-
-@callback
-def _unauthorized_library_message(
-    connection: websocket_api.ActiveConnection,
-    manager: ZhaScenesManager,
-    zone: ZoneConfig,
-) -> str:
-    """Return the single-zone or multi-zone unauthorized error message."""
-    if not _may_control_zone(connection, manager, zone):
-        return "You can't control this room"
-    return "You can't control every room that uses this scene"
 
 
 def _build_palette_colors(
@@ -2020,10 +1948,27 @@ def _subscribe_payload(manager: ZhaScenesManager, *, is_admin: bool) -> dict[str
         "room_order": room_order,
         "smart_slots": smart_slots,
         "zone_scenes": zone_scenes,
+        "lamp_scenes": _lamp_scenes_payload(manager),
         "automations": automations,
         "switches": switches,
-        "default_scenes": manager.default_zone_scenes(),
     }
+
+
+def _lamp_scenes_payload(manager: ZhaScenesManager) -> dict[str, dict[str, Any]]:
+    """Return the Own Scenes keyed by light entity id, skipping lamps that don't resolve."""
+    payload: dict[str, dict[str, Any]] = {}
+    for ieee, own in manager.lamp_scenes.items():
+        if (zone := manager.zones.get(own.zone_id)) is None:
+            continue
+        for lamp in _safe_zone_lamps(manager, zone):
+            if lamp.ieee == ieee:
+                payload[lamp.entity_id] = {
+                    "zone_id": own.zone_id,
+                    "key": own.key,
+                    "paused": own.paused,
+                    "can_pause": manager.lamp_can_pause(lamp, own),
+                }
+    return payload
 
 
 def _automation_subscribe_entry(

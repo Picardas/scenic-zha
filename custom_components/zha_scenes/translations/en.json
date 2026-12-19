@@ -671,6 +671,9 @@
     },
     "scene_not_found": {
       "message": "Scene \"{scene}\" does not exist for this room."
+    },
+    "no_own_scene": {
+      "message": "This light has no moving scene of its own to pause or play."
     }
   },
   "services": {

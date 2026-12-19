@@ -79,6 +79,7 @@ class SmartSceneRunner:
         self._hass = hass
         self._manager = manager
         self._unsub_timers: dict[str, CALLBACK_TYPE] = {}
+        self._unsub_lamp_timers: dict[str, CALLBACK_TYPE] = {}
         self._unsub_catchups: dict[str, CALLBACK_TYPE] = {}
         self._unsub_announces: dict[str, CALLBACK_TYPE] = {}
         self._unsub_recovery_states: dict[str, CALLBACK_TYPE] = {}
@@ -259,6 +260,8 @@ class SmartSceneRunner:
     def async_stop(self) -> None:
         """Cancel all active boundary timers, deferred catch-ups and lamp recovery work."""
         self._stop_epoch += 1
+        for ieee in list(self._unsub_lamp_timers):
+            self.stop_lamp(ieee)
         zone_ids = (
             self._unsub_timers.keys()
             | self._unsub_catchups.keys()
@@ -577,6 +580,68 @@ class SmartSceneRunner:
         self._unsub_timers[zone_id] = async_track_point_in_utc_time(
             self._hass, _on_boundary, next_fire_utc
         )
+
+    @callback
+    def start_lamp(self, zone: ZoneConfig, smart_key: str, ieee: str) -> None:
+        """Arm the next slot boundary of the 24hr Own Scene `smart_key` on lamp `ieee`."""
+        self.stop_lamp(ieee)
+        try:
+            window = self.current_window(zone, smart_key)
+        except (KeyError, ValueError) as err:
+            _LOGGER.warning(
+                "Own Scene %s on lamp %s could not be scheduled: %s", smart_key, ieee, err
+            )
+            return
+        if (fire_utc := window.next_fire_utc) is None:
+            return
+        epoch = self._stop_epoch
+
+        @callback
+        def _on_lamp_boundary(_now: datetime) -> None:
+            self._unsub_lamp_timers.pop(ieee, None)
+            if self._stop_epoch == epoch:
+                self._hass.async_create_task(
+                    self._async_handle_lamp_tick(zone.zone_id, smart_key, ieee, fire_utc)
+                )
+
+        self._unsub_lamp_timers[ieee] = async_track_point_in_utc_time(
+            self._hass, _on_lamp_boundary, fire_utc
+        )
+
+    @callback
+    def stop_lamp(self, ieee: str) -> None:
+        """Cancel the slot boundary timer of lamp `ieee`."""
+        if (unsub := self._unsub_lamp_timers.pop(ieee, None)) is not None:
+            unsub()
+
+    async def _async_handle_lamp_tick(
+        self, zone_id: str, smart_key: str, ieee: str, fire_utc: datetime
+    ) -> None:
+        """Move one lamp to its new slot under the zone lock and arm the following boundary."""
+        manager = self._manager
+        epoch = self._stop_epoch
+        async with manager._locks[zone_id]:  # noqa: SLF001
+            own = manager.lamp_scenes.get(ieee)
+            if own is None or (own.zone_id, own.key) != (zone_id, smart_key):
+                return
+            zone = manager.zones[zone_id]
+            try:
+                slot = self.current_window(zone, smart_key, max(dt_util.utcnow(), fire_utc))
+                all_lamps = manager.zone_lamps(zone)
+                lamp = next((item for item in all_lamps if item.ieee == ieee), None)
+                # a lamp that is off stays off; the next boundary is armed below
+                state = self._hass.states.get(lamp.entity_id) if lamp else None
+                if lamp and (state is None or state.state not in (STATE_OFF, STATE_UNAVAILABLE)):
+                    await manager.async_catchup_lamp_locked(
+                        zone, slot.current_slot.scene_key, lamp, all_lamps
+                    )
+            except (KeyError, ValueError, HomeAssistantError) as err:
+                _LOGGER.warning(
+                    "Own Scene %s on lamp %s could not change slot: %s", smart_key, ieee, err
+                )
+            finally:
+                if self._stop_epoch == epoch and manager.lamp_scenes.get(ieee) == own:
+                    self.start_lamp(zone, smart_key, ieee)
 
     @callback
     def _schedule_catchup(self, zone_id: str, smart_key: str, delay: float = 0) -> None:

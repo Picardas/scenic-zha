@@ -1,6 +1,7 @@
 """Setup, the zone select entity and the services."""
 
 from collections.abc import Callable
+from typing import Any
 from unittest.mock import patch
 
 from homeassistant.components.select import ATTR_OPTION, SERVICE_SELECT_OPTION
@@ -18,8 +19,8 @@ from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
 from custom_components.zha_scenes.zigbee import async_listen_scene_losses
 
-from .common import SELECT, FakeTransport, lamp
-from .conftest import GROUP, INTEGRATION
+from .common import SELECT, FakeTransport, lamp, stored_data
+from .conftest import GROUP, INTEGRATION, ZONE_ID
 
 ENTITY_ID = SELECT
 STANDARD_NAMES = [
@@ -129,7 +130,9 @@ async def test_setup_drops_legacy_data(
     make_entry: Callable[..., MockConfigEntry],
     zha: None,
     group_device: dr.DeviceEntry,
+    hass_storage: dict[str, Any],
 ) -> None:
+    hass_storage[DOMAIN] = stored_data({"fork_zones": {ZONE_ID: {"dynamic_preference": False}}})
     entry = make_entry(track_manual_changes=False)
     issue_id = "routine_missing_scene_automation.evening"
     ir.async_create_issue(
@@ -145,6 +148,8 @@ async def test_setup_drops_legacy_data(
 
     assert all("track_manual_changes" not in zone for zone in entry.options[CONF_ZONES])
     assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+    # a stored playback preference is ignored: the zone plays
+    assert not entry.runtime_data.is_paused(ZONE_ID)
 
 
 async def test_deleted_zone_removes_its_entity(

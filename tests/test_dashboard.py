@@ -828,6 +828,7 @@ async def test_subscribe_initial_and_live_updates(
             initial = ws_events(sub)[0]
             assert initial["layouts"] == {}
             assert initial["switches"] == []
+            assert initial["lamp_scenes"] == {}
             assert initial["smart_slots"][ZONE_ID]["natural_light"]["slot_key"] == "energize"
             assert initial["smart_slots"][ZONE_ID]["natural_light"]["slot_label"] == "Energize"
             assert len(initial["smart_slots"][ZONE_ID]["natural_light"]["rgb_colors"]) == 1
@@ -841,7 +842,6 @@ async def test_subscribe_initial_and_live_updates(
                     "scenes": {
                         "order": ["bright", "relax", "custom:a", "relax"],
                         "hidden": ["read", "read"],
-                        "more": ["bright", "custom:b"],
                     },
                 },
             )
@@ -873,7 +873,7 @@ async def test_subscribe_initial_and_live_updates(
                 ws_events(sub)[-1]["smart_slots"][ZONE_ID]["natural_light"]["slot_label"] == "Relax"
             )
 
-            # 4. Resetting with None removes the zone's layout.
+            # 4. Clearing the layout removes the zone's layout.
             call_ws(
                 hass,
                 dashboard.websocket_set_scenes,
@@ -881,10 +881,23 @@ async def test_subscribe_initial_and_live_updates(
             )
             assert ws_events(sub)[-1]["layouts"][ZONE_ID] == {"order": ["relax"], "hidden": []}
 
-            call_ws(hass, dashboard.websocket_set_scenes, {"zone_id": ZONE_ID, "scenes": None})
+            entry.runtime_data.set_dashboard_layout(ZONE_ID, None)
             assert ws_events(sub)[-1]["layouts"] == {}
 
-        # 5. Unsubscribe cleans up all listeners.
+            # 5. An Own Scene is pushed, and a room scene press pushes its removal.
+            await manager.async_start_lamp_scene(ZONE_ID, "light.lamp_01", "relax")
+            assert ws_events(sub)[-1]["lamp_scenes"] == {
+                "light.lamp_01": {
+                    "zone_id": ZONE_ID,
+                    "key": "relax",
+                    "paused": False,
+                    "can_pause": False,
+                }
+            }
+            await manager.async_activate(ZONE_ID, "read")
+            assert ws_events(sub)[-1]["lamp_scenes"] == {}
+
+        # 6. Unsubscribe cleans up all listeners.
         count_after_unsub = len(ws_events(sub))
         async_dispatcher_send(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), None)
         entry.runtime_data.set_dashboard_layout(ZONE_ID, {"order": ["relax"], "hidden": []})

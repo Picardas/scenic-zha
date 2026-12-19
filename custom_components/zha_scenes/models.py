@@ -910,7 +910,6 @@ class ZoneStateRecord:
     :param active_key: Key of the scene the zone shows; None when nothing is known to run.
     :param active_kind: Kind of the active scene.
     :param dynamic: Whether lamps animate the active palette; None for a static scene.
-    :param dynamic_preference: Whether the zone prefers palettes to animate.
     :param previous_key: Key of the previous distinct scene the zone showed, before it was cleared
         or another scene started.
     :param smart_slot_scene: Key of the scene a smart scene started for its current slot.
@@ -922,7 +921,6 @@ class ZoneStateRecord:
     active_key: str | None = None
     active_kind: SceneKind | None = None
     dynamic: bool | None = None
-    dynamic_preference: bool = True
     previous_key: str | None = None
     smart_slot_scene: str | None = None
     speed: float | None = None
@@ -931,7 +929,7 @@ class ZoneStateRecord:
 
     def is_default(self) -> bool:
         """Return whether the record holds nothing worth storing."""
-        return self.dynamic_preference and all(
+        return all(
             value is None
             for value in (
                 self.active_key,
@@ -951,8 +949,6 @@ class ZoneStateRecord:
             "active_key": self.active_key,
             "active_kind": None if self.active_kind is None else str(self.active_kind),
             "dynamic": self.dynamic,
-            # only the non-default preference is worth storing
-            "dynamic_preference": None if self.dynamic_preference else False,
             "previous_key": self.previous_key,
             "smart_slot_scene": self.smart_slot_scene,
             "speed": self.speed,
@@ -978,10 +974,42 @@ class ZoneStateRecord:
             active_key=data.get("active_key"),
             active_kind=active_kind,
             dynamic=data.get("dynamic"),
-            dynamic_preference=data.get("dynamic_preference", True),
             previous_key=data.get("previous_key"),
             smart_slot_scene=data.get("smart_slot_scene"),
             speed=data.get("speed"),
             brightness=data.get("brightness"),
             updated_at=data.get("updated_at"),
         )
+
+
+@dataclass(slots=True)
+class LampScene:
+    """
+    The Own Scene of one lamp: a scene started on that lamp alone, until the next room scene.
+
+    :param zone_id: Room the lamp's scene was started from.
+    :param key: Key of the scene.
+    :param paused: Whether the lamp's moving palette is paused.
+    """
+
+    zone_id: str
+    key: str
+    paused: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON serializable dict without `paused` when it is False."""
+        data: dict[str, Any] = {"zone_id": self.zone_id, "key": self.key}
+        if self.paused:
+            data["paused"] = True
+        return data
+
+    @classmethod
+    def from_dict(cls, data: object) -> LampScene | None:
+        """Create from the stored dict; None when malformed."""
+        if (
+            not isinstance(data, dict)
+            or not isinstance(zone_id := data.get("zone_id"), str)
+            or not isinstance(key := data.get("key"), str)
+        ):
+            return None
+        return cls(zone_id, key, data.get("paused") is True)

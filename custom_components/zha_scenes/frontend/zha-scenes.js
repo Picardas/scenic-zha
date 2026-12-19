@@ -1,34 +1,32 @@
 // ZHA Scenes's Lights dashboard, loaded on every page while ZHA Scenes is set
 // up (which is also how the dashboard gets added: see the end).
 //
-// A dashboard strategy (`strategy: {type: custom:zha-scenes}`) that builds the
-// Lights dashboard from ZHA Scenes's zones (`zha_scenes/config`) every time it
-// loads, so new zones, rooms, and scenes appear without editing anything.
+// A dashboard strategy (`strategy: {type: custom:zha-scenes}`) that shows one
+// panel view holding the app, which loads the zones (`zha_scenes/config`) every
+// time, so new zones, rooms, and scenes appear without editing anything.
 // Also defines its cards:
-//   custom:zha-scenes-light-bar   a zone or lamp bar (slide to dim): tap to
-//                                 toggle, optional dynamic playback button,
-//                                 hold any bar for its light dialog
+//   custom:zha-scenes-app         the dashboard: the overview of rooms and routines beside
+//                                 the open room or routine (one pane at a time on a phone), with an admin Edit
+//   custom:zha-scenes-room-tile   a room's tile in the overview
+//   custom:zha-scenes-room        one room's page: header, scenes, lights, and
+//                                 accessories
+//   custom:zha-scenes-light-bar   a zone or lamp bar (slide to dim): the header
+//                                 of a room or light page
+//   custom:zha-scenes-light-tile  a light or plug tile in a room's rows
 //   custom:zha-scenes-scene-tile  a scene tile (smart, standard, saved, effect,
 //                                 or palette) that lights up while active
-//   custom:zha-scenes-rooms       collapsible, reorderable zone blocks, each
-//                                 headed by a bar over sub-lights and scenes
-//   custom:zha-scenes-automations linked Home Assistant automations and scripts
-//                                 with inline timer and helper controls
-//   custom:zha-scenes-light-card  one zone block for any dashboard, in the card
-//                                 picker
+//   custom:zha-scenes-routine     one linked automation or script: its helpers
+//                                 (timers, numbers, selects) and last run
+//   custom:zha-scenes-light-card  one room for any dashboard, in the card picker
 //
-// Each zone's scene order/visibility and live smart-scene slots are shared
-// across dashboards via websocket (`zha_scenes/subscribe`); block order and
-// collapsed state are kept per signed-in user.
+// Each zone's scene order/visibility, live smart-scene slots, and the room
+// order are shared across dashboards via websocket (`zha_scenes/subscribe`).
 
 (() => {
   const DOMAIN = "zha_scenes";
   const STRATEGY = "custom:zha-scenes";
-  const HOLD_MS = 500;
   // How long a tap or drag shows optimistically before the lights report it.
   const PENDING_MS = 5000;
-  // Scene tiles to a row.
-  const PER_ROW = 4;
   // How long a finger holds still before picking up a draggable item.
   const PICK_UP_MS = 250;
   // Retry timing while Home Assistant is starting (three minutes).
@@ -195,7 +193,6 @@
     rgb.reduce((sum, c, i) => sum + [0.2126, 0.7152, 0.0722][i] * (c / 255) ** 2.2, 0);
 
   const inkFor = (rgb) => (rgbLuminance(rgb) < 0.18 ? "#fff" : "rgba(0, 0, 0, 0.87)");
-  const chipInk = (rgb) => inkFor(shownColour(rgb));
 
   function gradientStops(colours, alpha, upTo = 100) {
     const last = colours.length - 1;
@@ -205,8 +202,8 @@
   }
 
   // How a scene tile looks, from its scene's colours (as shown): a tint that
-  // runs through them, a fill for while it's on, a swatch, and the ink that
-  // reads on the fill and swatch (white on dark ones).
+  // runs through them, a wash, its richest colour, a swatch, and the ink that
+  // reads on the swatch (white on dark ones).
   function sceneLook(rgbs, { raw = false } = {}) {
     const valid = Array.isArray(rgbs) ? rgbs.filter((c) => Array.isArray(c) && c.length >= 3) : [];
     const colours = raw
@@ -215,10 +212,69 @@
     if (colours.length === 1) colours.push(colours[0]);
     return {
       "--tint": `linear-gradient(115deg, ${gradientStops(colours, (f) => 0.32 - 0.28 * f, 85)})`,
-      "--fill": `linear-gradient(115deg, ${gradientStops(colours, (f) => 1 - 0.25 * f, 100)})`,
+      "--wash": `linear-gradient(135deg, ${gradientStops(colours, (f) => 0.62 - 0.22 * f, 100)})`,
+      "--c0": `rgb(${colours.reduce((a, c) => (rgbToHsv(c)[1] > rgbToHsv(a)[1] ? c : a))})`,
       "--swatch": `radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.55), transparent 60%),
         conic-gradient(from 200deg, ${[...colours, colours[0]].map((c) => `rgb(${c})`).join(", ")})`,
       "--ink": inkFor(average(colours)),
+    };
+  }
+
+  // A scene's colours as shown: its 24hr slot's, an effect's stops, or its own.
+  function sceneColours(scene, zoneId) {
+    const slot = scene.kind === "smart" ? shared.data?.smart_slots?.[zoneId]?.[scene.key] : null;
+    if (slot?.rgb_colors?.length) return slot.rgb_colors;
+    if (scene.kind === "effect") return effectStops(scene).stops;
+    return scene.rgb_colors;
+  }
+
+  // Free scrolling: touch and trackpads scroll natively; a mouse drag scrolls
+  // too and glides on with friction. The click that ends a drag is swallowed.
+  function freeScroll(el, { skip } = {}) {
+    let drag = null;
+    el.addEventListener("pointerdown", (ev) => {
+      cancelAnimationFrame(el._glide);
+      if (drag || ev.pointerType !== "mouse" || ev.button !== 0 || skip?.(ev)) return;
+      drag = { x: ev.clientX, left: el.scrollLeft, moved: false, v: 0, lx: ev.clientX, lt: ev.timeStamp };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", end);
+      window.addEventListener("pointercancel", end);
+    });
+    const move = (ev) => {
+      const dx = ev.clientX - drag.x;
+      if (!drag.moved && Math.abs(dx) > 5) drag.moved = true;
+      if (!drag.moved || el._lock) return;
+      el.scrollLeft = drag.left - dx;
+      const dt = ev.timeStamp - drag.lt;
+      if (dt > 0) {
+        drag.v = 0.7 * (-(ev.clientX - drag.lx) / dt) + 0.3 * drag.v;
+        drag.lx = ev.clientX;
+        drag.lt = ev.timeStamp;
+      }
+    };
+    const end = (ev) => {
+      const { moved, v, lt } = drag;
+      drag = null;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      if (!moved) return;
+      const stop = (e) => e.stopPropagation();
+      el.addEventListener("click", stop, { capture: true, once: true });
+      setTimeout(() => el.removeEventListener("click", stop, true), 0);
+      if (ev.type === "pointerup" && ev.timeStamp - lt < 80) {
+        let last = performance.now();
+        let speed = v;
+        const step = (now) => {
+          const dt = Math.min(32, now - last);
+          const before = el.scrollLeft;
+          last = now;
+          el.scrollLeft += speed * dt;
+          speed *= 0.994 ** dt;
+          if (Math.abs(speed) > 0.02 && el.scrollLeft !== before) el._glide = requestAnimationFrame(step);
+        };
+        el._glide = requestAnimationFrame(step);
+      }
     };
   }
 
@@ -266,12 +322,12 @@
     };
   }
 
-  function zoneBlock(zone, counts) {
-    const display = zoneDisplay(zone, counts);
+  // The light bar config for a room's header: its light, and its lamps when it has several.
+  function zoneHead(zone, display) {
     const lamps = Array.isArray(zone.lamps) ? zone.lamps : [];
     const lampIds = lamps.map((l) => l.entity_id).filter(Boolean);
     const hasMembers = lampIds.length > 1 || (zone.is_group && lampIds.length === 1 && lampIds[0] !== zone.light_entity_id);
-    const head = {
+    return {
       type: "custom:zha-scenes-light-bar",
       entity: zone.light_entity_id,
       ...(hasMembers ? {
@@ -284,37 +340,11 @@
       } : {}),
       name: display.name,
       icon: display.icon,
-      expandable: true,
-      heading: true,
       zone_id: String(zone.zone_id),
       select_entity_id: zone.select_entity_id || null,
       scenes: zone.scenes || [],
-      ...(zone.has_dynamic && zone.dynamic_switch_entity_id ? { dynamic_switch: zone.dynamic_switch_entity_id } : {}),
       has_signify: Boolean(zone.has_signify),
     };
-    const scenes = (zone.scenes || []).map((scene) => ({
-      type: "custom:zha-scenes-scene-tile",
-      zone_id: String(zone.zone_id),
-      scene,
-      select_entity_id: zone.select_entity_id,
-    }));
-    const block = {
-      id: String(zone.zone_id),
-      head,
-      scenes,
-      select_entity_id: zone.select_entity_id || null,
-      lights: lampIds.length ? lampIds : (zone.light_entity_id ? [zone.light_entity_id] : []),
-    };
-    if (!zone.umbrella && lamps.length > 1) {
-      block.sub = lamps.map((lamp) => ({
-        type: "custom:zha-scenes-light-bar",
-        entity: lamp.entity_id,
-        ...(lamp.name ? { name: lamp.name } : {}),
-        sub: true,
-        has_signify: Boolean(lamp.signify),
-      }));
-    }
-    return block;
   }
 
   function findZone(setup, config) {
@@ -329,83 +359,29 @@
     return null;
   }
 
-  // ---- Dashboard strategy --------------------------------------------------
-
-  function mainView(setup) {
-    const zones = setup.zones || [];
+  // The rooms (not Whole House) in their usual order: by floor, then name.
+  function defaultRoomOrder(zones) {
     const counts = areaCounts(zones);
-    const umbrellas = zones.filter((z) => z.umbrella);
-    const roomZones = zones.filter((z) => !z.umbrella).sort((a, b) => {
+    return (zones || []).filter((z) => !z.umbrella).sort((a, b) => {
       const fa = a.floor_level ?? Infinity;
       const fb = b.floor_level ?? Infinity;
       if (fa !== fb) return fa - fb;
       return zoneDisplay(a, counts).name.localeCompare(zoneDisplay(b, counts).name);
     });
-
-    const sections = [];
-    if (umbrellas.length) {
-      sections.push({
-        type: "grid",
-        cards: [{
-          type: "custom:zha-scenes-rooms",
-          rooms: umbrellas.map((z) => zoneBlock(z, counts)),
-          toolbar: false,
-          layout_key: "zha_scenes_home",
-        }],
-      });
-    }
-    if (roomZones.length) {
-      sections.push({
-        type: "grid",
-        column_span: 2,
-        cards: [{
-          type: "custom:zha-scenes-rooms",
-          rooms: roomZones.map((z) => zoneBlock(z, counts)),
-          layout_key: "zha_scenes_rooms",
-        }],
-      });
-    }
-    sections.push({
-      type: "grid",
-      column_span: 3,
-      cards: [{
-        type: "custom:zha-scenes-automations",
-        layout_key: "zha_scenes_automations",
-      }],
-    });
-
-    return { title: "Lights", path: "lights", icon: "mdi:lightbulb-group", type: "sections", max_columns: 3, sections };
   }
 
+  // ---- Dashboard strategy --------------------------------------------------
+
+  // The Lights dashboard is one panel view holding the app; the app loads
+  // the setup itself and retries while Home Assistant starts (spec 13).
   class ZhaScenesStrategy extends HTMLElement {
-    static async generate(config, hass) {
-      const setup = await loadSetup(hass, true).catch(() => null);
-      if (!setup) {
-        const starting = hass.config?.state !== "RUNNING";
-        return {
-          views: [{
-            title: "Lights",
-            cards: [{
-              type: "markdown",
-              content: starting
-                ? "ZHA Scenes is starting…"
-                : "ZHA Scenes isn't set up. Add it in **Settings → Devices & services**.",
-            }],
-          }],
-        };
-      }
-      if (!setup.zones?.length) {
-        return {
-          views: [{
-            title: "Lights",
-            cards: [{
-              type: "markdown",
-              content: "No rooms yet. Add one in **Settings → Devices & services → ZHA Scenes**.",
-            }],
-          }],
-        };
-      }
-      return { views: [mainView(setup)] };
+    static async generate() {
+      return {
+        views: [{
+          title: "Lights", path: "lights", icon: "mdi:lightbulb-group", panel: true,
+          cards: [{ type: "custom:zha-scenes-app" }],
+        }],
+      };
     }
   }
 
@@ -425,25 +401,6 @@
     el.addEventListener("keydown", (ev) => {
       if (ev.target === el && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); ev.stopPropagation(); fn(); }
     });
-  }
-
-  function onHold(el, onHoldFn) {
-    let timer = null;
-    let start = null;
-    let held = false;
-    const cancel = () => { clearTimeout(timer); timer = null; };
-    el.addEventListener("pointerdown", (ev) => {
-      held = false;
-      start = { x: ev.clientX, y: ev.clientY };
-      cancel();
-      timer = setTimeout(() => { held = true; timer = null; onHoldFn(); }, HOLD_MS);
-    });
-    el.addEventListener("pointermove", (ev) => {
-      if (start && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) > 10) cancel();
-    });
-    for (const type of ["pointerup", "pointerleave", "pointercancel"]) el.addEventListener(type, cancel);
-    el.addEventListener("contextmenu", (ev) => ev.preventDefault());
-    return () => { const was = held; held = false; return was; };
   }
 
   function statesChanged(card, hass, ids) {
@@ -631,10 +588,6 @@
         : null;
     }
 
-    get _single() {
-      return !this._members;
-    }
-
     _lightIds() {
       return [...new Set([this._config.entity, ...(this._members || [])])];
     }
@@ -643,7 +596,6 @@
       return [...new Set([
         this._config.entity,
         ...(this._members || []),
-        this._config.dynamic_switch,
         this._config.select_entity_id,
       ].filter(Boolean))];
     }
@@ -656,136 +608,61 @@
       this._update();
     }
 
-    _dynamicSceneActive() {
-      if (!this._config.select_entity_id) return true;
-      const active = activeZoneScene(
-        this._hass,
-        this._config.zone_id,
-        this._config.select_entity_id,
-        this._config.scenes,
-      );
-      return active?.kind === "palette" && (!Array.isArray(active.rgb_colors) || active.rgb_colors.length >= 2);
-    }
-
-    set expanded(open) {
-      this._open = open;
-      if (!this._el) return;
-      this._el.card.classList.toggle("collapsed", !open);
-      this._el.card.setAttribute("aria-expanded", String(open));
+    // The scene whose colours the light shows: the room's running scene.
+    _activeScene() {
+      return activeZoneScene(this._hass, this._config.zone_id, this._config.select_entity_id, this._config.scenes);
     }
 
     _render() {
       this._clearDragged();
       this._propBase = null;
-      const expandable = Boolean(this._config.expandable);
-      const sub = Boolean(this._config.sub);
-      const hasDynamic = Boolean(this._config.dynamic_switch);
       this._root.innerHTML = `
         <style>
           ${CIRCLE_CSS}
           ${FOCUS_CSS}
           ${SLIDER_CSS}
-          :host { --light-rgb: ${AMBER}; }
-          ha-card { height: 72px; box-sizing: border-box; padding: 0 12px; display: flex; align-items: center; gap: 12px;
-                    cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
-                    -webkit-tap-highlight-color: transparent; }
-          ha-card.sub { height: 52px; padding: 0 10px; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.03); box-shadow: none; }
-          ha-card.unavailable { opacity: 0.5; }
-          .light { width: 40px; height: 40px; }
-          .sub :is(.light, .dynamic) { width: 32px; height: 32px; --mdc-icon-size: 20px; }
-          ha-card.on .light { background: var(--light-swatch, rgba(var(--light-rgb), 0.25)); color: rgb(var(--light-rgb)); }
-          .text { flex: 0 1 38%; min-width: 0; }
-          .name { display: flex; align-items: center; gap: 2px; font-size: 14px; font-weight: 500; line-height: 20px;
-                  color: var(--primary-text-color); }
-          .heading .name { font-size: 16px; }
-          .sub .name { font-size: 13px; }
-          .name span, .state { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-          .state { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
-          .dragging-pct .state { color: var(--primary-text-color); font-weight: 600; }
-          .chev { --mdc-icon-size: 20px; flex: none; color: var(--secondary-text-color); transition: transform 180ms; }
-          .collapsed .chev { transform: rotate(-90deg); }
-          ha-card:not(.on) input[type="range"] { --fill: 150, 150, 150; }
-          .sub input[type="range"] { height: 28px; }
-          .sub input[type="range"]::-webkit-slider-runnable-track { height: 8px; }
-          .sub input[type="range"]::-webkit-slider-thumb { width: 16px; height: 16px; }
-          .sub input[type="range"]::-moz-range-track, .sub input[type="range"]::-moz-range-progress { height: 8px; }
-          .sub input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; }
-          .dynamic { width: 40px; height: 40px; cursor: pointer; --mdc-icon-size: 22px; }
-          .dynamic.on { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.25); color: var(--primary-color); }
-          .dynamic.unavailable { opacity: 0.45; }
+          :host { display: block; --light-rgb: ${AMBER}; }
+          .hd { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+          .hd.unavailable { opacity: 0.5; }
+          .top { display: flex; align-items: center; gap: 12px; height: 60px; }
+          .back { flex: none; width: 44px; height: 44px; margin: 0 -4px 0 -8px; border: 0; border-radius: 50%; background: none; cursor: pointer;
+                  display: grid; place-items: center; color: var(--primary-text-color); --mdc-icon-size: 24px; }
+          .back:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
+          .light { width: 40px; height: 40px; cursor: pointer; }
+          .hd.on .light { background: color-mix(in srgb, rgb(var(--light-rgb)) 28%, transparent);
+                          color: color-mix(in srgb, rgb(var(--light-rgb)) 72%, var(--primary-text-color)); }
+          .name { flex: 1; min-width: 0; font-size: 20px; line-height: 28px; color: var(--primary-text-color);
+                  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .hd:not(.on) input[type="range"] { --fill: 150, 150, 150; }
+          input[type="range"] { width: 100%; margin-top: 2px; }
           [hidden] { display: none !important; }
         </style>
-        <ha-card class="${this._config.heading ? "heading" : ""} ${sub ? "sub" : ""}" role="button" tabindex="0">
-          <div class="circle light"${expandable ? ` role="button" tabindex="0"` : ""}><ha-icon></ha-icon></div>
-          <div class="text">
-            <div class="name"><span></span>${expandable ? `<ha-icon class="chev" icon="mdi:chevron-down"></ha-icon>` : ""}</div>
-            <div class="state"></div>
+        <div class="hd">
+          <div class="top">
+            ${this._config.back ? `<button class="back" aria-label="Back"><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : ""}
+            <div class="circle light" role="button" tabindex="0"><ha-icon></ha-icon></div>
+            <div class="name"></div>
           </div>
           <input type="range" min="1" max="100" step="1">
-          ${hasDynamic ? `<div class="circle dynamic" role="button" tabindex="0" hidden><ha-icon icon="mdi:animation-play-outline"></ha-icon></div>` : ""}
-        </ha-card>`;
+        </div>`;
 
       const $ = (sel) => this._root.querySelector(sel);
-      this._el = {
-        card: $("ha-card"),
-        light: $(".light"),
-        icon: $(".light ha-icon"),
-        name: $(".name span"),
-        state: $(".state"),
-        slider: $("input"),
-        dynamic: $(".dynamic"),
-        dynamicIcon: $(".dynamic ha-icon"),
-      };
-      const { card, light, slider, dynamic } = this._el;
-      const which = this._single ? "on or off" : "all on or off";
-      card.title = `${expandable ? `Tap: show or hide ${this._single ? "its" : "the room's"} scenes` : `Tap: switch ${which}`} · Hold: light controls`;
-      if (expandable) light.title = `Switch ${which}`;
-
-      if (dynamic) {
-        dynamic.addEventListener("pointerdown", (ev) => ev.stopPropagation());
-        onActivate(dynamic, () => {
-          if (!this._hass) return;
-          const dynState = this._hass.states[this._config.dynamic_switch];
-          if (!dynState || dynState.state === "unavailable") return;
-          this._hass.callService("switch", "toggle", {}, { entity_id: this._config.dynamic_switch });
-        });
-      }
-
-      // Hold opens Home Assistant's native light dialog for the zone or lamp entity.
-      const wasHold = onHold(card, () => {
-        this.dispatchEvent(new CustomEvent("hass-more-info", {
-          detail: { entityId: this._config.entity },
-          bubbles: true,
-          composed: true,
-        }));
+      this._el = { card: $(".hd"), light: $(".light"), icon: $(".light ha-icon"), name: $(".name"), slider: $("input") };
+      const { light, slider } = this._el;
+      $(".back")?.addEventListener("click", () => {
+        this.dispatchEvent(new CustomEvent("zha-scenes-back", { bubbles: true, composed: true }));
       });
-      const toggle = () => {
-        if (!wasHold()) this._toggle();
-      };
-      if (expandable) {
-        onActivate(light, toggle);
-        onActivate(card, () => {
-          if (!wasHold()) this.dispatchEvent(new CustomEvent("zha-scenes-expand", { bubbles: true, composed: true }));
-        });
-        this.expanded = this._open ?? true;
-      } else {
-        onActivate(card, toggle);
-      }
-
-      if (slider) {
-        slider.addEventListener("pointerdown", (ev) => ev.stopPropagation());
-        slider.addEventListener("click", (ev) => ev.stopPropagation());
-        slider.addEventListener("input", () => {
-          this._dragging = Number(slider.value);
-          this._update();
-        });
-        slider.addEventListener("change", () => {
-          if (!this._hass) return;
-          this._applyBrightness(Number(slider.value));
-          this._dragging = null;
-          this._update();
-        });
-      }
+      onActivate(light, () => this._toggle());
+      slider.addEventListener("input", () => {
+        this._dragging = Number(slider.value);
+        this._update();
+      });
+      slider.addEventListener("change", () => {
+        if (!this._hass) return;
+        this._applyBrightness(Number(slider.value));
+        this._dragging = null;
+        this._update();
+      });
     }
 
     _memberSignify(id) {
@@ -986,7 +863,7 @@
         seen,
         timer: setTimeout(() => { this._settle(); this._update(); }, PENDING_MS),
       };
-      this._hass.callService("light", nextOn ? "turn_on" : "turn_off", {}, { entity_id: this._config.entity });
+      this._hass.callService(this._config.entity.split(".")[0], nextOn ? "turn_on" : "turn_off", {}, { entity_id: this._config.entity });
       this._update();
     }
 
@@ -1032,7 +909,7 @@
 
     _update() {
       if (!this._el || !this._hass) return;
-      const { card, icon, name, state, slider, dynamic, dynamicIcon } = this._el;
+      const { card } = this._el;
       const { entityState, memberStates, useGroupCounts, onMembers, unavailable, actualOn } = this._snapshot();
       const lightIds = this._lightIds();
 
@@ -1083,75 +960,169 @@
       const shownOn = pending ? pending.on : actualOn || dragged != null;
       card.classList.toggle("on", shownOn);
       card.classList.toggle("unavailable", unavailable);
-      card.classList.toggle("dragging-pct", dragged != null);
+      card.classList.toggle("adj", this._dragging != null);
 
-      const activeScene = !this._config.sub
-        ? activeZoneScene(this._hass, this._config.zone_id, this._config.select_entity_id, this._config.scenes)
-        : null;
-      const { rgb, gradient } = !this._config.sub
-        ? barColourState(activeScene, this._config.zone_id, entityState, onMembers)
-        : { rgb: lightsColour(liveLightStates(entityState, onMembers)), gradient: [] };
+      const { rgb, gradient } = this._config.plug
+        ? { rgb: AMBER, gradient: [] }
+        : barColourState(this._activeScene(), this._config.zone_id, entityState, onMembers);
       card.style.setProperty("--light-rgb", rgb.join(", "));
-      if (shownOn && !this._config.sub && gradient.length >= 2) {
-        const gradRgbs = gradient.map((c) => `rgb(${c})`).join(", ");
-        const swatchStops = gradient.map((c) => `rgba(${c}, 0.25)`).join(", ");
-        card.style.setProperty("--slider-fill", `linear-gradient(90deg, ${gradRgbs})`);
-        card.style.setProperty("--light-swatch", `linear-gradient(135deg, ${swatchStops})`);
+      if (shownOn && gradient.length >= 2) {
+        card.style.setProperty("--slider-fill", `linear-gradient(90deg, ${gradient.map((c) => `rgb(${c})`).join(", ")})`);
       } else {
         card.style.removeProperty("--slider-fill");
-        card.style.removeProperty("--light-swatch");
       }
 
-      icon.setAttribute(
-        "icon",
-        this._config.icon || (useGroupCounts
-          ? "mdi:lightbulb-group"
-          : entityState?.attributes?.icon || (actualOn ? "mdi:lightbulb" : "mdi:lightbulb-outline")),
-      );
-      name.textContent = this._config.name || entityState?.attributes?.friendly_name || this._config.entity;
-      state.textContent = unavailable
-        ? "Unavailable"
-        : pending
-          ? (pending.on ? "Turning on…" : "Turning off…")
-          : dragged != null
-            ? `${dragged}%`
-            : !useGroupCounts
-              ? (actualOn ? (pct ? `${pct}%` : "On") : "Off")
-              : onMembers.length
-                ? (pct ? `${onMembers.length} of ${memberStates.length} on · ${pct}%` : `${onMembers.length} of ${memberStates.length} on`)
-                : `All ${memberStates.length} off`;
+      this._paint({ entityState, useGroupCounts, unavailable, actualOn, pending, dragged, pct, shownOn });
+    }
 
-      if (slider) {
-        slider.disabled = unavailable;
-        slider.setAttribute("aria-label", `Brightness of ${name.textContent}`);
-        if (this._dragging != null) {
-          slider.style.setProperty("--pct", `${this._dragging}%`);
-        } else if (this._root.activeElement !== slider || dragged != null) {
-          const shown = dragged ?? (pending?.on === false ? 0 : actualOn ? pct : 0);
-          slider.value = shown || 1;
-          slider.style.setProperty("--pct", `${shown}%`);
-        }
-      }
+    _name() {
+      return this._config.name || this._hass.states[this._config.entity]?.attributes?.friendly_name || this._config.entity;
+    }
 
-      if (dynamic) {
-        dynamic.hidden = !this._dynamicSceneActive();
-        const dynState = this._hass.states[this._config.dynamic_switch];
-        const dynOn = dynState?.state === "on";
-        const dynUnavailable = !dynState || dynState.state === "unavailable";
-        dynamic.classList.toggle("on", dynOn);
-        dynamic.classList.toggle("unavailable", dynUnavailable);
-        dynamic.setAttribute("aria-pressed", String(dynOn));
-        dynamic.setAttribute("aria-label", `Animate colours ${dynOn ? "on" : "off"}`);
-        dynamic.title = dynOn
-          ? "Moving colours on · tap to pause"
-          : "Moving colours off · tap to start";
-        dynamicIcon.setAttribute("icon", dynOn ? "mdi:animation-play" : "mdi:animation-play-outline");
+    _icon({ entityState, useGroupCounts, actualOn }) {
+      return this._config.icon || (useGroupCounts
+        ? "mdi:lightbulb-group"
+        : entityState?.attributes?.icon
+          || (this._config.plug ? "mdi:power-socket-eu" : actualOn ? "mdi:lightbulb" : "mdi:lightbulb-outline"));
+    }
+
+    // The header: icon, name, and the brightness slider (none without a dimmable light).
+    _paint(s) {
+      const { icon, name, slider } = this._el;
+      const { unavailable, actualOn, pending, dragged, pct } = s;
+      icon.setAttribute("icon", this._icon(s));
+      name.textContent = this._name();
+      const dimmable = (this._members || [this._config.entity]).some((id) => this._memberDimmable(id, this._hass.states[id]));
+      slider.hidden = !dimmable;
+      slider.disabled = unavailable;
+      slider.setAttribute("aria-label", `Brightness of ${name.textContent}`);
+      if (this._dragging != null) {
+        slider.style.setProperty("--pct", `${this._dragging}%`);
+      } else if (this._root.activeElement !== slider || dragged != null) {
+        const shown = dragged ?? (pending?.on === false ? 0 : actualOn ? pct : 0);
+        slider.value = shown || 1;
+        slider.style.setProperty("--pct", `${shown}%`);
       }
     }
   }
 
-  const SPEED_EPS = 0.0005;
-  const sameSpeed = (a, b) => Math.abs(a - b) < SPEED_EPS;
+  // The scene a lamp runs on its own, if it has one.
+  function lampScene(entityId) {
+    const own = shared.data?.lamp_scenes?.[entityId];
+    return own ? shared.data?.zone_scenes?.[own.zone_id]?.find((s) => s.key === own.key) || null : null;
+  }
+
+  // A light (or, with `plug: true`, a plug) in the Lights and Accessories rows.
+  // It fills from the bottom to its brightness. The icon switches it, a tap
+  // opens its page, and an up or down drag sets the brightness.
+  class ZhaScenesLightTile extends ZhaScenesLightBar {
+    _activeScene() {
+      return lampScene(this._config.entity);
+    }
+
+    _render() {
+      this._clearDragged();
+      this._propBase = null;
+      const plug = Boolean(this._config.plug);
+      this._root.innerHTML = `
+        <style>
+          ${CIRCLE_CSS}
+          ${FOCUS_CSS}
+          :host { display: block; height: 100%; --light-rgb: ${AMBER}; }
+          .lt { position: relative; box-sizing: border-box; height: 100%; min-width: 0; padding: 9px 10px; overflow: hidden; isolation: isolate;
+                display: flex; flex-direction: column; justify-content: space-between; cursor: pointer; border-radius: 14px;
+                border: 1px solid var(--divider-color); background: var(--ha-card-background, var(--card-background-color, #fff));
+                user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+                touch-action: ${plug ? "auto" : "pan-x"}; }
+          .lt.unavailable { opacity: 0.5; filter: grayscale(1); cursor: default; }
+          .lv { position: absolute; left: 0; right: 0; bottom: 0; height: 0; z-index: -1; transition: height 350ms;
+                background: color-mix(in srgb, rgb(var(--light-rgb)) 26%, transparent); }
+          .lt.on .lv { height: var(--lvl, 100%); }
+          .lt.adj .lv { transition: none; }
+          .light { width: 34px; height: 34px; --mdc-icon-size: 19px; cursor: ${plug ? "inherit" : "pointer"}; }
+          .lt.on .light { background: color-mix(in srgb, rgb(var(--light-rgb)) 28%, transparent);
+                          color: color-mix(in srgb, rgb(var(--light-rgb)) 72%, var(--primary-text-color)); }
+          .name { font-size: 12.5px; font-weight: 500; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+                  color: var(--primary-text-color); }
+          .state { font-size: 11.5px; line-height: 15px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+        </style>
+        <div class="lt" role="button" tabindex="0">
+          <span class="lv"></span>
+          <div class="circle light"><ha-icon></ha-icon></div>
+          <div><div class="name"></div><div class="state"></div></div>
+        </div>`;
+      const $ = (sel) => this._root.querySelector(sel);
+      this._el = { card: $(".lt"), light: $(".light"), icon: $(".light ha-icon"), name: $(".name"), state: $(".state") };
+      const { card, light } = this._el;
+      if (plug) {
+        onActivate(card, () => this._toggle());
+        return;
+      }
+      onActivate(light, () => this._toggle());
+      onActivate(card, () => {
+        if (card.classList.contains("unavailable")) return;
+        this.dispatchEvent(new CustomEvent("zha-scenes-open-light", { bubbles: true, composed: true, detail: { entity_id: this._config.entity } }));
+      });
+      this._wireDrag(card);
+    }
+
+    // Up or down sets the brightness, with the fill following. The direction
+    // locks after 8 px: a sideways drag scrolls the row instead.
+    _wireDrag(card) {
+      card.addEventListener("pointerdown", (ev) => {
+        const id = this._config.entity;
+        if (ev.button !== 0 || ev.target.closest(".light") || card.classList.contains("unavailable")
+          || !this._memberDimmable(id, this._hass?.states[id])) return;
+        this._drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, h: card.getBoundingClientRect().height, start: this._pct || 0, locked: false };
+      });
+      card.addEventListener("pointermove", (ev) => {
+        const d = this._drag;
+        if (!d || ev.pointerId !== d.id) return;
+        const dx = ev.clientX - d.x;
+        const dy = ev.clientY - d.y;
+        if (!d.locked) {
+          if (Math.hypot(dx, dy) < 8) return;
+          if (Math.abs(dx) >= Math.abs(dy)) {
+            this._drag = null;
+            return;
+          }
+          d.locked = true;
+          card.setPointerCapture(ev.pointerId);
+          if (this.parentElement) this.parentElement._lock = true;
+        }
+        this._dragging = Math.max(1, Math.min(100, Math.round(d.start - (dy / d.h) * 100)));
+        this._update();
+      });
+      const end = (ev) => {
+        const d = this._drag;
+        if (!d || ev.pointerId !== d.id) return;
+        this._drag = null;
+        if (!d.locked) return;
+        if (this.parentElement) this.parentElement._lock = false;
+        const pct = this._dragging;
+        this._dragging = null;
+        const stop = (e) => e.stopImmediatePropagation();
+        card.addEventListener("click", stop, { capture: true, once: true });
+        setTimeout(() => card.removeEventListener("click", stop, true), 0);
+        if (ev.type === "pointerup" && this._hass) this._applyBrightness(pct);
+        this._update();
+      };
+      card.addEventListener("pointerup", end);
+      card.addEventListener("pointercancel", end);
+    }
+
+    _paint(s) {
+      const { card, icon, name, state } = this._el;
+      const { entityState, unavailable, actualOn, dragged, pct, shownOn } = s;
+      const dimmable = !this._config.plug && this._memberDimmable(this._config.entity, entityState);
+      const level = dimmable ? dragged ?? pct : 0;
+      icon.setAttribute("icon", this._icon(s));
+      name.textContent = this._name();
+      state.textContent = unavailable ? "Unavailable" : !shownOn ? "Off" : level ? `${level}%` : "On";
+      card.style.setProperty("--lvl", `${level ? Math.max(4, level) : 100}%`);
+      this._pct = actualOn ? pct : 0;
+    }
+  }
 
   function effectSpeedRange(scene) {
     const num = (v, fallback) => (typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : fallback);
@@ -1196,24 +1167,13 @@
       return 2;
     }
 
-    getGridOptions() {
-      return { columns: 3, rows: 2, min_columns: 3 };
-    }
-
     get scene() {
       return this._scene;
     }
 
-    _sharedSlot() {
-      if (this._scene.kind !== "smart") return null;
-      return shared.data?.smart_slots?.[this._config.zone_id]?.[this._scene.key] || null;
-    }
-
-    sceneColours() {
-      const slot = this._sharedSlot();
-      if (slot?.rgb_colors?.length) return slot.rgb_colors;
-      if (this._scene.kind === "effect") return effectStops(this._scene).stops;
-      return this._scene.rgb_colors;
+    // The lamp this tile starts the scene on (the light page), or null for the room.
+    get _lamp() {
+      return this._config.target?.kind === "lamp" ? this._config.target.entity_id : null;
     }
 
     refreshShared() {
@@ -1221,72 +1181,114 @@
     }
 
     _watching() {
-      return [this._config.select_entity_id].filter(Boolean);
+      return [this._config.select_entity_id, this._config.room_light, this._config.dynamic_switch, this._lamp].filter(Boolean);
     }
 
-    _selected() {
+    // Running: the room's select shows this scene and the room is on, or the lamp's own scene is this one and it is on.
+    _marked() {
+      if (!this._hass) return false;
+      const lamp = this._lamp;
+      if (lamp) {
+        return shared.data?.lamp_scenes?.[lamp]?.key === this._scene.key && this._hass.states[lamp]?.state === "on";
+      }
       const id = this._config.select_entity_id;
-      if (!id || !this._hass) return false;
-      const st = this._hass.states[id];
-      return Boolean(st && st.state !== "unknown" && st.state !== "unavailable" && st.state === this._scene.name);
+      const st = id && this._hass.states[id];
+      const light = this._config.room_light;
+      return Boolean(st && st.state !== "unknown" && st.state !== "unavailable" && st.state === this._scene.name
+        && (!light || this._hass.states[light]?.state === "on"));
     }
 
     _render() {
       this._root.innerHTML = `
         <style>
-          ${CIRCLE_CSS}
           ${FOCUS_CSS}
-          :host { --card-bg: var(--ha-card-background, var(--card-background-color, #fff)); }
-          ha-card { height: 100%; box-sizing: border-box; position: relative; display: flex; flex-direction: column;
-                    align-items: center; justify-content: center; gap: 4px; padding: 8px 4px; text-align: center;
-                    cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; overflow: hidden;
-                    background: var(--tint, none), var(--card-bg); }
-          .circle { background: var(--swatch); color: var(--ink); }
-          .circle.white-swatch { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); }
-          .text { max-width: 100%; }
-          .name, .now { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-          .name { font-size: 12px; font-weight: 500; line-height: 16px; color: var(--primary-text-color); }
-          .now { font-size: 11px; line-height: 14px; color: var(--secondary-text-color); }
-          .now:empty { display: none; }
-          .check { display: none; position: absolute; top: 6px; right: 6px; --mdc-icon-size: 18px; }
-          ha-card.on { background: var(--fill), var(--card-bg); }
-          ha-card.on .circle { background: rgba(255, 255, 255, 0.3); }
-          ha-card.on .circle.white-swatch { box-shadow: none; }
-          ha-card.on :is(.name, .now, .check) { color: var(--ink); }
-          ha-card.on .check { display: block; }
+          :host { display: block; height: 100%; --card-bg: var(--ha-card-background, var(--card-background-color, #fff));
+                  --page-bg: var(--primary-background-color, #fafafa); }
+          .t { position: relative; box-sizing: border-box; height: 100%; border-radius: 14px; cursor: pointer;
+               user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+               background: var(--wash, none), var(--card-bg); box-shadow: inset 0 0 0 1px var(--divider-color); }
+          .t.run { box-shadow: 0 0 0 2px var(--page-bg), 0 0 0 4.5px var(--primary-text-color); }
+          .icon { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); --mdc-icon-size: 32px;
+                  color: color-mix(in srgb, var(--c0) 50%, var(--primary-text-color)); }
+          .name { position: absolute; left: 8px; right: 8px; bottom: 8px; text-align: center; font-size: 12.5px; font-weight: 500;
+                  line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--primary-text-color); }
+          .chk { display: none; position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 50%; background: #fff;
+                 color: #111; place-items: center; --mdc-icon-size: 14px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12); }
+          .run .chk { display: grid; }
+          .pp { display: none; right: 5px; top: 5px; width: 28px; height: 28px; --mdc-icon-size: 18px; cursor: pointer; }
+          .run.dyn .chk { display: none; }
+          .run.dyn .pp { display: grid; }
+          :host([editing]) .t { cursor: grab; box-shadow: inset 0 0 0 1px var(--divider-color); }
+          :host([editing]) .chk, :host([editing]) .pp { display: none !important; }
         </style>
-        <ha-card role="button" tabindex="0">
-          <div class="circle"><ha-icon></ha-icon></div>
-          <div class="text"><div class="name"></div><div class="now"></div></div>
-          <ha-icon class="check" icon="mdi:check-circle"></ha-icon>
-        </ha-card>`;
+        <div class="t" role="button" tabindex="0">
+          <ha-icon class="icon"></ha-icon>
+          <span class="name"></span>
+          <span class="chk"><ha-icon icon="mdi:check"></ha-icon></span>
+          <span class="chk pp" role="button" tabindex="0"><ha-icon></ha-icon></span>
+          <slot></slot>
+        </div>`;
       // Scene names and icons are user-supplied text: never HTML.
-      this._root.querySelector(".circle ha-icon").setAttribute("icon", this._scene.icon);
+      this._root.querySelector(".icon").setAttribute("icon", this._scene.icon);
       this._root.querySelector(".name").textContent = this._scene.name;
-      this._card = this._root.querySelector("ha-card");
-      this._now = this._root.querySelector(".now");
+      this._card = this._root.querySelector(".t");
       this._colours = null;
+      onActivate(this._card, () => this._press());
+      this._pp = this._root.querySelector(".pp");
+      onActivate(this._pp, () => this._pause());
+    }
 
-      onActivate(this._card, () => {
-        if (!this._hass) return;
-        if (this._scene.scene_entity_id) {
-          this._hass.callService("scene", "turn_on", {}, { entity_id: this._scene.scene_entity_id });
-        } else if (this._config.select_entity_id) {
-          this._hass.callService("select", "select_option", { option: this._scene.name }, { entity_id: this._config.select_entity_id });
-        }
-        const key = String(this._config.zone_id ?? this._config.select_entity_id ?? "");
-        const last = pickedTiles.get(key);
-        if (last && last !== this) {
-          last._settle(false);
-          last._update();
-        }
-        this._pickedKey = key;
-        pickedTiles.set(key, this);
-        clearTimeout(this._picked);
-        this._picked = setTimeout(() => { this._settle(); this._update(); }, PENDING_MS);
-        this._update();
-        refreshBars(key);
-      });
+    // Pause or play: the zone's dynamic switch for a room, the lamp's own scene on the light page.
+    // Returns whether the scene is paused now, or null when there is nothing to pause.
+    _paused() {
+      const dynamic = this._scene.kind === "palette" && (this._scene.rgb_colors?.length ?? 0) >= 2;
+      if (!dynamic || !this._hass) return null;
+      if (this._lamp) {
+        const own = shared.data?.lamp_scenes?.[this._lamp];
+        return own?.can_pause ? Boolean(own.paused) : null;
+      }
+      const state = this._hass.states[this._config.dynamic_switch]?.state;
+      return state === "on" || state === "off" ? state === "off" : null;
+    }
+
+    _pause() {
+      const paused = this._paused();
+      if (paused === null) return;
+      this._pp.querySelector("ha-icon").setAttribute("icon", paused ? "mdi:pause" : "mdi:play");
+      const lamp = this._lamp;
+      const done = lamp
+        ? this._hass.callWS({ type: `${DOMAIN}/set_playing`, zone_id: this._config.zone_id, entity_id: lamp, playing: paused })
+        : this._hass.callService("switch", paused ? "turn_on" : "turn_off", {}, { entity_id: this._config.dynamic_switch });
+      Promise.resolve(done).catch((err) => { this._update(); toast(errText(err)); });
+    }
+
+    _press() {
+      if (!this._hass || this.hasAttribute("editing")) return;
+      const lamp = this._lamp;
+      if (lamp) {
+        this._hass.callWS({
+          type: `${DOMAIN}/start_lamp_scene`,
+          zone_id: this._config.zone_id,
+          entity_id: lamp,
+          scene_key: this._scene.key,
+        }).catch((err) => toast(errText(err)));
+      } else if (this._scene.scene_entity_id) {
+        this._hass.callService("scene", "turn_on", {}, { entity_id: this._scene.scene_entity_id });
+      } else if (this._config.select_entity_id) {
+        this._hass.callService("select", "select_option", { option: this._scene.name }, { entity_id: this._config.select_entity_id });
+      }
+      const key = lamp || String(this._config.zone_id ?? this._config.select_entity_id ?? "");
+      const last = pickedTiles.get(key);
+      if (last && last !== this) {
+        last._settle(false);
+        last._update();
+      }
+      this._pickedKey = key;
+      pickedTiles.set(key, this);
+      clearTimeout(this._picked);
+      this._picked = setTimeout(() => { this._settle(); this._update(); }, PENDING_MS);
+      this._update();
+      refreshBars(key);
     }
 
     _settle(notify = true) {
@@ -1307,150 +1309,27 @@
 
     _update() {
       if (!this._card) return;
-      const isEffect = this._scene.kind === "effect";
-      const effectLook = isEffect ? effectStops(this._scene) : null;
-      const rgbs = effectLook ? effectLook.stops : this.sceneColours();
-      const colourKey = JSON.stringify([rgbs || null, Boolean(effectLook?.white)]);
+      const rgbs = sceneColours(this._scene, this._config.zone_id);
+      const colourKey = JSON.stringify(rgbs || null);
       if (colourKey !== this._colours) {
         this._colours = colourKey;
-        for (const [name, value] of Object.entries(sceneLook(rgbs, { raw: isEffect }))) this._card.style.setProperty(name, value);
-        this._root.querySelector(".circle")?.classList.toggle("white-swatch", Boolean(effectLook?.white));
+        for (const [name, value] of Object.entries(sceneLook(rgbs, { raw: this._scene.kind === "effect" }))) this._card.style.setProperty(name, value);
       }
-
-      const actual = this._selected();
-      if (this._scene.kind === "smart") {
-        const slot = this._sharedSlot();
-        const st = this._config.select_entity_id ? this._hass?.states[this._config.select_entity_id] : null;
-        this._now.textContent = slot
-          ? (slot.slot_label || "")
-          : ((actual && st?.attributes?.smart_scene_slot) || this._scene.slot_label || "");
-      } else {
-        this._now.textContent = "";
-      }
-
       if (!this._hass) return;
+      const actual = this._marked();
       if (actual) this._settle();
-      const selected = actual || Boolean(this._picked);
-      this._card.classList.toggle("on", selected);
-      this._card.setAttribute("aria-pressed", String(selected));
-      this._card.title = selected ? `${this._scene.name} (current)` : this._scene.name;
-    }
-  }
-
-  // ---- Collapsible blocks --------------------------------------------------
-
-  async function loadLayout(hass, key) {
-    let saved;
-    try {
-      saved = (await hass.callWS({ type: "frontend/get_user_data", key }))?.value;
-    } catch (err) { /* fall through */ }
-    if (!saved) {
-      try { saved = JSON.parse(localStorage.getItem(key)); } catch (err) { /* none */ }
-    }
-    const ids = (list) => (Array.isArray(list) ? list.filter((id) => typeof id === "string") : []);
-    return { order: ids(saved?.order), collapsed: ids(saved?.collapsed) };
-  }
-
-  function saveLayout(hass, key, layout) {
-    try { localStorage.setItem(key, JSON.stringify(layout)); } catch (err) { /* private mode */ }
-    hass.callWS({ type: "frontend/set_user_data", key, value: layout }).catch(() => {});
-  }
-
-  const BLOCKS_CSS = `
-    :host { display: block; }
-    h2 { margin: 0; font-size: 16px; font-weight: 500; color: var(--primary-text-color); }
-    .blocks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 16px; align-items: start; }
-    .body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
-    .collapsed .body { display: none; }
-    .chev { --mdc-icon-size: 22px; color: var(--secondary-text-color); transition: transform 180ms; flex: none; }
-    .collapsed .chev { transform: rotate(-90deg); }
-    ${FOCUS_CSS}`;
-
-  class CollapsibleBlocks extends ZhaScenesCard {
-    setConfig(config) {
-      this._layout = this._layout || { order: [], collapsed: [] };
-      this._blocks = new Map();
-      this._children = [];
-      super.setConfig(config);
-      this._arrange();
-      if (this._hass && !this._loaded) this._load();
-    }
-
-    set hass(hass) {
-      const first = !this._hass;
-      this._hass = hass;
-      if (!this._loaded) this._load();
-      if (first && this._sharedChanged) watchShared(hass, this);
-      for (const child of this._children) child.hass = hass;
-      for (const editor of openEditors) editor.updateHass(hass);
-      super.hass = hass;
-    }
-
-    connectedCallback() {
-      if (this._hass && this._sharedChanged) watchShared(this._hass, this);
-    }
-
-    disconnectedCallback() {
-      shared.cards.delete(this);
-    }
-
-    _card(config) {
-      const card = document.createElement(config.type.replace(/^custom:/, ""));
-      card.setConfig(config);
-      if (this._hass) card.hass = this._hass;
-      this._children.push(card);
-      return card;
-    }
-
-    _forget(card) {
-      this._children = this._children.filter((c) => c !== card);
-    }
-
-    get _layoutKey() {
-      return this._config.layout_key || this.constructor.layoutKey;
-    }
-
-    async _load() {
-      this._loaded = true;
-      this._layout = await loadLayout(this._hass, this._layoutKey);
-      this._layoutLoaded = true;
-      this._arrange();
-    }
-
-    _save() {
-      saveLayout(this._hass, this._layoutKey, this._layout);
-    }
-
-    _block(id, head) {
-      const el = document.createElement("div");
-      el.className = "block";
-      el.dataset.id = id;
-      const body = document.createElement("div");
-      body.className = "body";
-      el.append(head, body);
-      this._blocks.set(id, el);
-      return el;
-    }
-
-    _toggleCollapsed(id) {
-      if (this._reordering) return;
-      const c = this._layout.collapsed;
-      this._layout.collapsed = c.includes(id) ? c.filter((x) => x !== id) : [...c, id];
-      this._save();
-      this._arrange();
-    }
-
-    _isCollapsed(id) {
-      return this._layout.collapsed.includes(id);
-    }
-
-    _arrange() {
-      for (const [id, el] of this._blocks) {
-        const collapsed = this._isCollapsed(id);
-        el.classList.toggle("collapsed", collapsed);
-        this._showOpen(el, !collapsed);
+      const marked = actual || Boolean(this._picked);
+      this._card.classList.toggle("run", marked);
+      const paused = this._paused();
+      this._card.classList.toggle("dyn", paused !== null);
+      if (paused !== null) {
+        const label = paused ? "Play" : "Pause";
+        this._pp.querySelector("ha-icon").setAttribute("icon", paused ? "mdi:play" : "mdi:pause");
+        this._pp.setAttribute("aria-label", label);
+        this._pp.title = label;
       }
-      this._update();
+      this._card.setAttribute("aria-pressed", String(marked));
+      this._card.title = marked ? `${this._scene.name} (current)` : this._scene.name;
     }
   }
 
@@ -1461,8 +1340,27 @@
     return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
   };
 
-  function sortable(list, items, active, moved) {
+  // Options: `handle` (a selector): touch drags only from it, with no hold;
+  // mouse still drags the whole item. `autoScroll`: dragging near either end
+  // scrolls the list sideways. Hit-testing is by rectangle, so grids work.
+  function sortable(list, items, active, moved, { handle = null, autoScroll = false } = {}) {
     let drag = null;
+    const hover = () => {
+      const all = items();
+      const over = all.find((item) => item !== drag.el && under(item, drag.x, drag.y));
+      if (over) over[all.indexOf(over) > all.indexOf(drag.el) ? "after" : "before"](drag.el);
+      follow();
+    };
+    const edge = () => {
+      if (!drag?.dragging) return;
+      const r = list.getBoundingClientRect();
+      const d = drag.x > r.right - 56 ? 1 : drag.x < r.left + 56 ? -1 : 0;
+      if (d) {
+        list.scrollLeft += d * 9;
+        hover();
+      }
+      drag.raf = requestAnimationFrame(edge);
+    };
     const ids = () => items().map((el) => el.dataset.id);
     const follow = () => {
       const { el, grab, x, y } = drag;
@@ -1477,12 +1375,14 @@
       drag.el.classList.add("dragging");
       try { list.setPointerCapture(drag.pointer); } catch (err) { /* already up */ }
       follow();
+      if (autoScroll) drag.raf = requestAnimationFrame(edge);
     };
     const drop = (ev) => {
       if (!drag || ev.pointerId !== drag.pointer) return;
-      const { el, timer, dragging } = drag;
+      const { el, timer, dragging, raf } = drag;
       drag = null;
       clearTimeout(timer);
+      cancelAnimationFrame(raf);
       el.classList.remove("dragging");
       el.style.transform = "";
       if (dragging) moved(ids());
@@ -1490,12 +1390,15 @@
     list.addEventListener("pointerdown", (ev) => {
       const el = active() && ev.button === 0 && items().find((item) => item.contains(ev.target));
       const button = ev.target.closest("button");
-      if (!el || (button && button !== el)) return;
+      const held = handle && ev.target.closest(handle);
+      if (!el || (button && button !== el && !held)) return;
+      const touch = ev.pointerType === "touch";
+      if (handle && touch && !held) return;
       const at = el.getBoundingClientRect();
       drag = {
         el, pointer: ev.pointerId, x: ev.clientX, y: ev.clientY, from: [ev.clientX, ev.clientY],
         grab: { x: ev.clientX - at.left, y: ev.clientY - at.top }, dragging: false,
-        timer: ev.pointerType === "touch" ? setTimeout(pickUp, PICK_UP_MS) : null,
+        timer: touch && !handle ? setTimeout(pickUp, PICK_UP_MS) : null,
       };
     });
     list.addEventListener("pointermove", (ev) => {
@@ -1507,10 +1410,7 @@
         if (drag.timer) return drop(ev);
         pickUp();
       }
-      const all = items();
-      const over = all.find((item) => item !== drag.el && under(item, drag.x, drag.y));
-      if (over) over[all.indexOf(over) > all.indexOf(drag.el) ? "after" : "before"](drag.el);
-      follow();
+      hover();
     });
     list.addEventListener("pointerup", drop);
     list.addEventListener("pointercancel", drop);
@@ -1542,36 +1442,18 @@
     };
   }
 
-  const DRAG_CSS = `
-    .dragging { position: relative; z-index: 2; cursor: grabbing; }
-    .dragging > :not(button), button.dragging { scale: 1.03; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3); border-radius: 12px; }
-    .draggable { cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-    .hint { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }`;
-
   // ---- Shared settings -----------------------------------------------------
 
   // Shared across every dashboard via `zha_scenes/subscribe`:
   //   layouts:     { "<zone_id>": { order: [...], hidden: [...], more?: [...] } }
   //   smart_slots: { "<zone_id>": { "<smart_key>": { slot_key, slot_label, rgb_colors } } }
   //   zone_scenes: { "<zone_id>": [ { key, kind, name, icon, ... }, ... ] }
-  //   automations: [ { entity_id, controls: [...], config_id?, warnings?: [...] }, ... ]
-  const openEditors = new Set();
-  const shared = { data: null, cards: new Set(), weakCards: new Set(), listeners: new Set(), connection: null, onReady: null, unsub: null, generation: 0, retry: null };
+  //   automations: [ { entity_id, controls: [...], config_id? }, ... ]
+  const shared = { data: null, cards: new Set(), listeners: new Set(), connection: null, onReady: null, unsub: null, generation: 0, retry: null };
 
   function notifySharedCards() {
-    const notified = new Set();
     for (const c of [...shared.cards]) {
-      notified.add(c);
       c._sharedChanged();
-    }
-    for (const ref of [...shared.weakCards]) {
-      const c = ref.deref();
-      if (!c) {
-        shared.weakCards.delete(ref);
-      } else if (!notified.has(c)) {
-        notified.add(c);
-        c._sharedChanged();
-      }
     }
   }
 
@@ -1586,18 +1468,9 @@
   }
 
   function watchShared(hass, card) {
-    if (card._weakRef) shared.weakCards.delete(card._weakRef);
     shared.cards.add(card);
     if (shared.data) card._sharedChanged();
     ensureSharedConnection(hass);
-  }
-
-  function watchSharedWeak(hass, card) {
-    ensureSharedConnection(hass);
-    if (typeof WeakRef !== "function") return;
-    card._weakRef = card._weakRef || new WeakRef(card);
-    shared.weakCards.add(card._weakRef);
-    if (shared.data && !card._inUpdate) card._sharedChanged();
   }
 
   function subscribeShared(connection, tries = 0) {
@@ -1687,8 +1560,6 @@
     "time",
     "input_number",
     "number",
-    "input_boolean",
-    "switch",
     "input_select",
     "select",
   ];
@@ -1729,25 +1600,9 @@
         if (!configId && item.entity_id.startsWith("automation.") && typeof st?.attributes?.id === "string" && st.attributes.id) {
           configId = st.attributes.id;
         }
-        const next = configId ? { ...item, config_id: configId } : { ...item };
-        if (Array.isArray(prev?.warnings) && prev.warnings.length > 0) {
-          const cloned = prev.warnings
-            .filter((w) => w && typeof w === "object")
-            .map((w) => ({ ...w }));
-          if (cloned.length > 0) next.warnings = cloned;
-        }
-        return next;
+        return configId ? { ...item, config_id: configId } : { ...item };
       });
     });
-  }
-
-  async function resetZoneScenes(hass, zoneId) {
-    if (!hass) return;
-    try {
-      await hass.callWS({ type: `${DOMAIN}/reset_zone_scenes`, zone_id: String(zoneId) });
-    } catch (err) {
-      toast(`Couldn't reset scenes: ${editorErrorText(err)}`);
-    }
   }
 
   // ---- Scene sets ----------------------------------------------------------
@@ -1763,9 +1618,8 @@
     "nightlight",
   ];
 
-  function defaultSceneOrder(all, preferred = shared.data?.default_scenes) {
-    const source = Array.isArray(preferred) ? preferred : DEFAULT_FRONT_SCENES;
-    const front = source.filter((id) => all.includes(id));
+  function defaultSceneOrder(all) {
+    const front = DEFAULT_FRONT_SCENES.filter((id) => all.includes(id));
     const rest = all.filter((id) => !front.includes(id));
     return { order: [...front, ...rest], hidden: [] };
   }
@@ -1777,515 +1631,202 @@
     const unseen = all.filter((id) => !savedOrder.includes(id));
     const order = [...savedOrder.filter((id) => all.includes(id)), ...unseen];
     const hidden = savedHidden.filter((id) => all.includes(id));
-    if (!Array.isArray(s.more)) return { order, hidden };
-    const more = [...s.more.filter((id) => order.includes(id)), ...(s.more.length ? unseen : [])];
-    return {
-      order: [...order.filter((id) => !more.includes(id)), ...more],
-      hidden,
-      more,
-    };
+    return { order, hidden };
   }
 
-  const SCENES_CSS = `
-    button { border: none; background: none; color: var(--secondary-text-color); font: inherit; font-size: 13px; cursor: pointer;
-             display: inline-flex; align-items: center; gap: 4px; padding: 6px 8px; border-radius: 18px; --mdc-icon-size: 20px; }
-    button:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
-    button.active { color: var(--primary-color); background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12); }
-    .scenes { display: grid; grid-template-columns: repeat(12, 1fr); gap: 8px; }
-    .cell { position: relative; grid-column: span 3; height: 88px; }
-    .cell > zha-scenes-scene-tile { display: block; height: 100%; }
-    .scenes:not(.editing) > .cell.off { display: none; }
-    .scenes.editing > .cell.off > zha-scenes-scene-tile { opacity: 0.35; }
-    :is(.eye, .pen) { display: none; position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; padding: 0; justify-content: center;
-           --mdc-icon-size: 16px; color: var(--primary-text-color); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-           background: var(--ha-card-background, var(--card-background-color, #fff)); }
-    :is(.eye, .pen)::after { content: ""; position: absolute; inset: -8px; }
-    :is(.eye, .pen):hover { background: var(--ha-card-background, var(--card-background-color, #fff)); }
-    .pen { left: auto; right: 3px; }
-    .scenes.editing > .cell > :is(.eye, .pen) { display: inline-flex; }
-    .add { display: none; grid-column: span 3; height: 88px; box-sizing: border-box; flex-direction: column; justify-content: center;
-           border: 2px dashed var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12));
-           border-radius: var(--ha-card-border-radius, 12px); --mdc-icon-size: 24px; }
-    .scenes.editing > .add { display: inline-flex; }
-    .expander[hidden] { display: none; }
-    .scenes:not(.editing):not(.expanded) > .cell.beyond { display: none; }
-    .scenes.editing > .cell.beyond > zha-scenes-scene-tile {
-      outline: 1.5px dashed var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.28));
-      outline-offset: -1.5px; border-radius: var(--ha-card-border-radius, 12px); }
-    .expander { grid-column: span 3; height: 88px; box-sizing: border-box; flex-direction: column; justify-content: center; gap: 0;
-                border-radius: var(--ha-card-border-radius, 12px); --mdc-icon-size: 22px; color: var(--secondary-text-color);
-                background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
-    .expander:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.1); }
-    .expander .what { font-weight: 500; color: var(--primary-text-color); }
-    .expander small { font-size: 11px; line-height: 14px; }
-    .scenes.expanded > .expander { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.14); color: var(--primary-color); }
-    .scenes.expanded > .expander .what { color: var(--primary-color); }
-    .scenes.editing > .expander { border: 2px dashed var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12)); }
-    .edit-row { grid-column: span 12; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
-    .edit-row .hint { flex: 1; padding-left: 4px; }
-    .scenes:not(.editing) > .edit-row :is(.hint, .reset), .edit-row[hidden] { display: none; }`;
-
-  const EDITABLE_SCENE_KINDS = new Set(["smart", "standard", "saved", "effect", "palette"]);
-
-  function canEditScene(scene) {
-    return Boolean(scene && EDITABLE_SCENE_KINDS.has(scene.kind));
-  }
-
+  // The pencil's label: your own scenes (and effects, which only change speed) change; built-ins open a copy.
   function editSceneLabel(scene) {
-    const name = scene?.name || scene?.key || "scene";
-    if (scene?.kind === "effect") return scene.source === "custom" ? `Edit ${name}` : `Adjust ${name}`;
-    if (scene?.kind === "saved") return `Edit ${name}`;
-    if ((scene?.kind === "palette" || scene?.kind === "smart") && scene?.source === "custom") return `Edit ${name}`;
-    return `Make a copy of ${name}`;
+    const own = scene.source === "custom" || scene.kind === "saved" || scene.kind === "effect";
+    return `${own ? "Change" : "Copy Of"} ${scene.name || scene.key}`;
   }
 
-  class SceneSet {
-    constructor(holder, configs, { key = null, base = null, save, reset = null, edit, editor = null, hint, resetTitle, more }) {
-      this.holder = holder;
-      this.key = key;
-      this.base = {
-        zone_id: String(base?.zone_id ?? configs[0]?.zone_id ?? key ?? ""),
-        select_entity_id: base?.select_entity_id ?? configs[0]?.select_entity_id ?? null,
-      };
-      this.save = save;
-      this.editor = editor;
-      this.editing = false;
-      this.more = Boolean(more);
-      this.expanded = false;
-      this._syncedScenes = null;
-      this.grid = document.createElement("div");
-      this.grid.className = "scenes";
+  // ---- Scene strip ---------------------------------------------------------
+
+  // Three full columns and part of a fourth fill the width, so it is clear the strip scrolls.
+  function stripSizes(width) {
+    const cw = (width - 3 * 8) / 3.4;
+    return { cw, rh: Math.round(Math.max(86, Math.min(106, cw * 0.7))) };
+  }
+
+  const STRIP_CSS = `
+    .strip { position: relative; display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--rows, 1), var(--rh, 90px));
+             grid-auto-columns: var(--cw, 100px); gap: 8px; overflow-x: auto; overflow-y: hidden; margin: 0 calc(-1 * var(--pad));
+             padding: 6px var(--pad) 10px; scrollbar-width: none; overscroll-behavior-x: contain; user-select: none; -webkit-user-select: none; }
+    .strip::-webkit-scrollbar { display: none; }
+    .strip.scrolls { cursor: grab; }
+    .strip > * { min-width: 0; }
+    .strip > .off { opacity: 0.4; }
+    .strip > .dragging { z-index: 5; box-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.5); }
+    .eb, .handle { position: absolute; z-index: 5; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; display: grid;
+                   place-items: center; --mdc-icon-size: 16px; background: rgba(255, 255, 255, 0.94); color: #202124; cursor: pointer;
+                   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.1); }
+    .eye { top: 5px; left: 5px; }
+    .rm { top: 5px; right: 5px; }
+    .pen { top: 5px; right: 37px; }
+    .handle { right: 3px; bottom: 3px; --mdc-icon-size: 18px; color: #fff; background: rgba(0, 0, 0, 0.35); cursor: grab; touch-action: none; }
+    .add { display: grid; place-items: center; align-content: center; gap: 4px; padding: 0; font: inherit; font-size: 12px; font-weight: 500;
+           --mdc-icon-size: 28px; cursor: pointer; background: none; border-radius: 14px; color: var(--secondary-text-color);
+           border: 1.5px dashed color-mix(in srgb, var(--primary-text-color) 28%, transparent); }
+    .add:hover { color: var(--primary-color); border-color: var(--primary-color); }`;
+
+  // One room's (or one lamp's) scenes as tiles in a free-scrolling strip.
+  // `holder` makes the tile cards (`_card`) and lets go of them (`_forget`).
+  class SceneStrip {
+    constructor(holder, { zoneId, roomName = "", selectEntityId = null, roomLight = null, dynamicSwitch = null, target = { kind: "room" }, admin = false }) {
+      Object.assign(this, { holder, zoneId: String(zoneId), roomName, selectEntityId, roomLight, dynamicSwitch, target, admin });
       this.tiles = [];
-      this.grid.innerHTML = `${editor
-        ? `<button class="add" title="Add or create scenes"><ha-icon icon="mdi:plus-minus-variant"></ha-icon><span>Manage scenes</span></button>` : ""}
-        <button class="expander" hidden><ha-icon></ha-icon><span class="what"></span><small></small></button>`;
-      if (editor) onActivate(this.grid.querySelector(".add"), () => editor(null));
-      onActivate(this.grid.querySelector(".expander"), () => {
-        if (this.editing) return;
-        this.expanded = !this.expanded;
-        this.arrange(this.scenes, this.editing);
-      });
-      this.grid.insertAdjacentHTML("beforeend", `
-        <div class="edit-row">
-          <span class="hint"></span>
-          <button class="reset"><ha-icon icon="mdi:restore"></ha-icon><span>Reset</span></button>
-          ${edit ? `<button class="edit" title="Reorder or hide scenes"><ha-icon></ha-icon><span></span></button>` : ""}
-        </div>`);
-      this.grid.querySelector(".hint").textContent = hint
-        || (editor
-          ? "Drag to reorder. Scenes after More are tucked away. 👁 show/hide · ✎ edit or copy."
-          : "Drag to reorder. Scenes after More are tucked away. 👁 show/hide.");
-      const resetBtn = this.grid.querySelector(".reset");
-      resetBtn.title = resetTitle || (reset
-        ? "Restore default scenes and order. Your own scenes stay."
-        : "Restore default order and show all");
-      onActivate(resetBtn, async () => {
-        if (!reset) {
-          save(null);
-          return;
-        }
-        resetBtn.disabled = true;
-        try {
-          await reset();
-        } finally {
-          resetBtn.disabled = false;
-        }
-      });
-      if (edit) onActivate(this.grid.querySelector(".edit"), edit);
-      for (const config of configs) this._add(config);
-      this.scenes = sceneOrder(this.ids);
+      this.editing = false;
+      this._layout = { order: [], hidden: [] };
+      this.grid = document.createElement("div");
+      this.grid.className = "strip";
+      freeScroll(this.grid, { skip: () => this.editing });
+      this.grid.addEventListener("scroll", () => this._memo?.map.set(this._memo.key, this.grid.scrollLeft));
+      this.add = document.createElement("button");
+      this.add.className = "add";
+      this.add.innerHTML = `<ha-icon icon="mdi:plus"></ha-icon><span>Add Scene</span>`;
+      onActivate(this.add, () => addSceneSheet(this.holder._hass, { zone_id: this.zoneId, name: this.roomName }));
       this.sorter = sortable(
         this.grid,
-        () => [...this.grid.querySelectorAll(":scope > :is(.cell, .expander:not([hidden]))")],
+        () => [...this.grid.querySelectorAll(":scope > :not(.add)")],
         () => this.editing,
-        () => save(this._fromDom()),
+        (order) => setScenes(this.holder._hass, this.zoneId, { order, hidden: this._layout.hidden }),
+        { handle: ".handle", autoScroll: true },
       );
     }
 
-    _fromDom() {
-      const order = [];
-      const more = [];
-      let behind = false;
-      for (const el of this.grid.querySelectorAll(":scope > :is(.cell, .expander)")) {
-        if (el.classList.contains("expander")) behind = true;
-        else {
-          order.push(el.dataset.id);
-          if (behind) more.push(el.dataset.id);
-        }
-      }
-      return this.more ? { order, hidden: this.scenes.hidden, more } : { order, hidden: this.scenes.hidden };
+    // Manage: hidden scenes show dimmed, each tile gets its controls, and a "+" tile ends the strip.
+    setEditing(on) {
+      this.editing = on;
+      this.sorter.sync();
+      if (this._last) this.sync(...this._last);
     }
 
-    get ids() {
-      return this.tiles.map((t) => t.id);
+    _controls(scene, off) {
+      const { _hass: hass } = this.holder;
+      const control = (cls, icon, label, fn) => {
+        const el = document.createElement(fn ? "button" : "span");
+        el.className = fn ? `eb ${cls}` : cls;
+        el.innerHTML = `<ha-icon icon="mdi:${icon}"></ha-icon>`;
+        el.title = label;
+        el.setAttribute("aria-label", label);
+        if (fn) onActivate(el, fn);
+        return el;
+      };
+      const saved = scene.kind === "saved";
+      return [
+        control("eye", off ? "eye-off-outline" : "eye-outline", `${off ? "Show" : "Hide"} ${scene.name}`, () => {
+          const { order, hidden } = this._layout;
+          setScenes(hass, this.zoneId, { order, hidden: off ? hidden.filter((id) => id !== scene.key) : [...hidden, scene.key] });
+        }),
+        control("pen", "pencil-outline", editSceneLabel(scene), () => openSceneEditor(hass, { zone_id: this.zoneId, name: this.roomName }, { scene })),
+        control("rm", "close", `${saved ? "Delete" : "Remove"} ${scene.name}`, async () => {
+          const ask = saved ? `Delete ${scene.name}?` : `Remove ${scene.name} From ${this.roomName}?`;
+          if (!(await confirmAction(ask, saved ? "Delete" : "Remove"))) return;
+          // A saved scene belongs to this room alone, so it is deleted; the others leave the room.
+          hass.callWS(saved
+            ? { type: `${DOMAIN}/delete_captured_scene`, zone_id: this.zoneId, scene_key: scene.key }
+            : { type: `${DOMAIN}/set_zone_scenes`, zone_id: this.zoneId, scenes: roomSceneKeys(this.zoneId).filter((key) => key !== scene.key) },
+          ).catch((err) => toast(errText(err)));
+        }),
+        control("handle", "drag", "Drag To Move"),
+      ];
     }
 
-    get _end() {
-      return this.grid.querySelector(":scope > .add") || this.grid.querySelector(".edit-row");
+    // How many tiles show.
+    get count() {
+      return this.grid.children.length;
     }
 
-    _syncCellControls(tile) {
-      const { cell, card } = tile;
-      const scene = card.scene;
-      const off = Boolean(this.scenes?.hidden?.includes(tile.id));
-      const eye = cell.querySelector(".eye");
-      if (eye) {
-        eye.title = `${off ? "Show" : "Hide"} ${scene.name}`;
-        eye.setAttribute("aria-label", `${off ? "Show" : "Hide"} ${scene.name}`);
-        eye.setAttribute("aria-pressed", String(!off));
-        eye.querySelector("ha-icon")?.setAttribute("icon", off ? "mdi:eye-off-outline" : "mdi:eye-outline");
-      }
-      let pen = cell.querySelector(".pen");
-      const editable = Boolean(this.editor && canEditScene(scene));
-      if (editable) {
-        if (!pen) {
-          pen = document.createElement("button");
-          pen.className = "pen";
-          const icon = document.createElement("ha-icon");
-          icon.setAttribute("icon", "mdi:pencil-outline");
-          pen.appendChild(icon);
-          onActivate(pen, () => this.editor(tile.config));
-          cell.appendChild(pen);
-        }
-        const label = editSceneLabel(scene);
-        pen.title = label;
-        pen.setAttribute("aria-label", label);
-      } else if (pen) {
-        pen.remove();
-      }
-    }
-
-    _add(config) {
-      const cell = document.createElement("div");
-      const card = this.holder._card(config);
-      const tile = { id: card.scene.id, cell, card, config };
-      cell.className = "cell";
-      cell.dataset.id = tile.id;
-      cell.innerHTML = `<button class="eye"><ha-icon></ha-icon></button>`;
-      cell.prepend(card);
-      const eye = cell.querySelector(".eye");
-      onActivate(eye, () => {
-        const { order, hidden } = this.scenes;
-        const nextHidden = hidden.includes(tile.id) ? hidden.filter((s) => s !== tile.id) : [...hidden, tile.id];
-        this.save({ order, hidden: nextHidden, ...(this.scenes.more ? { more: this.scenes.more } : {}) });
-        eye.focus();
-      });
-      this._syncCellControls(tile);
-      this._end.before(cell);
-      this.tiles.push(tile);
-    }
-
-    sync(zoneScenes) {
-      if (!Array.isArray(zoneScenes) || zoneScenes === this._syncedScenes) return;
-      this._syncedScenes = zoneScenes;
-      const prevOrder = this.ids.join();
-      const incomingIds = new Set(zoneScenes.map((s) => s.key));
-      let changed = false;
-      for (const tile of this.tiles.filter((t) => !incomingIds.has(t.id))) {
-        tile.cell.remove();
-        this.holder._forget(tile.card);
-        changed = true;
-      }
-      this.tiles = this.tiles.filter((t) => incomingIds.has(t.id));
-      for (const scene of zoneScenes) {
+    sync(zoneScenes, layout) {
+      if (!Array.isArray(zoneScenes)) return;
+      this._last = [zoneScenes, layout];
+      if (this.sorter.isDragging()) return;
+      const incoming = new Set(zoneScenes.map((s) => s.key));
+      for (const tile of this.tiles.filter((t) => !incoming.has(t.id))) this.holder._forget(tile.card);
+      const known = new Map(this.tiles.map((t) => [t.id, t]));
+      this.tiles = zoneScenes.map((scene) => {
         const config = {
           type: "custom:zha-scenes-scene-tile",
-          zone_id: this.base.zone_id,
+          zone_id: this.zoneId,
           scene,
-          select_entity_id: this.base.select_entity_id,
+          select_entity_id: this.selectEntityId,
+          room_light: this.roomLight,
+          dynamic_switch: this.dynamicSwitch,
+          target: this.target,
         };
-        const tile = this.tiles.find((t) => t.id === scene.key);
+        const tile = known.get(scene.key);
         if (!tile) {
-          this._add(config);
-          changed = true;
-        } else if (JSON.stringify(scene) !== JSON.stringify(tile.config.scene)) {
+          const card = this.holder._card(config);
+          card.dataset.id = scene.key;
+          return { id: scene.key, config, card };
+        }
+        if (JSON.stringify(scene) !== JSON.stringify(tile.config.scene)) {
           tile.config = config;
           tile.card.setConfig(config);
-          tile.id = tile.card.scene.id;
-          tile.cell.dataset.id = tile.id;
-          this._syncCellControls(tile);
         }
-      }
-      const byId = new Map(this.tiles.map((t) => [t.id, t]));
-      const ordered = [];
-      for (const s of zoneScenes) {
-        const tile = byId.get(s.key);
-        if (tile) {
-          ordered.push(tile);
-          byId.delete(s.key);
-        }
-      }
-      this.tiles = ordered;
-      if (changed || this.ids.join() !== prevOrder) {
-        const savedLayout = shared.data?.layouts ? shared.data.layouts[this.key] : this.scenes;
-        this.arrange(sceneOrder(this.ids, savedLayout), this.editing);
-      }
-    }
-
-    arrange(scenes, editing) {
-      this.scenes = scenes;
-      this.editing = editing;
-      const cells = new Map(this.tiles.map((t) => [t.id, t.cell]));
-      const row = this.grid.querySelector(".edit-row");
-      const end = this._end;
-      const shown = [...this.grid.querySelectorAll(":scope > .cell")].map((c) => c.dataset.id);
-      if (shown.join() !== scenes.order.join()) {
-        for (const id of scenes.order) {
-          const cell = cells.get(id);
-          if (cell) end.before(cell);
-        }
-      }
-      for (const id of scenes.order) {
-        const tile = this.tiles.find((t) => t.id === id);
-        if (!tile) continue;
-        const { cell, card } = tile;
-        const off = scenes.hidden.includes(id);
-        cell.classList.toggle("off", off);
-        cell.classList.toggle("draggable", editing);
-        card.inert = editing;
-        if (editing) cell.tabIndex = 0;
-        else cell.removeAttribute("tabindex");
-        this._syncCellControls(tile);
-      }
-      this._placeMore(scenes, cells);
-      this.grid.classList.toggle("editing", editing);
-      const edit = this.grid.querySelector(".edit");
-      row.hidden = (!edit || edit.hidden) && !editing;
-      if (edit) {
-        edit.classList.toggle("active", editing);
-        edit.querySelector("span").textContent = editing ? "Done" : "Edit scenes";
-        edit.querySelector("ha-icon").setAttribute("icon", editing ? "mdi:check" : "mdi:pencil-outline");
-      }
-      this.sorter.sync();
-    }
-
-    _placeMore(scenes, cells) {
-      const shown = scenes.order.filter((id) => !scenes.hidden.includes(id));
-      let last = Infinity;
-      if (this.more) {
-        if (Array.isArray(scenes.more)) {
-          last = scenes.order.length - scenes.more.length - 1;
-        } else {
-          const cut = shown.length > 2 * PER_ROW ? shown[2 * PER_ROW - 2] : shown.at(-1);
-          last = cut ? scenes.order.indexOf(cut) : scenes.order.length - 1;
-        }
-      }
-      let behind = 0;
-      scenes.order.forEach((id, i) => {
-        const isBeyond = i > last;
-        const cell = cells.get(id);
-        if (!cell) return;
-        cell.classList.toggle("beyond", isBeyond);
-        if (isBeyond && !scenes.hidden.includes(id)) behind++;
+        return tile;
       });
-      const more = this.grid.querySelector(".expander");
-      const showMore = this.more && (this.editing || behind > 0);
-      more.hidden = !showMore;
-      this.grid.classList.toggle("expanded", behind > 0 && this.expanded && !this.editing);
-      if (!showMore) return;
-      const before = last >= 0 ? cells.get(scenes.order[last]) : null;
-      if (before ? before.nextElementSibling !== more : this.grid.firstElementChild !== more) {
-        if (before) before.after(more);
-        else this.grid.prepend(more);
+      // Hidden scenes are left out, unless managing.
+      const { order, hidden } = (this._layout = sceneOrder(this.tiles.map((t) => t.id), layout));
+      const cards = new Map(this.tiles.map((t) => [t.id, t.card]));
+      for (const { id, card } of this.tiles) {
+        const off = this.editing && hidden.includes(id);
+        card.toggleAttribute("editing", this.editing);
+        card.classList.toggle("off", off);
+        card.replaceChildren(...(this.editing ? this._controls(card.scene, off) : []));
       }
-      const open = this.expanded && !this.editing;
-      more.classList.toggle("draggable", this.editing);
-      more.setAttribute("aria-expanded", String(open));
-      more.querySelector("ha-icon").setAttribute("icon", open ? "mdi:chevron-up" : "mdi:chevron-down");
-      more.querySelector(".what").textContent = open ? "Less" : "More";
-      more.querySelector("small").textContent = this.editing ? "the rest go here" : open ? "" : `${behind} more`;
-      more.title = this.editing
-        ? "Drag a scene before More to keep it visible"
-        : open ? "Show fewer scenes" : "Show the rest of the scenes";
+      const shown = order.filter((id) => this.editing || !hidden.includes(id)).map((id) => cards.get(id));
+      if (this.editing) shown.push(this.add);
+      if (shown.length !== this.count || shown.some((el, i) => el !== this.grid.children[i])) {
+        this.grid.replaceChildren(...shown);
+      }
+      this.size();
+    }
+
+    // Tile size from the width the strip shows; rows from the number of tiles.
+    size(width = this._width) {
+      if (!(width > 0)) return;
+      this._width = width;
+      const n = this.count;
+      const rows = n <= 3 ? 1 : n <= 6 ? 2 : 3;
+      const { cw, rh } = stripSizes(width);
+      this.grid.style.setProperty("--rows", rows);
+      this.grid.style.setProperty("--cw", `${cw}px`);
+      this.grid.style.setProperty("--rh", `${rh}px`);
+      this.grid.classList.toggle("scrolls", Math.ceil(n / rows) > 3);
+      if (this._memo && !this._restored) this._restore();
+    }
+
+    // The first time a strip shows, the running scene is scrolled into view;
+    // after that it keeps its place (in `map`, under `key`).
+    restoreScroll(map, key) {
+      this._memo = { map, key };
+      this._restored = false;
+      if (this._width) this._restore();
+    }
+
+    _restore() {
+      const { grid } = this;
+      if (!grid.isConnected) return;
+      const { map, key } = this._memo;
+      this._restored = true;
+      if (map.has(key)) {
+        grid.scrollLeft = map.get(key);
+        return;
+      }
+      const run = [...grid.children].find((card) => card._marked?.());
+      if (run && run.offsetLeft + run.offsetWidth > grid.clientWidth) grid.scrollLeft = run.offsetLeft - grid.firstElementChild.offsetLeft;
+      map.set(key, grid.scrollLeft);
     }
   }
 
-  // ---- Rooms card ----------------------------------------------------------
+  // ---- Routines (automations and scripts) ----------------------------------
 
-  class ZhaScenesRooms extends CollapsibleBlocks {
-    static layoutKey = "zha_scenes_rooms";
-
-    _validate(config) {
-      if (!Array.isArray(config.rooms)) throw new Error("rooms is required");
-      this._reordering = false;
-      this._editing = null;
-    }
-
-    getCardSize() {
-      return 10;
-    }
-
-    _orderedIds() {
-      const usual = this._config.rooms.map((r) => r.id);
-      const order = this._layout.order.filter((id) => usual.includes(id));
-      usual.forEach((id, i) => {
-        if (!order.includes(id)) order.splice(i ? order.indexOf(usual[i - 1]) + 1 : 0, 0, id);
-      });
-      return order;
-    }
-
-    _render() {
-      this._root.innerHTML = `
-        <style>
-          ${BLOCKS_CSS}
-          ${DRAG_CSS}
-          .toolbar { display: flex; align-items: center; gap: 4px; padding: 0 4px 8px; }
-          .toolbar h2 { flex: 1; }
-          .toolbar .hint { display: none; flex: 1; }
-          .reordering .toolbar :is(h2, .hint) { display: block; flex: none; }
-          .reordering .toolbar .hint { flex: 1; padding-left: 8px; }
-          .reordering .fold { display: none; }
-          ${SCENES_CSS}
-          .head > zha-scenes-light-bar { display: block; }
-          .sub-lights { display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 12px;
-                        background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.03); }
-          .reordering .block .head { outline: 1.5px dashed var(--primary-color); outline-offset: -1.5px; border-radius: var(--ha-card-border-radius, 12px); }
-          .reordering .body { display: none; }
-        </style>
-        <div class="rooms">
-        ${this._config.toolbar === false ? "" : `
-        <div class="toolbar">
-          <h2>Rooms</h2>
-          <span class="hint">Drag the rooms into the order you want</span>
-          <button class="fold" title="Collapse or expand every room"><ha-icon icon="mdi:unfold-less-horizontal"></ha-icon><span>Collapse all</span></button>
-          <button class="reorder" title="Drag the rooms into another order"><ha-icon icon="mdi:swap-vertical"></ha-icon><span>Reorder</span></button>
-        </div>`}
-        <div class="blocks"></div>
-        </div>`;
-
-      const list = this._root.querySelector(".blocks");
-      this._sorter = sortable(list, () => [...list.children], () => this._reordering, (ids) => {
-        this._layout.order = ids;
-        this._save();
-        this._arrange();
-      });
-      this._sets = new Map();
-      this._unbuilt = new Map();
-      for (const r of this._config.rooms) {
-        const head = document.createElement("div");
-        head.className = "head";
-        const bar = this._card(r.head);
-        bar.addEventListener("zha-scenes-expand", () => this._toggleCollapsed(r.id));
-        head.appendChild(bar);
-        const el = this._block(r.id, head);
-        list.appendChild(el);
-        if (r.sub?.length || Array.isArray(r.scenes)) {
-          this._unbuilt.set(r.id, () => {
-            const body = el.querySelector(".body");
-            if (r.sub?.length) {
-              const drawer = document.createElement("div");
-              drawer.className = "sub-lights";
-              for (const sub of r.sub) drawer.appendChild(this._card(sub));
-              body.appendChild(drawer);
-            }
-            if (Array.isArray(r.scenes)) {
-              this._sceneSet(r.id, r.scenes, body, r);
-            }
-          });
-        }
-      }
-
-      if (this._config.toolbar === false) return;
-      onActivate(this._root.querySelector(".fold"), () => {
-        const ids = this._config.rooms.map((r) => r.id);
-        const allCollapsed = ids.every((id) => this._isCollapsed(id));
-        this._layout.collapsed = allCollapsed ? [] : ids;
-        this._save();
-        this._arrange();
-      });
-      onActivate(this._root.querySelector(".reorder"), () => {
-        this._reordering = !this._reordering;
-        if (this._reordering) this._editing = null;
-        this._arrange();
-      });
-    }
-
-    _sceneSet(zoneId, configs, container, room = null) {
-      const lights = Array.isArray(room?.lights)
-        ? room.lights
-        : (room?.head?.member_entities?.length
-          ? room.head.member_entities
-          : (room?.head?.entity ? [room.head.entity] : []));
-      const zoneHasLights = lights.length > 0;
-      const selectEntityId = room?.select_entity_id ?? configs[0]?.select_entity_id ?? null;
-      const set = new SceneSet(this, configs, {
-        key: zoneId,
-        base: { zone_id: String(zoneId), select_entity_id: selectEntityId },
-        save: (scenes) => setScenes(this._hass, zoneId, scenes),
-        reset: () => resetZoneScenes(this._hass, zoneId),
-        edit: () => {
-          this._editing = this._editing === zoneId ? null : zoneId;
-          this._arrange();
-        },
-        editor: (config) => openSceneEditor(this._hass, zoneId, config, zoneHasLights, { lights, selectEntityId }),
-        more: true,
-      });
-      container.appendChild(set.grid);
-      this._sets.set(zoneId, set);
-      const liveScenes = shared.data?.zone_scenes?.[zoneId];
-      if (Array.isArray(liveScenes)) set.sync(liveScenes);
-    }
-
-    _sharedChanged() {
-      const zoneScenes = shared.data?.zone_scenes;
-      if (zoneScenes) {
-        for (const set of this._sets.values()) {
-          if (Array.isArray(zoneScenes[set.key])) set.sync(zoneScenes[set.key]);
-        }
-      }
-      this._arrange();
-      for (const el of this._blocks.values()) {
-        el.querySelector(".head > zha-scenes-light-bar")?.refreshShared?.();
-      }
-      for (const set of this._sets.values()) {
-        for (const { card } of set.tiles) card.refreshShared?.();
-      }
-    }
-
-    _showOpen(el, open) {
-      el.querySelector(".head > zha-scenes-light-bar").expanded = open;
-    }
-
-    _arrange() {
-      const list = this._root.querySelector(".blocks");
-      const order = this._orderedIds();
-      const ids = (els) => els.map((x) => x.dataset.id).join();
-      if (ids([...list.children]) !== order.join()) for (const id of order) list.appendChild(this._blocks.get(id));
-      for (const el of list.children) {
-        el.classList.toggle("draggable", this._reordering);
-        el.querySelector(".head").inert = this._reordering;
-        if (this._reordering) el.tabIndex = 0;
-        else el.removeAttribute("tabindex");
-      }
-      this._sorter.sync();
-      if (this._layoutLoaded) {
-        for (const [id, build] of this._unbuilt) {
-          if (!this._isCollapsed(id)) {
-            this._unbuilt.delete(id);
-            build();
-          }
-        }
-      }
-      for (const set of this._sets.values()) {
-        set.arrange(sceneOrder(set.ids, shared.data?.layouts?.[set.key]), this._editing === set.key);
-      }
-      this._root.querySelector(".rooms").classList.toggle("reordering", this._reordering);
-      const reorder = this._root.querySelector(".reorder");
-      const fold = this._root.querySelector(".fold");
-      if (reorder && fold) {
-        reorder.classList.toggle("active", this._reordering);
-        reorder.querySelector("span").textContent = this._reordering ? "Done" : "Reorder";
-        const allCollapsed = order.every((id) => this._isCollapsed(id));
-        fold.querySelector("span").textContent = allCollapsed ? "Expand all" : "Collapse all";
-        fold.querySelector("ha-icon").setAttribute("icon", allCollapsed ? "mdi:unfold-more-horizontal" : "mdi:unfold-less-horizontal");
-      }
-      super._arrange();
-    }
+  // Opens an automation or script in Home Assistant's own editor.
+  function openHaEditor(domain, configId) {
+    history.pushState(null, "", `/config/${domain}/edit/${encodeURIComponent(String(configId))}`);
+    window.dispatchEvent(new CustomEvent("location-changed"));
   }
-
-  // ---- Automations & scripts card -----------------------------------------
-
-  const AUTOMATIONS_FOLD_KEY = "all";
 
   function entityDomain(entityId) {
     if (typeof entityId !== "string") return "";
@@ -2314,7 +1855,6 @@
     const domain = entityDomain(entityId);
     if (domain === "input_datetime" || domain === "time") return "mdi:clock-outline";
     if (domain === "input_number" || domain === "number") return "mdi:ray-vertex";
-    if (domain === "input_boolean" || domain === "switch") return "mdi:toggle-switch-outline";
     if (domain === "input_select" || domain === "select") return "mdi:form-dropdown";
     return "mdi:tune";
   }
@@ -2336,52 +1876,17 @@
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   }
 
-  function firstControlTime(hass, controls) {
-    for (const id of controls || []) {
-      const domain = entityDomain(id);
-      if (domain !== "input_datetime" && domain !== "time") continue;
-      const st = hass?.states?.[id];
-      if (!st || st.state === "unavailable" || st.state === "unknown") continue;
-      if (domain === "input_datetime" && st.attributes?.has_time === false) continue;
-      const hhmm = extractTimeHHMM(st.state);
-      if (hhmm) return hhmm;
-    }
-    return "";
-  }
-
   function formatLastTriggered(raw) {
-    if (!raw) return "";
-    const dt = new Date(raw);
-    if (Number.isNaN(dt.getTime())) return "";
+    const dt = new Date(raw || NaN);
+    if (Number.isNaN(dt.getTime())) return "Never";
     const diffMs = Date.now() - dt.getTime();
-    if (diffMs >= 0 && diffMs < 60000) return "Last run just now";
-    if (diffMs >= 0 && diffMs < 3600000) return `Last run ${Math.floor(diffMs / 60000)}m ago`;
+    if (diffMs >= 0 && diffMs < 60000) return "Just now";
+    if (diffMs >= 0 && diffMs < 3600000) return `${Math.floor(diffMs / 60000)}m ago`;
     const hh = String(dt.getHours()).padStart(2, "0");
     const mm = String(dt.getMinutes()).padStart(2, "0");
-    if (diffMs >= 0 && diffMs < 86400000) return `Last run ${hh}:${mm}`;
+    if (diffMs >= 0 && diffMs < 86400000) return `${hh}:${mm}`;
     const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    return `Last run ${months[dt.getMonth()]} ${dt.getDate()}`;
-  }
-
-  function formatAutomationWarnings(warnings) {
-    if (!Array.isArray(warnings) || !warnings.length) return "";
-    const byRoom = new Map();
-    for (const w of warnings) {
-      if (!w || typeof w !== "object") continue;
-      const scene = (typeof w.scene_name === "string" ? w.scene_name.trim() : "")
-        || (typeof w.scene_key === "string" ? w.scene_key.trim() : "");
-      if (!scene) continue;
-      const room = (typeof w.zone_name === "string" ? w.zone_name.trim() : "") || "Unknown room";
-      let scenes = byRoom.get(room);
-      if (!scenes) {
-        scenes = [];
-        byRoom.set(room, scenes);
-      }
-      if (!scenes.includes(scene)) scenes.push(scene);
-    }
-    const groups = [...byRoom.entries()];
-    if (!groups.length) return "";
-    return groups.map(([room, scenes]) => `${room} needs: ${scenes.join(", ")}`).join("; ");
+    return `${months[dt.getMonth()]} ${dt.getDate()}`;
   }
 
   function controlWidgetKind(entityId, state) {
@@ -2407,7 +1912,6 @@
       }
       return "box";
     }
-    if (domain === "input_boolean" || domain === "switch") return "toggle";
     if (domain === "input_select" || domain === "select") return "select";
     return "missing";
   }
@@ -2430,379 +1934,126 @@
       .sort((a, b) => (a.attributes?.friendly_name || a.entity_id).localeCompare(b.attributes?.friendly_name || b.entity_id));
   }
 
-  function makePickerItem(st, iconName, onClick, disabled = false) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "picker-item";
-    if (disabled) btn.disabled = true;
-    const icon = document.createElement("ha-icon");
-    icon.setAttribute("icon", iconName);
-    const text = document.createElement("span");
-    text.className = "picker-item-text";
-    const nameEl = document.createElement("span");
-    nameEl.className = "picker-item-name";
-    nameEl.textContent = st.attributes?.friendly_name || st.entity_id;
-    const idEl = document.createElement("span");
-    idEl.className = "picker-item-id";
-    idEl.textContent = st.entity_id;
-    text.append(nameEl, idEl);
-    btn.append(icon, text);
-    btn.addEventListener("click", onClick);
-    return btn;
+  const linkedAutomations = () => (Array.isArray(shared.data?.automations) ? shared.data.automations : []);
+
+  // A tap on a routine's icon shows at once: the expected state is held until
+  // Home Assistant reports it or PENDING_MS passes.
+  const routinePending = new Map();
+
+  function routineOn(entityId, state) {
+    if (!state || state.state === "unavailable" || state.state === "unknown") return false;
+    const actual = state.state === "on";
+    const pending = routinePending.get(entityId);
+    if (!pending) return actual;
+    if (pending.value !== actual) return pending.value;
+    clearTimeout(pending.timer);
+    routinePending.delete(entityId);
+    return actual;
   }
 
-  const EDIT_CANDIDATE_DOMAINS = new Set([...AUTOMATION_ROW_DOMAINS, ...AUTOMATION_CONTROL_DOMAINS]);
+  function toggleRoutine(hass, entityId) {
+    const state = hass?.states?.[entityId];
+    if (!state || state.state === "unavailable" || state.state === "unknown") return;
+    const on = routineOn(entityId, state);
+    const settle = () => {
+      clearTimeout(routinePending.get(entityId)?.timer);
+      routinePending.delete(entityId);
+      notifySharedCards();
+    };
+    clearTimeout(routinePending.get(entityId)?.timer);
+    routinePending.set(entityId, { value: !on, timer: setTimeout(settle, PENDING_MS) });
+    notifySharedCards();
+    Promise.resolve(hass.callService("automation", on ? "turn_off" : "turn_on", {}, { entity_id: entityId })).catch(settle);
+  }
 
-  class ZhaScenesAutomations extends ZhaScenesCard {
-    static layoutKey = "zha_scenes_automations";
-
-    static getStubConfig() {
-      return { title: "Automations" };
-    }
-
+  // One routine's panel: its header (the icon switches an automation, the
+  // pencil opens it in Home Assistant) and a card of rows: its helpers, then
+  // when it last ran. While the overview is in Edit (`editing`), each helper
+  // gets a cross and an Add Helper row appears.
+  class ZhaScenesRoutine extends ZhaScenesCard {
     _validate(config) {
-      if (config && typeof config !== "object") throw new Error("Invalid configuration");
-    }
-
-    get _layoutKey() {
-      return this._config?.layout_key || this.constructor.layoutKey;
+      if (!config?.entity_id) throw new Error("entity_id is required");
     }
 
     getCardSize() {
-      if (this.hidden) return 0;
-      return Math.max(2, Math.min(10, this._items().length * 2 || 2));
+      return 3;
     }
 
-    setConfig(config) {
-      this._layout = this._layout || { order: [], collapsed: [] };
-      this._layoutDirty = Boolean(this._layoutDirty);
-      this._editing = false;
-      this._pickerFor = null;
-      this._helperSearch = "";
-      this._addSearch = "";
-      this._pending = this._pending || new Map();
-      this._rows = new Map();
-      this._lastStatesRef = null;
-      this._editSnapshot = null;
-      this._addListKey = "";
-      this._selfHidden = false;
-      this._lastAutomationsRef = undefined;
-      this._inUpdate = false;
-      super.setConfig(config || {});
-      if (this._hass) {
-        if (this.isConnected) watchShared(this._hass, this);
-        else watchSharedWeak(this._hass, this);
-        if (!this._layoutLoaded && !this._layoutLoading) this._loadLayout();
-      }
+    set editing(value) {
+      this._editing = Boolean(value);
+      if (this._el) this._update();
     }
 
     set hass(hass) {
       const first = !this._hass;
-      const wasAdmin = Boolean(this._hass?.user?.is_admin);
       this._hass = hass;
       if (!this._config) return;
-      if (first) {
-        if (this.isConnected) watchShared(hass, this);
-        else watchSharedWeak(hass, this);
-        if (!this._layoutLoaded && !this._layoutLoading) this._loadLayout();
-      }
-      const isAdmin = this._isAdmin();
-      if (wasAdmin !== isAdmin && !isAdmin && this._editing) {
-        this._editing = false;
-        this._pickerFor = null;
-      }
+      if (first && this.isConnected) watchShared(hass, this);
       const ids = (this._watchIds = this._watchIds || this._watching());
-      const changed = statesChanged(this, hass, ids);
-      let editChanged = false;
-      if (this._editing && isAdmin) {
-        if (hass?.states !== this._lastStatesRef) {
-          this._lastStatesRef = hass?.states || null;
-          editChanged = this._editCandidatesChanged(hass);
-        }
-      } else {
-        this._editSnapshot = null;
-      }
-      const automationsChanged = shared.data?.automations !== this._lastAutomationsRef;
-      if (first || wasAdmin !== isAdmin || changed || editChanged || automationsChanged) {
-        this._lastStatesRef = hass?.states || null;
-        this._update();
-      }
+      if (statesChanged(this, hass, ids)) this._update();
     }
 
     connectedCallback() {
-      if (!this._hass) return;
-      if (this._inUpdate) {
-        if (this._weakRef) shared.weakCards.delete(this._weakRef);
-        shared.cards.add(this);
-        ensureSharedConnection(this._hass);
-      } else {
-        watchShared(this._hass, this);
-      }
+      if (this._hass && this._config) watchShared(this._hass, this);
     }
 
     disconnectedCallback() {
       shared.cards.delete(this);
-      this._clearAllPending();
-      if (this._rows) {
-        for (const entry of this._rows.values()) {
-          for (const node of entry.controlNodes.values()) {
-            this._cleanupControlNode(node);
-          }
-        }
-      }
-      if (this._selfHidden && typeof WeakRef === "function") {
-        this._weakRef = this._weakRef || new WeakRef(this);
-        shared.weakCards.add(this._weakRef);
-      } else if (this._weakRef) {
-        shared.weakCards.delete(this._weakRef);
-      }
+      for (const node of this._nodes?.values() ?? []) this._cleanupControlNode(node);
     }
 
-    _editCandidatesChanged(hass) {
-      const states = hass?.states || {};
-      const next = new Map();
-      for (const st of Object.values(states)) {
-        const entityId = st?.entity_id;
-        if (!entityId || !EDIT_CANDIDATE_DOMAINS.has(entityDomain(entityId))) continue;
-        const a = st.attributes || {};
-        next.set(entityId, `${a.friendly_name || ""}\0${a.icon || ""}\0${a.has_date ?? ""}\0${a.has_time ?? ""}`);
-      }
-      const prev = this._editSnapshot;
-      this._editSnapshot = next;
-      if (!prev || prev.size !== next.size) return true;
-      for (const [id, sig] of next) {
-        if (prev.get(id) !== sig) return true;
-      }
-      return false;
-    }
-
-    _isAdmin() {
-      return Boolean(this._hass?.user?.is_admin);
-    }
-
-    _items() {
-      return Array.isArray(shared.data?.automations) ? shared.data.automations : [];
+    _item() {
+      return linkedAutomations().find((a) => a.entity_id === this._config.entity_id);
     }
 
     _watching() {
-      const ids = new Set();
-      for (const item of this._items()) {
-        if (item?.entity_id) ids.add(item.entity_id);
-        for (const ctrl of item?.controls || []) {
-          if (ctrl) ids.add(ctrl);
-        }
-      }
-      return [...ids];
+      return [this._config.entity_id, ...(this._item()?.controls ?? [])];
     }
 
     _sharedChanged() {
       this._watchIds = null;
       this._seen = null;
-      if (this._config) this._update();
-    }
-
-    async _loadLayout() {
-      if (!this._hass) return;
-      this._layoutLoading = true;
-      try {
-        const loaded = await loadLayout(this._hass, this._layoutKey);
-        if (!this._layoutDirty) this._layout = loaded;
-        this._layoutLoaded = true;
-      } finally {
-        this._layoutLoading = false;
-      }
-      this._updateCollapse();
-    }
-
-    _saveLayout() {
-      if (this._hass) saveLayout(this._hass, this._layoutKey, this._layout);
-    }
-
-    _isFolded() {
-      return Boolean(this._layout?.collapsed?.includes(AUTOMATIONS_FOLD_KEY));
-    }
-
-    _toggleFold() {
-      if (this._editing) return;
-      const c = Array.isArray(this._layout?.collapsed) ? this._layout.collapsed : [];
-      this._layoutDirty = true;
-      this._layout.collapsed = c.includes(AUTOMATIONS_FOLD_KEY)
-        ? c.filter((x) => x !== AUTOMATIONS_FOLD_KEY)
-        : [...c, AUTOMATIONS_FOLD_KEY];
-      this._saveLayout();
-      this._updateCollapse();
-    }
-
-    _unfoldIfNeeded() {
-      if (!this._isFolded()) return;
-      this._layoutDirty = true;
-      this._layout.collapsed = (this._layout.collapsed || []).filter((x) => x !== AUTOMATIONS_FOLD_KEY);
-      this._saveLayout();
-      this._updateCollapse();
-    }
-
-    _updateCollapse() {
-      if (!this._el) return;
-      const folded = this._isFolded() && !this._editing;
-      this._el.wrap.classList.toggle("folded", folded);
-      this._el.cardHead.setAttribute("aria-expanded", String(!folded));
-    }
-
-    _isFocused(el) {
-      return Boolean(el && (document.activeElement === el || this._root?.activeElement === el));
-    }
-
-    _clearPending(entityId) {
-      const p = this._pending?.get(entityId);
-      if (p) {
-        clearTimeout(p.timer);
-        this._pending.delete(entityId);
-      }
-    }
-
-    _clearAllPending() {
-      if (!this._pending) return;
-      for (const p of this._pending.values()) clearTimeout(p.timer);
-      this._pending.clear();
-    }
-
-    _setPending(entityId, value) {
-      this._clearPending(entityId);
-      const timer = setTimeout(() => {
-        this._pending.delete(entityId);
-        this._update();
-      }, PENDING_MS);
-      this._pending.set(entityId, { value, timer });
       this._update();
     }
 
-    _effectiveOn(entityId, state) {
-      if (!state || state.state === "unavailable" || state.state === "unknown") {
-        this._clearPending(entityId);
-        return false;
-      }
-      const actual = state.state === "on";
-      const pending = this._pending?.get(entityId);
-      if (pending) {
-        if (pending.value === actual) {
-          this._clearPending(entityId);
-          return actual;
-        }
-        return pending.value;
-      }
-      return actual;
-    }
-
-    _openMoreInfo(entityId) {
-      if (!entityId) return;
-      this.dispatchEvent(new CustomEvent("hass-more-info", {
-        detail: { entityId },
-        bubbles: true,
-        composed: true,
-      }));
-    }
-
-    _openHaEditor(entityId, configId) {
-      if (!configId) return;
-      const domain = entityDomain(entityId) === "script" ? "script" : "automation";
-      const path = `/config/${domain}/edit/${encodeURIComponent(String(configId))}`;
-      history.pushState(null, "", path);
-      window.dispatchEvent(new CustomEvent("location-changed"));
-    }
-
-    _saveList(nextItems) {
-      if (!this._hass) return;
-      setAutomations(this._hass, nextItems);
-    }
-
     _render() {
-      this._clearAllPending();
-      this._rows = new Map();
-      this._addListKey = "";
+      const id = this._config.entity_id;
+      this._nodes = new Map();
       this._root.innerHTML = `
         <style>
-          ${BLOCKS_CSS}
           ${CIRCLE_CSS}
-          ${DRAG_CSS}
-          :host([hidden]) { display: none !important; }
+          ${FOCUS_CSS}
+          :host { display: block; padding: 0 var(--zha-scenes-pad, 16px) 32px; }
           [hidden] { display: none !important; }
-          button { border: none; background: none; color: var(--secondary-text-color); font: inherit; font-size: 13px; cursor: pointer;
-                   display: inline-flex; align-items: center; gap: 4px; padding: 6px 8px; border-radius: 18px; --mdc-icon-size: 20px; }
-          button:hover:not(:disabled) { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
-          button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-          button:disabled { opacity: 0.45; cursor: default; }
-          .toolbar { display: flex; align-items: center; gap: 4px; padding: 0 4px 8px; }
-          .heading-wrap { margin: 0; display: inline-flex; align-items: center; }
-          .card-head { display: inline-flex; align-items: center; gap: 2px; padding: 4px 6px 4px 0; border-radius: 8px;
-                       font-size: 16px; font-weight: 500;
-                       color: var(--primary-text-color); user-select: none; -webkit-tap-highlight-color: transparent; }
-          .card-head:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.05); }
-          .card-head .chev { --mdc-icon-size: 20px; }
-          .folded .card-head .chev { transform: rotate(-90deg); }
-          .folded .content { display: none; }
-          .toolbar-space { flex: 1; }
-          .toolbar .hint { display: none; margin-right: 4px; }
-          .editing .toolbar .hint { display: inline; }
-          .edit-btn.active { color: var(--primary-color); background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12); }
-          .empty-card { padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-          .empty-msg { font-size: 14px; color: var(--secondary-text-color); }
-          .empty-add { color: var(--primary-color); background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12); padding: 7px 14px; font-weight: 500; }
-          .empty-add:hover:not(:disabled) { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.2); }
-          .auto-row { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; }
-          .editing .block .auto-row { outline: 1.5px dashed var(--primary-color); outline-offset: -1.5px; }
-          .auto-row.missing, .auto-row.unavailable { opacity: 0.6; }
-          .auto-row.on .circle { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.18); color: var(--primary-color); }
-          .row-head { display: flex; align-items: center; gap: 8px; min-height: 44px; }
-          .drag-handle { display: none; --mdc-icon-size: 20px; color: var(--secondary-text-color); flex: none; margin-left: -4px; }
-          .editing .drag-handle { display: inline-flex; }
-          .row-info { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 2px 4px; margin: -2px -4px;
-                      border-radius: 10px; text-align: left; color: var(--primary-text-color); }
-          .editing .row-info { pointer-events: none; }
-          .row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-          .row-title, .row-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-          .row-title { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--primary-text-color); }
-          .row-sub { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
-          .row-actions { display: flex; align-items: center; gap: 6px; flex: none; }
-          .editing .view-action { display: none !important; }
-          .automations:not(.editing) .edit-action { display: none !important; }
-          .icon-btn { width: 34px; height: 34px; padding: 0; justify-content: center; border-radius: 50%; --mdc-icon-size: 20px; }
-          .remove-row { color: var(--error-color, #db4437); }
-          .switch { position: relative; width: 42px; height: 24px; padding: 0; border-radius: 12px; flex: none;
-                    background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.22); transition: background-color 160ms; }
-          .switch:hover:not(:disabled) { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.3); }
-          .switch[aria-checked="true"] { background: var(--primary-color); }
-          .switch[aria-checked="true"]:hover:not(:disabled) { background: var(--primary-color); filter: brightness(1.06); }
-          .switch-thumb { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
-                          background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.32); transition: transform 160ms; }
-          .switch[aria-checked="true"] .switch-thumb { transform: translateX(18px); }
-          .switch.compact { width: 36px; height: 20px; border-radius: 10px; }
-          .switch.compact .switch-thumb { top: 2px; left: 2px; width: 16px; height: 16px; }
-          .switch.compact[aria-checked="true"] .switch-thumb { transform: translateX(16px); }
-          .script-btn { padding: 6px 12px; border-radius: 18px; font-weight: 500; font-size: 13px; gap: 4px; --mdc-icon-size: 18px;
-                        color: var(--primary-color); background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12); }
-          .script-btn:hover:not(:disabled) { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.2); }
-          .script-btn.running { background: var(--primary-color); color: var(--text-primary-color, #fff); }
-          .script-btn.running:hover:not(:disabled) { background: var(--primary-color); filter: brightness(1.08); }
-          .row-warning { background: rgba(255, 166, 0, 0.14); border: 1px solid rgba(255, 166, 0, 0.35); border-radius: 8px;
-                         padding: 6px 8px; display: flex; align-items: flex-start; gap: 6px; font-size: 12px; line-height: 1.35;
-                         color: var(--primary-text-color); }
-          .row-warning ha-icon { color: var(--warning-color, #ffa600); --mdc-icon-size: 16px; flex: none; margin-top: 1px; }
-          .row-warning-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-          .editing .row-warning { display: none; }
-          .controls { display: flex; flex-direction: column; gap: 6px; padding-top: 8px;
-                      border-top: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.1)); }
-          .editing .controls { display: none; }
-          .ctrl-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; }
-          .ctrl-row.unavailable, .ctrl-row.missing { opacity: 0.6; }
-          .ctrl-label { flex: 0 1 48%; min-width: 0; justify-content: flex-start; padding: 3px 4px; margin: -3px -4px; border-radius: 6px;
-                        font-size: 13px; color: var(--secondary-text-color); text-align: left; }
-          .ctrl-label span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .top { display: flex; align-items: center; gap: 12px; height: 60px; }
+          .ib { flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; cursor: pointer;
+                display: grid; place-items: center; color: var(--primary-text-color); --mdc-icon-size: 24px; }
+          .ib:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
+          .back { margin: 0 -4px 0 -8px; }
+          .pen { color: var(--secondary-text-color); }
+          .disc { width: 40px; height: 40px; cursor: pointer; }
+          .disc.inert { cursor: default; }
+          .disc.on { background: color-mix(in srgb, var(--primary-color) 22%, transparent); color: var(--primary-color); }
+          .name { flex: 1; min-width: 0; font-size: 20px; line-height: 28px; color: var(--primary-text-color);
+                  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .rows { margin-top: 4px; border-radius: 12px; border: 1px solid var(--divider-color);
+                  background: var(--ha-card-background, var(--card-background-color, #fff)); }
+          .row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 16px; font-size: 14px;
+                 color: var(--primary-text-color); }
+          .row + .row { border-top: 1px solid var(--divider-color); }
+          .row.missing, .row.unavailable { opacity: 0.6; }
+          .lb { flex: 0 1 45%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .val { margin-left: auto; color: var(--secondary-text-color); }
+          button.add { width: 100%; box-sizing: border-box; border-width: 0 0 0 0; background: none; font: inherit; font-size: 14px;
+                       font-weight: 500; color: var(--primary-color); cursor: pointer; text-align: left; --mdc-icon-size: 22px; }
+          .x { flex: none; width: 32px; height: 32px; margin-right: -8px; border: 0; border-radius: 50%; background: none; cursor: pointer;
+               display: grid; place-items: center; color: var(--secondary-text-color); --mdc-icon-size: 20px; }
+          .x:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
           .ctrl-widget { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
           .ctrl-time, .ctrl-date, .ctrl-number, .ctrl-select {
             font: inherit; font-size: 13px; color: var(--primary-text-color);
             background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.05);
-            border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.18));
-            border-radius: 8px; padding: 4px 8px; max-width: 100%; box-sizing: border-box;
+            border: 1px solid var(--divider-color); border-radius: 8px; padding: 6px 10px; max-width: 100%; box-sizing: border-box;
           }
           .ctrl-time:focus, .ctrl-date:focus, .ctrl-number:focus, .ctrl-select:focus {
             outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color);
@@ -2813,409 +2064,109 @@
           .ctrl-range { flex: 1; min-width: 72px; margin: 0; accent-color: var(--primary-color); cursor: pointer; }
           .ctrl-val, .ctrl-unit { font-size: 12px; color: var(--secondary-text-color); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
           .ctrl-missing { font-size: 12px; color: var(--secondary-text-color); font-style: italic; }
-          .edit-controls { display: none; flex-direction: column; gap: 8px; padding-top: 8px;
-                           border-top: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.1)); }
-          .editing .edit-controls { display: flex; }
-          .ctrl-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-          .ctrl-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 14px;
-                       font-size: 12px; color: var(--primary-text-color);
-                       background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.07); max-width: 100%; }
-          .ctrl-chip.missing { opacity: 0.65; }
-          .ctrl-chip-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 200px; }
-          .chip-remove { width: 22px; height: 22px; padding: 0; justify-content: center; border-radius: 50%; --mdc-icon-size: 14px; }
-          .add-helper-row { display: flex; align-items: center; gap: 8px; }
-          .add-helper-btn { align-self: flex-start; padding: 5px 10px; font-size: 12px; font-weight: 500;
-                            color: var(--primary-color); background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.1); --mdc-icon-size: 16px; }
-          .add-helper-btn:hover:not(:disabled) { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.18); }
-          .helper-limit { font-size: 11px; color: var(--secondary-text-color); }
-          .helper-picker { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 10px;
-                           background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04); }
-          .helper-picker, .picker-search, .add-search { user-select: text; -webkit-user-select: text; }
-          .add-panel { margin-top: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
-          .add-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-          .add-panel-title { font-size: 14px; font-weight: 500; color: var(--primary-text-color); }
-          .add-panel-limit { font-size: 12px; color: var(--secondary-text-color); }
-          .picker-search, .add-search {
-            width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; padding: 8px 10px; border-radius: 8px;
-            border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.2));
-            background: transparent; color: var(--primary-text-color);
-          }
-          .picker-search:focus, .add-search:focus { outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
-          .picker-list, .add-list { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow-y: auto; }
-          .picker-item { width: 100%; box-sizing: border-box; justify-content: flex-start; gap: 8px; padding: 7px 10px; border-radius: 8px;
-                         text-align: left; color: var(--primary-text-color); --mdc-icon-size: 18px;
-                         background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.03); }
-          .picker-item:hover:not(:disabled) { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12); color: var(--primary-color); }
-          .picker-item-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-          .picker-item-name, .picker-item-id { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-          .picker-item-name { font-size: 13px; font-weight: 500; }
-          .picker-item-id { font-size: 11px; color: var(--secondary-text-color); }
-          .picker-empty { font-size: 12px; color: var(--secondary-text-color); padding: 6px 4px; }
         </style>
-        <div class="automations">
-          <div class="toolbar">
-            <h2 class="heading-wrap">
-              <button type="button" class="card-head" aria-expanded="true">
-                <span class="heading"></span>
-                <ha-icon class="chev" icon="mdi:chevron-down"></ha-icon>
-              </button>
-            </h2>
-            <span class="toolbar-space"></span>
-            <span class="hint">Drag to reorder</span>
-            <button type="button" class="edit-btn" aria-pressed="false" hidden>
-              <ha-icon icon="mdi:pencil-outline"></ha-icon>
-              <span>Edit</span>
-            </button>
-          </div>
-          <div class="content">
-            <ha-card class="empty-card" hidden>
-              <span class="empty-msg">No automations or scripts linked yet.</span>
-              <button type="button" class="empty-add">
-                <ha-icon icon="mdi:plus"></ha-icon>
-                <span>Add automation or script</span>
-              </button>
-            </ha-card>
-            <div class="blocks"></div>
-            <ha-card class="add-panel" hidden>
-              <div class="add-panel-head">
-                <span class="add-panel-title">Add automation or script</span>
-                <span class="add-panel-limit"></span>
-              </div>
-              <input type="search" class="add-search" autocomplete="off" placeholder="Search automations & scripts…" aria-label="Search automations and scripts">
-              <div class="add-list"></div>
-            </ha-card>
-          </div>
+        <div class="top">
+          ${this._config.back ? `<button class="ib back" aria-label="Back"><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : ""}
+          ${entityDomain(id) === "script"
+            ? `<div class="circle disc inert"><ha-icon></ha-icon></div>`
+            : `<div class="circle disc" role="button" tabindex="0"><ha-icon></ha-icon></div>`}
+          <div class="name"></div>
+          <button class="ib pen" title="Edit In Home Assistant" aria-label="Edit In Home Assistant"><ha-icon icon="mdi:pencil"></ha-icon></button>
+        </div>
+        <div class="rows">
+          <button class="row add"><ha-icon icon="mdi:plus"></ha-icon>Add Helper</button>
+          <div class="row last"><span class="lb">Last Ran</span><span class="val"></span></div>
         </div>`;
-
       const $ = (sel) => this._root.querySelector(sel);
       this._el = {
-        wrap: $(".automations"),
-        cardHead: $(".card-head"),
-        heading: $(".heading"),
-        editBtn: $(".edit-btn"),
-        editBtnIcon: $(".edit-btn ha-icon"),
-        editBtnText: $(".edit-btn span"),
-        emptyCard: $(".empty-card"),
-        emptyAdd: $(".empty-add"),
-        blocks: $(".blocks"),
-        addPanel: $(".add-panel"),
-        addLimit: $(".add-panel-limit"),
-        addSearch: $(".add-search"),
-        addList: $(".add-list"),
+        disc: $(".disc"), icon: $(".disc ha-icon"), name: $(".name"), pen: $(".pen"), rows: $(".rows"),
+        add: $(".add"), last: $(".last"),
       };
-
-      const title = typeof this._config?.title === "string" && this._config.title.trim()
-        ? this._config.title.trim()
-        : "Automations";
-      this._el.heading.textContent = title;
-      this._el.cardHead.title = `Show or hide ${title.toLowerCase()}`;
-
-      this._el.cardHead.addEventListener("click", () => this._toggleFold());
-      this._el.editBtn.addEventListener("click", () => {
-        if (!this._isAdmin()) return;
-        this._editing = !this._editing;
-        this._pickerFor = null;
-        this._helperSearch = "";
-        if (this._editing) {
-          this._unfoldIfNeeded();
-          this._editCandidatesChanged(this._hass);
-          this._lastStatesRef = this._hass?.states || null;
-        } else {
-          this._editSnapshot = null;
-        }
-        this._update();
+      $(".back")?.addEventListener("click", () => {
+        this.dispatchEvent(new CustomEvent("zha-scenes-back", { bubbles: true, composed: true }));
       });
-      this._el.emptyAdd.addEventListener("click", () => {
-        if (!this._isAdmin()) return;
-        this._editing = true;
-        this._pickerFor = null;
-        this._helperSearch = "";
-        this._unfoldIfNeeded();
-        this._editCandidatesChanged(this._hass);
-        this._lastStatesRef = this._hass?.states || null;
-        this._update();
-        this._el.addSearch.focus();
+      if (!this._el.disc.classList.contains("inert")) onActivate(this._el.disc, () => toggleRoutine(this._hass, id));
+      this._el.pen.addEventListener("click", () => {
+        const configId = this._item()?.config_id;
+        if (configId) openHaEditor(entityDomain(id), configId);
       });
-      this._el.addSearch.addEventListener("input", () => {
-        this._addSearch = this._el.addSearch.value;
-        this._renderAddList();
-      });
-
-      this._sorter = sortable(
-        this._el.blocks,
-        () => [...this._el.blocks.children],
-        () => this._editing && this._isAdmin(),
-        (ids) => {
-          const items = this._items();
-          const byId = new Map(items.map((item) => [item.entity_id, item]));
-          const seen = new Set();
-          const reordered = [];
-          for (const id of ids) {
-            if (!id || seen.has(id)) continue;
-            const found = byId.get(id);
-            if (found) {
-              seen.add(id);
-              reordered.push(found);
-            }
-          }
-          for (const item of items) {
-            if (!seen.has(item.entity_id)) reordered.push(item);
-          }
-          if (reordered.length) this._saveList(reordered);
-        },
-      );
-      this._updateCollapse();
+      this._el.add.addEventListener("click", () => linkSheet(this._hass, { helpersFor: id }));
     }
 
-    _createRow(entityId) {
-      const domain = entityDomain(entityId);
-      const isScript = domain === "script";
-      const block = document.createElement("div");
-      block.className = "block";
-      block.dataset.id = entityId;
-      block.innerHTML = `
-        <ha-card class="auto-row">
-          <div class="row-head">
-            <ha-icon class="drag-handle" icon="mdi:drag-vertical" aria-hidden="true"></ha-icon>
-            <button type="button" class="row-info">
-              <div class="circle"><ha-icon></ha-icon></div>
-              <div class="row-text">
-                <div class="row-title"></div>
-                <div class="row-sub"></div>
-              </div>
-            </button>
-            <div class="row-actions">
-              <button type="button" class="icon-btn edit-link view-action" title="Edit in Home Assistant" hidden>
-                <ha-icon icon="mdi:pencil-outline"></ha-icon>
-              </button>
-              ${isScript
-                ? `<button type="button" class="script-btn view-action"><ha-icon icon="mdi:play"></ha-icon><span>Run</span></button>`
-                : `<button type="button" class="icon-btn run-now view-action" title="Run now"><ha-icon icon="mdi:play"></ha-icon></button>
-                   <button type="button" class="switch view-action" role="switch" aria-checked="false"><span class="switch-thumb"></span></button>`}
-              <button type="button" class="icon-btn remove-row edit-action" title="Remove">
-                <ha-icon icon="mdi:close"></ha-icon>
-              </button>
-            </div>
-          </div>
-          <div class="row-warning" role="status" hidden><ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon><span class="row-warning-text"></span></div>
-          <div class="controls" hidden></div>
-          <div class="edit-controls">
-            <div class="ctrl-chips"></div>
-            <div class="add-helper-row">
-              <button type="button" class="add-helper-btn">
-                <ha-icon icon="mdi:plus"></ha-icon>
-                <span>Add helper</span>
-              </button>
-              <span class="helper-limit" hidden></span>
-            </div>
-            <div class="helper-picker" hidden>
-              <input type="search" class="picker-search" autocomplete="off" placeholder="Search timers & helpers…" aria-label="Search timers and helpers">
-              <div class="picker-list"></div>
-            </div>
-          </div>
-        </ha-card>`;
-
-      const $ = (sel) => block.querySelector(sel);
-      const entry = {
-        entityId,
-        isScript,
-        item: { entity_id: entityId, controls: [] },
-        block,
-        card: $(".auto-row"),
-        rowInfo: $(".row-info"),
-        icon: $(".circle ha-icon"),
-        title: $(".row-title"),
-        sub: $(".row-sub"),
-        editLink: $(".edit-link"),
-        runNow: $(".run-now"),
-        toggleBtn: $(".switch"),
-        scriptBtn: $(".script-btn"),
-        scriptIcon: $(".script-btn ha-icon"),
-        scriptText: $(".script-btn span"),
-        removeBtn: $(".remove-row"),
-        warningEl: $(".row-warning"),
-        warningText: $(".row-warning-text"),
-        controlsEl: $(".controls"),
-        controlNodes: new Map(),
-        chipsEl: $(".ctrl-chips"),
-        addHelperBtn: $(".add-helper-btn"),
-        helperLimit: $(".helper-limit"),
-        helperPicker: $(".helper-picker"),
-        pickerSearch: $(".picker-search"),
-        pickerList: $(".picker-list"),
-        _chipsKey: "",
-        _pickerKey: "",
-      };
-
-      entry.rowInfo.addEventListener("click", () => {
-        if (!this._editing) this._openMoreInfo(entityId);
-      });
-
-      entry.editLink.addEventListener("click", () => {
-        if (entry.item?.config_id) this._openHaEditor(entityId, entry.item.config_id);
-      });
-
-      if (entry.runNow) {
-        entry.runNow.addEventListener("click", () => {
-          if (!this._hass) return;
-          const st = this._hass.states?.[entityId];
-          if (!st || st.state === "unavailable" || st.state === "unknown") return;
-          Promise.resolve(
-            this._hass.callService("automation", "trigger", { skip_condition: true }, { entity_id: entityId }),
-          ).catch(() => {});
-        });
-      }
-
-      if (entry.toggleBtn) {
-        entry.toggleBtn.addEventListener("click", () => this._optimisticToggle(entityId, "automation"));
-      }
-
-      if (entry.scriptBtn) {
-        entry.scriptBtn.addEventListener("click", () => this._optimisticToggle(entityId, "script"));
-      }
-
-      entry.removeBtn.addEventListener("click", () => {
-        const cur = this._items();
-        const idx = cur.findIndex((a) => a.entity_id === entityId);
-        const nextFocusRowId = cur[idx + 1]?.entity_id ?? cur[idx - 1]?.entity_id ?? null;
-        const next = cur.filter((a) => a.entity_id !== entityId);
-        if (this._pickerFor === entityId) this._pickerFor = null;
-        this._saveList(next);
-        const nextRow = nextFocusRowId ? this._rows.get(nextFocusRowId) : null;
-        (nextRow?.removeBtn || this._el?.addSearch || this._el?.editBtn)?.focus();
-      });
-
-      entry.addHelperBtn.addEventListener("click", () => {
-        if ((entry.item?.controls?.length || 0) >= MAX_AUTOMATION_CONTROLS) return;
-        if (this._pickerFor === entityId) {
-          this._pickerFor = null;
-          this._helperSearch = "";
-        } else {
-          this._pickerFor = entityId;
-          this._helperSearch = "";
-          entry.pickerSearch.value = "";
-        }
-        this._update();
-        if (this._pickerFor === entityId) entry.pickerSearch.focus();
-      });
-
-      entry.helperPicker.addEventListener("pointerdown", (ev) => ev.stopPropagation());
-      entry.helperPicker.addEventListener("keydown", (ev) => ev.stopPropagation());
-      entry.pickerSearch.addEventListener("input", () => {
-        this._helperSearch = entry.pickerSearch.value;
-        this._renderHelperPicker(entry);
-      });
-
-      return entry;
-    }
-
-    _updateRow(entry, item) {
-      entry.item = item;
-      const entityId = item.entity_id;
-      const st = this._hass?.states?.[entityId] || null;
-      const missing = !st;
-      const unavailable = !missing && (st.state === "unavailable" || st.state === "unknown");
-      const effectiveOn = this._effectiveOn(entityId, st);
-      const name = st?.attributes?.friendly_name || entityId;
-
-      entry.block.classList.toggle("draggable", this._editing);
-      if (this._editing) {
-        entry.block.tabIndex = 0;
-        entry.block.setAttribute("role", "group");
-        entry.block.setAttribute("aria-label", `${name}, use arrow keys to reorder`);
-      } else {
-        entry.block.removeAttribute("tabindex");
-        entry.block.removeAttribute("role");
-        entry.block.removeAttribute("aria-label");
-      }
-      entry.rowInfo.tabIndex = this._editing ? -1 : 0;
-
-      entry.card.classList.toggle("on", !missing && !unavailable && effectiveOn);
-      entry.card.classList.toggle("missing", missing);
-      entry.card.classList.toggle("unavailable", unavailable);
-
-      entry.icon.setAttribute("icon", automationIcon(entityId, st));
-      entry.title.textContent = name;
-      entry.rowInfo.title = name;
-
-      let subtitle = "";
-      if (missing) {
-        subtitle = "Missing entity";
-      } else if (entry.isScript) {
-        if (unavailable) subtitle = "Unavailable";
-        else if (effectiveOn) subtitle = "Running";
-        else {
-          const timeSummary = firstControlTime(this._hass, item.controls);
-          subtitle = timeSummary ? `Ready · ${timeSummary}` : "Ready";
-        }
-      } else {
-        const baseStatus = unavailable ? "Unavailable" : (effectiveOn ? "On" : "Off");
-        const timeSummary = firstControlTime(this._hass, item.controls);
-        const lastRun = !timeSummary ? formatLastTriggered(st.attributes?.last_triggered) : "";
-        subtitle = timeSummary
-          ? `${baseStatus} · ${timeSummary}`
-          : (lastRun ? `${baseStatus} · ${lastRun}` : baseStatus);
-      }
-      entry.sub.textContent = subtitle;
-
-      const canEditInHa = this._isAdmin() && Boolean(item.config_id);
-      entry.editLink.hidden = !canEditInHa;
-      entry.editLink.setAttribute("aria-label", `Edit ${name} in Home Assistant`);
-      entry.removeBtn.setAttribute("aria-label", `Remove ${name}`);
-
-      const disabled = missing || unavailable;
-      if (entry.runNow) {
-        entry.runNow.disabled = disabled;
-        entry.runNow.setAttribute("aria-label", `Run ${name} now`);
-      }
-      if (entry.toggleBtn) {
-        entry.toggleBtn.disabled = disabled;
-        entry.toggleBtn.setAttribute("aria-checked", String(!disabled && effectiveOn));
-        entry.toggleBtn.setAttribute("aria-label", `Toggle ${name}`);
-      }
-      if (entry.scriptBtn) {
-        entry.scriptBtn.disabled = disabled;
-        const running = !disabled && effectiveOn;
-        entry.scriptBtn.classList.toggle("running", running);
-        entry.scriptIcon.setAttribute("icon", running ? "mdi:stop" : "mdi:play");
-        entry.scriptText.textContent = running ? "Stop" : "Run";
-        entry.scriptBtn.setAttribute("aria-label", `${running ? "Stop" : "Run"} ${name}`);
-      }
-
-      const warnText = formatAutomationWarnings(item.warnings);
-      entry.warningEl.hidden = !warnText;
-      if (entry.warningText.textContent !== warnText) entry.warningText.textContent = warnText;
-
-      this._syncRowControls(entry, item);
-      if (this._editing) this._renderEditControls(entry, item);
-    }
-
-    _syncRowControls(entry, item) {
-      const controls = Array.isArray(item.controls) ? item.controls : [];
-      entry.controlsEl.hidden = controls.length === 0;
-      const keep = new Set(controls);
-      for (const [ctrlId, node] of entry.controlNodes) {
-        if (!keep.has(ctrlId)) {
+    _update() {
+      if (!this._el) return;
+      const id = this._config.entity_id;
+      const st = this._hass?.states?.[id];
+      const item = this._item();
+      const admin = Boolean(this._hass?.user?.is_admin);
+      const editing = admin && this._editing;
+      const { disc, icon, name, pen, rows, add, last } = this._el;
+      icon.setAttribute("icon", automationIcon(id, st));
+      name.textContent = st?.attributes?.friendly_name || id;
+      disc.classList.toggle("on", routineOn(id, st));
+      pen.hidden = !(admin && item?.config_id);
+      last.querySelector(".val").textContent = formatLastTriggered(st?.attributes?.last_triggered);
+      const controls = item?.controls ?? [];
+      for (const [ctrlId, node] of this._nodes) {
+        if (!controls.includes(ctrlId)) {
           this._cleanupControlNode(node);
-          node.row.remove();
-          entry.controlNodes.delete(ctrlId);
+          this._nodes.delete(ctrlId);
         }
       }
       for (const ctrlId of controls) {
-        let node = entry.controlNodes.get(ctrlId);
-        if (!node) {
-          node = this._createControlRow(ctrlId);
-          entry.controlNodes.set(ctrlId, node);
-        }
+        let node = this._nodes.get(ctrlId);
+        if (!node) this._nodes.set(ctrlId, (node = this._createControlRow(ctrlId)));
+        node.cross.hidden = !editing;
         this._updateControlRow(node, ctrlId);
       }
-      const domOrder = [...entry.controlsEl.children].map((el) => el.dataset.ctrlId);
-      if (domOrder.join() !== controls.join()) {
-        for (const ctrlId of controls) {
-          const node = entry.controlNodes.get(ctrlId);
-          if (node) entry.controlsEl.appendChild(node.row);
-        }
-      }
+      const want = [
+        ...controls.map((ctrlId) => this._nodes.get(ctrlId).row),
+        ...(editing && controls.length < MAX_AUTOMATION_CONTROLS ? [add] : []),
+        last,
+      ];
+      if (rows.children.length !== want.length || want.some((el, i) => rows.children[i] !== el)) rows.replaceChildren(...want);
+    }
+
+    async _unlink(ctrlId) {
+      const label = this._hass?.states?.[ctrlId]?.attributes?.friendly_name || ctrlId;
+      if (!(await confirmAction(`Remove ${label} From ${this._el.name.textContent}?`, "Remove"))) return;
+      setAutomations(this._hass, linkedAutomations().map((a) => (
+        a.entity_id === this._config.entity_id ? { ...a, controls: (a.controls ?? []).filter((c) => c !== ctrlId) } : a
+      )));
+    }
+
+    _createControlRow(ctrlId) {
+      const row = document.createElement("div");
+      row.className = "row";
+      const label = document.createElement("span");
+      label.className = "lb";
+      const widget = document.createElement("div");
+      widget.className = "ctrl-widget";
+      const cross = document.createElement("button");
+      cross.className = "x";
+      cross.title = "Remove";
+      cross.innerHTML = `<ha-icon icon="mdi:close"></ha-icon>`;
+      cross.addEventListener("click", () => this._unlink(ctrlId));
+      row.append(label, widget, cross);
+      return {
+        ctrlId,
+        row,
+        label,
+        cross,
+        widget,
+        kind: null,
+        input: null,
+        readout: null,
+        optionsKey: "",
+        dragging: false,
+        dragTimer: null,
+        pendingVal: null,
+        pendingTimer: null,
+      };
+    }
+
+    _isFocused(el) {
+      return Boolean(el && (document.activeElement === el || this._root?.activeElement === el));
     }
 
     _clearControlPending(node) {
@@ -3246,50 +2197,6 @@
       }
       node.dragging = false;
       this._clearControlPending(node);
-    }
-
-    _createControlRow(ctrlId) {
-      const row = document.createElement("div");
-      row.className = "ctrl-row";
-      row.dataset.ctrlId = ctrlId;
-      const labelBtn = document.createElement("button");
-      labelBtn.type = "button";
-      labelBtn.className = "ctrl-label";
-      const labelText = document.createElement("span");
-      labelBtn.appendChild(labelText);
-      labelBtn.addEventListener("click", () => this._openMoreInfo(ctrlId));
-      const widget = document.createElement("div");
-      widget.className = "ctrl-widget";
-      row.append(labelBtn, widget);
-      return {
-        ctrlId,
-        row,
-        labelBtn,
-        labelText,
-        widget,
-        kind: null,
-        input: null,
-        readout: null,
-        optionsKey: "",
-        dragging: false,
-        dragTimer: null,
-        pendingVal: null,
-        pendingTimer: null,
-      };
-    }
-
-    _optimisticToggle(entityId, domain, { allowUnknown = false } = {}) {
-      if (!this._hass) return;
-      const st = this._hass.states?.[entityId];
-      if (!st || st.state === "unavailable" || (!allowUnknown && st.state === "unknown")) return;
-      const isOn = this._effectiveOn(entityId, st);
-      this._setPending(entityId, !isOn);
-      Promise.resolve(
-        this._hass.callService(domain, isOn ? "turn_off" : "turn_on", {}, { entity_id: entityId }),
-      ).catch(() => {
-        this._clearPending(entityId);
-        this._update();
-      });
     }
 
     _buildControlWidget(node, ctrlId, kind) {
@@ -3436,21 +2343,6 @@
         return;
       }
 
-      if (kind === "toggle") {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "switch compact";
-        btn.setAttribute("role", "switch");
-        btn.setAttribute("aria-checked", "false");
-        const thumb = document.createElement("span");
-        thumb.className = "switch-thumb";
-        btn.appendChild(thumb);
-        btn.addEventListener("click", () => this._optimisticToggle(ctrlId, domain, { allowUnknown: true }));
-        node.input = btn;
-        node.widget.appendChild(btn);
-        return;
-      }
-
       if (kind === "select") {
         const select = document.createElement("select");
         select.className = "ctrl-select";
@@ -3519,9 +2411,6 @@
             node.input.value = validNum ? String(num) : "";
           }
         }
-      } else if (kind === "toggle") {
-        const isOn = !unavailable && this._effectiveOn(ctrlId, st);
-        node.input.setAttribute("aria-checked", String(isOn));
       } else if (kind === "select") {
         const realVal = typeof st.state === "string" ? st.state : null;
         if (!force && node.pendingVal !== null) {
@@ -3539,8 +2428,8 @@
       const missing = !st;
       const unavailable = !missing && st.state === "unavailable";
       const label = st?.attributes?.friendly_name || ctrlId;
-      node.labelText.textContent = label;
-      node.labelBtn.title = label;
+      node.label.textContent = label;
+      node.label.title = label;
       node.row.classList.toggle("missing", missing);
       node.row.classList.toggle("unavailable", unavailable);
 
@@ -3575,250 +2464,11 @@
       }
       this._syncControlValue(node, ctrlId);
     }
-
-    _renderEditControls(entry, item) {
-      const controls = Array.isArray(item.controls) ? item.controls : [];
-      const chips = controls.map((ctrlId) => {
-        const st = this._hass?.states?.[ctrlId];
-        return { ctrlId, missing: !st, label: st?.attributes?.friendly_name || ctrlId };
-      });
-      const chipsKey = JSON.stringify(chips.map((c) => [c.ctrlId, c.missing, c.label]));
-      if (entry._chipsKey !== chipsKey) {
-        entry._chipsKey = chipsKey;
-        entry.chipsEl.replaceChildren();
-        for (const c of chips) {
-          const chip = document.createElement("span");
-          chip.className = c.missing ? "ctrl-chip missing" : "ctrl-chip";
-          const nameSpan = document.createElement("span");
-          nameSpan.className = "ctrl-chip-name";
-          nameSpan.textContent = c.missing ? `${c.ctrlId} (missing)` : c.label;
-          const rmBtn = document.createElement("button");
-          rmBtn.type = "button";
-          rmBtn.className = "chip-remove";
-          rmBtn.dataset.ctrlId = c.ctrlId;
-          rmBtn.title = `Remove ${c.label}`;
-          rmBtn.setAttribute("aria-label", `Remove ${c.label}`);
-          const rmIcon = document.createElement("ha-icon");
-          rmIcon.setAttribute("icon", "mdi:close");
-          rmBtn.appendChild(rmIcon);
-          rmBtn.addEventListener("click", () => {
-            const curControls = entry.item?.controls || [];
-            const idx = curControls.indexOf(c.ctrlId);
-            const nextFocusId = curControls[idx + 1] ?? curControls[idx - 1] ?? null;
-            const next = this._items().map((a) => (
-              a.entity_id === entry.entityId
-                ? { ...a, controls: (a.controls || []).filter((id) => id !== c.ctrlId) }
-                : a
-            ));
-            this._saveList(next);
-            const nextBtn = nextFocusId
-              ? [...entry.chipsEl.querySelectorAll(".chip-remove")].find((b) => b.dataset.ctrlId === nextFocusId)
-              : null;
-            (nextBtn || entry.addHelperBtn).focus();
-          });
-          chip.append(nameSpan, rmBtn);
-          entry.chipsEl.appendChild(chip);
-        }
-      }
-
-      const atLimit = controls.length >= MAX_AUTOMATION_CONTROLS;
-      entry.addHelperBtn.disabled = atLimit;
-      entry.helperLimit.hidden = !atLimit;
-      entry.helperLimit.textContent = atLimit ? `Limit: ${MAX_AUTOMATION_CONTROLS}` : "";
-      if (atLimit && this._pickerFor === item.entity_id) {
-        this._pickerFor = null;
-      }
-
-      const pickerOpen = this._pickerFor === item.entity_id && !atLimit;
-      entry.helperPicker.hidden = !pickerOpen;
-      if (pickerOpen) this._renderHelperPicker(entry);
-      else entry._pickerKey = "";
-    }
-
-    _renderHelperPicker(entry) {
-      const attached = new Set(entry.item?.controls || []);
-      const query = (this._helperSearch || "").trim().toLowerCase();
-      const candidates = pickerCandidates(this._hass?.states, AUTOMATION_CONTROL_DOMAINS, attached, query);
-      const pickerKey = JSON.stringify([
-        query,
-        [...attached],
-        candidates.map((st) => [st.entity_id, st.attributes?.friendly_name || st.entity_id, controlIcon(st.entity_id, st)]),
-      ]);
-      if (entry._pickerKey === pickerKey) return;
-      entry._pickerKey = pickerKey;
-
-      entry.pickerList.replaceChildren();
-      if (!candidates.length) {
-        const empty = document.createElement("div");
-        empty.className = "picker-empty";
-        empty.textContent = query ? "No matching timers or helpers." : "No more timers or helpers available.";
-        entry.pickerList.appendChild(empty);
-        return;
-      }
-
-      for (const st of candidates) {
-        entry.pickerList.appendChild(makePickerItem(st, controlIcon(st.entity_id, st), () => {
-          let nextCount = (entry.item?.controls || []).length;
-          const next = this._items().map((a) => {
-            if (a.entity_id !== entry.entityId) return a;
-            const cur = Array.isArray(a.controls) ? a.controls : [];
-            if (cur.includes(st.entity_id) || cur.length >= MAX_AUTOMATION_CONTROLS) return a;
-            nextCount = cur.length + 1;
-            return { ...a, controls: [...cur, st.entity_id] };
-          });
-          this._saveList(next);
-          if (nextCount >= MAX_AUTOMATION_CONTROLS) {
-            ([...entry.chipsEl.querySelectorAll(".chip-remove")].at(-1) || entry.removeBtn).focus();
-          } else {
-            entry.pickerSearch.focus();
-          }
-        }));
-      }
-    }
-
-    _renderAddList() {
-      const items = this._items();
-      const atLimit = items.length >= MAX_AUTOMATION_ROWS;
-      this._el.addLimit.textContent = atLimit ? `Limit: ${MAX_AUTOMATION_ROWS}` : "";
-      this._el.addSearch.disabled = atLimit;
-
-      const linked = new Set(items.map((a) => a.entity_id));
-      const query = (this._addSearch || "").trim().toLowerCase();
-      const candidates = pickerCandidates(this._hass?.states, AUTOMATION_ROW_DOMAINS, linked, query);
-      const addKey = JSON.stringify([
-        atLimit,
-        query,
-        [...linked],
-        candidates.map((st) => [st.entity_id, st.attributes?.friendly_name || st.entity_id, automationIcon(st.entity_id, st)]),
-      ]);
-      if (this._addListKey === addKey) return;
-      this._addListKey = addKey;
-
-      this._el.addList.replaceChildren();
-      if (!candidates.length) {
-        const empty = document.createElement("div");
-        empty.className = "picker-empty";
-        empty.textContent = query ? "No matching automations or scripts." : "All automations and scripts are already linked.";
-        this._el.addList.appendChild(empty);
-        return;
-      }
-
-      for (const st of candidates) {
-        this._el.addList.appendChild(makePickerItem(st, automationIcon(st.entity_id, st), () => {
-          const cur = this._items();
-          if (cur.length >= MAX_AUTOMATION_ROWS || cur.some((a) => a.entity_id === st.entity_id)) return;
-          const next = [...cur, { entity_id: st.entity_id, controls: [] }];
-          this._saveList(next);
-          (next.length >= MAX_AUTOMATION_ROWS ? this._el.editBtn : this._el.addSearch).focus();
-        }, atLimit));
-      }
-    }
-
-    _update() {
-      if (!this._el) return;
-      this._inUpdate = true;
-      let emitVisibilityChanged = false;
-      try {
-        const items = this._items();
-        const isAdmin = this._isAdmin();
-        if (!isAdmin && this._editing) {
-          this._editing = false;
-          this._pickerFor = null;
-        }
-
-        const hideCard = items.length === 0 && !isAdmin;
-        const prevHidden = Boolean(this.hidden);
-        this._selfHidden = hideCard;
-        this._lastAutomationsRef = shared.data?.automations;
-        this.hidden = hideCard;
-        emitVisibilityChanged = prevHidden !== hideCard;
-        if (hideCard) {
-          if (emitVisibilityChanged) {
-            emitVisibilityChanged = false;
-            this.dispatchEvent(new Event("card-visibility-changed", { bubbles: true, composed: true }));
-          }
-          return;
-        }
-
-        this._el.wrap.classList.toggle("editing", this._editing);
-        this._el.editBtn.hidden = !isAdmin;
-        if (isAdmin) {
-          this._el.editBtn.classList.toggle("active", this._editing);
-          this._el.editBtn.setAttribute("aria-pressed", String(this._editing));
-          this._el.editBtnIcon.setAttribute("icon", this._editing ? "mdi:check" : "mdi:pencil-outline");
-          this._el.editBtnText.textContent = this._editing ? "Done" : "Edit";
-          this._el.editBtn.title = this._editing ? "Finish editing" : "Edit list";
-        } else {
-          this._el.editBtn.setAttribute("aria-pressed", "false");
-        }
-
-        this._el.emptyCard.hidden = !(items.length === 0 && isAdmin && !this._editing);
-        this._el.blocks.hidden = items.length === 0;
-        this._el.addPanel.hidden = !(this._editing && isAdmin);
-
-        const keep = new Set(items.map((a) => a.entity_id));
-        for (const [id, entry] of this._rows) {
-          if (!keep.has(id)) {
-            if (entry.controlNodes) {
-              for (const node of entry.controlNodes.values()) {
-                this._cleanupControlNode(node);
-              }
-            }
-            entry.block.remove();
-            this._rows.delete(id);
-            if (this._pickerFor === id) this._pickerFor = null;
-          }
-        }
-        for (const item of items) {
-          let entry = this._rows.get(item.entity_id);
-          if (!entry) {
-            entry = this._createRow(item.entity_id);
-            this._rows.set(item.entity_id, entry);
-          }
-          this._updateRow(entry, item);
-        }
-        if (!this._sorter?.isDragging()) {
-          const domOrder = [...this._el.blocks.children].map((el) => el.dataset.id);
-          const wantOrder = items.map((a) => a.entity_id);
-          if (domOrder.join() !== wantOrder.join()) {
-            for (const id of wantOrder) {
-              const entry = this._rows.get(id);
-              if (entry) this._el.blocks.appendChild(entry.block);
-            }
-          }
-        }
-
-        this._sorter.sync();
-        this._updateCollapse();
-        if (this._editing && isAdmin) this._renderAddList();
-        if (emitVisibilityChanged) {
-          emitVisibilityChanged = false;
-          this.dispatchEvent(new Event("card-visibility-changed", { bubbles: true, composed: true }));
-        }
-      } finally {
-        this._inUpdate = false;
-      }
-    }
   }
 
   // ---- Scene editor --------------------------------------------------------
 
   const DEFAULT_SPEED = 0.627;
-  const MAX_CUSTOM_EFFECTS = 50;
-  const DEFAULT_EFFECT_CATEGORIES = [
-    { key: "flames", name: "Flames", effects: ["candle", "fire"] },
-    { key: "sparkly", name: "Sparkly", effects: ["glisten", "sparkle"] },
-    { key: "wavy", name: "Wavy", effects: ["underwater", "cosmos"] },
-    { key: "drops", name: "Drops", effects: ["sunbeam", "enchant"] },
-    { key: "loops", name: "Loops", effects: ["prism", "opal"] },
-  ];
-  const EFFECT_CATEGORY_VISUALS = {
-    flames: { icon: "mdi:fire", gradient: "linear-gradient(135deg, #ff9a3c, #ff4d00)" },
-    sparkly: { icon: "mdi:shimmer", gradient: "linear-gradient(135deg, #ffd36e, #9542ff)" },
-    wavy: { icon: "mdi:waves", gradient: "linear-gradient(135deg, #0097ff, #6d3dff)" },
-    drops: { icon: "mdi:water-outline", gradient: "linear-gradient(135deg, #63bfff, #ff9474)" },
-    loops: { icon: "mdi:looks", gradient: "linear-gradient(135deg, #7456ff, #ff4eb0, #ffc04a, #34dcd6)" },
-  };
   const CT_MIN_KELVIN = 2000;
   const CT_MAX_KELVIN = 6500;
   const CT_HARD_MIN_KELVIN = 1500;
@@ -3958,48 +2608,6 @@
 
   const DEFAULT_SMART_TRANSITION = 60;
 
-  const BUILTIN_SMART_TEMPLATES = [
-    {
-      key: "natural_light",
-      name: "Natural light",
-      transition: 60,
-      slots: [
-        { kind: "time", scene_key: "nightlight", hour: 0, minute: 0 },
-        { kind: "time", scene_key: "energize", hour: 7, minute: 0 },
-        { kind: "time", scene_key: "concentrate", hour: 10, minute: 0 },
-        { kind: "sunset", scene_key: "read", offset_minutes: 0 },
-        { kind: "time", scene_key: "relax", hour: 20, minute: 0 },
-        { kind: "time", scene_key: "rest", hour: 22, minute: 0 },
-      ],
-    },
-    {
-      key: "golden_hours",
-      name: "Golden hours",
-      transition: 60,
-      slots: [
-        { kind: "time", scene_key: "nighttime", hour: 0, minute: 0 },
-        { kind: "time", scene_key: "arise", hour: 7, minute: 0 },
-        { kind: "time", scene_key: "shine", hour: 16, minute: 0 },
-        { kind: "sunset", scene_key: "storybook", offset_minutes: 0 },
-        { kind: "time", scene_key: "unwind", hour: 20, minute: 0 },
-        { kind: "time", scene_key: "sleepy", hour: 22, minute: 0 },
-      ],
-    },
-    {
-      key: "natures_colours",
-      name: "Nature's colours",
-      transition: 60,
-      slots: [
-        { kind: "time", scene_key: "nighttime", hour: 0, minute: 0 },
-        { kind: "time", scene_key: "babys_breath", hour: 7, minute: 0 },
-        { kind: "time", scene_key: "blossom", hour: 10, minute: 0 },
-        { kind: "sunset", scene_key: "amber_bloom", offset_minutes: 0 },
-        { kind: "time", scene_key: "pensive", hour: 20, minute: 0 },
-        { kind: "time", scene_key: "dreamy_dusk", hour: 22, minute: 0 },
-      ],
-    },
-  ];
-
   function defaultSmartSlots() {
     return [
       { kind: "time", scene_key: "energize", hour: 7, minute: 0 },
@@ -4023,8 +2631,6 @@
     if (Array.isArray(scene?.slots) && scene.slots.length >= 2) {
       return scene.slots.slice(0, 24).map(normalizeSmartSlot);
     }
-    const fallback = BUILTIN_SMART_TEMPLATES.find((t) => t.key === scene?.key);
-    if (fallback) return fallback.slots.map(normalizeSmartSlot);
     return defaultSmartSlots();
   }
 
@@ -4043,15 +2649,6 @@
       return null;
     }
     return { hour, minute };
-  }
-
-  function formatSolarOffset(kind, offsetMinutes) {
-    const event = kind === "sunrise" ? "sunrise" : "sunset";
-    if (!Number.isFinite(offsetMinutes)) return "−720 to 720 min";
-    const n = Math.trunc(offsetMinutes);
-    if (n === 0) return `At ${event}`;
-    if (n < 0) return `${Math.abs(n)} min before ${event}`;
-    return `${n} min after ${event}`;
   }
 
   function isValidFixedSlotTime(slot) {
@@ -4076,71 +2673,29 @@
     return minGap * 60;
   }
 
-  function smartMaxTransition(slots) {
-    const minGap = smartFixedMinGapSeconds(slots);
-    if (minGap == null) return 1800;
-    if (minGap <= 0) return 0;
-    return Math.min(1800, minGap - 1);
-  }
-
   function truncateName(text, max = 50) {
     return Array.from(String(text || "")).slice(0, max).join("");
   }
 
-  function humanizeSceneKey(key) {
-    const text = String(key || "").replace(/^(?:custom|smart)[:_]/, "").replace(/_/g, " ").trim();
-    return text ? text[0].toUpperCase() + text.slice(1) : "Scene";
+  // The backend's own message when there is one; the code map is the fallback.
+  function errorText(err) {
+    const byCode = {
+      name_taken: "A scene with that name already exists",
+      too_many: "Scene limit reached. Delete one first.",
+      scene_in_use: "This scene is in use",
+      unknown_scene: "One of those scenes is no longer available",
+      unauthorized: "You can't edit these scenes",
+      not_found: "Room or scene not found",
+      not_loaded: "ZHA Scenes isn't loaded right now",
+    };
+    return err?.message || byCode[err?.code] || errText(err);
   }
-
-  function editorErrorText(err) {
-    const code = err?.code;
-    if (code === "name_taken") return "A scene with that name already exists.";
-    if (code === "too_many") return "Scene limit reached. Delete one first.";
-    if (code === "scene_in_use") return "This scene is used in a 24hr scene. Remove it there first.";
-    if (code === "unknown_scene") return "One of those scenes is no longer available.";
-    if (code === "unauthorized") return "You can't edit these scenes.";
-    if (code === "not_found") return "Room or scene not found.";
-    if (code === "not_loaded") return "ZHA Scenes isn't loaded right now.";
-    if (code === "invalid_format") return "Something went wrong saving this scene.";
-    if (code === "invalid") return err?.message || "Please check the scene details and try again.";
-    return `Couldn't do that: ${errText(err)}`;
-  }
-
-  const DEFAULT_PALETTE_CATEGORIES = [
-    "Daily",
-    "Cozy",
-    "Serenity",
-    "Peaceful",
-    "Dreamy",
-    "Sunrise",
-    "Refreshing",
-    "Pure",
-    "Lush",
-    "Vibrant",
-    "Party vibes",
-    "Futuristic",
-    "Romantic",
-    "Luxurious",
-    "Wanderlust",
-    "Rustic",
-    "Winter whisper",
-    "Winter holidays",
-    "Halloween",
-    "Race Day",
-    "Sports live",
-  ];
-
-  const QUICK_WHITES = [
-    { name: "Candle", temp: "2200 K", kelvin: 2200, hex: "#ffa257", rgb: [255, 162, 87] },
-    { name: "Warm", temp: "2700 K", kelvin: 2700, hex: "#ffc18d", rgb: [255, 193, 141] },
-    { name: "Neutral", temp: "4000 K", kelvin: 4000, hex: "#ffe4c6", rgb: [255, 228, 198] },
-    { name: "Daylight", temp: "6500 K", kelvin: 6500, hex: "#f2f6ff", rgb: [242, 246, 255] },
-  ];
 
   const defaultStaticColour = () => ({ rgb: [255, 178, 94], brightness: 75 });
   const defaultDynamicStops = () => [
-    { rgb: [255, 122, 47], brightness: 90 },
-    { rgb: [138, 77, 255], brightness: 75 },
+    { rgb: [255, 106, 61], brightness: 90 },
+    { rgb: [255, 181, 71], brightness: 80 },
+    { rgb: [122, 75, 224], brightness: 75 },
   ];
   const cloneColourStop = (stop) => ({
     rgb: [...stop.rgb],
@@ -4217,3716 +2772,1254 @@
     return kindSynonyms.some((term) => matchesLibraryPrefix(term, query));
   }
 
-  function openSceneEditor(hass, zoneId, config = null, zoneHasLights = null, context = null) {
-    const scene = config?.scene ?? (config?.key ? config : null);
-    if (scene && !canEditScene(scene)) return;
-    const editor = document.createElement("zha-scenes-scene-editor");
-    document.body.appendChild(editor);
-    editor.open(hass, zoneId, config, zoneHasLights, context);
-  }
+  // ---- Sheets & confirmations ----------------------------------------------
 
-  class ZhaScenesSceneEditor extends HTMLElement {
-    open(hass, zoneId, config = null, zoneHasLights = null, context = null) {
-      const scene = config?.scene ?? (config?.key ? config : null);
-      if (scene && !canEditScene(scene)) {
-        this.remove();
-        return;
-      }
-      this._hass = hass;
-      this._zoneId = String(zoneId);
-      const zone = findZone(lastSetup, { zone_id: this._zoneId });
-      const zoneLights = zone?.lamps?.length
-        ? zone.lamps.map((l) => l.entity_id).filter(Boolean)
-        : (zone?.light_entity_id ? [zone.light_entity_id] : []);
-      this._lights = Array.isArray(context?.lights) && context.lights.length ? context.lights : zoneLights;
-      this._hasLights = zoneHasLights != null ? Boolean(zoneHasLights) : this._lights.length > 0;
-      this._selectEntityId = context?.selectEntityId || config?.select_entity_id || zone?.select_entity_id || null;
-
-      const isDeepLinkEffect = Boolean(scene && scene.kind === "effect");
-      const isCreate = !scene || isDeepLinkEffect;
-      const isEditCustomPalette = Boolean(scene && scene.kind === "palette" && scene.source === "custom");
-      const isEditCustomSmart = Boolean(scene && scene.kind === "smart" && scene.source === "custom");
-      const isCopyBuiltInSmart = Boolean(scene && scene.kind === "smart" && scene.source !== "custom");
-      const isCopyStandard = Boolean(scene && scene.kind === "standard");
-      const isCopyBuiltInPalette = Boolean(scene && scene.kind === "palette" && scene.source !== "custom");
-      const isCopyBuiltIn = isCopyBuiltInPalette || isCopyStandard || isCopyBuiltInSmart;
-      const isEditSaved = Boolean(scene && scene.kind === "saved");
-      this._sourceScene = scene || null;
-      this._sceneEntityId = (isEditCustomPalette || isEditSaved) ? (scene?.scene_entity_id || null) : null;
-
-      const rawPaletteStops = (isEditCustomPalette || isCopyBuiltInPalette || isCopyStandard)
-        ? paletteStopsFromScene(
-          isCopyStandard
-            ? {
-              ...scene,
-              rgb_colors: Array.isArray(scene.rgb_colors) ? scene.rgb_colors.slice(0, 1) : [],
-              brightness: Array.isArray(scene.brightness) ? scene.brightness.slice(0, 1) : [],
-              xy_colors: Array.isArray(scene.xy_colors) ? scene.xy_colors.slice(0, 1) : [],
-            }
-            : scene,
-        )
-        : null;
-      const startsStaticPalette = Boolean(rawPaletteStops && rawPaletteStops.length <= 1);
-      this._isCreate = isCreate;
-      this._isEditCustomPalette = isEditCustomPalette;
-      this._isEditCustomSmart = isEditCustomSmart;
-      this._isCopyBuiltIn = isCopyBuiltIn;
-      this._isEditSaved = isEditSaved;
-      this._lastNewMode = "static";
-      this._mode = isCreate
-        ? "library"
-        : (isEditSaved
-          ? "saved"
-          : ((isEditCustomSmart || isCopyBuiltInSmart)
-            ? "smart"
-            : (startsStaticPalette ? "static" : "dynamic")));
-      this._paletteId = isEditCustomPalette ? scene.key : null;
-      this._smartKey = isEditCustomSmart ? scene.key : null;
-      this._smartIcon = (isEditCustomSmart || isCopyBuiltInSmart)
-        ? (scene.icon || "mdi:theme-light-dark")
-        : "mdi:theme-light-dark";
-      this._sceneKey = isEditSaved ? scene.key : null;
-      this._existingRgbs = isEditSaved && Array.isArray(scene.rgb_colors) ? scene.rgb_colors : [];
-      this._name = isCopyBuiltIn
-        ? truncateName(`Copy of ${scene.name || scene.key}`)
-        : (!isCreate && scene ? truncateName(scene.name || scene.key || "") : "");
-      if (rawPaletteStops) {
-        this._staticColour = cloneColourStop(rawPaletteStops[0]);
-        if (rawPaletteStops.length >= 2) {
-          this._colours = rawPaletteStops.map(cloneColourStop);
-          this._seededDynamicFromStatic = false;
-        } else {
-          this._colours = [
-            cloneColourStop(rawPaletteStops[0]),
-            { rgb: shiftHue(rawPaletteStops[0].rgb, 45), brightness: rawPaletteStops[0].brightness },
-          ];
-          this._seededDynamicFromStatic = true;
-        }
-      } else {
-        this._staticColour = defaultStaticColour();
-        this._colours = defaultDynamicStops();
-        this._seededDynamicFromStatic = false;
-      }
-      this._speed = (isEditCustomPalette || isCopyBuiltInPalette) && typeof scene?.speed === "number" && Number.isFinite(scene.speed)
-        ? Math.min(1, Math.max(0, scene.speed))
-        : DEFAULT_SPEED;
-      const rawCt = (isEditCustomPalette || isCopyBuiltInPalette || isCopyStandard) ? colorTempFromScene(scene) : null;
-      this._staticColorTemp = startsStaticPalette ? cloneColorTemp(rawCt) : null;
-      this._dynamicColorTemp = (!startsStaticPalette && rawCt) ? cloneColorTemp(rawCt) : null;
-      this._smartSlots = (isEditCustomSmart || isCopyBuiltInSmart)
-        ? smartSlotsFromScene(scene)
-        : defaultSmartSlots();
-      this._smartTransition = (isEditCustomSmart || isCopyBuiltInSmart)
-        && typeof scene?.transition === "number" && Number.isFinite(scene.transition)
-        ? Math.max(0, Math.min(1800, Math.round(scene.transition)))
-        : DEFAULT_SMART_TRANSITION;
-      this._applyToAllZones = false;
-      const offeredKeys = (shared.data?.zone_scenes?.[this._zoneId] || zone?.scenes || [])
-        .filter((s) => s.kind !== "saved")
-        .map((s) => s.key);
-      this._initialLibraryKeys = new Set(offeredKeys);
-      this._selectedKeys = new Set(offeredKeys);
-      this._libraryScenes = [];
-      this._paletteCategories = DEFAULT_PALETTE_CATEGORIES;
-      this._effectCategories = DEFAULT_EFFECT_CATEGORIES;
-      this._effectCategory = "flames";
-      this._focusedEffectKey = null;
-      this._customEffectEditor = null;
-      this._pendingEffectSpeeds = new Map();
-      this._pendingCustomSpeeds = new Map();
-      this._armedDeleteEffectKey = null;
-      this._pendingEffectDeepLink = isDeepLinkEffect
-        ? { key: scene.key, base: scene.base || scene.key, editCustom: scene.source === "custom" }
-        : null;
-      this._libraryStatus = (isCreate || this._mode === "smart") ? "loading" : "idle";
-      this._libraryError = "";
-      this._librarySearch = "";
-      this._librarySplit = isDeepLinkEffect ? "effect" : "dynamic";
-      this._libraryCategory = "all";
-      this._librarySearchSplit = null;
-      this._librarySelectedOnly = false;
-      this._lastLibraryViewKey = null;
-      this._libraryToken = null;
-      this._replace = false;
-      this._trying = false;
-      this._previewed = false;
-      this._effectPreviewing = false;
-      this._effectPreviewed = false;
-      this._effectTrial = null;
-      this._effectTried = null;
-      this._saved = false;
-      this._sending = false;
-      this._tried = null;
-      this._trial = null;
-      this._endingPreview = null;
-      this._scaling = null;
-      this._smartSlotIds = new WeakMap();
-      this._smartSlotUidCounter = 0;
-      this._renderedSmartTemplatesKey = null;
-      openEditors.add(this);
-
+  // One native <dialog>: a bottom sheet at 600px wide or less, a dialog above.
+  // Escape and a tap on the backdrop close it; closing removes it.
+  class ZhaScenesSheet extends HTMLElement {
+    constructor() {
+      super();
       const root = this.attachShadow({ mode: "open" });
       root.innerHTML = `
         <style>
           ${FOCUS_CSS}
-          dialog { border: none; border-radius: var(--ha-dialog-border-radius, 24px); padding: 24px; box-sizing: border-box;
-                   width: min(500px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto;
+          dialog { border: none; padding: 0; width: 440px; max-width: 92vw; max-height: 82vh; flex-direction: column;
+                   overflow: hidden; box-sizing: border-box; border-radius: var(--ha-dialog-border-radius, 24px);
                    background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color);
-                   font-family: var(--paper-font-body1_-_font-family, inherit); }
-          @media (max-width: 420px) { dialog { padding: 18px; } }
-          dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
-          header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
-          .header-text { min-width: 0; }
-          h2 { margin: 0; font-size: 20px; font-weight: 500; line-height: 24px; }
-          .header-zone { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
-          .swatch { width: 40px; height: 40px; border-radius: 50%; background: var(--swatch); flex: none;
-                    display: flex; align-items: center; justify-content: center; color: var(--ink); --mdc-icon-size: 20px; }
-          .tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; padding: 4px; margin-bottom: 16px; border-radius: 12px;
-                  background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
-          .tab { justify-content: center; gap: 6px; border-radius: 9px; padding: 9px 6px; font-weight: 500; font-size: 13px; line-height: 16px;
-                 color: var(--secondary-text-color); text-align: center; white-space: nowrap; min-width: 0; --mdc-icon-size: 16px; }
-          .tab.active { background: var(--ha-card-background, var(--card-background-color, #fff));
-                        color: var(--primary-text-color); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
-          .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
-          .field-label, .label { font-size: 13px; font-weight: 500; color: var(--secondary-text-color); }
-          .label { margin: 16px 0 6px; display: flex; align-items: baseline; gap: 6px; }
-          .label .hint { margin-left: auto; font-weight: 400; font-size: 12px; }
-          .name-input, .library-search { box-sizing: border-box; width: 100%; font: inherit; font-size: 15px; padding: 10px 12px;
-                         border-radius: 10px; border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.24));
-                         background: transparent; color: var(--primary-text-color); }
-          .name-input:focus, .library-search:focus { outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
-          .library-controls { display: flex; flex-direction: column; gap: 8px; }
-          .library-splits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-          .library-controls .library-splits { display: flex; gap: 6px; }
-          .library-controls .split-pill { flex: 1 1 auto; min-width: 0; padding: 7px 6px; }
-          .pill-label { overflow: hidden; text-overflow: ellipsis; }
-          .new-kind-bar { margin-bottom: 14px; }
-          .new-kind-bar.two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-          .split-pill { min-width: 0; white-space: nowrap; justify-content: center; gap: 5px; padding: 7px 4px; border-radius: 10px;
-                        font-size: 13px; font-weight: 500; --mdc-icon-size: 16px;
-                        color: var(--secondary-text-color); background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06);
-                        border: 1.5px solid transparent; transition: background-color 140ms, border-color 140ms, color 140ms; }
-          .split-pill:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.11); }
-          .split-pill.active { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.14);
-                               border-color: rgba(var(--rgb-primary-color, 3, 169, 244), 0.45);
-                               color: var(--primary-color); }
-          .pill-count { font-size: 11px; font-weight: 600; padding: 1px 5px; border-radius: 10px; font-variant-numeric: tabular-nums;
-                        background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); color: inherit; }
-          .split-pill.active .pill-count { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.18); }
-          .library-chips { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; padding: 2px 1px 4px;
-                           scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
-          .chip { flex: none; white-space: nowrap; gap: 5px; padding: 5px 11px; border-radius: 16px; font-size: 12px; font-weight: 500;
-                  color: var(--secondary-text-color); background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
-          .chip:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.11); }
-          .chip.active { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.16); color: var(--primary-color); }
-          .chip-count { font-size: 11px; opacity: 0.72; font-variant-numeric: tabular-nums; }
-          .library-summary-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px;
-                                 margin: 12px 0 8px; min-height: 28px; }
-          .library-selected-chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 11px 4px 8px; border-radius: 16px;
-                                   font-size: 12px; font-weight: 600; line-height: 16px; color: var(--secondary-text-color);
-                                   background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06);
-                                   border: 1.5px solid transparent; white-space: nowrap; --mdc-icon-size: 15px;
-                                   transition: background-color 140ms, border-color 140ms, color 140ms; }
-          .library-selected-chip:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.11); }
-          .library-selected-chip.active { color: var(--primary-color); background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.14);
-                                          border-color: rgba(var(--rgb-primary-color, 3, 169, 244), 0.45); }
-          .library-summary-meta { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; min-width: 0; }
-          .library-summary { font-size: 12px; font-weight: 500; color: var(--secondary-text-color); }
-          .library-clear { padding: 3px 8px; font-size: 12px; }
-          .library-status { padding: 20px 12px; text-align: center; font-size: 13px; color: var(--secondary-text-color);
-                            display: flex; flex-direction: column; align-items: center; gap: 8px; }
-          .library-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
-                          max-height: min(340px, 44vh); overflow-y: auto; padding: 2px; }
-          .library-group-header { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-                                  padding: 8px 4px 2px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em;
-                                  text-transform: uppercase; color: var(--secondary-text-color); }
-          .library-group-header:first-child { padding-top: 2px; }
-          .library-group-count { font-weight: 500; opacity: 0.8; font-variant-numeric: tabular-nums; }
-          @media (max-width: 420px) { .library-grid { grid-template-columns: 1fr; } }
-          .library-card { width: 100%; box-sizing: border-box; text-align: left; padding: 8px 10px; border-radius: 12px;
-                          gap: 10px; justify-content: flex-start; color: var(--primary-text-color);
-                          background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04);
-                          border: 1.5px solid transparent; transition: background-color 140ms, border-color 140ms; }
-          .library-card:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); }
-          .library-card.selected { border-color: var(--primary-color);
-                                   background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.1); }
-          .lib-swatch { width: 34px; height: 34px; border-radius: 50%; flex: none;
-                        display: inline-flex; align-items: center; justify-content: center;
-                        background: var(--swatch); color: var(--ink); --mdc-icon-size: 18px; }
-          .lib-swatch.white-swatch { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); }
-          .lib-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-          .lib-name, .lib-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-          .lib-name { font-size: 13px; font-weight: 500; line-height: 17px; color: var(--primary-text-color); }
-          .lib-sub { font-size: 11px; line-height: 14px; color: var(--secondary-text-color); }
-          .lib-check { flex: none; --mdc-icon-size: 18px; color: var(--secondary-text-color); opacity: 0.45; }
-          .library-card.selected .lib-check { color: var(--primary-color); opacity: 1; }
-          .library-empty { padding: 18px 12px; text-align: center; border-radius: 12px;
-                           background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04); }
-          .library-empty-text { margin: 0 0 10px; font-size: 13px; color: var(--secondary-text-color); }
-          .library-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
-          .library-empty-actions button { padding: 6px 12px; font-size: 13px;
-                                          background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12); }
-          .colours { display: grid; gap: 8px; }
-          .row { display: flex; align-items: center; gap: 8px; height: 40px; }
-          input[type="color"] { width: 40px; height: 32px; padding: 0; border: none; background: none; cursor: pointer; flex: none; }
-          input[type="range"] { flex: 1; min-width: 0; accent-color: var(--primary-color); }
-          .value { width: 48px; font-size: 13px; color: var(--secondary-text-color); text-align: right; flex: none;
-                   font-variant-numeric: tabular-nums; }
-          button { border: none; background: none; font: inherit; font-size: 14px; cursor: pointer; color: var(--primary-color);
-                   display: inline-flex; align-items: center; gap: 4px; padding: 8px 12px; border-radius: 18px; --mdc-icon-size: 20px; }
-          button:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
-          button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-          .more { margin-top: 4px; }
-          [hidden] { display: none !important; }
-          button:disabled { opacity: 0.5; cursor: default; }
-          .static-colour-card { position: relative; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px;
-                               background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04);
-                               border: 1px solid rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); cursor: pointer; }
-          .static-colour-card:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.07); }
-          .static-colour-card:has(.static-colour-input:focus-visible) { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-          .static-colour-card .static-colour-input { position: absolute; left: 12px; top: 10px; width: 44px; height: 44px; opacity: 0; cursor: pointer; }
-          .static-swatch { width: 44px; height: 44px; border-radius: 50%; flex: none;
-                           border: 1px solid rgba(255, 255, 255, 0.18);
-                           box-shadow: 0 0 18px var(--static-glow, rgba(255, 178, 94, 0.35)); }
-          .static-meta { flex: 1; min-width: 0; }
-          .static-label { display: block; font-size: 14px; font-weight: 500; color: var(--primary-text-color); }
-          .static-hex { display: block; font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
-          .static-change { color: var(--primary-color); font-size: 13px; font-weight: 500; flex: none; }
-          .quick-whites { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-          .quick-white { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 7px 2px 6px; border-radius: 10px;
-                         background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04); border: 1.5px solid transparent;
-                         color: var(--primary-text-color); min-width: 0; }
-          .quick-white:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); }
-          .quick-white.active { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.14);
-                               border-color: rgba(var(--rgb-primary-color, 3, 169, 244), 0.45); }
-          .quick-white i { display: block; width: 22px; height: 22px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.2); }
-          .quick-white b { font-size: 11px; font-weight: 500; line-height: 13px; }
-          .quick-white span { font-size: 10px; color: var(--secondary-text-color); line-height: 12px; font-variant-numeric: tabular-nums; }
-          .ct-section { margin-top: 14px; padding: 12px; border-radius: 12px;
-                        background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04);
-                        border: 1px solid rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); }
-          .ct-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-          .ct-title-wrap { min-width: 0; }
-          .ct-title { font-size: 13px; font-weight: 500; color: var(--primary-text-color); }
-          .ct-subtitle { font-size: 11px; color: var(--secondary-text-color); }
-          .ct-mode-bar { display: inline-grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; flex: none; }
-          .ct-mode-pill { padding: 5px 10px; font-size: 12px; border-radius: 9px; }
-          .ct-auto-note { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px;
-                          color: var(--secondary-text-color); }
-          .ct-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; border: 1px solid rgba(0, 0, 0, 0.16); }
-          .ct-controls { margin-top: 10px; }
-          .ct-temp-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
-          .ct-kelvin-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600;
-                             color: var(--primary-text-color); font-variant-numeric: tabular-nums; }
-          .ct-slider-wrap { display: flex; flex-direction: column; gap: 4px; }
-          input[type="range"].ct-kelvin { -webkit-appearance: none; appearance: none; width: 100%; height: 32px;
-                                          border-radius: 16px; cursor: pointer; margin: 0; padding: 0 3px; box-sizing: border-box;
-                                          background: linear-gradient(to right, #ff9933 0%, #ffc987 22%, #fff3e0 44%, #ffffff 62%, #d4e8ff 82%, #a6d1ff 100%);
-                                          box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14); accent-color: auto; }
-          input[type="range"].ct-kelvin:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-          input[type="range"].ct-kelvin::-webkit-slider-thumb { -webkit-appearance: none; appearance: none;
-                                                                width: 24px; height: 24px; border-radius: 50%;
-                                                                background: var(--ct-thumb, #ffc18d); border: 3px solid #fff;
-                                                                box-shadow: 0 1px 4px rgba(0, 0, 0, 0.38); cursor: pointer; }
-          input[type="range"].ct-kelvin::-moz-range-thumb { width: 24px; height: 24px; border-radius: 50%;
-                                                            background: var(--ct-thumb, #ffc18d); border: 3px solid #fff;
-                                                            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.38); cursor: pointer; }
-          .ct-scale { display: flex; justify-content: space-between; font-size: 11px; color: var(--secondary-text-color);
-                      font-variant-numeric: tabular-nums; }
-          .ct-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
-          .ct-bri-label { margin-top: 10px; }
-          .check-row { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; font-size: 14px; cursor: pointer; }
-          .check-row input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--primary-color); flex: none; }
-          .check-text { font-size: 14px; line-height: 20px; }
-          .check-text span, .check-row > span { display: block; font-size: 12px; line-height: 15px; color: var(--secondary-text-color); }
-          .subtitle { margin: 12px 0; font-size: 13px; line-height: 18px; color: var(--secondary-text-color); }
-          .live-preview { margin-top: 12px; padding: 12px; border-radius: 12px;
-                          background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04); }
-          .live-summary { font-size: 12px; font-weight: 500; color: var(--secondary-text-color); margin-bottom: 8px; }
-          .live-lamps { display: flex; flex-wrap: wrap; gap: 6px; }
-          .lamp-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 6px; border-radius: 14px;
-                       font-size: 12px; color: var(--primary-text-color);
-                       background: var(--ha-card-background, var(--card-background-color, #fff));
-                       box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
-          .lamp-dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
-          .remove { padding: 6px; color: var(--secondary-text-color); }
-          .effects-panel { max-height: min(420px, 52vh); overflow-y: auto; padding: 2px 1px 4px; }
-          .fx-cat-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
-          .fx-cat-tab { flex: 1 0 auto; border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.16));
-                        background: none; border-radius: 18px; padding: 5px 9px 5px 6px; cursor: pointer; display: inline-flex;
-                        align-items: center; justify-content: center; gap: 5px; font-size: 12.5px; font-weight: 500;
-                        color: var(--secondary-text-color); white-space: nowrap; }
-          .fx-cat-tab:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
-          .fx-cat-tab.on { border-color: var(--primary-color); color: var(--primary-color);
-                           background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12); }
-          .fx-orb { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center;
-                    justify-content: center; color: #fff; background: var(--fx-g); flex: none; --mdc-icon-size: 12px; }
-          .fx-group + .fx-group { margin-top: 12px; padding-top: 12px;
-                                  border-top: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12)); }
-          .fx-gh { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500;
-                   color: var(--primary-text-color); margin-bottom: 7px; --mdc-icon-size: 16px; }
-          .fx-gh ha-icon { color: var(--secondary-text-color); }
-          .fx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
-          .fx-card { position: relative; border-radius: 12px; padding: 8px; box-sizing: border-box;
-                     background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04);
-                     display: flex; flex-direction: column; gap: 7px; cursor: pointer;
-                     border: 2px solid transparent; transition: border-color 140ms, background-color 140ms;
-                     user-select: none; }
-          .fx-card:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.07); }
-          .fx-card:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-          .fx-card.sel { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.09);
-                         border-color: rgba(var(--rgb-primary-color, 3, 169, 244), 0.35); }
-          .fx-card.focused { border-color: var(--primary-color); }
-          .fx-bar { height: 36px; border-radius: 8px; background: var(--fx-g); display: flex; align-items: center;
-                    padding-left: 9px; color: var(--fx-ink, #fff); --mdc-icon-size: 18px; }
-          .fx-bar.white-swatch { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); }
-          .fx-tick { position: absolute; top: 5px; right: 5px; z-index: 2; width: 22px; height: 22px; border-radius: 50%;
-                     border: 1.5px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.24));
-                     background: var(--ha-card-background, var(--card-background-color, #fff)); padding: 0;
-                     display: flex; align-items: center; justify-content: center; color: transparent; --mdc-icon-size: 13px;
-                     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28); }
-          .fx-tick:hover { background: var(--ha-card-background, var(--card-background-color, #fff)); }
-          .fx-card.sel .fx-tick, .fx-card.sel .fx-tick:hover { background: var(--primary-color); border-color: var(--primary-color); color: #fff; }
-          .fx-row-foot { display: flex; align-items: center; gap: 3px; min-height: 22px; }
-          .fx-ln { font-weight: 500; font-size: 12.5px; line-height: 1.25; flex: 1; min-width: 0; color: var(--primary-text-color);
-                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-          .fx-acts { display: inline-flex; gap: 0; flex: none; margin: -2px -4px -2px 0; }
-          .fx-act-btn { width: 24px; height: 24px; padding: 0; border-radius: 50%; justify-content: center;
-                        color: var(--secondary-text-color); --mdc-icon-size: 14px; }
-          .fx-act-btn:hover { color: var(--primary-text-color); }
-          .fx-act-btn.armed, .fx-act-btn.armed:hover { color: var(--error-color, #db4437);
-                                                       background: rgba(219, 68, 55, 0.12); }
-          .fx-addcard { align-items: center; justify-content: center; gap: 4px; width: 100%; border-radius: 12px;
-                        border: 1.5px dashed var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.24));
-                        background: none; color: var(--primary-color); min-height: 83px; padding: 8px;
-                        flex-direction: column; font-weight: 500; font-size: 13px; --mdc-icon-size: 22px; }
-          .fx-addcard:hover { background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.07);
-                              border-color: rgba(var(--rgb-primary-color, 3, 169, 244), 0.5); }
-          .fx-speedbar { margin-top: 8px; border-radius: 12px; padding: 8px 12px;
-                         background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04);
-                         display: flex; align-items: center; gap: 10px; }
-          .fx-speed-lbl { font-size: 12.5px; font-weight: 500; color: var(--secondary-text-color); flex: none; }
-          .fx-speed-val, .fx-range-val { min-width: 38px; text-align: right; font-size: 12px; font-weight: 500;
-                                         color: var(--secondary-text-color); font-variant-numeric: tabular-nums; flex: none; }
-          .fx-speed-reset { width: 28px; height: 28px; padding: 0; border-radius: 50%; justify-content: center;
-                            color: var(--secondary-text-color); --mdc-icon-size: 16px; flex: none; }
-          .fx-custom-ed { margin-top: 8px; border-radius: 14px; padding: 12px; display: grid; gap: 10px;
-                          border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.16));
-                          background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.02); }
-          .fx-ce-head { display: flex; align-items: center; gap: 8px; }
-          .fx-ce-title { flex: 1; font-weight: 500; font-size: 14px; color: var(--primary-text-color); }
-          .fx-ce-close { width: 30px; height: 30px; padding: 0; border-radius: 50%; justify-content: center;
-                         color: var(--secondary-text-color); --mdc-icon-size: 18px; }
-          .fx-ce-preview { height: 10px; border-radius: 6px; background: var(--fx-g); }
-          .fx-ce-preview.white-swatch { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); }
-          .fx-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-          .fx-lbl { font-size: 12px; font-weight: 500; color: var(--secondary-text-color); width: 72px; flex: none; }
-          .fx-cchip { width: 28px; height: 28px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; flex: none;
-                      display: inline-flex; align-items: center; justify-content: center; position: relative;
-                      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); color: #fff; --mdc-icon-size: 15px; }
-          .fx-cchip.on { box-shadow: 0 0 0 2px var(--ha-card-background, var(--card-background-color, #fff)), 0 0 0 4px var(--primary-color); }
-          .fx-cchip.picker { background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); }
-          .fx-cchip.white { background: linear-gradient(90deg, #ffa65a, #fff3e0, #cfe3ff); color: rgba(0, 0, 0, 0.72); }
-          .fx-cchip input[type="color"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
-          .fx-kelvin-val { font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
-          .fx-range { flex: 1 1 150px; min-width: 0; display: flex; align-items: center; gap: 8px; }
-          input[type="range"].fx-kelvin { -webkit-appearance: none; appearance: none; width: 100%; height: 10px; border-radius: 5px;
-                                          background: linear-gradient(90deg, #ff8a2b, #ffd2a1, #fff6ec, #d6e6ff);
-                                          box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14); accent-color: auto; }
-          input[type="range"].fx-kelvin::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%;
-                                                                background: #fff; border: 1px solid rgba(0, 0, 0, 0.2); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }
-          input[type="range"].fx-kelvin::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%;
-                                                            background: #fff; border: 1px solid rgba(0, 0, 0, 0.2); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }
-          .fx-presets { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 82px; margin-top: -4px; }
-          .fx-preset-chip { border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.16));
-                            background: none; border-radius: 14px; padding: 3px 9px; font-size: 11.5px; font-weight: 500;
-                            color: var(--secondary-text-color); }
-          .fx-preset-chip.on { background: var(--primary-text-color); color: var(--ha-card-background, var(--card-background-color, #fff));
-                               border-color: var(--primary-text-color); }
-          .fx-ce-foot { display: grid; gap: 8px; padding-top: 2px; }
-          .fx-ce-name { box-sizing: border-box; width: 100%; font: inherit; font-size: 14px; padding: 7px 10px;
-                        border-radius: 8px; border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.24));
-                        background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color); }
-          .fx-ce-name:focus { outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
-          .fx-ce-checks { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
-          .fx-ce-check { display: inline-flex; gap: 6px; align-items: center; font-size: 12.5px; cursor: pointer;
-                         color: var(--primary-text-color); }
-          .fx-ce-check input { accent-color: var(--primary-color); width: 15px; height: 15px; }
-          .fx-ce-hint { font-size: 11.5px; color: var(--error-color, #db4437); min-height: 15px; }
-          .fx-ce-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
-          .fx-ce-submit { background: var(--primary-color); color: var(--text-primary-color, #fff); }
-          .fx-ce-submit:hover { background: var(--primary-color); filter: brightness(1.08); }
-          @media (max-width: 440px) {
-            .library-controls .library-splits { gap: 4px; }
-            .library-controls .split-pill { padding: 6px 6px; font-size: 12px; gap: 4px; }
-            .library-controls .split-pill .pill-count { display: none; }
-            .fx-cat-tabs { gap: 4px; }
-            .fx-cat-tab { padding: 6px 6px; font-size: 12px; gap: 4px; }
-            .fx-orb { display: none; }
-            .fx-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-            .fx-lbl { width: 64px; }
-            .fx-presets { padding-left: 0; }
+                   font-family: var(--paper-font-body1_-_font-family, inherit); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3); }
+          dialog[open] { display: flex; }
+          dialog::backdrop { background: rgba(0, 0, 0, 0.42); }
+          @media (max-width: 600px) {
+            dialog { width: 100%; max-width: none; max-height: 86vh; margin: auto 0 0; border-radius: 24px 24px 0 0; }
           }
-          .smart-quickstart { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
-          .qs-label { font-size: 12px; font-weight: 500; color: var(--secondary-text-color); }
-          .smart-templates { display: flex; flex-wrap: wrap; gap: 6px; }
-          .smart-slots { display: flex; flex-direction: column; gap: 8px; }
-          .smart-slot { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 12px;
-                        background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04); }
-          .smart-slot-top, .smart-slot-bottom { display: flex; align-items: center; gap: 6px; }
-          .smart-slot select, .smart-slot input[type="time"], .smart-slot input[type="number"], .smart-transition {
-            box-sizing: border-box; font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px;
-            border: 1px solid var(--divider-color, rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.24));
-            background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color); }
-          .smart-slot select:focus, .smart-slot input:focus, .smart-transition:focus {
-            outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
-          .slot-kind { flex: 0 0 96px; }
-          .slot-time { flex: 1; min-width: 96px; }
-          .slot-offset-wrap { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
-          .slot-offset { width: 76px; }
-          .slot-offset-unit, .unit { font-size: 12px; color: var(--secondary-text-color); flex: none; }
-          .slot-offset-hint { font-size: 12px; color: var(--secondary-text-color); padding-left: 2px; }
-          .slot-scene { flex: 1; min-width: 0; }
-          .slot-actions { display: inline-flex; align-items: center; gap: 2px; flex: none; margin-left: auto; }
-          .slot-btn { padding: 5px; border-radius: 50%; color: var(--secondary-text-color); --mdc-icon-size: 18px; }
-          .slot-btn:disabled { opacity: 0.35; }
-          .smart-add { margin-top: 6px; }
-          .smart-library-status { display: flex; align-items: center; justify-content: space-between; gap: 8px;
-                                  margin-bottom: 8px; padding: 8px 10px; border-radius: 10px; font-size: 12px;
-                                  color: var(--secondary-text-color);
-                                  background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.05); }
-          .smart-library-retry { flex: none; padding: 4px 10px; font-size: 12px; }
-          .smart-transition { width: 96px; }
-          .smart-transition-hint { font-weight: 400; color: var(--secondary-text-color); }
-          .error { color: var(--error-color, #db4437); font-size: 13px; min-height: 18px; margin-top: 10px; }
-          .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 8px; }
-          .actions .space { flex: 1; }
-          .delete { color: var(--error-color, #db4437); }
-          .copy-scene { color: var(--primary-color); }
-          .save { background: var(--primary-color); color: var(--text-primary-color, #fff); }
-          .save:hover { background: var(--primary-color); filter: brightness(1.08); }
+          h2 { margin: 0; padding: 20px 24px 8px; font-size: 20px; font-weight: 400; line-height: 28px; }
+          h2:empty { display: none; }
+          .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+          .foot { display: flex; justify-content: flex-end; align-items: center; gap: 4px; padding: 12px 16px 16px; }
+          .foot:empty { display: none; }
         </style>
-        <dialog aria-labelledby="editor-title">
-          <header>
-            <div class="swatch"><ha-icon class="swatch-icon" icon="mdi:palette-swatch-variant" hidden></ha-icon></div>
-            <div class="header-text"><h2 id="editor-title"></h2><div class="header-zone" hidden></div></div>
-          </header>
-          <div class="tabs" role="tablist">
-            <button type="button" class="tab" role="tab" data-tab="library"><ha-icon icon="mdi:view-grid-outline"></ha-icon><span>Library</span></button>
-            <button type="button" class="tab" role="tab" data-tab="new"><ha-icon icon="mdi:plus"></ha-icon><span>New scene</span></button>
-          </div>
-          <div class="library-splits new-kind-bar" role="group" aria-label="Scene kind" hidden>
-            <button type="button" class="split-pill" data-kind="static"><ha-icon icon="mdi:lightbulb-outline"></ha-icon><span>Static</span></button>
-            <button type="button" class="split-pill" data-kind="dynamic"><ha-icon icon="mdi:palette-outline"></ha-icon><span>Dynamic</span></button>
-            <button type="button" class="split-pill" data-kind="smart"><ha-icon icon="mdi:clock-outline"></ha-icon><span>24hr</span></button>
-          </div>
-          <label class="field">
-            <span class="field-label">Name</span>
-            <input class="name-input" type="text" maxlength="50" autocomplete="off" placeholder="Scene name">
-          </label>
-          <div class="library-section">
-            <div class="library-controls">
-              <input class="library-search" type="search" autocomplete="off" placeholder="Search scenes…" aria-label="Search scenes">
-              <div class="library-splits" role="group" aria-label="Scene type"></div>
-              <div class="library-chips" role="group" aria-label="Filter dynamic scenes by category"></div>
-            </div>
-            <div class="library-summary-bar">
-              <button type="button" class="library-selected-chip" aria-pressed="false"><ha-icon icon="mdi:check"></ha-icon><span>Selected (0)</span></button>
-              <span class="library-summary-meta"><span class="library-summary"></span><button type="button" class="library-clear" hidden>Clear search</button></span>
-            </div>
-            <div class="library-status" hidden></div>
-            <div class="effects-panel" hidden></div>
-            <div class="library-grid" role="group" aria-label="Scenes"></div>
-            <div class="library-empty" hidden>
-              <p class="library-empty-text"></p>
-              <div class="library-empty-actions">
-                <button type="button" class="empty-clear" hidden>Clear filter</button>
-                <button type="button" class="empty-static">New static</button>
-                <button type="button" class="empty-dynamic">New dynamic</button>
-                <button type="button" class="empty-smart">New 24hr</button>
-              </div>
-            </div>
-          </div>
-          <div class="static-section">
-            <div class="label">Colour</div>
-            <label class="static-colour-card">
-              <input type="color" class="static-colour-input" aria-label="Scene colour">
-              <span class="static-swatch"></span>
-              <span class="static-meta"><span class="static-label"></span><span class="static-hex"></span></span>
-              <span class="static-change">Change</span>
-            </label>
-            <div class="label">Brightness</div>
-            <div class="row"><input class="static-brightness" type="range" min="1" max="100" step="1" aria-label="Scene brightness"><span class="value static-brightness-value"></span></div>
-            <div class="label">Quick whites <span class="hint">optional</span></div>
-            <div class="quick-whites" role="group" aria-label="Quick whites"></div>
-          </div>
-          <div class="palette-section">
-            <div class="label">Colours <span class="hint palette-count"></span></div>
-            <div class="colours"></div>
-            <button type="button" class="more"><ha-icon icon="mdi:plus"></ha-icon><span>Add a colour</span></button>
-            <div class="palette-all-wrap">
-              <div class="label">Brightness</div>
-              <div class="row"><input class="all" type="range" min="1" max="100" step="1" aria-label="Brightness of every colour"><span class="value all-value"></span></div>
-            </div>
-            <div class="palette-speed-wrap">
-              <div class="label">Speed</div>
-              <div class="row"><input class="speed" type="range" min="0" max="1" step="0.01" aria-label="Animation speed"><span class="value speed-value"></span></div>
-            </div>
-          </div>
-          <div class="ct-section" hidden>
-            <div class="ct-head">
-              <div class="ct-title-wrap">
-                <div class="ct-title">White-only bulbs</div>
-                <div class="ct-subtitle">Shade of white for bulbs without colour</div>
-              </div>
-              <div class="ct-mode-bar" role="group" aria-label="White bulbs mode">
-                <button type="button" class="split-pill ct-mode-pill" data-ct-mode="auto">Auto</button>
-                <button type="button" class="split-pill ct-mode-pill" data-ct-mode="custom">Custom</button>
-              </div>
-            </div>
-            <div class="ct-auto-note">
-              <span class="ct-dot ct-auto-dot"></span>
-              <span class="ct-auto-text"></span>
-            </div>
-            <div class="ct-controls" hidden>
-              <div class="ct-temp-row">
-                <span class="field-label">Temperature</span>
-                <span class="ct-kelvin-badge"><span class="ct-dot ct-kelvin-dot"></span><span class="ct-kelvin-value"></span></span>
-              </div>
-              <div class="ct-slider-wrap">
-                <input class="ct-kelvin" type="range" min="2000" max="6500" step="1" aria-label="White temperature (K)">
-                <div class="ct-scale"><span class="ct-scale-min">Warm · 2000 K</span><span class="ct-scale-max">6500 K · Cool</span></div>
-              </div>
-              <div class="ct-presets" role="group" aria-label="White presets"></div>
-              <div class="label ct-bri-label">Brightness</div>
-              <div class="row"><input class="ct-brightness" type="range" min="1" max="100" step="1" aria-label="White brightness"><span class="value ct-brightness-value"></span></div>
-            </div>
-          </div>
-          <div class="colour-options" hidden>
-            <label class="check-row try"><input type="checkbox"><div class="check-text">Preview on lights</div></label>
-            <label class="check-row apply-all palette-apply-all"><input type="checkbox"><div class="check-text">Add to all rooms</div></label>
-          </div>
-          <div class="smart-section">
-            <div class="smart-quickstart" hidden>
-              <span class="qs-label">Start from:</span>
-              <div class="smart-templates" role="group" aria-label="24hr scene templates"></div>
-            </div>
-            <div class="label">Schedule</div>
-            <div class="smart-library-status" hidden>
-              <span class="smart-library-msg"></span>
-              <button type="button" class="smart-library-retry">Try again</button>
-            </div>
-            <div class="smart-slots"></div>
-            <button type="button" class="smart-add"><ha-icon icon="mdi:plus"></ha-icon><span>Add slot</span></button>
-            <div class="smart-transition-wrap">
-              <div class="label">Transition <span class="smart-transition-hint"></span></div>
-              <div class="row">
-                <input class="smart-transition" type="number" min="0" max="1800" step="1" aria-label="Transition in seconds">
-                <span class="unit">s</span>
-              </div>
-            </div>
-            <label class="check-row apply-all smart-apply-all"><input type="checkbox"><div class="check-text">Add to all rooms</div></label>
-          </div>
-          <div class="saved-section">
-            <p class="subtitle"></p>
-            <label class="check-row replace"><input type="checkbox">Update to current lights</label>
-            <div class="live-preview">
-              <div class="live-summary"></div>
-              <div class="live-lamps"></div>
-            </div>
-          </div>
-          <div class="error" role="alert"></div>
-          <div class="actions">
-            <button type="button" class="delete"></button>
-            <button type="button" class="copy-scene" hidden><ha-icon icon="mdi:content-copy"></ha-icon><span>Make a copy</span></button>
-            <span class="space"></span>
-            <button type="button" class="cancel">Cancel</button><button type="button" class="save">Save</button>
-          </div>
-        </dialog>`;
-
-      const $ = (sel) => root.querySelector(sel);
-      this._dialog = $("dialog");
-
-      const zoneEl = $(".header-zone");
-      zoneEl.textContent = zone?.name || "";
-      zoneEl.hidden = !zoneEl.textContent;
-
-      $(".tabs").hidden = !isCreate;
-      for (const tab of root.querySelectorAll(".tab")) {
-        onActivate(tab, () => {
-          if (tab.dataset.tab === "library") this._setMode("library");
-          else this._setMode(this._lastNewMode || "static");
-        });
-      }
-      for (const pill of root.querySelectorAll(".new-kind-bar .split-pill")) {
-        onActivate(pill, () => this._setMode(pill.dataset.kind));
-      }
-
-      const nameInput = $(".name-input");
-      nameInput.value = this._name;
-      nameInput.addEventListener("input", () => {
-        this._name = nameInput.value;
-        this._clearError();
-        this._resetDelete();
-      });
-      nameInput.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter") {
-          ev.preventDefault();
-          this._save();
-        }
-      });
-
-      const librarySearch = $(".library-search");
-      librarySearch.addEventListener("input", () => {
-        this._librarySearch = librarySearch.value;
-        this._librarySearchSplit = null;
-        this._closeCustomEffectEditor({ restore: true });
-        this._armedDeleteEffectKey = null;
-        this._clearError();
-        this._renderLibrary();
-      });
-      const resetLibraryFilters = () => {
-        this._librarySearch = "";
-        this._librarySearchSplit = null;
-        this._libraryCategory = "all";
-        this._librarySelectedOnly = false;
-        this._closeCustomEffectEditor({ restore: true });
-        this._armedDeleteEffectKey = null;
-        librarySearch.value = "";
-        this._clearError();
-        this._renderLibrary();
-      };
-      onActivate($(".library-selected-chip"), () => {
-        if (this._sending) return;
-        this._librarySelectedOnly = !this._librarySelectedOnly;
-        this._librarySearchSplit = null;
-        this._closeCustomEffectEditor({ restore: true });
-        this._armedDeleteEffectKey = null;
-        this._clearError();
-        this._renderLibrary();
-      });
-      onActivate($(".library-clear"), resetLibraryFilters);
-      onActivate($(".empty-clear"), () => {
-        const query = this._librarySearch.trim().toLowerCase();
-        if (
-          query
-          && this._librarySearchSplit
-          && this._libraryScenes.some((s) => matchesLibrarySearch(s, query))
-        ) {
-          this._librarySearchSplit = null;
-          this._clearError();
-          this._renderLibrary();
-          return;
-        }
-        resetLibraryFilters();
-      });
-      const switchFromEmpty = (targetMode) => {
-        const query = this._librarySearch.trim();
-        if (!this._setMode(targetMode)) return;
-        if (query && !this._name.trim()) {
-          this._name = truncateName(query);
-          nameInput.value = this._name;
-        }
-      };
-      onActivate($(".empty-static"), () => switchFromEmpty("static"));
-      onActivate($(".empty-dynamic"), () => switchFromEmpty("dynamic"));
-      onActivate($(".empty-smart"), () => switchFromEmpty("smart"));
-
-      const staticColourInput = $(".static-colour-input");
-      staticColourInput.addEventListener("input", () => {
-        this._staticColour.rgb = rgbOf(staticColourInput.value);
-        delete this._staticColour.xy;
-        this._clearError();
-        this._resetDelete();
-        this._renderStatic();
-      });
-      const staticBrightness = $(".static-brightness");
-      staticBrightness.addEventListener("input", () => {
-        this._staticColour.brightness = Number(staticBrightness.value);
-        this._clearError();
-        this._resetDelete();
-        this._renderStatic();
-      });
-      const quickWhitesHost = $(".quick-whites");
-      for (const white of QUICK_WHITES) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "quick-white";
-        btn.dataset.hex = white.hex;
-        btn.setAttribute("aria-pressed", "false");
-        const dot = document.createElement("i");
-        dot.style.background = white.hex;
-        const nameEl = document.createElement("b");
-        nameEl.textContent = white.name;
-        const tempEl = document.createElement("span");
-        tempEl.textContent = white.temp;
-        btn.append(dot, nameEl, tempEl);
-        onActivate(btn, () => {
-          if (this._sending) return;
-          this._staticColour.rgb = [...white.rgb];
-          delete this._staticColour.xy;
-          this._clearError();
-          this._resetDelete();
-          this._renderStatic();
-        });
-        quickWhitesHost.appendChild(btn);
-      }
-
-      for (const pill of root.querySelectorAll(".ct-mode-pill")) {
-        onActivate(pill, () => {
-          if (this._sending) return;
-          if (pill.dataset.ctMode === "auto") {
-            this._setActiveColorTemp(null);
-          } else if (!this._activeColorTemp()) {
-            const ref = this._ctReferenceStop();
-            this._setActiveColorTemp({
-              kelvin: nearestPlanckianKelvin(ref.rgb, ref.xy),
-              brightness: ref.brightness,
-            });
-          }
-          this._clearError();
-          this._resetDelete();
-          this._renderColorTemp({ preview: true });
-        });
-      }
-      const ctKelvin = $(".ct-kelvin");
-      ctKelvin.addEventListener("input", () => {
-        const cur = this._activeColorTemp();
-        const ref = this._ctReferenceStop();
-        this._setActiveColorTemp({
-          kelvin: Number(ctKelvin.value),
-          brightness: cur ? cur.brightness : ref.brightness,
-        });
-        this._clearError();
-        this._resetDelete();
-        this._renderColorTemp({ preview: true });
-      });
-      const ctBrightness = $(".ct-brightness");
-      ctBrightness.addEventListener("input", () => {
-        const cur = this._activeColorTemp();
-        const ref = this._ctReferenceStop();
-        this._setActiveColorTemp({
-          kelvin: cur ? cur.kelvin : nearestPlanckianKelvin(ref.rgb, ref.xy),
-          brightness: Number(ctBrightness.value),
-        });
-        this._clearError();
-        this._resetDelete();
-        this._renderColorTemp({ preview: true });
-      });
-      const ctPresetsHost = $(".ct-presets");
-      for (const white of QUICK_WHITES) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "quick-white ct-preset";
-        btn.dataset.kelvin = String(white.kelvin);
-        btn.setAttribute("aria-pressed", "false");
-        const dot = document.createElement("i");
-        dot.style.background = white.hex;
-        const nameEl = document.createElement("b");
-        nameEl.textContent = white.name;
-        const tempEl = document.createElement("span");
-        tempEl.textContent = white.temp;
-        btn.append(dot, nameEl, tempEl);
-        onActivate(btn, () => {
-          if (this._sending) return;
-          const cur = this._activeColorTemp();
-          const ref = this._ctReferenceStop();
-          this._setActiveColorTemp({
-            kelvin: white.kelvin,
-            brightness: cur ? cur.brightness : ref.brightness,
-          });
-          this._clearError();
-          this._resetDelete();
-          this._renderColorTemp({ preview: true });
-        });
-        ctPresetsHost.appendChild(btn);
-      }
-
-      const all = $(".all");
-      all.addEventListener("input", () => {
-        this._scaling = this._scaling || this._colours.map((c) => c.brightness);
-        const top = Math.max(...this._scaling, 1);
-        this._colours.forEach((c, i) => {
-          c.brightness = Math.min(Math.max(Math.round((this._scaling[i] * Number(all.value)) / top), 1), 100);
-        });
-        this._clearError();
-        this._resetDelete();
-        this._showValues();
-      });
-      all.addEventListener("change", () => { this._scaling = null; });
-
-      const speed = $(".speed");
-      speed.value = String(this._speed);
-      speed.addEventListener("input", () => {
-        this._speed = Math.round(Number(speed.value) * 100) / 100;
-        this._clearError();
-        this._resetDelete();
-        this._showValues();
-      });
-
-      onActivate($(".more"), () => {
-        if (this._colours.length >= 9) return;
-        const last = this._colours.at(-1);
-        this._colours.push({
-          rgb: [...last.rgb],
-          brightness: last.brightness,
-          ...(last.xy ? { xy: [...last.xy] } : {}),
-        });
-        this._clearError();
-        this._resetDelete();
-        this._rows();
-      });
-
-      $(".try").hidden = !this._hasLights;
-      $(".try input").addEventListener("change", (ev) => {
-        this._trying = ev.target.checked;
-        if (!this._trying) {
-          this._stopPreview(true);
-        } else {
-          this._try();
-        }
-      });
-
-      for (const checkbox of root.querySelectorAll(".apply-all input")) {
-        checkbox.addEventListener("change", (ev) => {
-          this._applyToAllZones = Boolean(ev.target.checked);
-          this._syncApplyAllCheckboxes();
-          this._clearError();
-          this._resetDelete();
-        });
-      }
-
-      onActivate($(".smart-library-retry"), () => this._loadLibrary());
-
-      onActivate($(".smart-add"), () => {
-        if (this._smartSlots.length >= 24) return;
-        const nextTime = this._nextAvailableSmartTime();
-        const fallbackScene = this._smartSlots.at(-1)?.scene_key || "relax";
-        const added = {
-          kind: "time",
-          scene_key: fallbackScene,
-          hour: nextTime.hour,
-          minute: nextTime.minute,
-        };
-        this._smartSlots.push(added);
-        this._placeFixedSmartSlot(this._smartSlots.length - 1);
-        this._clearError();
-        this._resetDelete();
-        this._renderSmart({ uid: this._slotUid(added), selector: ".slot-time", fallback: ".slot-kind" });
-      });
-
-      const smartTransitionInput = $(".smart-transition");
-      smartTransitionInput.value = String(this._smartTransition);
-      smartTransitionInput.addEventListener("input", () => {
-        const raw = smartTransitionInput.value.trim();
-        this._smartTransition = raw !== "" && /^-?\d+$/.test(raw) ? Number(raw) : NaN;
-        this._clearError();
-        this._resetDelete();
-      });
-      smartTransitionInput.addEventListener("change", () => {
-        const raw = smartTransitionInput.value.trim();
-        if (raw === "") {
-          this._smartTransition = DEFAULT_SMART_TRANSITION;
-          smartTransitionInput.value = String(this._smartTransition);
-        } else if (/^-?\d+$/.test(raw)) {
-          this._smartTransition = Number(raw);
-        }
-      });
-
-      $(".subtitle").textContent = isEditSaved
-        ? "Rename it, or update it to how the lights look now."
-        : "Saves how each light looks now: on/off, brightness and colour.";
-
-      const replaceRow = $(".replace");
-      replaceRow.hidden = !isEditSaved;
-      $(".replace input").addEventListener("change", (ev) => {
-        this._replace = ev.target.checked;
-        this._clearError();
-        this._resetDelete();
-        this._updateSavedPreview();
-      });
-
-      const remove = $(".delete");
-      onActivate(remove, () => {
-        if (remove.textContent === "Delete") {
-          remove.textContent = this._smartKey ? "Delete from all rooms?" : "Tap again to delete";
-        } else if (this._smartKey) {
-          this._send({ type: `${DOMAIN}/delete_smart_scene`, zone_id: this._zoneId, scene_key: this._smartKey });
-        } else if (this._paletteId) {
-          this._send({ type: `${DOMAIN}/delete_palette`, zone_id: this._zoneId, palette_id: this._paletteId });
-        } else if (this._sceneKey) {
-          this._send({ type: `${DOMAIN}/delete_captured_scene`, zone_id: this._zoneId, scene_key: this._sceneKey });
-        }
-      });
-
-      onActivate($(".copy-scene"), () => this._copyCurrentScene());
-
-      onActivate($(".cancel"), () => { if (this._mayDiscard()) this._dialog.close(); });
-      this._dialog.addEventListener("cancel", (ev) => { if (this._sending || !this._mayDiscard()) ev.preventDefault(); });
-      onActivate($(".save"), () => this._save());
+        <dialog aria-labelledby="title"><h2 id="title"></h2><div class="body"></div><div class="foot"></div></dialog>`;
+      this._dialog = root.querySelector("dialog");
+      this._dialog.addEventListener("click", (ev) => { if (ev.target === this._dialog) this.close(); });
       this._dialog.addEventListener("close", () => {
-        openEditors.delete(this);
-        this._libraryToken = null;
-        clearTimeout(this._trial);
-        clearTimeout(this._effectTrial);
-        if (this._previewed || this._effectPreviewed) {
-          this._previewed = false;
-          this._effectPreviewed = false;
-          this._hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this._zoneId, restore: !this._saved })
-            .catch((err) => toast(`Couldn't put the lights back: ${errText(err)}`));
-        }
+        this.dispatchEvent(new CustomEvent("close"));
         this.remove();
       });
+    }
 
-      this._syncActionButtons();
-      this._syncApplyAllCheckboxes();
-      this._renderStatic();
-      this._rows();
-      this._renderSmart();
-      this._initialDrafts = {
-        static: this._draftSnap("static"),
-        dynamic: this._draftSnap("dynamic"),
-        smart: this._draftSnap("smart"),
-      };
-      this._setMode(this._mode, { force: true });
-      this._opened = this._snapshot();
-      if (isCreate || this._mode === "smart") this._loadLibrary();
+    open({ title = "", body = null, footer = null }) {
+      const root = this.shadowRoot;
+      root.querySelector("h2").textContent = title;
+      if (body) root.querySelector(".body").append(body);
+      if (footer) root.querySelector(".foot").append(footer);
       this._dialog.showModal();
     }
 
-    updateHass(hass) {
-      if (!hass || this._hass === hass) return;
-      this._hass = hass;
-      if (this._mode === "saved" && !this._sending && this.shadowRoot) this._updateSavedPreview();
+    close() {
+      if (this._dialog.open) this._dialog.close();
+      else this.remove();
     }
+  }
 
-    disconnectedCallback() {
-      openEditors.delete(this);
-      this._libraryToken = null;
-      clearTimeout(this._trial);
-      clearTimeout(this._effectTrial);
-      this._trial = null;
-      this._effectTrial = null;
-      if (this._previewed || this._effectPreviewed) {
-        this._previewed = false;
-        this._effectPreviewed = false;
-        this._hass?.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this._zoneId, restore: !this._saved })
-          ?.catch(() => {});
-      }
-    }
+  function openSheet({ title, body, footer }) {
+    const sheet = document.createElement("zha-scenes-sheet");
+    document.body.appendChild(sheet);
+    sheet.open({ title, body, footer });
+    return sheet;
+  }
 
-    _syncActionButtons() {
-      const root = this.shadowRoot;
-      if (!root) return;
-      const remove = root.querySelector(".delete");
-      const canDelete = this._isEditCustomPalette || this._isEditSaved || this._isEditCustomSmart;
-      remove.hidden = !canDelete;
-      remove.textContent = "Delete";
-
-      const copyBtn = root.querySelector(".copy-scene");
-      const canCopy = this._isEditCustomSmart || this._isEditCustomPalette || this._isEditSaved;
-      copyBtn.hidden = !canCopy;
-      const copyLabel = copyBtn.querySelector("span");
-      if (copyLabel) copyLabel.textContent = "Make a copy";
-    }
-
-    _syncApplyAllCheckboxes() {
-      const root = this.shadowRoot;
-      if (!root) return;
-      const show = (lastSetup?.zones?.length || 0) > 1;
-      for (const row of root.querySelectorAll(".apply-all")) {
-        row.hidden = !show;
-        const input = row.querySelector("input");
-        if (input) input.checked = Boolean(this._applyToAllZones);
-      }
-    }
-
-    _copyCurrentScene() {
-      if (this._sending) return;
-      const root = this.shadowRoot;
-      if (!root) return;
-      let baseName = null;
-      let targetMode = null;
-      if (this._isEditCustomSmart) {
-        baseName = this._name.trim() || this._sourceScene?.name || this._smartKey || "scene";
-        this._smartKey = null;
-        this._isEditCustomSmart = false;
-      } else if (this._isEditCustomPalette) {
-        baseName = this._name.trim() || this._sourceScene?.name || this._paletteId || "scene";
-        this._paletteId = null;
-        this._sceneEntityId = null;
-        this._isEditCustomPalette = false;
-      } else if (this._isEditSaved) {
-        baseName = this._name.trim() || this._sourceScene?.name || this._sceneKey || "scene";
-        const stops = paletteStopsFromScene(this._sourceScene);
-        this._staticColour = cloneColourStop(stops[0]);
-        if (stops.length <= 1) {
-          this._colours = [cloneColourStop(stops[0]), { rgb: shiftHue(stops[0].rgb, 45), brightness: stops[0].brightness }];
-          this._seededDynamicFromStatic = true;
-          targetMode = "static";
-        } else {
-          this._colours = stops.map(cloneColourStop);
-          this._seededDynamicFromStatic = false;
-          targetMode = "dynamic";
-        }
-        this._speed = DEFAULT_SPEED;
-        this._staticColorTemp = null;
-        this._dynamicColorTemp = null;
-        this._sceneKey = null;
-        this._sceneEntityId = null;
-        this._replace = false;
-        this._isEditSaved = false;
-        const replaceInput = root.querySelector(".replace input");
-        if (replaceInput) replaceInput.checked = false;
-      } else {
-        return;
-      }
-      this._name = truncateName(`Copy of ${baseName}`);
-      this._isCopyBuiltIn = true;
-      if (targetMode) {
-        this._paletteId = null;
-        this._applyToAllZones = false;
-      }
-      root.querySelector(".name-input").value = this._name;
-      this._syncActionButtons();
-      this._syncApplyAllCheckboxes();
-      if (targetMode) {
-        root.querySelector(".speed").value = String(this._speed);
-        this._renderStatic();
-        this._rows();
-        this._setMode(targetMode, { force: true });
-      } else {
-        this._setMode(this._mode, { force: true });
-      }
-    }
-
-    _updateTitle() {
-      const title = this.shadowRoot?.querySelector("#editor-title");
-      if (!title) return;
-      if (this._isEditCustomSmart) title.textContent = "Edit 24hr scene";
-      else if (this._isEditCustomPalette) title.textContent = "Edit custom scene";
-      else if (this._isEditSaved) title.textContent = "Edit saved scene";
-      else if (this._isCopyBuiltIn && this._mode === "smart") title.textContent = "Copy 24hr scene";
-      else if (this._isCopyBuiltIn) title.textContent = "Copy scene";
-      else if (this._isCreate) title.textContent = "Manage scenes";
-      else if (this._mode === "saved") title.textContent = "Save as scene";
-      else title.textContent = "Manage scenes";
-    }
-
-    async _loadLibrary() {
-      if (!this._isCreate && this._mode !== "smart" && !this._isEditCustomSmart) return;
-      if (!this._hass?.callWS) {
-        this._libraryStatus = "error";
-        this._libraryError = "Home Assistant connection unavailable.";
-        if (this._isCreate) this._renderLibrary();
-        if (this._mode === "smart" || this._isCreate || this._isEditCustomSmart) this._renderSmartLibraryStatus();
-        return;
-      }
-      const token = (this._libraryToken = {});
-      this._libraryStatus = "loading";
-      this._libraryError = "";
-      if (this._isCreate) this._renderLibrary();
-      this._renderSmartLibraryStatus();
-      try {
-        const res = await this._hass.callWS({ type: `${DOMAIN}/library`, zone_id: this._zoneId });
-        if (token !== this._libraryToken) return;
-        const wasClean = this._snapshot() === this._opened;
-        this._libraryScenes = Array.isArray(res?.scenes) ? res.scenes : [];
-        const rawCats = Array.isArray(res?.palette_categories)
-          ? res.palette_categories.filter((c) => typeof c === "string" && c.trim()).map((c) => c.trim())
-          : [];
-        this._paletteCategories = rawCats.length ? rawCats : DEFAULT_PALETTE_CATEGORIES;
-        const rawFxCats = Array.isArray(res?.effect_categories)
-          ? res.effect_categories.filter((c) => c && typeof c.key === "string" && Array.isArray(c.effects) && c.effects.length)
-          : [];
-        this._effectCategories = rawFxCats.length ? rawFxCats : DEFAULT_EFFECT_CATEGORIES;
-        if (!this._effectCategories.some((c) => c.key === this._effectCategory)) {
-          this._effectCategory = this._effectCategories[0].key;
-        }
-        if (this._isCreate) {
-          const validKeys = new Set(this._libraryScenes.map((s) => s.key));
-          for (const key of [...this._initialLibraryKeys]) {
-            if (!validKeys.has(key)) this._initialLibraryKeys.delete(key);
-          }
-          for (const key of [...this._selectedKeys]) {
-            if (!validKeys.has(key)) this._selectedKeys.delete(key);
-          }
-          for (const key of [...this._pendingEffectSpeeds.keys()]) {
-            if (!validKeys.has(key)) this._pendingEffectSpeeds.delete(key);
-          }
-          for (const key of [...this._pendingCustomSpeeds.keys()]) {
-            if (!validKeys.has(key)) this._pendingCustomSpeeds.delete(key);
-          }
-          if (this._focusedEffectKey && !validKeys.has(this._focusedEffectKey)) {
-            this._focusedEffectKey = null;
-          }
-        }
-        if (this._pendingEffectDeepLink) {
-          const link = this._pendingEffectDeepLink;
-          this._pendingEffectDeepLink = null;
-          const cat = this._effectCategories.find((c) => c.effects.includes(link.base));
-          if (cat) this._effectCategory = cat.key;
-          this._focusedEffectKey = link.key;
-          if (link.editCustom) {
-            const target = this._libraryScenes.find((s) => s.key === link.key && s.kind === "effect" && s.source === "custom");
-            if (target) this._openCustomEffectEditor(target.base || link.base, target);
-          }
-        }
-        if (wasClean) this._opened = this._snapshot();
-        this._libraryStatus = "ready";
-        this._libraryError = "";
-        if (this._isCreate) this._renderLibrary();
-        if (this._mode === "smart" || this._isCreate || this._isEditCustomSmart) this._refreshSmartSceneOptions();
-      } catch (err) {
-        if (token !== this._libraryToken) return;
-        this._libraryStatus = "error";
-        this._libraryError = editorErrorText(err);
-        if (this._isCreate) this._renderLibrary();
-        if (this._mode === "smart" || this._isCreate || this._isEditCustomSmart) this._renderSmartLibraryStatus();
-      }
-    }
-
-    _updateLibrarySwatch() {
-      const byKey = new Map(this._libraryScenes.map((s) => [s.key, s]));
-      const addedKeys = [...this._selectedKeys].filter((k) => !this._initialLibraryKeys.has(k));
-      const pickKeys = addedKeys.length ? addedKeys : [...this._selectedKeys];
-      const rgbs = [];
-      for (const key of pickKeys) {
-        const scene = byKey.get(key);
-        const first = scene?.rgb_colors?.find((c) => Array.isArray(c) && c.length >= 3);
-        if (first) rgbs.push(first);
-        if (rgbs.length >= 4) break;
-      }
-      if (!rgbs.length) {
-        for (const scene of this._libraryScenes) {
-          const first = scene?.rgb_colors?.find((c) => Array.isArray(c) && c.length >= 3);
-          if (first) rgbs.push(first);
-          if (rgbs.length >= 4) break;
-        }
-      }
-      const palette = rgbs.length ? rgbs : [[255, 182, 64], [134, 62, 255], [46, 188, 255]];
-      for (const [name, value] of Object.entries(sceneLook(palette))) this._dialog.style.setProperty(name, value);
-    }
-
-    _updateLibrarySummary() {
-      const root = this.shadowRoot;
-      if (!root) return;
-      const summary = root.querySelector(".library-summary");
-      const clearBtn = root.querySelector(".library-clear");
-      const added = [...this._selectedKeys].filter((k) => !this._initialLibraryKeys.has(k)).length;
-      const removed = [...this._initialLibraryKeys].filter((k) => !this._selectedKeys.has(k)).length;
-      const speedChanges = this._pendingEffectSpeeds.size + this._pendingCustomSpeeds.size;
-      const deltas = [];
-      if (added) deltas.push(`+${added} added`);
-      if (removed) deltas.push(`-${removed} removed`);
-      if (speedChanges) deltas.push("speed updated");
-      summary.textContent = deltas.length ? deltas.join(", ") : "tap to add or remove";
-      const selectedChip = root.querySelector(".library-selected-chip");
-      if (selectedChip) {
-        const q = this._librarySearch.trim().toLowerCase();
-        const selectedMatches = (this._libraryStatus === "ready" || q)
-          ? this._libraryScenes.filter(
-            (scene) => this._selectedKeys.has(scene.key) && (!q || matchesLibrarySearch(scene, q)),
-          ).length
-          : this._selectedKeys.size;
-        selectedChip.classList.toggle("active", Boolean(this._librarySelectedOnly));
-        selectedChip.setAttribute("aria-pressed", String(Boolean(this._librarySelectedOnly)));
-        const chipLabel = selectedChip.querySelector("span");
-        if (chipLabel) chipLabel.textContent = `Selected (${selectedMatches})`;
-      }
-      const hasQuery = Boolean(this._librarySearch.trim());
-      const hasCategory = !this._librarySelectedOnly && this._librarySplit === "dynamic" && this._libraryCategory !== "all";
-      clearBtn.hidden = !hasQuery && !hasCategory;
-      clearBtn.textContent = hasQuery ? "Clear search" : "Show all";
-    }
-
-    _makeGroupHeader(title, count) {
-      const header = document.createElement("div");
-      header.className = "library-group-header";
-      header.setAttribute("role", "heading");
-      header.setAttribute("aria-level", "3");
-      const label = document.createElement("span");
-      label.textContent = title;
-      const badge = document.createElement("span");
-      badge.className = "library-group-count";
-      badge.textContent = String(count);
-      header.append(label, badge);
-      return header;
-    }
-
-    _makeLibraryCard(scene) {
-      const selected = this._selectedKeys.has(scene.key);
-      const card = document.createElement("button");
-      card.type = "button";
-      card.className = selected ? "library-card selected" : "library-card";
-      card.dataset.key = scene.key;
-      card.setAttribute("aria-pressed", String(selected));
-      const isEffect = scene.kind === "effect";
-      const effectLook = isEffect ? effectStops(scene) : null;
-      const look = sceneLook(effectLook ? effectLook.stops : scene.rgb_colors, { raw: isEffect });
-      const swatch = document.createElement("span");
-      swatch.className = effectLook?.white ? "lib-swatch white-swatch" : "lib-swatch";
-      swatch.style.setProperty("--swatch", look["--swatch"]);
-      swatch.style.setProperty("--ink", look["--ink"]);
-      const icon = document.createElement("ha-icon");
-      icon.setAttribute("icon", scene.icon || "mdi:palette");
-      swatch.appendChild(icon);
-      const meta = document.createElement("span");
-      meta.className = "lib-meta";
-      const nameEl = document.createElement("span");
-      nameEl.className = "lib-name";
-      nameEl.textContent = scene.name || scene.key;
-      const subEl = document.createElement("span");
-      subEl.className = "lib-sub";
-      subEl.textContent = librarySceneSubtitle(scene);
-      meta.append(nameEl, subEl);
-      const check = document.createElement("ha-icon");
-      check.className = "lib-check";
-      check.setAttribute("icon", selected ? "mdi:check-circle" : "mdi:checkbox-blank-circle-outline");
-      card.append(swatch, meta, check);
-      card.addEventListener("click", () => {
-        if (this._sending) return;
-        const nowSelected = !this._selectedKeys.has(scene.key);
-        if (nowSelected) this._selectedKeys.add(scene.key);
-        else this._selectedKeys.delete(scene.key);
-        card.classList.toggle("selected", nowSelected);
-        card.setAttribute("aria-pressed", String(nowSelected));
-        check.setAttribute("icon", nowSelected ? "mdi:check-circle" : "mdi:checkbox-blank-circle-outline");
-        this._clearError();
-        this._updateLibrarySummary();
-        if (this._mode === "library") this._updateLibrarySwatch();
-      });
-      return card;
-    }
-
-    _renderLibrary() {
-      const root = this.shadowRoot;
-      if (!root) return;
-      const query = this._librarySearch.trim().toLowerCase();
-      const pool = query
-        ? this._libraryScenes.filter((scene) => matchesLibrarySearch(scene, query))
-        : this._libraryScenes;
-      const splitBuckets = {
-        dynamic: [],
-        effect: [],
-        static: [],
-        smart: [],
-      };
-      for (const scene of pool) splitBuckets[librarySceneSplit(scene)].push(scene);
-
-      const allDynamic = this._libraryScenes.filter((scene) => librarySceneSplit(scene) === "dynamic");
-      const customScenes = [];
-      const builtinByCategory = new Map();
-      const uncategorizedBuiltins = [];
-      for (const scene of allDynamic) {
-        if (isCustomLibraryScene(scene)) {
-          customScenes.push(scene);
-        } else {
-          const cat = typeof scene.category === "string" ? scene.category.trim() : "";
-          if (cat) {
-            if (!builtinByCategory.has(cat)) builtinByCategory.set(cat, []);
-            builtinByCategory.get(cat).push(scene);
-          } else {
-            uncategorizedBuiltins.push(scene);
-          }
-        }
-      }
-      const orderedCategories = [];
-      const seenCats = new Set();
-      for (const cat of this._paletteCategories) {
-        if (builtinByCategory.has(cat) && !seenCats.has(cat)) {
-          seenCats.add(cat);
-          orderedCategories.push(cat);
-        }
-      }
-      for (const cat of builtinByCategory.keys()) {
-        if (!seenCats.has(cat)) {
-          seenCats.add(cat);
-          orderedCategories.push(cat);
-        }
-      }
-
-      const categoryChips = [
-        ["all", "All", allDynamic.length],
-        ...(customScenes.length ? [["custom", "Custom", customScenes.length]] : []),
-        ...orderedCategories.map((cat) => [`cat:${cat}`, cat, builtinByCategory.get(cat).length]),
-        ...(uncategorizedBuiltins.length ? [["uncategorized", "Other", uncategorizedBuiltins.length]] : []),
-      ];
-      if (!categoryChips.some(([id]) => id === this._libraryCategory)) {
-        this._libraryCategory = "all";
-      }
-
-      const splitsHost = root.querySelector(".library-controls .library-splits");
-      const splitKey = LIBRARY_SPLITS.map(([id]) => id).join(",");
-      if (splitsHost.dataset.keys !== splitKey) {
-        splitsHost.replaceChildren();
-        splitsHost.dataset.keys = splitKey;
-        for (const [id, label] of LIBRARY_SPLITS) {
-          const pill = document.createElement("button");
-          pill.type = "button";
-          pill.className = "split-pill";
-          pill.dataset.split = id;
-          const textEl = document.createElement("span");
-          textEl.className = "pill-label";
-          textEl.textContent = label;
-          const countEl = document.createElement("span");
-          countEl.className = "pill-count";
-          countEl.textContent = "0";
-          pill.append(textEl, countEl);
-          pill.addEventListener("click", () => {
-            if (id !== "effect" || this._librarySearch.trim() || this._librarySelectedOnly) {
-              this._closeCustomEffectEditor({ restore: true });
-              this._armedDeleteEffectKey = null;
-            }
-            this._librarySelectedOnly = false;
-            if (this._librarySearch.trim()) {
-              this._librarySearchSplit = this._librarySearchSplit === id ? null : id;
-            } else {
-              this._librarySplit = id;
-            }
-            this._clearError();
-            this._renderLibrary();
-          });
-          splitsHost.appendChild(pill);
-        }
-      }
-      for (const pill of splitsHost.querySelectorAll(".split-pill")) {
-        const id = pill.dataset.split;
-        const active = !this._librarySelectedOnly && (query ? this._librarySearchSplit === id : this._librarySplit === id);
-        pill.classList.toggle("active", active);
-        pill.setAttribute("aria-pressed", String(active));
-        pill.querySelector(".pill-count").textContent = String(splitBuckets[id].length);
-      }
-
-      const chipsHost = root.querySelector(".library-chips");
-      const showCategories = this._libraryStatus === "ready" && !query && !this._librarySelectedOnly && this._librarySplit === "dynamic";
-      chipsHost.hidden = !showCategories;
-      if (showCategories) {
-        const chipKey = JSON.stringify(categoryChips.map(([id]) => id));
-        const chipCounts = new Map(categoryChips.map(([id, , count]) => [id, count]));
-        if (chipsHost.dataset.keys !== chipKey) {
-          chipsHost.replaceChildren();
-          chipsHost.dataset.keys = chipKey;
-          for (const [id, label, count] of categoryChips) {
-            const chip = document.createElement("button");
-            chip.type = "button";
-            chip.className = "chip";
-            chip.dataset.category = id;
-            const textEl = document.createElement("span");
-            textEl.className = "chip-label";
-            textEl.textContent = label;
-            const countEl = document.createElement("span");
-            countEl.className = "chip-count";
-            countEl.textContent = String(count);
-            chip.append(textEl, countEl);
-            chip.addEventListener("click", () => {
-              this._libraryCategory = id;
-              this._clearError();
-              this._renderLibrary();
-            });
-            chipsHost.appendChild(chip);
-          }
-        }
-        for (const chip of chipsHost.querySelectorAll(".chip")) {
-          const id = chip.dataset.category;
-          const active = id === this._libraryCategory;
-          chip.classList.toggle("active", active);
-          chip.setAttribute("aria-pressed", String(active));
-          chip.querySelector(".chip-count").textContent = String(chipCounts.get(id) ?? 0);
-        }
-      }
-
-      this._updateLibrarySummary();
-      if (this._mode === "library") this._updateLibrarySwatch();
-
-      const statusEl = root.querySelector(".library-status");
-      const effectsPanel = root.querySelector(".effects-panel");
-      const grid = root.querySelector(".library-grid");
-      const emptyEl = root.querySelector(".library-empty");
-
-      if (this._libraryStatus === "loading") {
-        statusEl.replaceChildren();
-        statusEl.textContent = "Loading scenes…";
-        statusEl.hidden = false;
-        effectsPanel.hidden = true;
-        grid.hidden = true;
-        emptyEl.hidden = true;
-        return;
-      }
-
-      if (this._libraryStatus === "error") {
-        statusEl.replaceChildren();
-        const msg = document.createElement("span");
-        msg.textContent = this._libraryError || "Couldn't load scenes.";
-        const retry = document.createElement("button");
-        retry.type = "button";
-        retry.textContent = "Try again";
-        retry.addEventListener("click", () => this._loadLibrary());
-        statusEl.append(msg, retry);
-        statusEl.hidden = false;
-        effectsPanel.hidden = true;
-        grid.hidden = true;
-        emptyEl.hidden = true;
-        return;
-      }
-
-      statusEl.hidden = true;
-      if (!query && !this._librarySelectedOnly && this._librarySplit === "effect") {
-        grid.hidden = true;
-        emptyEl.hidden = true;
-        effectsPanel.hidden = false;
-        this._renderEffectsPanel();
-        return;
-      }
-      effectsPanel.hidden = true;
-
-      let sections = [];
-      if (this._librarySelectedOnly) {
-        const candidates = pool.filter(
-          (scene) => this._selectedKeys.has(scene.key) || this._initialLibraryKeys.has(scene.key),
-        );
-        const bySplit = { smart: [], static: [], effect: [], dynamic: [] };
-        for (const scene of candidates) bySplit[librarySceneSplit(scene)].push(scene);
-        sections = [
-          ["smart", "24hr"],
-          ["static", "Static"],
-          ["effect", "Effects"],
-          ["dynamic", "Dynamic"],
-        ]
-          .map(([id, label]) => ({ title: label, scenes: bySplit[id], showHeader: true }))
-          .filter((group) => group.scenes.length > 0);
-      } else if (query) {
-        if (this._librarySearchSplit) {
-          const narrowed = splitBuckets[this._librarySearchSplit];
-          if (narrowed.length) {
-            sections = [{ title: librarySplitLabel(this._librarySearchSplit), scenes: narrowed, showHeader: true }];
-          }
-        } else {
-          sections = LIBRARY_SPLITS
-            .map(([id, label]) => ({ title: label, scenes: splitBuckets[id], showHeader: true }))
-            .filter((group) => group.scenes.length > 0);
-        }
-      } else if (this._librarySplit === "dynamic") {
-        if (this._libraryCategory === "all") {
-          if (customScenes.length) sections.push({ title: "Custom", scenes: customScenes, showHeader: true });
-          for (const cat of orderedCategories) {
-            const list = builtinByCategory.get(cat);
-            if (list?.length) sections.push({ title: cat, scenes: list, showHeader: true });
-          }
-          if (uncategorizedBuiltins.length) {
-            sections.push({ title: "Other", scenes: uncategorizedBuiltins, showHeader: true });
-          }
-        } else {
-          let list = [];
-          if (this._libraryCategory === "custom") list = customScenes;
-          else if (this._libraryCategory === "uncategorized") list = uncategorizedBuiltins;
-          else if (this._libraryCategory.startsWith("cat:")) {
-            list = builtinByCategory.get(this._libraryCategory.slice(4)) || [];
-          }
-          if (list.length) sections = [{ title: "", scenes: list, showHeader: false }];
-        }
-      } else if (this._librarySplit === "smart") {
-        const list = splitBuckets.smart;
-        const customSmart = list.filter((s) => s.source === "custom");
-        const builtinSmart = list.filter((s) => s.source !== "custom");
-        if (customSmart.length && builtinSmart.length) {
-          sections = [
-            { title: "Custom", scenes: customSmart, showHeader: true },
-            { title: "Built-in", scenes: builtinSmart, showHeader: true },
-          ];
-        } else if (list.length) {
-          sections = [{ title: "", scenes: list, showHeader: false }];
-        }
-      } else if (this._librarySplit === "static") {
-        const list = splitBuckets.static;
-        const customStatic = list.filter((s) => isCustomLibraryScene(s));
-        const builtinStatic = list.filter((s) => !isCustomLibraryScene(s));
-        if (customStatic.length && builtinStatic.length) {
-          sections = [
-            { title: "Custom", scenes: customStatic, showHeader: true },
-            { title: "Built-in", scenes: builtinStatic, showHeader: true },
-          ];
-        } else if (list.length) {
-          sections = [{ title: "", scenes: list, showHeader: false }];
-        }
-      } else {
-        const list = splitBuckets[this._librarySplit];
-        if (list.length) sections = [{ title: "", scenes: list, showHeader: false }];
-      }
-
-      if (!sections.length) {
-        grid.hidden = true;
-        emptyEl.hidden = false;
-        const emptyText = root.querySelector(".library-empty-text");
-        if (this._librarySelectedOnly) {
-          emptyText.textContent = query
-            ? `No scenes match "${this._librarySearch.trim()}".`
-            : "No scenes selected for this room yet.";
-        } else if (query) {
-          emptyText.textContent = this._librarySearchSplit
-            ? `No ${librarySplitLabel(this._librarySearchSplit)} scenes match "${this._librarySearch.trim()}".`
-            : `No scenes match "${this._librarySearch.trim()}".`;
-        } else if (this._librarySplit === "dynamic" && this._libraryCategory !== "all") {
-          emptyText.textContent = "No scenes in this category.";
-        } else {
-          emptyText.textContent = `No ${librarySplitLabel(this._librarySplit)} scenes available.`;
-        }
-        const emptyClear = root.querySelector(".empty-clear");
-        const canClear = Boolean(query) || this._librarySelectedOnly || (this._librarySplit === "dynamic" && this._libraryCategory !== "all");
-        emptyClear.hidden = !canClear;
-        emptyClear.textContent = query
-          ? (this._librarySearchSplit && pool.length ? "Show all matches" : "Clear search")
-          : "Show all";
-        return;
-      }
-
-      emptyEl.hidden = true;
-      grid.hidden = false;
-      const viewKey = JSON.stringify([query, this._librarySelectedOnly, this._librarySplit, this._librarySearchSplit, this._libraryCategory]);
-      if (viewKey !== this._lastLibraryViewKey) {
-        this._lastLibraryViewKey = viewKey;
-        grid.scrollTop = 0;
-      }
-      grid.replaceChildren();
-      for (const section of sections) {
-        if (section.showHeader) grid.appendChild(this._makeGroupHeader(section.title, section.scenes.length));
-        for (const scene of section.scenes) grid.appendChild(this._makeLibraryCard(scene));
-      }
-    }
-
-    _clearError() {
-      const el = this.shadowRoot?.querySelector(".error");
-      if (el) el.textContent = "";
-    }
-
-    _resetDelete() {
-      const btn = this.shadowRoot?.querySelector(".delete");
-      if (btn && !btn.hidden) btn.textContent = "Delete";
-    }
-
-    _stopPreview(restore) {
-      clearTimeout(this._trial);
-      this._trying = false;
-      this._tried = null;
-      const checkbox = this.shadowRoot?.querySelector(".try input");
-      if (checkbox) checkbox.checked = false;
-      if (this._previewed) {
-        this._previewed = false;
-        const p = this._hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this._zoneId, restore })
-          .catch((err) => toast(`Couldn't put the lights back: ${errText(err)}`))
-          .finally(() => { if (this._endingPreview === p) this._endingPreview = null; });
-        this._endingPreview = p;
-      }
-    }
-
-    _effectSceneBase(scene) {
-      return scene?.base || scene?.key || "";
-    }
-
-    _effectSceneByKey(key) {
-      return this._libraryScenes.find((s) => s.kind === "effect" && s.key === key) || null;
-    }
-
-    _baseEffectScene(base) {
-      return this._libraryScenes.find(
-        (s) => s.kind === "effect" && s.source !== "custom" && this._effectSceneBase(s) === base && (s.preset || 1) === 1,
-      ) || this._libraryScenes.find(
-        (s) => s.kind === "effect" && s.source !== "custom" && this._effectSceneBase(s) === base,
-      ) || null;
-    }
-
-    _effectSavedSpeed(scene) {
-      const range = effectSpeedRange(scene);
-      return typeof scene?.speed === "number" && Number.isFinite(scene.speed)
-        ? Math.min(1, Math.max(0, scene.speed))
-        : range.def;
-    }
-
-    _effectCurrentSpeed(scene) {
-      const pending = scene.source === "custom" ? this._pendingCustomSpeeds : this._pendingEffectSpeeds;
-      return pending.has(scene.key) ? pending.get(scene.key) : this._effectSavedSpeed(scene);
-    }
-
-    _queueEffectSpeed(scene, nextSpeed) {
-      const pending = scene.source === "custom" ? this._pendingCustomSpeeds : this._pendingEffectSpeeds;
-      if (sameSpeed(nextSpeed, this._effectSavedSpeed(scene))) pending.delete(scene.key);
-      else pending.set(scene.key, nextSpeed);
-      this._updateLibrarySummary();
-    }
-
-    _suggestCustomEffectName(baseName) {
-      const taken = new Set(this._libraryScenes.map((s) => String(s.name || "").trim().toLowerCase()));
-      const stem = `Custom ${baseName || "effect"}`;
-      if (!taken.has(stem.toLowerCase())) return truncateName(stem);
-      for (let i = 2; i < 100; i++) {
-        const candidate = truncateName(`${stem} ${i}`);
-        if (!taken.has(candidate.toLowerCase())) return candidate;
-      }
-      return truncateName(stem);
-    }
-
-    _customEffectNameError(editor) {
-      const trimmed = String(editor.name || "").trim();
-      if (!trimmed) return "Give it a name.";
-      if (Array.from(trimmed).length > 50) return "Keep the name to 50 characters.";
-      const clash = this._libraryScenes.some(
-        (s) => s.key !== editor.editKey && String(s.name || "").trim().toLowerCase() === trimmed.toLowerCase(),
-      );
-      return clash ? "A scene with that name already exists." : "";
-    }
-
-    _effectColorPayload(editor) {
-      if (editor.colorMode === "white") {
-        return { kelvin: Math.min(CT_MAX_KELVIN, Math.max(CT_MIN_KELVIN, Math.round(editor.kelvin))) };
-      }
-      if (Array.isArray(editor.xy) && editor.xy.length === 2) {
-        return { xy: [editor.xy[0], editor.xy[1]] };
-      }
-      return { rgb: editor.rgb.map((c) => Math.max(0, Math.min(255, Math.round(c)))) };
-    }
-
-    _openCustomEffectEditor(base, existing = null) {
-      const baseScene = this._baseEffectScene(base) || existing;
-      const range = effectSpeedRange(baseScene);
-      const source = existing || baseScene;
-      const ct = colorTempFromScene(source);
-      const rawRgb = Array.isArray(source?.rgb_colors?.[0]) && source.rgb_colors[0].length >= 3
-        ? source.rgb_colors[0].map((c) => Math.max(0, Math.min(255, Math.round(Number(c) || 0))))
-        : [255, 170, 90];
-      const rawXy = Array.isArray(source?.xy_colors?.[0]) && source.xy_colors[0].length === 2
-        ? [source.xy_colors[0][0], source.xy_colors[0][1]]
-        : null;
-      const rawBri = Number(source?.brightness?.[0]);
-      const baseName = baseScene?.name || base;
-      if (this._customEffectEditor?.editKey !== (existing?.key || null) && (this._effectPreviewing || this._effectPreviewed)) {
-        this._stopEffectPreview(true);
-      }
-      this._armedDeleteEffectKey = null;
-      this._customEffectEditor = {
-        base,
-        baseName,
-        editKey: existing ? existing.key : null,
-        name: existing ? truncateName(existing.name || existing.key) : this._suggestCustomEffectName(baseName),
-        colorMode: ct ? "white" : "color",
-        kelvin: ct ? Math.min(CT_MAX_KELVIN, Math.max(CT_MIN_KELVIN, Math.round(ct.kelvin))) : 2700,
-        rgb: rawRgb,
-        xy: ct ? null : rawXy,
-        brightness: Number.isFinite(rawBri) && rawBri >= 1 ? Math.min(100, Math.round(rawBri)) : 100,
-        speed: existing ? this._effectCurrentSpeed(existing) : range.def,
-        range,
-        applyToAll: false,
-      };
-      if (existing) this._focusedEffectKey = existing.key;
-    }
-
-    _stopEffectPreview(restore) {
-      clearTimeout(this._effectTrial);
-      this._effectTrial = null;
-      this._effectPreviewing = false;
-      this._effectTried = null;
-      if (this._effectPreviewed) {
-        this._effectPreviewed = false;
-        return this._hass?.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this._zoneId, restore })
-          ?.catch((err) => toast(`Couldn't put the lights back: ${errText(err)}`))
-          ?? Promise.resolve();
-      }
-      return Promise.resolve();
-    }
-
-    _closeCustomEffectEditor({ restore = true } = {}) {
-      const done = (restore && (this._effectPreviewing || this._effectPreviewed))
-        ? this._stopEffectPreview(true)
-        : Promise.resolve();
-      this._customEffectEditor = null;
-      return done;
-    }
-
-    _scheduleEffectPreview() {
-      const editor = this._customEffectEditor;
-      if (!editor || !this._effectPreviewing || !this._hasLights || !this._hass?.callWS) return;
-      const colorPayload = this._effectColorPayload(editor);
-      const payload = {
-        type: `${DOMAIN}/preview_effect`,
-        zone_id: this._zoneId,
-        base: editor.base,
-        brightness: editor.brightness,
-        speed: editor.speed,
-        ...colorPayload,
-      };
-      const key = JSON.stringify(payload);
-      if (key === this._effectTried) return;
-      clearTimeout(this._effectTrial);
-      this._effectTrial = setTimeout(() => {
-        this._effectTried = key;
-        this._effectPreviewed = true;
-        this._hass.callWS(payload)
-          .catch((err) => toast(`Couldn't preview effect: ${errText(err)}`));
-      }, 300);
-    }
-
-    async _saveCustomEffect() {
-      const editor = this._customEffectEditor;
-      if (!editor || this._sending) return;
-      const errTextMsg = this._customEffectNameError(editor);
-      if (errTextMsg) {
-        this.shadowRoot.querySelector(".error").textContent = errTextMsg;
-        return;
-      }
-      const name = String(editor.name).trim();
-      const isNew = !editor.editKey;
-      const wasPreviewing = this._effectPreviewing;
-      this._sending = true;
-      this._clearError();
-      clearTimeout(this._effectTrial);
-      this._effectTrial = null;
-      const submitBtn = this.shadowRoot?.querySelector(".fx-ce-submit");
-      if (submitBtn) submitBtn.disabled = true;
-      try {
-        const res = await this._hass.callWS({
-          type: `${DOMAIN}/save_custom_effect`,
-          zone_id: this._zoneId,
-          ...(editor.editKey ? { effect_key: editor.editKey } : {}),
-          base: editor.base,
-          name,
-          brightness: editor.brightness,
-          speed: editor.speed,
-          ...this._effectColorPayload(editor),
-          apply_to_all_zones: Boolean(editor.applyToAll),
-        });
-        const savedKey = res?.effect_key || editor.editKey;
-        if (isNew && savedKey) {
-          this._initialLibraryKeys.add(savedKey);
-          this._selectedKeys.add(savedKey);
-        } else if (editor.applyToAll && savedKey) {
-          this._initialLibraryKeys.add(savedKey);
-          this._selectedKeys.add(savedKey);
-        }
-        const shouldActivate = Boolean(wasPreviewing && savedKey && this._initialLibraryKeys.has(savedKey));
-        if (this._effectPreviewed) {
-          this._effectPreviewed = false;
-          await this._hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this._zoneId, restore: !shouldActivate }).catch(() => {});
-        }
-        this._effectPreviewing = false;
-        this._effectTried = null;
-        if (savedKey) {
-          this._pendingCustomSpeeds.delete(savedKey);
-          this._focusedEffectKey = savedKey;
-        }
-        if (shouldActivate) {
-          await this._activateSavedPalette(savedKey, name);
-        }
-        this._customEffectEditor = null;
-        this._sending = false;
-        await this._loadLibrary();
-      } catch (err) {
-        this.shadowRoot.querySelector(".error").textContent = editorErrorText(err);
-      } finally {
-        this._sending = false;
-        if (submitBtn && submitBtn.isConnected) submitBtn.disabled = Boolean(this._customEffectNameError(editor));
-      }
-    }
-
-    async _deleteCustomEffect(scene) {
-      if (!scene || this._sending) return;
-      this._sending = true;
-      this._clearError();
-      try {
-        await this._hass.callWS({
-          type: `${DOMAIN}/delete_custom_effect`,
-          zone_id: this._zoneId,
-          effect_key: scene.key,
-        });
-        this._initialLibraryKeys.delete(scene.key);
-        this._selectedKeys.delete(scene.key);
-        this._pendingCustomSpeeds.delete(scene.key);
-        this._armedDeleteEffectKey = null;
-        if (this._customEffectEditor?.editKey === scene.key) {
-          this._closeCustomEffectEditor({ restore: true });
-        }
-        if (this._focusedEffectKey === scene.key) this._focusedEffectKey = null;
-        this._sending = false;
-        await this._loadLibrary();
-      } catch (err) {
-        this.shadowRoot.querySelector(".error").textContent = editorErrorText(err);
-      } finally {
-        this._sending = false;
-      }
-    }
-
-    _makeEffectSpeedBar(scene) {
-      const range = effectSpeedRange(scene);
-      const current = this._effectCurrentSpeed(scene);
-      const pct = speedToSliderPct(current, range);
-      const bar = document.createElement("div");
-      bar.className = "fx-speedbar";
-      const lbl = document.createElement("span");
-      lbl.className = "fx-speed-lbl";
-      lbl.textContent = "Speed";
-      const slider = document.createElement("input");
-      slider.type = "range";
-      slider.className = "fx-speed-range";
-      slider.min = "0";
-      slider.max = "100";
-      slider.step = "1";
-      slider.value = String(pct);
-      slider.setAttribute("aria-label", `Speed for ${scene.name || scene.base}`);
-      const val = document.createElement("span");
-      val.className = "fx-speed-val";
-      val.textContent = `${pct}%`;
-      const reset = document.createElement("button");
-      reset.type = "button";
-      reset.className = "fx-speed-reset";
-      reset.title = "Reset to default speed";
-      reset.setAttribute("aria-label", "Reset to default speed");
-      reset.hidden = sameSpeed(current, range.def);
-      const icon = document.createElement("ha-icon");
-      icon.setAttribute("icon", "mdi:restore");
-      reset.appendChild(icon);
-      slider.addEventListener("input", () => {
-        const nextPct = Math.max(0, Math.min(100, Math.round(Number(slider.value))));
-        const nextSpeed = sliderPctToSpeed(nextPct, range);
-        val.textContent = `${nextPct}%`;
-        reset.hidden = sameSpeed(nextSpeed, range.def);
-        this._queueEffectSpeed(scene, nextSpeed);
-      });
-      onActivate(reset, () => {
-        const defPct = speedToSliderPct(range.def, range);
-        slider.value = String(defPct);
-        val.textContent = `${defPct}%`;
-        reset.hidden = true;
-        this._queueEffectSpeed(scene, range.def);
-      });
-      bar.append(lbl, slider, val, reset);
-      return bar;
-    }
-
-    _makeCustomEffectEditor() {
-      const editor = this._customEffectEditor;
-      const box = document.createElement("div");
-      box.className = "fx-custom-ed";
-      const head = document.createElement("div");
-      head.className = "fx-ce-head";
-      const title = document.createElement("span");
-      title.className = "fx-ce-title";
-      title.textContent = editor.editKey ? `Edit ${editor.baseName}` : `Custom ${editor.baseName}`;
-      const closeBtn = document.createElement("button");
-      closeBtn.type = "button";
-      closeBtn.className = "fx-ce-close";
-      closeBtn.setAttribute("aria-label", "Close custom effect editor");
-      const closeIcon = document.createElement("ha-icon");
-      closeIcon.setAttribute("icon", "mdi:close");
-      closeBtn.appendChild(closeIcon);
-      onActivate(closeBtn, () => {
-        this._closeCustomEffectEditor({ restore: true });
-        this._renderEffectsPanel();
-      });
-      head.append(title, closeBtn);
-
-      const previewBar = document.createElement("div");
-      previewBar.className = "fx-ce-preview";
-
-      const colourRow = document.createElement("div");
-      colourRow.className = "fx-row";
-      const colourLbl = document.createElement("span");
-      colourLbl.className = "fx-lbl";
-      colourLbl.textContent = "Colour";
-      const pickerWrap = document.createElement("label");
-      pickerWrap.className = "fx-cchip picker";
-      pickerWrap.title = "Pick colour";
-      const colorInput = document.createElement("input");
-      colorInput.type = "color";
-      colorInput.value = hex(editor.rgb);
-      colorInput.setAttribute("aria-label", "Effect colour");
-      const pickerIcon = document.createElement("ha-icon");
-      pickerIcon.setAttribute("icon", "mdi:eyedropper-variant");
-      pickerWrap.append(pickerIcon, colorInput);
-
-      const whiteBtn = document.createElement("button");
-      whiteBtn.type = "button";
-      whiteBtn.className = "fx-cchip white";
-      whiteBtn.title = "White temperature";
-      whiteBtn.setAttribute("aria-label", "White temperature");
-      const whiteIcon = document.createElement("ha-icon");
-      whiteIcon.setAttribute("icon", "mdi:white-balance-sunny");
-      whiteBtn.appendChild(whiteIcon);
-
-      const kelvinVal = document.createElement("span");
-      kelvinVal.className = "fx-kelvin-val";
-      colourRow.append(colourLbl, pickerWrap, whiteBtn, kelvinVal);
-
-      const whiteControls = document.createElement("div");
-      whiteControls.className = "fx-ce-foot";
-      const kelvinRow = document.createElement("div");
-      kelvinRow.className = "fx-row";
-      const kelvinLbl = document.createElement("span");
-      kelvinLbl.className = "fx-lbl";
-      kelvinLbl.textContent = "White";
-      const kelvinRangeWrap = document.createElement("div");
-      kelvinRangeWrap.className = "fx-range";
-      const kelvinSlider = document.createElement("input");
-      kelvinSlider.type = "range";
-      kelvinSlider.className = "fx-kelvin";
-      kelvinSlider.min = String(CT_MIN_KELVIN);
-      kelvinSlider.max = String(CT_MAX_KELVIN);
-      kelvinSlider.step = "50";
-      kelvinSlider.value = String(editor.kelvin);
-      kelvinSlider.setAttribute("aria-label", "White temperature (K)");
-      kelvinRangeWrap.appendChild(kelvinSlider);
-      kelvinRow.append(kelvinLbl, kelvinRangeWrap);
-
-      const presetRow = document.createElement("div");
-      presetRow.className = "fx-presets";
-      const presetBtns = QUICK_WHITES.map((qw) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "fx-preset-chip";
-        b.dataset.kelvin = String(qw.kelvin);
-        b.textContent = qw.name;
-        onActivate(b, () => {
-          editor.colorMode = "white";
-          editor.kelvin = qw.kelvin;
-          kelvinSlider.value = String(qw.kelvin);
-          syncVisuals();
-          this._scheduleEffectPreview();
-        });
-        presetRow.appendChild(b);
-        return b;
-      });
-      whiteControls.append(kelvinRow, presetRow);
-
-      const briRow = document.createElement("div");
-      briRow.className = "fx-row";
-      const briLbl = document.createElement("span");
-      briLbl.className = "fx-lbl";
-      briLbl.textContent = "Brightness";
-      const briWrap = document.createElement("div");
-      briWrap.className = "fx-range";
-      const briSlider = document.createElement("input");
-      briSlider.type = "range";
-      briSlider.min = "1";
-      briSlider.max = "100";
-      briSlider.step = "1";
-      briSlider.value = String(editor.brightness);
-      briSlider.setAttribute("aria-label", "Effect brightness");
-      const briVal = document.createElement("span");
-      briVal.className = "fx-range-val";
-      briWrap.append(briSlider, briVal);
-      briRow.append(briLbl, briWrap);
-
-      const speedRow = document.createElement("div");
-      speedRow.className = "fx-row";
-      const speedLbl = document.createElement("span");
-      speedLbl.className = "fx-lbl";
-      speedLbl.textContent = "Speed";
-      const speedWrap = document.createElement("div");
-      speedWrap.className = "fx-range";
-      const speedSlider = document.createElement("input");
-      speedSlider.type = "range";
-      speedSlider.min = "0";
-      speedSlider.max = "100";
-      speedSlider.step = "1";
-      speedSlider.value = String(speedToSliderPct(editor.speed, editor.range));
-      speedSlider.setAttribute("aria-label", "Custom effect speed");
-      const speedVal = document.createElement("span");
-      speedVal.className = "fx-range-val";
-      speedWrap.append(speedSlider, speedVal);
-      speedRow.append(speedLbl, speedWrap);
-
-      const foot = document.createElement("div");
-      foot.className = "fx-ce-foot";
-      const nameInput = document.createElement("input");
-      nameInput.type = "text";
-      nameInput.className = "fx-ce-name";
-      nameInput.maxLength = 50;
-      nameInput.value = editor.name;
-      nameInput.placeholder = "Effect name";
-      nameInput.setAttribute("aria-label", "Custom effect name");
-      const nameHint = document.createElement("div");
-      nameHint.className = "fx-ce-hint";
-
-      const checks = document.createElement("div");
-      checks.className = "fx-ce-checks";
-      if (this._hasLights) {
-        const prevLabel = document.createElement("label");
-        prevLabel.className = "fx-ce-check";
-        const prevInput = document.createElement("input");
-        prevInput.type = "checkbox";
-        prevInput.checked = Boolean(this._effectPreviewing);
-        prevInput.addEventListener("change", () => {
-          this._effectPreviewing = prevInput.checked;
-          if (this._effectPreviewing) this._scheduleEffectPreview();
-          else this._stopEffectPreview(true);
-        });
-        prevLabel.append(prevInput, document.createTextNode("Preview on lights"));
-        checks.appendChild(prevLabel);
-      }
-      if ((lastSetup?.zones?.length || 0) > 1) {
-        const allLabel = document.createElement("label");
-        allLabel.className = "fx-ce-check";
-        const allInput = document.createElement("input");
-        allInput.type = "checkbox";
-        allInput.checked = Boolean(editor.applyToAll);
-        allInput.addEventListener("change", () => {
-          editor.applyToAll = allInput.checked;
-        });
-        allLabel.append(allInput, document.createTextNode("Add to all rooms"));
-        checks.appendChild(allLabel);
-      }
-
-      const acts = document.createElement("div");
-      acts.className = "fx-ce-actions";
-      const cancelBtn = document.createElement("button");
-      cancelBtn.type = "button";
-      cancelBtn.textContent = "Cancel";
-      onActivate(cancelBtn, () => {
-        this._closeCustomEffectEditor({ restore: true });
-        this._renderEffectsPanel();
-      });
-      const submitBtn = document.createElement("button");
-      submitBtn.type = "button";
-      submitBtn.className = "fx-ce-submit";
-      submitBtn.textContent = editor.editKey ? "Save" : "Add";
-      onActivate(submitBtn, () => this._saveCustomEffect());
-      acts.append(cancelBtn, submitBtn);
-
-      foot.append(nameInput, nameHint, ...(checks.childNodes.length ? [checks] : []), acts);
-
-      const syncVisuals = () => {
-        const isWhite = editor.colorMode === "white";
-        const chip = isWhite ? kelvinToRgb(editor.kelvin) : editor.rgb;
-        const stops = effectBarGradient(editor.base, 1, isWhite ? chip : shownColour(chip), isWhite, true);
-        previewBar.style.setProperty("--fx-g", `linear-gradient(90deg, ${stops.map((c) => `rgb(${c})`).join(", ")})`);
-        previewBar.classList.toggle("white-swatch", isWhite || rgbToHsv(chip)[1] < 0.15);
-        pickerWrap.classList.toggle("on", !isWhite);
-        whiteBtn.classList.toggle("on", isWhite);
-        whiteControls.hidden = !isWhite;
-        kelvinVal.textContent = isWhite ? `${editor.kelvin} K` : hex(editor.rgb);
-        for (const b of presetBtns) {
-          b.classList.toggle("on", isWhite && Math.abs(Number(b.dataset.kelvin) - editor.kelvin) <= 25);
-        }
-        briVal.textContent = `${editor.brightness}%`;
-        speedVal.textContent = `${speedToSliderPct(editor.speed, editor.range)}%`;
-        const nameErr = this._customEffectNameError(editor);
-        nameHint.textContent = nameErr;
-        nameHint.hidden = !nameErr;
-        submitBtn.disabled = Boolean(nameErr);
-      };
-
-      colorInput.addEventListener("input", () => {
-        editor.colorMode = "color";
-        editor.rgb = rgbOf(colorInput.value);
-        editor.xy = null;
-        syncVisuals();
-        this._scheduleEffectPreview();
-      });
-      onActivate(whiteBtn, () => {
-        editor.colorMode = "white";
-        syncVisuals();
-        this._scheduleEffectPreview();
-      });
-      kelvinSlider.addEventListener("input", () => {
-        editor.colorMode = "white";
-        editor.kelvin = Math.round(Number(kelvinSlider.value));
-        syncVisuals();
-        this._scheduleEffectPreview();
-      });
-      briSlider.addEventListener("input", () => {
-        editor.brightness = Math.max(1, Math.min(100, Math.round(Number(briSlider.value))));
-        syncVisuals();
-        this._scheduleEffectPreview();
-      });
-      speedSlider.addEventListener("input", () => {
-        const nextPct = Math.max(0, Math.min(100, Math.round(Number(speedSlider.value))));
-        editor.speed = sliderPctToSpeed(nextPct, editor.range);
-        syncVisuals();
-        this._scheduleEffectPreview();
-      });
-      nameInput.addEventListener("input", () => {
-        editor.name = nameInput.value;
-        this._clearError();
-        syncVisuals();
-      });
-      nameInput.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter") {
-          ev.preventDefault();
-          this._saveCustomEffect();
-        }
-      });
-
-      syncVisuals();
-      box.append(head, previewBar, colourRow, whiteControls, briRow, speedRow, foot);
-      return box;
-    }
-
-    _renderEffectsPanel() {
-      const panel = this.shadowRoot?.querySelector(".effects-panel");
-      if (!panel) return;
-      panel.replaceChildren();
-      const cats = this._effectCategories.length ? this._effectCategories : DEFAULT_EFFECT_CATEGORIES;
-      let activeCat = cats.find((c) => c.key === this._effectCategory) || cats[0];
-      this._effectCategory = activeCat.key;
-
-      const tabs = document.createElement("div");
-      tabs.className = "fx-cat-tabs";
-      tabs.setAttribute("role", "tablist");
-      tabs.setAttribute("aria-label", "Effect categories");
-      for (const cat of cats) {
-        const vis = EFFECT_CATEGORY_VISUALS[cat.key] || { icon: "mdi:shimmer", gradient: "linear-gradient(135deg, #888, #444)" };
+  // Just the question, the action (in the destructive colour) and Cancel.
+  function confirmAction(question, actionLabel) {
+    return new Promise((resolve) => {
+      const q = document.createElement("p");
+      q.textContent = question;
+      q.style.cssText = "margin: 0; padding: 22px 24px 6px; font-size: 16px;";
+      const footer = document.createDocumentFragment();
+      let sheet = null;
+      for (const [label, answer] of [["Cancel", false], [actionLabel, true]]) {
         const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = cat.key === activeCat.key ? "fx-cat-tab on" : "fx-cat-tab";
-        btn.setAttribute("role", "tab");
-        btn.setAttribute("aria-selected", String(cat.key === activeCat.key));
-        const orb = document.createElement("span");
-        orb.className = "fx-orb";
-        orb.style.setProperty("--fx-g", vis.gradient);
-        const orbIcon = document.createElement("ha-icon");
-        orbIcon.setAttribute("icon", vis.icon);
-        orb.appendChild(orbIcon);
-        const lbl = document.createElement("span");
-        lbl.textContent = cat.name;
-        btn.append(orb, lbl);
-        btn.addEventListener("click", () => {
-          if (cat.key === this._effectCategory) return;
-          this._closeCustomEffectEditor({ restore: true });
-          this._armedDeleteEffectKey = null;
-          this._effectCategory = cat.key;
-          this._focusedEffectKey = null;
-          this._clearError();
-          this._renderEffectsPanel();
+        btn.textContent = label;
+        btn.style.cssText = `border: 0; background: none; font: inherit; font-weight: 500; font-size: 14px; padding: 8px 12px;
+          border-radius: 18px; cursor: pointer; color: ${answer ? "var(--error-color, #db4437)" : "var(--primary-color)"};`;
+        btn.addEventListener("click", () => { resolve(answer); sheet.close(); });
+        footer.append(btn);
+      }
+      sheet = openSheet({ title: "", body: q, footer });
+      sheet.addEventListener("close", () => resolve(false));
+    });
+  }
+
+  // Links an automation or script (any in Home Assistant), or with
+  // `helpersFor` a timer or helper to that routine. A tap links it and closes.
+  function linkSheet(hass, { helpersFor = null } = {}) {
+    const body = document.createElement("div");
+    body.innerHTML = `<div style="padding: 4px 24px 8px;"><input type="search" placeholder="Search" aria-label="Search" autocomplete="off"
+      style="width: 100%; box-sizing: border-box; font: inherit; padding: 10px 12px; border-radius: 8px; color: var(--primary-text-color);
+      background: transparent; border: 1px solid var(--divider-color);"></div><div></div>`;
+    const [input, list] = [body.querySelector("input"), body.lastChild];
+    const footer = document.createDocumentFragment();
+    const cancel = document.createElement("button");
+    cancel.textContent = "Cancel";
+    cancel.style.cssText = `border: 0; background: none; font: inherit; font-weight: 500; font-size: 14px; padding: 8px 12px;
+      border-radius: 18px; cursor: pointer; color: var(--primary-color);`;
+    footer.append(cancel);
+    const sheet = openSheet({ title: helpersFor ? "Add Helper" : "Link Automation", body, footer });
+    cancel.addEventListener("click", () => sheet.close());
+    const fill = () => {
+      const linked = linkedAutomations();
+      const taken = new Set(helpersFor ? linked.find((a) => a.entity_id === helpersFor)?.controls : linked.map((a) => a.entity_id));
+      const found = pickerCandidates(hass.states, helpersFor ? AUTOMATION_CONTROL_DOMAINS : AUTOMATION_ROW_DOMAINS, taken, input.value.trim().toLowerCase());
+      list.replaceChildren(...found.map((st) => {
+        const row = document.createElement("button");
+        row.style.cssText = `display: flex; align-items: center; gap: 14px; width: 100%; padding: 8px 24px; border: 0; background: none;
+          font: inherit; font-size: 14px; text-align: left; cursor: pointer; color: var(--primary-text-color);`;
+        row.innerHTML = `<ha-icon></ha-icon><span style="flex: 1; min-width: 0;"><span></span><br><small style="color: var(--secondary-text-color);"></small></span>`;
+        row.querySelector("ha-icon").setAttribute("icon", helpersFor ? controlIcon(st.entity_id, st) : automationIcon(st.entity_id, st));
+        row.querySelector("span span").textContent = st.attributes?.friendly_name || st.entity_id;
+        row.querySelector("small").textContent = st.entity_id;
+        row.addEventListener("click", () => {
+          setAutomations(hass, helpersFor
+            ? linked.map((a) => (a.entity_id === helpersFor ? { ...a, controls: [...(a.controls ?? []), st.entity_id] } : a))
+            : [...linked, { entity_id: st.entity_id, controls: [] }]);
+          sheet.close();
         });
-        tabs.appendChild(btn);
+        return row;
+      }));
+      if (!found.length) {
+        const empty = document.createElement("div");
+        empty.textContent = helpersFor ? "No Matching Helpers" : "No Matching Automations";
+        empty.style.cssText = "padding: 12px 24px; color: var(--secondary-text-color);";
+        list.append(empty);
       }
-      panel.appendChild(tabs);
+    };
+    input.addEventListener("input", fill);
+    fill();
+  }
 
-      const allEffects = this._libraryScenes.filter((s) => s.kind === "effect");
-      const customCount = allEffects.filter((s) => s.source === "custom").length;
-      const catEffects = allEffects.filter((s) => activeCat.effects.includes(this._effectSceneBase(s)));
-      let focused = this._focusedEffectKey ? catEffects.find((s) => s.key === this._focusedEffectKey) : null;
-      if (!focused) {
-        focused = catEffects.find((s) => this._selectedKeys.has(s.key)) || catEffects[0] || null;
-        this._focusedEffectKey = focused ? focused.key : null;
-      }
+  // The library scenes a room offers now (saved scenes belong to the room and aren't part of the list sent).
+  const roomSceneKeys = (zoneId) => (shared.data?.zone_scenes?.[zoneId] ?? []).filter((s) => s.kind !== "saved").map((s) => s.key);
 
-      for (const base of activeCat.effects) {
-        const groupScenes = catEffects.filter((s) => this._effectSceneBase(s) === base);
-        const baseScene = this._baseEffectScene(base) || groupScenes[0];
-        if (!baseScene) continue;
-        const group = document.createElement("div");
-        group.className = "fx-group";
-        const gh = document.createElement("div");
-        gh.className = "fx-gh";
-        const gIcon = document.createElement("ha-icon");
-        gIcon.setAttribute("icon", baseScene.icon || "mdi:shimmer");
-        const gLabel = document.createElement("span");
-        gLabel.textContent = baseScene.name || base;
-        gh.append(gIcon, gLabel);
-        group.appendChild(gh);
-
-        const grid = document.createElement("div");
-        grid.className = "fx-grid";
-        for (const scene of groupScenes) {
-          const isSelected = this._selectedKeys.has(scene.key);
-          const isFocused = !this._customEffectEditor && focused?.key === scene.key;
-          const isCustom = scene.source === "custom";
-          const ef = effectStops(scene);
-          const card = document.createElement("div");
-          card.className = `fx-card${isSelected ? " sel" : ""}${isFocused ? " focused" : ""}`;
-          card.dataset.key = scene.key;
-          card.setAttribute("role", "button");
-          card.setAttribute("tabindex", "0");
-          card.setAttribute("aria-pressed", String(isSelected));
-
-          const bar = document.createElement("div");
-          bar.className = ef.white ? "fx-bar white-swatch" : "fx-bar";
-          bar.style.setProperty("--fx-g", `linear-gradient(90deg, ${ef.stops.map((c) => `rgb(${c})`).join(", ")})`);
-          bar.style.setProperty("--fx-ink", inkFor(average(ef.stops)));
-          const barIcon = document.createElement("ha-icon");
-          barIcon.setAttribute("icon", scene.icon || baseScene.icon || "mdi:shimmer");
-          bar.appendChild(barIcon);
-
-          const tick = document.createElement("button");
-          tick.type = "button";
-          tick.className = "fx-tick";
-          tick.setAttribute("aria-label", `${isSelected ? "Remove" : "Add"} ${scene.name || scene.key}`);
-          tick.setAttribute("aria-pressed", String(isSelected));
-          const tickIcon = document.createElement("ha-icon");
-          tickIcon.setAttribute("icon", "mdi:check");
-          tick.appendChild(tickIcon);
-          tick.addEventListener("click", (ev) => {
-            ev.stopPropagation();
-            if (this._sending) return;
-            this._armedDeleteEffectKey = null;
-            if (this._selectedKeys.has(scene.key)) this._selectedKeys.delete(scene.key);
-            else this._selectedKeys.add(scene.key);
-            this._clearError();
-            this._updateLibrarySummary();
-            this._updateLibrarySwatch();
-            this._renderEffectsPanel();
-          });
-
-          const foot = document.createElement("div");
-          foot.className = "fx-row-foot";
-          const ln = document.createElement("span");
-          ln.className = "fx-ln";
-          ln.textContent = isCustom ? (scene.name || scene.key) : (scene.chip_name || scene.name || scene.key);
-          foot.appendChild(ln);
-
-          if (isCustom) {
-            const acts = document.createElement("span");
-            acts.className = "fx-acts";
-            const editBtn = document.createElement("button");
-            editBtn.type = "button";
-            editBtn.className = "fx-act-btn";
-            editBtn.title = `Edit ${scene.name || scene.key}`;
-            editBtn.setAttribute("aria-label", `Edit ${scene.name || scene.key}`);
-            const editIcon = document.createElement("ha-icon");
-            editIcon.setAttribute("icon", "mdi:pencil-outline");
-            editBtn.appendChild(editIcon);
-            editBtn.addEventListener("click", (ev) => {
-              ev.stopPropagation();
-              if (this._sending) return;
-              this._openCustomEffectEditor(base, scene);
-              this._clearError();
-              this._renderEffectsPanel();
-            });
-
-            const armed = this._armedDeleteEffectKey === scene.key;
-            const delBtn = document.createElement("button");
-            delBtn.type = "button";
-            delBtn.className = armed ? "fx-act-btn armed" : "fx-act-btn";
-            delBtn.title = armed ? "Tap again to delete" : `Delete ${scene.name || scene.key}`;
-            delBtn.setAttribute("aria-label", armed ? `Confirm delete ${scene.name || scene.key}` : `Delete ${scene.name || scene.key}`);
-            const delIcon = document.createElement("ha-icon");
-            delIcon.setAttribute("icon", armed ? "mdi:delete-alert" : "mdi:delete-outline");
-            delBtn.appendChild(delIcon);
-            delBtn.addEventListener("click", (ev) => {
-              ev.stopPropagation();
-              if (this._sending) return;
-              if (armed) {
-                this._deleteCustomEffect(scene);
-              } else {
-                this._armedDeleteEffectKey = scene.key;
-                this._renderEffectsPanel();
-              }
-            });
-            acts.append(editBtn, delBtn);
-            foot.appendChild(acts);
-          }
-
-          const activateCard = () => {
-            if (this._sending) return;
-            this._armedDeleteEffectKey = null;
-            const wasFocused = !this._customEffectEditor && this._focusedEffectKey === scene.key;
-            this._closeCustomEffectEditor({ restore: true });
-            this._focusedEffectKey = scene.key;
-            if (wasFocused) {
-              if (this._selectedKeys.has(scene.key)) this._selectedKeys.delete(scene.key);
-              else this._selectedKeys.add(scene.key);
-            } else if (!this._selectedKeys.has(scene.key)) {
-              this._selectedKeys.add(scene.key);
-            }
-            this._clearError();
-            this._updateLibrarySummary();
-            this._updateLibrarySwatch();
-            this._renderEffectsPanel();
-          };
-          card.addEventListener("click", activateCard);
-          card.addEventListener("keydown", (ev) => {
-            if (ev.target !== card) return;
-            if (ev.key === "Enter" || ev.key === " ") {
-              ev.preventDefault();
-              activateCard();
-            }
-          });
-
-          card.append(tick, bar, foot);
-          grid.appendChild(card);
+  // Adds library scenes to a room, or starts a new scene.
+  function addSceneSheet(hass, room) {
+    const zid = String(room.zone_id);
+    const body = document.createElement("div");
+    body.innerHTML = `
+      <style>
+        .q { padding: 4px 24px 8px; }
+        input { width: 100%; box-sizing: border-box; font: inherit; padding: 10px 12px; border-radius: 8px; color: var(--primary-text-color);
+                background: transparent; border: 1px solid var(--divider-color); }
+        .chips { display: flex; gap: 8px; padding: 0 24px 8px; overflow-x: auto; }
+        button { font: inherit; font-size: 14px; color: var(--primary-text-color); cursor: pointer; }
+        .chip { flex: none; padding: 6px 14px; border-radius: 16px; background: none; border: 1px solid var(--divider-color); }
+        .chip[aria-pressed="true"] { color: var(--primary-color); border-color: var(--primary-color); }
+        .row { display: flex; align-items: center; gap: 14px; width: 100%; padding: 8px 24px; border: 0; background: none; text-align: left; }
+        .sw { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; --mdc-icon-size: 20px;
+              background: var(--wash, none), var(--card-background-color); box-shadow: inset 0 0 0 1px var(--divider-color);
+              color: color-mix(in srgb, var(--c0) 50%, var(--primary-text-color)); }
+        .empty { padding: 12px 24px; color: var(--secondary-text-color); }
+        h3 { margin: 12px 24px 4px; font-size: 14px; font-weight: 500; color: var(--secondary-text-color); }
+        .new { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 4px 24px 20px; }
+        .new button { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; text-align: left;
+                      background: none; border: 1px solid var(--divider-color); --mdc-icon-size: 20px; }
+      </style>
+      <div class="q"><input type="search" placeholder="Search" aria-label="Search" autocomplete="off"></div>
+      <div class="chips"></div><div class="list"></div><h3>New Scene</h3><div class="new"></div>`;
+    const [input, chips, list, make] = ["input", ".chips", ".list", ".new"].map((sel) => body.querySelector(sel));
+    const sheet = openSheet({ title: `Add To ${room.name}`, body });
+    let scenes = null;
+    let chip = "all";
+    const fill = () => {
+      const taken = new Set((shared.data?.zone_scenes?.[zid] ?? []).map((s) => s.key));
+      const query = input.value.trim().toLowerCase();
+      const found = (scenes ?? []).filter((s) => !taken.has(s.key) && s.kind !== "saved"
+        && (chip === "all" || librarySceneSplit(s) === chip) && matchesLibrarySearch(s, query));
+      chips.querySelectorAll(".chip").forEach((el) => el.setAttribute("aria-pressed", String(el.dataset.chip === chip)));
+      list.replaceChildren(...found.map((scene) => {
+        const row = document.createElement("button");
+        row.className = "row";
+        row.innerHTML = `<span class="sw"><ha-icon></ha-icon></span><span></span>`;
+        row.querySelector("ha-icon").setAttribute("icon", scene.icon || "mdi:palette");
+        row.lastChild.textContent = scene.name || scene.key;
+        for (const [name, value] of Object.entries(sceneLook(sceneColours(scene, zid), { raw: scene.kind === "effect" }))) {
+          row.firstChild.style.setProperty(name, value);
         }
-
-        const addCard = document.createElement("button");
-        addCard.type = "button";
-        addCard.className = "fx-addcard";
-        addCard.disabled = customCount >= MAX_CUSTOM_EFFECTS;
-        addCard.title = customCount >= MAX_CUSTOM_EFFECTS ? "Custom effect limit reached" : `Create custom ${baseScene.name || base}`;
-        const addIcon = document.createElement("ha-icon");
-        addIcon.setAttribute("icon", "mdi:plus");
-        const addLbl = document.createElement("span");
-        addLbl.textContent = "Custom";
-        addCard.append(addIcon, addLbl);
-        addCard.addEventListener("click", () => {
-          if (this._sending) return;
-          this._openCustomEffectEditor(base, null);
-          this._clearError();
-          this._renderEffectsPanel();
+        row.addEventListener("click", () => {
+          hass.callWS({ type: `${DOMAIN}/set_zone_scenes`, zone_id: zid, scenes: [...roomSceneKeys(zid), scene.key] })
+            .catch((err) => toast(errText(err)));
+          sheet.close();
         });
-        grid.appendChild(addCard);
-        group.appendChild(grid);
-
-        if (this._customEffectEditor?.base === base) {
-          group.appendChild(this._makeCustomEffectEditor());
-        } else if (focused && this._effectSceneBase(focused) === base) {
-          group.appendChild(this._makeEffectSpeedBar(focused));
-        }
-        panel.appendChild(group);
-      }
+        return row;
+      }));
+      if (scenes && !found.length) list.innerHTML = `<div class="empty">No Matching Scenes</div>`;
+    };
+    for (const [key, label] of [["all", "All"], ["smart", "24hr"], ["static", "Static"], ["dynamic", "Dynamic"], ["effect", "Effects"]]) {
+      const el = document.createElement("button");
+      el.className = "chip";
+      el.dataset.chip = key;
+      el.textContent = label;
+      el.addEventListener("click", () => { chip = key; fill(); });
+      chips.append(el);
     }
-
-    _isLibraryDirty() {
-      if (!this._isCreate) return false;
-      if (this._customEffectEditor) return true;
-      if (this._pendingEffectSpeeds.size > 0 || this._pendingCustomSpeeds.size > 0) return true;
-      const before = [...this._initialLibraryKeys].sort();
-      const after = [...this._selectedKeys].sort();
-      return before.length !== after.length || before.some((k, i) => k !== after[i]);
-    }
-
-    _draftSnap(kind) {
-      if (kind === "static") return JSON.stringify([this._name, this._staticColour, this._staticColorTemp, this._applyToAllZones]);
-      if (kind === "dynamic") return JSON.stringify([this._name, this._colours, this._dynamicColorTemp, this._speed, this._applyToAllZones]);
-      if (kind === "smart") return JSON.stringify([this._name, this._smartSlots, this._smartTransition, this._applyToAllZones]);
-      return "";
-    }
-
-    _isDraftDirty(kind) {
-      return this._draftSnap(kind) !== this._initialDrafts[kind];
-    }
-
-    _isDirty() {
-      if (this._mode === "library") return this._isLibraryDirty();
-      if (this._isCreate && (this._mode === "static" || this._mode === "dynamic" || this._mode === "smart")) {
-        return this._isDraftDirty(this._mode);
-      }
-      return this._snapshot() !== this._opened;
-    }
-
-    _resetLibraryDraft() {
-      this._selectedKeys = new Set(this._initialLibraryKeys);
-      this._pendingEffectSpeeds.clear();
-      this._pendingCustomSpeeds.clear();
-      this._closeCustomEffectEditor({ restore: true });
-      this._armedDeleteEffectKey = null;
-      this._renderLibrary();
-    }
-
-    _resetStaticDraft({ keepName = false } = {}) {
-      this._staticColour = defaultStaticColour();
-      this._staticColorTemp = null;
-      this._applyToAllZones = false;
-      const root = this.shadowRoot;
-      if (!keepName) {
-        this._name = "";
-        const nameInput = root?.querySelector(".name-input");
-        if (nameInput) nameInput.value = "";
-      }
-      this._syncApplyAllCheckboxes();
-      this._renderStatic();
-    }
-
-    _resetPaletteDraft({ keepName = false } = {}) {
-      this._colours = defaultDynamicStops();
-      this._dynamicColorTemp = null;
-      this._speed = DEFAULT_SPEED;
-      this._applyToAllZones = false;
-      this._scaling = null;
-      const root = this.shadowRoot;
-      if (!keepName) {
-        this._name = "";
-        const nameInput = root?.querySelector(".name-input");
-        if (nameInput) nameInput.value = "";
-      }
-      const speed = root?.querySelector(".speed");
-      if (speed) speed.value = String(this._speed);
-      this._syncApplyAllCheckboxes();
-      this._rows();
-    }
-
-    _resetSmartDraft({ keepName = false } = {}) {
-      this._smartSlots = defaultSmartSlots();
-      this._smartTransition = DEFAULT_SMART_TRANSITION;
-      this._applyToAllZones = false;
-      this._smartSlotIds = new WeakMap();
-      this._smartSlotUidCounter = 0;
-      this._renderedSmartTemplatesKey = null;
-      const root = this.shadowRoot;
-      if (!keepName) {
-        this._name = "";
-        const nameInput = root?.querySelector(".name-input");
-        if (nameInput) nameInput.value = "";
-      }
-      const transInput = root?.querySelector(".smart-transition");
-      if (transInput) transInput.value = String(this._smartTransition);
-      this._syncApplyAllCheckboxes();
-      this._renderSmart();
-    }
-
-    _confirmDiscardModeSwitch(targetMode) {
-      if (!this._isCreate) return true;
-      if (this._mode === "library" && this._isLibraryDirty()) {
-        if (!window.confirm("Discard changes?")) return false;
-        this._resetLibraryDraft();
-      } else if (
-        (this._mode === "static" || this._mode === "dynamic" || this._mode === "smart")
-        && targetMode === "library"
-        && (this._isDraftDirty("static") || this._isDraftDirty("dynamic") || this._isDraftDirty("smart"))
-      ) {
-        if (!window.confirm("Discard this scene?")) return false;
-        this._stopPreview(true);
-        this._resetStaticDraft({ keepName: false });
-        this._resetPaletteDraft({ keepName: false });
-        this._resetSmartDraft({ keepName: false });
-      }
-      return true;
-    }
-
-    _canUseMode(mode) {
-      if (mode === "library") return this._isCreate;
-      if (mode === "saved") return this._isEditSaved;
-      if (mode === "smart") return this._isCreate || this._isEditCustomSmart || (this._isCopyBuiltIn && this._sourceScene?.kind === "smart");
-      if (mode === "static" || mode === "dynamic") {
-        return this._isCreate || this._isEditCustomPalette || (this._isCopyBuiltIn && this._sourceScene?.kind !== "smart");
-      }
-      return false;
-    }
-
-    _syncNewKindBar(mode = this._mode) {
-      const root = this.shadowRoot;
-      if (!root) return;
-      const bar = root.querySelector(".new-kind-bar");
-      if (!bar) return;
-      const showAll = this._isCreate && mode !== "library";
-      const showPaletteKinds = !this._isCreate && (
-        this._isEditCustomPalette || (this._isCopyBuiltIn && (mode === "static" || mode === "dynamic"))
-      );
-      bar.hidden = !showAll && !showPaletteKinds;
-      bar.classList.toggle("two-col", showPaletteKinds);
-      const smartPill = bar.querySelector('[data-kind="smart"]');
-      if (smartPill) smartPill.hidden = showPaletteKinds;
-      for (const pill of bar.querySelectorAll(".split-pill")) {
-        const active = pill.dataset.kind === mode;
-        pill.classList.toggle("active", active);
-        pill.setAttribute("aria-pressed", String(active));
-      }
-    }
-
-    _setMode(mode, { force = false } = {}) {
-      if (this._sending) return false;
-      if (!this._canUseMode(mode)) return false;
-      if (!force && mode === this._mode) return true;
-      if (!force && !this._confirmDiscardModeSwitch(mode)) return false;
-      if (this._mode === "library" && mode !== "library") {
-        this._closeCustomEffectEditor({ restore: true });
-        this._armedDeleteEffectKey = null;
-      }
-      const isColourMode = (m) => m === "static" || m === "dynamic";
-      if (isColourMode(this._mode) && !isColourMode(mode) && (this._trying || this._previewed)) {
-        this._stopPreview(true);
-      }
-      if (!this._isCreate && this._mode === "static" && mode === "dynamic") {
-        this._dynamicColorTemp = cloneColorTemp(this._staticColorTemp);
-        if (this._seededDynamicFromStatic || this._colours.length < 2) {
-          const first = cloneColourStop(this._staticColour);
-          const second = this._colours[1]
-            ? cloneColourStop(this._colours[1])
-            : { rgb: shiftHue(first.rgb, 45), brightness: first.brightness };
-          this._colours = [first, second];
-          this._seededDynamicFromStatic = false;
-          this._rows();
-        }
-      } else if (!this._isCreate && this._mode === "dynamic" && mode === "static") {
-        this._staticColorTemp = cloneColorTemp(this._dynamicColorTemp);
-      }
-      this._mode = mode;
-      if (this._isCreate && (mode === "static" || mode === "dynamic" || mode === "smart")) {
-        this._lastNewMode = mode;
-      }
-      this._clearError();
-      const root = this.shadowRoot;
-      this._updateTitle();
-      const isNewTab = mode === "static" || mode === "dynamic" || mode === "smart";
-      for (const tab of root.querySelectorAll(".tab")) {
-        const active = tab.dataset.tab === "library" ? mode === "library" : isNewTab;
-        tab.classList.toggle("active", active);
-        tab.setAttribute("aria-selected", String(active));
-      }
-      this._syncNewKindBar(mode);
-      const swatchIcon = root.querySelector(".swatch-icon");
-      if (mode === "library") {
-        swatchIcon.setAttribute("icon", "mdi:palette-swatch-variant");
-        swatchIcon.hidden = false;
-      } else if (mode === "smart") {
-        swatchIcon.setAttribute("icon", this._smartIcon || "mdi:theme-light-dark");
-        swatchIcon.hidden = false;
-      } else {
-        swatchIcon.hidden = true;
-      }
-      root.querySelector(".field").hidden = mode === "library";
-      root.querySelector(".library-section").hidden = mode !== "library";
-      root.querySelector(".static-section").hidden = mode !== "static";
-      root.querySelector(".palette-section").hidden = mode !== "dynamic";
-      root.querySelector(".ct-section").hidden = mode !== "static" && mode !== "dynamic";
-      root.querySelector(".colour-options").hidden = mode !== "static" && mode !== "dynamic";
-      root.querySelector(".smart-section").hidden = mode !== "smart";
-      root.querySelector(".saved-section").hidden = mode !== "saved";
-      this._syncApplyAllCheckboxes();
-      if (mode === "library") {
-        this._updateLibrarySummary();
-        this._updateLibrarySwatch();
-      } else if (mode === "static") {
-        this._renderStatic();
-      } else if (mode === "dynamic") {
-        this._showValues();
-      } else if (mode === "smart") {
-        this._renderSmart();
-      } else {
-        this._updateSavedPreview();
-      }
-      return true;
-    }
-
-    _smartTemplates() {
-      const libByKey = new Map(
-        this._libraryScenes
-          .filter((s) => s.kind === "smart" && s.source !== "custom" && Array.isArray(s.slots) && s.slots.length >= 2)
-          .map((s) => [s.key, s]),
-      );
-      return BUILTIN_SMART_TEMPLATES.map((tpl) => {
-        const live = libByKey.get(tpl.key);
-        if (live) {
-          return {
-            key: live.key,
-            name: live.name || tpl.name,
-            transition: typeof live.transition === "number" && Number.isFinite(live.transition) ? live.transition : tpl.transition,
-            slots: live.slots.map(normalizeSmartSlot),
-          };
-        }
-        return {
-          key: tpl.key,
-          name: tpl.name,
-          transition: tpl.transition,
-          slots: tpl.slots.map(normalizeSmartSlot),
-        };
+    for (const [kind, label, icon] of [
+      ["dynamic", "New Dynamic", "animation-outline"], ["static", "New Static", "palette-outline"], ["smart", "New 24hr", "sun-clock"],
+      ["effect", "New Effect", "auto-fix"], ["saved", "Save Current Lights", "content-save-outline"],
+    ]) {
+      const el = document.createElement("button");
+      el.innerHTML = `<ha-icon icon="mdi:${icon}"></ha-icon><span>${label}</span>`;
+      el.addEventListener("click", () => {
+        sheet.close();
+        openSceneEditor(hass, room, { kind, back: () => addSceneSheet(hass, room) });
       });
+      make.append(el);
+    }
+    input.addEventListener("input", fill);
+    fill();
+    hass.callWS({ type: `${DOMAIN}/library`, zone_id: zid }).then((res) => {
+      scenes = Array.isArray(res?.scenes) ? res.scenes : [];
+      fill();
+    }, (err) => toast(errText(err)));
+  }
+
+  // One short form per kind, in a sheet: static, dynamic, smart (24hr), effect, saved, or a built-in
+  // effect's speed. The room's lights preview the scene while it is edited.
+  function openSceneEditor(hass, room, { scene = null, kind = null, back = null } = {}) {
+    new SceneEditor(hass, room, scene, kind, back).open();
+  }
+
+  const mk = (tag, props = {}, ...kids) => {
+    const node = Object.assign(document.createElement(tag), props);
+    node.append(...kids);
+    return node;
+  };
+  const textButton = (label, onclick, color = "var(--primary-color)") => mk("button", {
+    type: "button", textContent: label, onclick,
+    style: `border: 0; background: none; font: inherit; font-weight: 500; font-size: 14px; padding: 8px 12px; border-radius: 18px;
+            cursor: pointer; color: ${color};`,
+  });
+  const NEW_TITLES = { dynamic: "New Dynamic", static: "New Static", smart: "New 24hr", effect: "New Effect", saved: "Save Current Lights" };
+  const EDITOR_CSS = `
+    .f { display: flex; flex-direction: column; gap: 12px; padding: 8px 24px 12px; }
+    .r { display: flex; align-items: center; gap: 10px; min-height: 40px; font-size: 14px; }
+    .r > span { flex: none; width: 84px; color: var(--secondary-text-color); }
+    input, select { font: inherit; font-size: 14px; color: var(--primary-text-color); background: transparent; box-sizing: border-box;
+                    min-width: 0; padding: 8px 10px; border: 1px solid var(--divider-color); border-radius: 8px; }
+    select option { background: var(--card-background-color); }
+    input[type="color"] { flex: none; width: 40px; height: 36px; padding: 2px; cursor: pointer; }
+    input[type="range"] { flex: 1; padding: 0; border: 0; accent-color: var(--primary-color); }
+    .grow { flex: 1; }
+    .slot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .slot .sc { flex: 1 1 130px; }
+    .slot input[type="number"] { width: 72px; }
+    .slot button { border: 0; background: none; padding: 4px; cursor: pointer; color: var(--secondary-text-color); }`;
+
+  class SceneEditor {
+    constructor(hass, room, scene, kind, back) {
+      const zid = String(room.zone_id);
+      const zone = findZone(lastSetup, { zone_id: zid });
+      const own = Boolean(scene && (scene.source === "custom" || scene.kind === "saved"));
+      Object.assign(this, {
+        hass, zid, scene, back, own, copy: Boolean(scene && !own && scene.kind !== "effect"),
+        hasLights: Boolean(zone?.lamps?.length || zone?.light_entity_id), selectEntityId: zone?.select_entity_id || null,
+        lib: [], busy: false, previewed: false, tried: null, timer: null, buttons: [],
+      });
+      const stops = scene ? paletteStopsFromScene(scene) : [];
+      this.kind = !scene ? kind
+        : scene.kind === "effect" ? (own ? "effect" : "speed")
+        : scene.kind === "saved" || scene.kind === "smart" ? scene.kind
+        : scene.kind === "standard" || stops.length <= 1 ? "static" : "dynamic";
+      const name = scene?.name || scene?.key || "";
+      this.f = { name: this.copy ? truncateName(`Copy Of ${name}`) : name };
+      this.title = !scene ? NEW_TITLES[kind] : this.kind === "speed" ? `${name} Speed` : `${this.copy ? "Copy Of" : "Change"} ${name}`;
+      if (this.kind === "static" || this.kind === "dynamic") {
+        this.f.colours = scene ? stops.slice(0, this.kind === "static" ? 1 : 9) : this.kind === "static" ? [defaultStaticColour()] : defaultDynamicStops();
+        this.f.speed = typeof scene?.speed === "number" ? Math.min(1, Math.max(0, scene.speed)) : DEFAULT_SPEED;
+        this.ct = colorTempFromScene(scene);
+      }
+      if (this.kind === "smart") {
+        this.f.slots = scene ? smartSlotsFromScene(scene) : defaultSmartSlots();
+        this.f.transition = typeof scene?.transition === "number" ? Math.max(0, Math.min(1800, Math.round(scene.transition))) : DEFAULT_SMART_TRANSITION;
+      }
     }
 
-    _smartSlotSceneOptions() {
-      const whites = [];
-      const palettes = [];
-      const byKey = new Map();
-      const zone = findZone(lastSetup, { zone_id: this._zoneId });
-      const sources = [
-        this._libraryScenes,
-        shared.data?.zone_scenes?.[this._zoneId] || [],
-        zone?.scenes || [],
-        ...(lastSetup?.zones || []).map((z) => z.scenes || []),
-      ];
-      for (const list of sources) {
-        for (const scene of list || []) {
-          if (!scene?.key || byKey.has(scene.key)) continue;
-          if (scene.kind !== "standard" && scene.kind !== "palette") continue;
-          byKey.set(scene.key, scene);
-          if (scene.kind === "standard") whites.push(scene);
-          else palettes.push(scene);
+    async open() {
+      const { kind, f, scene: s } = this;
+      if (kind === "smart" || kind === "effect") {
+        try {
+          this.lib = (await this.hass.callWS({ type: `${DOMAIN}/library`, zone_id: this.zid }))?.scenes ?? [];
+        } catch (err) {
+          toast(errorText(err));
+          return;
         }
       }
-      return { whites, palettes, byKey };
-    }
-
-    _slotUid(slot) {
-      if (!slot || typeof slot !== "object") return 0;
-      let id = this._smartSlotIds.get(slot);
-      if (!id) {
-        id = ++this._smartSlotUidCounter;
-        this._smartSlotIds.set(slot, id);
-      }
-      return id;
-    }
-
-    _smartControlFocusHint(el) {
-      const container = this.shadowRoot?.querySelector(".smart-slots");
-      if (!el || !container || !container.contains(el)) return null;
-      const card = el.closest?.(".smart-slot");
-      const uid = Number(card?.dataset?.uid);
-      if (!uid) return null;
-      for (const selector of [".slot-kind", ".slot-time", ".slot-offset", ".slot-scene", ".slot-up", ".slot-down", ".slot-remove"]) {
-        if (el.matches?.(selector) || el.classList?.contains(selector.slice(1))) {
-          return { uid, selector, fallback: ".slot-kind" };
+      if (kind === "smart") {
+        const byKey = new Map();
+        for (const sc of [...this.lib, ...(shared.data?.zone_scenes?.[this.zid] ?? [])]) {
+          if ((sc.kind === "standard" || sc.kind === "palette") && !byKey.has(sc.key)) byKey.set(sc.key, sc);
         }
+        this.options = [...byKey.values()].map((sc) => [sc.key, sc.name || sc.key]);
+      }
+      if (kind === "effect") this._initEffect();
+      if (kind === "speed") f.speed = typeof s.speed === "number" ? Math.min(1, Math.max(0, s.speed)) : effectSpeedRange(s).def;
+      this.body = mk("div");
+      const del = this.own && textButton("Delete", () => this.remove(), "var(--error-color, #db4437)");
+      if (del) del.style.marginRight = "auto";
+      this.saveBtn = textButton("Save", () => this.save());
+      this.buttons = [del, textButton("Cancel", () => { this.sheet.close(); this.back?.(); }), this.saveBtn].filter(Boolean);
+      const footer = document.createDocumentFragment();
+      footer.append(...this.buttons);
+      this.sheet = openSheet({ title: this.title, body: this.body, footer });
+      this.sheet.addEventListener("close", () => this.endPreview(true));
+      this.render();
+      this.queuePreview();
+    }
+
+    _initEffect() {
+      const { f, scene: s } = this;
+      this.bases = new Map();
+      for (const sc of this.lib) {
+        if (sc.kind !== "effect" || sc.source === "custom") continue;
+        const base = sc.base || sc.key;
+        if (!this.bases.has(base) || (sc.preset || 1) === 1) this.bases.set(base, sc);
+      }
+      f.base = s?.base || [...this.bases.keys()][0];
+      const src = s ?? this.bases.get(f.base);
+      const ct = colorTempFromScene(src);
+      const rgb = src?.rgb_colors?.[0];
+      const xy = src?.xy_colors?.[0];
+      const bri = Number(src?.brightness?.[0]);
+      this.fx = {
+        white: Boolean(ct), kelvin: ct ? Math.min(CT_MAX_KELVIN, Math.max(CT_MIN_KELVIN, Math.round(ct.kelvin))) : 2700,
+        rgb: Array.isArray(rgb) && rgb.length >= 3 ? rgb.map((c) => Math.max(0, Math.min(255, Math.round(Number(c) || 0)))) : [255, 170, 90],
+        xy: !ct && Array.isArray(xy) && xy.length === 2 ? [xy[0], xy[1]] : null,
+      };
+      f.bri = Number.isFinite(bri) && bri >= 1 ? Math.min(100, Math.round(bri)) : 100;
+      f.speed = typeof s?.speed === "number" ? Math.min(1, Math.max(0, s.speed)) : this.range().def;
+    }
+
+    range() {
+      return effectSpeedRange(this.bases?.get(this.f.base) ?? this.scene);
+    }
+
+    colourPayload() {
+      const { white, kelvin, rgb, xy } = this.fx;
+      if (white) return { kelvin };
+      return xy ? { xy: [...xy] } : { rgb: [...rgb] };
+    }
+
+    // An existing scene keeps its white point; a new one gets it from the first colour, for white-only lamps.
+    colourTemp() {
+      const c = this.f.colours[0];
+      return cloneColorTemp(this.ct) ?? { kelvin: nearestPlanckianKelvin(c.rgb, c.xy), brightness: c.brightness };
+    }
+
+    previewMessage() {
+      const { kind, f, zid } = this;
+      if (kind === "static" || kind === "dynamic") {
+        return { type: `${DOMAIN}/preview_palette`, zone_id: zid, colors: f.colours.map(cloneColourStop), color_temperature: this.colourTemp() };
+      }
+      if (kind === "effect") {
+        return { type: `${DOMAIN}/preview_effect`, zone_id: zid, base: f.base, brightness: f.bri, speed: f.speed, ...this.colourPayload() };
       }
       return null;
     }
 
-    _nextAvailableSmartTime() {
-      const used = new Set(
-        this._smartSlots
-          .filter((s) => isValidFixedSlotTime(s))
-          .map((s) => s.hour * 60 + s.minute),
-      );
-      const fixedMins = [...used].sort((a, b) => a - b);
-      const base = fixedMins.length ? fixedMins[fixedMins.length - 1] : 7 * 60;
-      for (const step of [60, 30, 15, 5, 1]) {
-        for (let offset = step; offset < 1440; offset += step) {
-          const candidate = (base + offset) % 1440;
-          if (!used.has(candidate)) {
-            return { hour: Math.floor(candidate / 60), minute: candidate % 60 };
-          }
-        }
-      }
-      return { hour: 12, minute: 0 };
-    }
-
-    _nominalSmartMinutes(slot) {
-      if (isValidFixedSlotTime(slot)) return slot.hour * 60 + slot.minute;
-      if (slot?.kind === "sunrise") {
-        const off = Number.isFinite(slot.offset_minutes) ? Math.trunc(slot.offset_minutes) : 0;
-        return Math.max(0, Math.min(1439, 360 + off));
-      }
-      if (slot?.kind === "sunset") {
-        const off = Number.isFinite(slot.offset_minutes) ? Math.trunc(slot.offset_minutes) : 0;
-        return Math.max(0, Math.min(1439, 1080 + off));
-      }
-      return 720;
-    }
-
-    _placeFixedSmartSlot(slotIndex, { preferred = null } = {}) {
-      const slot = this._smartSlots[slotIndex];
-      if (!isValidFixedSlotTime(slot)) return false;
-      const remaining = this._smartSlots.filter((_, idx) => idx !== slotIndex);
-      const target = slot.hour * 60 + slot.minute;
-      let lastBefore = -1;
-      let firstAfter = -1;
-      remaining.forEach((other, idx) => {
-        if (!isValidFixedSlotTime(other)) return;
-        const mins = other.hour * 60 + other.minute;
-        if (mins < target) lastBefore = idx;
-        else if (mins > target && firstAfter === -1) firstAfter = idx;
-      });
-      const minIndex = lastBefore === -1 ? 0 : lastBefore + 1;
-      const maxIndex = firstAfter === -1 ? remaining.length : firstAfter;
-      const clampedPreferred = preferred !== null ? Math.min(preferred, remaining.length) : null;
-      let pos = maxIndex;
-      if (clampedPreferred !== null && minIndex <= clampedPreferred && clampedPreferred <= maxIndex) {
-        pos = clampedPreferred;
-      } else {
-        for (let idx = minIndex; idx < maxIndex; idx++) {
-          if (this._nominalSmartMinutes(remaining[idx]) > target) {
-            pos = idx;
-            break;
-          }
-        }
-      }
-      remaining.splice(pos, 0, slot);
-      const changed = remaining.some((item, idx) => item !== this._smartSlots[idx]);
-      if (changed) this._smartSlots = remaining;
-      return changed;
-    }
-
-    _sortFixedSmartSlots() {
-      if (this._smartSlots.some((s) => s.kind === "time" && !isValidFixedSlotTime(s))) {
-        return false;
-      }
-      const leading = [];
-      const groups = [];
-      for (const slot of this._smartSlots) {
-        if (slot.kind === "time") {
-          groups.push([slot]);
-        } else if (groups.length) {
-          groups[groups.length - 1].push(slot);
-        } else {
-          leading.push(slot);
-        }
-      }
-      groups.sort((a, b) => (a[0].hour * 60 + a[0].minute) - (b[0].hour * 60 + b[0].minute));
-      const sorted = [...leading, ...groups.flat()];
-      const changed = sorted.some((slot, idx) => slot !== this._smartSlots[idx]);
-      if (changed) this._smartSlots = sorted;
-      return changed;
-    }
-
-    _canMoveSmartSlot(index, delta) {
-      const target = index + delta;
-      if (target < 0 || target >= this._smartSlots.length) return false;
-      const slot = this._smartSlots[index];
-      const other = this._smartSlots[target];
-      if (slot.kind === "time" && other.kind === "time") return false;
-      return true;
-    }
-
-    _updateSmartSwatch(byKey = null) {
-      if (this._mode !== "smart" || !this._dialog) return;
-      const lookup = byKey || this._smartSlotSceneOptions().byKey;
-      const rgbs = [];
-      for (const slot of this._smartSlots) {
-        const scene = lookup.get(slot.scene_key);
-        const first = scene?.rgb_colors?.find((c) => Array.isArray(c) && c.length >= 3);
-        if (first) rgbs.push(first);
-        if (rgbs.length >= 4) break;
-      }
-      const palette = rgbs.length ? rgbs : [[214, 232, 255], [255, 165, 80]];
-      for (const [name, value] of Object.entries(sceneLook(palette))) {
-        this._dialog.style.setProperty(name, value);
-      }
-    }
-
-    _updateSmartTransitionHint() {
-      const hint = this.shadowRoot?.querySelector(".smart-transition-hint");
-      if (!hint) return;
-      const minGap = smartFixedMinGapSeconds(this._smartSlots);
-      if (minGap === 0) {
-        hint.textContent = "· two slots share a time";
-      } else if (minGap != null && minGap <= 1800) {
-        const maxSec = smartMaxTransition(this._smartSlots);
-        hint.textContent = `· up to ${maxSec} s`;
-      } else {
-        hint.textContent = "· 0–1800 s";
-      }
-    }
-
-    _renderSmartLibraryStatus() {
-      const root = this.shadowRoot;
-      if (!root) return;
-      const box = root.querySelector(".smart-library-status");
-      if (!box) return;
-      const showError = this._libraryStatus === "error";
-      const hadFocus = !showError && root.activeElement && box.contains(root.activeElement);
-      box.hidden = !showError;
-      if (showError) {
-        const msg = box.querySelector(".smart-library-msg");
-        if (msg) {
-          msg.textContent = "Couldn't load all scenes. Showing the ones already in your rooms.";
-        }
-      } else if (hadFocus) {
-        const target = root.querySelector(".smart-slot .slot-kind") || root.querySelector(".smart-add");
-        if (target && !target.disabled && typeof target.focus === "function") {
-          target.focus();
-        }
-      }
-    }
-
-    _allKnownSceneMap() {
-      const known = new Map();
-      const zone = findZone(lastSetup, { zone_id: this._zoneId });
-      for (const list of [
-        this._libraryScenes,
-        shared.data?.zone_scenes?.[this._zoneId] || [],
-        zone?.scenes || [],
-        ...(lastSetup?.zones || []).map((z) => z.scenes || []),
-      ]) {
-        for (const s of list || []) {
-          if (s?.key && !known.has(s.key)) known.set(s.key, s);
-        }
-      }
-      return known;
-    }
-
-    _populateSmartSceneSelect(sceneSelect, sceneKey, whites, palettes, byKey, knownByKey = null) {
-      const children = [];
-      if (whites.length) {
-        const group = document.createElement("optgroup");
-        group.label = "Static";
-        for (const s of whites) {
-          const opt = document.createElement("option");
-          opt.value = s.key;
-          opt.textContent = s.name || s.key;
-          group.appendChild(opt);
-        }
-        children.push(group);
-      }
-      if (palettes.length) {
-        const group = document.createElement("optgroup");
-        group.label = "Dynamic";
-        for (const s of palettes) {
-          const opt = document.createElement("option");
-          opt.value = s.key;
-          opt.textContent = s.name || s.key;
-          group.appendChild(opt);
-        }
-        children.push(group);
-      }
-      if (sceneKey && !byKey.has(sceneKey)) {
-        const known = knownByKey?.get(sceneKey);
-        const fallbackOpt = document.createElement("option");
-        fallbackOpt.value = sceneKey;
-        fallbackOpt.textContent = known
-          ? `${known.name || humanizeSceneKey(sceneKey)} (${known.kind} — choose another)`
-          : humanizeSceneKey(sceneKey);
-        children.push(fallbackOpt);
-      }
-      sceneSelect.replaceChildren(...children);
-      sceneSelect.value = sceneKey;
-    }
-
-    _refreshSmartSceneOptions() {
-      const root = this.shadowRoot;
-      if (!root) return;
-      this._renderSmartLibraryStatus();
-      this._renderSmartQuickstart();
-      const container = root.querySelector(".smart-slots");
-      const cards = container ? [...container.querySelectorAll(".smart-slot")] : [];
-      if (cards.length !== this._smartSlots.length) {
-        this._renderSmart();
-        return;
-      }
-      const { whites, palettes, byKey } = this._smartSlotSceneOptions();
-      const knownByKey = this._allKnownSceneMap();
-      this._smartSlots.forEach((slot, i) => {
-        const sceneSelect = cards[i]?.querySelector(".slot-scene");
-        if (sceneSelect) {
-          this._populateSmartSceneSelect(sceneSelect, slot.scene_key, whites, palettes, byKey, knownByKey);
-        }
-      });
-      this._updateSmartSwatch(byKey);
-    }
-
-    _renderSmartQuickstart() {
-      const root = this.shadowRoot;
-      if (!root) return;
-      const wrap = root.querySelector(".smart-quickstart");
-      const host = root.querySelector(".smart-templates");
-      wrap.hidden = !this._isCreate;
-      if (!this._isCreate) return;
-      const templates = this._smartTemplates();
-      const sig = JSON.stringify(templates.map((t) => [t.key, t.name]));
-      if (this._renderedSmartTemplatesKey === sig && host.children.length === templates.length) {
-        return;
-      }
-      this._renderedSmartTemplatesKey = sig;
-      host.replaceChildren();
-      for (const tpl of templates) {
-        const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "chip";
-        chip.dataset.template = tpl.key;
-        chip.textContent = tpl.name;
-        onActivate(chip, () => {
-          const latest = this._smartTemplates().find((t) => t.key === tpl.key) || tpl;
-          this._smartSlots = latest.slots.map(normalizeSmartSlot);
-          this._smartTransition = latest.transition;
-          const transInput = root.querySelector(".smart-transition");
-          if (transInput) transInput.value = String(this._smartTransition);
-          this._clearError();
-          this._resetDelete();
-          this._renderSmart(false);
-        });
-        host.appendChild(chip);
-      }
-    }
-
-    _renderSmart(focusHint = undefined) {
-      const root = this.shadowRoot;
-      if (!root) return;
-      this._renderSmartQuickstart();
-      this._renderSmartLibraryStatus();
-      const container = root.querySelector(".smart-slots");
-      const targetFocus = focusHint === undefined
-        ? this._smartControlFocusHint(root.activeElement)
-        : (focusHint || null);
-      container.replaceChildren();
-      const { whites, palettes, byKey } = this._smartSlotSceneOptions();
-      const knownByKey = this._allKnownSceneMap();
-
-      this._smartSlots.forEach((slot, i) => {
-        const uid = this._slotUid(slot);
-        const card = document.createElement("div");
-        card.className = "smart-slot";
-        card.dataset.index = String(i);
-        card.dataset.uid = String(uid);
-
-        const top = document.createElement("div");
-        top.className = "smart-slot-top";
-
-        const kindSelect = document.createElement("select");
-        kindSelect.className = "slot-kind";
-        kindSelect.setAttribute("aria-label", `Slot ${i + 1} trigger`);
-        for (const [val, label] of [["time", "At time"], ["sunrise", "Sunrise"], ["sunset", "Sunset"]]) {
-          const opt = document.createElement("option");
-          opt.value = val;
-          opt.textContent = label;
-          kindSelect.appendChild(opt);
-        }
-        kindSelect.value = slot.kind;
-        kindSelect.addEventListener("change", () => {
-          const nextKind = kindSelect.value;
-          const slotId = this._slotUid(slot);
-          if (nextKind === "time") {
-            const nextTime = this._nextAvailableSmartTime();
-            const nextSlot = {
-              kind: "time",
-              scene_key: slot.scene_key,
-              hour: nextTime.hour,
-              minute: nextTime.minute,
-            };
-            this._smartSlotIds.set(nextSlot, slotId);
-            this._smartSlots[i] = nextSlot;
-            this._placeFixedSmartSlot(i);
-          } else {
-            const nextSlot = {
-              kind: nextKind,
-              scene_key: slot.scene_key,
-              offset_minutes: slot.kind === "time" ? 0 : (Number.isFinite(slot.offset_minutes) ? slot.offset_minutes : 0),
-            };
-            this._smartSlotIds.set(nextSlot, slotId);
-            this._smartSlots[i] = nextSlot;
-          }
-          this._clearError();
-          this._resetDelete();
-          this._renderSmart({ uid: slotId, selector: ".slot-kind" });
-        });
-        top.appendChild(kindSelect);
-
-        let solarHint = null;
-        if (slot.kind === "time") {
-          const timeInput = document.createElement("input");
-          timeInput.type = "time";
-          timeInput.className = "slot-time";
-          timeInput.value = isValidFixedSlotTime(slot) ? formatSlotTime(slot.hour, slot.minute) : "";
-          timeInput.setAttribute("aria-label", `Slot ${i + 1} time`);
-          let focusedValue = timeInput.value;
-          const syncSlotTime = () => {
-            if (timeInput.value.trim() === "") {
-              slot.hour = NaN;
-              slot.minute = NaN;
-              this._clearError();
-              this._resetDelete();
-              this._updateSmartTransitionHint();
-              return;
-            }
-            const parsed = parseSlotTime(timeInput.value);
-            if (parsed) {
-              slot.hour = parsed.hour;
-              slot.minute = parsed.minute;
-              this._clearError();
-              this._resetDelete();
-              this._updateSmartTransitionHint();
-            }
-          };
-          timeInput.addEventListener("focus", () => {
-            focusedValue = timeInput.value;
-          });
-          timeInput.addEventListener("input", syncSlotTime);
-          timeInput.addEventListener("change", syncSlotTime);
-          timeInput.addEventListener("blur", (ev) => {
-            const currentValue = timeInput.value;
-            if (currentValue === focusedValue) return;
-            focusedValue = currentValue;
-            if (!isValidFixedSlotTime(slot)) return;
-            const idx = this._smartSlots.indexOf(slot);
-            if (idx < 0) return;
-            const relatedFocus = this._smartControlFocusHint(ev.relatedTarget);
-            if (this._placeFixedSmartSlot(idx, { preferred: idx })) {
-              this._renderSmart(relatedFocus || false);
-            }
-          });
-          top.appendChild(timeInput);
-        } else {
-          const offsetWrap = document.createElement("div");
-          offsetWrap.className = "slot-offset-wrap";
-          const offsetInput = document.createElement("input");
-          offsetInput.type = "number";
-          offsetInput.className = "slot-offset";
-          offsetInput.min = "-720";
-          offsetInput.max = "720";
-          offsetInput.step = "1";
-          offsetInput.value = Number.isFinite(slot.offset_minutes) ? String(slot.offset_minutes) : "";
-          offsetInput.setAttribute("aria-label", `Slot ${i + 1} offset in minutes`);
-          const unit = document.createElement("span");
-          unit.className = "slot-offset-unit";
-          unit.textContent = "min";
-          offsetWrap.append(offsetInput, unit);
-          top.appendChild(offsetWrap);
-
-          solarHint = document.createElement("div");
-          solarHint.className = "slot-offset-hint";
-          solarHint.textContent = formatSolarOffset(slot.kind, slot.offset_minutes);
-
-          offsetInput.addEventListener("input", () => {
-            const raw = offsetInput.value.trim();
-            if (raw === "" || raw === "-") {
-              slot.offset_minutes = NaN;
-            } else if (/^-?\d+$/.test(raw)) {
-              slot.offset_minutes = Number(raw);
-            } else {
-              slot.offset_minutes = NaN;
-            }
-            solarHint.textContent = formatSolarOffset(slot.kind, slot.offset_minutes);
-            this._clearError();
-            this._resetDelete();
-          });
-          offsetInput.addEventListener("change", () => {
-            const raw = offsetInput.value.trim();
-            const parsed = raw !== "" && /^-?\d+$/.test(raw) ? Number(raw) : 0;
-            slot.offset_minutes = Math.max(-720, Math.min(720, parsed));
-            offsetInput.value = String(slot.offset_minutes);
-            solarHint.textContent = formatSolarOffset(slot.kind, slot.offset_minutes);
-          });
-        }
-
-        const actions = document.createElement("div");
-        actions.className = "slot-actions";
-        const slotBtn = (cls, icon, title, ariaLabel, disabled, onClick) => {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = `slot-btn ${cls}`;
-          btn.title = title;
-          btn.setAttribute("aria-label", ariaLabel);
-          btn.disabled = disabled;
-          btn.innerHTML = `<ha-icon icon="${icon}"></ha-icon>`;
-          onActivate(btn, onClick);
-          return btn;
-        };
-        const moveSlot = (dir) => () => {
-          if (!this._canMoveSmartSlot(i, dir)) return;
-          const movedSlot = this._smartSlots[i];
-          const nextIdx = i + dir;
-          [this._smartSlots[nextIdx], this._smartSlots[i]] = [this._smartSlots[i], this._smartSlots[nextIdx]];
-          this._clearError();
-          this._resetDelete();
-          const sameSel = dir < 0 ? ".slot-up" : ".slot-down";
-          const oppSel = dir < 0 ? ".slot-down" : ".slot-up";
-          const nextSel = this._canMoveSmartSlot(nextIdx, dir)
-            ? sameSel
-            : (this._canMoveSmartSlot(nextIdx, -dir) ? oppSel : ".slot-kind");
-          this._renderSmart({ uid: this._slotUid(movedSlot), selector: nextSel, fallback: ".slot-kind" });
-        };
-        actions.append(
-          slotBtn("slot-up", "mdi:arrow-up", "Move slot up", `Move slot ${i + 1} up`, !this._canMoveSmartSlot(i, -1), moveSlot(-1)),
-          slotBtn("slot-down", "mdi:arrow-down", "Move slot down", `Move slot ${i + 1} down`, !this._canMoveSmartSlot(i, 1), moveSlot(1)),
-          slotBtn("slot-remove", "mdi:close", "Remove slot", `Remove slot ${i + 1}`, this._smartSlots.length <= 2, () => {
-            if (this._smartSlots.length <= 2) return;
-            this._smartSlots.splice(i, 1);
-            const neighbor = this._smartSlots[Math.min(i, this._smartSlots.length - 1)];
-            this._clearError();
-            this._resetDelete();
-            const nextSel = this._smartSlots.length > 2 ? ".slot-remove" : ".slot-kind";
-            this._renderSmart(neighbor ? { uid: this._slotUid(neighbor), selector: nextSel, fallback: ".slot-kind" } : false);
-          }),
-        );
-        top.appendChild(actions);
-
-        const bottom = document.createElement("div");
-        bottom.className = "smart-slot-bottom";
-        const sceneSelect = document.createElement("select");
-        sceneSelect.className = "slot-scene";
-        sceneSelect.setAttribute("aria-label", `Slot ${i + 1} scene`);
-        this._populateSmartSceneSelect(sceneSelect, slot.scene_key, whites, palettes, byKey, knownByKey);
-        sceneSelect.addEventListener("change", () => {
-          slot.scene_key = sceneSelect.value;
-          this._clearError();
-          this._resetDelete();
-          this._updateSmartSwatch();
-        });
-        bottom.appendChild(sceneSelect);
-
-        card.appendChild(top);
-        if (solarHint) card.appendChild(solarHint);
-        card.appendChild(bottom);
-        container.appendChild(card);
-      });
-
-      const addBtn = root.querySelector(".smart-add");
-      if (addBtn) addBtn.disabled = this._smartSlots.length >= 24;
-      const transInput = root.querySelector(".smart-transition");
-      if (transInput && root.activeElement !== transInput && Number.isFinite(this._smartTransition)) {
-        transInput.value = String(this._smartTransition);
-      }
-      this._updateSmartTransitionHint();
-      this._updateSmartSwatch(byKey);
-
-      if (targetFocus?.uid) {
-        const card = [...container.children].find((c) => Number(c.dataset?.uid) === targetFocus.uid);
-        if (card) {
-          const primary = targetFocus.selector ? card.querySelector(targetFocus.selector) : null;
-          const fallback = targetFocus.fallback ? card.querySelector(targetFocus.fallback) : null;
-          const targetEl = (primary && !primary.disabled) ? primary : ((fallback && !fallback.disabled) ? fallback : null);
-          if (targetEl && typeof targetEl.focus === "function") {
-            targetEl.focus();
-          }
-        }
-      }
-    }
-
-    _liveLamps() {
-      const states = this._hass?.states || {};
-      const entries = this._lights
-        .map((id) => ({ id, state: states[id] }))
-        .filter((x) => x.state);
-      const onLamps = entries.filter((x) => x.state.state === "on").map(({ id, state }) => {
-        const rgb = Array.isArray(state.attributes?.rgb_color) ? state.attributes.rgb_color : AMBER;
-        const bri = typeof state.attributes?.brightness === "number"
-          ? Math.max(1, Math.round((state.attributes.brightness / 255) * 100))
-          : null;
-        return {
-          id,
-          name: state.attributes?.friendly_name || id,
-          rgb,
-          brightness: bri,
-        };
-      });
-      return { total: entries.length, onLamps };
-    }
-
-    _updateSavedPreview() {
-      const root = this.shadowRoot;
-      const { total, onLamps } = this._liveLamps();
-      const liveRgbs = onLamps.map((l) => l.rgb);
-      const swatchRgbs = (!this._sceneKey || this._replace)
-        ? liveRgbs
-        : (this._existingRgbs.length ? this._existingRgbs : liveRgbs);
-      for (const [name, value] of Object.entries(sceneLook(swatchRgbs))) this._dialog.style.setProperty(name, value);
-
-      const summary = root.querySelector(".live-summary");
-      const container = root.querySelector(".live-lamps");
-      container.replaceChildren();
-      if (!total) {
-        summary.textContent = "No lights found in this zone";
-        return;
-      }
-      if (!onLamps.length) {
-        summary.textContent = `0 of ${total} lights on`;
-        return;
-      }
-      summary.textContent = `${onLamps.length} of ${total} light${total === 1 ? "" : "s"} currently on`;
-      for (const lamp of onLamps) {
-        const chip = document.createElement("span");
-        chip.className = "lamp-chip";
-        const dot = document.createElement("span");
-        dot.className = "lamp-dot";
-        dot.style.background = `rgb(${shownColour(lamp.rgb).join(", ")})`;
-        const label = document.createElement("span");
-        label.textContent = lamp.brightness != null ? `${lamp.name} · ${lamp.brightness}%` : lamp.name;
-        chip.append(dot, label);
-        container.appendChild(chip);
-      }
-    }
-
-    _snapshot() {
-      if (this._mode === "library") {
-        return JSON.stringify([
-          "library",
-          [...this._selectedKeys].sort(),
-          [...this._pendingEffectSpeeds.entries()].sort(),
-          [...this._pendingCustomSpeeds.entries()].sort(),
-          Boolean(this._customEffectEditor),
-        ]);
-      }
-      if (this._mode === "static") {
-        return JSON.stringify(["static", this._name, this._staticColour, this._staticColorTemp, this._applyToAllZones]);
-      }
-      if (this._mode === "dynamic") {
-        return JSON.stringify(["dynamic", this._name, this._colours, this._dynamicColorTemp, this._speed, this._applyToAllZones]);
-      }
-      if (this._mode === "smart") {
-        return JSON.stringify(["smart", this._name, this._smartSlots, this._smartTransition, this._applyToAllZones]);
-      }
-      if (this._mode === "saved") {
-        return JSON.stringify(["saved", this._name, this._replace]);
-      }
-      return "";
-    }
-
-    _mayDiscard() {
-      if (!this._isDirty()) return true;
-      return window.confirm(
-        this._mode === "library"
-          ? "Discard changes?"
-          : "Discard this scene?",
-      );
-    }
-
-    _renderStatic() {
-      const root = this.shadowRoot;
-      if (!root) return;
-      const { rgb, brightness } = this._staticColour;
-      const currentHex = hex(rgb).toLowerCase();
-      const shown = shownColour(rgb);
-      const shownHex = hex(shown);
-      const matchedWhite = QUICK_WHITES.find((w) => w.hex === currentHex);
-      if (this._mode === "static" && this._dialog) {
-        for (const [name, value] of Object.entries(sceneLook([rgb]))) {
-          this._dialog.style.setProperty(name, value);
-        }
-      }
-      const input = root.querySelector(".static-colour-input");
-      if (input) input.value = currentHex;
-      const swatch = root.querySelector(".static-swatch");
-      if (swatch) {
-        swatch.style.background = currentHex;
-        swatch.style.setProperty("--static-glow", `rgba(${shown.join(", ")}, 0.35)`);
-      }
-      const labelEl = root.querySelector(".static-label");
-      if (labelEl) labelEl.textContent = matchedWhite ? matchedWhite.name : "Custom colour";
-      const hexEl = root.querySelector(".static-hex");
-      if (hexEl) hexEl.textContent = currentHex.toUpperCase();
-      const slider = root.querySelector(".static-brightness");
-      if (slider) {
-        slider.value = String(brightness);
-        slider.style.accentColor = shownHex;
-      }
-      const valueEl = root.querySelector(".static-brightness-value");
-      if (valueEl) valueEl.textContent = `${brightness}%`;
-      for (const btn of root.querySelectorAll(".quick-white:not(.ct-preset)")) {
-        const active = btn.dataset.hex === currentHex;
-        btn.classList.toggle("active", active);
-        btn.setAttribute("aria-pressed", String(active));
-      }
-      this._renderColorTemp({ preview: false });
-      this._try();
-    }
-
-    _ctReferenceStop() {
-      return this._mode === "dynamic" ? (this._colours[0] || defaultStaticColour()) : this._staticColour;
-    }
-
-    _activeColorTemp() {
-      return this._mode === "dynamic" ? this._dynamicColorTemp : this._staticColorTemp;
-    }
-
-    _setActiveColorTemp(value) {
-      const next = cloneColorTemp(value);
-      if (this._mode === "dynamic") this._dynamicColorTemp = next;
-      else this._staticColorTemp = next;
-    }
-
-    _renderColorTemp({ preview = false } = {}) {
-      const root = this.shadowRoot;
-      if (!root) return;
-      const ct = this._activeColorTemp();
-      const isCustom = Boolean(ct);
-      for (const pill of root.querySelectorAll(".ct-mode-pill")) {
-        const active = pill.dataset.ctMode === (isCustom ? "custom" : "auto");
-        pill.classList.toggle("active", active);
-        pill.setAttribute("aria-pressed", String(active));
-      }
-      const ref = this._ctReferenceStop();
-      const autoK = nearestPlanckianKelvin(ref.rgb, ref.xy);
-      const autoNote = root.querySelector(".ct-auto-note");
-      if (autoNote) autoNote.hidden = isCustom;
-      const autoDot = root.querySelector(".ct-auto-dot");
-      if (autoDot) autoDot.style.background = hex(kelvinToRgb(autoK));
-      const autoText = root.querySelector(".ct-auto-text");
-      if (autoText) autoText.textContent = `Auto: ~${autoK} K`;
-
-      const controls = root.querySelector(".ct-controls");
-      if (controls) controls.hidden = !isCustom;
-      if (isCustom) {
-        const ctHex = hex(kelvinToRgb(ct.kelvin));
-        const minK = Math.min(CT_MIN_KELVIN, ct.kelvin);
-        const maxK = Math.max(CT_MAX_KELVIN, ct.kelvin);
-        const slider = root.querySelector(".ct-kelvin");
-        if (slider) {
-          slider.min = String(minK);
-          slider.max = String(maxK);
-          slider.value = String(ct.kelvin);
-          slider.style.setProperty("--ct-thumb", ctHex);
-          const pct = (k) => `${(((k - minK) / Math.max(1, maxK - minK)) * 100).toFixed(1)}%`;
-          slider.style.background = minK === CT_MIN_KELVIN && maxK === CT_MAX_KELVIN
-            ? ""
-            : `linear-gradient(to right, #ff7b1c 0%, #ff9933 ${pct(2000)}, #ffc987 ${pct(2990)}, #fff3e0 ${pct(3980)}, #ffffff ${pct(4790)}, #d4e8ff ${pct(5690)}, #a6d1ff ${pct(6500)}, #80bfff 100%)`;
-        }
-        const scaleMin = root.querySelector(".ct-scale-min");
-        if (scaleMin) scaleMin.textContent = `Warm · ${minK} K`;
-        const scaleMax = root.querySelector(".ct-scale-max");
-        if (scaleMax) scaleMax.textContent = `${maxK} K · Cool`;
-        const kDot = root.querySelector(".ct-kelvin-dot");
-        if (kDot) kDot.style.background = ctHex;
-        const kVal = root.querySelector(".ct-kelvin-value");
-        if (kVal) kVal.textContent = `${ct.kelvin} K`;
-        for (const btn of root.querySelectorAll(".ct-preset")) {
-          const active = Math.abs(Number(btn.dataset.kelvin) - ct.kelvin) <= 25;
-          btn.classList.toggle("active", active);
-          btn.setAttribute("aria-pressed", String(active));
-        }
-        const briSlider = root.querySelector(".ct-brightness");
-        if (briSlider) {
-          briSlider.value = String(ct.brightness);
-          briSlider.style.accentColor = ctHex;
-        }
-        const briVal = root.querySelector(".ct-brightness-value");
-        if (briVal) briVal.textContent = `${ct.brightness}%`;
-      }
-      if (preview) this._try();
-    }
-
-    _rows() {
-      const container = this.shadowRoot.querySelector(".colours");
-      container.replaceChildren();
-      this._colours.forEach((colour, i) => {
-        const row = document.createElement("div");
-        row.className = "row";
-        row.innerHTML = `<input type="color"><input type="range" min="1" max="100" step="1"><span class="value"></span>
-          <button type="button" class="remove"><ha-icon icon="mdi:close"></ha-icon></button>`;
-        const [picker, slider] = row.querySelectorAll("input");
-        picker.value = hex(colour.rgb);
-        picker.setAttribute("aria-label", `Colour ${i + 1}`);
-        picker.addEventListener("input", () => {
-          colour.rgb = rgbOf(picker.value);
-          delete colour.xy;
-          this._clearError();
-          this._resetDelete();
-          this._showValues();
-        });
-        slider.setAttribute("aria-label", `Brightness of colour ${i + 1}`);
-        slider.addEventListener("input", () => {
-          colour.brightness = Number(slider.value);
-          this._clearError();
-          this._resetDelete();
-          this._showValues();
-        });
-        const remove = row.querySelector(".remove");
-        remove.setAttribute("aria-label", `Remove colour ${i + 1}`);
-        remove.hidden = this._colours.length <= 2;
-        onActivate(remove, () => {
-          if (this._colours.length <= 2) return;
-          this._colours.splice(i, 1);
-          this._clearError();
-          this._resetDelete();
-          this._rows();
-        });
-        container.appendChild(row);
-      });
-      this.shadowRoot.querySelector(".more").hidden = this._colours.length >= 9;
-      const countEl = this.shadowRoot.querySelector(".palette-count");
-      if (countEl) countEl.textContent = `${this._colours.length} of 9`;
-      if (this._mode === "dynamic") this._showValues();
-    }
-
-    _showValues() {
-      const root = this.shadowRoot;
-      if (this._mode === "dynamic" && this._dialog) {
-        for (const [name, value] of Object.entries(sceneLook(this._colours.map((c) => c.rgb)))) {
-          this._dialog.style.setProperty(name, value);
-        }
-      }
-      root.querySelectorAll(".colours .row").forEach((row, i) => {
-        const { rgb, brightness } = this._colours[i];
-        const slider = row.querySelector('input[type="range"]');
-        slider.value = brightness;
-        slider.style.accentColor = hex(shownColour(rgb));
-        row.querySelector(".value").textContent = `${brightness}%`;
-      });
-      const top = Math.max(...this._colours.map((c) => c.brightness));
-      const all = root.querySelector(".all");
-      if (!this._scaling) all.value = top;
-      root.querySelector(".all-value").textContent = `${this._scaling ? all.value : top}%`;
-      root.querySelector(".speed").value = String(this._speed);
-      root.querySelector(".speed-value").textContent = `${Math.round(this._speed * 100)}%`;
-      this._renderColorTemp({ preview: false });
-      this._try();
-    }
-
-    _serializeColors() {
-      if (this._mode === "static") return [cloneColourStop(this._staticColour)];
-      return this._colours.map(cloneColourStop);
-    }
-
-    _serializeColorTemp() {
-      return cloneColorTemp(this._activeColorTemp());
-    }
-
-    _try() {
-      clearTimeout(this._trial);
-      if ((this._mode !== "static" && this._mode !== "dynamic") || !this._trying || this._sending) {
-        if (!this._trying) this._tried = null;
-        return;
-      }
-      const colors = this._serializeColors();
-      const color_temperature = this._serializeColorTemp();
-      const key = JSON.stringify([colors, color_temperature]);
-      if (key === this._tried) return;
-      this._trial = setTimeout(() => {
-        this._tried = key;
-        this._previewed = true;
-        this._hass.callWS({
-          type: `${DOMAIN}/preview_palette`,
-          zone_id: this._zoneId,
-          colors,
-          color_temperature,
-        })
-          .catch((err) => toast(`Couldn't try the colours on the lights: ${errText(err)}`));
+    queuePreview() {
+      const msg = this.hasLights && this.previewMessage();
+      if (!msg) return;
+      const key = JSON.stringify(msg);
+      if (key === this.tried) return;
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => {
+        this.tried = key;
+        this.previewed = true;
+        this.hass.callWS(msg).catch((err) => toast(errorText(err)));
       }, 300);
     }
 
-    _save() {
-      if (this._mode === "library") {
-        this._saveLibrary();
-        return;
-      }
-      const name = String(this._name || "").trim();
-      if (!name || Array.from(name).length > 50) {
-        this.shadowRoot.querySelector(".error").textContent = name
-          ? "Keep the name to 50 characters."
-          : "Give it a name.";
-        return;
-      }
-      if (this._mode === "smart") {
-        if (this._smartSlots.length < 2 || this._smartSlots.length > 24) {
-          this.shadowRoot.querySelector(".error").textContent = "Use 2 to 24 slots.";
-          return;
-        }
-        if (!this._smartSlots.some((s) => s.kind === "time")) {
-          this.shadowRoot.querySelector(".error").textContent = "Add at least one slot at a set time.";
-          return;
-        }
-        if (this._smartSlots.some((s) => s.kind === "time" && !isValidFixedSlotTime(s))) {
-          this.shadowRoot.querySelector(".error").textContent = "Every timed slot needs a valid time.";
-          return;
-        }
-        if (this._sortFixedSmartSlots()) {
-          this._renderSmart(false);
-        }
-        const seenTimes = new Set();
-        const seenSolar = new Set();
-        const knownScenes = this._allKnownSceneMap();
-        const serializedSlots = [];
-        for (let idx = 0; idx < this._smartSlots.length; idx++) {
-          const slot = this._smartSlots[idx];
-          if (!slot.scene_key) {
-            this.shadowRoot.querySelector(".error").textContent = "Choose a scene for every slot.";
-            return;
-          }
-          const knownScene = knownScenes.get(slot.scene_key);
-          if (knownScene && knownScene.kind !== "standard" && knownScene.kind !== "palette") {
-            this.shadowRoot.querySelector(".error").textContent =
-              `Slot ${idx + 1}: "${knownScene.name || slot.scene_key}" can't be used in a 24hr scene. Pick a static or dynamic scene.`;
-            return;
-          }
-          if (slot.kind === "time") {
-            const mins = slot.hour * 60 + slot.minute;
-            if (seenTimes.has(mins)) {
-              this.shadowRoot.querySelector(".error").textContent = `Two slots start at ${formatSlotTime(slot.hour, slot.minute)}.`;
-              return;
-            }
-            seenTimes.add(mins);
-            serializedSlots.push({
-              kind: "time",
-              scene_key: slot.scene_key,
-              hour: slot.hour,
-              minute: slot.minute,
-            });
-          } else {
-            if (!Number.isInteger(slot.offset_minutes) || slot.offset_minutes < -720 || slot.offset_minutes > 720) {
-              this.shadowRoot.querySelector(".error").textContent = "Offset must be −720 to 720 minutes.";
-              return;
-            }
-            const solarKey = `${slot.kind}:${slot.offset_minutes}`;
-            if (seenSolar.has(solarKey)) {
-              this.shadowRoot.querySelector(".error").textContent =
-                `Two slots start at ${formatSolarOffset(slot.kind, slot.offset_minutes)}.`;
-              return;
-            }
-            seenSolar.add(solarKey);
-            serializedSlots.push({
-              kind: slot.kind,
-              scene_key: slot.scene_key,
-              offset_minutes: slot.offset_minutes,
-            });
-          }
-        }
-        const transition = this._smartTransition;
-        if (!Number.isInteger(transition) || transition < 0 || transition > 1800) {
-          this.shadowRoot.querySelector(".error").textContent = "Fade must be 0–1800 s.";
-          return;
-        }
-        const minGap = smartFixedMinGapSeconds(serializedSlots);
-        if (minGap != null && transition >= minGap) {
-          this.shadowRoot.querySelector(".error").textContent = `Fade must be under ${minGap} s (max ${Math.max(0, minGap - 1)} s).`;
-          return;
-        }
-        const message = {
-          type: `${DOMAIN}/save_smart_scene`,
-          zone_id: this._zoneId,
-          ...(this._smartKey ? { scene_key: this._smartKey } : {}),
-          name,
-          slots: serializedSlots,
-          transition,
-          apply_to_all_zones: Boolean(this._applyToAllZones),
-        };
-        this._send(message);
-        return;
-      }
-      if (this._mode === "saved") {
-        const message = { type: `${DOMAIN}/save_captured_scene`, zone_id: this._zoneId, name };
-        if (this._sceneKey) {
-          message.scene_key = this._sceneKey;
-          message.replace = Boolean(this._replace);
-        }
-        this._send(message);
-        return;
-      }
-      const colors = this._serializeColors();
-      const message = {
-        type: `${DOMAIN}/save_palette`,
-        zone_id: this._zoneId,
-        name,
-        colors,
-        color_temperature: this._serializeColorTemp(),
-        speed: this._mode === "static" ? DEFAULT_SPEED : this._speed,
-        apply_to_all_zones: Boolean(this._applyToAllZones),
-      };
-      if (this._paletteId) message.palette_id = this._paletteId;
-      this._send(message);
+    endPreview(restore) {
+      clearTimeout(this.timer);
+      if (!this.previewed) return Promise.resolve();
+      this.previewed = false;
+      return this.hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this.zid, restore }).catch((err) => toast(errorText(err)));
     }
 
-    async _activateSavedPalette(paletteId, name) {
-      let entityId = this._paletteId ? this._sceneEntityId : null;
-      if (!entityId && paletteId) {
-        const synced = await waitForZoneScene(this._zoneId, paletteId, 1500);
-        entityId = synced?.scene_entity_id || null;
+    sync() {
+      for (const b of this.buttons) b.disabled = this.busy;
+      if (this.kind !== "speed" && !this.f.name.trim()) this.saveBtn.disabled = true;
+    }
+
+    render() {
+      const { f, kind } = this;
+      const row = (label, ...kids) => mk("label", { className: "r" }, mk("span", { textContent: label }), ...kids);
+      const slider = (value, oninput, min = 0) => mk("input", { type: "range", min, max: 100, step: 1, value, oninput: (e) => oninput(Number(e.target.value)) });
+      const select = (items, value, onchange, className = "") => mk("select", { className, onchange: (e) => onchange(e.target.value) },
+        ...items.map(([v, label]) => mk("option", { value: v, textContent: label, selected: v === value })));
+      const rows = [];
+      if (kind !== "speed") {
+        rows.push(row("Name", mk("input", { className: "grow", value: f.name, maxLength: 50, autocomplete: "off",
+          oninput: (e) => { f.name = e.target.value; this.saveBtn.disabled = this.busy || !f.name.trim(); } })));
       }
-      try {
-        if (entityId) {
-          await this._hass.callService("scene", "turn_on", {}, { entity_id: entityId });
-        } else if (this._selectEntityId) {
-          await this._hass.callService("select", "select_option", { option: name }, { entity_id: this._selectEntityId });
-        }
-      } catch (err) {
-        toast(`Saved, but couldn't start the scene: ${errText(err)}`);
+      if (kind === "static" || kind === "dynamic") {
+        rows.push(row(f.colours.length > 1 ? "Colours" : "Colour", ...f.colours.map((c, i) => mk("input", {
+          type: "color", value: hex(c.rgb), ariaLabel: `Colour ${i + 1}`,
+          oninput: (e) => { c.rgb = rgbOf(e.target.value); delete c.xy; this.queuePreview(); },
+        }))));
+        rows.push(kind === "static"
+          ? row("Brightness", slider(f.colours[0].brightness, (v) => { f.colours[0].brightness = v; this.queuePreview(); }, 1))
+          : row("Speed", slider(Math.round(f.speed * 100), (v) => { f.speed = v / 100; })));
+      }
+      if (kind === "effect") {
+        const fx = this.fx;
+        rows.push(row("Effect", select([...this.bases].map(([base, sc]) => [base, sc.name || base]), f.base, (base) => {
+          f.base = base;
+          f.speed = this.range().def;
+          if (!this.scene) f.bri = Number(this.bases.get(base)?.brightness?.[0]) || 100;
+          this.render();
+          this.queuePreview();
+        }, "grow")));
+        rows.push(row("Colour", mk("input", {
+          type: "color", value: hex(fx.white ? kelvinToRgb(fx.kelvin) : fx.rgb), ariaLabel: "Colour",
+          oninput: (e) => { Object.assign(fx, { white: false, xy: null, rgb: rgbOf(e.target.value) }); this.queuePreview(); },
+        })));
+      }
+      if (kind === "effect" || kind === "speed") {
+        const range = this.range();
+        rows.push(row("Speed", slider(speedToSliderPct(f.speed, range), (pct) => { f.speed = sliderPctToSpeed(pct, range); this.queuePreview(); })));
+      }
+      if (kind === "saved" && this.scene) {
+        rows.push(mk("div", {}, textButton("Update To Current Lights", () => this.send({
+          type: `${DOMAIN}/save_captured_scene`, zone_id: this.zid, scene_key: this.scene.key, name: f.name.trim() || this.scene.name, replace: true,
+        }))));
+      }
+      if (kind === "smart") this._renderSlots(rows, select);
+      this.body.replaceChildren(mk("style", { textContent: EDITOR_CSS }), mk("div", { className: "f" }, ...rows));
+      this.sync();
+    }
+
+    _renderSlots(rows, select) {
+      const { slots } = this.f;
+      rows.push(mk("div", { className: "r" }, mk("span", { textContent: "Times" })));
+      slots.forEach((slot, i) => {
+        const items = this.options.some(([key]) => key === slot.scene_key) ? this.options : [...this.options, [slot.scene_key, slot.scene_key]];
+        const when = select([["time", "Clock"], ["sunrise", "Sunrise"], ["sunset", "Sunset"]], slot.kind, (kind) => {
+          slots[i] = normalizeSmartSlot({ hour: 12, ...slot, kind });
+          this.render();
+        });
+        const at = slot.kind === "time"
+          ? mk("input", { type: "time", value: formatSlotTime(slot.hour, slot.minute), ariaLabel: "Time", oninput: (e) => {
+            const t = parseSlotTime(e.target.value);
+            if (t) Object.assign(slot, t);
+          } })
+          : [mk("input", { type: "number", step: 5, min: -720, max: 720, value: slot.offset_minutes, ariaLabel: "Offset In Minutes",
+            oninput: (e) => { slot.offset_minutes = Math.max(-720, Math.min(720, Math.trunc(Number(e.target.value) || 0))); } }),
+          mk("span", { textContent: "min" })];
+        rows.push(mk("div", { className: "slot" }, when, ...[at].flat(),
+          select(items, slot.scene_key, (key) => { slot.scene_key = key; }, "sc"),
+          ...(slots.length > 2 ? [mk("button", { type: "button", title: "Remove Time", ariaLabel: "Remove Time",
+            innerHTML: `<ha-icon icon="mdi:close"></ha-icon>`, onclick: () => { slots.splice(i, 1); this.render(); } })] : [])));
+      });
+      if (slots.length < 24) {
+        rows.push(mk("div", {}, textButton("Add Time", () => {
+          const used = new Set(slots.filter(isValidFixedSlotTime).map((s) => s.hour));
+          let hour = 12;
+          while (used.has(hour) && used.size < 24) hour = (hour + 1) % 24;
+          slots.push({ kind: "time", scene_key: this.options[0]?.[0] ?? "relax", hour, minute: 0 });
+          this.render();
+        })));
       }
     }
 
-    async _saveLibrary() {
-      if (this._sending) return;
-      if (this._libraryStatus === "loading") {
-        this.shadowRoot.querySelector(".error").textContent = "Still loading…";
-        return;
+    save() {
+      const { f, kind, scene: s, zid } = this;
+      const common = { zone_id: zid, name: f.name.trim() };
+      const replaces = this.copy ? { replaces: s.key } : {};
+      if (kind === "static" || kind === "dynamic") {
+        return this.send({
+          type: `${DOMAIN}/save_palette`, ...common, colors: f.colours.map(cloneColourStop), color_temperature: this.colourTemp(),
+          speed: kind === "static" ? DEFAULT_SPEED : f.speed, ...(this.own ? { palette_id: s.key } : {}), ...replaces,
+        }, true);
       }
-      if (this._libraryStatus !== "ready") {
-        this.shadowRoot.querySelector(".error").textContent = "Couldn't load scenes. Try again.";
-        return;
+      if (kind === "smart") {
+        const nominal = (slot) => (slot.kind === "time" ? slot.hour * 60 + slot.minute : (slot.kind === "sunrise" ? 360 : 1080) + slot.offset_minutes);
+        const slots = f.slots.map(normalizeSmartSlot).sort((a, b) => nominal(a) - nominal(b));
+        const gap = smartFixedMinGapSeconds(slots);
+        return this.send({
+          type: `${DOMAIN}/save_smart_scene`, ...common, slots, transition: gap == null ? f.transition : Math.min(f.transition, Math.max(0, gap - 1)),
+          ...(this.own ? { scene_key: s.key } : {}), ...replaces,
+        });
       }
-      if (this._customEffectEditor) {
-        if (!window.confirm("Save room scenes and discard the open custom effect?")) return;
-        await this._closeCustomEffectEditor({ restore: true });
+      if (kind === "saved") return this.send({ type: `${DOMAIN}/save_captured_scene`, ...common, ...(s ? { scene_key: s.key } : {}) });
+      if (kind === "speed") {
+        const live = activeZoneScene(this.hass, zid, this.selectEntityId)?.key === s.key;
+        return this.send({ type: `${DOMAIN}/save_effect_settings`, zone_id: zid, effect_key: s.key, speed: f.speed, apply: this.hasLights && live });
       }
-      if (!this._isLibraryDirty()) {
-        this._dialog.close();
-        return;
-      }
-      this._sending = true;
-      this._clearError();
-      const buttons = this.shadowRoot.querySelectorAll(".save, .cancel, .tab");
-      for (const b of buttons) b.disabled = true;
-      let reloadOnUnknown = false;
+      return this.send({
+        type: `${DOMAIN}/save_custom_effect`, ...common, ...(s ? { effect_key: s.key } : {}), base: f.base, brightness: f.bri, speed: f.speed,
+        ...this.colourPayload(),
+      }, true);
+    }
+
+    async remove() {
+      const s = this.scene;
+      if (!(await confirmAction(`Delete ${s.name || s.key}?`, "Delete"))) return;
+      const [cmd, field] = { saved: ["delete_captured_scene", "scene_key"], smart: ["delete_smart_scene", "scene_key"],
+        effect: ["delete_custom_effect", "effect_key"] }[s.kind] ?? ["delete_palette", "palette_id"];
+      this.send({ type: `${DOMAIN}/${cmd}`, zone_id: this.zid, [field]: s.key });
+    }
+
+    // Sends one command. On a failure the editor stays open and the message goes to a toast.
+    async send(msg, startScene = false) {
+      if (this.busy) return;
+      this.busy = true;
+      clearTimeout(this.timer);
+      this.sync();
       try {
-        const before = [...this._initialLibraryKeys].sort();
-        const after = [...this._selectedKeys].sort();
-        const keysChanged = before.length !== after.length || before.some((k, i) => k !== after[i]);
-        if (keysChanged) {
-          const libraryOrder = this._libraryScenes.map((s) => s.key);
-          const scenes = libraryOrder.filter((k) => this._selectedKeys.has(k));
-          try {
-            await this._hass.callWS({ type: `${DOMAIN}/set_zone_scenes`, zone_id: this._zoneId, scenes });
-          } catch (err) {
-            if (err?.code === "unknown_scene") reloadOnUnknown = true;
-            throw err;
-          }
-          this._initialLibraryKeys = new Set(this._selectedKeys);
+        const res = await this.hass.callWS(msg);
+        if (startScene && this.previewed) {
+          await this.endPreview(false);
+          await this.start(res?.palette_id ?? res?.effect_key ?? this.scene?.key, msg.name);
         }
-        const activeNow = activeZoneScene(this._hass, this._zoneId, this._selectEntityId);
-        for (const [effectKey, speed] of [...this._pendingEffectSpeeds.entries()]) {
-          if (!this._selectedKeys.has(effectKey)) {
-            this._pendingEffectSpeeds.delete(effectKey);
-            continue;
-          }
-          await this._hass.callWS({
-            type: `${DOMAIN}/save_effect_settings`,
-            zone_id: this._zoneId,
-            effect_key: effectKey,
-            speed,
-            apply: Boolean(this._hasLights && activeNow?.key === effectKey),
-          });
-          this._pendingEffectSpeeds.delete(effectKey);
-        }
-        for (const [effectKey, speed] of [...this._pendingCustomSpeeds.entries()]) {
-          const scene = this._libraryScenes.find((s) => s.key === effectKey && s.kind === "effect" && s.source === "custom");
-          if (!scene) {
-            this._pendingCustomSpeeds.delete(effectKey);
-            continue;
-          }
-          const ct = colorTempFromScene(scene);
-          const colorPayload = ct
-            ? { kelvin: Math.min(CT_MAX_KELVIN, Math.max(CT_MIN_KELVIN, Math.round(ct.kelvin))) }
-            : (Array.isArray(scene.xy_colors?.[0]) && scene.xy_colors[0].length === 2
-              ? { xy: [scene.xy_colors[0][0], scene.xy_colors[0][1]] }
-              : { rgb: scene.rgb_colors?.[0] || [255, 170, 90] });
-          const brightness = Math.min(100, Math.max(1, Math.round(Number(scene.brightness?.[0]) || 100)));
-          await this._hass.callWS({
-            type: `${DOMAIN}/save_custom_effect`,
-            zone_id: this._zoneId,
-            effect_key: effectKey,
-            base: this._effectSceneBase(scene),
-            name: scene.name || effectKey,
-            brightness,
-            speed,
-            ...colorPayload,
-          });
-          this._pendingCustomSpeeds.delete(effectKey);
-        }
-        this._saved = true;
-        this._dialog.close();
+        this.sheet.close();
       } catch (err) {
-        this.shadowRoot.querySelector(".error").textContent = editorErrorText(err);
-        if (reloadOnUnknown) this._loadLibrary();
-      } finally {
-        this._sending = false;
-        for (const b of buttons) b.disabled = false;
+        toast(errorText(err));
+        this.busy = false;
+        this.sync();
       }
     }
 
-    async _send(message) {
-      if (this._sending) return;
-      this._sending = true;
-      this._clearError();
-      clearTimeout(this._trial);
-      const buttons = this.shadowRoot.querySelectorAll(
-        ".save, .delete, .cancel, .tab, .new-kind-bar .split-pill, .library-selected-chip, .static-colour-input, .static-brightness, .quick-white, .ct-mode-pill, .ct-kelvin, .ct-brightness, .copy-scene, .smart-add, .smart-library-retry, .smart-templates .chip, .smart-transition, .smart-slots input, .smart-slots select, .smart-slots button, .apply-all input",
-      );
-      for (const b of buttons) b.disabled = true;
-      let sentOk = false;
+    // After saving while previewing, the scene keeps running on the lights.
+    async start(key, name) {
+      const entityId = (await waitForZoneScene(this.zid, key, 1500))?.scene_entity_id;
       try {
-        if (message.type === `${DOMAIN}/save_captured_scene` && this._endingPreview) {
-          await this._endingPreview;
-        }
-        const result = await this._hass.callWS(message);
-        if (message.type === `${DOMAIN}/save_palette`) {
-          this._saved = true;
-          if (this._previewed) {
-            this._previewed = false;
-            await this._hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this._zoneId, restore: false }).catch(() => {});
-          }
-          if (this._trying) {
-            await this._activateSavedPalette(result?.palette_id || this._paletteId, message.name);
-          }
-        } else if (
-          message.type === `${DOMAIN}/save_smart_scene`
-          || message.type === `${DOMAIN}/save_captured_scene`
-          || message.type === `${DOMAIN}/set_zone_scenes`
-        ) {
-          this._saved = true;
-        }
-        this._dialog.close();
-        sentOk = true;
+        if (entityId) await this.hass.callService("scene", "turn_on", {}, { entity_id: entityId });
+        else if (this.selectEntityId) await this.hass.callService("select", "select_option", { option: name }, { entity_id: this.selectEntityId });
       } catch (err) {
-        this._resetDelete();
-        this.shadowRoot.querySelector(".error").textContent = editorErrorText(err);
-        if (message.type === `${DOMAIN}/set_zone_scenes` && err?.code === "unknown_scene") {
-          this._loadLibrary();
-        }
-      } finally {
-        this._sending = false;
-        for (const b of buttons) b.disabled = false;
-        if (this._mode === "smart") this._renderSmart(false);
-        if (!sentOk && !this.shadowRoot.activeElement) {
-          const saveBtn = this.shadowRoot.querySelector(".save");
-          if (saveBtn && !saveBtn.disabled && typeof saveBtn.focus === "function") {
-            saveBtn.focus();
-          }
-        }
+        toast(errorText(err));
       }
     }
   }
 
   // ---- Light card, for any dashboard ---------------------------------------
+
+  // ---- Room page -----------------------------------------------------------
+
+  // One room: its header, scenes, lights and accessories. With `light` set it
+  // shows that lamp's page instead: the lamp's header and the same scenes
+  // started on that lamp alone.
+  class ZhaScenesRoom extends ZhaScenesCard {
+    _validate(config) {
+      if (config?.zone_id == null || config.zone_id === "") throw new Error("zone_id is required");
+    }
+
+    getCardSize() {
+      return 8;
+    }
+
+    get light() {
+      return this._light ?? null;
+    }
+
+    set light(entityId) {
+      this._light = entityId || null;
+      if (this._zone) this._show();
+    }
+
+    set hass(hass) {
+      const first = !this._hass;
+      this._hass = hass;
+      if (first && this._config) this._start();
+      for (const child of this._children || []) child.hass = hass;
+    }
+
+    connectedCallback() {
+      this._ro?.observe(this._body);
+      if (this._hass && this._config) watchShared(this._hass, this);
+    }
+
+    disconnectedCallback() {
+      shared.cards.delete(this);
+      this._ro?.disconnect();
+    }
+
+    _start() {
+      watchShared(this._hass, this);
+      this._load();
+    }
+
+    async _load() {
+      const token = (this._token = {});
+      const setup = lastSetup || await loadSetup(this._hass).catch(() => null);
+      const zone = token === this._token && findZone(setup, this._config);
+      if (!zone) return;
+      this._zone = zone;
+      this._display = zoneDisplay(zone, areaCounts(setup.zones));
+      this._show();
+    }
+
+    _render() {
+      this._children = [];
+      this._strips = [];
+      this._rows = [];
+      this._zone = null;
+      this._scroll = this._scroll || new Map();
+      this._root.innerHTML = `
+        <style>
+          ${FOCUS_CSS}
+          ${STRIP_CSS}
+          :host { display: block; --pad: var(--zha-scenes-pad, 16px); }
+          .body { padding: 0 var(--pad) 32px; }
+          [hidden] { display: none !important; }
+          .head { display: flex; align-items: center; gap: 2px; margin: 20px 0 4px; min-height: 36px; }
+          .head h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 500; color: var(--primary-text-color); }
+          .manage { border: 0; background: none; font: inherit; font-size: 14px; font-weight: 500; padding: 8px 12px; border-radius: 18px;
+                    cursor: pointer; color: var(--primary-color); }
+          .sw { position: relative; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;
+                padding: 10px; border-radius: 14px; border: 1px solid var(--divider-color); text-align: left; cursor: pointer;
+                background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color); font: inherit; }
+          .sw .si { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; --mdc-icon-size: 18px;
+                    background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.05); color: var(--secondary-text-color); }
+          .sw .swn { font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+        </style>
+        <div class="body"></div>`;
+      this._body = this._root.querySelector(".body");
+      this._body.addEventListener("zha-scenes-open-light", (ev) => {
+        ev.stopPropagation();
+        this.light = ev.detail.entity_id;
+      });
+      this._ro?.disconnect();
+      this._ro = new ResizeObserver(() => {
+        const pad = parseFloat(getComputedStyle(this._body).paddingLeft) || 0;
+        this._width = this._body.clientWidth - pad;
+        this._size();
+      });
+      if (this.isConnected) this._ro.observe(this._body);
+      if (this._hass) this._start();
+    }
+
+    _card(config) {
+      const card = document.createElement(config.type.replace(/^custom:/, ""));
+      card.setConfig(config);
+      if (this._hass) card.hass = this._hass;
+      this._children.push(card);
+      return card;
+    }
+
+    _forget(card) {
+      this._children = this._children.filter((c) => c !== card);
+    }
+
+    _section(title, content) {
+      const section = document.createElement("section");
+      section.innerHTML = `<div class="head"><h2></h2><span class="slot"></span></div>`;
+      section.querySelector("h2").textContent = title;
+      section.append(content);
+      return section;
+    }
+
+    _size() {
+      if (!(this._width > 0)) return;
+      const { cw, rh } = stripSizes(this._width);
+      for (const strip of this._strips) strip.size(this._width);
+      for (const row of this._rows) {
+        row.style.setProperty("--cw", `${cw}px`);
+        row.style.setProperty("--rh", `${rh + 6}px`);
+      }
+    }
+
+    _show() {
+      this._children = [];
+      this._strips = [];
+      this._rows = [];
+      this._acc = null;
+      this._body.replaceChildren();
+      const zone = this._zone;
+      const lamps = Array.isArray(zone.lamps) ? zone.lamps : [];
+      const lamp = lamps.find((l) => l.entity_id === this._light);
+      this._light = lamp ? this._light : null;
+      const zid = String(zone.zone_id);
+      const scenesAt = (target, key) => {
+        const strip = new SceneStrip(this, { zoneId: zid, roomName: this._display.name, selectEntityId: zone.select_entity_id, roomLight: zone.light_entity_id, dynamicSwitch: zone.dynamic_switch_entity_id || null, target, admin: Boolean(this._hass?.user?.is_admin) });
+        strip.restoreScroll(this._scroll, key);
+        this._strips.push(strip);
+        this._scenes = this._section("Scenes", strip.grid);
+        // An admin's Manage button, on a room's page only.
+        if (strip.admin && target.kind === "room") {
+          const manage = document.createElement("button");
+          manage.className = "manage";
+          manage.textContent = "Manage";
+          manage.addEventListener("click", () => {
+            strip.setEditing(!strip.editing);
+            manage.textContent = strip.editing ? "Done" : "Manage";
+          });
+          this._scenes.querySelector(".slot").append(manage);
+        }
+        return this._scenes;
+      };
+
+      if (lamp) {
+        const header = this._card({
+          type: "custom:zha-scenes-light-bar",
+          entity: lamp.entity_id,
+          ...(lamp.name ? { name: lamp.name } : {}),
+          back: true,
+          has_signify: Boolean(lamp.signify),
+          member_meta: { [lamp.entity_id]: { signify: Boolean(lamp.signify), dimmable: lamp.kind !== "on_off" } },
+        });
+        header.addEventListener("zha-scenes-back", (ev) => {
+          ev.stopPropagation();
+          this.light = null;
+        });
+        this._body.append(header, scenesAt({ kind: "lamp", entity_id: lamp.entity_id }, `L:${zid}:${lamp.entity_id}`));
+      } else {
+        this._body.append(
+          this._card({ ...zoneHead(zone, this._display), ...(this._config.back ? { back: true } : {}) }),
+          scenesAt({ kind: "room" }, `R:${zid}`),
+        );
+        if (lamps.length > 1) {
+          const row = this._row();
+          for (const l of lamps) {
+            row.append(this._card({
+              type: "custom:zha-scenes-light-tile",
+              entity: l.entity_id,
+              ...(l.name ? { name: l.name } : {}),
+              has_signify: Boolean(l.signify),
+              member_meta: { [l.entity_id]: { signify: Boolean(l.signify), dimmable: l.kind !== "on_off" } },
+            }));
+          }
+          this._body.append(this._section("Lights", row));
+        }
+        const row = this._row();
+        this._acc = { section: this._section("Accessories", row), row, key: null, cards: [] };
+        this._body.append(this._acc.section);
+      }
+      this._sharedChanged();
+      this._size();
+    }
+
+    // A one-row strip for lights and accessories.
+    _row() {
+      const row = document.createElement("div");
+      row.className = "strip";
+      freeScroll(row);
+      this._rows.push(row);
+      return row;
+    }
+
+    _sharedChanged() {
+      const zone = this._zone;
+      if (!zone || !this._body) return;
+      const zid = String(zone.zone_id);
+      const [strip] = this._strips;
+      strip.sync(shared.data?.zone_scenes?.[zid] ?? zone.scenes, shared.data?.layouts?.[zid]);
+      // An admin keeps the section (and its Manage button) even with no scenes showing.
+      this._scenes.hidden = !strip.count && !(strip.admin && !this._light);
+      if (this._acc) this._syncAccessories();
+      for (const child of this._children) child.refreshShared?.();
+    }
+
+    _syncAccessories() {
+      const zone = this._zone;
+      const zid = String(zone.zone_id);
+      const switches = (shared.data?.switches ?? []).filter((sw) => zone.umbrella || (sw.zone_ids ?? []).map(String).includes(zid));
+      const plugs = zone.plugs ?? [];
+      const acc = this._acc;
+      const key = JSON.stringify([switches, plugs]);
+      if (key === acc.key) return;
+      acc.key = key;
+      for (const card of acc.cards) this._forget(card);
+      acc.cards = plugs.map((plug) => this._card({
+        type: "custom:zha-scenes-light-tile",
+        entity: plug.entity_id,
+        ...(plug.name ? { name: plug.name } : {}),
+        plug: true,
+      }));
+      acc.row.replaceChildren(
+        ...switches.map((sw) => {
+          const tile = document.createElement("button");
+          tile.className = "sw";
+          tile.innerHTML = `<span class="si"><ha-icon></ha-icon></span><span class="swn"></span>`;
+          tile.querySelector("ha-icon").setAttribute("icon", sw.kind === "tap_dial" ? "mdi:knob" : "mdi:light-switch");
+          tile.querySelector(".swn").textContent = sw.name;
+          tile.addEventListener("click", () => this._openSwitch(sw));
+          return tile;
+        }),
+        ...acc.cards,
+      );
+      acc.section.hidden = !acc.row.children.length;
+    }
+
+    // A read-only panel: the scenes a switch's buttons run.
+    _openSwitch(sw) {
+      const body = document.createElement("div");
+      body.style.cssText = "padding: 8px 24px";
+      body.innerHTML = `<div style="font-size: 14px; font-weight: 500; color: var(--secondary-text-color);"></div>
+        <ol style="list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px;"></ol>`;
+      body.firstElementChild.textContent = sw.kind === "tap_dial" ? "Buttons" : "Steps Through";
+      (sw.scenes ?? []).forEach((item, i) => {
+        const full = item && shared.data?.zone_scenes?.[item.zone_id]?.find((s) => s.key === item.key);
+        const wash = full ? sceneLook(sceneColours(full, String(item.zone_id)), { raw: full.kind === "effect" })["--wash"] : "none";
+        const li = document.createElement("li");
+        li.style.cssText = "display: flex; align-items: center; gap: 12px; font-size: 14px;";
+        li.innerHTML = `<span style="width: 20px; color: var(--secondary-text-color);">${i + 1}</span>
+          <span style="width: 28px; height: 28px; border-radius: 8px; flex: none; box-shadow: inset 0 0 0 1px var(--divider-color);
+            background: ${wash}, var(--card-background-color);"></span><span></span>`;
+        li.lastElementChild.textContent = item?.name || "Empty";
+        body.lastElementChild.append(li);
+      });
+      const footer = document.createDocumentFragment();
+      const button = (label, onClick, extra = "") => {
+        const btn = document.createElement("button");
+        btn.style.cssText = `border: 0; background: none; font: inherit; font-weight: 500; font-size: 14px; padding: 8px 12px;
+          border-radius: 18px; cursor: pointer; color: var(--primary-color); ${extra}`;
+        btn.textContent = label;
+        btn.addEventListener("click", onClick);
+        return btn;
+      };
+      let sheet = null;
+      if (this._hass?.user?.is_admin && sw.config_id) {
+        const pencil = button("", () => { sheet.close(); openHaEditor("automation", sw.config_id); }, "margin-right: auto; display: grid; place-items: center;");
+        pencil.innerHTML = `<ha-icon icon="mdi:pencil"></ha-icon>`;
+        pencil.title = "Edit In Home Assistant";
+        pencil.setAttribute("aria-label", pencil.title);
+        footer.append(pencil);
+      }
+      footer.append(button("Close", () => sheet.close()));
+      sheet = openSheet({ title: sw.name, body, footer });
+    }
+  }
+
+  // The overview's tile look, shared by room and routine tiles.
+  const TILE_CSS = `
+    .tl { display: flex; align-items: center; gap: 12px; box-sizing: border-box; height: 62px; padding: 0 12px; min-width: 0;
+          border-radius: 12px; border: 1px solid var(--divider-color); cursor: pointer;
+          background: var(--ha-card-background, var(--card-background-color, #fff));
+          user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+    .tl.unavailable { opacity: 0.5; }
+    .light { width: 40px; height: 40px; cursor: pointer; }
+    .name { min-width: 0; font-size: 14px; font-weight: 500; color: var(--primary-text-color);
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }`;
+
+  // A room's tile in the overview: its icon switches the room, a tap opens it.
+  // When on, it carries a faint tint of the running scene's colours (or, with
+  // none running, of the lit lights). The app marks the open room with `sel`.
+  class ZhaScenesRoomTile extends ZhaScenesLightBar {
+    _render() {
+      this._clearDragged();
+      this._propBase = null;
+      this._root.innerHTML = `
+        <style>
+          ${CIRCLE_CSS}
+          ${FOCUS_CSS}
+          ${TILE_CSS}
+          :host { display: block; --light-rgb: ${AMBER}; }
+          .tl.on { background: var(--tint), var(--ha-card-background, var(--card-background-color, #fff)); }
+          :host([sel]) .tl { border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
+          .tl.on .light { background: color-mix(in srgb, rgb(var(--light-rgb)) 28%, transparent);
+                          color: color-mix(in srgb, rgb(var(--light-rgb)) 72%, var(--primary-text-color)); }
+        </style>
+        <div class="tl" role="button" tabindex="0">
+          <div class="circle light" role="button" tabindex="0"><ha-icon></ha-icon></div>
+          <span class="name"></span>
+        </div>`;
+      const $ = (sel) => this._root.querySelector(sel);
+      this._el = { card: $(".tl"), light: $(".light"), icon: $(".light ha-icon"), name: $(".name") };
+      onActivate(this._el.light, () => this._toggle());
+      onActivate(this._el.card, () => {
+        this.dispatchEvent(new CustomEvent("zha-scenes-open", {
+          bubbles: true, composed: true, detail: { kind: "room", id: this._config.zone_id },
+        }));
+      });
+    }
+
+    _paint(s) {
+      const { card, icon, name } = this._el;
+      icon.setAttribute("icon", this._icon(s));
+      name.textContent = this._name();
+      const scene = this._activeScene();
+      const colours = scene && sceneColours(scene, this._config.zone_id);
+      const look = colours?.length
+        ? sceneLook(colours)
+        : sceneLook([card.style.getPropertyValue("--light-rgb").split(",").map(Number)], { raw: true });
+      if (s.shownOn) card.style.setProperty("--tint", look["--tint"]);
+      else card.style.removeProperty("--tint");
+    }
+  }
+
+  // The dashboard: the overview of rooms beside the open room (two panes from
+  // 870 px wide), or one pane at a time on a phone. It loads the setup itself
+  // and retries while Home Assistant starts, as the light card does.
+  class ZhaScenesApp extends ZhaScenesCard {
+    _render() {
+      clearTimeout(this._retryTimer);
+      this._tries = 0;
+      this._token = null;
+      this._setup = null;
+      this._built = null;
+      this._shown = undefined;
+      this._cur = null;
+      this._tiles = [];
+      this._autos = null;
+      this._editing = false;
+      this._detail = null;
+      this._root.innerHTML = `
+        <style>
+          :host { display: block; }
+          [hidden] { display: none !important; }
+          .note { padding: 16px; color: var(--secondary-text-color); }
+          .app { display: flex; }
+          .app.two { height: calc(100vh - var(--header-height, 56px)); }
+          .left { box-sizing: border-box; flex: 1; min-width: 0; padding: 16px; }
+          .two .left { flex: none; width: 392px; overflow-y: auto; border-right: 1px solid var(--divider-color); }
+          .right { flex: 1; min-width: 0; }
+          .two .right { overflow-y: auto; }
+          .col { --zha-scenes-pad: 16px; }
+          .two .col { max-width: 588px; padding-top: 16px; --zha-scenes-pad: 28px; }
+          .house { display: grid; gap: 8px; margin-bottom: 8px; }
+          .rooms { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+          ${CIRCLE_CSS}
+          ${FOCUS_CSS}
+          ${TILE_CSS}
+          .head { display: flex; align-items: center; gap: 2px; margin-bottom: 4px; min-height: 36px; }
+          h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 500; color: var(--primary-text-color); }
+          .tbtn { border: 0; background: none; color: var(--primary-color); font: inherit; font-weight: 500; font-size: 14px;
+                  padding: 8px 12px; border-radius: 18px; cursor: pointer; }
+          .tbtn:hover { background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
+          .autos { margin-top: 16px; padding: 12px; border-radius: 12px; border: 1px solid var(--divider-color);
+                   background: var(--ha-card-background, var(--card-background-color, #fff)); }
+          .autos h2 { flex: none; padding: 2px 4px 12px; font-size: 15px; }
+          .tl.on { background: color-mix(in srgb, var(--primary-color) 10%, var(--ha-card-background, var(--card-background-color, #fff))); }
+          .tl.on .light { background: color-mix(in srgb, var(--primary-color) 22%, transparent); color: var(--primary-color); }
+          .tl.sel { border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
+          .tl.edit { cursor: default; }
+          .edit .light, .light.inert { cursor: default; }
+          .tl.dragging { position: relative; z-index: 2; cursor: grabbing; scale: 1.03; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3); }
+          .tl.add { justify-content: center; gap: 6px; background: none; color: var(--secondary-text-color); font-weight: 500;
+                    font-size: 14px; border: 1.5px dashed color-mix(in srgb, var(--primary-text-color) 28%, transparent); --mdc-icon-size: 22px; }
+          .tl.add:hover { color: var(--primary-color); border-color: var(--primary-color); }
+          .handle, .eb { margin-left: auto; flex: none; width: 32px; height: 32px; display: grid; place-items: center; border: 0;
+                         border-radius: 50%; background: none; color: var(--secondary-text-color); --mdc-icon-size: 22px; }
+          .handle { cursor: grab; touch-action: none; }
+          .eb { cursor: pointer; }
+          .eb:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
+        </style>
+        <div class="note" hidden></div>
+        <div class="app" hidden><div class="left"></div><div class="right"><div class="col"></div></div></div>`;
+      const $ = (sel) => this._root.querySelector(sel);
+      this._el = { note: $(".note"), app: $(".app"), left: $(".left"), right: $(".right"), col: $(".col") };
+      this._el.left.addEventListener("zha-scenes-open", (ev) => this._open(ev.detail.kind, ev.detail.id));
+      this._el.col.addEventListener("zha-scenes-back", (ev) => {
+        ev.stopPropagation();
+        this._back();
+      });
+      if (this._hass) this._load();
+    }
+
+    set hass(hass) {
+      const first = !this._hass;
+      this._hass = hass;
+      if (first && this._config) this._load();
+      for (const child of [...(this._tiles || []), this._detail]) if (child) child.hass = hass;
+      this._syncRoutines();
+    }
+
+    connectedCallback() {
+      this._ro = new ResizeObserver(() => {
+        const two = this.clientWidth >= 870;
+        if (two === this._two) return;
+        this._two = two;
+        this._show();
+      });
+      this._ro.observe(this);
+      window.addEventListener("popstate", this._pop);
+      if (!this._hass || !this._config) return;
+      if (this._setup) watchShared(this._hass, this);
+      else if (!this._token) this._load();
+    }
+
+    disconnectedCallback() {
+      clearTimeout(this._retryTimer);
+      this._token = null;
+      shared.cards.delete(this);
+      this._ro?.disconnect();
+      window.removeEventListener("popstate", this._pop);
+    }
+
+    _note(text = "") {
+      this._el.note.textContent = text;
+      this._el.note.hidden = !text;
+      this._el.app.hidden = Boolean(text);
+    }
+
+    async _load() {
+      if (!this._hass || !this._config) return;
+      const token = (this._token = {});
+      const setup = await loadSetup(this._hass, this._tries > 0).catch(() => null);
+      if (token !== this._token) return;
+      if (!setup) {
+        this._note(this._hass.config?.state !== "RUNNING" ? "ZHA Scenes Is Starting…" : "ZHA Scenes Isn't Set Up");
+        if (++this._tries < CARD_TRIES) this._retryTimer = setTimeout(() => this._load(), CARD_RETRY_S * 1000);
+        return;
+      }
+      this._setup = setup;
+      this._built = null;
+      watchShared(this._hass, this);
+      this._build();
+    }
+
+    // Rooms are found automatically: new or removed ones mean a fresh config.
+    _sharedChanged() {
+      if (!this._setup || !shared.data) return;
+      const ids = Object.keys(shared.data.zone_scenes || {}).sort().join();
+      if (ids !== this._setup.zones.map((z) => String(z.zone_id)).sort().join() && ids !== this._reloaded) {
+        this._reloaded = ids;
+        loadSetup(this._hass, true).then((setup) => {
+          this._setup = setup;
+          this._built = null;
+          this._build();
+        }, () => { this._reloaded = null; });
+        return;
+      }
+      this._build();
+      this._syncRoutines();
+    }
+
+    _build() {
+      const zones = this._setup.zones || [];
+      this._note(zones.length ? "" : "No Rooms Yet");
+      const rooms = defaultRoomOrder(zones);
+      const order = shared.data?.room_order;
+      if (Array.isArray(order) && order.length) {
+        const at = (z) => {
+          const i = order.indexOf(String(z.zone_id));
+          return i < 0 ? order.length : i;
+        };
+        rooms.sort((a, b) => at(a) - at(b));
+      }
+      const houses = zones.filter((z) => z.umbrella);
+      const ordered = [...houses, ...rooms];
+      const key = ordered.map((z) => z.zone_id).join();
+      if (key === this._built) return;
+      this._built = key;
+      const counts = areaCounts(zones);
+      this._tiles = ordered.map((zone) => {
+        const tile = document.createElement("zha-scenes-room-tile");
+        tile.setConfig(zoneHead(zone, zoneDisplay(zone, counts)));
+        if (this._hass) tile.hass = this._hass;
+        return tile;
+      });
+      this._order = ordered;
+      this._renderOverview(houses.length);
+      this._show();
+    }
+
+    _isAdmin() {
+      return Boolean(this._hass?.user?.is_admin);
+    }
+
+    // Whole House tiles, full width, then the rooms two to a row, then the
+    // Automations card. For an admin, Edit swaps in flat tiles: rooms drag by
+    // their handle, routines get a cross, and Add links another.
+    _renderOverview(houseCount = this._houses) {
+      this._houses = houseCount;
+      const admin = this._isAdmin();
+      const editing = admin && this._editing;
+      const el = (tag, cls, html = "") => {
+        const node = document.createElement(tag);
+        node.className = cls;
+        node.innerHTML = html;
+        return node;
+      };
+      const part = (cls, nodes) => {
+        const node = el("div", cls);
+        node.append(...nodes);
+        return node;
+      };
+      let tiles = this._tiles;
+      if (editing) {
+        tiles = this._tiles.map((tile, i) => {
+          const { icon, name } = tile._config;
+          const flat = el("div", "tl edit", `<span class="circle light"><ha-icon></ha-icon></span><span class="name"></span>`);
+          flat.dataset.id = String(this._order[i].zone_id);
+          flat.querySelector("ha-icon").setAttribute("icon", icon);
+          flat.querySelector(".name").textContent = name;
+          if (i >= houseCount) flat.append(el("span", "handle", `<ha-icon icon="mdi:drag"></ha-icon>`));
+          return flat;
+        });
+      }
+      const rooms = part("rooms", tiles.slice(houseCount));
+      if (editing) {
+        sortable(rooms, () => [...rooms.children], () => this._editing, (ids) => {
+          const order = [...this._order.slice(0, houseCount).map((z) => String(z.zone_id)), ...ids];
+          changeShared(this._hass, { type: "set_room_order", order }, (data) => { data.room_order = order; });
+        }, { handle: ".handle" }).sync();
+      }
+      const head = el("div", "head", `<h2>Rooms</h2><button class="tbtn"></button>`);
+      head.lastChild.textContent = editing ? "Done" : "Edit";
+      head.lastChild.addEventListener("click", () => this._toggleEdit());
+      this._autos = el("div", "autos");
+      this._autosSig = null;
+      this._el.left.replaceChildren(
+        ...(admin ? [head] : []),
+        ...(houseCount ? [part("house", tiles.slice(0, houseCount))] : []),
+        rooms,
+        this._autos,
+      );
+      this._syncRoutines();
+    }
+
+    _toggleEdit() {
+      this._editing = !this._editing;
+      this._renderOverview();
+      if (this._current()?.kind === "routine") this._detail.editing = this._editing;
+    }
+
+    // The Automations card: a tile per linked routine, tinted while an
+    // automation is on or a script runs. Rebuilt only when something shows differently.
+    _syncRoutines() {
+      const box = this._autos;
+      if (!box) return;
+      const states = this._hass?.states ?? {};
+      const editing = this._isAdmin() && this._editing;
+      const list = linkedAutomations().map(({ entity_id: id }) => ({
+        id,
+        name: states[id]?.attributes?.friendly_name || id,
+        icon: automationIcon(id, states[id]),
+        on: routineOn(id, states[id]),
+        off: !states[id] || states[id].state === "unavailable",
+        script: entityDomain(id) === "script",
+      }));
+      const sig = JSON.stringify([editing, list]);
+      if (sig === this._autosSig) return;
+      this._autosSig = sig;
+      if (shared.data && this._cur?.kind === "routine" && !list.some((r) => r.id === this._cur.id)) {
+        this._cur = null;
+        this._show();
+      }
+      box.hidden = !editing && !list.length;
+      const grid = document.createElement("div");
+      grid.className = "rooms";
+      for (const r of list) {
+        const tile = document.createElement("div");
+        tile.className = `tl${r.on ? " on" : ""}${r.off ? " unavailable" : ""}${editing ? " edit" : ""}`;
+        tile.dataset.id = r.id;
+        tile.innerHTML = `<div class="circle light"><ha-icon></ha-icon></div><span class="name"></span>`;
+        tile.querySelector("ha-icon").setAttribute("icon", r.icon);
+        tile.querySelector(".name").textContent = r.name;
+        const disc = tile.firstChild;
+        if (editing) {
+          const cross = document.createElement("button");
+          cross.className = "eb";
+          cross.title = "Remove";
+          cross.setAttribute("aria-label", `Remove ${r.name}`);
+          cross.innerHTML = `<ha-icon icon="mdi:close"></ha-icon>`;
+          onActivate(cross, async () => {
+            if (await confirmAction(`Remove ${r.name} From Automations?`, "Remove")) {
+              setAutomations(this._hass, linkedAutomations().filter((a) => a.entity_id !== r.id));
+            }
+          });
+          tile.append(cross);
+        }
+        // Still opens in Edit, where its panel links helpers.
+        tile.setAttribute("role", "button");
+        tile.tabIndex = 0;
+        tile.style.cursor = "pointer";
+        onActivate(tile, () => this._open("routine", r.id));
+        if (!editing) {
+          if (r.script) {
+            disc.classList.add("inert");
+          } else {
+            disc.setAttribute("role", "button");
+            disc.tabIndex = 0;
+            onActivate(disc, () => toggleRoutine(this._hass, r.id));
+          }
+        }
+        grid.append(tile);
+      }
+      if (editing && list.length < MAX_AUTOMATION_ROWS) {
+        const add = document.createElement("div");
+        add.className = "tl add";
+        add.setAttribute("role", "button");
+        add.tabIndex = 0;
+        add.innerHTML = `<ha-icon icon="mdi:plus"></ha-icon>Add`;
+        onActivate(add, () => linkSheet(this._hass));
+        grid.append(add);
+      }
+      const title = document.createElement("h2");
+      title.textContent = "Automations";
+      box.replaceChildren(title, grid);
+      this._mark();
+    }
+
+    // What the right pane (or the phone's full screen) shows: the opened
+    // page, or on desktop the first room until another is picked.
+    _current() {
+      const first = this._order?.[0];
+      return this._cur || (this._two && first ? { kind: "room", id: String(first.zone_id) } : null);
+    }
+
+    // The open page's tile gets the outline, on desktop.
+    _mark() {
+      const cur = this._two && this._current();
+      for (const tile of this._tiles) {
+        tile.toggleAttribute("sel", Boolean(cur && cur.kind === "room" && cur.id === tile._config.zone_id));
+      }
+      for (const tile of this._autos?.querySelectorAll(".tl[data-id]") ?? []) {
+        tile.classList.toggle("sel", Boolean(cur && cur.kind === "routine" && cur.id === tile.dataset.id));
+      }
+    }
+
+    _show() {
+      if (!this._setup || !this._el) return;
+      const { app, left, right, col } = this._el;
+      const cur = this._current();
+      app.classList.toggle("two", Boolean(this._two));
+      left.hidden = !this._two && Boolean(this._cur);
+      right.hidden = !this._two && !this._cur;
+      this._mark();
+      const key = cur && `${cur.kind}:${cur.id}:${Boolean(this._two)}`;
+      if (key === this._shown) return;
+      this._shown = key;
+      this._detail = null;
+      col.replaceChildren();
+      right.scrollTop = 0;
+      if (cur) {
+        const page = document.createElement(`zha-scenes-${cur.kind}`);
+        if (cur.kind === "routine") page.editing = Boolean(this._editing);
+        page.setConfig({
+          type: `custom:zha-scenes-${cur.kind}`,
+          ...(cur.kind === "room" ? { zone_id: cur.id } : { entity_id: cur.id }),
+          back: !this._two,
+        });
+        if (this._hass) page.hass = this._hass;
+        col.append(page);
+        this._detail = page;
+      }
+    }
+
+    // `kind` is "room" or "routine". On a phone the page gets its own history
+    // entry, so the system back gesture returns to the overview.
+    _open(kind, id) {
+      if (!this._two && !this._cur) history.pushState({ ...history.state, zhaScenes: true }, "");
+      this._cur = { kind, id: String(id) };
+      this._show();
+    }
+
+    _back() {
+      if (!this._two && history.state?.zhaScenes) {
+        history.back();
+        return;
+      }
+      this._cur = null;
+      this._show();
+    }
+
+    // Only our own entry is handled; going back past it closes the page.
+    _pop = () => {
+      if (!this._cur || history.state?.zhaScenes) return;
+      this._cur = null;
+      this._show();
+    };
+  }
 
   class ZhaScenesLightCard extends ZhaScenesCard {
     setConfig(config) {
@@ -7978,14 +4071,8 @@
         }
         return;
       }
-      const block = zoneBlock(zone, areaCounts(setup.zones));
-      this._inner = document.createElement("zha-scenes-rooms");
-      this._inner.setConfig({
-        type: "custom:zha-scenes-rooms",
-        rooms: [block],
-        toolbar: false,
-        layout_key: `zha_scenes_card:${block.id}`,
-      });
+      this._inner = document.createElement("zha-scenes-room");
+      this._inner.setConfig({ type: "custom:zha-scenes-room", zone_id: String(zone.zone_id) });
       this._inner.hass = this._hass;
       this.replaceChildren(this._inner);
     }
@@ -8114,10 +4201,13 @@
     ["zha-scenes-light-card", ZhaScenesLightCard],
     ["zha-scenes-light-card-editor", ZhaScenesLightCardEditor],
     ["zha-scenes-light-bar", ZhaScenesLightBar],
+    ["zha-scenes-light-tile", ZhaScenesLightTile],
+    ["zha-scenes-room", ZhaScenesRoom],
     ["zha-scenes-scene-tile", ZhaScenesSceneTile],
-    ["zha-scenes-rooms", ZhaScenesRooms],
-    ["zha-scenes-automations", ZhaScenesAutomations],
-    ["zha-scenes-scene-editor", ZhaScenesSceneEditor],
+    ["zha-scenes-app", ZhaScenesApp],
+    ["zha-scenes-room-tile", ZhaScenesRoomTile],
+    ["zha-scenes-routine", ZhaScenesRoutine],
+    ["zha-scenes-sheet", ZhaScenesSheet],
   ]) {
     if (!customElements.get(tag)) customElements.define(tag, cls);
   }
@@ -8127,14 +4217,6 @@
       type: "zha-scenes-light-card",
       name: "ZHA Scenes light",
       description: "One room: on/off, brightness and scenes.",
-      preview: true,
-    });
-  }
-  if (!window.customCards.some((c) => c.type === "zha-scenes-automations")) {
-    window.customCards.push({
-      type: "zha-scenes-automations",
-      name: "ZHA Scenes automations",
-      description: "Your automations and scripts, with their timers and helpers.",
       preview: true,
     });
   }

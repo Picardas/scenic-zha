@@ -8,7 +8,6 @@ from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
-from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.components import websocket_api
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
 from homeassistant.const import SERVICE_TURN_ON, STATE_OFF
@@ -16,11 +15,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from pytest_homeassistant.common import (
     MockConfigEntry,
-    MockUser,
     async_fire_time_changed,
     async_mock_service,
 )
-from pytest_homeassistant.typing import WebSocketGenerator
 
 from custom_components.zha_scenes.builtin import SMART_SCENES, STANDARD_SCENES
 from custom_components.zha_scenes.const import (
@@ -61,18 +58,14 @@ from custom_components.zha_scenes.protocol import CMD_REMOVE_SCENE, remove_scene
 
 from .common import (
     BASIC_SLOTS,
-    COLORS_TWO,
-    ZONE_TWO_ID,
     FakeTransport,
     capture_signal,
     fake_astral,
     gated_group_command,
-    setup_two_zones as _setup_two_zones,
     stored_data,
     ws_drain,
     ws_error as _error,
     ws_send as _send,
-    ws_token as _token,
 )
 from .conftest import GROUP, INTEGRATION, ZONE_ID
 
@@ -303,7 +296,7 @@ async def test_save_edit_delete_smart_scene_lifecycle(
         await reader.receive_json()
 
         create = await _send(
-            ws_clients["user"],
+            ws_clients["admin"],
             type=f"{DOMAIN}/save_smart_scene",
             zone_id=ZONE_ID,
             name="  Morning to Dusk  ",
@@ -771,143 +764,6 @@ async def test_palette_used_in_custom_smart_scene_cannot_be_deleted(
 # ---- Multi-zone permissions, orphan guard, and apply_to_all_zones -----------
 
 
-async def test_apply_to_all_zones_on_smart_scene_and_palette(
-    hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-    hass_ws_client: WebSocketGenerator,
-    hass_admin_user: MockUser,
-    local_auth: Any,
-    transport: FakeTransport,
-) -> None:
-    """apply_to_all_zones enforces all-zone control & names, and updates all zones/layouts."""
-    entry, _, _ = await _setup_two_zones(hass, device_registry, entity_registry, transport)
-    manager: ZhaScenesManager = entry.runtime_data
-
-    zone1_user = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
-    zone1_user.mock_policy({"entities": {"entity_ids": {"light.zone_one": True}}})
-    both_user = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
-    both_user.mock_policy(
-        {"entities": {"entity_ids": {"light.zone_one": True, "light.zone_two": True}}}
-    )
-
-    admin_ws = await hass_ws_client(hass, await _token(hass, hass_admin_user))
-    zone1_ws = await hass_ws_client(hass, await _token(hass, zone1_user))
-    both_ws = await hass_ws_client(hass, await _token(hass, both_user))
-
-    manager.set_dashboard_layout(ZONE_ID, {"order": ["relax"], "hidden": []})
-    manager.set_dashboard_layout(ZONE_TWO_ID, {"order": ["bright"], "hidden": []})
-    manager.zones[ZONE_TWO_ID].captured_scenes.append(
-        CapturedScene("captured:z2", "Zone Two Taken", 0x20, {})
-    )
-
-    # apply_to_all_zones requires controlling ALL zones for both save_smart_scene and save_palette.
-    for payload in (
-        {
-            "type": f"{DOMAIN}/save_smart_scene",
-            "zone_id": ZONE_ID,
-            "name": "All Rooms Schedule",
-            "slots": BASIC_SLOTS,
-            "apply_to_all_zones": True,
-        },
-        {
-            "type": f"{DOMAIN}/save_palette",
-            "zone_id": ZONE_ID,
-            "name": "All Rooms Palette",
-            "colors": COLORS_TWO,
-            "apply_to_all_zones": True,
-        },
-    ):
-        assert _error(await _send(zone1_ws, **payload)) == websocket_api.ERR_UNAUTHORIZED
-
-    # apply_to_all_zones checks is_name_taken across ALL zones (Zone 2's saved scene name).
-    for payload in (
-        {
-            "type": f"{DOMAIN}/save_smart_scene",
-            "zone_id": ZONE_ID,
-            "name": "Zone Two Taken",
-            "slots": BASIC_SLOTS,
-            "apply_to_all_zones": True,
-        },
-        {
-            "type": f"{DOMAIN}/save_palette",
-            "zone_id": ZONE_ID,
-            "name": "Zone Two Taken",
-            "colors": COLORS_TWO,
-            "apply_to_all_zones": True,
-        },
-    ):
-        assert _error(await _send(both_ws, **payload)) == ERR_NAME_TAKEN
-
-    smart_all = await _send(
-        both_ws,
-        type=f"{DOMAIN}/save_smart_scene",
-        zone_id=ZONE_ID,
-        name="Whole Home Rhythm",
-        slots=BASIC_SLOTS,
-        apply_to_all_zones=True,
-    )
-    assert _error(smart_all) is None
-    smart_key = smart_all["result"]["scene_key"]
-    assert smart_key in manager.zones[ZONE_ID].smart_scenes
-    assert smart_key in manager.zones[ZONE_TWO_ID].smart_scenes
-    assert smart_key in manager.dashboard_layouts[ZONE_ID]["order"]
-    assert smart_key in manager.dashboard_layouts[ZONE_TWO_ID]["order"]
-
-    pal_all = await _send(
-        both_ws,
-        type=f"{DOMAIN}/save_palette",
-        zone_id=ZONE_ID,
-        name="Whole Home Glow",
-        colors=COLORS_TWO,
-        apply_to_all_zones=True,
-    )
-    assert _error(pal_all) is None
-    pal_id = pal_all["result"]["palette_id"]
-    assert pal_id in manager.zones[ZONE_ID].palettes
-    assert pal_id in manager.zones[ZONE_TWO_ID].palettes
-    assert pal_id in manager.dashboard_layouts[ZONE_ID]["order"]
-    assert pal_id in manager.dashboard_layouts[ZONE_TWO_ID]["order"]
-
-    # Editing existing scenes with apply_to_all_zones=True pushes to missing zones without
-    # scrambling layouts of zones that already offer them.
-    manager.zones[ZONE_TWO_ID].smart_scenes = ["natural_light"]
-    manager.set_dashboard_layout(ZONE_ID, {"order": [smart_key, "custom:a", "relax"], "hidden": []})
-    manager.set_dashboard_layout(ZONE_TWO_ID, {"order": ["bright"], "hidden": []})
-    assert (
-        _error(
-            await _send(
-                admin_ws,
-                type=f"{DOMAIN}/save_smart_scene",
-                zone_id=ZONE_ID,
-                scene_key=smart_key,
-                name="Whole Home Rhythm",
-                slots=BASIC_SLOTS,
-                apply_to_all_zones=True,
-            )
-        )
-        is None
-    )
-    assert (
-        _error(
-            await _send(
-                admin_ws,
-                type=f"{DOMAIN}/save_palette",
-                zone_id=ZONE_ID,
-                palette_id="custom:a",
-                name="Warm Glow",
-                colors=COLORS_TWO,
-                apply_to_all_zones=True,
-            )
-        )
-        is None
-    )
-    assert smart_key in manager.zones[ZONE_TWO_ID].smart_scenes
-    assert "custom:a" in manager.zones[ZONE_TWO_ID].palettes
-    assert manager.dashboard_layouts[ZONE_ID]["order"] == [smart_key, "custom:a", "relax"]
-    assert manager.dashboard_layouts[ZONE_TWO_ID]["order"] == ["bright", smart_key, "custom:a"]
-
-
 # ---- Live reschedule on active zone edit (including lamp failure tolerance) -
 
 
@@ -1047,9 +903,8 @@ async def test_set_and_reset_zone_scenes_with_custom_smart_scenes(
     assert zone.standard_scenes == []
     assert zone.palettes == ["custom:a"]
 
-    # reset_zone_scenes preserves custom smart scenes alongside custom palettes.
-    reset = await _send(admin, type=f"{DOMAIN}/reset_zone_scenes", zone_id=ZONE_ID)
-    assert _error(reset) is None
+    # Resetting preserves custom smart scenes alongside custom palettes.
+    await manager.async_reset_zone_scenes(ZONE_ID)
     assert zone.smart_scenes == ["natural_light", a_key, z_key]
     assert zone.palettes == ["custom:a"]
 

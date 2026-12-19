@@ -35,7 +35,7 @@ async function load() {
   clearTimeout(waiting);
   waiting = null;
   if (loading || loaded) return;
-  if (customElements.get("zha-scenes-rooms")) {
+  if (customElements.get("zha-scenes-app")) {
     done();
     return;
   }

@@ -28,10 +28,9 @@ from the Hue app:
 - **Your own scenes:** set the lights the way you like and save that as a scene, or make a dynamic scene
   from your own colours.
 - **Lights dashboard:** an automatic **Lights** dashboard in the Home Assistant sidebar and a reusable
-  **ZHA Scenes light** card (`custom:zha-scenes-light-card`), with collapsible room blocks, live colour and
-  gradient tiles, per-room scene ordering, an in-dashboard palette and saved-scene editor with live
-  preview, and a configurable **Automations & scripts** card for toggling routines, editing inline helpers,
-  and running scripts.
+  **ZHA Scenes light** card (`custom:zha-scenes-light-card`), with rooms, scenes in each room's order, light
+  tiles you drag to dim, switches and plugs, an in-dashboard scene editor with live preview, and linked
+  automations and scripts you can enable and tweak.
 
 ## Why scenes in the lamps
 
@@ -73,7 +72,7 @@ configuration and restart Home Assistant.
    it stays a room, but lights only in it are rooms of their own. Make groups in ZHA to make rooms.
 3. Choose and start scenes on the **Lights** dashboard. You can also use a room's **Scene** select, or its
    scene entities in an automation or a voice assistant. Use the room's **Dynamic playback** switch to
-   choose whether dynamic scenes animate or recall their start colours statically.
+   pause a running dynamic scene on its start colours and play it again.
 
 The first start of a scene stores it in the lamps, which takes a moment. After that it starts right
 away.
@@ -100,40 +99,46 @@ dashboard. Every screen saves when you select **Submit** and goes back.
 
 ## Lights dashboard
 
-When ZHA Scenes is set up, an administrator opening Home Assistant automatically gets a **Lights**
-dashboard in the sidebar (at `/lights`, or `/zha-scenes-lights` if another panel or dashboard already
-uses `lights`):
+When ZHA Scenes is set up, an administrator opening Home Assistant automatically gets a **Lights** dashboard in the sidebar (at
+`/lights`, or `/zha-scenes-lights` if another panel or dashboard already uses `lights`). It is built around
+scenes: a room is first of all its scenes. On a phone it shows one page at a time with a back arrow; on a
+desktop the overview sits on the left and the open room on the right.
 
-- **Umbrella and room blocks:** umbrella zones (ZHA groups spanning multiple areas or strictly containing
-  another zone's lights) pin to the top of the view without inline sub-lights. Multi-lamp rooms expand to
-  compact controls for each lamp; when the zone has dynamic Hue lamps and an active dynamic scene
-  (palette), a **Dynamic playback** play/pause button also appears on the bar (defaulting to on; standalone
-  `custom:zha-scenes-light-bar` cards configured with `dynamic_switch` and no `select_entity_id`, or zone
-  bars without a select entity, always show it). When an effect or multi-colour scene is active in a room, the
-  room bar blends a Hue-style gradient across the room card tint, icon swatch, and brightness slider; single-light
-  rooms show scenes directly under their bar.
-  Dragging the brightness slider on **Whole House** or any multi-lamp room scales currently-on dimmable
-  lights proportionally (leaving off lights and on/off relays untouched), pinning any light that hits 100% or
-  its 1% collar while continuing to scale the remaining lights to the target level and preserving the
-  original balance when dragging back from a clip. Rooms can be collapsed or reordered per user, and
-  active smart scenes show their current schedule slot live.
-- **Edit scenes:** drag scene tiles to reorder them, drag past **More** to move infrequently used scenes into
-  the two-row fold, hide/show tiles (persisted per zone across users), or reset back to your configured default scenes and order.
-- **In-dashboard scene editor:** select **Manage scenes** in **Edit scenes** to open the editor dialog
-  defaulting to **Library**, split into **Dynamic** (grouped by the 21 Philips Hue Scene Gallery categories
-  plus **Custom**), **Effects** (grouped into the 5 Hue categories — Flames, Sparkly, Wavy, Drops and Loops —
-  with individual colour preset cards, a contextual `0%`–`100%` speed slider mapped to each effect's Hue speed
-  window, and inline **Custom** effect creation with colour/white temperature, brightness, speed and live
-  **Preview on lights**), **Static**, **24hr**, and **Selected**, with global search across all types
-  updating ZHA Scenes configuration, Home Assistant scene and select entities, dashboard tiles and stored
-  lamp scenes without reloading; or switch to **New scene** (`Static`, `Dynamic`, `24hr`). Click the pencil
-  icon on a palette, Hue effect, saved scene or custom 24hr scene to jump straight to editing or copying it.
-- **Automations card:** lets an administrator link routine automations, Bedtime scripts and inline helpers
-  by hand (**Edit → Add automation or script**) onto the **Lights** dashboard so you can toggle routines,
-  adjust wake-up or bedtime schedules, and run scripts without
-  leaving the dashboard.
+- **Overview:** **Whole House** comes first, full width, then the other rooms two per row in one order shared
+  by every user. Tap a room's icon to switch its lights on or off, or tap the tile to open the room. A lit
+  room is tinted with the colours of its running scene. Below the rooms, the **Automations** card shows the
+  linked automations and scripts. Tap an icon to enable or disable an automation, or tap the tile to open it
+  and adjust its helpers (for example a wake-up time) and see when it last ran.
+- **Room page:** the header has the room's icon (tap to switch the room on or off) and a brightness slider.
+  Moving it scales the lit dimmable lights proportionally: the average follows the slider, the lights keep
+  their differences, and any light that hits 100% or its 1% floor stays pinned there. Lights that are off,
+  on/off-only lights and plugs are left alone. Below it:
+  - **Scenes:** one strip in the room's order. Press a scene to start it on every light in the room. The
+    running scene is ringed and ticked. A running dynamic scene has a pause button: tap it to hold the lights
+    still, and tap play to set them moving again (this is the room's **Dynamic Playback** switch, which stays
+    available as an entity).
+  - **Lights:** shown when the room has more than one light. Each tile fills to the light's brightness in its
+    colour. Drag a tile up or down to dim it, tap the icon to switch it, or tap the tile to open the light.
+  - **Accessories:** the room's Hue Dimmer and Tap Dial switches (tap one to see the scenes it steps through
+    or the scene on each button) and its plugs (tap to switch on or off). A plug in the room's ZHA group goes
+    on and off with the room and comes on with any room scene.
+- **Light page:** that light's brightness slider and the same scene strip. A scene pressed here is the
+  light's **Own Scene**: it runs on that light only (a dynamic one moves too, with its own pause button) until
+  the next room scene press. Giving a light its own scene clears the room's running scene.
+- **Manage (administrators only):** next to **Scenes**. Drag a tile to move it, tap the eye to hide or show
+  it, the pencil to change it, or the cross to remove it from the room (your own saved scene is deleted
+  instead). A built-in scene opens as a copy that takes the original's place in the room. A built-in effect
+  opens its speed for that room. The **+** tile opens **Add To \<Room\>**, with search, type chips and the
+  library scenes the room lacks, plus **New Dynamic**, **New Static**, **New 24hr**, **New Effect** and
+  **Save Current Lights**. The editors show a live preview on the room's lights; a saved scene also has
+  **Update To Current Lights**. A scene that a switch or routine uses can't be removed, deleted or renamed.
+- **Edit (administrators only):** on the overview. Reorder the rooms for everyone, and link any automation or
+  script, with the helpers you want beside it, to the **Automations** card.
 - **Light card for any dashboard:** add the **ZHA Scenes light** card (`custom:zha-scenes-light-card`) from
-  the Lovelace card picker to place a single room's bar, sub-lights and scene grid on any view.
+  the Lovelace card picker to place a single room's bar and scenes on any view.
+
+The standalone Automations card (`custom:zha-scenes-automations`) is removed; use overview **Edit** to link
+your automations and scripts instead.
 
 Deleting the sidebar dashboard keeps it deleted; use **Configure > Add Lights Dashboard** to add it back.
 
@@ -166,9 +171,9 @@ data:
   transition: 2
 ```
 
-Turn a zone's **Dynamic playback** switch off to recall dynamic scenes statically by default, or
-toggle it while a dynamic scene is playing to switch between static and animated playback while
-keeping a uniformly dimmed brightness. Dimming and switching the ZHA group work as usual, and a
+Turn a zone's **Dynamic playback** switch off to pause the dynamic scene it runs on its start
+colours, and on to play it again, keeping a uniformly dimmed brightness. Starting a dynamic scene
+plays it and turns the switch on. Dimming and switching the ZHA group work as usual, and a
 dynamic scene keeps playing.
 
 ### Which scene a zone shows
@@ -287,8 +292,7 @@ currently-on **Switches / plugs (optional)** right at Bedtime once the fade fini
 (default `Nightlight`), optionally fading them off after **Nightlight time** when **Turn off nightlight
 rooms afterwards** is on (and only if they are still on that scene), or leaving them on when toggled off. Runs on
 schedule on selected nights (times before `05:00` count toward the previous evening's weekday, so `00:30`
-Saturday matches Friday night; emits `reason: schedule`), or anytime from the dashboard's **Run now**
-button (`reason: manual`), with fade/hold durations, presence gating, and an optional **Bedtime helper**
+Saturday matches Friday night; emits `reason: schedule`), with fade/hold durations, presence gating, and an optional **Bedtime helper**
 under **Advanced**.
 
 [![Open your Home Assistant instance and show the blueprint import dialog with the ZHA Scenes: Bedtime fade blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/bedtime.yaml)

@@ -29,6 +29,8 @@ EVENT_ROUTINE: Final = "zha_scenes_routine"
 
 SIGNAL_LIBRARY_UPDATED: Final = f"{DOMAIN}_library_updated"
 SIGNAL_DASHBOARD_UPDATED: Final = f"{DOMAIN}_dashboard_updated"
+# a zone's palette was paused or resumed
+SIGNAL_PLAYBACK_UPDATED: Final = f"{DOMAIN}_playback_updated"
 # per zone (zone id), with the key of the started scene and the context that started it
 SIGNAL_ZONE_ACTIVATED: Final = SignalTypeFormat[str, Context | None](
     f"{DOMAIN}_zone_activated_{{}}"

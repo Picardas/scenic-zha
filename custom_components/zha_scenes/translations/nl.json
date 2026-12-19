@@ -671,6 +671,9 @@
     },
     "scene_not_found": {
       "message": "Scène \"{scene}\" bestaat niet voor deze kamer."
+    },
+    "no_own_scene": {
+      "message": "Deze lamp heeft geen eigen bewegende scène om te pauzeren of af te spelen."
     }
   },
   "services": {

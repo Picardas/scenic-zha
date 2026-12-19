@@ -130,7 +130,6 @@ async def test_smart_scene_palette_slot_recalls_statically(
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
     manager: ZhaScenesManager = smart_loaded.runtime_data
-    assert manager.zone_record(ZONE_ID).dynamic_preference is True
 
     with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
         await manager.async_activate(ZONE_ID, "golden_hours")
@@ -140,9 +139,8 @@ async def test_smart_scene_palette_slot_recalls_statically(
     assert record.active_key == "golden_hours"
     assert record.active_kind is SceneKind.SMART
     assert record.smart_slot_scene == "arise"
-    # palette slot is recalled statically without changing dynamic_preference
+    # palette slot is recalled statically
     assert record.dynamic is False
-    assert record.dynamic_preference is True
     assert transport.groupcasts == []
     assert len(transport.group_commands) == 1
     assert hass.states.get(SELECT).attributes[ATTR_SMART_SCENE_SLOT] == "Arise"
