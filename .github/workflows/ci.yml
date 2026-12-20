@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: JS syntax
-        run: node --check custom_components/zha_scenes/frontend/zha-scenes.js && node --check custom_components/zha_scenes/frontend/zha-scenes-loader.js
+        run: node --check custom_components/scenic_zha/frontend/scenic-zha.js && node --check custom_components/scenic_zha/frontend/scenic-zha-loader.js
       - name: JS tests
         run: node tests/js/test_frontend.js
       - uses: astral-sh/setup-uv@v6

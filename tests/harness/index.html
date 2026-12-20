@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  Local harness for ZHA Scenes's dashboard script: a mock `hass` (states,
+  Local harness for Scenic-ZHA's dashboard script: a mock `hass` (states,
   callWS, callService, subscribeMessage) and stand-ins for ha-card, ha-icon,
   and ha-form. Serve the repo root and open /tests/harness/
   (e.g. python3 -m http.server --bind 127.0.0.1).
@@ -12,7 +12,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ZHA Scenes harness</title>
+  <title>Scenic-ZHA harness</title>
   <style>
     body { margin: 0; font-family: system-ui, sans-serif; background: #f5f5f5;
            --primary-text-color: #212121; --secondary-text-color: #727272; --rgb-primary-text-color: 33, 33, 33;
@@ -91,7 +91,7 @@
       }
     });
   </script>
-  <script src="../../custom_components/zha_scenes/frontend/zha-scenes.js"></script>
+  <script src="../../custom_components/scenic_zha/frontend/scenic-zha.js"></script>
 </head>
 <body>
   <div id="app"></div>
@@ -137,7 +137,7 @@
       { entity_id: "automation.evening_lights", state: "on", attributes: { friendly_name: "Evening lights", id: "1797200000002", last_triggered: "2026-12-16T15:00:00+00:00" } },
       { entity_id: "automation.bedtime", state: "on", attributes: { friendly_name: "Bedtime schedule", id: "1797200000003" } },
       { entity_id: "automation.leaving_home", state: "on", attributes: { friendly_name: "Leaving home", id: "1797200000004" } },
-      { entity_id: "automation.away_presence", state: "off", attributes: { friendly_name: "Away presence", id: "1797200000005" } },
+      { entity_id: "automation.away", state: "off", attributes: { friendly_name: "Away", id: "1797200000005" } },
       { entity_id: "automation.living_room_dimmer", state: "on", attributes: { friendly_name: "Living Room Dimmer", id: "1797200000006" } },
       { entity_id: "automation.hall_tap_dial", state: "on", attributes: { friendly_name: "Hall Tap Dial" } },
       { entity_id: "script.goodnight", state: "off", attributes: { friendly_name: "Goodnight", icon: "mdi:weather-night" } },
@@ -709,7 +709,7 @@
           config_id: "1797200000002",
         },
         { entity_id: "script.goodnight", controls: ["input_number.nightlight_minutes", "switch.reading_plug"], helpers: ["input_datetime.bedtime"], config_id: "goodnight" },
-        { entity_id: "automation.away_presence", controls: [], helpers: [], config_id: "1797200000005" },
+        { entity_id: "automation.away", controls: [], helpers: [], config_id: "1797200000005" },
       ],
     };
     const syncZoneScenes = (zone) => {
@@ -793,26 +793,26 @@
     };
 
     const NOT_LOADED_OPS = new Set([
-      "zha_scenes/config",
-      "zha_scenes/library",
-      "zha_scenes/set_zone_scenes",
-      "zha_scenes/save_effect_settings",
-      "zha_scenes/save_custom_effect",
-      "zha_scenes/delete_custom_effect",
-      "zha_scenes/set_scenes",
-      "zha_scenes/save_palette",
-      "zha_scenes/delete_palette",
-      "zha_scenes/save_smart_scene",
-      "zha_scenes/delete_smart_scene",
-      "zha_scenes/preview_palette",
-      "zha_scenes/preview_effect",
-      "zha_scenes/end_preview",
-      "zha_scenes/save_captured_scene",
-      "zha_scenes/delete_captured_scene",
-      "zha_scenes/set_automations",
-      "zha_scenes/start_lamp_scene",
-      "zha_scenes/set_playing",
-      "zha_scenes/set_room_order",
+      "scenic_zha/config",
+      "scenic_zha/library",
+      "scenic_zha/set_zone_scenes",
+      "scenic_zha/save_effect_settings",
+      "scenic_zha/save_custom_effect",
+      "scenic_zha/delete_custom_effect",
+      "scenic_zha/set_scenes",
+      "scenic_zha/save_palette",
+      "scenic_zha/delete_palette",
+      "scenic_zha/save_smart_scene",
+      "scenic_zha/delete_smart_scene",
+      "scenic_zha/preview_palette",
+      "scenic_zha/preview_effect",
+      "scenic_zha/end_preview",
+      "scenic_zha/save_captured_scene",
+      "scenic_zha/delete_captured_scene",
+      "scenic_zha/set_automations",
+      "scenic_zha/start_lamp_scene",
+      "scenic_zha/set_playing",
+      "scenic_zha/set_room_order",
     ]);
 
     window.hass = {
@@ -821,7 +821,7 @@
       user: { is_admin: !isReadonly },
       connection: {
         async subscribeMessage(cb, msg) {
-          if (msg.type !== "zha_scenes/subscribe") throw new Error("unknown subscription");
+          if (msg.type !== "scenic_zha/subscribe") throw new Error("unknown subscription");
           subscribers.add(cb);
           setTimeout(window.publishShared, 0);
           return () => subscribers.delete(cb);
@@ -830,10 +830,10 @@
       async callWS(msg) {
         window.calls.push({ ws: msg });
         if (window.notSetUp && NOT_LOADED_OPS.has(msg.type)) throw { code: "not_loaded" };
-        if (msg.type === "zha_scenes/config") {
+        if (msg.type === "scenic_zha/config") {
           return setup;
         }
-        if (msg.type === "zha_scenes/library") {
+        if (msg.type === "scenic_zha/library") {
           let zone = null;
           if (msg.zone_id != null && msg.zone_id !== "") {
             zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
@@ -845,7 +845,7 @@
             effect_categories: EFFECT_CATEGORIES,
           };
         }
-        if (msg.type === "zha_scenes/set_zone_scenes") {
+        if (msg.type === "scenic_zha/set_zone_scenes") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
           if (!zone) throw { code: "not_found", message: "Room not found" };
@@ -911,7 +911,7 @@
           setTimeout(window.publishShared, 0);
           return null;
         }
-        if (msg.type === "zha_scenes/save_effect_settings") {
+        if (msg.type === "scenic_zha/save_effect_settings") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
           if (!zone) throw { code: "not_found", message: "Room not found" };
@@ -932,7 +932,7 @@
           setTimeout(window.publishShared, 0);
           return { speed: scene.speed ?? (scene.default_speed ?? 0.5) };
         }
-        if (msg.type === "zha_scenes/save_custom_effect") {
+        if (msg.type === "scenic_zha/save_custom_effect") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
           if (!zone) throw { code: "not_found", message: "Room not found" };
@@ -981,7 +981,7 @@
           setTimeout(window.publishShared, 0);
           return { effect_key: effectKey };
         }
-        if (msg.type === "zha_scenes/delete_custom_effect") {
+        if (msg.type === "scenic_zha/delete_custom_effect") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
           if (!zone) throw { code: "not_found", message: "Room not found" };
@@ -1003,7 +1003,7 @@
           setTimeout(window.publishShared, 0);
           return null;
         }
-        if (msg.type === "zha_scenes/set_scenes") {
+        if (msg.type === "scenic_zha/set_scenes") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
           if (!zone) throw { code: "not_found", message: "Room not found" };
@@ -1018,7 +1018,7 @@
           setTimeout(window.publishShared, 0);
           return null;
         }
-        if (msg.type === "zha_scenes/save_palette") {
+        if (msg.type === "scenic_zha/save_palette") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
           if (!zone) throw { code: "not_found", message: "Room not found" };
@@ -1088,7 +1088,7 @@
           setTimeout(window.publishShared, 0);
           return { palette_id: paletteId };
         }
-        if (msg.type === "zha_scenes/save_smart_scene") {
+        if (msg.type === "scenic_zha/save_smart_scene") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
           if (!zone) throw { code: "not_found", message: "Room not found" };
@@ -1200,7 +1200,7 @@
           setTimeout(window.publishShared, 0);
           return { scene_key: sceneKey };
         }
-        if (msg.type === "zha_scenes/delete_smart_scene") {
+        if (msg.type === "scenic_zha/delete_smart_scene") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
           if (!zone) throw { code: "not_found", message: "Room not found" };
@@ -1224,7 +1224,7 @@
           setTimeout(window.publishShared, 0);
           return null;
         }
-        if (msg.type === "zha_scenes/delete_palette") {
+        if (msg.type === "scenic_zha/delete_palette") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
           if (!zone) throw { code: "not_found", message: "Room not found" };
@@ -1241,11 +1241,11 @@
           setTimeout(window.publishShared, 0);
           return null;
         }
-        if (msg.type === "zha_scenes/preview_palette") {
+        if (msg.type === "scenic_zha/preview_palette") {
           parseMockCt(msg.color_temperature);
           return null;
         }
-        if (msg.type === "zha_scenes/preview_effect") {
+        if (msg.type === "scenic_zha/preview_effect") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
           if (!zone) throw { code: "not_found", message: "Room not found" };
@@ -1262,10 +1262,10 @@
           if (sources.length !== 1) throw { code: "invalid", message: "Pick one colour or white temperature." };
           return null;
         }
-        if (msg.type === "zha_scenes/end_preview") {
+        if (msg.type === "scenic_zha/end_preview") {
           return null;
         }
-        if (msg.type === "zha_scenes/save_captured_scene") {
+        if (msg.type === "scenic_zha/save_captured_scene") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
           if (!zone) throw { code: "not_found", message: "Room not found" };
@@ -1294,7 +1294,7 @@
           setTimeout(window.publishShared, 0);
           return { key };
         }
-        if (msg.type === "zha_scenes/delete_captured_scene") {
+        if (msg.type === "scenic_zha/delete_captured_scene") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
           if (!zone) throw { code: "not_found", message: "Room not found" };
@@ -1307,7 +1307,7 @@
           setTimeout(window.publishShared, 0);
           return null;
         }
-        if (msg.type === "zha_scenes/set_automations") {
+        if (msg.type === "scenic_zha/set_automations") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           if (!Array.isArray(msg.automations) || msg.automations.length > 50) {
             throw { code: "invalid_format", message: "automations must be a list of at most 50 entries" };
@@ -1351,20 +1351,20 @@
           setTimeout(window.publishShared, 0);
           return null;
         }
-        if (msg.type === "zha_scenes/start_lamp_scene" || msg.type === "zha_scenes/set_playing") {
+        if (msg.type === "scenic_zha/start_lamp_scene" || msg.type === "scenic_zha/set_playing") {
           const lamps = window.sharedData.lamp_scenes;
-          if (msg.type === "zha_scenes/start_lamp_scene") lamps[msg.entity_id] = { zone_id: msg.zone_id, key: msg.scene_key, paused: false };
+          if (msg.type === "scenic_zha/start_lamp_scene") lamps[msg.entity_id] = { zone_id: msg.zone_id, key: msg.scene_key, paused: false };
           else if (lamps[msg.entity_id]) lamps[msg.entity_id].paused = !msg.playing;
           setTimeout(window.publishShared, 0);
           return null;
         }
-        if (msg.type === "zha_scenes/set_room_order") {
+        if (msg.type === "scenic_zha/set_room_order") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           window.sharedData.room_order = msg.order;
           setTimeout(window.publishShared, 0);
           return null;
         }
-        if (msg.type === "zha_scenes/claim_dashboard") {
+        if (msg.type === "scenic_zha/claim_dashboard") {
           if (msg.release) { window.dashboardClaimed = false; setup.add_dashboard = true; return { claimed: false }; }
           const claimed = setup.add_dashboard && !window.dashboardClaimed;
           window.dashboardClaimed = true;
@@ -1518,7 +1518,7 @@
 
         if (stateMutated) {
           window.hass = { ...window.hass, states };
-          for (const el of document.querySelectorAll?.("zha-scenes-app, zha-scenes-light-card, home-assistant") || []) {
+          for (const el of document.querySelectorAll?.("scenic-zha-app, scenic-zha-light-card, home-assistant") || []) {
             el.hass = window.hass;
           }
         }
@@ -1534,7 +1534,7 @@
     }
 
     window.ready = (async () => {
-      window.dash = await customElements.get("ll-strategy-dashboard-zha-scenes").generate({}, window.hass);
+      window.dash = await customElements.get("ll-strategy-dashboard-scenic-zha").generate({}, window.hass);
       document.getElementById("config").textContent = JSON.stringify(window.dash, null, 1);
       document.getElementById("app").appendChild(card(window.dash.views[0].cards[0]));
       const page = document.createElement("home-assistant");
@@ -1543,10 +1543,10 @@
 
       const cardsHost = document.getElementById("cards");
       if (!isEmpty && zones.length) {
-        const zoneCard = card({ type: "custom:zha-scenes-light-card", zone_id: "1001" });
-        const entityCard = card({ type: "custom:zha-scenes-light-card", entity: "light.bedroom" });
-        const editorCard = document.createElement("zha-scenes-light-card-editor");
-        editorCard.setConfig({ type: "custom:zha-scenes-light-card", zone_id: "1001" });
+        const zoneCard = card({ type: "custom:scenic-zha-light-card", zone_id: "1001" });
+        const entityCard = card({ type: "custom:scenic-zha-light-card", entity: "light.bedroom" });
+        const editorCard = document.createElement("scenic-zha-light-card-editor");
+        editorCard.setConfig({ type: "custom:scenic-zha-light-card", zone_id: "1001" });
         editorCard.hass = window.hass;
         editorCard.addEventListener("config-changed", (ev) => {
           zoneCard.setConfig(ev.detail.config);
@@ -1570,13 +1570,13 @@
       };
       const byText = (root, selector, text) => [...root.querySelectorAll(selector)].find((el) => el.textContent.trim() === text);
       window.ready.then(async () => {
-        const appRoot = document.querySelector("zha-scenes-app").shadowRoot;
-        const tile = await until(() => [...appRoot.querySelectorAll("zha-scenes-room-tile")].find((t) => t.shadowRoot?.textContent.includes("Living Room")));
+        const appRoot = document.querySelector("scenic-zha-app").shadowRoot;
+        const tile = await until(() => [...appRoot.querySelectorAll("scenic-zha-room-tile")].find((t) => t.shadowRoot?.textContent.includes("Living Room")));
         tile.shadowRoot.querySelector(".tl").click();
-        const room = await until(() => appRoot.querySelector("zha-scenes-room"));
+        const room = await until(() => appRoot.querySelector("scenic-zha-room"));
         (await until(() => room.shadowRoot.querySelector(".pen"))).click();
         (await until(() => room.shadowRoot.querySelector(".add"))).click();
-        const sheet = await until(() => document.querySelector("zha-scenes-sheet"));
+        const sheet = await until(() => document.querySelector("scenic-zha-sheet"));
         (await until(() => byText(sheet.shadowRoot, "button", "New Dynamic"))).click();
       });
     }

@@ -28,17 +28,17 @@ from zha.application.platforms.light.const import ColorMode
 from zigpy.profiles import zha as zha_profile, zll as zll_profile
 from zigpy.types import EUI64
 
-from custom_components.zha_scenes.builtin import STANDARD_SCENES
-from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
-from custom_components.zha_scenes.engine import (
+from custom_components.scenic_zha.builtin import STANDARD_SCENES
+from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN
+from custom_components.scenic_zha.engine import (
     SCENE_GROUP,
     SceneCache,
     SceneEngine,
     TransportError,
     assign_targets,
 )
-from custom_components.zha_scenes.manager import ZhaScenesManager
-from custom_components.zha_scenes.models import (
+from custom_components.scenic_zha.manager import ScenicZhaManager
+from custom_components.scenic_zha.models import (
     ColorTemperature,
     Lamp,
     LampKind,
@@ -47,7 +47,7 @@ from custom_components.zha_scenes.models import (
     PaletteSource,
     ZoneConfig,
 )
-from custom_components.zha_scenes.protocol import (
+from custom_components.scenic_zha.protocol import (
     CLUSTER_HUE_EFFECTS,
     CLUSTER_LEVEL,
     CLUSTER_SCENES,
@@ -70,7 +70,7 @@ from custom_components.zha_scenes.protocol import (
     richer_xy,
     store_scene_payload,
 )
-from custom_components.zha_scenes.zigbee import NARROW_GAMUT_MODELS, _lamp
+from custom_components.scenic_zha.zigbee import NARROW_GAMUT_MODELS, _lamp
 
 from .common import FakeTransport, Setter, lamp, make_engine
 from .conftest import GROUP, INTEGRATION, ZONE_ID
@@ -390,7 +390,7 @@ async def test_manager_preview_palette_boosts_wide_gamut_only(
         patch(f"{INTEGRATION}.async_listen_scene_losses", return_value=lambda: None),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        manager: ZhaScenesManager = entry.runtime_data
+        manager: ScenicZhaManager = entry.runtime_data
         await manager.async_preview_palette(ZONE_ID, [PaletteColor(*MINT_XY, 70.0)])
 
     sent = {call.data[ATTR_ENTITY_ID]: tuple(call.data[ATTR_XY_COLOR]) for call in calls}
@@ -751,7 +751,7 @@ async def test_zll_lct015_energize_integration_keeps_scene_active_on_ct_report(
         patch(f"{INTEGRATION}.async_listen_scene_losses", return_value=lambda: None),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        manager: ZhaScenesManager = entry.runtime_data
+        manager: ScenicZhaManager = entry.runtime_data
 
         # Start from a warm state before recalling Energize (156 mired -> 6410 K)
         hass.states.async_set(

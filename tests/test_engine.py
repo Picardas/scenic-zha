@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from custom_components.zha_scenes.engine import (
+from custom_components.scenic_zha.engine import (
     FIRST_SCENE_ID,
     LAST_SCENE_ID,
     LampTarget,
@@ -18,7 +18,7 @@ from custom_components.zha_scenes.engine import (
     assign_targets,
     corrected_mireds,
 )
-from custom_components.zha_scenes.models import (
+from custom_components.scenic_zha.models import (
     Gradient,
     GradientMode,
     Lamp,
@@ -26,7 +26,7 @@ from custom_components.zha_scenes.models import (
     PaletteColor,
     ZoneConfig,
 )
-from custom_components.zha_scenes.protocol import (
+from custom_components.scenic_zha.protocol import (
     CLUSTER_LEVEL,
     CLUSTER_SCENES,
     CMD_ADD_HUE_SCENE,

@@ -9,10 +9,10 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 
-from custom_components.zha_scenes.builtin import STANDARD_SCENES
-from custom_components.zha_scenes.const import DOMAIN
-from custom_components.zha_scenes.models import EffectScene, Lamp, PaletteSource, ZoneConfig
-from custom_components.zha_scenes.protocol import (
+from custom_components.scenic_zha.builtin import STANDARD_SCENES
+from custom_components.scenic_zha.const import DOMAIN
+from custom_components.scenic_zha.models import EffectScene, Lamp, PaletteSource, ZoneConfig
+from custom_components.scenic_zha.protocol import (
     CLUSTER_SCENES,
     CMD_ENHANCED_ADD_SCENE,
     CMD_RECALL_SCENE,
@@ -109,9 +109,9 @@ async def test_entities_on_the_lamp_device(
         "dd92_dynamic": ("switch.zone_group_dynamic_playback", group_device.id),
         "dd92_custom:a": ("scene.zone_group_custom_a", group_device.id),
         "dd92_custom:b": ("scene.zone_group_custom_b", group_device.id),
-        "zha_scenes_scenes": ("sensor.zha_scenes_scenes", None),
-        "zha_scenes_library": ("sensor.zha_scenes_library", None),
-        "zha_scenes_recolour_light_cards": ("switch.recolour_home_assistant_light_cards", None),
+        "scenic_zha_scenes": ("sensor.scenic_zha_scenes", None),
+        "scenic_zha_library": ("sensor.scenic_zha_library", None),
+        "scenic_zha_recolour_light_cards": ("switch.recolour_home_assistant_light_cards", None),
         IEEE: ("select.lamp_01_scene", lamp_light.device_id),
         f"{IEEE}_dynamic": ("switch.lamp_01_dynamic_playback", lamp_light.device_id),
         f"{IEEE}_custom:a": ("scene.lamp_01_custom_a", lamp_light.device_id),

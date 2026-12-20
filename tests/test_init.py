@@ -15,8 +15,9 @@ from homeassistant.helpers import (
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
-from custom_components.zha_scenes.zigbee import async_listen_scene_losses
+from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN, LEGACY_DOMAIN
+from custom_components.scenic_zha.manager import STORE_KEY_ZONES
+from custom_components.scenic_zha.zigbee import async_listen_scene_losses
 
 from .common import SELECT, FakeTransport, lamp, stored_data
 from .conftest import GROUP, INTEGRATION, ZONE_ID
@@ -89,6 +90,14 @@ async def test_setup_retries_without_zha(hass: HomeAssistant, entry: MockConfigE
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
+async def test_setup_fails_when_zha_scenes_present(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    MockConfigEntry(domain=LEGACY_DOMAIN).add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+
+
 async def test_scene_loss_signals(hass: HomeAssistant) -> None:
     lamps: list[str] = []
     groups: list[int] = []
@@ -121,25 +130,19 @@ async def test_removing_the_entry_removes_its_storage(
     assert DOMAIN not in hass_storage
 
 
-async def test_setup_drops_legacy_data(
+async def test_setup_ignores_unknown_stored_zone_fields(
     hass: HomeAssistant,
     make_entry: Callable[..., MockConfigEntry],
     zha: None,
     group_device: dr.DeviceEntry,
     hass_storage: dict[str, Any],
 ) -> None:
-    hass_storage[DOMAIN] = stored_data({"fork_zones": {ZONE_ID: {"dynamic_preference": False}}})
-    entry = make_entry(
-        smart_scenes=["natural_light"],
-        smart_scene_schedules={"natural_light": {"key": "natural_light", "slots": []}},
-    )
+    hass_storage[DOMAIN] = stored_data({STORE_KEY_ZONES: {ZONE_ID: {"dynamic_preference": False}}})
+    entry = make_entry(smart_scenes=["natural_light"])
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    # the per-room 24hr schedules of v0.4.1 and older are dropped; the room keeps the scene
-    assert entry.options[CONF_ZONES][0]["smart_scenes"] == ["natural_light"]
-    assert "smart_scene_schedules" not in entry.options[CONF_ZONES][0]
-    # a stored playback preference is ignored: the zone plays
+    # unknown stored fields are ignored: the zone plays
     assert not entry.runtime_data.is_paused(ZONE_ID)
 
 

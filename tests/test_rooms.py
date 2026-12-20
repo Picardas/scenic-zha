@@ -7,9 +7,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.zha_scenes.const import DOMAIN
-from custom_components.zha_scenes.manager import STORE_KEY_ZONES, ZhaScenesManager
-from custom_components.zha_scenes.models import ZoneConfig
+from custom_components.scenic_zha.const import DOMAIN
+from custom_components.scenic_zha.manager import STORE_KEY_ZONES, ScenicZhaManager
+from custom_components.scenic_zha.models import ZoneConfig
 
 from .common import GROUP, GROUP_TWO, INTEGRATION, ZONE_TWO_ID, lamp, stored_data
 from .conftest import ZONE_ID
@@ -74,9 +74,9 @@ async def test_hand_made_zones_migrate(
     with (
         scan(group(GROUP), known={"56724"}),
         patch.object(
-            ZhaScenesManager, "async_remove_scenes_best_effort", new_callable=AsyncMock
+            ScenicZhaManager, "async_remove_scenes_best_effort", new_callable=AsyncMock
         ) as remove,
-        patch.object(ZhaScenesManager, "_async_release_palettes", new_callable=AsyncMock) as free,
+        patch.object(ScenicZhaManager, "_async_release_palettes", new_callable=AsyncMock) as free,
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()

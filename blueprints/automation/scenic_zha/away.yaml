@@ -1,0 +1,448 @@
+blueprint:
+  name: "Scenic-ZHA: Away"
+  description: >-
+    While you're out in the evening, turns rooms on one at a time so the home looks lived in.
+    Resumes after a restart.
+  domain: automation
+  source_url: https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/away.yaml
+  homeassistant:
+    min_version: 2026.11.0
+  input:
+    away_zones:
+      name: Rooms
+      description: Rooms to rotate one at a time while away.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: scenic_zha
+              domain: select
+    advanced:
+      name: Advanced
+      collapsed: true
+      input:
+        away_scene:
+          name: Scene
+          description: Scene for each room.
+          default: Natural light
+          selector:
+            state:
+              entity_id: sensor.scenic_zha_scenes
+              hide_states:
+                - unavailable
+                - unknown
+        sunset_offset:
+          name: Offset from sunset
+          description: Start relative to sunset (negative = before).
+          default:
+            hours: 0
+            minutes: 0
+            seconds: 0
+          selector:
+            duration:
+              mode: offset
+        stop_time:
+          name: Stop time
+          description: When to fade off and stop. Times before 05:00 count as after midnight.
+          default: "23:00:00"
+          selector:
+            time: {}
+        away_delay_minutes:
+          name: Delay after leaving
+          description: Minutes everyone must be away before starting.
+          default: 10
+          selector:
+            number:
+              min: 1
+              max: 120
+              step: 1
+              unit_of_measurement: min
+              mode: slider
+        away_min_minutes:
+          name: Min minutes per room
+          description: Shortest time before switching rooms.
+          default: 20
+          selector:
+            number:
+              min: 1
+              max: 60
+              step: 1
+              unit_of_measurement: min
+              mode: slider
+        away_max_minutes:
+          name: Max minutes per room
+          description: Longest time before switching rooms.
+          default: 60
+          selector:
+            number:
+              min: 5
+              max: 120
+              step: 1
+              unit_of_measurement: min
+              mode: slider
+        presence_entity:
+          name: Presence zone
+          description: The zone that counts who's home (usually Home).
+          default: zone.home
+          selector:
+            entity:
+              filter:
+                - domain: zone
+        stop_time_helper:
+          name: Stop time helper (optional)
+          description: >-
+            A time helper that overrides Stop time, so you can change it from the dashboard.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain:
+                    - input_datetime
+                    - time
+        start_event:
+          name: Start event
+          description: >-
+            Fire an event when this starts, for other automations. Auto names it
+            <automation_name>_started.
+          default: "off"
+          selector:
+            select:
+              custom_value: true
+              mode: dropdown
+              options:
+                - label: "Off"
+                  value: "off"
+                - label: Auto
+                  value: auto
+        end_event:
+          name: End event
+          description: >-
+            Fire an event when this ends, for other automations. Auto names it
+            <automation_name>_ended.
+          default: "off"
+          selector:
+            select:
+              custom_value: true
+              mode: dropdown
+              options:
+                - label: "Off"
+                  value: "off"
+                - label: Auto
+                  value: auto
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: numeric_state
+    id: away_delay
+    entity_id: !input presence_entity
+    below: 1
+    for:
+      minutes: !input away_delay_minutes
+  - trigger: sun.sunset
+    id: sunset
+    options:
+      offset: !input sunset_offset
+  - trigger: homeassistant
+    id: restart
+    event: start
+
+variables:
+  presence_entity: !input presence_entity
+  away_delay_minutes: !input away_delay_minutes
+  away_zones_input: !input away_zones
+  away_scene: !input away_scene
+  away_min_minutes: !input away_min_minutes
+  away_max_minutes: !input away_max_minutes
+  sunset_offset: !input sunset_offset
+  stop_time: !input stop_time
+  stop_time_helper: !input stop_time_helper
+  auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'scenic_zha' }}"
+  start_event_raw: !input start_event
+  start_event_name: >-
+    {{ '' if start_event_raw in ['', 'off', false, none] else (auto_slug ~ '_started' if start_event_raw == 'auto' else (start_event_raw | string | trim)) }}
+  end_event_raw: !input end_event
+  end_event_name: >-
+    {{ '' if end_event_raw in ['', 'off', false, none] else (auto_slug ~ '_ended' if end_event_raw == 'auto' else (end_event_raw | string | trim)) }}
+
+conditions:
+  - condition: template
+    value_template: "{{ states(presence_entity) | int(1) < 1 }}"
+
+actions:
+  - variables:
+      away_zones_list: >-
+        {{ [away_zones_input] if away_zones_input is string else (away_zones_input or []) }}
+      req_scene: "{{ (away_scene or '') | string | trim }}"
+      trig_id: "{{ trigger.id if trigger is defined and trigger.id is defined else 'manual' }}"
+      low_m: "{{ [away_min_minutes | int(20), away_max_minutes | int(60)] | min }}"
+      high_m: "{{ [away_min_minutes | int(20), away_max_minutes | int(60)] | max }}"
+  - variables:
+      reason: >-
+        {%- if trig_id == 'away_delay' -%}
+          everyone_left
+        {%- elif trig_id in ['sunset', 'restart'] -%}
+          {{ trig_id }}
+        {%- else -%}
+          manual
+        {%- endif -%}
+      remaining_sec: >-
+        {%- if trig_id != 'sunset' -%}
+          0
+        {%- elif states[presence_entity] is none -%}
+          -1
+        {%- else -%}
+          {%- set elapsed = as_timestamp(now()) - as_timestamp(states[presence_entity].last_changed) -%}
+          {%- set delay_sec = away_delay_minutes | int(10) * 60 -%}
+          {{ [(delay_sec - elapsed) | round(0, 'ceil') | int, 0] | max }}
+        {%- endif -%}
+  - if:
+      - condition: template
+        value_template: "{{ (remaining_sec | int(0)) < 0 }}"
+    then:
+      - stop: Presence entity state unavailable
+  - if:
+      - condition: template
+        value_template: "{{ (remaining_sec | int(0)) > 0 }}"
+    then:
+      - wait_for_trigger:
+          - trigger: numeric_state
+            id: returned
+            entity_id: !input presence_entity
+            above: 0
+        timeout:
+          seconds: "{{ remaining_sec | int(0) }}"
+        continue_on_timeout: true
+      - if:
+          - condition: template
+            value_template: "{{ wait.trigger is not none or (states(presence_entity) | int(1) >= 1) }}"
+        then:
+          - stop: Someone returned before away delay elapsed
+  - variables:
+      in_evening_window: &evening_window >-
+        {%- set now_dt = now() -%}
+        {%- set next_set = state_attr('sun.sun', 'next_setting') -%}
+        {%- set helper = stop_time_helper | default('', true) | string | trim -%}
+        {%- set bed_raw = (states(helper) | string) if (helper and '.' in helper) else (stop_time | default('', true) | string | trim) -%}
+        {%- set bed_time_part = bed_raw.split(' ')[-1] -%}
+        {%- set bed_parts = bed_time_part.split(':') -%}
+        {%- if next_set is none or bed_raw in ['unknown', 'unavailable', 'none', ''] or bed_parts | length < 2 or not (bed_parts[0].isdigit() and bed_parts[1].isdigit()) -%}
+          false
+        {%- else -%}
+          {%- set bhh = bed_parts[0] | int -%}
+          {%- set bmm = bed_parts[1] | int -%}
+          {%- if bhh < 0 or bhh > 23 or bmm < 0 or bmm > 59 -%}
+            false
+          {%- else -%}
+            {%- set bed_hhmm = '%02d:%02d' | format(bhh, bmm) -%}
+            {%- set next_set_dt = as_datetime(next_set) -%}
+            {%- set set_local = next_set_dt | as_local -%}
+            {#- next_setting is an absolute instant; −86400 s is DST-safe (wall-clock −1 day would be ±1 h wrong
+                on clock-change eves). Error = daily sunset drift (≈2 min at 51°N, ≤5 min below ~70°N near equinox). -#}
+            {%- set today_sunset_ts = as_timestamp(next_set_dt)
+              if set_local.date() == now_dt.date()
+              else (as_timestamp(next_set_dt) - 86400) -%}
+            {%- if sunset_offset is mapping -%}
+              {%- set offset_sec = (sunset_offset.get('days', 0) | float(0)) * 86400
+                + (sunset_offset.get('hours', 0) | float(0)) * 3600
+                + (sunset_offset.get('minutes', 0) | float(0)) * 60
+                + (sunset_offset.get('seconds', 0) | float(0))
+                + (sunset_offset.get('milliseconds', 0) | float(0)) / 1000 -%}
+            {%- else -%}
+              {%- set offset_td = as_timedelta(sunset_offset | string) or timedelta(0) -%}
+              {%- set offset_sec = offset_td.days * 86400 + offset_td.seconds + offset_td.microseconds / 1000000 -%}
+            {%- endif -%}
+            {#- 5 s covers trigger/state jitter against today's sunset; 300 s covers lengthening-day drift when estimating from tomorrow's sunset. -#}
+            {%- set start_ts = today_sunset_ts + offset_sec - (5 if set_local.date() == now_dt.date() else 300) -%}
+            {%- set bed_ts = as_timestamp(today_at(bed_hhmm)) -%}
+            {%- set now_ts = as_timestamp(now_dt) -%}
+            {%- if bed_ts <= start_ts -%}
+              {{ now_ts >= start_ts or now_ts < bed_ts }}
+            {%- else -%}
+              {{ now_ts >= start_ts and now_ts < bed_ts }}
+            {%- endif -%}
+          {%- endif -%}
+        {%- endif -%}
+  - if:
+      - condition: template
+        value_template: "{{ away_zones_list | length == 0 or not (in_evening_window | bool(false)) }}"
+    then:
+      - stop: No away zones configured or outside evening window
+  - event: scenic_zha_routine
+    event_data:
+      routine: away
+      phase: started
+      reason: "{{ reason }}"
+      source: "{{ this.entity_id }}"
+      zones: "{{ away_zones_list }}"
+  - if:
+      - condition: template
+        value_template: "{{ start_event_name != '' }}"
+    then:
+      - action: scenic_zha.fire_routine_event
+        continue_on_error: true
+        data:
+          event_type: "{{ start_event_name }}"
+          event_data:
+            source: "{{ this.entity_id }}"
+            automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
+            phase: started
+            reason: "{{ reason }}"
+  - variables:
+      finished_reason: ""
+  - repeat:
+      while:
+        - condition: template
+          value_template: "{{ states(presence_entity) | int(1) < 1 }}"
+        - condition: template
+          value_template: *evening_window
+        - condition: template
+          value_template: "{{ finished_reason == '' }}"
+      sequence:
+        - variables:
+            currently_on: >-
+              {%- set ns = namespace(items=[]) -%}
+              {%- for z in away_zones_list -%}
+                {%- set light_id = state_attr(z, 'light_entity_id') -%}
+                {%- if light_id is not none and is_state(light_id, 'on') -%}
+                  {%- set ns.items = ns.items + [z] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.items }}
+            off_candidates: >-
+              {%- set ns = namespace(items=[]) -%}
+              {%- for z in away_zones_list -%}
+                {%- set light_id = state_attr(z, 'light_entity_id') -%}
+                {%- if light_id is not none and is_state(light_id, 'off') and req_scene != ''
+                    and (req_scene in (state_attr(z, 'scene_entities') or {})
+                      or req_scene in (state_attr(z, 'scene_entities_by_name') or {})) -%}
+                  {%- set ns.items = ns.items + [z] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.items }}
+        - choose:
+            - conditions:
+                - condition: template
+                  value_template: "{{ off_candidates | length > 0 }}"
+              sequence:
+                - variables:
+                    next_zone: "{{ off_candidates | random }}"
+                - action: scenic_zha.activate_scene
+                  target:
+                    entity_id: "{{ next_zone }}"
+                  data:
+                    scene: "{{ req_scene }}"
+                    transition: 2
+                - delay:
+                    seconds: 2
+                - if:
+                    - condition: template
+                      value_template: "{{ currently_on | length > 0 }}"
+                  then:
+                    - variables:
+                        prev_lights: "{{ currently_on | map('state_attr', 'light_entity_id') | list }}"
+                    - action: light.turn_off
+                      target:
+                        entity_id: "{{ prev_lights }}"
+                      data:
+                        transition: 2
+            - conditions:
+                - condition: template
+                  value_template: "{{ currently_on | length > 0 }}"
+              sequence:
+                - variables:
+                    prev_lights: "{{ currently_on | map('state_attr', 'light_entity_id') | list }}"
+                - action: light.turn_off
+                  target:
+                    entity_id: "{{ prev_lights }}"
+                  data:
+                    transition: 2
+        - wait_for_trigger:
+            - trigger: numeric_state
+              id: returned
+              entity_id: !input presence_entity
+              above: 0
+            - trigger: template
+              id: stop_time
+              value_template: >-
+                {%- set helper = stop_time_helper | default('', true) | string | trim -%}
+                {%- set raw = (states(helper) | string) if (helper and '.' in helper) else (stop_time | default('', true) | string | trim) -%}
+                {%- set time_part = raw.split(' ')[-1] -%}
+                {%- set parts = time_part.split(':') -%}
+                {%- if raw in ['unknown', 'unavailable', 'none', ''] or parts | length < 2 or not (parts[0].isdigit() and parts[1].isdigit()) -%}
+                  false
+                {%- else -%}
+                  {%- set hh = parts[0] | int -%}
+                  {%- set mm = parts[1] | int -%}
+                  {%- if hh < 0 or hh > 23 or mm < 0 or mm > 59 -%}
+                    false
+                  {%- else -%}
+                    {{ (as_timestamp(now().replace(second=0, microsecond=0)) | int)
+                       == (as_timestamp(today_at('%02d:%02d' | format(hh, mm))) | int) }}
+                  {%- endif -%}
+                {%- endif -%}
+          timeout:
+            minutes: "{{ range(low_m, high_m + 1) | random }}"
+          continue_on_timeout: true
+        - if:
+            - condition: template
+              value_template: "{{ wait.trigger is not none }}"
+          then:
+            - variables:
+                finished_reason: "{{ 'someone_home' if wait.trigger.id == 'returned' else 'schedule' }}"
+  - variables:
+      finished_reason: >-
+        {{ finished_reason if finished_reason != '' else ('schedule' if states(presence_entity) | int(1) < 1 else 'someone_home') }}
+  - if:
+      - condition: template
+        value_template: "{{ finished_reason == 'schedule' }}"
+    then:
+      - variables:
+          on_away_lights: >-
+            {%- set ns = namespace(items=[]) -%}
+            {%- for z in away_zones_list -%}
+              {%- set light_id = state_attr(z, 'light_entity_id') -%}
+              {%- if light_id is not none and is_state(light_id, 'on') -%}
+                {%- set ns.items = ns.items + [light_id] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.items }}
+      - if:
+          - condition: template
+            value_template: "{{ on_away_lights | length > 0 }}"
+        then:
+          - action: light.turn_off
+            target:
+              entity_id: "{{ on_away_lights }}"
+            data:
+              transition: 60
+      - event: scenic_zha_routine
+        event_data:
+          routine: away
+          phase: lights_off
+          reason: schedule
+          source: "{{ this.entity_id }}"
+          zones: "{{ away_zones_list }}"
+    else:
+      - event: scenic_zha_routine
+        event_data:
+          routine: away
+          phase: finished
+          reason: someone_home
+          source: "{{ this.entity_id }}"
+          zones: "{{ away_zones_list }}"
+  - if:
+      - condition: template
+        value_template: "{{ end_event_name != '' }}"
+    then:
+      - action: scenic_zha.fire_routine_event
+        continue_on_error: true
+        data:
+          event_type: "{{ end_event_name }}"
+          event_data:
+            source: "{{ this.entity_id }}"
+            automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
+            phase: ended
+            reason: "{{ finished_reason }}"

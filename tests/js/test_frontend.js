@@ -35,19 +35,19 @@ function registry() {
 
 Object.assign(globalThis, {
   window: globalThis,
-  zhaScenesRecolourFollowing: true, // don't start the page's background tasks
-  zhaScenesAddingDashboard: true,
+  scenicZhaRecolourFollowing: true, // don't start the page's background tasks
+  scenicZhaAddingDashboard: true,
   HTMLElement: class {},
   customElements: registry(),
   document: { createElement: fakeElement, querySelector: () => null, querySelectorAll: () => onPage },
-  __zhaScenesTest: {},
+  __scenicZhaTest: {},
 });
 globalThis.console ??= { log: out, warn() {}, error() {} };
 globalThis.clearTimeout ??= () => {}; // jsc has setTimeout only
 globalThis.queueMicrotask ??= (fn) => Promise.resolve().then(fn); // nor queueMicrotask
 
-(0, eval)(read("custom_components/zha_scenes/frontend/zha-scenes.js"));
-const T = globalThis.__zhaScenesTest;
+(0, eval)(read("custom_components/scenic_zha/frontend/scenic-zha.js"));
+const T = globalThis.__scenicZhaTest;
 
 // ---- Runner ------------------------------------------------------------------
 

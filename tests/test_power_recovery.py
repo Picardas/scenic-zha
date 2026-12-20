@@ -33,19 +33,19 @@ from homeassistant.util.color import color_temperature_mired_to_kelvin
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed, async_mock_service
 
-from custom_components.zha_scenes.const import (
+from custom_components.scenic_zha.const import (
     DOMAIN,
     SIGNAL_SMART_SCENE_SLOT,
     SIGNAL_ZONE_CLEARED,
 )
-from custom_components.zha_scenes.manager import STORE_KEY_ZONES, ZhaScenesManager
-from custom_components.zha_scenes.models import (
+from custom_components.scenic_zha.manager import STORE_KEY_ZONES, ScenicZhaManager
+from custom_components.scenic_zha.models import (
     Lamp,
     SmartSceneSchedule,
     SmartSceneSlot,
     TimeSlotKind,
 )
-from custom_components.zha_scenes.protocol import (
+from custom_components.scenic_zha.protocol import (
     CLUSTER_SCENES,
     CMD_RECALL_SCENE,
     STATUS_INSUFFICIENT_SPACE,
@@ -53,7 +53,7 @@ from custom_components.zha_scenes.protocol import (
     level_from_percent,
     recall_scene_payload,
 )
-from custom_components.zha_scenes.smart_scenes import (
+from custom_components.scenic_zha.smart_scenes import (
     CATCHUP_DEBOUNCE_SECONDS,
     CATCHUP_RETRY_DELAY,
     CATCHUP_SUPPRESS_SECONDS,
@@ -172,12 +172,12 @@ async def smart_setup(
     zha: None,
     group_device: dr.DeviceEntry,
     announce_bus: AnnounceBus,
-) -> tuple[ZhaScenesManager, list[ServiceCall], list[ServiceCall]]:
+) -> tuple[ScenicZhaManager, list[ServiceCall], list[ServiceCall]]:
     """Set up smart_entry in UTC with mocked light.turn_on and light.turn_off services."""
     turn_on_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
     turn_off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
     assert await hass.config_entries.async_setup(smart_entry.entry_id)
-    manager: ZhaScenesManager = smart_entry.runtime_data
+    manager: ScenicZhaManager = smart_entry.runtime_data
     manager.async_update_palettes([palette("custom:a")])
     await hass.async_block_till_done()
     return manager, turn_on_calls, turn_off_calls
@@ -185,7 +185,7 @@ async def smart_setup(
 
 async def test_power_recovery_triggers_reload_rebind_and_brightness_override(
     hass: HomeAssistant,
-    smart_setup: tuple[ZhaScenesManager, list[ServiceCall], list[ServiceCall]],
+    smart_setup: tuple[ScenicZhaManager, list[ServiceCall], list[ServiceCall]],
     transport: FakeTransport,
     announce_bus: AnnounceBus,
     freezer: FrozenDateTimeFactory,
@@ -247,7 +247,7 @@ async def test_power_recovery_triggers_reload_rebind_and_brightness_override(
 
 async def test_debounce_coalesces_announce_and_state_change_while_refreshing_suppression(
     hass: HomeAssistant,
-    smart_setup: tuple[ZhaScenesManager, list[ServiceCall], list[ServiceCall]],
+    smart_setup: tuple[ScenicZhaManager, list[ServiceCall], list[ServiceCall]],
     transport: FakeTransport,
     announce_bus: AnnounceBus,
     freezer: FrozenDateTimeFactory,
@@ -288,7 +288,7 @@ async def test_debounce_coalesces_announce_and_state_change_while_refreshing_sup
 
 async def test_synchronous_suppression_blocks_safety_power_on_drift_while_off_still_clears(
     hass: HomeAssistant,
-    smart_setup: tuple[ZhaScenesManager, list[ServiceCall], list[ServiceCall]],
+    smart_setup: tuple[ScenicZhaManager, list[ServiceCall], list[ServiceCall]],
     transport: FakeTransport,
     announce_bus: AnnounceBus,
     freezer: FrozenDateTimeFactory,
@@ -357,7 +357,7 @@ async def test_synchronous_suppression_blocks_safety_power_on_drift_while_off_st
 
 async def test_palette_slot_recovery_uses_full_zone_targets_and_static_unicast(
     hass: HomeAssistant,
-    smart_setup: tuple[ZhaScenesManager, list[ServiceCall], list[ServiceCall]],
+    smart_setup: tuple[ScenicZhaManager, list[ServiceCall], list[ServiceCall]],
     transport: FakeTransport,
     announce_bus: AnnounceBus,
     freezer: FrozenDateTimeFactory,
@@ -442,7 +442,7 @@ async def test_palette_slot_recovery_uses_full_zone_targets_and_static_unicast(
 
 async def test_retry_after_failure_releases_lock_and_picks_up_boundary_slot_change(
     hass: HomeAssistant,
-    smart_setup: tuple[ZhaScenesManager, list[ServiceCall], list[ServiceCall]],
+    smart_setup: tuple[ScenicZhaManager, list[ServiceCall], list[ServiceCall]],
     transport: FakeTransport,
     announce_bus: AnnounceBus,
     freezer: FrozenDateTimeFactory,
@@ -512,7 +512,7 @@ async def test_retry_after_failure_releases_lock_and_picks_up_boundary_slot_chan
 
 async def test_double_failure_clears_lamp_expectation_without_affecting_siblings(
     hass: HomeAssistant,
-    smart_setup: tuple[ZhaScenesManager, list[ServiceCall], list[ServiceCall]],
+    smart_setup: tuple[ScenicZhaManager, list[ServiceCall], list[ServiceCall]],
     transport: FakeTransport,
     announce_bus: AnnounceBus,
     freezer: FrozenDateTimeFactory,
@@ -553,7 +553,7 @@ async def test_double_failure_clears_lamp_expectation_without_affecting_siblings
 async def test_teardown_on_stop_clear_and_unload_cancels_tasks_and_listeners(
     hass: HomeAssistant,
     smart_entry: MockConfigEntry,
-    smart_setup: tuple[ZhaScenesManager, list[ServiceCall], list[ServiceCall]],
+    smart_setup: tuple[ScenicZhaManager, list[ServiceCall], list[ServiceCall]],
     transport: FakeTransport,
     announce_bus: AnnounceBus,
     freezer: FrozenDateTimeFactory,

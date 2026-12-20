@@ -1,4 +1,4 @@
-"""Tests for reading the ZHA Scenes blueprint automations: which scenes a switch or routine uses."""
+"""Tests for reading the Scenic-ZHA blueprint automations: which scenes a switch or routine uses."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from homeassistant.setup import async_setup_component
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.zha_scenes.const import DOMAIN
-from custom_components.zha_scenes.routines import routine_helpers
+from custom_components.scenic_zha.const import DOMAIN
+from custom_components.scenic_zha.routines import routine_helpers
 
 from .common import SELECT, setup_blueprint_automations, subscribed, ws_error, ws_events, ws_send
 from .conftest import ZONE_ID

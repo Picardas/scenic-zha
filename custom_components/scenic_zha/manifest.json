@@ -1,0 +1,16 @@
+{
+  "domain": "scenic_zha",
+  "name": "Scenic-ZHA",
+  "after_dependencies": ["lovelace"],
+  "categories": ["lighting"],
+  "codeowners": ["@Picardas"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "zha"],
+  "documentation": "https://github.com/Picardas/scenic-zha",
+  "integration_type": "service",
+  "iot_class": "assumed_state",
+  "issue_tracker": "https://github.com/Picardas/scenic-zha/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.5.6"
+}

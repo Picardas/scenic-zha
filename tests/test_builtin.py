@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import slugify
 import pytest
 
-from custom_components.zha_scenes.builtin import (
+from custom_components.scenic_zha.builtin import (
     BUILTIN_EFFECT_KEYS,
     BUILTIN_EFFECT_SCENES,
     EFFECT_CATEGORIES,
@@ -21,7 +21,7 @@ from custom_components.zha_scenes.builtin import (
     async_builtin_palettes,
     async_scene_names,
 )
-from custom_components.zha_scenes.models import (
+from custom_components.scenic_zha.models import (
     DEFAULT_EFFECT_SPEED,
     EFFECT_KEYS,
     MAX_EFFECT_COLOR_PRESETS,
@@ -36,7 +36,7 @@ from custom_components.zha_scenes.models import (
     effect_translation_key,
     smart_schedule_error,
 )
-from custom_components.zha_scenes.protocol import (
+from custom_components.scenic_zha.protocol import (
     EFFECT_CANDLE,
     EFFECT_COSMOS,
     EFFECT_ENCHANT,

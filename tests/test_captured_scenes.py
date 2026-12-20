@@ -9,9 +9,9 @@ from homeassistant.helpers import entity_registry as er
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 
-from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
-from custom_components.zha_scenes.models import Lamp, LampKind
-from custom_components.zha_scenes.protocol import (
+from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN
+from custom_components.scenic_zha.models import Lamp, LampKind
+from custom_components.scenic_zha.protocol import (
     CLUSTER_LEVEL,
     CLUSTER_SCENES,
     CMD_ENHANCED_ADD_SCENE,

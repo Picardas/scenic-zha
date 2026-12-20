@@ -1,4 +1,4 @@
-"""Fixtures for ZHA Scenes."""
+"""Fixtures for Scenic-ZHA."""
 
 from collections.abc import AsyncIterator, Callable, Generator
 from pathlib import Path
@@ -17,9 +17,9 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser, async_mock_service
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from custom_components.zha_scenes import engine as engine_module
-from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
-from custom_components.zha_scenes.models import Lamp, LampKind, ZoneConfig
+from custom_components.scenic_zha import engine as engine_module
+from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN
+from custom_components.scenic_zha.models import Lamp, LampKind, ZoneConfig
 
 from .common import (
     AUTO_BP_DIR,

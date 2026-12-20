@@ -1,0 +1,215 @@
+blueprint:
+  name: "Scenic-ZHA: Coming Home"
+  description: >-
+    When someone gets home after dark, turns rooms (and optional plugs) on to a scene.
+  domain: automation
+  source_url: https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/coming_home.yaml
+  homeassistant:
+    min_version: 2026.11.0
+  input:
+    zones:
+      name: Rooms
+      description: Rooms to turn on. Leave empty to control only plugs or fire events.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: scenic_zha
+              domain: select
+    scene:
+      name: Scene
+      description: Scene for each room.
+      default: Natural light
+      selector:
+        state:
+          entity_id: sensor.scenic_zha_scenes
+          hide_states:
+            - unavailable
+            - unknown
+    sunset_offset:
+      name: Offset from sunset
+      description: When the dark window starts relative to sunset (negative = before).
+      default:
+        hours: -1
+        minutes: 0
+        seconds: 0
+      selector:
+        duration:
+          mode: offset
+    advanced:
+      name: Advanced
+      collapsed: true
+      input:
+        switches:
+          name: Switches / plugs (optional)
+          description: Plugs or switches to turn on too.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: switch
+        presence_entity:
+          name: Presence zone
+          description: The zone that counts who's home (usually Home).
+          default: zone.home
+          selector:
+            entity:
+              filter:
+                - domain: zone
+        transition:
+          name: Transition
+          description: Fade-in time in seconds.
+          default: 5
+          selector:
+            number:
+              min: 0
+              max: 600
+              step: 1
+              unit_of_measurement: s
+              mode: box
+        sunset_minutes_helper:
+          name: Minutes before sunset helper (optional)
+          description: >-
+            A number helper that overrides Offset from sunset, so you can change it from the
+            dashboard. Its value is the minutes before sunset (0 or more) the dark window starts.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: input_number
+        start_event:
+          name: Start event
+          description: >-
+            Fire an event when this starts, for other automations. Auto names it
+            <automation_name>_started.
+          default: "off"
+          selector:
+            select:
+              custom_value: true
+              mode: dropdown
+              options:
+                - label: "Off"
+                  value: "off"
+                - label: Auto
+                  value: auto
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: numeric_state
+    id: arrival
+    entity_id: !input presence_entity
+    above: 0
+
+variables:
+  presence_entity: !input presence_entity
+  zones_input: !input zones
+  scene_key: !input scene
+  switches_input: !input switches
+  sunset_offset: !input sunset_offset
+  sunset_minutes_helper: !input sunset_minutes_helper
+  transition: !input transition
+  auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'scenic_zha' }}"
+  start_event_raw: !input start_event
+  start_event_name: >-
+    {{ '' if start_event_raw in ['', 'off', false, none] else (auto_slug ~ '_started' if start_event_raw == 'auto' else (start_event_raw | string | trim)) }}
+
+conditions:
+  - condition: template
+    value_template: "{{ states(presence_entity) | int(0) > 0 }}"
+
+actions:
+  - variables:
+      zones_list: "{{ [zones_input] if zones_input is string else (zones_input or []) }}"
+      switches_list: >-
+        {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
+      trig_id: "{{ trigger.id if trigger is defined and trigger.id is defined else 'manual' }}"
+      is_dark_window: >-
+        {%- set helper = sunset_minutes_helper | default('', true) | string | trim -%}
+        {%- set helper_minutes = (states(helper) | float(-1)) if (helper and '.' in helper) else -1 -%}
+        {%- if helper_minutes >= 0 -%}
+          {%- set offset_sec = 0 - helper_minutes * 60 -%}
+        {%- elif sunset_offset is mapping -%}
+          {%- set offset_sec = (sunset_offset.get('days', 0) | float(0)) * 86400
+            + (sunset_offset.get('hours', 0) | float(0)) * 3600
+            + (sunset_offset.get('minutes', 0) | float(0)) * 60
+            + (sunset_offset.get('seconds', 0) | float(0))
+            + (sunset_offset.get('milliseconds', 0) | float(0)) / 1000 -%}
+        {%- else -%}
+          {%- set offset_td = as_timedelta(sunset_offset | string) or timedelta(0) -%}
+          {%- set offset_sec = offset_td.days * 86400 + offset_td.seconds + offset_td.microseconds / 1000000 -%}
+        {%- endif -%}
+        {%- set next_set = state_attr('sun.sun', 'next_setting') -%}
+        {%- set now_ts = as_timestamp(now()) -%}
+        {%- if is_state('sun.sun', 'below_horizon') -%}
+          {%- if offset_sec <= 0 or next_set is none -%}
+            true
+          {%- else -%}
+            {#- next_setting is an absolute instant; −86400 s is DST-safe (wall-clock −1 day would be ±1 h wrong
+                on clock-change eves). Error = daily sunset drift (≈2 min at 51°N, ≤5 min below ~70°N near equinox). -#}
+            {{ now_ts >= (as_timestamp(as_datetime(next_set)) - 86400 + offset_sec) }}
+          {%- endif -%}
+        {%- elif offset_sec < 0 and next_set is not none -%}
+          {{ now_ts >= (as_timestamp(as_datetime(next_set)) + offset_sec) }}
+        {%- else -%}
+          false
+        {%- endif -%}
+  - if:
+      - condition: template
+        value_template: "{{ trig_id == 'manual' or (is_dark_window | bool(false)) }}"
+    then:
+      - variables:
+          req_scene: "{{ (scene_key or '') | string | trim }}"
+          target_zones: >-
+            {%- set ns = namespace(items=[]) -%}
+            {%- for z in zones_list -%}
+              {%- set light_id = state_attr(z, 'light_entity_id') -%}
+              {%- if light_id is not none and is_state(light_id, 'off') and req_scene != ''
+                  and (req_scene in (state_attr(z, 'scene_entities') or {})
+                    or req_scene in (state_attr(z, 'scene_entities_by_name') or {})) -%}
+                {%- set ns.items = ns.items + [z] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.items }}
+          off_switches: "{{ switches_list | select('is_state', 'off') | list }}"
+      - if:
+          - condition: template
+            value_template: "{{ target_zones | length > 0 }}"
+        then:
+          - action: scenic_zha.activate_scene
+            target:
+              entity_id: "{{ target_zones }}"
+            data:
+              scene: "{{ req_scene }}"
+              transition: "{{ transition | float(5) }}"
+      - if:
+          - condition: template
+            value_template: "{{ off_switches | length > 0 }}"
+        then:
+          - action: switch.turn_on
+            continue_on_error: true
+            target:
+              entity_id: "{{ off_switches }}"
+      - event: scenic_zha_routine
+        event_data:
+          routine: coming_home
+          phase: started
+          reason: "{{ trig_id }}"
+          source: "{{ this.entity_id }}"
+          zones: "{{ zones_list }}"
+      - if:
+          - condition: template
+            value_template: "{{ start_event_name != '' }}"
+        then:
+          - action: scenic_zha.fire_routine_event
+            continue_on_error: true
+            data:
+              event_type: "{{ start_event_name }}"
+              event_data:
+                source: "{{ this.entity_id }}"
+                automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
+                phase: started
+                reason: "{{ trig_id }}"

@@ -9,15 +9,15 @@ from homeassistant.exceptions import HomeAssistantError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.zha_scenes.const import SIGNAL_PLAYBACK_UPDATED
-from custom_components.zha_scenes.manager import STORE_KEY_LAMP_SCENES
-from custom_components.zha_scenes.models import (
+from custom_components.scenic_zha.const import SIGNAL_PLAYBACK_UPDATED
+from custom_components.scenic_zha.manager import STORE_KEY_LAMP_SCENES
+from custom_components.scenic_zha.models import (
     LampScene,
     SmartSceneSchedule,
     SmartSceneSlot,
     TimeSlotKind,
 )
-from custom_components.zha_scenes.protocol import (
+from custom_components.scenic_zha.protocol import (
     CLUSTER_SCENES,
     CMD_RECALL_SCENE,
     dynamic_palette_payload,
@@ -222,7 +222,7 @@ async def test_lamp_pause_play_and_reload(
     assert len(signals) == 1
 
     await manager.async_save()
-    assert hass_storage["zha_scenes"]["data"][STORE_KEY_LAMP_SCENES] == {
+    assert hass_storage["scenic_zha"]["data"][STORE_KEY_LAMP_SCENES] == {
         LAMP.ieee: {"zone_id": ZONE_ID, "key": "custom:a", "paused": True}
     }
     assert await hass.config_entries.async_reload(loaded.entry_id)

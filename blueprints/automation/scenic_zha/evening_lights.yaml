@@ -1,0 +1,230 @@
+blueprint:
+  name: "Scenic-ZHA: Evening Lights"
+  description: Turns rooms (and optional plugs) on to a scene around sunset.
+  domain: automation
+  source_url: https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/evening_lights.yaml
+  homeassistant:
+    min_version: 2026.11.0
+  input:
+    zones:
+      name: Rooms
+      description: Rooms to turn on. Leave empty to control only plugs or fire events.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: scenic_zha
+              domain: select
+    scene:
+      name: Scene
+      description: Scene for each room.
+      default: Natural light
+      selector:
+        state:
+          entity_id: sensor.scenic_zha_scenes
+          hide_states:
+            - unavailable
+            - unknown
+    sunset_offset:
+      name: Offset from sunset
+      description: When to trigger relative to sunset (negative = before).
+      default:
+        hours: -1
+        minutes: 0
+        seconds: 0
+      selector:
+        duration:
+          mode: offset
+    advanced:
+      name: Advanced
+      collapsed: true
+      input:
+        switches:
+          name: Switches / plugs (optional)
+          description: Plugs or switches to turn on too.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: switch
+        only_when_home:
+          name: Only when someone is home
+          description: Skip when nobody is home.
+          default: true
+          selector:
+            boolean: {}
+        presence_entity:
+          name: Presence zone
+          description: The zone that counts who's home (usually Home).
+          default: zone.home
+          selector:
+            entity:
+              filter:
+                - domain: zone
+        transition:
+          name: Transition
+          description: Fade-in time in seconds (1800 = 30 min).
+          default: 1800
+          selector:
+            number:
+              min: 0
+              max: 6553
+              step: 1
+              unit_of_measurement: s
+              mode: box
+        sunset_minutes_helper:
+          name: Minutes before sunset helper (optional)
+          description: >-
+            A number helper that overrides Offset from sunset, so you can change it from the
+            dashboard. Its value is the minutes before sunset to start (0 or more).
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: input_number
+        fade_in_helper:
+          name: Fade-in time helper (optional)
+          description: >-
+            A number helper that overrides Transition, so you can change it from the dashboard.
+            Its value is in minutes (not seconds).
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: input_number
+        start_event:
+          name: Start event
+          description: >-
+            Fire an event when this starts, for other automations. Auto names it
+            <automation_name>_started.
+          default: "off"
+          selector:
+            select:
+              custom_value: true
+              mode: dropdown
+              options:
+                - label: "Off"
+                  value: "off"
+                - label: Auto
+                  value: auto
+
+mode: single
+max_exceeded: silent
+
+trigger_variables:
+  sunset_minutes_helper: !input sunset_minutes_helper
+
+triggers:
+  - trigger: sun.sunset
+    id: sunset
+    options:
+      offset: !input sunset_offset
+  # A sun trigger's offset can't come from a helper, so with a helper set this one starts the routine
+  # instead: once, in the minute that is the helper's minutes before sunset.
+  - trigger: template
+    id: sunset_helper
+    value_template: >-
+      {%- set helper = sunset_minutes_helper | default('', true) | string | trim -%}
+      {%- set minutes = (states(helper) | float(-1)) if (helper and '.' in helper) else -1 -%}
+      {%- set next_set = state_attr('sun.sun', 'next_setting') -%}
+      {%- if minutes < 0 or next_set is none -%}
+        false
+      {%- else -%}
+        {{ ((as_timestamp(as_datetime(next_set)) - minutes * 60) / 60) | round(0, 'ceil')
+          == (as_timestamp(now().replace(second=0, microsecond=0)) / 60) | round(0) }}
+      {%- endif -%}
+
+variables:
+  zones_input: !input zones
+  scene_key: !input scene
+  switches_input: !input switches
+  sunset_minutes_helper: !input sunset_minutes_helper
+  helper_minutes: >-
+    {%- set helper = sunset_minutes_helper | default('', true) | string | trim -%}
+    {{ (states(helper) | float(-1)) if (helper and '.' in helper) else -1 }}
+  only_when_home: !input only_when_home
+  presence_entity: !input presence_entity
+  transition_typed: !input transition
+  fade_in_helper: !input fade_in_helper
+  transition: >-
+    {%- set helper = fade_in_helper | default('', true) | string | trim -%}
+    {%- set minutes = (states(helper) | float(-1)) if (helper and '.' in helper) else -1 -%}
+    {{ ([minutes * 60, 6553] | min) if minutes >= 0 else transition_typed }}
+  auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'scenic_zha' }}"
+  start_event_raw: !input start_event
+  start_event_name: >-
+    {{ '' if start_event_raw in ['', 'off', false, none] else (auto_slug ~ '_started' if start_event_raw == 'auto' else (start_event_raw | string | trim)) }}
+
+conditions:
+  # With a helper set the sun trigger stays quiet; the helper's own trigger runs once per evening.
+  - condition: template
+    value_template: >-
+      {%- set trig = trigger.id if trigger is defined and trigger.id is defined else 'manual' -%}
+      {%- set last = this.attributes.last_triggered -%}
+      {{ (helper_minutes < 0) if trig == 'sunset'
+         else (last is none or (now() - last).total_seconds() > 21600) if trig == 'sunset_helper'
+         else true }}
+  - condition: template
+    value_template: >-
+      {{ not (only_when_home | bool(true)) or (states(presence_entity) | int(0) > 0) }}
+
+actions:
+  - variables:
+      zones_list: "{{ [zones_input] if zones_input is string else (zones_input or []) }}"
+      switches_list: >-
+        {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
+      reason: >-
+        {{ 'sunset' if trigger is defined and trigger.id is defined and trigger.id in ['sunset', 'sunset_helper'] else 'manual' }}
+      req_scene: "{{ (scene_key or '') | string | trim }}"
+      target_zones: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for z in zones_list -%}
+          {%- set light_id = state_attr(z, 'light_entity_id') -%}
+          {%- if light_id is not none and is_state(light_id, 'off') and req_scene != ''
+              and (req_scene in (state_attr(z, 'scene_entities') or {})
+                or req_scene in (state_attr(z, 'scene_entities_by_name') or {})) -%}
+            {%- set ns.items = ns.items + [z] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
+      off_switches: "{{ switches_list | select('is_state', 'off') | list }}"
+  - if:
+      - condition: template
+        value_template: "{{ target_zones | length > 0 }}"
+    then:
+      - action: scenic_zha.activate_scene
+        target:
+          entity_id: "{{ target_zones }}"
+        data:
+          scene: "{{ req_scene }}"
+          transition: "{{ transition | float(1800) }}"
+  - if:
+      - condition: template
+        value_template: "{{ off_switches | length > 0 }}"
+    then:
+      - action: switch.turn_on
+        continue_on_error: true
+        target:
+          entity_id: "{{ off_switches }}"
+  - event: scenic_zha_routine
+    event_data:
+      routine: evening_lights
+      phase: started
+      reason: "{{ reason }}"
+      source: "{{ this.entity_id }}"
+      zones: "{{ zones_list }}"
+  - if:
+      - condition: template
+        value_template: "{{ start_event_name != '' }}"
+    then:
+      - action: scenic_zha.fire_routine_event
+        continue_on_error: true
+        data:
+          event_type: "{{ start_event_name }}"
+          event_data:
+            source: "{{ this.entity_id }}"
+            automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
+            phase: started
+            reason: "{{ reason }}"

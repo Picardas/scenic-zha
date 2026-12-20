@@ -17,15 +17,15 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
 )
 
-from custom_components.zha_scenes.const import DOMAIN, SIGNAL_ZONE_ACTIVATED
-from custom_components.zha_scenes.engine import TransportError
-from custom_components.zha_scenes.manager import (
+from custom_components.scenic_zha.const import DOMAIN, SIGNAL_ZONE_ACTIVATED
+from custom_components.scenic_zha.engine import TransportError
+from custom_components.scenic_zha.manager import (
     SAVE_DELAY,
     STORE_KEY_ZONES,
     OfferedScene,
-    ZhaScenesManager,
+    ScenicZhaManager,
 )
-from custom_components.zha_scenes.models import (
+from custom_components.scenic_zha.models import (
     ActivationSource,
     CapturedScene,
     SceneKind,
@@ -51,7 +51,7 @@ async def test_zone_records_are_stored_without_defaults(
         # a zone that was deleted keeps no record
         {"palettes": [], STORE_KEY_ZONES: {"9999": {"active_key": "relax"}}}
     )
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     await manager.async_restore()
     manager.async_update_palettes([palette()])
     await manager.async_save()
@@ -72,7 +72,7 @@ async def test_zone_records_are_stored_without_defaults(
         "updated_at": stored[ZONE_ID]["updated_at"],
     }
 
-    reloaded = await ZhaScenesManager.async_load(hass, entry)
+    reloaded = await ScenicZhaManager.async_load(hass, entry)
     assert reloaded.zone_record(ZONE_ID) == manager.zone_record(ZONE_ID)
 
     # a cleared zone keeps only its scene as the previous one
@@ -109,7 +109,7 @@ async def test_restore_clears_a_scene_that_no_longer_exists(
 async def test_owned_start_records_the_owner_without_signal(
     hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     manager.async_update_palettes([palette()])
     signals = capture_signal(hass, SIGNAL_ZONE_ACTIVATED.format(ZONE_ID))
     transport.answers[lamp(2).ieee] = [None]
@@ -146,7 +146,7 @@ async def test_owned_start_records_the_owner_without_signal(
 async def test_activation_hooks_clean_up_on_transport_errors(
     hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     manager.async_update_palettes([palette("custom:a"), palette("custom:b")])
     await manager.async_activate(ZONE_ID, "custom:a")
     before_record = manager.zone_record(ZONE_ID).to_dict()
@@ -164,7 +164,7 @@ async def test_activation_hooks_clean_up_on_transport_errors(
 async def test_unknown_key_fails_before_the_zone_is_touched(
     hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     with pytest.raises(KeyError):
         await manager.async_activate(ZONE_ID, "custom:gone")
     assert not transport.sent

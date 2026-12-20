@@ -37,10 +37,10 @@ from homeassistant.util.color import color_temperature_mired_to_kelvin
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN, SIGNAL_ZONE_CLEARED
-from custom_components.zha_scenes.engine import ActivationOutcome, TransportError
-from custom_components.zha_scenes.manager import STORE_KEY_ZONES, ZhaScenesManager
-from custom_components.zha_scenes.models import (
+from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN, SIGNAL_ZONE_CLEARED
+from custom_components.scenic_zha.engine import ActivationOutcome, TransportError
+from custom_components.scenic_zha.manager import STORE_KEY_ZONES, ScenicZhaManager
+from custom_components.scenic_zha.models import (
     Lamp,
     LampKind,
     Palette,
@@ -49,8 +49,8 @@ from custom_components.zha_scenes.models import (
     SceneKind,
     ZoneConfig,
 )
-from custom_components.zha_scenes.protocol import StaticSceneContent, nearest_planckian_mireds
-from custom_components.zha_scenes.tracker import (
+from custom_components.scenic_zha.protocol import StaticSceneContent, nearest_planckian_mireds
+from custom_components.scenic_zha.tracker import (
     ZoneStateTracker,
 )
 
@@ -163,14 +163,14 @@ def _static(lamps: list[Lamp], content: StaticSceneContent) -> ActivationOutcome
 
 
 @pytest.fixture
-async def manager(hass: HomeAssistant, loaded: MockConfigEntry) -> ZhaScenesManager:
+async def manager(hass: HomeAssistant, loaded: MockConfigEntry) -> ScenicZhaManager:
     """Return the manager of the loaded entry, with light services that report like ZHA."""
     _fake_lights(hass)
     return loaded.runtime_data
 
 
 async def test_all_expected_lamps_off_clears_the_zone(
-    hass: HomeAssistant, manager: ZhaScenesManager, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, manager: ScenicZhaManager, freezer: FrozenDateTimeFactory
 ) -> None:
     signals = _cleared_signals(hass)
     await manager.async_activate(ZONE_ID, "relax")
@@ -203,7 +203,7 @@ async def test_all_expected_lamps_off_clears_the_zone(
 
 @pytest.mark.parametrize("key", ["relax", "custom:a"])
 async def test_stale_colour_and_dimming_keep_the_scene(
-    hass: HomeAssistant, manager: ZhaScenesManager, freezer: FrozenDateTimeFactory, key: str
+    hass: HomeAssistant, manager: ScenicZhaManager, freezer: FrozenDateTimeFactory, key: str
 ) -> None:
     # the lamps showed something else before the scene
     _report(hass, 1, xy=BLUE.xy, brightness=200)
@@ -317,7 +317,7 @@ async def test_long_transition_has_a_long_grace_period(
 
 
 async def test_animating_lamp_clears_only_on_colour_temperature(
-    hass: HomeAssistant, manager: ZhaScenesManager, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, manager: ScenicZhaManager, freezer: FrozenDateTimeFactory
 ) -> None:
     _report(hass, 1, xy=RED.xy)
     await hass.async_block_till_done()
@@ -337,7 +337,7 @@ async def test_animating_lamp_clears_only_on_colour_temperature(
 
 async def test_switching_scenes_does_not_clear(
     hass: HomeAssistant,
-    manager: ZhaScenesManager,
+    manager: ScenicZhaManager,
     transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
 ) -> None:
@@ -426,7 +426,7 @@ async def test_own_start_is_ignored_while_it_runs(
 @pytest.fixture
 async def overlapping(
     hass: HomeAssistant, zha: None, group_device: dr.DeviceEntry
-) -> ZhaScenesManager:
+) -> ScenicZhaManager:
     """Set up two groups of the same lamps and a zone of lamp 4 alone."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -444,7 +444,7 @@ async def overlapping(
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
-    manager: ZhaScenesManager = entry.runtime_data
+    manager: ScenicZhaManager = entry.runtime_data
     manager.async_update_palettes([palette("custom:a")])
     await hass.async_block_till_done()
     _fake_lights(hass)
@@ -452,7 +452,7 @@ async def overlapping(
 
 
 async def test_overlapping_zones_clear_each_other(
-    hass: HomeAssistant, overlapping: ZhaScenesManager
+    hass: HomeAssistant, overlapping: ScenicZhaManager
 ) -> None:
     manager = overlapping
     group_signals = _cleared_signals(hass)
@@ -491,7 +491,7 @@ async def test_overlapping_zones_clear_each_other(
 )
 async def test_light_service_calls(
     hass: HomeAssistant,
-    manager: ZhaScenesManager,
+    manager: ScenicZhaManager,
     area_registry: ar.AreaRegistry,
     entity_registry: er.EntityRegistry,
     service: str,
@@ -514,7 +514,7 @@ async def test_light_service_calls(
 
 
 async def test_shutdown_stops_watching(
-    hass: HomeAssistant, loaded: MockConfigEntry, manager: ZhaScenesManager
+    hass: HomeAssistant, loaded: MockConfigEntry, manager: ScenicZhaManager
 ) -> None:
     listeners = hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0)
     await manager.async_activate(ZONE_ID, "relax")
@@ -530,7 +530,7 @@ async def test_shutdown_stops_watching(
 
 async def _setup_with_record(
     hass: HomeAssistant, entry: MockConfigEntry, hass_storage: dict, record: dict[str, Any]
-) -> ZhaScenesManager:
+) -> ScenicZhaManager:
     hass_storage[DOMAIN] = stored_data(
         {"palettes": [palette("custom:a").to_dict()], STORE_KEY_ZONES: {ZONE_ID: record}}
     )
@@ -593,7 +593,7 @@ async def test_restore_watches_a_zone_that_is_on(
 
 
 async def test_color_temp_lamp_tracks_planckian_fallback_mireds(
-    hass: HomeAssistant, manager: ZhaScenesManager, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, manager: ScenicZhaManager, freezer: FrozenDateTimeFactory
 ) -> None:
     deep_red = (0.69, 0.30)
     manager.async_update_palettes(
@@ -654,7 +654,7 @@ async def test_captured_xy_scene_tracks_planckian_mireds_on_color_temp_lamp(
 
 
 async def test_zone_start_shows_on_rooms_inside_it(
-    hass: HomeAssistant, overlapping: ZhaScenesManager, transport: FakeTransport
+    hass: HomeAssistant, overlapping: ScenicZhaManager, transport: FakeTransport
 ) -> None:
     manager = overlapping
     member_signals = _cleared_signals(hass, MEMBER_ZONE_ID)

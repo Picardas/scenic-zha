@@ -14,18 +14,19 @@ from homeassistant.exceptions import HomeAssistantError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 
-from custom_components.zha_scenes.builtin import (
+from custom_components.scenic_zha.builtin import (
     PALETTES_FILE,
     STANDARD_SCENES,
 )
-from custom_components.zha_scenes.const import (
+from custom_components.scenic_zha.const import (
     CONF_CORRECTIONS,
     CONF_DEFAULT_SCENES,
     CONF_ZONES,
     DOMAIN,
+    LEGACY_DOMAIN,
 )
-from custom_components.zha_scenes.manager import zone_stored_scene_ids
-from custom_components.zha_scenes.models import (
+from custom_components.scenic_zha.manager import zone_stored_scene_ids
+from custom_components.scenic_zha.models import (
     DEFAULT_ZONE_SCENES,
     Lamp,
     LampKind,
@@ -51,6 +52,13 @@ async def test_user_flow_without_zha(hass: HomeAssistant) -> None:
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "zha_not_ready"
+
+
+async def test_user_flow_aborts_when_zha_scenes_present(hass: HomeAssistant) -> None:
+    MockConfigEntry(domain=LEGACY_DOMAIN).add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "zha_scenes_present"
 
 
 @pytest.fixture

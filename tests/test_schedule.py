@@ -3,9 +3,9 @@
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from custom_components.zha_scenes.builtin import SMART_SCENES
-from custom_components.zha_scenes.models import SmartSceneSchedule, SmartSceneSlot, TimeSlotKind
-from custom_components.zha_scenes.schedule import (
+from custom_components.scenic_zha.builtin import SMART_SCENES
+from custom_components.scenic_zha.models import SmartSceneSchedule, SmartSceneSlot, TimeSlotKind
+from custom_components.scenic_zha.schedule import (
     ResolvedSlot,
     ScheduleWindow,
     current_and_next_slot,

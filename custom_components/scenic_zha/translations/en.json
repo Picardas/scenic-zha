@@ -1,0 +1,766 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "description": "Hue scenes for lights paired with ZHA. Rooms come from your ZHA groups."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Scenic-ZHA is already set up.",
+      "zha_not_ready": "ZHA is not running. Set up ZHA first.",
+      "zha_scenes_present": "Remove ZHA Scenes before setting up Scenic-ZHA. Both write scenes to the same lamps."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "menu_options": {
+          "default_scenes": "Default Scenes",
+          "matched_lights": "Matched Lights",
+          "light_correction": "Light Correction",
+          "add_dashboard": "Add Lights Dashboard"
+        }
+      },
+      "default_scenes": {
+        "title": "Default Scenes",
+        "menu_options": {
+          "edit_default_scenes": "Edit Default Scenes",
+          "reset_room": "Reset a Room",
+          "reset_default_scenes": "Reset to App Defaults"
+        }
+      },
+      "edit_default_scenes": {
+        "title": "Edit Default Scenes",
+        "data": {
+          "scenes": "Default Scenes"
+        }
+      },
+      "reset_room": {
+        "title": "Reset a Room",
+        "data": {
+          "room": "Room"
+        }
+      },
+      "reset_room_ask": {
+        "title": "Reset to Default Scenes?",
+        "description": "**{room}**",
+        "menu_options": {
+          "confirm_reset_room": "Reset",
+          "default_scenes": "Cancel"
+        }
+      },
+      "reset_default_scenes": {
+        "title": "Reset Default Scenes to App Defaults?",
+        "menu_options": {
+          "confirm_reset_default_scenes": "Reset",
+          "default_scenes": "Cancel"
+        }
+      },
+      "matched_lights": {
+        "title": "Matched Lights",
+        "data": {
+          "room": "Room"
+        }
+      },
+      "matched_lights_room": {
+        "title": "{room}",
+        "data": {
+          "lights": "Matched Lights"
+        }
+      },
+      "light_correction": {
+        "title": "Light Correction",
+        "description": "For lights whose warm white looks too cold.",
+        "data": {
+          "light": "Light"
+        }
+      },
+      "warmest_white": {
+        "title": "Light Correction",
+        "description": "The warmest white {light} actually shows ({min}–{max} K). Leave empty to remove.",
+        "data": {
+          "warmest_white": "Warmest White"
+        }
+      },
+      "add_dashboard": {
+        "title": "Add the Lights Dashboard?",
+        "menu_options": {
+          "confirm_add_dashboard": "Add",
+          "init": "Cancel"
+        }
+      }
+    },
+    "error": {
+      "cluster_too_small": "Pick at least two lights.",
+      "invalid_warmest_white": "Enter a value from the range above.",
+      "invalid_light": "Choose a light from the list."
+    },
+    "abort": {
+      "not_loaded": "The integration is not running.",
+      "no_color_temperature_lights": "There are no ZHA lights with colour temperature.",
+      "no_matched_rooms": "No room has more than one light.",
+      "room_gone": "This room no longer exists."
+    }
+  },
+  "entity": {
+    "scene": {
+      "adrift": {
+        "name": "Adrift"
+      },
+      "amber_bloom": {
+        "name": "Amber bloom"
+      },
+      "amber_robin": {
+        "name": "Amber robin"
+      },
+      "amethyst_valley": {
+        "name": "Amethyst valley"
+      },
+      "among_the_pines": {
+        "name": "Among the pines"
+      },
+      "arctic_aurora": {
+        "name": "Arctic aurora"
+      },
+      "arise": {
+        "name": "Arise"
+      },
+      "autumn_gold": {
+        "name": "Autumn gold"
+      },
+      "babys_breath": {
+        "name": "Baby's breath"
+      },
+      "bahrain": {
+        "name": "Bahrain"
+      },
+      "beginnings": {
+        "name": "Beginnings"
+      },
+      "blood_moon": {
+        "name": "Blood moon"
+      },
+      "blossom": {
+        "name": "Blossom"
+      },
+      "blue_lagoon": {
+        "name": "Blue lagoon"
+      },
+      "blue_planet": {
+        "name": "Blue planet"
+      },
+      "bright": {
+        "name": "Bright"
+      },
+      "cancun": {
+        "name": "Cancun"
+      },
+      "candle": {
+        "name": "Candle"
+      },
+      "candle_2": {
+        "name": "Candle · Orange"
+      },
+      "candle_3": {
+        "name": "Candle · Warm White"
+      },
+      "chinatown": {
+        "name": "Chinatown"
+      },
+      "city_of_love": {
+        "name": "City of love"
+      },
+      "coastal_nights": {
+        "name": "Coastal nights"
+      },
+      "color_burst": {
+        "name": "Color burst"
+      },
+      "concentrate": {
+        "name": "Concentrate"
+      },
+      "cool_bright": {
+        "name": "Cool bright"
+      },
+      "cosmos": {
+        "name": "Cosmos"
+      },
+      "cosmos_2": {
+        "name": "Cosmos · Gold"
+      },
+      "cosmos_3": {
+        "name": "Cosmos · Blue"
+      },
+      "cosmos_4": {
+        "name": "Cosmos · Pink"
+      },
+      "crocus": {
+        "name": "Crocus"
+      },
+      "crystalline": {
+        "name": "Crystalline"
+      },
+      "daylight_bright": {
+        "name": "Daylight bright"
+      },
+      "dimmed": {
+        "name": "Dimmed"
+      },
+      "disturbia": {
+        "name": "Disturbia"
+      },
+      "downtown_drizzle": {
+        "name": "Downtown drizzle"
+      },
+      "dreamy_dusk": {
+        "name": "Dreamy dusk"
+      },
+      "emerald_flutter": {
+        "name": "Emerald flutter"
+      },
+      "emerald_isle": {
+        "name": "Emerald isle"
+      },
+      "enchant": {
+        "name": "Enchant"
+      },
+      "energize": {
+        "name": "Energize"
+      },
+      "fairfax": {
+        "name": "Fairfax"
+      },
+      "fall_harvest": {
+        "name": "Fall harvest"
+      },
+      "festive_fun": {
+        "name": "Festive fun"
+      },
+      "fire": {
+        "name": "Fireplace"
+      },
+      "fire_2": {
+        "name": "Fireplace · Purple"
+      },
+      "fire_3": {
+        "name": "Fireplace · Green"
+      },
+      "first_light": {
+        "name": "First light"
+      },
+      "forest_adventure": {
+        "name": "Forest adventure"
+      },
+      "frosty_dawn": {
+        "name": "Frosty dawn"
+      },
+      "fruity_popsicle": {
+        "name": "Fruity popsicle"
+      },
+      "fuchsia_frost": {
+        "name": "Fuchsia frost"
+      },
+      "galaxy": {
+        "name": "Galaxy"
+      },
+      "glisten": {
+        "name": "Glisten"
+      },
+      "glisten_2": {
+        "name": "Glisten · Purple"
+      },
+      "glisten_3": {
+        "name": "Glisten · Pink"
+      },
+      "glitz_and_glam": {
+        "name": "Glitz and glam"
+      },
+      "glowing_grins": {
+        "name": "Glowing grins"
+      },
+      "golden_hours": {
+        "name": "Golden hours"
+      },
+      "golden_pond": {
+        "name": "Golden pond"
+      },
+      "golden_star": {
+        "name": "Golden star"
+      },
+      "hal": {
+        "name": "Hal"
+      },
+      "hazy_days": {
+        "name": "Hazy days"
+      },
+      "hocus_pocus": {
+        "name": "Hocus pocus"
+      },
+      "honolulu": {
+        "name": "Honolulu"
+      },
+      "horizon": {
+        "name": "Horizon"
+      },
+      "ibiza": {
+        "name": "Ibiza"
+      },
+      "icy_glow": {
+        "name": "Icy glow"
+      },
+      "island_warmth": {
+        "name": "Island warmth"
+      },
+      "jolly": {
+        "name": "Jolly"
+      },
+      "juicy_watermelon": {
+        "name": "Juicy watermelon"
+      },
+      "lake_mist": {
+        "name": "Lake mist"
+      },
+      "lake_placid": {
+        "name": "Lake Placid"
+      },
+      "lily": {
+        "name": "Lily"
+      },
+      "lovebirds": {
+        "name": "Lovebirds"
+      },
+      "magneto": {
+        "name": "Magneto"
+      },
+      "majestic_morning": {
+        "name": "Majestic morning"
+      },
+      "malibu_pink": {
+        "name": "Malibu pink"
+      },
+      "memento": {
+        "name": "Memento"
+      },
+      "meriete": {
+        "name": "Meriete"
+      },
+      "miami": {
+        "name": "Miami"
+      },
+      "midsummer_sun": {
+        "name": "Midsummer sun"
+      },
+      "midwinter": {
+        "name": "Midwinter"
+      },
+      "misty_ridge": {
+        "name": "Misty ridge"
+      },
+      "moonlight": {
+        "name": "Moonlight"
+      },
+      "motown": {
+        "name": "Motown"
+      },
+      "mountain_breeze": {
+        "name": "Mountain breeze"
+      },
+      "narcissa": {
+        "name": "Narcissa"
+      },
+      "natural_light": {
+        "name": "Natural light"
+      },
+      "natures_colours": {
+        "name": "Nature's colours"
+      },
+      "nebula": {
+        "name": "Nebula"
+      },
+      "nightlight": {
+        "name": "Nightlight"
+      },
+      "nighttime": {
+        "name": "Nighttime"
+      },
+      "november_haze": {
+        "name": "November haze"
+      },
+      "nutcracker": {
+        "name": "Nutcracker"
+      },
+      "ocean_dawn": {
+        "name": "Ocean dawn"
+      },
+      "ocean_escape": {
+        "name": "Ocean escape"
+      },
+      "opal": {
+        "name": "Opal"
+      },
+      "opal_2": {
+        "name": "Opal · Purple"
+      },
+      "orange_fields": {
+        "name": "Orange fields"
+      },
+      "osaka": {
+        "name": "Osaka"
+      },
+      "painted_sky": {
+        "name": "Painted sky"
+      },
+      "palm_beach": {
+        "name": "Palm Beach"
+      },
+      "pandemonium": {
+        "name": "Pandemonium"
+      },
+      "pensive": {
+        "name": "Pensive"
+      },
+      "phantom": {
+        "name": "Phantom"
+      },
+      "precious": {
+        "name": "Precious"
+      },
+      "prism": {
+        "name": "Prism"
+      },
+      "prism_2": {
+        "name": "Prism · Pastel"
+      },
+      "promise": {
+        "name": "Promise"
+      },
+      "pumpkin_patch": {
+        "name": "Pumpkin patch"
+      },
+      "pumpkin_spice": {
+        "name": "Pumpkin spice"
+      },
+      "read": {
+        "name": "Read"
+      },
+      "relax": {
+        "name": "Relax"
+      },
+      "resplendent": {
+        "name": "Resplendent"
+      },
+      "rest": {
+        "name": "Rest"
+      },
+      "rio": {
+        "name": "Rio"
+      },
+      "rolling_hills": {
+        "name": "Rolling hills"
+      },
+      "rome": {
+        "name": "Rome"
+      },
+      "rosy_sparkle": {
+        "name": "Rosy sparkle"
+      },
+      "ruby_glow": {
+        "name": "Ruby glow"
+      },
+      "ruby_romance": {
+        "name": "Ruby romance"
+      },
+      "sailing_away": {
+        "name": "Sailing away"
+      },
+      "santorini": {
+        "name": "Santorini"
+      },
+      "sao_paulo": {
+        "name": "São Paulo"
+      },
+      "savanna_sunset": {
+        "name": "Savanna sunset"
+      },
+      "scarlet_dream": {
+        "name": "Scarlet dream"
+      },
+      "shine": {
+        "name": "Shine"
+      },
+      "silent_night": {
+        "name": "Silent night"
+      },
+      "silverstone": {
+        "name": "Silverstone"
+      },
+      "singapore": {
+        "name": "Singapore"
+      },
+      "sleepy": {
+        "name": "Sleepy"
+      },
+      "smitten": {
+        "name": "Smitten"
+      },
+      "snow_capped": {
+        "name": "Snow capped"
+      },
+      "snow_sparkle": {
+        "name": "Snow sparkle"
+      },
+      "soho": {
+        "name": "Soho"
+      },
+      "sparkle": {
+        "name": "Sparkle"
+      },
+      "sparkle_2": {
+        "name": "Sparkle · Orange"
+      },
+      "sparkle_3": {
+        "name": "Sparkle · Red"
+      },
+      "sparkle_4": {
+        "name": "Sparkle · Cool White"
+      },
+      "spellbound": {
+        "name": "Spellbound"
+      },
+      "spring_blossom": {
+        "name": "Spring blossom"
+      },
+      "spring_lake": {
+        "name": "Spring lake"
+      },
+      "stadium": {
+        "name": "Stadium"
+      },
+      "starlight": {
+        "name": "Starlight"
+      },
+      "still_waters": {
+        "name": "Still waters"
+      },
+      "storybook": {
+        "name": "Storybook"
+      },
+      "summer_splash": {
+        "name": "Summer splash"
+      },
+      "sunbeam": {
+        "name": "Sunbeam"
+      },
+      "sunbeam_2": {
+        "name": "Sunbeam · Orange"
+      },
+      "sunbeam_3": {
+        "name": "Sunbeam · Purple"
+      },
+      "sunday_morning": {
+        "name": "Sunday morning"
+      },
+      "sundown": {
+        "name": "Sundown"
+      },
+      "sunflare": {
+        "name": "Sunflare"
+      },
+      "sunset_allure": {
+        "name": "Sunset allure"
+      },
+      "suzuka": {
+        "name": "Suzuka"
+      },
+      "toil_and_trouble": {
+        "name": "Toil and trouble"
+      },
+      "tokyo": {
+        "name": "Tokyo"
+      },
+      "trick_or_treat": {
+        "name": "Trick or treat"
+      },
+      "tropical_twilight": {
+        "name": "Tropical twilight"
+      },
+      "tyrell": {
+        "name": "Tyrell"
+      },
+      "under_the_tree": {
+        "name": "Under the tree"
+      },
+      "underwater": {
+        "name": "Underwater"
+      },
+      "underwater_2": {
+        "name": "Underwater · Green"
+      },
+      "underwater_3": {
+        "name": "Underwater · Turquoise"
+      },
+      "underwater_4": {
+        "name": "Underwater · Light Blue"
+      },
+      "unwind": {
+        "name": "Unwind"
+      },
+      "valley_dawn": {
+        "name": "Valley dawn"
+      },
+      "vapor_wave": {
+        "name": "Vapor wave"
+      },
+      "warm_embrace": {
+        "name": "Warm embrace"
+      },
+      "winter_beauty": {
+        "name": "Winter beauty"
+      },
+      "winter_mountain": {
+        "name": "Winter mountain"
+      },
+      "witching_hour": {
+        "name": "Witching hour"
+      },
+      "woodland_toadstool": {
+        "name": "Woodland toadstool"
+      },
+      "zandvoort": {
+        "name": "Zandvoort"
+      }
+    },
+    "select": {
+      "dynamic_scene": {
+        "name": "Scene",
+        "state_attributes": {
+          "previous_option": {
+            "name": "Previous scene"
+          },
+          "smart_scene_slot": {
+            "name": "Current 24hr step"
+          }
+        }
+      }
+    },
+    "switch": {
+      "dynamic_playback": {
+        "name": "Dynamic playback"
+      },
+      "recolour_light_cards": {
+        "name": "Recolour Home Assistant light cards"
+      }
+    }
+  },
+  "exceptions": {
+    "zha_not_ready": {
+      "message": "ZHA is not running."
+    },
+    "zha_scenes_present": {
+      "message": "Remove ZHA Scenes before setting up Scenic-ZHA. Both write scenes to the same lamps."
+    },
+    "group_not_found": {
+      "message": "ZHA group {group} does not exist."
+    },
+    "light_not_found": {
+      "message": "ZHA light {light} does not exist."
+    },
+    "send_failed": {
+      "message": "Could not start the scene: {error}"
+    },
+    "invalid_color_preset": {
+      "message": "This effect does not have that colour preset."
+    },
+    "invalid_smart_slot": {
+      "message": "{scene} can't be used in a 24hr scene."
+    },
+    "invalid_event_type": {
+      "message": "\"{event_type}\" is not a valid custom event name or is reserved by Home Assistant."
+    },
+    "scene_not_found": {
+      "message": "Scene \"{scene}\" does not exist for this room."
+    },
+    "no_own_scene": {
+      "message": "This light has no moving scene of its own to pause or play."
+    },
+    "nothing_for_light": {
+      "message": "{scene} has nothing for this light."
+    }
+  },
+  "services": {
+    "activate": {
+      "name": "Activate",
+      "description": "Starts a scene. You can override brightness, fade, speed or effect colours.",
+      "fields": {
+        "speed": {
+          "name": "Speed",
+          "description": "Animation speed, 0–1. Dynamic scenes and effects only."
+        },
+        "brightness": {
+          "name": "Brightness",
+          "description": "Brightness for all lights, 1–255."
+        },
+        "transition": {
+          "name": "Transition",
+          "description": "Duration of the fade to the scene."
+        },
+        "dynamic": {
+          "name": "Dynamic",
+          "description": "Animate the colours. Off shows them standing still."
+        },
+        "color_preset": {
+          "name": "Colour preset",
+          "description": "Effect colour preset, 1–4."
+        }
+      }
+    },
+    "activate_scene": {
+      "name": "Activate scene",
+      "description": "Starts any Scenic-ZHA library or room scene on a room, even if it is not added to that room.",
+      "fields": {
+        "scene": {
+          "name": "Scene",
+          "description": "Scene name or key from the Scenic-ZHA library or this room."
+        },
+        "speed": {
+          "name": "Speed",
+          "description": "Animation speed, 0–1. Dynamic scenes and effects only."
+        },
+        "brightness": {
+          "name": "Brightness",
+          "description": "Brightness for all lights, 1–255."
+        },
+        "transition": {
+          "name": "Transition",
+          "description": "Duration of the fade to the scene."
+        },
+        "dynamic": {
+          "name": "Dynamic",
+          "description": "Animate the colours. Off shows them standing still."
+        },
+        "color_preset": {
+          "name": "Colour preset",
+          "description": "Effect colour preset, 1–4."
+        }
+      }
+    },
+    "rewrite_scenes": {
+      "name": "Rewrite scenes",
+      "description": "Re-sends this room's scenes to the bulbs the next time each one is used. Use after resetting or re-pairing a bulb."
+    },
+    "fire_routine_event": {
+      "name": "Fire routine event",
+      "description": "Fires a custom event that other automations can listen for.",
+      "fields": {
+        "event_type": {
+          "name": "Event type",
+          "description": "Custom event name using lowercase letters, digits and underscores (max 64 characters). Reserved Home Assistant event names are rejected."
+        },
+        "event_data": {
+          "name": "Event data",
+          "description": "Extra data to send with the event (optional)."
+        }
+      }
+    }
+  }
+}

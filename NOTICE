@@ -1,0 +1,6 @@
+Scenic-ZHA
+Based on ZHA Scenes by Marcel van der Veldt (https://github.com/marcelveldt/zha-scenes),
+licensed under the Apache License, Version 2.0.
+Changed since 13 December 2026; see the git history.
+Scene palettes derived from hass-scene_presets (https://github.com/Hypfer/hass-scene_presets),
+licensed under the Apache License, Version 2.0.

@@ -1,0 +1,426 @@
+blueprint:
+  name: "Scenic-ZHA: Wake Up"
+  description: >-
+    A slow sunrise in your rooms, finishing at wake-up time. Stops if you change the lights.
+  domain: automation
+  source_url: https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/wake_up.yaml
+  homeassistant:
+    min_version: 2026.11.0
+  input:
+    wake_time:
+      name: Wake-up time
+      description: When the sunrise ends at full brightness.
+      default: "07:00:00"
+      selector:
+        time: {}
+    weekdays:
+      name: Repeat
+      description: Days to run.
+      default:
+        - mon
+        - tue
+        - wed
+        - thu
+        - fri
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: Monday
+              value: mon
+            - label: Tuesday
+              value: tue
+            - label: Wednesday
+              value: wed
+            - label: Thursday
+              value: thu
+            - label: Friday
+              value: fri
+            - label: Saturday
+              value: sat
+            - label: Sunday
+              value: sun
+    zones:
+      name: Rooms
+      description: Rooms to wake up.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: scenic_zha
+              domain: select
+    finish_scene:
+      name: Finish scene
+      description: Scene the final 20% of the sunrise lifts into at wake-up time.
+      default: energize
+      selector:
+        select:
+          mode: dropdown
+          options:
+            - label: Bright (2700 K)
+              value: bright
+            - label: Read (2900 K)
+              value: read
+            - label: Cool bright (4000 K)
+              value: cool_bright
+            - label: Concentrate (4300 K)
+              value: concentrate
+            - label: Energize (6400 K)
+              value: energize
+            - label: Daylight bright (6500 K)
+              value: daylight_bright
+    fade_minutes:
+      name: Fade duration
+      description: Minutes the sunrise takes before wake-up time.
+      default: 30
+      selector:
+        number:
+          min: 5
+          max: 60
+          step: 5
+          unit_of_measurement: min
+          mode: slider
+    auto_off:
+      name: Turn off afterwards
+      description: Turn rooms off later if untouched.
+      default: true
+      selector:
+        boolean: {}
+    off_after_minutes:
+      name: Turn off after
+      description: >-
+        Used only when Turn off afterwards is on. Minutes after wake-up before turning untouched
+        rooms off.
+      default: 60
+      selector:
+        number:
+          min: 15
+          max: 240
+          step: 15
+          unit_of_measurement: min
+          mode: slider
+    advanced:
+      name: Advanced
+      collapsed: true
+      input:
+        start_brightness:
+          name: Starting brightness
+          description: Starting brightness (1–255). Hue bulbs go dark below 2.
+          default: 2
+          selector:
+            number:
+              min: 1
+              max: 255
+              mode: box
+        only_when_home:
+          name: Only when someone is home
+          description: Skip wake-up when nobody is home.
+          default: true
+          selector:
+            boolean: {}
+        presence_entity:
+          name: Presence zone
+          description: The zone that counts who's home (usually Home).
+          default: zone.home
+          selector:
+            entity:
+              filter:
+                - domain: zone
+        wake_time_helper:
+          name: Wake-up time helper (optional)
+          description: >-
+            A time helper that overrides Wake-up time, so you can change it from the dashboard.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain:
+                    - input_datetime
+                    - time
+        auto_off_helper:
+          name: Turn off afterwards helper (optional)
+          description: >-
+            A toggle helper that overrides Turn off afterwards, so you can change it from the
+            dashboard.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: input_boolean
+        off_after_helper:
+          name: Turn off after helper (optional)
+          description: >-
+            A number helper that overrides Turn off after, so you can change it from the
+            dashboard. Its value is in minutes.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: input_number
+        start_event:
+          name: Start event
+          description: >-
+            Fire an event when this starts, for other automations. Auto names it
+            <automation_name>_started.
+          default: "off"
+          selector:
+            select:
+              custom_value: true
+              mode: dropdown
+              options:
+                - label: "Off"
+                  value: "off"
+                - label: Auto
+                  value: auto
+        end_event:
+          name: End event
+          description: >-
+            Fire an event when this ends, for other automations. Auto names it
+            <automation_name>_ended.
+          default: "off"
+          selector:
+            select:
+              custom_value: true
+              mode: dropdown
+              options:
+                - label: "Off"
+                  value: "off"
+                - label: Auto
+                  value: auto
+
+mode: single
+max_exceeded: silent
+
+trigger_variables:
+  wake_time: !input wake_time
+  wake_time_helper: !input wake_time_helper
+  weekdays: !input weekdays
+  fade_minutes: !input fade_minutes
+
+triggers:
+  - trigger: template
+    id: schedule
+    value_template: >-
+      {%- set helper = wake_time_helper | default('', true) | string | trim -%}
+      {%- set raw = (states(helper) | string) if (helper and '.' in helper) else (wake_time | default('', true) | string | trim) -%}
+      {%- set time_part = raw.split(' ')[-1] -%}
+      {%- set parts = time_part.split(':') -%}
+      {%- if raw in ['unknown', 'unavailable', 'none', ''] or parts | length < 2 or not (parts[0].isdigit() and parts[1].isdigit()) -%}
+        false
+      {%- else -%}
+        {%- set hh = parts[0] | int -%}
+        {%- set mm = parts[1] | int -%}
+        {%- if hh < 0 or hh > 23 or mm < 0 or mm > 59 -%}
+          false
+        {%- else -%}
+          {%- set hhmm = '%02d:%02d' | format(hh, mm) -%}
+          {%- set day_names = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] -%}
+          {%- set now_min = now().replace(second=0, microsecond=0) -%}
+          {%- set now_ts = as_timestamp(now_min) | int -%}
+          {%- set today_wake = today_at(hhmm) -%}
+          {%- set tomorrow_wake = today_wake + timedelta(days=1) -%}
+          {%- set fade_sec = (fade_minutes | int(30)) * 60 -%}
+          {%- set match_today = ((as_timestamp(today_wake) | int) - fade_sec == now_ts) and (day_names[today_wake.weekday()] in weekdays) -%}
+          {%- set match_tomorrow = ((as_timestamp(tomorrow_wake) | int) - fade_sec == now_ts) and (day_names[tomorrow_wake.weekday()] in weekdays) -%}
+          {{ match_today or match_tomorrow }}
+        {%- endif -%}
+      {%- endif -%}
+
+variables:
+  zones_input: !input zones
+  fade_minutes: !input fade_minutes
+  start_brightness: !input start_brightness
+  finish_scene: !input finish_scene
+  finish_scene_key: >-
+    {%- set raw = (finish_scene | default('energize', true) | string) | trim -%}
+    {{ raw if raw in ['bright', 'read', 'cool_bright', 'concentrate', 'energize', 'daylight_bright'] else 'energize' }}
+  auto_off: !input auto_off
+  off_after_minutes: !input off_after_minutes
+  auto_off_helper: !input auto_off_helper
+  off_after_helper: !input off_after_helper
+  only_when_home: !input only_when_home
+  presence_entity: !input presence_entity
+  auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'scenic_zha' }}"
+  start_event_raw: !input start_event
+  start_event_name: >-
+    {{ '' if start_event_raw in ['', 'off', false, none] else (auto_slug ~ '_started' if start_event_raw == 'auto' else (start_event_raw | string | trim)) }}
+  end_event_raw: !input end_event
+  end_event_name: >-
+    {{ '' if end_event_raw in ['', 'off', false, none] else (auto_slug ~ '_ended' if end_event_raw == 'auto' else (end_event_raw | string | trim)) }}
+
+conditions:
+  - condition: template
+    value_template: >-
+      {{ not (only_when_home | bool(true)) or (states(presence_entity) | int(0) > 0) }}
+
+actions:
+  - variables:
+      zones_list: "{{ [zones_input] if zones_input is string else (zones_input or []) }}"
+      reason: >-
+        {{ 'schedule' if trigger is defined and trigger.id is defined and trigger.id != 'manual' else 'manual' }}
+      eligible: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for z in zones_list -%}
+          {%- set light_id = state_attr(z, 'light_entity_id') -%}
+          {%- if light_id is not none and is_state(light_id, 'off') -%}
+            {%- set ns.items = ns.items + [z] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
+      total_sec: "{{ fade_minutes | int(30) * 60 }}"
+      step1: "{{ (total_sec * 0.40) | round | int }}"
+      step2: "{{ (total_sec * 0.25) | round | int }}"
+      step3: "{{ (total_sec * 0.23) | round | int }}"
+      step4: "{{ total_sec - step1 - step2 - step3 }}"
+  - if:
+      - condition: template
+        value_template: "{{ eligible | length == 0 }}"
+    then:
+      - stop: No eligible off zones
+  - event: scenic_zha_routine
+    event_data:
+      routine: wake_up
+      phase: started
+      reason: "{{ reason }}"
+      source: "{{ this.entity_id }}"
+      zones: "{{ eligible }}"
+  - if:
+      - condition: template
+        value_template: "{{ start_event_name != '' }}"
+    then:
+      - action: scenic_zha.fire_routine_event
+        continue_on_error: true
+        data:
+          event_type: "{{ start_event_name }}"
+          event_data:
+            source: "{{ this.entity_id }}"
+            automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
+            phase: started
+            reason: "{{ reason }}"
+  - variables:
+      active: "{{ eligible }}"
+  - action: scenic_zha.activate_scene
+    target:
+      entity_id: "{{ active }}"
+    data:
+      scene: nightlight
+      brightness: "{{ start_brightness | int(2) }}"
+      transition: 0
+  - delay:
+      seconds: 2
+  - repeat:
+      for_each: >-
+        {{ [
+          {'prev': 'nightlight', 'next': 'rest', 'brightness': 36, 'secs': step1},
+          {'prev': 'rest', 'next': 'relax', 'brightness': 102, 'secs': step2},
+          {'prev': 'relax', 'next': 'bright', 'brightness': 204, 'secs': step3},
+          {'prev': 'bright', 'next': finish_scene_key, 'brightness': 255, 'secs': step4},
+        ] }}
+      sequence:
+        - variables:
+            active: >-
+              {%- set ns = namespace(items=[]) -%}
+              {%- for z in active -%}
+                {%- set light_id = state_attr(z, 'light_entity_id') -%}
+                {%- if light_id is not none and is_state(light_id, 'on')
+                    and state_attr(z, 'scene_key') == repeat.item.prev -%}
+                  {%- set ns.items = ns.items + [z] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.items }}
+        - if:
+            - condition: template
+              value_template: "{{ active | length == 0 }}"
+          then:
+            - event: scenic_zha_routine
+              event_data:
+                routine: wake_up
+                phase: cancelled
+                reason: "{{ reason }}"
+                source: "{{ this.entity_id }}"
+                zones: "{{ eligible }}"
+            - stop: Wake-up cancelled
+        - action: scenic_zha.activate_scene
+          target:
+            entity_id: "{{ active }}"
+          data:
+            scene: "{{ repeat.item.next }}"
+            brightness: "{{ repeat.item.brightness }}"
+            transition: "{{ repeat.item.secs }}"
+        - delay:
+            seconds: "{{ repeat.item.secs }}"
+  - variables:
+      active: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for z in active -%}
+          {%- set light_id = state_attr(z, 'light_entity_id') -%}
+          {%- if light_id is not none and is_state(light_id, 'on')
+              and state_attr(z, 'scene_key') == finish_scene_key -%}
+            {%- set ns.items = ns.items + [z] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
+  - if:
+      - condition: template
+        value_template: "{{ active | length == 0 }}"
+    then:
+      - event: scenic_zha_routine
+        event_data:
+          routine: wake_up
+          phase: cancelled
+          reason: "{{ reason }}"
+          source: "{{ this.entity_id }}"
+          zones: "{{ eligible }}"
+      - stop: Wake-up cancelled during finish step
+  - event: scenic_zha_routine
+    event_data:
+      routine: wake_up
+      phase: finished
+      reason: "{{ reason }}"
+      source: "{{ this.entity_id }}"
+      zones: "{{ active }}"
+  - if:
+      - condition: template
+        value_template: "{{ end_event_name != '' }}"
+    then:
+      - action: scenic_zha.fire_routine_event
+        continue_on_error: true
+        data:
+          event_type: "{{ end_event_name }}"
+          event_data:
+            source: "{{ this.entity_id }}"
+            automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
+            phase: ended
+            reason: "{{ reason }}"
+  - if:
+      - condition: template
+        value_template: >-
+          {%- set helper = auto_off_helper | default('', true) | string | trim -%}
+          {%- set helper_state = states(helper) if (helper and '.' in helper) else '' -%}
+          {{ (helper_state == 'on') if helper_state in ['on', 'off'] else (auto_off | bool(true)) }}
+    then:
+      - delay:
+          minutes: >-
+            {%- set helper = off_after_helper | default('', true) | string | trim -%}
+            {%- set helper_minutes = states(helper) | float(-1) if (helper and '.' in helper) else -1 -%}
+            {{ (helper_minutes | int) if helper_minutes >= 0 else (off_after_minutes | int(60)) }}
+      - variables:
+          auto_off_lights: >-
+            {%- set ns = namespace(items=[]) -%}
+            {%- for z in active -%}
+              {%- set light_id = state_attr(z, 'light_entity_id') -%}
+              {%- if light_id is not none and is_state(light_id, 'on')
+                  and state_attr(z, 'scene_key') == finish_scene_key -%}
+                {%- set ns.items = ns.items + [light_id] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.items }}
+      - if:
+          - condition: template
+            value_template: "{{ auto_off_lights | length > 0 }}"
+        then:
+          - action: light.turn_off
+            target:
+              entity_id: "{{ auto_off_lights }}"
+            data:
+              transition: 60

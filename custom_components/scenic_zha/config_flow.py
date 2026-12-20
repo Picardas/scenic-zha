@@ -1,0 +1,373 @@
+"""Config and options flow for Scenic-ZHA."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+import math
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.components.lovelace.const import LOVELACE_DATA
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.selector import (
+    EntitySelector,
+    EntitySelectorConfig,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+)
+import probatio
+
+from .const import CONF_CORRECTIONS, CONF_DEFAULT_SCENES, CONF_ZONES, DOMAIN, LEGACY_DOMAIN
+from .engine import CORRECTION_PIVOT
+from .models import DEFAULT_ZONE_SCENES, Lamp, ZoneConfig
+from .routines import display_name
+from .zigbee import async_color_temperature_lights, async_zha_ready
+
+if TYPE_CHECKING:
+    from .manager import ScenicZhaManager
+
+CONF_LIGHT = "light"
+CONF_LIGHTS = "lights"
+CONF_ROOM = "room"
+CONF_SCENES = "scenes"
+CONF_WARMEST_WHITE = "warmest_white"
+
+MIN_CLUSTER_LIGHTS = 2
+DASHBOARD_STRATEGY = "custom:scenic-zha"
+
+
+async def _async_dashboard_exists(hass: HomeAssistant) -> bool:
+    """Return whether a storage dashboard uses the Scenic-ZHA strategy."""
+    if (lovelace := hass.data.get(LOVELACE_DATA)) is None:
+        return False
+    for dashboard in lovelace.dashboards.values():
+        try:
+            config = await dashboard.async_load(force=False)
+        except HomeAssistantError:  # no config yet, or a broken YAML dashboard
+            continue
+        if config.get("strategy", {}).get("type") == DASHBOARD_STRATEGY:
+            return True
+    return False
+
+
+class ScenicZhaConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Set up the integration; rooms come from ZHA."""
+
+    VERSION = 1
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Confirm the setup."""
+        if self.hass.config_entries.async_entries(LEGACY_DOMAIN):
+            return self.async_abort(reason="zha_scenes_present")
+        if not async_zha_ready(self.hass):
+            return self.async_abort(reason="zha_not_ready")
+        if user_input is not None:
+            return self.async_create_entry(title="Scenic-ZHA", data={}, options={CONF_ZONES: []})
+        return self.async_show_form(step_id="user")
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        """Return the options flow."""
+        return ScenicZhaOptionsFlow()
+
+
+class ScenicZhaOptionsFlow(OptionsFlow):
+    """Edit default scenes, matched lights, light corrections and add the dashboard."""
+
+    def __init__(self) -> None:
+        """Initialize the flow."""
+        self._zone_id: str | None = None
+        self._lamp: Lamp | None = None
+
+    @property
+    def _manager(self) -> ScenicZhaManager:
+        """Return the running manager."""
+        manager: ScenicZhaManager = self.config_entry.runtime_data
+        return manager
+
+    @callback
+    def _update_options(self, **changes: object) -> None:
+        """Save changes on top of the current options; None removes a key."""
+        options = dict(self.config_entry.options)
+        for key, value in changes.items():
+            if value is None:
+                options.pop(key, None)
+            else:
+                options[key] = value
+        self.hass.config_entries.async_update_entry(self.config_entry, options=options)
+
+    @callback
+    def _zone_name(self, zone: ZoneConfig) -> str:
+        """Return the name the dashboard shows for a room."""
+        entity_id = self._manager.zone_light_entity_id(zone)
+        return (
+            zone.zone_id
+            if entity_id is None
+            else display_name(self.hass, entity_id, include_device=True)
+        )
+
+    @callback
+    def _zone_lamps(self, zone: ZoneConfig) -> list[Lamp]:
+        """Return a room's lamps; none when ZHA no longer has its group or light."""
+        try:
+            return self._manager.zone_lamps(zone, include_unavailable=True)
+        except HomeAssistantError:
+            return []
+
+    @callback
+    def _room_options(self, zones: Iterable[ZoneConfig]) -> list[SelectOptionDict]:
+        """Return rooms as selector options, sorted by name."""
+        options = [SelectOptionDict(value=z.zone_id, label=self._zone_name(z)) for z in zones]
+        return sorted(options, key=lambda option: option["label"].casefold())
+
+    def _room_form(self, step_id: str, zones: Iterable[ZoneConfig]) -> ConfigFlowResult:
+        """Show the room dropdown."""
+        schema = probatio.Schema(
+            {
+                probatio.Required(CONF_ROOM): SelectSelector(
+                    SelectSelectorConfig(options=self._room_options(zones))
+                )
+            }
+        )
+        return self.async_show_form(step_id=step_id, data_schema=schema)
+
+    @callback
+    def _scene_selector(self) -> SelectSelector:
+        """Return a multi-select selector of all shared library scenes."""
+        options = [
+            SelectOptionDict(value=key, label=label)
+            for _, key, label in self._manager.available_scene_options()
+        ]
+        return SelectSelector(SelectSelectorConfig(options=options, multiple=True))
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Show what can be changed."""
+        if self.config_entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="not_loaded")
+        menu = ["default_scenes", "matched_lights", "light_correction"]
+        if self._manager.dashboard_added and not await _async_dashboard_exists(self.hass):
+            menu.append("add_dashboard")
+        return self.async_show_menu(step_id="init", menu_options=menu)
+
+    async def async_step_default_scenes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the default scenes menu."""
+        return self.async_show_menu(
+            step_id="default_scenes",
+            menu_options=["edit_default_scenes", "reset_room", "reset_default_scenes"],
+        )
+
+    async def async_step_edit_default_scenes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose the scenes new and reset rooms start with; the order is the order added."""
+        if user_input is not None:
+            scenes = self._manager.ordered_library_keys(user_input[CONF_SCENES])
+            self._update_options(
+                **{CONF_DEFAULT_SCENES: None if scenes == list(DEFAULT_ZONE_SCENES) else scenes}
+            )
+            return await self.async_step_default_scenes()
+        schema = probatio.Schema(
+            {probatio.Optional(CONF_SCENES, default=list): self._scene_selector()}
+        )
+        return self.async_show_form(
+            step_id="edit_default_scenes",
+            data_schema=self.add_suggested_values_to_schema(
+                schema, {CONF_SCENES: self._manager.default_zone_scenes()}
+            ),
+        )
+
+    async def async_step_reset_room(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose the room to reset to the default scenes."""
+        if user_input is not None:
+            self._zone_id = user_input[CONF_ROOM]
+            return await self.async_step_reset_room_ask()
+        return self._room_form("reset_room", self._manager.zones.values())
+
+    async def async_step_reset_room_ask(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm resetting a room."""
+        assert self._zone_id is not None
+        if (zone := self._manager.zones.get(self._zone_id)) is None:
+            return self.async_abort(reason="room_gone")
+        return self.async_show_menu(
+            step_id="reset_room_ask",
+            menu_options=["confirm_reset_room", "default_scenes"],
+            description_placeholders={"room": self._zone_name(zone)},
+        )
+
+    async def async_step_confirm_reset_room(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Reset the room to the default scenes."""
+        assert self._zone_id is not None
+        await self._manager.async_reset_zone_scenes(self._zone_id)
+        return await self.async_step_default_scenes()
+
+    async def async_step_reset_default_scenes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm resetting the default scenes to the app defaults."""
+        return self.async_show_menu(
+            step_id="reset_default_scenes",
+            menu_options=["confirm_reset_default_scenes", "default_scenes"],
+        )
+
+    async def async_step_confirm_reset_default_scenes(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Restore the default scenes to the app defaults."""
+        self._update_options(**{CONF_DEFAULT_SCENES: None})
+        return await self.async_step_default_scenes()
+
+    async def async_step_matched_lights(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose a room with more than one light."""
+        zones = [zone for zone in self._manager.zones.values() if len(self._zone_lamps(zone)) > 1]
+        if not zones:
+            return self.async_abort(reason="no_matched_rooms")
+        if user_input is not None:
+            self._zone_id = user_input[CONF_ROOM]
+            return await self.async_step_matched_lights_room()
+        return self._room_form("matched_lights", zones)
+
+    async def async_step_matched_lights_room(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose the lights of a room that always start with the same colour."""
+        assert self._zone_id is not None
+        if (zone := self._manager.zones.get(self._zone_id)) is None or not (
+            lamps := self._zone_lamps(zone)
+        ):
+            return self.async_abort(reason="room_gone")
+        ieee_by_entity = {lamp.entity_id: lamp.ieee for lamp in lamps}
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            chosen = [ieee_by_entity[e] for e in user_input[CONF_LIGHTS] if e in ieee_by_entity]
+            if len(chosen) != len(user_input[CONF_LIGHTS]):
+                errors[CONF_LIGHTS] = "invalid_light"
+            elif 0 < len(chosen) < MIN_CLUSTER_LIGHTS:
+                errors[CONF_LIGHTS] = "cluster_too_small"
+            else:
+                self._manager.set_zone_clusters(zone.zone_id, [chosen] if chosen else [])
+                return await self.async_step_init()
+        matched = {ieee for cluster in zone.clusters for ieee in cluster}
+        schema = probatio.Schema(
+            {
+                probatio.Optional(CONF_LIGHTS, default=list): EntitySelector(
+                    EntitySelectorConfig(include_entities=list(ieee_by_entity), multiple=True)
+                )
+            }
+        )
+        return self.async_show_form(
+            step_id="matched_lights_room",
+            data_schema=self.add_suggested_values_to_schema(
+                schema,
+                user_input
+                or {CONF_LIGHTS: [e for e, ieee in ieee_by_entity.items() if ieee in matched]},
+            ),
+            errors=errors,
+            description_placeholders={"room": self._zone_name(zone)},
+        )
+
+    async def async_step_light_correction(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose the light whose warmest white to correct."""
+        lamps = async_color_temperature_lights(self.hass)
+        if not lamps:
+            return self.async_abort(reason="no_color_temperature_lights")
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if (lamp := lamps.get(user_input[CONF_LIGHT])) is not None:
+                self._lamp = lamp
+                return await self.async_step_warmest_white()
+            errors[CONF_LIGHT] = "invalid_light"
+        return self.async_show_form(
+            step_id="light_correction",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(CONF_LIGHT): EntitySelector(
+                        EntitySelectorConfig(include_entities=list(lamps))
+                    )
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_warmest_white(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Set or clear the warmest white the light really shows, and save."""
+        assert self._lamp is not None
+        lamp = self._lamp
+        assert lamp.max_mireds is not None  # only lights with colour temperature are offered
+        corrections: dict[str, int] = dict(self.config_entry.options.get(CONF_CORRECTIONS, {}))
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            kelvin = user_input.get(CONF_WARMEST_WHITE)
+            if kelvin is None:
+                corrections.pop(lamp.ieee, None)
+            elif kelvin > 0 and CORRECTION_PIVOT < 1_000_000 / kelvin < lamp.max_mireds:
+                corrections[lamp.ieee] = round(kelvin)
+            else:
+                errors[CONF_WARMEST_WHITE] = "invalid_warmest_white"
+            if not errors:
+                self._update_options(**{CONF_CORRECTIONS: corrections})
+                return await self.async_step_init()
+        schema = probatio.Schema(
+            {
+                probatio.Optional(CONF_WARMEST_WHITE): NumberSelector(
+                    NumberSelectorConfig(
+                        step=1, unit_of_measurement="K", mode=NumberSelectorMode.BOX
+                    )
+                )
+            }
+        )
+        current = corrections.get(lamp.ieee)
+        return self.async_show_form(
+            step_id="warmest_white",
+            data_schema=self.add_suggested_values_to_schema(
+                schema,
+                user_input or ({} if current is None else {CONF_WARMEST_WHITE: current}),
+            ),
+            errors=errors,
+            description_placeholders={
+                "light": display_name(self.hass, lamp.entity_id),
+                # the valid whole Kelvin values
+                "min": str(math.floor(1_000_000 / lamp.max_mireds) + 1),
+                "max": str(math.ceil(1_000_000 / CORRECTION_PIVOT) - 1),
+            },
+        )
+
+    async def async_step_add_dashboard(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm adding the Lights dashboard."""
+        return self.async_show_menu(
+            step_id="add_dashboard", menu_options=["confirm_add_dashboard", "init"]
+        )
+
+    async def async_step_confirm_add_dashboard(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Let the next page load add the Lights dashboard."""
+        self._manager.reset_dashboard_added()
+        return await self.async_step_init()
