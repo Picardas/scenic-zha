@@ -28,7 +28,7 @@ from homeassistant.helpers.selector import (
 )
 import probatio
 
-from .const import CONF_CORRECTIONS, CONF_DEFAULT_SCENES, CONF_ZONES, DOMAIN
+from .const import CONF_CORRECTIONS, CONF_DEFAULT_SCENES, CONF_ZONES, DOMAIN, LEGACY_DOMAIN
 from .engine import CORRECTION_PIVOT
 from .models import DEFAULT_ZONE_SCENES, Lamp, ZoneConfig
 from .routines import display_name
@@ -68,6 +68,8 @@ class ScenicZhaConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Confirm the setup."""
+        if self.hass.config_entries.async_entries(LEGACY_DOMAIN):
+            return self.async_abort(reason="zha_scenes_present")
         if not async_zha_ready(self.hass):
             return self.async_abort(reason="zha_not_ready")
         if user_input is not None:

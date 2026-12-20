@@ -7,7 +7,8 @@
     },
     "abort": {
       "single_instance_allowed": "Scenic-ZHA is already set up.",
-      "zha_not_ready": "ZHA is not running. Set up ZHA first."
+      "zha_not_ready": "ZHA is not running. Set up ZHA first.",
+      "zha_scenes_present": "Remove ZHA Scenes before setting up Scenic-ZHA. Both write scenes to the same lamps."
     }
   },
   "options": {
@@ -654,6 +655,9 @@
   "exceptions": {
     "zha_not_ready": {
       "message": "ZHA is not running."
+    },
+    "zha_scenes_present": {
+      "message": "Remove ZHA Scenes before setting up Scenic-ZHA. Both write scenes to the same lamps."
     },
     "group_not_found": {
       "message": "ZHA group {group} does not exist."

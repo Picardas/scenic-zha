@@ -7,7 +7,8 @@
     },
     "abort": {
       "single_instance_allowed": "Scenic-ZHA is al ingesteld.",
-      "zha_not_ready": "ZHA draait niet. Stel eerst ZHA in."
+      "zha_not_ready": "ZHA draait niet. Stel eerst ZHA in.",
+      "zha_scenes_present": "Verwijder ZHA Scenes voordat je Scenic-ZHA instelt. Beide schrijven scènes naar dezelfde lampen."
     }
   },
   "options": {
@@ -654,6 +655,9 @@
   "exceptions": {
     "zha_not_ready": {
       "message": "ZHA draait niet."
+    },
+    "zha_scenes_present": {
+      "message": "Verwijder ZHA Scenes voordat je Scenic-ZHA instelt. Beide schrijven scènes naar dezelfde lampen."
     },
     "group_not_found": {
       "message": "ZHA-groep {group} bestaat niet."

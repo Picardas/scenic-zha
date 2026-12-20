@@ -7,13 +7,13 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from . import dashboard
-from .const import DOMAIN, STORAGE_VERSION
+from .const import DOMAIN, LEGACY_DOMAIN, STORAGE_VERSION
 from .manager import ScenicZhaManager
 from .services import async_setup_services
 from .zigbee import async_listen_room_changes, async_listen_scene_losses, async_zha_ready
@@ -34,6 +34,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ScenicZhaConfigEntry) -> bool:
     """Set up the zones."""
+    if hass.config_entries.async_entries(LEGACY_DOMAIN):
+        raise ConfigEntryError(translation_domain=DOMAIN, translation_key="zha_scenes_present")
     if not async_zha_ready(hass):
         raise ConfigEntryNotReady(translation_domain=DOMAIN, translation_key="zha_not_ready")
     entry.runtime_data = await ScenicZhaManager.async_load(hass, entry)
