@@ -464,7 +464,7 @@
     static async generate() {
       return {
         views: [{
-          title: "Lights", path: "lights", icon: "mdi:lightbulb-group", panel: true,
+          title: "Lights", path: "lights", icon: "mdi:lamps", panel: true,
           cards: [{ type: "custom:scenic-zha-app" }],
         }],
       };
@@ -4926,7 +4926,7 @@
       const urlPath = taken ? "scenic-zha-lights" : "lights";
       await hass.callWS({
         type: "lovelace/dashboards/create", url_path: urlPath, allow_single_word: true, mode: "storage",
-        title: "Lights", icon: "mdi:lightbulb-group", show_in_sidebar: true, require_admin: false,
+        title: "Lights", icon: "mdi:lamps", show_in_sidebar: true, require_admin: false,
       });
       await hass.callWS({ type: "lovelace/config/save", url_path: urlPath, config: { strategy: { type: STRATEGY } } });
       uiState.dashboardPath = `/${urlPath}`;
