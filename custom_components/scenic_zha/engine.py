@@ -548,7 +548,9 @@ class SceneEngine:
                     transition=transition,
                     groupcast=groupcast,
                 )
-            elif brightness is not None:
+            elif brightness is not None or (
+                transition is not None and any(lamp.zll for lamp in lamps)
+            ):
                 payload = hue_recall_payload(
                     SCENE_GROUP, scene_id, brightness=brightness, transition=transition
                 )
@@ -630,10 +632,13 @@ class SceneEngine:
         their state. Then recalls it with one groupcast to the zone's group, or unicasts when
         `groupcast` is False or the zone is a single light, followed by Move to Level for
         `brightness`. With `brightness`, lamps with the Hue effects cluster get the scene at
-        that level in one Signify command instead; the other lamps of their zone then get the
-        recall and Move to Level as unicasts. Lamps that could not store the scene, or not get
-        those unicasts, are set with `set_lamp` instead; the unicasts skip them. On/off lights
-        store nothing; they are set with `set_lamp` to their content, without `brightness`.
+        that level in one Signify command instead; with `transition`, ZLL lamps with the Hue
+        effects cluster also use that Signify command because ZLL ignores ZCL rev 7 Recall
+        Scene transition times. The other lamps of their zone then get the recall (and Move
+        to Level when `brightness` is set) as unicasts. Lamps that could not store the scene,
+        or not get those unicasts, are set with `set_lamp` instead; the unicasts skip them.
+        On/off lights store nothing; they are set with `set_lamp` to their content, without
+        `brightness`.
 
         :param zone: The zone to recall the scene on.
         :param scene_id: ZCL scene id; the scene is stored under the zone's group, under group
@@ -701,9 +706,17 @@ class SceneEngine:
             skipped = {lamp.ieee for lamp, _ in missing}
             # a lamp without the scene would recall an empty or stale slot
             reached = [lamp for lamp, _ in dimmable if not (unicast and lamp.ieee in skipped)]
-            if brightness is not None and any(lamp.hue_effects for lamp, _ in dimmable):
+            use_hue_recall = (
+                brightness is not None and any(lamp.hue_effects for lamp, _ in dimmable)
+            ) or (
+                transition is not None
+                and any(lamp.zll and lamp.hue_effects for lamp, _ in dimmable)
+            )
+            if use_hue_recall:
                 # Hue lamps take the scene at the brightness in one command; a Move to Level after
-                # the Recall Scene would show them the scene's own level first
+                # the Recall Scene would show them the scene's own level first. ZLL Hue lamps
+                # also use it for transition recalls because ZLL ignores ZCL rev 7 Recall Scene
+                # transition times.
                 payload = hue_recall_payload(
                     group_id, scene_id, brightness=brightness, transition=transition
                 )
@@ -716,7 +729,7 @@ class SceneEngine:
                     if not lamp.hue_effects and lamp.ieee not in skipped
                 ]
                 recall = recall_scene_payload(group_id, scene_id, transition)
-                level = move_to_level_payload(brightness, fade)
+                level = None if brightness is None else move_to_level_payload(brightness, fade)
                 sent = await asyncio.gather(
                     *(self._async_recall_lamp(lamp, recall, level) for lamp, _ in others)
                 )
@@ -1103,11 +1116,14 @@ class SceneEngine:
             return err
         return None
 
-    async def _async_recall_lamp(self, lamp: Lamp, recall: bytes, level: bytes) -> bool:
-        """Unicast Recall Scene and Move to Level to one lamp; return whether both were sent."""
+    async def _async_recall_lamp(
+        self, lamp: Lamp, recall: bytes, level: bytes | None = None
+    ) -> bool:
+        """Unicast Recall Scene (and optional Move to Level) to one lamp; return if sent."""
         try:
             await self._transport.async_command(lamp, CLUSTER_SCENES, CMD_RECALL_SCENE, recall)
-            await self._transport.async_command(lamp, CLUSTER_LEVEL, CMD_MOVE_TO_LEVEL, level)
+            if level is not None:
+                await self._transport.async_command(lamp, CLUSTER_LEVEL, CMD_MOVE_TO_LEVEL, level)
         except TransportError:
             return False
         return True

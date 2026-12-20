@@ -169,7 +169,8 @@ palettes, the scene cache and the optional zone records, and the palette ids in 
    once to the zone's group, or as a unicast to the lamp of a single-light zone. When `dynamic` is False,
    it recalls the stored scene statically instead: a standard Recall Scene (`CLUSTER_SCENES` /
    `CMD_RECALL_SCENE`) when no brightness override is given, or the Signify recall command without a
-   palette (`hue_recall_payload`) when a brightness is given.
+   palette (`hue_recall_payload`) when a brightness is given (or when a transition is given for a ZLL
+   lamp, since ZLL ignores ZCL rev 7's Recall Scene transition field).
 4. The other lights get a plain `light.turn_on` with their start colour or the palette's colour
    temperature; colour temperature and plain lamps use the brightness of the palette's colour
    temperature when it has one. A dynamic lamp that could not store the scene gets the same treatment,
@@ -373,9 +374,12 @@ on/off) to the same group, in the same transition.
 Hue lamps would first show the scene's own level that way, a visible flash when they already are at the
 brightness. Signify lamps with the Hue effects cluster (`0xFC03`) therefore get a brightness in one step:
 the Signify command that starts a palette, without palette and speed, recalls the stored scene at that
-level (group, scene, flags `0x01` transition and `0x02` brightness, the transition, the level). A lamp
-that stores the scene as off stays off. The other lamps of such a zone get the Recall Scene and Move to
-Level as unicasts, so the Hue lamps do not get them too; one they cannot be sent to is set instead.
+level (group, scene, flags `0x01` transition and `0x02` brightness, the transition, the level). ZLL lamps
+with `0xFC03` also use that command for recalls with a transition and no brightness override (flags `0x01`
+only), since ZLL ignores ZCL rev 7's Recall Scene transition field. A lamp
+that stores the scene as off stays off. The other lamps of such a zone get the Recall Scene (and Move to
+Level when a brightness is given) as unicasts, so the Hue lamps do not get them too; one they cannot be
+sent to is set instead.
 
 Like palettes, standard scenes are written when they are activated, and only to lamps whose stored content
 is unknown or different:

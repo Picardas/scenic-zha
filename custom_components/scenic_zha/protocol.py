@@ -343,22 +343,33 @@ def dynamic_palette_payload(
 
 
 def hue_recall_payload(
-    group_id: int, scene_id: int, *, brightness: int, transition: int | None = None
+    group_id: int,
+    scene_id: int,
+    *,
+    brightness: int | None = None,
+    transition: int | None = None,
 ) -> bytes:
     """
     Return the payload of the dynamic palette command without a palette.
 
-    Hue lamps apply the stored scene (group_id, scene_id) at the brightness in one step,
-    without showing the stored level first. A lamp that stores the scene as off stays off.
+    Hue lamps apply the stored scene (group_id, scene_id) with the given brightness and/or
+    transition in one step, without showing the stored level first. A lamp that stores the
+    scene as off stays off.
 
     :param brightness: Level 1..254 instead of the stored level.
     :param transition: Transition time in 1/10 s.
+    :raises ValueError: Neither `brightness` nor `transition` was given.
     """
-    flags, fields = _FLAG_BRIGHTNESS, b""
+    if brightness is None and transition is None:
+        msg = "hue_recall_payload requires brightness or transition"
+        raise ValueError(msg)
+    flags, fields = 0, b""
     if transition is not None:
         flags |= _FLAG_TRANSITION
         fields += struct.pack("<H", transition)
-    fields += bytes([min(MAX_LEVEL, brightness)])
+    if brightness is not None:
+        flags |= _FLAG_BRIGHTNESS
+        fields += bytes([min(MAX_LEVEL, brightness)])
     return struct.pack("<HBB", group_id, scene_id, flags) + fields
 
 

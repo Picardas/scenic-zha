@@ -159,6 +159,10 @@ def test_hue_recall_payload() -> None:
     assert payload == bytes.fromhex("0dd80d03020065")
     # without a transition only the brightness flag; the level is limited to 254
     assert hue_recall_payload(0xDD92, 0x0C, brightness=255).hex() == "92dd0c" + "02" + "fe"
+    # without a brightness only the transition flag (18000 = 0x4650)
+    assert hue_recall_payload(0xDD92, 0x0C, transition=18000).hex() == "92dd0c" + "01" + "5046"
+    with pytest.raises(ValueError, match="brightness or transition"):
+        hue_recall_payload(0xDD92, 0x0C)
 
 
 def test_pack_palette_xy_saturates() -> None:

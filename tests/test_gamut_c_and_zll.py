@@ -800,3 +800,178 @@ async def test_zll_lct015_energize_integration_keeps_scene_active_on_ct_report(
         await hass.async_block_till_done()
         assert manager.zone_record(ZONE_ID).active_key == "energize"
         assert manager.zone_expected_on(ZONE_ID)
+
+
+# ---------------------------------------------------------------------------
+# 6. ZLL Hue transition recalls use hue_recall_payload
+# ---------------------------------------------------------------------------
+
+
+async def test_zll_single_hue_lamp_transition_recall_uses_hue_recall_payload() -> None:
+    zll_hue = lamp(1, zll=True, hue_effects=True)
+    content = StaticSceneContent(level=254, mireds=156)
+    cached = {
+        "scenes": {
+            zll_hue.ieee: {
+                f"{SCENE_GROUP}:16": {
+                    "level": content.level,
+                    "mireds": content.mireds,
+                    "stored_state": True,
+                }
+            }
+        }
+    }
+    transport, _, engine = make_engine(cached)
+    setter = Setter(transport)
+
+    await engine.async_recall(LIGHT_ZONE, 16, [(zll_hue, content)], setter, transition=18000)
+    assert transport.unicasts == [
+        (zll_hue.ieee, hue_recall_payload(SCENE_GROUP, 16, transition=18000))
+    ]
+    assert transport.commands == []
+    assert transport.groupcasts == []
+    assert transport.group_commands == []
+    assert setter.calls == []
+
+    # Without transition or brightness, standard Recall Scene is still used
+    transport.unicasts.clear()
+    await engine.async_recall(LIGHT_ZONE, 16, [(zll_hue, content)], setter)
+    assert transport.unicasts == []
+    assert transport.commands == [
+        (zll_hue.ieee, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(SCENE_GROUP, 16))
+    ]
+
+
+async def test_zll_mixed_group_transition_recall_and_non_hue_fallback() -> None:
+    zll_hue = lamp(1, zll=True, hue_effects=True)
+    zha_hue = lamp(2, zll=False, hue_effects=True)
+    other = lamp(3, LampKind.COLOR_TEMP, signify=False, max_mireds=495)
+    content = StaticSceneContent(level=254, mireds=156)
+    cached = {
+        "scenes": {
+            zll_hue.ieee: {
+                f"{GROUP}:16": {
+                    "level": content.level,
+                    "mireds": content.mireds,
+                    "stored_state": True,
+                }
+            },
+            zha_hue.ieee: {f"{GROUP}:16": {"level": content.level, "mireds": content.mireds}},
+            other.ieee: {f"{GROUP}:16": {"level": content.level, "mireds": content.mireds}},
+        }
+    }
+    transport, _, engine = make_engine(cached)
+    setter = Setter(transport)
+
+    await engine.async_recall(
+        ZONE,
+        16,
+        [(zll_hue, content), (zha_hue, content), (other, content)],
+        setter,
+        transition=18000,
+    )
+    assert transport.groupcasts == [(GROUP, hue_recall_payload(GROUP, 16, transition=18000))]
+    assert transport.commands == [
+        (other.ieee, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(GROUP, 16, 18000))
+    ]
+    assert transport.group_commands == []
+    assert setter.calls == []
+
+    # When the non-Hue unicast fails, it falls back to set_lamp with the same fade
+    transport.groupcasts.clear()
+    transport.commands.clear()
+    transport.unreachable.add(other.ieee)
+    await engine.async_recall(
+        ZONE,
+        16,
+        [(zll_hue, content), (zha_hue, content), (other, content)],
+        setter,
+        transition=18000,
+    )
+    assert transport.groupcasts == [(GROUP, hue_recall_payload(GROUP, 16, transition=18000))]
+    assert transport.commands == [
+        (other.ieee, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(GROUP, 16, 18000))
+    ]
+    assert setter.calls == [(other.ieee, content, 18000, 0)]
+
+
+async def test_zb3_hue_group_transition_recall_keeps_standard_recall_scene() -> None:
+    zha_hue = lamp(1, zll=False, hue_effects=True)
+    zha_hue_2 = lamp(2, zll=False, hue_effects=True)
+    content = StaticSceneContent(level=254, mireds=156)
+    cached = {
+        "scenes": {
+            zha_hue.ieee: {f"{GROUP}:16": {"level": content.level, "mireds": content.mireds}},
+            zha_hue_2.ieee: {f"{GROUP}:16": {"level": content.level, "mireds": content.mireds}},
+        }
+    }
+    transport, _, engine = make_engine(cached)
+    setter = Setter(transport)
+
+    await engine.async_recall(
+        ZONE, 16, [(zha_hue, content), (zha_hue_2, content)], setter, transition=18000
+    )
+    assert transport.group_commands == [
+        (GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(GROUP, 16, 18000))
+    ]
+    assert transport.groupcasts == []
+    assert transport.commands == []
+    assert setter.calls == []
+
+
+async def test_static_palette_transition_recall_for_zll_vs_zb3_hue() -> None:
+    palette = Palette(
+        palette_id="custom:zll_fade",
+        name="ZLL Fade",
+        source=PaletteSource.CUSTOM,
+        colors=[PaletteColor(*AURORA_GREEN, 100)],
+        speed=0.5,
+    )
+    scene_content = SceneContent.from_xy(AURORA_GREEN, 100)
+    zll_hue = lamp(1, zll=True, hue_effects=True)
+    zha_hue = lamp(2, zll=False, hue_effects=True)
+
+    # Group with a ZLL Hue lamp uses hue_recall_payload
+    transport, _, engine = make_engine()
+    await engine.async_start(
+        ZONE,
+        palette,
+        [(zll_hue, scene_content)],
+        speed=0.5,
+        transition=18000,
+        dynamic=False,
+    )
+    assert transport.groupcasts == [
+        (GROUP, hue_recall_payload(SCENE_GROUP, 0x80, transition=18000))
+    ]
+    assert transport.group_commands == []
+
+    # Single-light ZLL Hue lamp uses unicast hue_recall_payload
+    transport_single, _, engine_single = make_engine()
+    await engine_single.async_start(
+        LIGHT_ZONE,
+        palette,
+        [(zll_hue, scene_content)],
+        speed=0.5,
+        transition=18000,
+        dynamic=False,
+    )
+    assert transport_single.unicasts == [
+        (zll_hue.ieee, hue_recall_payload(SCENE_GROUP, 0x80, transition=18000))
+    ]
+    assert transport_single.commands == []
+
+    # Zigbee 3.0 Hue group keeps standard Recall Scene
+    transport_zb3, _, engine_zb3 = make_engine()
+    await engine_zb3.async_start(
+        ZONE,
+        palette,
+        [(zha_hue, scene_content)],
+        speed=0.5,
+        transition=18000,
+        dynamic=False,
+    )
+    assert transport_zb3.group_commands == [
+        (GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(SCENE_GROUP, 0x80, 18000))
+    ]
+    assert transport_zb3.groupcasts == []
