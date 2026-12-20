@@ -1905,7 +1905,75 @@
            border: 1.5px dashed color-mix(in srgb, var(--primary-text-color) 26%, transparent);
            box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.08); transition: translate 80ms, box-shadow 120ms; }
     .add:hover { color: var(--primary-color); border-color: var(--primary-color); }
-    .add:active { translate: 0 1px; box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.16); }`;
+    .add:active { translate: 0 1px; box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.16); }
+    /* Desktop-only scroll arrows in section headers. */
+    .snav { display: none; align-items: center; gap: 4px; }
+    @media (hover: hover) and (pointer: fine) {
+      .snav:not([hidden]) { display: inline-flex; }
+    }
+    .sbtn { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center;
+            --mdc-icon-size: 18px; cursor: pointer; color: var(--secondary-text-color);
+            background: var(--tt-card); box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.08);
+            -webkit-tap-highlight-color: transparent; transition: color 120ms, opacity 120ms, translate 80ms, box-shadow 120ms; }
+    .sbtn:hover:not(:disabled) { color: var(--primary-color); box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, var(--divider-color)), 0 1px 2px rgba(0, 0, 0, 0.12); }
+    .sbtn:active:not(:disabled) { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 1px 2px rgba(0, 0, 0, 0.2); }
+    .sbtn:disabled { opacity: 0.32; cursor: default; box-shadow: 0 0 0 1px var(--divider-color); }
+    .sbtn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) { .sbtn { transition: none; } }`;
+
+  // Desktop-only left/right arrows mounted in a section header slot for an overflowing strip.
+  function attachScrollButtons(el, slot, label) {
+    const nav = document.createElement("div");
+    nav.className = "snav";
+    nav.hidden = true;
+    const makeBtn = (icon, dir, verb) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "sbtn";
+      btn.innerHTML = `<ha-icon icon="mdi:${icon}"></ha-icon>`;
+      btn.title = `Scroll ${verb}`;
+      btn.setAttribute("aria-label", `Scroll ${label} ${verb}`);
+      btn.addEventListener("click", () => scrollByDir(dir));
+      return btn;
+    };
+    const sync = () => {
+      const max = Math.max(0, el.scrollWidth - el.clientWidth);
+      const overflows = max > 2;
+      nav.hidden = !overflows;
+      prev.disabled = !overflows || el.scrollLeft <= 1;
+      next.disabled = !overflows || el.scrollLeft >= max - 1;
+    };
+    let raf = null;
+    const scheduleSync = () => {
+      sync();
+      if (typeof requestAnimationFrame !== "function" || raf !== null) return;
+      raf = requestAnimationFrame(() => {
+        raf = null;
+        sync();
+      });
+    };
+    const scrollByDir = (dir) => {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(el._glide);
+      const max = Math.max(0, el.scrollWidth - el.clientWidth);
+      const step = Math.max(120, Math.round(el.clientWidth * 0.8));
+      const target = Math.max(0, Math.min(max, el.scrollLeft + dir * step));
+      const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+      if (typeof el.scrollTo === "function") {
+        el.scrollTo({ left: target, behavior: reduced ? "auto" : "smooth" });
+      } else {
+        el.scrollLeft = target;
+      }
+      sync();
+    };
+    const prev = makeBtn("chevron-left", -1, "left");
+    const next = makeBtn("chevron-right", 1, "right");
+    nav.append(prev, next);
+    slot.append(nav);
+    el.addEventListener("scroll", sync, { passive: true });
+    el._syncScrollNav = scheduleSync;
+    scheduleSync();
+    return { nav, prev, next, sync: scheduleSync };
+  }
 
   // One room's (or one lamp's) scenes as tiles in a free-scrolling strip.
   // `holder` makes the tile cards (`_card`) and lets go of them (`_forget`).
@@ -2034,6 +2102,7 @@
       this.grid.style.setProperty("--rh", `${rh}px`);
       this.grid.classList.toggle("scrolls", Math.ceil(n / rows) > 3);
       if (this._memo && !this._restored) this._restore();
+      this.grid._syncScrollNav?.();
     }
 
     // The first time a strip shows, the running scene is scrolled into view;
@@ -2056,6 +2125,7 @@
       const run = [...grid.children].find((card) => card._marked?.());
       if (run && run.offsetLeft + run.offsetWidth > grid.clientWidth) grid.scrollLeft = run.offsetLeft - grid.firstElementChild.offsetLeft;
       map.set(key, grid.scrollLeft);
+      grid._syncScrollNav?.();
     }
   }
 
@@ -3614,6 +3684,9 @@
       const section = document.createElement("section");
       section.innerHTML = `<div class="head"><h2></h2><span class="slot"></span></div>`;
       section.querySelector("h2").textContent = title;
+      if (content.classList?.contains("strip")) {
+        attachScrollButtons(content, section.querySelector(".slot"), title);
+      }
       section.append(content);
       return section;
     }
@@ -3625,6 +3698,7 @@
       for (const row of this._rows) {
         row.style.setProperty("--cw", `${cw}px`);
         row.style.setProperty("--rh", `${rh + 6}px`);
+        row._syncScrollNav?.();
       }
     }
 
@@ -3750,6 +3824,7 @@
         ...acc.cards,
       );
       acc.section.hidden = !acc.row.children.length;
+      acc.row._syncScrollNav?.();
     }
 
     // A read-only panel: the scenes a switch's buttons run.
@@ -4776,7 +4851,7 @@
   if (globalThis.__scenicZhaTest) {
     Object.assign(globalThis.__scenicZhaTest, {
       rgbToHsv, hsvToRgb, shownColour, sceneLook, effectStops, controlWidgetKind, setAutomations, SceneEditor,
-      createLightRecolour, shared, watchShared, unwatchShared, loadSetup, checkRooms,
+      createLightRecolour, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
     });
   }
 })();

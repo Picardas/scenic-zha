@@ -517,7 +517,9 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     `config.zones[].dynamic_switch_entity_id` (`switch.turn_on` / `turn_off`, state read from HA); on a light
     page it sends `set_playing` for that lamp. Tapping a scene on a light page sends `start_lamp_scene`.
   - `SceneStrip`: the scene strip (1 to 3 rows by scene count, drag-scroll with a mouse, free momentum scroll).
-    In Manage it adds drag to reorder, eye, pencil, cross and the Add tile.
+    In Manage it adds drag to reorder, eye, pencil, cross and the Add tile. Section headers show desktop-only
+    (`@media (hover: hover) and (pointer: fine)`) left/right scroll buttons for overflowing strips (`Scenes`,
+    `Lights`, `Accessories`).
   - `scenic-zha-routine`: one linked automation or script. Enable or disable, its found helpers and
     hand-linked controls with native HA widgets, Last Ran, and an admin-only pencil to the HA editor.
   - `scenic-zha-light-card` (`ScenicZhaLightCard` + `ScenicZhaLightCardEditor`): one room for any dashboard.

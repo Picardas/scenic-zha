@@ -281,6 +281,64 @@ test("a renamed or added room loads the setup afresh for open cards", async () =
   T.shared.data = null;
 });
 
+// ---- Desktop scroll buttons -------------------------------------------------------
+
+test("attachScrollButtons hides when content fits and scrolls/disables at edges", () => {
+  const prevCreate = document.createElement;
+  const prevCancel = globalThis.cancelAnimationFrame;
+  const cancelled = [];
+  globalThis.cancelAnimationFrame = (id) => cancelled.push(id);
+  document.createElement = (tag) => {
+    const handlers = {};
+    return Object.assign(fakeElement(tag), {
+      addEventListener(type, fn) { (handlers[type] ||= []).push(fn); },
+      click() { (handlers.click || []).forEach((fn) => fn()); },
+    });
+  };
+  try {
+    const slot = fakeElement("span");
+    const el = {
+      scrollWidth: 300,
+      clientWidth: 300,
+      scrollLeft: 0,
+      _glide: 42,
+      addEventListener() {},
+      scrollTo({ left }) { this.scrollLeft = left; },
+    };
+    const { nav, prev, next, sync } = T.attachScrollButtons(el, slot, "Scenes");
+    check(nav.hidden === true, "hidden when content fits");
+    check(prev.disabled === true && next.disabled === true, "disabled when content fits");
+
+    el.scrollWidth = 900;
+    sync();
+    check(nav.hidden === false, "shown when overflowing");
+    check(prev.disabled === true && next.disabled === false, "left disabled, right enabled at start");
+
+    next.click();
+    equal(cancelled, [42], "cancels momentum glide");
+    equal(el.scrollLeft, 240, "scrolls forward by 80% of width");
+    check(prev.disabled === false && next.disabled === false, "both enabled mid-strip");
+
+    next.click();
+    next.click();
+    equal(el.scrollLeft, 600, "clamps at right edge");
+    check(next.disabled === true && prev.disabled === false, "right disabled at end");
+
+    prev.click();
+    prev.click();
+    prev.click();
+    equal(el.scrollLeft, 0, "clamps at left edge");
+    check(prev.disabled === true && next.disabled === false, "left disabled back at start");
+
+    el.scrollWidth = 300;
+    sync();
+    check(nav.hidden === true, "hides again when no longer overflowing");
+  } finally {
+    document.createElement = prevCreate;
+    globalThis.cancelAnimationFrame = prevCancel;
+  }
+});
+
 // ---- Run ---------------------------------------------------------------------
 
 let failed = 0;
