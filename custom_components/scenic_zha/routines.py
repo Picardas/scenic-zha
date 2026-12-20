@@ -56,7 +56,12 @@ _HELPER_DOMAINS: Final = ("input_datetime", "time", "input_number", "input_selec
 _BLUEPRINT_HELPER_INPUTS: Final = {
     "wake_up.yaml": ("wake_time_helper", "auto_off_helper", "off_after_helper"),
     "evening_lights.yaml": ("sunset_minutes_helper", "fade_in_helper"),
-    "bedtime.yaml": ("bedtime_helper", "nightlight_auto_off_helper", "nightlight_minutes_helper"),
+    "bedtime.yaml": (
+        "bedtime_helper",
+        "use_nightlights_helper",
+        "nightlight_auto_off_helper",
+        "nightlight_minutes_helper",
+    ),
     "coming_home.yaml": ("sunset_minutes_helper",),
     "away.yaml": ("stop_time_helper",),
 }

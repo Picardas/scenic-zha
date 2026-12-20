@@ -1833,14 +1833,15 @@ def test_all_routine_blueprints_validate_against_schema(
     if filename == "bedtime.yaml":
         keys = list(adv_inputs)
         start = keys.index("bedtime_helper")
-        assert keys[start : start + 3] == [
+        assert keys[start : start + 4] == [
             "bedtime_helper",
+            "use_nightlights_helper",
             "nightlight_auto_off_helper",
             "nightlight_minutes_helper",
         ]
-        assert adv_inputs["nightlight_auto_off_helper"]["selector"]["entity"]["filter"] == [
-            {"domain": "input_boolean"}
-        ]
+        for key in ("use_nightlights_helper", "nightlight_auto_off_helper"):
+            assert adv_inputs[key]["default"] == ""
+            assert adv_inputs[key]["selector"]["entity"]["filter"] == [{"domain": "input_boolean"}]
 
 
 async def test_coming_home_switches_respect_dark_window_and_empty_zones(
@@ -2837,3 +2838,163 @@ async def test_wake_up_auto_off_helpers_override_typed_inputs(
     await _advance(hass, freezer, timedelta(minutes=30))
     assert len(off_calls) == 1
     assert hass.states.get("light.bedroom").state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    ("lights", "expected_off"),
+    [
+        (["light.living"], ["light.living", "light.bedroom"]),
+        # When an on light group already contains the nightlight room's light, don't duplicate it.
+        (["light.whole_house"], ["light.whole_house"]),
+    ],
+    ids=["disjoint", "group_member"],
+)
+async def test_bedtime_use_nightlights_helper_off_fades_nightlight_rooms_off(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    lights: list[str],
+    expected_off: list[str],
+) -> None:
+    """With use_nightlights_helper off, nightlight rooms fade off and skip the hold."""
+    start_dt = datetime(2026, 12, 18, 22, 49, 0, tzinfo=UTC)
+    events = _capture_routine_events(hass)
+    off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+    activate_calls = _mock_stateful_activate_scene(
+        hass,
+        {
+            "select.bedroom_scene": ("light.bedroom", "bedroom"),
+            "select.guest_scene": ("light.guest", "guest"),
+        },
+    )
+
+    freezer.move_to(start_dt)
+    hass.states.async_set("zone.home", "1")
+    hass.states.async_set("light.living", STATE_ON)
+    hass.states.async_set("light.whole_house", STATE_ON, {"entity_id": ["light.bedroom"]})
+    hass.states.async_set("input_boolean.use_nightlights", STATE_OFF)
+    _set_zone(
+        hass,
+        "select.bedroom_scene",
+        "light.bedroom",
+        "bedroom",
+        light_state=STATE_ON,
+        scene_key="relax",
+        keys=("nightlight", "relax"),
+        friendly_name="Bedroom",
+    )
+    _set_zone(
+        hass,
+        "select.guest_scene",
+        "light.guest",
+        "guest",
+        light_state=STATE_OFF,
+        keys=("nightlight", "relax"),
+        friendly_name="Guest",
+    )
+
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "bedtime.yaml",
+                f"{DOMAIN}/bedtime.yaml",
+                "bedtime_no_nl",
+                "Bedtime No NL",
+                {
+                    "bedtime": "23:00:00",
+                    "weekdays": ["fri"],
+                    "lights": lights,
+                    "nightlight_zones": ["select.bedroom_scene", "select.guest_scene"],
+                    "nightlight_scene": "Nightlight",
+                    "use_nightlights_helper": "input_boolean.use_nightlights",
+                    "fade_minutes": 10,
+                    "nightlight_minutes": 20,
+                },
+            ),
+        ],
+    )
+
+    # 22:50: fade starts -> on nightlight rooms fade off with lights; guest (off) skipped.
+    await _advance(hass, freezer, timedelta(minutes=1))
+    await _advance(hass, freezer, timedelta(seconds=1))
+    assert len(off_calls) == 1
+    assert off_calls[0].data == {ATTR_ENTITY_ID: expected_off, "transition": 600}
+    assert activate_calls == []
+
+    # +10m: bedtime reached -> lights_off and finished emit immediately without holding.
+    await _advance(hass, freezer, timedelta(minutes=10))
+    assert [e.data["phase"] for e in events] == ["started", "lights_off", "finished"]
+
+    # +30m: no follow-up turn_off fires.
+    await _advance(hass, freezer, timedelta(minutes=30))
+    assert len(off_calls) == 1
+
+
+@pytest.mark.parametrize("helper_state", [STATE_ON, "unavailable"])
+async def test_bedtime_use_nightlights_helper_on_or_unavailable_runs_nightlights(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, helper_state: str
+) -> None:
+    """When use_nightlights_helper is on or unavailable, normal nightlight behavior runs."""
+    start_dt = datetime(2026, 12, 18, 22, 49, 0, tzinfo=UTC)
+    events = _capture_routine_events(hass)
+    off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+    activate_calls = _mock_stateful_activate_scene(
+        hass,
+        {"select.bedroom_scene": ("light.bedroom", "bedroom")},
+    )
+
+    freezer.move_to(start_dt)
+    hass.states.async_set("zone.home", "1")
+    hass.states.async_set("light.living", STATE_ON)
+    hass.states.async_set("input_boolean.use_nightlights", helper_state)
+    _set_zone(
+        hass,
+        "select.bedroom_scene",
+        "light.bedroom",
+        "bedroom",
+        light_state=STATE_ON,
+        scene_key="relax",
+        keys=("nightlight", "relax"),
+        friendly_name="Bedroom",
+    )
+
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "bedtime.yaml",
+                f"{DOMAIN}/bedtime.yaml",
+                "bedtime_nl_on",
+                "Bedtime NL On",
+                {
+                    "bedtime": "23:00:00",
+                    "weekdays": ["fri"],
+                    "lights": ["light.living"],
+                    "nightlight_zones": ["select.bedroom_scene"],
+                    "nightlight_scene": "Nightlight",
+                    "use_nightlights_helper": "input_boolean.use_nightlights",
+                    "fade_minutes": 10,
+                    "nightlight_minutes": 20,
+                },
+            ),
+        ],
+    )
+
+    await _advance(hass, freezer, timedelta(minutes=1))
+    await _advance(hass, freezer, timedelta(seconds=1))
+    assert len(off_calls) == 1
+    assert off_calls[0].data == {ATTR_ENTITY_ID: ["light.living"], "transition": 600}
+    assert len(activate_calls) == 1
+    assert activate_calls[0].data == {
+        ATTR_ENTITY_ID: ["select.bedroom_scene"],
+        "scene": "Nightlight",
+        "transition": 5,
+    }
+
+    await _advance(hass, freezer, timedelta(minutes=10))
+    assert [e.data["phase"] for e in events] == ["started", "lights_off"]
+
+    await _advance(hass, freezer, timedelta(minutes=20))
+    assert len(off_calls) == 2
+    assert off_calls[1].data == {ATTR_ENTITY_ID: ["light.bedroom"], "transition": 60}
+    assert [e.data["phase"] for e in events] == ["started", "lights_off", "finished"]

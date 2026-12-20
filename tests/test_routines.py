@@ -201,6 +201,33 @@ async def test_routine_helpers_follow_the_automation_order(
     ]
 
 
+async def test_bedtime_routine_helpers_follow_blueprint_order(hass: HomeAssistant) -> None:
+    """Bedtime helpers follow _BLUEPRINT_HELPER_INPUTS order."""
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "bedtime.yaml",
+                f"{DOMAIN}/bedtime.yaml",
+                "bedtime",
+                "Bedtime",
+                {
+                    "nightlight_minutes_helper": "input_number.nightlight_minutes",
+                    "nightlight_auto_off_helper": "input_boolean.nightlight_auto_off",
+                    "use_nightlights_helper": "input_boolean.use_nightlights",
+                    "bedtime_helper": "input_datetime.bedtime",
+                },
+            )
+        ],
+    )
+    assert routine_helpers(hass, "automation.bedtime") == [
+        "input_datetime.bedtime",
+        "input_boolean.use_nightlights",
+        "input_boolean.nightlight_auto_off",
+        "input_number.nightlight_minutes",
+    ]
+
+
 async def test_routine_helpers_keep_order_of_appearance(hass: HomeAssistant) -> None:
     """A hand-written automation lists its helpers as written, toggles included."""
     assert await async_setup_component(

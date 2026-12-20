@@ -144,6 +144,16 @@ blueprint:
                 - domain:
                     - input_datetime
                     - time
+        use_nightlights_helper:
+          name: Use nightlights helper (optional)
+          description: >-
+            A toggle helper that turns nightlights on or off from the dashboard. When off,
+            nightlight rooms fade off with the rest instead.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: input_boolean
         nightlight_auto_off_helper:
           name: Turn off nightlight rooms afterwards helper (optional)
           description: >-
@@ -239,6 +249,7 @@ variables:
   nightlight_scene: !input nightlight_scene
   switches_input: !input switches
   fade_minutes: !input fade_minutes
+  use_nightlights_helper: !input use_nightlights_helper
   nightlight_auto_off: !input nightlight_auto_off
   nightlight_auto_off_helper: !input nightlight_auto_off_helper
   nightlight_minutes_typed: !input nightlight_minutes
@@ -271,18 +282,46 @@ actions:
       switches_list: >-
         {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
       req_nl_scene: "{{ (nightlight_scene or '') | string | trim }}"
+      use_nightlights: >-
+        {%- set helper = use_nightlights_helper | default('', true) | string | trim -%}
+        {%- set helper_state = states(helper) if (helper and '.' in helper) else '' -%}
+        {{ (helper_state == 'on') if helper_state in ['on', 'off'] else true }}
       active_nl: >-
         {%- set ns = namespace(items=[]) -%}
-        {%- for z in nl_zones_list -%}
-          {%- set light_id = state_attr(z, 'light_entity_id') -%}
-          {%- if light_id is not none and is_state(light_id, 'on') and req_nl_scene != ''
-              and (req_nl_scene in (state_attr(z, 'scene_entities') or {})
-                or req_nl_scene in (state_attr(z, 'scene_entities_by_name') or {})) -%}
-            {%- set ns.items = ns.items + [z] -%}
+        {%- if use_nightlights | bool(true) -%}
+          {%- for z in nl_zones_list -%}
+            {%- set light_id = state_attr(z, 'light_entity_id') -%}
+            {%- if light_id is not none and is_state(light_id, 'on') and req_nl_scene != ''
+                and (req_nl_scene in (state_attr(z, 'scene_entities') or {})
+                  or req_nl_scene in (state_attr(z, 'scene_entities_by_name') or {})) -%}
+              {%- set ns.items = ns.items + [z] -%}
+            {%- endif -%}
+          {%- endfor -%}
+        {%- endif -%}
+        {{ ns.items }}
+      on_lights: >-
+        {%- set ns = namespace(items=[], members=[]) -%}
+        {%- for l in lights_list -%}
+          {%- if is_state(l, 'on') -%}
+            {%- if l not in ns.items -%}
+              {%- set ns.items = ns.items + [l] -%}
+            {%- endif -%}
+            {%- set members = state_attr(l, 'entity_id') -%}
+            {%- if members is iterable and members is not string -%}
+              {%- set ns.members = ns.members + (members | list) -%}
+            {%- endif -%}
           {%- endif -%}
         {%- endfor -%}
+        {%- if not (use_nightlights | bool(true)) -%}
+          {%- for z in nl_zones_list -%}
+            {%- set light_id = state_attr(z, 'light_entity_id') -%}
+            {%- if light_id is not none and is_state(light_id, 'on')
+                and light_id not in ns.items and light_id not in ns.members -%}
+              {%- set ns.items = ns.items + [light_id] -%}
+            {%- endif -%}
+          {%- endfor -%}
+        {%- endif -%}
         {{ ns.items }}
-      on_lights: "{{ lights_list | select('is_state', 'on') | list }}"
   - event: scenic_zha_routine
     event_data:
       routine: bedtime

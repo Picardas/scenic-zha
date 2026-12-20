@@ -71,7 +71,7 @@ Turns off rooms and optional plugs on when someone arrives home from your sunset
 Fades lights off to finish at **Bedtime** (times before `05:00` count toward the previous evening's weekday), turns off plugs once the fade finishes, and switches on nightlight rooms to your **Nightlight scene**. Create two automations if you want separate weekday and weekend times.
 
 - **Defaults:** `23:00`, Monday–Sunday, `15 min` fade-off, `Nightlight`, **Turn off nightlight rooms afterwards** `on` (`30 min`).
-- **Helpers:** Bedtime, Turn off nightlight rooms afterwards, Nightlight time.
+- **Helpers:** Bedtime, Use nightlights, Turn off nightlight rooms afterwards, Nightlight time.
 - **Routine event:** `bedtime`.
 
 [![Import Scenic-ZHA: Bedtime](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/bedtime.yaml)
