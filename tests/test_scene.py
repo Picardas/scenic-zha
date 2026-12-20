@@ -11,22 +11,22 @@ import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 
-from custom_components.zha_scenes.builtin import STANDARD_SCENES
-from custom_components.zha_scenes.const import ATTR_SCENE_KEY, CONF_ZONES, DOMAIN
-from custom_components.zha_scenes.engine import TransportError
-from custom_components.zha_scenes.models import (
+from custom_components.scenic_zha.builtin import STANDARD_SCENES
+from custom_components.scenic_zha.const import ATTR_SCENE_KEY, CONF_ZONES, DOMAIN
+from custom_components.scenic_zha.engine import TransportError
+from custom_components.scenic_zha.models import (
     Lamp,
     SmartSceneSchedule,
     SmartSceneSlot,
     TimeSlotKind,
 )
-from custom_components.zha_scenes.protocol import (
+from custom_components.scenic_zha.protocol import (
     CMD_ENHANCED_ADD_SCENE,
     CMD_REMOVE_SCENE,
     dynamic_palette_payload,
     remove_scene_payload,
 )
-from custom_components.zha_scenes.scene import ZoneScene
+from custom_components.scenic_zha.scene import ZoneScene
 
 from .common import BLUE, GREEN, RED, SELECT, FakeTransport, palette
 from .conftest import GROUP, ZONE_ID

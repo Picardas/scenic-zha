@@ -23,15 +23,15 @@ from pytest_homeassistant.common import (
     async_mock_service,
 )
 
-from custom_components.zha_scenes.builtin import HUE_EFFECTS
-from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
-from custom_components.zha_scenes.manager import (
+from custom_components.scenic_zha.builtin import HUE_EFFECTS
+from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN
+from custom_components.scenic_zha.manager import (
     STORE_KEY_CUSTOM_EFFECTS,
     STORE_KEY_EFFECT_LAMPS,
     STORE_KEY_ZONES,
-    ZhaScenesManager,
+    ScenicZhaManager,
 )
-from custom_components.zha_scenes.models import (
+from custom_components.scenic_zha.models import (
     DEFAULT_EFFECT_SPEED,
     EffectScene,
     EffectSettings,
@@ -41,7 +41,7 @@ from custom_components.zha_scenes.models import (
     SceneKind,
     ZoneConfig,
 )
-from custom_components.zha_scenes.protocol import (
+from custom_components.scenic_zha.protocol import (
     CLUSTER_HUE_EFFECTS,
     CMD_HUE_EFFECT,
     EFFECT_CANDLE,
@@ -75,7 +75,7 @@ async def test_groupcast_when_homogeneous_hue_effects_lamps(
         patch(f"{INTEGRATION}.manager.ZhaSceneTransport", return_value=transport),
         patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=zone_lamps),
     ):
-        manager = await ZhaScenesManager.async_load(hass, entry)
+        manager = await ScenicZhaManager.async_load(hass, entry)
         async with manager._locks[ZONE_ID]:
             outcome = await manager._async_activate_locked(ZONE_ID, "candle")
 
@@ -125,7 +125,7 @@ async def test_unicast_when_mixed_hue_effects_lamp_kinds(
         patch(f"{INTEGRATION}.manager.ZhaSceneTransport", return_value=transport),
         patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=mixed),
     ):
-        manager = await ZhaScenesManager.async_load(hass, entry)
+        manager = await ScenicZhaManager.async_load(hass, entry)
         # preset 1 is xy-only: DYNAMIC gets xy, COLOR_TEMP and PLAIN omit colour -> unicast
         await manager.async_activate(ZONE_ID, "candle")
 
@@ -201,7 +201,7 @@ async def test_non_hue_effects_fallback_to_static_turn_on(
         patch(f"{INTEGRATION}.manager.ZhaSceneTransport", return_value=transport),
         patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=fallback_lamps),
     ):
-        manager = await ZhaScenesManager.async_load(hass, entry)
+        manager = await ScenicZhaManager.async_load(hass, entry)
         # candle preset 1 (xy) with brightness=0 clamps ZCL to 1, and light.turn_on raises 1 to 2
         await manager.async_activate(ZONE_ID, "candle", brightness=0, transition=1.5)
 
@@ -234,7 +234,7 @@ async def test_non_hue_effects_fallback_to_static_turn_on(
 async def test_invalid_color_preset_does_not_stop_running_effect(
     hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     await manager.async_activate(ZONE_ID, "candle")
     transport.signify_commands.clear()
     transport.signify_group_commands.clear()
@@ -253,7 +253,7 @@ async def test_invalid_color_preset_does_not_stop_running_effect(
 async def test_switching_from_effect_stops_effect_lamps_before_new_scene(
     hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     manager.async_update_palettes([palette()])
 
     # lamps 1 to 3 run the effect; lamp 4 has no Hue effects and was set statically
@@ -278,7 +278,7 @@ async def test_effect_lamps_persist_across_clear_and_reload(
     transport: FakeTransport,
     hass_storage: dict,
 ) -> None:
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     await manager.async_activate(ZONE_ID, "candle")
 
     # clearing the zone record leaves the effect lamps tracked because nothing stopped them
@@ -291,7 +291,7 @@ async def test_effect_lamps_persist_across_clear_and_reload(
         lamp(n).ieee: ZONE_ID for n in range(1, 4)
     }
 
-    reloaded = await ZhaScenesManager.async_load(hass, entry)
+    reloaded = await ScenicZhaManager.async_load(hass, entry)
     assert reloaded._active_effect_lamps == manager._active_effect_lamps
     transport.signify_commands.clear()
 
@@ -316,7 +316,7 @@ async def test_unreachable_lamp_during_stop_logs_warning_untracks_and_continues(
         patch(f"{INTEGRATION}.manager.ZhaSceneTransport", return_value=transport),
         patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=zone_lamps),
     ):
-        manager = await ZhaScenesManager.async_load(hass, entry)
+        manager = await ScenicZhaManager.async_load(hass, entry)
         await manager.async_activate(ZONE_ID, "candle")
         transport.signify_commands.clear()
         transport.group_commands.clear()
@@ -345,7 +345,7 @@ async def test_animating_effect_lamp_color_temp_does_not_clear_zone(
     entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     for n in range(1, 5):
         hass.states.async_set(
             lamp(n).entity_id,
@@ -523,34 +523,6 @@ def test_zone_config_effect_settings_roundtrip_and_defensive_parsing() -> None:
 
 
 @pytest.mark.usefixtures("zha", "group_device")
-async def test_legacy_color_preset_migrates_once_on_load(
-    hass: HomeAssistant,
-    make_entry: Callable[..., MockConfigEntry],
-) -> None:
-    """Legacy effect_settings[base].color_preset >= 2 converts into base:N on setup."""
-    legacy_entry = make_entry(
-        palettes=[],
-        effects=["fire"],
-        effect_settings={"fire": {"color_preset": 2, "speed": 0.35}},
-    )
-    assert await hass.config_entries.async_setup(legacy_entry.entry_id)
-    await hass.async_block_till_done()
-    manager: ZhaScenesManager = legacy_entry.runtime_data
-    zone = manager.zones[ZONE_ID]
-    assert zone.effects == ["fire", "fire:2"]
-    assert zone.effect_settings == {
-        "fire": EffectSettings(speed=0.35),
-        "fire:2": EffectSettings(speed=0.35),
-    }
-    persisted = legacy_entry.options[CONF_ZONES][0]
-    assert persisted["effects"] == ["fire", "fire:2"]
-    assert persisted["effect_settings"] == {
-        "fire": {"speed": 0.35},
-        "fire:2": {"speed": 0.35},
-    }
-
-
-@pytest.mark.usefixtures("zha", "group_device")
 async def test_effect_settings_pruned_when_effect_removed_in_set_zone_scenes(
     hass: HomeAssistant,
     make_entry: Callable[..., MockConfigEntry],
@@ -566,7 +538,7 @@ async def test_effect_settings_pruned_when_effect_removed_in_set_zone_scenes(
     )
     assert await hass.config_entries.async_setup(test_entry.entry_id)
     await hass.async_block_till_done()
-    manager: ZhaScenesManager = test_entry.runtime_data
+    manager: ScenicZhaManager = test_entry.runtime_data
 
     await manager.async_set_zone_scenes(ZONE_ID, ["fire:2", "relax"])
     assert set(manager.zones[ZONE_ID].effect_settings) == {"fire:2"}
@@ -585,7 +557,7 @@ async def test_save_effect_settings_validation_tolerance_and_brightness_helpers(
     test_entry = make_entry(palettes=[], effects=["candle", "underwater"])
     assert await hass.config_entries.async_setup(test_entry.entry_id)
     await hass.async_block_till_done()
-    manager: ZhaScenesManager = test_entry.runtime_data
+    manager: ScenicZhaManager = test_entry.runtime_data
 
     for bad_speed in (True, 1.5, -0.1):
         with pytest.raises(ValueError, match="Invalid speed"):
@@ -632,7 +604,7 @@ async def test_custom_effect_persistence_brightness_preset_reject_and_preview_st
     with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=zone_lamps):
         assert await hass.config_entries.async_setup(test_entry.entry_id)
         await hass.async_block_till_done()
-        manager: ZhaScenesManager = test_entry.runtime_data
+        manager: ScenicZhaManager = test_entry.runtime_data
         assert manager.effects["effect:custom1"] == custom
 
         for item in zone_lamps:

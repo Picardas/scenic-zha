@@ -24,18 +24,18 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
 )
 
-from custom_components.zha_scenes.const import (
+from custom_components.scenic_zha.const import (
     DOMAIN,
     SIGNAL_SMART_SCENE_SLOT,
     SIGNAL_ZONE_ACTIVATED,
 )
-from custom_components.zha_scenes.engine import TransportError
-from custom_components.zha_scenes.manager import STORE_KEY_ZONES, OfferedScene, ZhaScenesManager
-from custom_components.zha_scenes.models import (
+from custom_components.scenic_zha.engine import TransportError
+from custom_components.scenic_zha.manager import STORE_KEY_ZONES, OfferedScene, ScenicZhaManager
+from custom_components.scenic_zha.models import (
     CapturedScene,
     SceneKind,
 )
-from custom_components.zha_scenes.select import ATTR_PREVIOUS_OPTION, ATTR_SMART_SCENE_SLOT
+from custom_components.scenic_zha.select import ATTR_PREVIOUS_OPTION, ATTR_SMART_SCENE_SLOT
 
 from .common import (
     RED,
@@ -80,7 +80,7 @@ async def test_smart_scene_activation_order_signal_and_select_attribute(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
-    manager: ZhaScenesManager = smart_loaded.runtime_data
+    manager: ScenicZhaManager = smart_loaded.runtime_data
     zone = manager.zones[ZONE_ID]
     zone.captured_scenes.append(CapturedScene("captured:1", "Evening", 0x20, {}))
 
@@ -123,7 +123,7 @@ async def test_smart_scene_palette_slot_recalls_statically(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
-    manager: ZhaScenesManager = smart_loaded.runtime_data
+    manager: ScenicZhaManager = smart_loaded.runtime_data
 
     await manager.async_activate(ZONE_ID, "golden_hours")
     await hass.async_block_till_done()
@@ -146,7 +146,7 @@ async def test_boundary_tick_transitions_resets_brightness_and_skips_activated_s
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
-    manager: ZhaScenesManager = smart_loaded.runtime_data
+    manager: ScenicZhaManager = smart_loaded.runtime_data
     activated = capture_signal(hass, SIGNAL_ZONE_ACTIVATED.format(ZONE_ID))
     slot_signals = capture_signal(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID))
 
@@ -209,7 +209,7 @@ async def test_slot_change_skips_only_lamps_switched_off_by_hand(
     left_off_by_slot: bool,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
-    manager: ZhaScenesManager = smart_loaded.runtime_data
+    manager: ScenicZhaManager = smart_loaded.runtime_data
     await manager.async_activate(ZONE_ID, "natural_light")
     await hass.async_block_till_done()
     for n in range(1, 5):
@@ -238,7 +238,7 @@ async def test_failed_slot_change_is_retried_once(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
-    manager: ZhaScenesManager = smart_loaded.runtime_data
+    manager: ScenicZhaManager = smart_loaded.runtime_data
     runner = manager._smart_scenes
     await manager.async_activate(ZONE_ID, "natural_light")
     await hass.async_block_till_done()
@@ -266,7 +266,7 @@ async def test_mutual_stop_and_failed_replacement_preserves_smart_scene(
     replacement: str,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
-    manager: ZhaScenesManager = smart_loaded.runtime_data
+    manager: ScenicZhaManager = smart_loaded.runtime_data
     slot_signals = capture_signal(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID))
 
     await manager.async_activate(ZONE_ID, "natural_light")
@@ -314,7 +314,7 @@ async def test_manual_change_clearing_stops_smart_scene_timer(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
-    manager: ZhaScenesManager = smart_loaded.runtime_data
+    manager: ScenicZhaManager = smart_loaded.runtime_data
     slot_signals = capture_signal(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID))
 
     await manager.async_activate(ZONE_ID, "natural_light")
@@ -409,7 +409,7 @@ async def test_restore_changed_slot_zero_sync_frames_then_deferred_catchup(
         }
     )
 
-    manager = await ZhaScenesManager.async_load(hass, smart_entry)
+    manager = await ScenicZhaManager.async_load(hass, smart_entry)
     await manager.async_restore()
     # strictly zero frames during async_restore(); catch-up is deferred
     assert not transport.sent
@@ -433,7 +433,7 @@ async def test_unload_cancels_the_timers(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
-    manager: ZhaScenesManager = smart_loaded.runtime_data
+    manager: ScenicZhaManager = smart_loaded.runtime_data
 
     await manager.async_activate(ZONE_ID, "natural_light")
     await hass.async_block_till_done()
@@ -480,7 +480,7 @@ async def test_lamp_tick_that_fires_early_arms_the_next_boundary(
     transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    manager: ZhaScenesManager = smart_loaded.runtime_data
+    manager: ScenicZhaManager = smart_loaded.runtime_data
     ieee = lamp(1).ieee
     boundary = datetime(2026, 4, 15, 9, 59, tzinfo=UTC)
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))

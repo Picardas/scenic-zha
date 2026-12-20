@@ -1,4 +1,4 @@
-"""Tests for the hub-level ZHA Scenes catalog sensor."""
+"""Tests for the hub-level Scenic-ZHA catalog sensor."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ from homeassistant.const import ATTR_DEVICE_CLASS, STATE_UNKNOWN, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from custom_components.zha_scenes.const import DOMAIN
-from custom_components.zha_scenes.models import (
+from custom_components.scenic_zha.const import DOMAIN
+from custom_components.scenic_zha.models import (
     DEFAULT_ZONE_SCENES,
     CapturedScene,
     SmartSceneSchedule,
@@ -25,8 +25,8 @@ if TYPE_CHECKING:
 
     from pytest_homeassistant.common import MockConfigEntry
 
-CATALOG_ENTITY = "sensor.zha_scenes_scenes"
-LIBRARY_ENTITY = "sensor.zha_scenes_library"
+CATALOG_ENTITY = "sensor.scenic_zha_scenes"
+LIBRARY_ENTITY = "sensor.scenic_zha_library"
 
 
 async def test_catalog_sensor_lists_deduped_scene_names_and_updates_live(
@@ -132,7 +132,7 @@ async def test_library_sensor_lists_full_library_and_saved_scenes(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Library sensor exposes the full ZHA Scenes library plus saved scenes and updates live."""
+    """Library sensor exposes the full Scenic-ZHA library plus saved scenes and updates live."""
     entry, _z1, _z2 = await setup_two_zones(hass, device_registry, entity_registry, FakeTransport())
     manager = entry.runtime_data
     zone_one_id = str(GROUP)

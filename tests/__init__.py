@@ -1,1 +1,1 @@
-"""Tests for ZHA Scenes."""
+"""Tests for Scenic-ZHA."""

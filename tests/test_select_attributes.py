@@ -11,8 +11,8 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.zha_scenes.builtin import STANDARD_SCENES
-from custom_components.zha_scenes.const import (
+from custom_components.scenic_zha.builtin import STANDARD_SCENES
+from custom_components.scenic_zha.const import (
     ATTR_COLOR_PRESET,
     ATTR_DYNAMIC,
     ATTR_SCENE,
@@ -22,9 +22,9 @@ from custom_components.zha_scenes.const import (
     DOMAIN,
     SERVICE_ACTIVATE_SCENE,
 )
-from custom_components.zha_scenes.models import CapturedScene, LampState
-from custom_components.zha_scenes.protocol import hue_recall_payload
-from custom_components.zha_scenes.select import (
+from custom_components.scenic_zha.models import CapturedScene, LampState
+from custom_components.scenic_zha.protocol import hue_recall_payload
+from custom_components.scenic_zha.select import (
     ATTR_ACTIVE_SCENE,
     ATTR_LIGHT_ENTITY_ID,
     ATTR_PREVIOUS_OPTION,
@@ -257,7 +257,7 @@ async def test_unrelated_registry_updates_do_not_write_select_state(
         entity_registry.async_remove("sensor.unrelated_renamed")
         await hass.async_block_till_done()
 
-        # Other-integration scenes and other-zone zha_scenes scenes are ignored too.
+        # Other-integration scenes and other-zone scenic_zha scenes are ignored too.
         other_plat = entity_registry.async_get_or_create(
             "scene", "hue", "other_bridge_scene", suggested_object_id="other_bridge_scene"
         )

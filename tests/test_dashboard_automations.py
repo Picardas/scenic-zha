@@ -12,16 +12,16 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.zha_scenes import dashboard
-from custom_components.zha_scenes.const import DOMAIN
-from custom_components.zha_scenes.dashboard_store import (
+from custom_components.scenic_zha import dashboard
+from custom_components.scenic_zha.const import DOMAIN
+from custom_components.scenic_zha.dashboard_store import (
     AUTOMATION_CONTROL_DOMAINS,
     MAX_AUTOMATION_CONTROLS,
     MAX_AUTOMATIONS,
     parse_dashboard_automations,
     sanitize_dashboard_automations,
 )
-from custom_components.zha_scenes.manager import SAVE_DELAY, STORE_KEY_DASHBOARD
+from custom_components.scenic_zha.manager import SAVE_DELAY, STORE_KEY_DASHBOARD
 
 from .common import (
     call_ws,
@@ -550,8 +550,8 @@ async def test_subscribe_finds_helpers_and_lists_shared_ones_on_each(
     await setup_blueprint_automations(
         hass,
         [
-            ("wake_up.yaml", "zha_scenes/wake_up.yaml", "wake", "Wake", inputs),
-            ("wake_up.yaml", "zha_scenes/wake_up.yaml", "wake_2", "Wake 2", inputs),
+            ("wake_up.yaml", "scenic_zha/wake_up.yaml", "wake", "Wake", inputs),
+            ("wake_up.yaml", "scenic_zha/wake_up.yaml", "wake_2", "Wake 2", inputs),
         ],
     )
     targets = ["input_number.timeout", "input_datetime.wake_time", "input_text.not_shown"]

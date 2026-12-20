@@ -18,10 +18,10 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant.common import MockConfigEntry, MockUser
 
-from custom_components.zha_scenes import dashboard
-from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
-from custom_components.zha_scenes.engine import SceneCache, SceneEngine, TransportError
-from custom_components.zha_scenes.models import (
+from custom_components.scenic_zha import dashboard
+from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN
+from custom_components.scenic_zha.engine import SceneCache, SceneEngine, TransportError
+from custom_components.scenic_zha.models import (
     ColorTemperature,
     Gradient,
     Lamp,
@@ -31,7 +31,7 @@ from custom_components.zha_scenes.models import (
     PaletteSource,
     ZoneConfig,
 )
-from custom_components.zha_scenes.protocol import (
+from custom_components.scenic_zha.protocol import (
     MANUFACTURER_SIGNIFY,
     STATUS_SUCCESS,
     StaticSceneContent,
@@ -40,7 +40,7 @@ from custom_components.zha_scenes.protocol import (
 ROOT = Path(__file__).resolve().parents[1]
 AUTO_BP_DIR = ROOT / "blueprints" / "automation" / DOMAIN
 SELECT = "select.zone_group_scene"
-INTEGRATION = "custom_components.zha_scenes"
+INTEGRATION = "custom_components.scenic_zha"
 GROUP = 0xDD92
 GROUP_TWO = 0xDD93
 ZONE_TWO_ID = str(GROUP_TWO)

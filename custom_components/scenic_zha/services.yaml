@@ -1,0 +1,100 @@
+activate:
+  target:
+    entity:
+      integration: scenic_zha
+      domain: scene
+  fields:
+    speed:
+      selector:
+        number:
+          min: 0
+          max: 1
+          step: 0.01
+          mode: slider
+    brightness:
+      selector:
+        number:
+          min: 1
+          max: 255
+          mode: slider
+    transition:
+      selector:
+        number:
+          min: 0
+          max: 6553
+          step: 0.1
+          unit_of_measurement: seconds
+          mode: box
+    dynamic:
+      selector:
+        boolean:
+    color_preset:
+      selector:
+        number:
+          min: 1
+          max: 4
+          mode: box
+
+activate_scene:
+  target:
+    entity:
+      integration: scenic_zha
+      domain: select
+  fields:
+    scene:
+      required: true
+      example: Savanna sunset
+      selector:
+        state:
+          entity_id: sensor.scenic_zha_library
+          hide_states:
+            - unavailable
+            - unknown
+    speed:
+      selector:
+        number:
+          min: 0
+          max: 1
+          step: 0.01
+          mode: slider
+    brightness:
+      selector:
+        number:
+          min: 1
+          max: 255
+          mode: slider
+    transition:
+      selector:
+        number:
+          min: 0
+          max: 6553
+          step: 0.1
+          unit_of_measurement: seconds
+          mode: box
+    dynamic:
+      selector:
+        boolean:
+    color_preset:
+      selector:
+        number:
+          min: 1
+          max: 4
+          mode: box
+
+rewrite_scenes:
+  target:
+    entity:
+      integration: scenic_zha
+      domain: select
+
+fire_routine_event:
+  fields:
+    event_type:
+      required: true
+      example: evening_lights_started
+      selector:
+        text:
+    event_data:
+      required: false
+      selector:
+        object:

@@ -1,4 +1,4 @@
-"""Tests for the ZHA Scenes dashboard editor websocket API."""
+"""Tests for the Scenic-ZHA dashboard editor websocket API."""
 
 from __future__ import annotations
 
@@ -37,15 +37,15 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser, async_mock_service
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from custom_components.zha_scenes.builtin import (
+from custom_components.scenic_zha.builtin import (
     BUILTIN_EFFECT_KEYS,
     EFFECT_CATEGORIES,
     HUE_EFFECTS,
     PALETTE_CATEGORIES,
     STANDARD_SCENES,
 )
-from custom_components.zha_scenes.const import CONF_ZONES, DOMAIN
-from custom_components.zha_scenes.dashboard import (
+from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN
+from custom_components.scenic_zha.dashboard import (
     ERR_INVALID,
     ERR_NAME_TAKEN,
     ERR_TOO_MANY,
@@ -54,8 +54,8 @@ from custom_components.zha_scenes.dashboard import (
     _validate_xy,
     _xy_to_rgb,
 )
-from custom_components.zha_scenes.engine import CAPTURED_SCENE_IDS, TransportError
-from custom_components.zha_scenes.models import (
+from custom_components.scenic_zha.engine import CAPTURED_SCENE_IDS, TransportError
+from custom_components.scenic_zha.models import (
     DEFAULT_EFFECT_SPEED,
     SMART_SCENE_KEYS,
     CapturedScene,
@@ -70,7 +70,7 @@ from custom_components.zha_scenes.models import (
     ZoneConfig,
     ZoneStateRecord,
 )
-from custom_components.zha_scenes.protocol import (
+from custom_components.scenic_zha.protocol import (
     CLUSTER_HUE_EFFECTS,
     CMD_HUE_EFFECT,
     CMD_REMOVE_SCENE,
@@ -363,7 +363,7 @@ async def test_save_palette_validation_limits_and_collisions(
         _validate_xy([math.nan, 0.5])
 
     # MAX_CUSTOM_PALETTES blocks creation but still allows editing.
-    with patch("custom_components.zha_scenes.dashboard.MAX_CUSTOM_PALETTES", 2):
+    with patch("custom_components.scenic_zha.dashboard.MAX_CUSTOM_PALETTES", 2):
         assert (
             await _code(
                 admin, "save_palette", zone_id=ZONE_ID, name="One Too Many", colors=COLORS_TWO
@@ -1704,7 +1704,7 @@ async def test_custom_effect_crud_preview_disconnect_and_reset_preserves(
     ) in transport.signify_commands
 
     # Capacity limit enforced.
-    with patch("custom_components.zha_scenes.dashboard.MAX_CUSTOM_EFFECTS", 1):
+    with patch("custom_components.scenic_zha.dashboard.MAX_CUSTOM_EFFECTS", 1):
         assert (
             await _code(
                 admin,

@@ -11,9 +11,9 @@ from homeassistant.util.color import color_temperature_mired_to_kelvin
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 
-from custom_components.zha_scenes.const import DOMAIN, SIGNAL_ZONE_ACTIVATED
-from custom_components.zha_scenes.manager import ZhaScenesManager
-from custom_components.zha_scenes.models import (
+from custom_components.scenic_zha.const import DOMAIN, SIGNAL_ZONE_ACTIVATED
+from custom_components.scenic_zha.manager import ScenicZhaManager
+from custom_components.scenic_zha.models import (
     ColorTemperature,
     GradientMode,
     LampKind,
@@ -21,7 +21,7 @@ from custom_components.zha_scenes.models import (
     PaletteColor,
     PaletteSource,
 )
-from custom_components.zha_scenes.protocol import (
+from custom_components.scenic_zha.protocol import (
     CMD_ADD_HUE_SCENE,
     CMD_ENHANCED_ADD_SCENE,
     CMD_REMOVE_SCENE,
@@ -51,7 +51,7 @@ from .conftest import GROUP, ZONE_ID
 async def test_activate_mixed_zone(
     hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     manager.async_update_palettes([palette()])
     calls = async_mock_service(hass, "light", "turn_on")
     plug_calls = async_mock_service(hass, "switch", "turn_on")
@@ -96,7 +96,7 @@ async def test_activate_mixed_zone(
 async def test_activate_gradient_lamp(
     hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport, hass_storage: dict
 ) -> None:
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     manager.async_update_palettes([palette()])
     calls = async_mock_service(hass, "light", "turn_on")
     transport.features[lamp(1).ieee] = FEATURES_GRADIENT
@@ -130,7 +130,7 @@ async def test_activate_gradient_lamp(
 async def test_failed_gradient_lamp_gets_its_first_gradient_point(
     hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     manager.async_update_palettes([palette()])
     calls = async_mock_service(hass, "light", "turn_on")
     transport.features[lamp(2).ieee] = FEATURES_GRADIENT
@@ -150,7 +150,7 @@ async def test_failed_gradient_lamp_gets_its_first_gradient_point(
 async def test_activate_overrides_and_failed_lamp_fallback(
     hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     manager.async_update_palettes([palette()])
     calls = async_mock_service(hass, "light", "turn_on")
     transport.answers[lamp(2).ieee] = [None]
@@ -186,7 +186,7 @@ async def test_light_turn_on_brightness_is_at_least_two(
     entry: MockConfigEntry,
     transport: FakeTransport,
 ) -> None:
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     manager.async_update_palettes([palette()])
     calls = async_mock_service(hass, "light", "turn_on")
     transport.answers[lamp(2).ieee] = [None]
@@ -215,7 +215,7 @@ async def test_failing_light_does_not_stop_the_activation(
     transport: FakeTransport,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     manager.async_update_palettes([palette()])
 
     async def turn_on(call: ServiceCall) -> None:
@@ -232,7 +232,7 @@ async def test_failing_light_does_not_stop_the_activation(
 async def test_activations_of_a_zone_run_one_after_another(
     hass: HomeAssistant, entry: MockConfigEntry
 ) -> None:
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     manager.async_update_palettes([palette("custom:a"), palette("custom:b")])
     started = capture_signal(hass, SIGNAL_ZONE_ACTIVATED.format(GROUP))
     release = asyncio.Event()
@@ -266,7 +266,7 @@ async def test_deleting_palette_mid_activation_does_not_leave_dangling_active_sc
     hass: HomeAssistant, entry: MockConfigEntry
 ) -> None:
     """Deleting a palette while activation awaits the engine clears instead of recording it."""
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     manager.async_update_palettes([palette("custom:a")])
 
     activated = capture_signal(hass, SIGNAL_ZONE_ACTIVATED.format(ZONE_ID))
@@ -294,7 +294,7 @@ async def test_deleting_palette_mid_activation_does_not_leave_dangling_active_sc
 async def test_deleting_palette_frees_its_slot_and_removes_its_scene(
     hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     manager.async_update_palettes([palette("custom:a")])
     await manager.async_activate(ZONE_ID, "custom:a")
     transport.requests.clear()
@@ -312,7 +312,7 @@ async def test_deleting_palette_frees_its_slot_and_removes_its_scene(
 async def test_library_and_cache_are_stored(
     hass: HomeAssistant, entry: MockConfigEntry, hass_storage: dict
 ) -> None:
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     manager.async_update_palettes([palette()])
     await manager.async_activate(ZONE_ID, "custom:a")
     await manager.async_save()
@@ -324,13 +324,13 @@ async def test_library_and_cache_are_stored(
     assert data["slots"][str(GROUP)]["custom:a"]["scene_id"] == 0x80
     assert set(data["scenes"]) == {lamp(1).ieee, lamp(2).ieee}
 
-    reloaded = await ZhaScenesManager.async_load(hass, entry)
+    reloaded = await ScenicZhaManager.async_load(hass, entry)
     assert reloaded.palettes == manager.palettes
 
 
 @pytest.mark.usefixtures("zha")
 async def test_zone_palettes(hass: HomeAssistant, entry: MockConfigEntry) -> None:
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     zone = manager.zones[ZONE_ID]
     manager.async_update_palettes([palette("custom:a", name="apple"), palette("custom:b")])
     zone.palettes = ["custom:b", "rolling_hills", "gone", "custom:a"]
@@ -347,7 +347,7 @@ async def test_palette_names_follow_the_language(
     hass: HomeAssistant, entry: MockConfigEntry
 ) -> None:
     hass.config.language = "nl"
-    manager = await ZhaScenesManager.async_load(hass, entry)
+    manager = await ScenicZhaManager.async_load(hass, entry)
     manager.async_update_palettes([palette(name="Mine")])
     assert manager.palette_name(manager.palettes["rolling_hills"]) == "Glooiende heuvels"
     assert manager.palette_name(manager.palettes["custom:a"]) == "Mine"
@@ -372,12 +372,12 @@ async def test_color_temp_lamp_without_palette_ct_uses_planckian_kelvin(
     calls = async_mock_service(hass, "light", "turn_on")
 
     with (
-        patch(f"{ZhaScenesManager.__module__}.ZhaSceneTransport", return_value=transport),
+        patch(f"{ScenicZhaManager.__module__}.ZhaSceneTransport", return_value=transport),
         patch(
-            f"{ZhaScenesManager.__module__}.async_zone_lamps", return_value=[color_lamp, ct_lamp]
+            f"{ScenicZhaManager.__module__}.async_zone_lamps", return_value=[color_lamp, ct_lamp]
         ),
     ):
-        manager = await ZhaScenesManager.async_load(hass, entry)
+        manager = await ScenicZhaManager.async_load(hass, entry)
         manager.async_update_palettes([custom])
         await manager.async_activate(ZONE_ID, "custom:red")
 

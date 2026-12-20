@@ -1,0 +1,141 @@
+blueprint:
+  name: "Scenic-ZHA: Leaving Home"
+  description: Turns lights (and optional plugs) off a few minutes after everyone leaves.
+  domain: automation
+  source_url: https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/leaving_home.yaml
+  homeassistant:
+    min_version: 2026.11.0
+  input:
+    turn_off_lights:
+      name: Lights to turn off
+      description: Lights or groups to turn off when everyone leaves.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
+    leaving_delay_minutes:
+      name: Delay
+      description: Minutes everyone must be away before turning lights off.
+      default: 2
+      selector:
+        number:
+          min: 0
+          max: 60
+          step: 1
+          unit_of_measurement: min
+          mode: slider
+    advanced:
+      name: Advanced
+      collapsed: true
+      input:
+        switches:
+          name: Switches / plugs (optional)
+          description: Plugs or switches to turn off too.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: switch
+        presence_entity:
+          name: Presence zone
+          description: The zone that counts who's home (usually Home).
+          default: zone.home
+          selector:
+            entity:
+              filter:
+                - domain: zone
+        transition:
+          name: Transition
+          description: Fade-off time in seconds.
+          default: 5
+          selector:
+            number:
+              min: 0
+              max: 60
+              step: 1
+              unit_of_measurement: s
+              mode: box
+        start_event:
+          name: Start event
+          description: >-
+            Fire an event when this starts, for other automations. Auto names it
+            <automation_name>_started.
+          default: "off"
+          selector:
+            select:
+              custom_value: true
+              mode: dropdown
+              options:
+                - label: "Off"
+                  value: "off"
+                - label: Auto
+                  value: auto
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: numeric_state
+    id: everyone_left
+    entity_id: !input presence_entity
+    below: 1
+    for:
+      minutes: !input leaving_delay_minutes
+
+variables:
+  turn_off_lights_input: !input turn_off_lights
+  switches_input: !input switches
+  transition: !input transition
+  auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'scenic_zha' }}"
+  start_event_raw: !input start_event
+  start_event_name: >-
+    {{ '' if start_event_raw in ['', 'off', false, none] else (auto_slug ~ '_started' if start_event_raw == 'auto' else (start_event_raw | string | trim)) }}
+
+actions:
+  - variables:
+      lights_list: >-
+        {{ [turn_off_lights_input] if turn_off_lights_input is string else (turn_off_lights_input or []) }}
+      switches_list: >-
+        {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
+      on_lights: "{{ lights_list | select('is_state', 'on') | list }}"
+      on_switches: "{{ switches_list | select('is_state', 'on') | list }}"
+  - if:
+      - condition: template
+        value_template: "{{ on_lights | length > 0 }}"
+    then:
+      - action: light.turn_off
+        target:
+          entity_id: "{{ on_lights }}"
+        data:
+          transition: "{{ transition | float(5) }}"
+  - if:
+      - condition: template
+        value_template: "{{ on_switches | length > 0 }}"
+    then:
+      - action: switch.turn_off
+        continue_on_error: true
+        target:
+          entity_id: "{{ on_switches }}"
+  - event: scenic_zha_routine
+    event_data:
+      routine: leaving_home
+      phase: started
+      reason: everyone_left
+      source: "{{ this.entity_id }}"
+      zones: []
+  - if:
+      - condition: template
+        value_template: "{{ start_event_name != '' }}"
+    then:
+      - action: scenic_zha.fire_routine_event
+        continue_on_error: true
+        data:
+          event_type: "{{ start_event_name }}"
+          event_data:
+            source: "{{ this.entity_id }}"
+            automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
+            phase: started
+            reason: everyone_left

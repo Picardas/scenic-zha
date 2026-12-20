@@ -9,8 +9,8 @@ from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from pytest_homeassistant.common import mock_restore_cache
 
-from custom_components.zha_scenes.const import DOMAIN
-from custom_components.zha_scenes.switch import RECOLOUR_UNIQUE_ID
+from custom_components.scenic_zha.const import DOMAIN
+from custom_components.scenic_zha.switch import RECOLOUR_UNIQUE_ID
 
 if TYPE_CHECKING:
     from pytest_homeassistant.common import MockConfigEntry

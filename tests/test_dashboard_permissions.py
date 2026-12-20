@@ -12,13 +12,13 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from custom_components.zha_scenes.const import DOMAIN
-from custom_components.zha_scenes.dashboard import (
+from custom_components.scenic_zha.const import DOMAIN
+from custom_components.scenic_zha.dashboard import (
     ERR_NOT_LOADED,
     ERR_TOO_MANY,
     ERR_UNKNOWN_SCENE,
 )
-from custom_components.zha_scenes.dashboard_store import MAX_AUTOMATION_CONTROLS, MAX_AUTOMATIONS
+from custom_components.scenic_zha.dashboard_store import MAX_AUTOMATION_CONTROLS, MAX_AUTOMATIONS
 
 from .common import (
     ws_code as _code,
@@ -209,7 +209,7 @@ async def test_set_scenes_error_codes(loaded: MockConfigEntry, ws_clients: dict[
     manager = loaded.runtime_data
     # Deliberate filler entry so MAX_LAYOUTS=1 hits capacity before ZONE_ID is added.
     manager.set_dashboard_layout("other_zone", {"order": [], "hidden": []})
-    with patch("custom_components.zha_scenes.dashboard.MAX_LAYOUTS", 1):
+    with patch("custom_components.scenic_zha.dashboard.MAX_LAYOUTS", 1):
         assert (
             await _code(
                 admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": ["relax"], "hidden": []}

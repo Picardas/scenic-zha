@@ -1,5 +1,5 @@
 [project]
-name = "zha-scenes"
+name = "scenic-zha"
 version = "0.5.6"
 description = "Hue standard and dynamic scenes on lamps paired to ZHA"
 readme = "README.md"
@@ -39,14 +39,14 @@ fixture-parentheses = false
 
 [tool.ruff.lint.isort]
 force-sort-within-sections = true
-known-first-party = ["custom_components.zha_scenes"]
+known-first-party = ["custom_components.scenic_zha"]
 combine-as-imports = true
 
 [tool.mypy]
 python_version = "3.14"
 strict = true
 warn_unreachable = true
-packages = ["custom_components.zha_scenes"]
+packages = ["custom_components.scenic_zha"]
 
 [[tool.mypy.overrides]]
 module = ["zha.*"]

@@ -30,13 +30,13 @@ from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 from zhaquirks.philips import PhilipsRwlRemoteCluster
 from zhaquirks.philips.rdm002 import PhilipsRDM002
 
-from custom_components.zha_scenes.const import (
+from custom_components.scenic_zha.const import (
     ATTR_SCENE,
     ATTR_SCENE_KEY,
     DOMAIN,
     SERVICE_ACTIVATE_SCENE,
 )
-from custom_components.zha_scenes.select import ATTR_ACTIVE_SCENE
+from custom_components.scenic_zha.select import ATTR_ACTIVE_SCENE
 
 from .common import AUTO_BP_DIR, SELECT, setup_blueprint_automations
 
@@ -134,7 +134,7 @@ async def test_button_press(
     button: str,
     call: tuple[str, dict[str, Any]],
 ) -> None:
-    activate = async_mock_service(hass, "zha_scenes", "activate")
+    activate = async_mock_service(hass, "scenic_zha", "activate")
     assert await async_setup_component(
         hass, "automation", {"automation": _tap_dial_automation(tap_dial, transition)}
     )
@@ -171,7 +171,7 @@ async def test_quick_taps(
     calls: list[tuple[str, dict[str, Any]]],
 ) -> None:
     """Quick taps arrive as one multi-press event that starts the button's palette once."""
-    activate = async_mock_service(hass, "zha_scenes", "activate")
+    activate = async_mock_service(hass, "scenic_zha", "activate")
     assert await async_setup_component(
         hass, "automation", {"automation": _tap_dial_automation(tap_dial)}
     )
@@ -185,7 +185,7 @@ async def test_quick_taps(
 
 
 # ---------------------------------------------------------------------------
-# 2. Hue Dimmer blueprint (hue_dimmer.yaml)
+# 2. Dimmer Switch blueprint (dimmer_switch.yaml)
 # ---------------------------------------------------------------------------
 
 DIMMER_IEEE = "00:17:88:01:00:aa:bb:cc"
@@ -220,8 +220,8 @@ async def _setup_dimmer_automation(
         hass,
         [
             (
-                "hue_dimmer.yaml",
-                f"{DOMAIN}/hue_dimmer.yaml",
+                "dimmer_switch.yaml",
+                f"{DOMAIN}/dimmer_switch.yaml",
                 "hue_dimmer_test",
                 "Living Room Dimmer",
                 {
@@ -357,11 +357,11 @@ async def test_hue_dimmer_blueprint_progressive_library_slots_schema_and_cycling
     hass: HomeAssistant,
 ) -> None:
     """Blueprint exposes progressive library slots scene_1..scene_10 and cycles unoffered scenes."""
-    raw = yaml_util.load_yaml(str(AUTO_BP_DIR / "hue_dimmer.yaml"))
+    raw = yaml_util.load_yaml(str(AUTO_BP_DIR / "dimmer_switch.yaml"))
     assert isinstance(raw, dict)
     Blueprint(
         raw,
-        path=f"{DOMAIN}/hue_dimmer.yaml",
+        path=f"{DOMAIN}/dimmer_switch.yaml",
         expected_domain=AUTOMATION_DOMAIN,
         schema=AUTOMATION_BLUEPRINT_SCHEMA,
     )
@@ -369,7 +369,7 @@ async def test_hue_dimmer_blueprint_progressive_library_slots_schema_and_cycling
     assert "advanced" not in bp_inputs
     expected_selector = {
         "state": {
-            "entity_id": "sensor.zha_scenes_library",
+            "entity_id": "sensor.scenic_zha_library",
             "hide_states": ["unavailable", "unknown"],
         }
     }

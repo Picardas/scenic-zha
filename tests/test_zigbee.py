@@ -15,10 +15,10 @@ from zigpy.util import ListenableMixin
 from zigpy.zcl import AttributeUpdatedEvent, foundation
 from zigpy.zcl.clusters.general import LevelControl, OnOff, Scenes
 
-from custom_components.zha_scenes import zigbee
-from custom_components.zha_scenes.engine import TransportError
-from custom_components.zha_scenes.models import LampKind, ZoneConfig
-from custom_components.zha_scenes.protocol import (
+from custom_components.scenic_zha import zigbee
+from custom_components.scenic_zha.engine import TransportError
+from custom_components.scenic_zha.models import LampKind, ZoneConfig
+from custom_components.scenic_zha.protocol import (
     ATTR_HUE_FEATURES,
     CLUSTER_HUE_EFFECTS,
     CLUSTER_LEVEL,
@@ -30,7 +30,7 @@ from custom_components.zha_scenes.protocol import (
     CMD_RECALL_SCENE,
     MANUFACTURER_SIGNIFY,
 )
-from custom_components.zha_scenes.zigbee import (
+from custom_components.scenic_zha.zigbee import (
     SEND_RETRIES,
     SEND_RETRY_DELAY,
     ZhaSceneTransport,

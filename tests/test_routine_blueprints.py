@@ -1,4 +1,4 @@
-"""End-to-end Home Assistant tests for all six ZHA Scenes routine blueprints."""
+"""End-to-end Home Assistant tests for all six Scenic-ZHA routine blueprints."""
 
 from __future__ import annotations
 
@@ -34,19 +34,19 @@ from pytest_homeassistant.common import (
     async_mock_service,
 )
 
-from custom_components.zha_scenes.const import (
+from custom_components.scenic_zha.const import (
     ATTR_SCENE,
     DOMAIN,
     SERVICE_ACTIVATE_SCENE,
     SERVICE_FIRE_ROUTINE_EVENT,
 )
-from custom_components.zha_scenes.services import async_setup_services
+from custom_components.scenic_zha.services import async_setup_services
 
 from .common import AUTO_BP_DIR, setup_blueprint_automations
 
 pytestmark = pytest.mark.usefixtures("cleanup_automations")
 
-ROUTINE_EVENT = "zha_scenes_routine"
+ROUTINE_EVENT = "scenic_zha_routine"
 UTC = ZoneInfo("UTC")
 
 
@@ -158,7 +158,7 @@ def _set_zone(
 
 
 def _capture_routine_events(hass: HomeAssistant) -> list[Event]:
-    """Capture all zha_scenes_routine events fired on the HA bus."""
+    """Capture all scenic_zha_routine events fired on the HA bus."""
     return async_capture_events(hass, ROUTINE_EVENT)
 
 
@@ -181,7 +181,7 @@ def _mock_stateful_activate_scene(
     hass: HomeAssistant,
     select_to_zone: dict[str, tuple[str, str]],
 ) -> list[ServiceCall]:
-    """Mock zha_scenes.activate_scene and mirror light_state/scene_key onto HA states."""
+    """Mock scenic_zha.activate_scene and mirror light_state/scene_key onto HA states."""
     calls: list[ServiceCall] = []
 
     async def _handler(call: ServiceCall) -> None:
@@ -320,11 +320,11 @@ async def test_wake_up_full_sunrise_skips_on_zones_and_auto_off(
         "transition": 414,
     }
 
-    # +414s -> Cool bright @ 100% (remaining 12% = 216s)
+    # +414s -> Energize @ 100% (remaining 12% = 216s)
     await _advance(hass, freezer, timedelta(seconds=414))
     assert activate_calls[-1].data == {
         ATTR_ENTITY_ID: ["select.bedroom_scene", "select.closet_scene"],
-        ATTR_SCENE: "cool_bright",
+        ATTR_SCENE: "energize",
         "brightness": 255,
         "transition": 216,
     }
@@ -445,7 +445,7 @@ async def test_wake_up_midnight_wrap_and_weekday_filter(
 async def test_evening_lights_sunset_lead_and_empty_zones_event(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Sunset offset trigger fires 1h before sunset and emits evening/started even with zones=[]."""
+    """Sunset trigger fires 1h before sunset and emits evening_lights/started with zones=[]."""
     await hass.config.async_update(latitude=51.5074, longitude=-0.1278)
 
     events = _capture_routine_events(hass)
@@ -476,7 +476,7 @@ async def test_evening_lights_sunset_lead_and_empty_zones_event(
     assert activate_calls == []
     assert len(events) == 1
     assert events[0].data == {
-        "routine": "evening",
+        "routine": "evening_lights",
         "phase": "started",
         "reason": "sunset",
         "source": "automation.evening_plug_event",
@@ -578,7 +578,7 @@ async def test_evening_lights_activates_off_zones_only_and_skips_when_away(
     assert len(switch_on_calls) == 1
     assert switch_on_calls[0].data == {ATTR_ENTITY_ID: ["switch.accent_lamp"]}
     assert events[-1].data == {
-        "routine": "evening",
+        "routine": "evening_lights",
         "phase": "started",
         "reason": "manual",
         "source": "automation.evening_home_gate",
@@ -632,7 +632,7 @@ async def test_coming_home_sunset_lead_and_night_arrival(
         "transition": 7.0,
     }
     assert events[-1].data == {
-        "routine": "evening",
+        "routine": "coming_home",
         "phase": "started",
         "reason": "arrival",
         "source": "automation.coming_home_arrival",
@@ -745,7 +745,7 @@ async def test_coming_home_minutes_before_sunset_helper_overrides_offset(
 async def test_coming_home_manual_trigger_and_empty_zones_event_only(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Manual trigger bypasses dark check and emits evening/started even when zones is empty."""
+    """Manual trigger bypasses dark check and emits coming_home/started even when zones is empty."""
     events = _capture_routine_events(hass)
     activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
 
@@ -773,7 +773,7 @@ async def test_coming_home_manual_trigger_and_empty_zones_event_only(
     assert activate_calls == []
     assert len(events) == 1
     assert events[0].data == {
-        "routine": "evening",
+        "routine": "coming_home",
         "phase": "started",
         "reason": "manual",
         "source": "automation.coming_home_manual",
@@ -782,14 +782,14 @@ async def test_coming_home_manual_trigger_and_empty_zones_event_only(
 
 
 # ---------------------------------------------------------------------------
-# 4. bedtime.yaml (merged Bedtime / Goodnight automation)
+# 4. bedtime.yaml
 # ---------------------------------------------------------------------------
 
 
 async def test_bedtime_merged_schedule_fades_holds_nightlight_and_emits_events(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Go to sleep starts fade 15m early so lights finish off at 00:30, then holds nightlight."""
+    """Bedtime starts fade 15m early so lights finish off at 00:30, then holds nightlight."""
     # 2026-12-19 is Saturday; 00:30 Saturday counts as Friday night ('fri'), fade starts 00:15.
     start_dt = datetime(2026, 12, 19, 0, 14, 0, tzinfo=UTC)
     events = _capture_routine_events(hass)
@@ -856,7 +856,7 @@ async def test_bedtime_merged_schedule_fades_holds_nightlight_and_emits_events(
     await _advance(hass, freezer, timedelta(minutes=1))
     assert len(events) == 1
     assert events[0].data == {
-        "routine": "goodnight",
+        "routine": "bedtime",
         "phase": "started",
         "reason": "schedule",
         "source": "automation.bedtime_house",
@@ -1036,7 +1036,7 @@ async def test_leaving_home_delay_turns_off_lights_and_emits_event(
     assert switch_off_calls == []
     assert events == []
 
-    # After 2 minutes total -> turns off on lights & switches and fires leaving/started.
+    # After 2 minutes total -> turns off on lights & switches and fires leaving_home/started.
     await _advance(hass, freezer, timedelta(minutes=1))
     assert len(off_calls) == 1
     assert off_calls[0].data == {ATTR_ENTITY_ID: ["light.living"], "transition": 3.0}
@@ -1044,7 +1044,7 @@ async def test_leaving_home_delay_turns_off_lights_and_emits_event(
     assert switch_off_calls[0].data == {ATTR_ENTITY_ID: ["switch.accent_lamp"]}
     assert len(events) == 1
     assert events[0].data == {
-        "routine": "leaving",
+        "routine": "leaving_home",
         "phase": "started",
         "reason": "everyone_left",
         "source": "automation.leaving_test",
@@ -1096,18 +1096,18 @@ async def test_away_rotates_single_zone_and_stops_on_return_leaving_light_on(
         "away.yaml",
         {
             "away_delay_minutes": 30,
-            "mimic_zones": ["select.living_scene", "select.study_scene"],
-            "mimic_scene": "natural_light",
-            "mimic_min_minutes": 10,
-            "mimic_max_minutes": 10,
+            "away_zones": ["select.living_scene", "select.study_scene"],
+            "away_scene": "natural_light",
+            "away_min_minutes": 10,
+            "away_max_minutes": 10,
             "sunset_offset": {"hours": -1, "minutes": 0, "seconds": 0},
-            "bedtime": "23:00:00",
+            "stop_time": "23:00:00",
         },
         automation_id="away_test",
         alias="Away Test",
     )
 
-    # Everyone leaves at 18:00 -> after 29m nothing yet; at 30m mimic starts!
+    # Everyone leaves at 18:00 -> after 29m nothing yet; at 30m away starts!
     hass.states.async_set("zone.home", "0")
     await _settle()
     await _advance(hass, freezer, timedelta(minutes=29))
@@ -1183,6 +1183,7 @@ async def test_wake_up_dst_spring_forward_europe_london(
             "weekdays": ["sun"],
             "zones": ["select.bedroom_scene"],
             "fade_minutes": 30,
+            "auto_off": False,
         },
         automation_id="wake_spring_forward",
         alias="Wake Spring Forward",
@@ -1202,7 +1203,7 @@ async def test_wake_up_dst_spring_forward_europe_london(
         "rest",
         "relax",
         "bright",
-        "cool_bright",
+        "energize",
     ]
     assert [e.data["phase"] for e in events] == ["started", "finished"]
 
@@ -1318,7 +1319,7 @@ async def test_coming_home_dst_eve_sunset_window_europe_london(
 
     assert activate_calls[-1].data[ATTR_ENTITY_ID] == ["select.living_scene"]
     assert events[-1].data == {
-        "routine": "evening",
+        "routine": "coming_home",
         "phase": "started",
         "reason": "arrival",
         "source": "automation.coming_home_dst_eve",
@@ -1365,6 +1366,7 @@ async def test_wake_up_helper_override_and_custom_finish_scene(
             "zones": ["select.bedroom_scene"],
             "finish_scene": "energize",
             "fade_minutes": 30,
+            "auto_off": False,
         },
         automation_id="wake_early_finish",
         alias="Wake Early Finish",
@@ -1433,8 +1435,8 @@ async def test_wake_up_manual_off_and_multi_zone_partial_cancel_auto_off(
     # User manually turns bedroom light OFF during Rest step.
     _set_zone(hass, "select.bedroom_scene", "light.bedroom", "bedroom", light_state=STATE_OFF)
 
-    # Relax -> Bright -> Cool bright proceed on hall only.
-    for secs, expected_scene in ((240, "relax"), (150, "bright"), (138, "cool_bright")):
+    # Relax -> Bright -> Energize proceed on hall only.
+    for secs, expected_scene in ((240, "relax"), (150, "bright"), (138, "energize")):
         await _advance(hass, freezer, timedelta(seconds=secs))
         assert activate_calls[-1].data[ATTR_ENTITY_ID] == ["select.hall_scene"]
         assert activate_calls[-1].data[ATTR_SCENE] == expected_scene
@@ -1442,14 +1444,14 @@ async def test_wake_up_manual_off_and_multi_zone_partial_cancel_auto_off(
     assert events[-1].data["phase"] == "finished"
     assert events[-1].data["zones"] == ["select.hall_scene"]
 
-    # Even if user later turns bedroom back on to Cool bright, auto_off spares bedroom.
+    # Even if user later turns bedroom back on to Energize, auto_off spares bedroom.
     _set_zone(
         hass,
         "select.bedroom_scene",
         "light.bedroom",
         "bedroom",
         light_state=STATE_ON,
-        scene_key="cool_bright",
+        scene_key="energize",
     )
     await _advance(hass, freezer, timedelta(minutes=10))
     assert len(off_calls) == 1
@@ -1509,12 +1511,12 @@ async def test_away_sunset_delay_gate(
         "away.yaml",
         {
             "away_delay_minutes": 30,
-            "mimic_zones": ["select.living_scene"],
-            "mimic_scene": "natural_light",
-            "mimic_min_minutes": 20,
-            "mimic_max_minutes": 20,
+            "away_zones": ["select.living_scene"],
+            "away_scene": "natural_light",
+            "away_min_minutes": 20,
+            "away_max_minutes": 20,
             "sunset_offset": {"hours": -1, "minutes": 0, "seconds": 0},
-            "bedtime": "23:00:00",
+            "stop_time": "23:00:00",
         },
         automation_id="away_sunset_gate",
         alias="Away Sunset Gate",
@@ -1594,7 +1596,7 @@ async def test_wake_up_dst_nonexistent_hour_europe_london(
 async def test_away_after_midnight_bedtime_and_helper_override_europe_london(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Away honours bedtime_helper over plain Stop time and turns off at 00:30."""
+    """Away honours stop_time_helper over plain Stop time and turns off at 00:30."""
     await hass.config.async_set_time_zone("Europe/London")
     freezer.move_to(datetime(2026, 12, 16, 0, 20, 0, tzinfo=UTC))
     events = _capture_routine_events(hass)
@@ -1619,13 +1621,13 @@ async def test_away_after_midnight_bedtime_and_helper_override_europe_london(
         "away.yaml",
         {
             "away_delay_minutes": 30,
-            "mimic_zones": ["select.living_scene"],
-            "mimic_scene": "natural_light",
-            "mimic_min_minutes": 20,
-            "mimic_max_minutes": 20,
+            "away_zones": ["select.living_scene"],
+            "away_scene": "natural_light",
+            "away_min_minutes": 20,
+            "away_max_minutes": 20,
             "sunset_offset": {"hours": -1, "minutes": 0, "seconds": 0},
-            "bedtime": "23:59:00",
-            "bedtime_helper": "input_datetime.bedtime",
+            "stop_time": "23:59:00",
+            "stop_time_helper": "input_datetime.bedtime",
         },
         automation_id="away_midnight_bed",
         alias="Away Midnight Bed",
@@ -1699,10 +1701,10 @@ async def test_date_only_helper_does_not_error_in_wake_up_or_bedtime(
     assert off_calls == []
 
 
-async def test_away_sunset_positive_offset_lengthening_days_starts_mimic(
+async def test_away_sunset_positive_offset_lengthening_days_starts_away(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Astral +30m sunset offset on lengthening days starts mimic cleanly despite +102s drift."""
+    """Astral +30m sunset offset on lengthening days starts away cleanly despite +102s drift."""
     await hass.config.async_update(latitude=51.5074, longitude=-0.1278)
 
     events = _capture_routine_events(hass)
@@ -1728,12 +1730,12 @@ async def test_away_sunset_positive_offset_lengthening_days_starts_mimic(
         "away.yaml",
         {
             "away_delay_minutes": 30,
-            "mimic_zones": ["select.living_scene"],
-            "mimic_scene": "natural_light",
-            "mimic_min_minutes": 20,
-            "mimic_max_minutes": 20,
+            "away_zones": ["select.living_scene"],
+            "away_scene": "natural_light",
+            "away_min_minutes": 20,
+            "away_max_minutes": 20,
             "sunset_offset": {"hours": 0, "minutes": 30, "seconds": 0},
-            "bedtime": "23:00:00",
+            "stop_time": "23:00:00",
         },
         automation_id="away_real_sun_drift",
         alias="Away Real Sun Drift",
@@ -1770,7 +1772,7 @@ async def test_away_sunset_positive_offset_lengthening_days_starts_mimic(
         ("leaving_home.yaml", True, None, False),
         ("bedtime.yaml", True, "nightlight_scene", False),
         ("wake_up.yaml", False, "finish_scene", False),
-        ("away.yaml", False, "mimic_scene", True),
+        ("away.yaml", False, "away_scene", True),
     ],
 )
 def test_all_routine_blueprints_validate_against_schema(
@@ -1795,18 +1797,22 @@ def test_all_routine_blueprints_validate_against_schema(
         assert (scene_input in adv_inputs) is scene_in_advanced
         assert (scene_input in top_inputs) is (not scene_in_advanced)
     if filename == "away.yaml":
-        assert [k for k in top_inputs if k != "advanced"] == ["mimic_zones"]
-        for key in ("mimic_scene", "sunset_offset", "bedtime", "away_delay_minutes"):
+        assert [k for k in top_inputs if k != "advanced"] == ["away_zones"]
+        for key in ("away_scene", "sunset_offset", "stop_time", "away_delay_minutes"):
             assert key in adv_inputs
-        assert adv_inputs["mimic_scene"]["default"] == "Natural light"
-        assert adv_inputs["sunset_offset"]["default"] == {"hours": 1, "minutes": 0, "seconds": 0}
-        assert adv_inputs["bedtime"]["default"] == "23:00:00"
+        assert adv_inputs["away_scene"]["default"] == "Natural light"
+        assert adv_inputs["sunset_offset"]["default"] == {"hours": 0, "minutes": 0, "seconds": 0}
+        assert adv_inputs["stop_time"]["default"] == "23:00:00"
         assert adv_inputs["away_delay_minutes"]["default"] == 10
+        assert adv_inputs["away_min_minutes"]["default"] == 20
+        assert adv_inputs["away_max_minutes"]["default"] == 60
     if filename == "bedtime.yaml":
         assert adv_inputs["nightlight_auto_off"]["default"] is True
     if filename == "wake_up.yaml":
         assert "after_wake" not in blueprint.inputs
-        assert top_inputs["finish_scene"]["default"] == "cool_bright"
+        assert top_inputs["weekdays"]["default"] == ["mon", "tue", "wed", "thu", "fri"]
+        assert top_inputs["finish_scene"]["default"] == "energize"
+        assert top_inputs["auto_off"]["default"] is True
         assert [
             opt["value"] for opt in top_inputs["finish_scene"]["selector"]["select"]["options"]
         ] == ["bright", "read", "cool_bright", "concentrate", "energize", "daylight_bright"]
@@ -1884,7 +1890,7 @@ async def test_coming_home_switches_respect_dark_window_and_empty_zones(
     assert len(switch_on_calls) == 1
     assert switch_on_calls[0].data == {ATTR_ENTITY_ID: ["switch.accent_lamp"]}
     assert len(events) == 1
-    assert events[0].data["routine"] == "evening"
+    assert events[0].data["routine"] == "coming_home"
     assert events[0].data["phase"] == "started"
     assert events[0].data["reason"] == "arrival"
 
@@ -1892,7 +1898,7 @@ async def test_coming_home_switches_respect_dark_window_and_empty_zones(
 async def test_bedtime_switches_turn_off_after_fade_before_lights_off_event(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Go to sleep keeps switches on during fade, re-checks, turns off before lights_off."""
+    """Bedtime keeps switches on during fade, re-checks, turns off before lights_off."""
     # 2026-12-18 is Friday; bedtime 23:00 with 10m fade starts at 22:50.
     freezer.move_to(datetime(2026, 12, 18, 22, 49, 0, tzinfo=UTC))
 
@@ -2191,7 +2197,7 @@ async def test_fire_routine_event_service_validation(hass: HomeAssistant) -> Non
         "state_changed",
         "homeassistant_started",
         "automation_reloaded",
-        "zha_scenes_routine",
+        "scenic_zha_routine",
     ):
         with pytest.raises(ServiceValidationError) as exc_info:
             await hass.services.async_call(
@@ -2346,8 +2352,8 @@ async def test_multi_phase_blueprints_start_and_end_events(
     wake_started = async_capture_events(hass, "wake_up_started")
     wake_ended = async_capture_events(hass, "wake_up_ended")
     sleep_ended = async_capture_events(hass, "christmas_tree_off")
-    away_started = async_capture_events(hass, "mimic_presence_started")
-    away_ended = async_capture_events(hass, "mimic_presence_ended")
+    away_started = async_capture_events(hass, "away_started")
+    away_ended = async_capture_events(hass, "away_ended")
 
     await setup_blueprint_automations(
         hass,
@@ -2360,6 +2366,7 @@ async def test_multi_phase_blueprints_start_and_end_events(
                 {
                     "zones": ["select.bedroom_scene"],
                     "fade_minutes": 5,
+                    "auto_off": False,
                     "start_event": "auto",
                     "end_event": "auto",
                 },
@@ -2368,7 +2375,7 @@ async def test_multi_phase_blueprints_start_and_end_events(
                 "bedtime.yaml",
                 f"{DOMAIN}/bedtime.yaml",
                 "bed_events",
-                "Go To Sleep",
+                "Bedtime",
                 {
                     "lights": ["light.kitchen"],
                     "fade_minutes": 0,
@@ -2381,11 +2388,11 @@ async def test_multi_phase_blueprints_start_and_end_events(
                 "away.yaml",
                 f"{DOMAIN}/away.yaml",
                 "away_events",
-                "Mimic Presence",
+                "Away",
                 {
-                    "mimic_zones": ["select.living_scene"],
-                    "mimic_scene": "relax",
-                    "bedtime": "23:00:00",
+                    "away_zones": ["select.living_scene"],
+                    "away_scene": "relax",
+                    "stop_time": "23:00:00",
                     "start_event": "auto",
                     "end_event": "auto",
                 },
@@ -2407,7 +2414,7 @@ async def test_multi_phase_blueprints_start_and_end_events(
     assert len(wake_ended) == 1
     assert wake_ended[0].data["phase"] == "ended"
 
-    await _trigger(hass, "automation.go_to_sleep")
+    await _trigger(hass, "automation.bedtime")
     assert len(off_calls) == 1
     assert len(sleep_ended) == 1
     assert sleep_ended[0].data["phase"] == "ended"
@@ -2416,7 +2423,7 @@ async def test_multi_phase_blueprints_start_and_end_events(
     await hass.services.async_call(
         AUTOMATION_DOMAIN,
         "trigger",
-        {ATTR_ENTITY_ID: "automation.mimic_presence", "skip_condition": False},
+        {ATTR_ENTITY_ID: "automation.away", "skip_condition": False},
         blocking=False,
     )
     await _settle()
@@ -2426,8 +2433,8 @@ async def test_multi_phase_blueprints_start_and_end_events(
     assert len(away_started) == 1
     assert len(away_ended) == 1
     assert away_ended[0].data == {
-        "source": "automation.mimic_presence",
-        "automation": "Mimic Presence",
+        "source": "automation.away",
+        "automation": "Away",
         "phase": "ended",
         "reason": "someone_home",
     }
@@ -2440,9 +2447,9 @@ async def test_multi_phase_blueprints_start_and_end_events(
         ("coming_home.yaml", "zones", "scene", {}),
         (
             "away.yaml",
-            "mimic_zones",
-            "mimic_scene",
-            {"away_delay_minutes": 30, "bedtime": "23:00:00"},
+            "away_zones",
+            "away_scene",
+            {"away_delay_minutes": 30, "stop_time": "23:00:00"},
         ),
     ],
 )

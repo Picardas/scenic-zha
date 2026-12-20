@@ -2,7 +2,7 @@
 
 import pytest
 
-from custom_components.zha_scenes.protocol import (
+from custom_components.scenic_zha.protocol import (
     CMD_ADD_HUE_SCENE,
     CMD_DYNAMIC_PALETTE,
     CMD_HUE_EFFECT,

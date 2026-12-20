@@ -14,13 +14,13 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
 )
 
-from custom_components.zha_scenes.const import (
+from custom_components.scenic_zha.const import (
     DOMAIN,
     SIGNAL_ZONE_ACTIVATED,
     SIGNAL_ZONE_CLEARED,
 )
-from custom_components.zha_scenes.manager import STORE_KEY_ZONES, ZhaScenesManager
-from custom_components.zha_scenes.models import Lamp, LampKind
+from custom_components.scenic_zha.manager import STORE_KEY_ZONES, ScenicZhaManager
+from custom_components.scenic_zha.models import Lamp, LampKind
 
 from .common import FakeTransport, capture_signal, lamp, stored_data
 from .conftest import GROUP, ZONE_ID
@@ -82,7 +82,7 @@ async def morning(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
         hass.states.async_set(lamp(n).entity_id, STATE_ON)
 
 
-def _shown(manager: ZhaScenesManager) -> list[tuple[str | None, str | None]]:
+def _shown(manager: ScenicZhaManager) -> list[tuple[str | None, str | None]]:
     """Return the scene and 24hr slot the Whole House and its rooms show."""
     return [
         (manager.zone_record(zone_id).active_key, manager.zone_record(zone_id).smart_slot_scene)
@@ -90,7 +90,7 @@ def _shown(manager: ZhaScenesManager) -> list[tuple[str | None, str | None]]:
     ]
 
 
-def _timers(manager: ZhaScenesManager) -> list[bool]:
+def _timers(manager: ScenicZhaManager) -> list[bool]:
     """Return which of the Whole House and its rooms run a 24hr timer."""
     return [manager._smart_scenes.is_scheduled(zone_id) for zone_id in ZONES]
 

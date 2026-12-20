@@ -19,12 +19,12 @@ from homeassistant.exceptions import HomeAssistantError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 
-from custom_components.zha_scenes.const import (
+from custom_components.scenic_zha.const import (
     ATTR_DYNAMIC,
     DOMAIN,
 )
-from custom_components.zha_scenes.engine import TransportError
-from custom_components.zha_scenes.protocol import (
+from custom_components.scenic_zha.engine import TransportError
+from custom_components.scenic_zha.protocol import (
     CLUSTER_SCENES,
     CMD_RECALL_SCENE,
     dynamic_palette_payload,

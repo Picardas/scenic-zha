@@ -1,8 +1,7 @@
-"""Tests for the ZHA Scenes dashboard backend."""
+"""Tests for the Scenic-ZHA dashboard backend."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import Mock, patch
@@ -20,17 +19,16 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.zha_scenes import dashboard, dashboard_store
-from custom_components.zha_scenes.builtin import HUE_EFFECTS, STANDARD_SCENES
-from custom_components.zha_scenes.const import (
-    CONF_USE_DASHBOARD,
+from custom_components.scenic_zha import dashboard, dashboard_store
+from custom_components.scenic_zha.builtin import HUE_EFFECTS, STANDARD_SCENES
+from custom_components.scenic_zha.const import (
     CONF_ZONES,
     DOMAIN,
     SIGNAL_PLAYBACK_UPDATED,
     SIGNAL_SMART_SCENE_SLOT,
 )
-from custom_components.zha_scenes.manager import STORE_KEY_DASHBOARD
-from custom_components.zha_scenes.models import (
+from custom_components.scenic_zha.manager import STORE_KEY_DASHBOARD
+from custom_components.scenic_zha.models import (
     CapturedScene,
     ColorTemperature,
     Lamp,
@@ -999,19 +997,6 @@ async def test_claim_and_add_lights_dashboard(hass: HomeAssistant, loaded: MockC
     assert flow["step_id"] == "init"
     assert loaded.runtime_data.dashboard_added is False
     assert _last_result(call_ws(hass, dashboard.websocket_config))["add_dashboard"] is True
-
-
-async def test_use_dashboard_option_migrates(
-    hass: HomeAssistant,
-    make_entry: Callable[..., MockConfigEntry],
-    zha: None,
-    group_device: dr.DeviceEntry,
-) -> None:
-    """The removed `use_dashboard: False` option is dropped and keeps the dashboard unadded."""
-    entry = make_entry(options={CONF_USE_DASHBOARD: False})
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    assert CONF_USE_DASHBOARD not in entry.options
-    assert entry.runtime_data.dashboard_added is True
 
 
 async def test_dashboard_store_roundtrip_and_pruning(
