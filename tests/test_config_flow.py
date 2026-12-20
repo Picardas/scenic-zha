@@ -21,6 +21,8 @@ from custom_components.scenic_zha.builtin import (
 from custom_components.scenic_zha.const import (
     CONF_CORRECTIONS,
     CONF_DEFAULT_SCENES,
+    CONF_RECOLOUR_LIGHT_CARDS,
+    CONF_REDIRECT_OVERVIEW_LIGHTS,
     CONF_ZONES,
     DOMAIN,
     LEGACY_DOMAIN,
@@ -234,6 +236,46 @@ async def test_matched_lights(hass: HomeAssistant, loaded: MockConfigEntry) -> N
     manager.zones[ZONE_ID] = zone
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "room_gone"
+
+
+async def test_home_assistant_options(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
+    """Home Assistant UI toggles default off, persist on, reload suggested values, and clear off."""
+    result = await _menu(hass, loaded, "home_assistant")
+    assert result["step_id"] == "home_assistant"
+    assert (
+        get_schema_suggested_value(result["data_schema"].schema, CONF_RECOLOUR_LIGHT_CARDS) is False
+    )
+    assert (
+        get_schema_suggested_value(result["data_schema"].schema, CONF_REDIRECT_OVERVIEW_LIGHTS)
+        is False
+    )
+
+    result = await _flow_steps(
+        result,
+        hass,
+        {CONF_RECOLOUR_LIGHT_CARDS: True, CONF_REDIRECT_OVERVIEW_LIGHTS: True},
+    )
+    assert result["step_id"] == "init"
+    assert loaded.options[CONF_RECOLOUR_LIGHT_CARDS] is True
+    assert loaded.options[CONF_REDIRECT_OVERVIEW_LIGHTS] is True
+
+    result = await _menu(hass, loaded, "home_assistant")
+    assert (
+        get_schema_suggested_value(result["data_schema"].schema, CONF_RECOLOUR_LIGHT_CARDS) is True
+    )
+    assert (
+        get_schema_suggested_value(result["data_schema"].schema, CONF_REDIRECT_OVERVIEW_LIGHTS)
+        is True
+    )
+
+    result = await _flow_steps(
+        result,
+        hass,
+        {CONF_RECOLOUR_LIGHT_CARDS: False, CONF_REDIRECT_OVERVIEW_LIGHTS: False},
+    )
+    assert result["step_id"] == "init"
+    assert CONF_RECOLOUR_LIGHT_CARDS not in loaded.options
+    assert CONF_REDIRECT_OVERVIEW_LIGHTS not in loaded.options
 
 
 async def _menu(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> dict:

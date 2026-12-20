@@ -12,6 +12,8 @@ CONF_ZONES: Final = "zones"
 CONF_DEFAULT_SCENES: Final = "default_scenes"
 # per lamp IEEE, the warmest white in Kelvin the lamp really shows
 CONF_CORRECTIONS: Final = "corrections"
+CONF_RECOLOUR_LIGHT_CARDS: Final = "recolour_light_cards"
+CONF_REDIRECT_OVERVIEW_LIGHTS: Final = "redirect_overview_lights"
 
 ATTR_COLOR_PRESET: Final = "color_preset"
 ATTR_DYNAMIC: Final = "dynamic"

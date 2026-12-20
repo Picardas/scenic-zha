@@ -17,6 +17,7 @@ from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.components import websocket_api
 from homeassistant.components.frontend import add_extra_js_url, remove_extra_js_url
 from homeassistant.components.http import StaticPathConfig
+from homeassistant.components.lovelace.const import LOVELACE_DATA
 from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
     ConfigEntry,
@@ -48,6 +49,8 @@ from .builtin import (
     STANDARD_SCENES,
 )
 from .const import (
+    CONF_RECOLOUR_LIGHT_CARDS,
+    CONF_REDIRECT_OVERVIEW_LIGHTS,
     DEFAULT_SPEED,
     DOMAIN,
     MAX_CUSTOM_EFFECTS,
@@ -117,6 +120,7 @@ URL = f"/{DOMAIN}/scenic-zha.js"
 LOADER = FRONTEND / "scenic-zha-loader.js"
 LOADER_URL = f"/{DOMAIN}/scenic-zha-loader.js"
 DATA_URL: HassKey[str] = HassKey(f"{DOMAIN}_dashboard_url")
+_DASHBOARD_STRATEGY = "custom:scenic-zha"
 
 _HASH_LENGTH = 8
 _MAX_RGB = 255
@@ -304,6 +308,7 @@ async def async_register(hass: HomeAssistant) -> None:
         websocket_config,
         websocket_library,
         websocket_subscribe,
+        websocket_ui_options,
         websocket_claim_dashboard,
         websocket_set_scenes,
         websocket_set_automations,
@@ -549,6 +554,116 @@ def websocket_subscribe(
     connection.subscriptions[msg["id"]] = subscription.unsubscribe
     connection.send_result(msg["id"])
     subscription.send(manager)
+
+
+async def _async_dashboard_path(hass: HomeAssistant) -> str | None:
+    """Return the URL path of the first storage dashboard using the Scenic-ZHA strategy."""
+    if (lovelace := hass.data.get(LOVELACE_DATA)) is None:
+        return None
+    for url_path, dash in lovelace.dashboards.items():
+        if not isinstance(url_path, str):
+            continue
+        try:
+            config = await dash.async_load(force=False)
+        except HomeAssistantError:  # no config yet, or a broken YAML dashboard
+            continue
+        if config.get("strategy", {}).get("type") == _DASHBOARD_STRATEGY:
+            return f"/{url_path}"
+    return None
+
+
+async def _async_ui_options_payload(
+    hass: HomeAssistant, entry: ConfigEntry | None
+) -> dict[str, Any]:
+    """Build the `scenic_zha/ui_options` event payload for the current entry options."""
+    if entry is None or entry.state is not ConfigEntryState.LOADED:
+        return {
+            CONF_RECOLOUR_LIGHT_CARDS: False,
+            CONF_REDIRECT_OVERVIEW_LIGHTS: False,
+            "dashboard_path": None,
+        }
+    recolour = bool(entry.options.get(CONF_RECOLOUR_LIGHT_CARDS, False))
+    redirect = bool(entry.options.get(CONF_REDIRECT_OVERVIEW_LIGHTS, False))
+    return {
+        CONF_RECOLOUR_LIGHT_CARDS: recolour,
+        CONF_REDIRECT_OVERVIEW_LIGHTS: redirect,
+        "dashboard_path": await _async_dashboard_path(hass) if redirect else None,
+    }
+
+
+class _UiOptionsSubscription:
+    """Streams global Home Assistant UI options to one `scenic_zha/ui_options` client."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        msg_id: int,
+    ) -> None:
+        """Listen for config entry option changes and reloads."""
+        self._hass = hass
+        self._connection = connection
+        self._msg_id = msg_id
+        self._closed = False
+        self._last: dict[str, Any] | None = None
+        self._task: asyncio.Task[None] | None = None
+        self._unsub = async_dispatcher_connect(
+            hass, SIGNAL_CONFIG_ENTRY_CHANGED, self._handle_entry_changed
+        )
+
+    async def async_send(self, entry: ConfigEntry | None) -> None:
+        """Send the current UI options if they changed and the subscription is still open."""
+        current = asyncio.current_task()
+        try:
+            payload = await _async_ui_options_payload(self._hass, entry)
+            if self._closed or payload == self._last:
+                return
+            self._last = payload
+            self._connection.send_message(websocket_api.event_message(self._msg_id, payload))
+        finally:
+            if self._task is current:
+                self._task = None
+
+    @callback
+    def _handle_entry_changed(self, _change: ConfigEntryChange, entry: ConfigEntry) -> None:
+        if self._closed or entry.domain != DOMAIN:
+            return
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+        self._task = self._hass.async_create_task(self.async_send(entry))
+
+    @callback
+    def unsubscribe(self) -> None:
+        """Stop listening and cancel any pending payload lookup."""
+        self._closed = True
+        self._unsub()
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+        self._task = None
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/ui_options"})
+@websocket_api.async_response
+@_with_async_manager
+async def websocket_ui_options(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ScenicZhaManager,
+) -> None:
+    """Stream global Home Assistant UI options to any authenticated user."""
+    entry = next(
+        (
+            candidate
+            for candidate in hass.config_entries.async_entries(DOMAIN)
+            if candidate.runtime_data is manager
+        ),
+        None,
+    )
+    subscription = _UiOptionsSubscription(hass, connection, msg["id"])
+    connection.subscriptions[msg["id"]] = subscription.unsubscribe
+    connection.send_result(msg["id"])
+    await subscription.async_send(entry)
 
 
 @websocket_api.websocket_command(

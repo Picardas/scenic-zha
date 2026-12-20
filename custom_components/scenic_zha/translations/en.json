@@ -18,6 +18,7 @@
           "default_scenes": "Default Scenes",
           "matched_lights": "Matched Lights",
           "light_correction": "Light Correction",
+          "home_assistant": "Home Assistant",
           "add_dashboard": "Add Lights Dashboard"
         }
       },
@@ -80,6 +81,17 @@
         "description": "The warmest white {light} actually shows ({min}–{max} K). Leave empty to remove.",
         "data": {
           "warmest_white": "Warmest White"
+        }
+      },
+      "home_assistant": {
+        "title": "Home Assistant",
+        "data": {
+          "recolour_light_cards": "Recolour Home Assistant light cards",
+          "redirect_overview_lights": "Redirect Overview Lights to Scenic-ZHA"
+        },
+        "data_description": {
+          "recolour_light_cards": "Show Scenic-ZHA's colours on Home Assistant tile cards and light-dialog brightness sliders.",
+          "redirect_overview_lights": "Open the Scenic-ZHA Lights dashboard when tapping the built-in Lights summary on Overview."
         }
       },
       "add_dashboard": {
@@ -646,9 +658,6 @@
     "switch": {
       "dynamic_playback": {
         "name": "Dynamic playback"
-      },
-      "recolour_light_cards": {
-        "name": "Recolour Home Assistant light cards"
       }
     }
   },

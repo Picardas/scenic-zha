@@ -55,6 +55,15 @@ async def test_config_and_subscribe_allowed_for_all_authenticated_users(
             "switches": [],
         }
 
+        await _ok(client, "ui_options")
+        ui_event = await client.receive_json()
+        assert ui_event["type"] == "event"
+        assert ui_event["event"] == {
+            "recolour_light_cards": False,
+            "redirect_overview_lights": False,
+            "dashboard_path": None,
+        }
+
 
 async def test_claim_dashboard_requires_admin(
     loaded: MockConfigEntry, ws_clients: dict[str, Any]
@@ -289,6 +298,7 @@ async def test_commands_return_not_loaded_when_entry_unloaded(
         {"type": f"{DOMAIN}/config"},
         {"type": f"{DOMAIN}/library"},
         {"type": f"{DOMAIN}/subscribe"},
+        {"type": f"{DOMAIN}/ui_options"},
         {"type": f"{DOMAIN}/claim_dashboard"},
         {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": {"order": [], "hidden": []}},
         {"type": f"{DOMAIN}/set_automations", "automations": []},

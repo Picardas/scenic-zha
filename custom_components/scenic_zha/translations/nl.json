@@ -18,6 +18,7 @@
           "default_scenes": "Standaardscènes",
           "matched_lights": "Gekoppelde lampen",
           "light_correction": "Lampcorrectie",
+          "home_assistant": "Home Assistant",
           "add_dashboard": "Verlichtingsdashboard toevoegen"
         }
       },
@@ -80,6 +81,17 @@
         "description": "Het warmste wit dat {light} echt toont ({min}–{max} K). Laat leeg om te verwijderen.",
         "data": {
           "warmest_white": "Warmste wit"
+        }
+      },
+      "home_assistant": {
+        "title": "Home Assistant",
+        "data": {
+          "recolour_light_cards": "Home Assistant-lichtkaarten herkleuren",
+          "redirect_overview_lights": "Overzicht-verlichting doorsturen naar Scenic-ZHA"
+        },
+        "data_description": {
+          "recolour_light_cards": "Toon de kleuren van Scenic-ZHA op Home Assistant-tegelkaarten en helderheidsschuifregelaars.",
+          "redirect_overview_lights": "Open het Scenic-ZHA-verlichtingsdashboard wanneer je op het standaard Verlichting-overzicht tikt."
         }
       },
       "add_dashboard": {
@@ -646,9 +658,6 @@
     "switch": {
       "dynamic_playback": {
         "name": "Dynamisch afspelen"
-      },
-      "recolour_light_cards": {
-        "name": "Home Assistant-lichtkaarten herkleuren"
       }
     }
   },

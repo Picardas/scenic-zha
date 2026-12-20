@@ -4768,38 +4768,106 @@
     return { enable, disable, status: () => ({ ...info }) };
   }
 
-  const RECOLOUR_KEY = "recolour_light_cards";
+  // ---- Overview Lights redirect -------------------------------------------
 
-  // Follows the switch: finds it among the page's entities, then listens to its state alone.
-  async function followRecolourSwitch() {
+  const OVERVIEW_LIGHTS_RE = /^\/(?:light|(?:home|lovelace)\/lights?)(?:\/|$)/;
+
+  function isOverviewLightsPath(pathname, targetPath) {
+    if (typeof pathname !== "string" || typeof targetPath !== "string" || !targetPath.trim()) return false;
+    const norm = (p) => p.replace(/\/+$/, "") || "/";
+    const p = norm(pathname);
+    const t = norm(targetPath.trim());
+    if (t === "/" || p === "/" || p === t || p.startsWith(`${t}/`)) return false;
+    return OVERVIEW_LIGHTS_RE.test(p);
+  }
+
+  function createOverviewLightsRedirect({
+    win = window,
+    loc = globalThis.location,
+    hist = globalThis.history,
+    makeEvent = (type, detail) => new CustomEvent(type, { detail }),
+  } = {}) {
+    let active = false;
+    let redirecting = false;
+    let target = null;
+    const check = () => {
+      if (!active || redirecting || !target || !loc || !isOverviewLightsPath(loc.pathname, target)) {
+        return false;
+      }
+      redirecting = true;
+      try {
+        hist.replaceState(null, "", `${target}${loc.search || ""}`);
+        win.dispatchEvent(makeEvent("location-changed", { replace: true }));
+        return true;
+      } finally {
+        redirecting = false;
+      }
+    };
+    const enable = (targetPath) => {
+      const clean = typeof targetPath === "string" ? targetPath.trim().replace(/\/+$/, "") : "";
+      if (!clean) {
+        disable();
+        return false;
+      }
+      target = clean;
+      if (!active) {
+        active = true;
+        win.addEventListener("location-changed", check);
+        win.addEventListener("popstate", check);
+      }
+      return check();
+    };
+    const disable = () => {
+      target = null;
+      if (!active) return;
+      active = false;
+      win.removeEventListener("location-changed", check);
+      win.removeEventListener("popstate", check);
+    };
+    return { enable, disable, check, status: () => ({ active, target }) };
+  }
+
+  const uiState = { dashboardPath: null, redirectEnabled: false, applyRedirect: null };
+
+  // Follows Configure > Home Assistant options live for every page.
+  async function followUiOptions() {
     const hass = await pageHass();
     if (!hass) return;
-    let entityId = null;
-    for (let i = 0; i < 60 && !entityId; i++) {
-      const entities = document.querySelector("home-assistant")?.hass?.entities ?? hass.entities ?? {};
-      entityId = Object.values(entities).find((e) => e.platform === DOMAIN && e.translation_key === RECOLOUR_KEY)?.entity_id;
-      if (!entityId) await new Promise((r) => setTimeout(r, 2000));
-    }
-    if (!entityId) return; // Scenic-ZHA isn't set up, or the switch is gone
     const recolour = createLightRecolour({ colour: shownColour });
+    const redirect = createOverviewLightsRedirect();
     window.__scenicZhaRecolour = recolour; // for checking from the browser console
-    let on = false;
-    const set = (want) => {
-      if (want === on) return;
-      on = want;
+    window.__scenicZhaOverviewRedirect = redirect;
+    let recolourOn = false;
+    const setRecolour = (want) => {
+      if (want === recolourOn) return;
+      recolourOn = want;
       if (want) recolour.enable();
       else recolour.disable();
     };
-    hass.connection.subscribeMessage((msg) => {
-      const state = msg.a?.[entityId]?.s ?? msg.c?.[entityId]?.["+"]?.s;
-      if (state !== undefined) set(state === "on");
-      if (msg.r?.includes(entityId)) set(false);
-    }, { type: "subscribe_entities", entity_ids: [entityId] }).catch(() => {});
+    const applyRedirect = () => {
+      if (uiState.redirectEnabled && uiState.dashboardPath) redirect.enable(uiState.dashboardPath);
+      else redirect.disable();
+    };
+    uiState.applyRedirect = applyRedirect;
+    const subscribe = (tries = 0) => {
+      const conn = document.querySelector("home-assistant")?.hass?.connection || hass.connection;
+      conn.subscribeMessage((msg) => {
+        setRecolour(Boolean(msg.recolour_light_cards));
+        uiState.redirectEnabled = Boolean(msg.redirect_overview_lights);
+        uiState.dashboardPath = msg.dashboard_path || null;
+        applyRedirect();
+      }, { type: `${DOMAIN}/ui_options` }).catch(() => {
+        if (tries < SHARED_TRIES) {
+          setTimeout(() => subscribe(tries + 1), SHARED_RETRY_S * 1000);
+        }
+      });
+    };
+    subscribe();
   }
 
-  if (!window.scenicZhaRecolourFollowing) {
-    window.scenicZhaRecolourFollowing = true;
-    followRecolourSwitch();
+  if (!window.scenicZhaUiOptionsFollowing) {
+    window.scenicZhaUiOptionsFollowing = true;
+    followUiOptions();
   }
 
   // ---- Adding the dashboard ------------------------------------------------
@@ -4837,6 +4905,8 @@
         title: "Lights", icon: "mdi:lightbulb-group", show_in_sidebar: true, require_admin: false,
       });
       await hass.callWS({ type: "lovelace/config/save", url_path: urlPath, config: { strategy: { type: STRATEGY } } });
+      uiState.dashboardPath = `/${urlPath}`;
+      uiState.applyRedirect?.();
     } catch (err) {
       hass.callWS({ type: `${DOMAIN}/claim_dashboard`, release: true }).catch(() => {});
     }
@@ -4851,7 +4921,7 @@
   if (globalThis.__scenicZhaTest) {
     Object.assign(globalThis.__scenicZhaTest, {
       rgbToHsv, hsvToRgb, shownColour, sceneLook, effectStops, controlWidgetKind, setAutomations, SceneEditor,
-      createLightRecolour, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
+      createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
     });
   }
 })();

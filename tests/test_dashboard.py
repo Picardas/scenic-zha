@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
+from homeassistant.components.lovelace.const import LOVELACE_DATA
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -22,6 +23,8 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from custom_components.scenic_zha import dashboard, dashboard_store
 from custom_components.scenic_zha.builtin import HUE_EFFECTS, STANDARD_SCENES
 from custom_components.scenic_zha.const import (
+    CONF_RECOLOUR_LIGHT_CARDS,
+    CONF_REDIRECT_OVERVIEW_LIGHTS,
     CONF_ZONES,
     DOMAIN,
     SIGNAL_PLAYBACK_UPDATED,
@@ -48,6 +51,7 @@ from .common import (
     stored_data,
     subscribed,
     ws_events,
+    ws_ok,
     ws_pushed,
 )
 from .conftest import GROUP, INTEGRATION, ZONE_ID
@@ -997,6 +1001,57 @@ async def test_claim_and_add_lights_dashboard(hass: HomeAssistant, loaded: MockC
     assert flow["step_id"] == "init"
     assert loaded.runtime_data.dashboard_added is False
     assert _last_result(call_ws(hass, dashboard.websocket_config))["add_dashboard"] is True
+
+
+async def test_ui_options_stream_updates_on_option_change_and_unload(
+    hass: HomeAssistant, loaded: MockConfigEntry, ws_clients: dict[str, Any]
+) -> None:
+    """ui_options streams recolour, redirect and dashboard_path live across updates and unload."""
+    scenic_dash = Mock()
+    scenic_dash.async_load = AsyncMock(return_value={"strategy": {"type": "custom:scenic-zha"}})
+    other_dash = Mock()
+    other_dash.async_load = AsyncMock(return_value={"views": []})
+    lovelace = Mock(dashboards={None: other_dash, "other": other_dash, "lights": scenic_dash})
+
+    client = ws_clients["admin"]
+    with patch.dict(hass.data, {LOVELACE_DATA: lovelace}):
+        await ws_ok(client, "ui_options")
+        assert (await client.receive_json())["event"] == {
+            CONF_RECOLOUR_LIGHT_CARDS: False,
+            CONF_REDIRECT_OVERVIEW_LIGHTS: False,
+            "dashboard_path": None,
+        }
+
+        hass.config_entries.async_update_entry(
+            loaded,
+            options={
+                **loaded.options,
+                CONF_RECOLOUR_LIGHT_CARDS: True,
+                CONF_REDIRECT_OVERVIEW_LIGHTS: True,
+            },
+        )
+        assert (await client.receive_json())["event"] == {
+            CONF_RECOLOUR_LIGHT_CARDS: True,
+            CONF_REDIRECT_OVERVIEW_LIGHTS: True,
+            "dashboard_path": "/lights",
+        }
+
+        hass.config_entries.async_update_entry(
+            loaded,
+            options={k: v for k, v in loaded.options.items() if k != CONF_REDIRECT_OVERVIEW_LIGHTS},
+        )
+        assert (await client.receive_json())["event"] == {
+            CONF_RECOLOUR_LIGHT_CARDS: True,
+            CONF_REDIRECT_OVERVIEW_LIGHTS: False,
+            "dashboard_path": None,
+        }
+
+        assert await hass.config_entries.async_unload(loaded.entry_id)
+        assert (await client.receive_json())["event"] == {
+            CONF_RECOLOUR_LIGHT_CARDS: False,
+            CONF_REDIRECT_OVERVIEW_LIGHTS: False,
+            "dashboard_path": None,
+        }
 
 
 async def test_dashboard_store_roundtrip_and_pruning(

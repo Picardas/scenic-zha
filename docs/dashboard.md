@@ -25,10 +25,6 @@ Only administrators see the edit pencils; everyone else can use the dashboard no
 
 Add the **Scenic-ZHA Light** card (`custom:scenic-zha-light-card`) from the Lovelace card picker to place one room's controls and scenes on any view.
 
-## Recolour Home Assistant light cards
-
-On the Scenic-ZHA integration page under **Configuration**, the optional **Recolour Home Assistant light cards** switch (off by default) applies the dashboard's colours to Home Assistant's tile cards and light-dialog brightness sliders (whites tinted by colour temperature, oranges spread apart). Tiles with an explicit colour keep it, and if a Home Assistant update changes how it colours lights, cards fall back to Home Assistant's default colours automatically.
-
 ## Configure options
 
 Select **Configure** on Scenic-ZHA for integration-level settings (scenes themselves are managed on the dashboard):
@@ -36,4 +32,7 @@ Select **Configure** on Scenic-ZHA for integration-level settings (scenes themse
 - **Default Scenes:** Choose which 24hr, standard, effect and dynamic scenes new rooms start with (**Edit Default Scenes**), reset one room to those defaults (**Reset a Room**), or restore app defaults (**Reset to App Defaults**).
 - **Matched Lights:** Pick lights in a room that always share the same colour in dynamic scenes (for example, paired lamps beside a door).
 - **Light Correction:** Enter the warmest white a colour-temperature light actually shows if its warm white looks too cold.
+- **Home Assistant:** Two live toggles (both off by default):
+  - **Recolour Home Assistant light cards:** Applies the dashboard's colours to Home Assistant's tile cards and light-dialog brightness sliders (whites tinted by colour temperature, oranges spread apart). Tiles with an explicit colour keep it, and if a Home Assistant update changes how it colours lights, cards fall back to Home Assistant's default colours automatically.
+  - **Redirect Overview Lights to Scenic-ZHA:** Opens the Scenic-ZHA **Lights** dashboard when tapping the built-in **Lights** summary on Home Assistant's Overview (keeps the browser back stack clean using `replaceState`).
 - **Add Lights Dashboard:** Shown only after the **Lights** dashboard has been deleted; queues it to be added again on the next page load.

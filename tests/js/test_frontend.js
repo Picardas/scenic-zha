@@ -35,7 +35,7 @@ function registry() {
 
 Object.assign(globalThis, {
   window: globalThis,
-  scenicZhaRecolourFollowing: true, // don't start the page's background tasks
+  scenicZhaUiOptionsFollowing: true, // don't start the page's background tasks
   scenicZhaAddingDashboard: true,
   HTMLElement: class {},
   customElements: registry(),
@@ -279,6 +279,67 @@ test("a renamed or added room loads the setup afresh for open cards", async () =
   check(asked === 3, "a new room didn't load the setup");
   T.shared.cards.delete(card);
   T.shared.data = null;
+});
+
+// ---- Overview Lights redirect ----------------------------------------------
+
+test("isOverviewLightsPath matches HA Overview light routes and avoids loops", () => {
+  for (const path of ["/light", "/light/", "/light/0", "/home/lights", "/home/light", "/lovelace/lights"]) {
+    check(T.isOverviewLightsPath(path, "/scenic-zha-lights") === true, `matches ${path}`);
+  }
+  for (const path of ["/lights", "/lights/lights", "/scenic-zha-lights", "/scenic-zha-lights/0", "/home", "/config/lights", "/"]) {
+    check(T.isOverviewLightsPath(path, path === "/lights/lights" ? "/lights" : "/scenic-zha-lights") === false, `ignores ${path}`);
+  }
+  check(T.isOverviewLightsPath("/light", "") === false, "ignores empty target");
+  check(T.isOverviewLightsPath("/light", null) === false, "ignores null target");
+});
+
+test("createOverviewLightsRedirect replaces matching routes and cleans up on disable", () => {
+  const listeners = {};
+  const dispatched = [];
+  const replaced = [];
+  const loc = { pathname: "/home/lights", search: "?historyBack=1" };
+  const win = {
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    removeEventListener(type, fn) { listeners[type] = (listeners[type] || []).filter((f) => f !== fn); },
+    dispatchEvent(ev) {
+      dispatched.push(ev);
+      (listeners[ev.type] || []).forEach((fn) => fn(ev));
+    },
+  };
+  const hist = {
+    replaceState(_state, _title, url) {
+      replaced.push(url);
+      const [pathname, search = ""] = url.split("?");
+      loc.pathname = pathname;
+      loc.search = search ? `?${search}` : "";
+    },
+  };
+  const redirect = T.createOverviewLightsRedirect({
+    win,
+    loc,
+    hist,
+    makeEvent: (type, detail) => ({ type, detail }),
+  });
+
+  check(redirect.enable("/scenic-zha-lights") === true, "redirects immediately on enable");
+  equal(replaced, ["/scenic-zha-lights?historyBack=1"], "preserves query string");
+  equal(dispatched, [{ type: "location-changed", detail: { replace: true } }], "dispatches once without looping");
+
+  loc.pathname = "/light/0";
+  loc.search = "";
+  win.dispatchEvent({ type: "location-changed", detail: {} });
+  equal(replaced, ["/scenic-zha-lights?historyBack=1", "/scenic-zha-lights"], "redirects on location-changed");
+
+  loc.pathname = "/lovelace/lights";
+  listeners.popstate.forEach((fn) => fn());
+  equal(replaced.length, 3, "redirects on popstate");
+
+  loc.pathname = "/home/lights";
+  redirect.enable(null);
+  equal(redirect.status(), { active: false, target: null }, "null target disables redirect");
+  win.dispatchEvent({ type: "location-changed", detail: {} });
+  equal(replaced.length, 3, "does not redirect after disable");
 });
 
 // ---- Desktop scroll buttons -------------------------------------------------------

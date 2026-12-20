@@ -111,12 +111,30 @@ async def test_entities_on_the_lamp_device(
         "dd92_custom:b": ("scene.zone_group_custom_b", group_device.id),
         "scenic_zha_scenes": ("sensor.scenic_zha_scenes", None),
         "scenic_zha_library": ("sensor.scenic_zha_library", None),
-        "scenic_zha_recolour_light_cards": ("switch.recolour_home_assistant_light_cards", None),
         IEEE: ("select.lamp_01_scene", lamp_light.device_id),
         f"{IEEE}_dynamic": ("switch.lamp_01_dynamic_playback", lamp_light.device_id),
         f"{IEEE}_custom:a": ("scene.lamp_01_custom_a", lamp_light.device_id),
         f"{IEEE}_custom:b": ("scene.lamp_01_custom_b", lamp_light.device_id),
     }
+
+
+async def test_stale_recolour_switch_removed_on_setup(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    zha: None,
+    group_device: dr.DeviceEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """A leftover recolour switch entity is cleaned up automatically on setup."""
+    stale = entity_registry.async_get_or_create(
+        "switch",
+        DOMAIN,
+        f"{DOMAIN}_recolour_light_cards",
+        config_entry=entry,
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entity_registry.async_get(stale.entity_id) is None
 
 
 async def test_scene_starts_the_palette_with_a_unicast(

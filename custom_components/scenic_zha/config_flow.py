@@ -17,6 +17,7 @@ from homeassistant.config_entries import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     EntitySelector,
     EntitySelectorConfig,
     NumberSelector,
@@ -28,7 +29,15 @@ from homeassistant.helpers.selector import (
 )
 import probatio
 
-from .const import CONF_CORRECTIONS, CONF_DEFAULT_SCENES, CONF_ZONES, DOMAIN, LEGACY_DOMAIN
+from .const import (
+    CONF_CORRECTIONS,
+    CONF_DEFAULT_SCENES,
+    CONF_RECOLOUR_LIGHT_CARDS,
+    CONF_REDIRECT_OVERVIEW_LIGHTS,
+    CONF_ZONES,
+    DOMAIN,
+    LEGACY_DOMAIN,
+)
 from .engine import CORRECTION_PIVOT
 from .models import DEFAULT_ZONE_SCENES, Lamp, ZoneConfig
 from .routines import display_name
@@ -156,7 +165,7 @@ class ScenicZhaOptionsFlow(OptionsFlow):
         """Show what can be changed."""
         if self.config_entry.state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="not_loaded")
-        menu = ["default_scenes", "matched_lights", "light_correction"]
+        menu = ["default_scenes", "matched_lights", "light_correction", "home_assistant"]
         if self._manager.dashboard_added and not await _async_dashboard_exists(self.hass):
             menu.append("add_dashboard")
         return self.async_show_menu(step_id="init", menu_options=menu)
@@ -355,6 +364,43 @@ class ScenicZhaOptionsFlow(OptionsFlow):
                 "min": str(math.floor(1_000_000 / lamp.max_mireds) + 1),
                 "max": str(math.ceil(1_000_000 / CORRECTION_PIVOT) - 1),
             },
+        )
+
+    async def async_step_home_assistant(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Toggle Home Assistant card recolouring and Overview Lights redirect."""
+        if user_input is not None:
+            self._update_options(
+                **{
+                    CONF_RECOLOUR_LIGHT_CARDS: True
+                    if user_input[CONF_RECOLOUR_LIGHT_CARDS]
+                    else None,
+                    CONF_REDIRECT_OVERVIEW_LIGHTS: True
+                    if user_input[CONF_REDIRECT_OVERVIEW_LIGHTS]
+                    else None,
+                }
+            )
+            return await self.async_step_init()
+        schema = probatio.Schema(
+            {
+                probatio.Required(CONF_RECOLOUR_LIGHT_CARDS, default=False): BooleanSelector(),
+                probatio.Required(CONF_REDIRECT_OVERVIEW_LIGHTS, default=False): BooleanSelector(),
+            }
+        )
+        return self.async_show_form(
+            step_id="home_assistant",
+            data_schema=self.add_suggested_values_to_schema(
+                schema,
+                {
+                    CONF_RECOLOUR_LIGHT_CARDS: bool(
+                        self.config_entry.options.get(CONF_RECOLOUR_LIGHT_CARDS, False)
+                    ),
+                    CONF_REDIRECT_OVERVIEW_LIGHTS: bool(
+                        self.config_entry.options.get(CONF_REDIRECT_OVERVIEW_LIGHTS, False)
+                    ),
+                },
+            ),
         )
 
     async def async_step_add_dashboard(

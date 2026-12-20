@@ -670,7 +670,7 @@ node --check custom_components/scenic_zha/frontend/scenic-zha.js && node --check
 Open [`tests/harness/index.html`](tests/harness/index.html) from a local HTTP server at the repo root (supports `?dark`, `?readonly`, `?empty`, and `?editor`) to test the frontend without Home Assistant.
 
 **Frontend tests:** [`tests/js/test_frontend.js`](tests/js/test_frontend.js) tests the dashboard script's helpers (colours,
-routine controls, the scene editor, recolouring Home Assistant's light cards, the shared subscription) with
+routine controls, the scene editor, recolouring Home Assistant's light cards, the Overview Lights redirect, the shared subscription) with
 stand-ins for the browser; it reaches them through `globalThis.__scenicZhaTest`, which the script fills in only
 when the test sets it. Run it from the repo root with `node tests/js/test_frontend.js` (CI does), or on macOS with
 `/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc tests/js/test_frontend.js`.
