@@ -17,7 +17,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser, async_mock_service
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from custom_components.scenic_zha import engine as engine_module
+from custom_components.scenic_zha import engine as engine_module, tracker as tracker_module
 from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN
 from custom_components.scenic_zha.models import Lamp, LampKind, ZoneConfig
 
@@ -46,8 +46,9 @@ def hass_config_dir(hass_tmp_config_dir: str) -> str:
 
 @pytest.fixture(autouse=True)
 def no_settle(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Do not sleep during Store Scene settle delays."""
+    """Do not sleep during Store Scene settle delays or fade poll lamp spacing."""
     monkeypatch.setattr(engine_module, "SETTLE_TIME", 0)
+    monkeypatch.setattr(tracker_module, "FADE_POLL_LAMP_GAP", 0)
 
 
 @pytest.fixture(autouse=True)

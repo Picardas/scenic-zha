@@ -476,10 +476,15 @@ and the write is retried once.
   (so ZHA's request handling, retries and response matching apply) and the groupcast through the zigpy
   group, like ZHA's own group commands. A failed send is tried again after a short pause, so a busy
   channel can clear: the unicasts through those retries, the groupcast here.
-- **No polling.** State tracking is event-driven from Home Assistant and ZHA events rather than polling
-  lamps. Lamps can also report that they are on up to 15 minutes late. The lamps a scene started on are
-  therefore shown on at its level right away, like ZHA does for the members of a group; the next report or
-  poll of a lamp corrects it.
+- **No polling (except long fades).** State tracking is event-driven from Home Assistant and ZHA events
+  rather than polling lamps. Lamps can also report that they are on up to 15 minutes late. The lamps a
+  scene started on are therefore shown on at its level right away, like ZHA does for the members of a
+  group; the next report or poll of a lamp corrects it. The one deliberate exception is long scene fades
+  (`transition >= 30 s`) on ZLL dimmable lamps (`lamp.zll`): `FadePoller` (`tracker.py`) reads only
+  `LevelControl.current_level` sequentially with `retries=0` (at `+2 s`, every `15–60 s` scaled to
+  duration, and at `T + 2 s`) because Zigbee 3.0 lamps already report live fade brightness through ZHA
+  attribute reporting. Polling stops immediately on off/unavailable/error, manual light calls, scene
+  changes, stall, or unload.
 - **No Hue bridge needed.** The built-in palettes ship with the integration; nothing is read from or
   written to a bridge.
 

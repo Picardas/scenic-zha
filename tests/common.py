@@ -297,6 +297,9 @@ class FakeTransport:
         # ieee -> Hue features bitmap; None means no response
         self.features: dict[str, int | None] = {}
         self.feature_reads: list[str] = []
+        # ieee -> current_level values to answer in turn; None means unavailable
+        self.levels: dict[str, list[int | None]] = {}
+        self.level_reads: list[str] = []
         # ieee -> level a lamp is shown at; None means off
         self.assumed: dict[str, int | None] = {}
         # ieee -> (xy, mireds) colour a lamp is shown in
@@ -325,6 +328,15 @@ class FakeTransport:
         if (features := self.features.get(lamp.ieee, FEATURES_COLOR)) is None:
             raise TransportError("no response")
         return features
+
+    async def async_read_level(self, lamp: Lamp) -> int | None:
+        """Record a current_level read and return the queued level or 128."""
+        self.level_reads.append(lamp.ieee)
+        if lamp.ieee in self.unreachable:
+            raise TransportError("no response")
+        if queued := self.levels.get(lamp.ieee):
+            return queued.pop(0)
+        return 128
 
     async def async_start_dynamic(self, group_id: int, payload: bytes) -> None:
         """Record a groupcast."""
@@ -411,6 +423,7 @@ class FakeTransport:
         self.signify_group_commands.clear()
         self.assumed.clear()
         self.assumed_colors.clear()
+        self.level_reads.clear()
 
 
 class Setter:

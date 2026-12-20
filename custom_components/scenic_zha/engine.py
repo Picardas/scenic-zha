@@ -90,6 +90,13 @@ class SceneTransport(Protocol):
         :raises TransportError: The lamp did not answer or did not report the bitmap.
         """
 
+    async def async_read_level(self, lamp: Lamp) -> int | None:
+        """
+        Read the current level (`0..254`) of one lamp, or None when unavailable.
+
+        :raises TransportError: The lamp did not answer or did not expose Level Control.
+        """
+
     async def async_start_dynamic(self, group_id: int, payload: bytes) -> None:
         """
         Groupcast the Signify scene command to a Zigbee group.

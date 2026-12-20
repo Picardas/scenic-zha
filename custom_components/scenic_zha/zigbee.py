@@ -50,6 +50,7 @@ from .protocol import (
     CLUSTER_SCENES,
     CMD_DYNAMIC_PALETTE,
     MANUFACTURER_SIGNIFY,
+    MAX_LEVEL,
     zcl_frame,
 )
 
@@ -173,6 +174,25 @@ class ZhaSceneTransport:
         if not records or records[0].status != Status.SUCCESS:
             raise TransportError(f"no features in {response}")
         return int(records[0].value.value)
+
+    async def async_read_level(self, lamp: Lamp) -> int | None:
+        """
+        Read the current level (`0..254`) of one lamp without retrying.
+
+        Uses `read_attributes` so zigpy emits an attribute event and ZHA updates the light
+        entity (and any group light holding it).
+
+        :return: Clamped level `0..254`, or None when no integer value was returned.
+        :raises TransportError: The lamp did not answer or lacks the Level Control cluster.
+        """
+        _, cluster = self._cluster(lamp, CLUSTER_LEVEL)
+        attr_id = LevelControl.AttributeDefs.current_level.id
+        with _translate_errors():
+            success, _ = await cluster.read_attributes([attr_id], allow_cache=False, retries=0)
+        value = success.get(attr_id)
+        if isinstance(value, bool) or not isinstance(value, int):
+            return None
+        return max(0, min(MAX_LEVEL, int(value)))
 
     async def async_start_dynamic(self, group_id: int, payload: bytes) -> None:
         """

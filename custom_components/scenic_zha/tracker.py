@@ -9,7 +9,8 @@ that another zone shares also ends that zone's scene.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+import asyncio
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
@@ -44,9 +45,11 @@ from homeassistant.const import (
     ENTITY_MATCH_NONE,
     EVENT_CALL_SERVICE,
     SERVICE_TOGGLE,
+    SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
+    STATE_UNAVAILABLE,
 )
 from homeassistant.core import (
     CALLBACK_TYPE,
@@ -58,12 +61,16 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_point_in_utc_time,
+    async_track_state_change_event,
+)
 from homeassistant.helpers.target import TargetSelection, async_extract_referenced_entity_ids
 from homeassistant.util import dt as dt_util
 from homeassistant.util.color import color_temperature_kelvin_to_mired
 
-from .engine import SCENE_TRANSITION, ActivationOutcome, LampTarget
+from .engine import SCENE_TRANSITION, ActivationOutcome, LampTarget, TransportError
 from .models import Lamp, LampKind, ZoneConfig
 from .protocol import MAX_LEVEL, StaticSceneContent, nearest_planckian_mireds
 
@@ -77,6 +84,17 @@ XY_TOLERANCE = 0.02
 MIRED_TOLERANCE = 15
 # smallest change of a reported colour, in CIE xy, that counts as a new colour
 XY_CHANGE_EPSILON = 1e-4
+
+# lightweight current_level polling during long fades (transition >= 30 s)
+FADE_POLL_MIN_TRANSITION = 30.0
+FADE_POLL_INITIAL_DELAY = 2.0
+FADE_POLL_FINAL_DELAY = 2.0
+FADE_POLL_MIN_INTERVAL = 15.0
+FADE_POLL_MAX_INTERVAL = 60.0
+FADE_POLL_END_MARGIN = 5.0
+FADE_POLL_LAMP_GAP = 0.2
+FADE_POLL_MIN_STALL_STEP = 1.5
+FADE_POLL_MAX_STALLS = 2
 
 # light service data that changes the colour of a lamp; brightness, transition and switching on
 # or off leave the scene's colours alone
@@ -553,6 +571,286 @@ def _clamped_mireds(lamp: Lamp, mireds: int) -> int:
     if lamp.min_mireds is not None:
         mireds = max(mireds, lamp.min_mireds)
     return mireds
+
+
+def fade_poll_offsets(transition: float) -> list[float]:
+    """
+    Return the seconds after fade start when `current_level` should be polled.
+
+    Returns an empty list for transitions shorter than `FADE_POLL_MIN_TRANSITION`.
+    """
+    if transition < FADE_POLL_MIN_TRANSITION:
+        return []
+    interval = _fade_poll_interval(transition)
+    offsets = [FADE_POLL_INITIAL_DELAY]
+    step = 1
+    while (tick := step * interval) <= transition - FADE_POLL_END_MARGIN:
+        offsets.append(tick)
+        step += 1
+    offsets.append(transition + FADE_POLL_FINAL_DELAY)
+    return offsets
+
+
+def _fade_poll_interval(transition: float) -> float:
+    """Return the scaled polling interval in seconds for a fade of `transition` seconds."""
+    return min(FADE_POLL_MAX_INTERVAL, max(FADE_POLL_MIN_INTERVAL, transition / 6.0))
+
+
+def _update_lamp_stall(lamp_state: _FadeLampState, level: int, total_intervals: float) -> bool:
+    """Update stall tracking for one reading; return True when the lamp should be dropped."""
+    if lamp_state.last_level is not None and level == lamp_state.last_level:
+        if level == lamp_state.target_level:
+            return True
+        lamp_state.stall_count += 1
+        return (
+            lamp_state.target_level / total_intervals >= FADE_POLL_MIN_STALL_STEP
+            and lamp_state.stall_count >= FADE_POLL_MAX_STALLS
+        )
+    lamp_state.last_level = level
+    lamp_state.stall_count = 0
+    return False
+
+
+@dataclass(slots=True)
+class _FadeLampState:
+    """Per-lamp progress tracked while polling a fading zone."""
+
+    lamp: Lamp
+    target_level: int
+    last_level: int | None = None
+    stall_count: int = 0
+
+
+@dataclass(slots=True)
+class _FadeSession:
+    """Active polling schedule for one fading zone."""
+
+    zone_id: str
+    context_id: str | None
+    started_at: datetime
+    offsets: tuple[float, ...]
+    total_intervals: float
+    lamps: dict[str, _FadeLampState]
+    step_index: int = 0
+    unsub_timer: CALLBACK_TYPE | None = None
+    poll_task: asyncio.Task[None] | None = None
+
+
+class FadePoller:
+    """
+    Polls `LevelControl.current_level` lightly while long scene fades run.
+
+    Reads sequentially across all active zones under a single lock so at most one read is in
+    flight on the Zigbee coordinator at any time. Stops automatically when the fade finishes,
+    a bulb turns off/unavailable/fails/stalls, a light service call touches it, or the zone
+    changes scene.
+    """
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        zones: Mapping[str, ZoneConfig],
+        read_level: Callable[[Lamp], Awaitable[int | None]],
+    ) -> None:
+        """Initialize the poller."""
+        self._hass = hass
+        self._zones = zones
+        self._read_level = read_level
+        self._sessions: dict[str, _FadeSession] = {}
+        self._unsub_service: CALLBACK_TYPE | None = None
+        self._read_lock = asyncio.Lock()
+
+    @callback
+    def start_fade(
+        self,
+        zone_id: str,
+        targets: Sequence[tuple[Lamp, int]],
+        transition: float,
+        *,
+        context_id: str | None = None,
+    ) -> None:
+        """Start polling `targets` for `zone_id` over `transition` seconds if long enough."""
+        self.stop_zone(zone_id)
+        self.stop_lamps(lamp.ieee for lamp, _ in targets)
+        offsets = fade_poll_offsets(transition)
+        if not offsets or not targets:
+            return
+        interval = _fade_poll_interval(transition)
+        lamps = {
+            lamp.ieee: _FadeLampState(lamp=lamp, target_level=max(0, min(MAX_LEVEL, target_level)))
+            for lamp, target_level in targets
+        }
+        session = _FadeSession(
+            zone_id=zone_id,
+            context_id=context_id,
+            started_at=dt_util.utcnow(),
+            offsets=tuple(offsets),
+            total_intervals=transition / interval,
+            lamps=lamps,
+        )
+        self._sessions[zone_id] = session
+        if self._unsub_service is None:
+            self._unsub_service = self._hass.bus.async_listen(
+                EVENT_CALL_SERVICE,
+                self._handle_service_call,
+                event_filter=_is_light_control_call,
+            )
+        self._schedule_next(session)
+
+    @callback
+    def stop_zone(self, zone_id: str) -> None:
+        """Cancel polling for `zone_id` and detach the service listener if idle."""
+        session = self._sessions.pop(zone_id, None)
+        if session is not None:
+            if session.unsub_timer is not None:
+                session.unsub_timer()
+                session.unsub_timer = None
+            if session.poll_task is not None and not session.poll_task.done():
+                session.poll_task.cancel()
+            session.poll_task = None
+        if self._unsub_service is not None and not self._sessions:
+            self._unsub_service()
+            self._unsub_service = None
+
+    @callback
+    def stop_lamps(self, ieees: Iterable[str]) -> None:
+        """Drop `ieees` from every active fade session, stopping any session left empty."""
+        drop = set(ieees)
+        if not drop or not self._sessions:
+            return
+        for zone_id, session in list(self._sessions.items()):
+            for ieee in drop:
+                session.lamps.pop(ieee, None)
+            if not session.lamps:
+                self.stop_zone(zone_id)
+
+    @callback
+    def async_stop(self) -> None:
+        """Cancel all active fade polls and detach the service listener."""
+        for zone_id in list(self._sessions):
+            self.stop_zone(zone_id)
+        if self._unsub_service is not None:
+            self._unsub_service()
+            self._unsub_service = None
+
+    @callback
+    def _schedule_next(self, session: _FadeSession) -> None:
+        """Schedule the next poll tick, skipping missed intermediate offsets."""
+        if session.unsub_timer is not None:
+            session.unsub_timer()
+            session.unsub_timer = None
+        now = dt_util.utcnow()
+        last_index = len(session.offsets) - 1
+        while (
+            session.step_index < last_index
+            and session.started_at + timedelta(seconds=session.offsets[session.step_index]) <= now
+        ):
+            session.step_index += 1
+        fire_utc = session.started_at + timedelta(seconds=session.offsets[session.step_index])
+
+        @callback
+        def _on_tick(_now: datetime) -> None:
+            session.unsub_timer = None
+            if self._sessions.get(session.zone_id) is not session:
+                return
+            session.poll_task = self._hass.async_create_task(self._async_poll_session(session))
+
+        if fire_utc > now:
+            session.unsub_timer = async_track_point_in_utc_time(self._hass, _on_tick, fire_utc)
+        else:
+            session.unsub_timer = async_call_later(self._hass, 0, _on_tick)
+
+    async def _async_poll_session(self, session: _FadeSession) -> None:
+        """Read each remaining lamp in `session` sequentially, then advance or finish."""
+        is_final = session.step_index == len(session.offsets) - 1
+        for lamp_state in list(session.lamps.values()):
+            await self._async_poll_lamp(session, lamp_state, is_final=is_final)
+        if self._sessions.get(session.zone_id) is session:
+            session.poll_task = None
+            if not session.lamps or is_final:
+                self.stop_zone(session.zone_id)
+            else:
+                session.step_index += 1
+                self._schedule_next(session)
+
+    async def _async_poll_lamp(
+        self, session: _FadeSession, lamp_state: _FadeLampState, *, is_final: bool
+    ) -> None:
+        """Poll one lamp under the global read lock and drop it if inactive or stalled."""
+        lamp = lamp_state.lamp
+        if not self._is_live(session, lamp.ieee):
+            return
+        state = self._hass.states.get(lamp.entity_id)
+        if state is not None and state.state in (STATE_OFF, STATE_UNAVAILABLE):
+            session.lamps.pop(lamp.ieee, None)
+            return
+        async with self._read_lock:
+            if not self._is_live(session, lamp.ieee):
+                return
+            try:
+                level = await self._read_level(lamp)
+            except TransportError as err:
+                _LOGGER.debug(
+                    "Stopping fade poll for %s in zone %s: %s",
+                    lamp.entity_id,
+                    session.zone_id,
+                    err,
+                )
+                session.lamps.pop(lamp.ieee, None)
+                return
+            if FADE_POLL_LAMP_GAP > 0:
+                await asyncio.sleep(FADE_POLL_LAMP_GAP)
+        if not self._is_live(session, lamp.ieee):
+            return
+        if level is None:
+            session.lamps.pop(lamp.ieee, None)
+            return
+        if not is_final and _update_lamp_stall(lamp_state, level, session.total_intervals):
+            session.lamps.pop(lamp.ieee, None)
+
+    @callback
+    def _is_live(self, session: _FadeSession, ieee: str) -> bool:
+        """Return whether `ieee` is still part of the active `session`."""
+        return self._sessions.get(session.zone_id) is session and ieee in session.lamps
+
+    @callback
+    def _handle_service_call(self, event: Event[Mapping[str, Any]]) -> None:
+        """Stop polling fading zones or lamps touched by a manual light control call."""
+        targeted = _targeted_entities(self._hass, event.data.get(ATTR_SERVICE_DATA) or {})
+        registry = er.async_get(self._hass)
+        for zone_id, session in list(self._sessions.items()):
+            if session.context_id is not None and event.context.id == session.context_id:
+                continue
+            if targeted is None:
+                self.stop_zone(zone_id)
+                continue
+            zone = self._zones.get(zone_id)
+            resolved = (
+                er.async_resolve_entity_id(registry, zone.entity_id) if zone is not None else None
+            )
+            if resolved is not None and resolved in targeted:
+                self.stop_zone(zone_id)
+                continue
+            matched = [
+                ieee
+                for ieee, lamp_state in session.lamps.items()
+                if lamp_state.lamp.entity_id in targeted
+            ]
+            if matched:
+                for ieee in matched:
+                    session.lamps.pop(ieee, None)
+                if not session.lamps:
+                    self.stop_zone(zone_id)
+
+
+@callback
+def _is_light_control_call(data: Mapping[str, Any]) -> bool:
+    """Return whether service call data turns, dims or toggles a light."""
+    return data.get(ATTR_DOMAIN) == LIGHT_DOMAIN and data.get(ATTR_SERVICE) in (
+        SERVICE_TURN_ON,
+        SERVICE_TURN_OFF,
+        SERVICE_TOGGLE,
+    )
 
 
 @callback

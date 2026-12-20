@@ -150,7 +150,13 @@ from .smart_scenes import (
     CATCHUP_TRANSITION_SECONDS,
     SmartSceneRunner,
 )
-from .tracker import ZoneStateTracker, expected_lamps, zone_is_definitely_off
+from .tracker import (
+    FADE_POLL_MIN_TRANSITION,
+    FadePoller,
+    ZoneStateTracker,
+    expected_lamps,
+    zone_is_definitely_off,
+)
 from .zigbee import (
     ZhaSceneTransport,
     async_find_rooms,
@@ -348,7 +354,8 @@ class ScenicZhaManager:
         self._names = names
         self._store = store
         self._cache = SceneCache(data, self._schedule_save)
-        self._engine = SceneEngine(ZhaSceneTransport(hass), self._cache)
+        self._transport = ZhaSceneTransport(hass)
+        self._engine = SceneEngine(self._transport, self._cache)
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         raw_zones = data.get(STORE_KEY_ZONES)
         zones_data = raw_zones if isinstance(raw_zones, dict) else {}
@@ -359,6 +366,7 @@ class ScenicZhaManager:
             if isinstance(zone_id, str) and zone_id in self.zones
         }
         self._tracker = ZoneStateTracker(hass, self.zones, self.async_clear_zone)
+        self._fade_poller = FadePoller(hass, self.zones, self._transport.async_read_level)
         self._smart_scenes = SmartSceneRunner(hass, self)
         raw_effect_lamps = data.get(STORE_KEY_EFFECT_LAMPS)
         effect_lamps_data = raw_effect_lamps if isinstance(raw_effect_lamps, dict) else {}
@@ -1210,6 +1218,8 @@ class ScenicZhaManager:
             lamps = async_zone_lamps(self.hass, zone)
             first_preview = self._capture_preview_snapshot(zone, owner)
             self.async_clear_zone(zone_id, context)
+            self._fade_poller.stop_zone(zone_id)
+            self._fade_poller.stop_lamps(lamp.ieee for lamp in lamps)
             self._clear_lamp_scenes(lamp.ieee for lamp in lamps)
             if first_preview:
                 try:
@@ -1260,6 +1270,8 @@ class ScenicZhaManager:
             lamps = async_zone_lamps(self.hass, zone)
             first_preview = self._capture_preview_snapshot(zone, owner)
             self.async_clear_zone(zone_id, context)
+            self._fade_poller.stop_zone(zone_id)
+            self._fade_poller.stop_lamps(lamp.ieee for lamp in lamps)
             self._clear_lamp_scenes(lamp.ieee for lamp in lamps)
             preview_context = Context() if context is None else context
             self._tracker.begin_activation(zone_id, preview_context.id)
@@ -1953,6 +1965,7 @@ class ScenicZhaManager:
             for other in self.zones.values():
                 if other is zone or lamp.ieee in self._zone_ieees(other):
                     self.async_clear_zone(other.zone_id, context)
+            self._fade_poller.stop_lamps((lamp.ieee,))
             if lamp.ieee in self._active_effect_lamps:
                 await self._engine.async_stop_effect(zone_id, [lamp])
                 self._active_effect_lamps.pop(lamp.ieee, None)
@@ -2113,6 +2126,7 @@ class ScenicZhaManager:
         :param context: Context of what cleared the zone.
         """
         self._tracker.clear_zone(zone_id)
+        self._fade_poller.stop_zone(zone_id)
         stopped_smart = self._smart_scenes.stop_zone(zone_id)
         if (record := self._zone_records.get(zone_id)) is None or record.active_key is None:
             if stopped_smart:
@@ -2214,6 +2228,7 @@ class ScenicZhaManager:
     def async_stop_tracking(self) -> None:
         """Stop watching the zones and cancel all smart scene timers."""
         self._tracker.async_stop()
+        self._fade_poller.async_stop()
         self._smart_scenes.async_stop()
         if self._unsub_entity_registry is not None:
             self._unsub_entity_registry()
@@ -2355,6 +2370,7 @@ class ScenicZhaManager:
     def forget_lamp(self, ieee: str) -> None:
         """Forget a lamp's stored scenes, Own Scene and tracked effect, so they start fresh."""
         self._cache.forget_lamp(ieee)
+        self._fade_poller.stop_lamps((ieee,))
         self._clear_lamp_scenes([ieee])
         if (zone_id := self._active_effect_lamps.pop(ieee, None)) is not None:
             self._schedule_save()
@@ -2830,6 +2846,20 @@ class ScenicZhaManager:
         )
         for nested_zone, nested_lamps in nested:
             self._mirror_start(nested_zone, nested_lamps, activation, outcome, keep)
+        sent_lamps = (
+            activation.lamps
+            if only is None
+            else [lamp for lamp in activation.lamps if lamp in only]
+        )
+        self._fade_poller.stop_zone(zone_id)
+        self._fade_poller.stop_lamps(lamp.ieee for lamp in sent_lamps)
+        if activation.transition is not None and activation.transition >= FADE_POLL_MIN_TRANSITION:
+            self._fade_poller.start_fade(
+                zone_id,
+                _fade_poll_targets(sent_lamps, outcome, activation.brightness),
+                activation.transition,
+                context_id=activation.context.id,
+            )
         # lamps the start skipped (switched off by hand) keep their Own Scene
         self._clear_lamp_scenes(lamp.ieee for lamp in lamps if only is None or lamp in only)
         if activation.emit_activated:
@@ -3352,6 +3382,35 @@ def _match_scene_label(pairs: Iterable[tuple[str, str]], raw: str, raw_folded: s
         if folded_match is None and label.casefold() == raw_folded:
             folded_match = key
     return folded_match
+
+
+def _fade_poll_targets(
+    lamps: Sequence[Lamp],
+    outcome: ActivationOutcome,
+    brightness: int | None,
+) -> list[tuple[Lamp, int]]:
+    """Return dimmable ZLL lamps switched on by an activation with their target levels `1..254`."""
+    override = None if brightness is None else min(MAX_LEVEL, brightness)
+    targets: list[tuple[Lamp, int]] = []
+    for lamp in lamps:
+        if not lamp.zll or lamp.kind is LampKind.ON_OFF or lamp.entity_id in outcome.failed:
+            continue
+        if (static := outcome.static_contents.get(lamp.ieee)) is not None:
+            if not static.on:
+                continue
+            targets.append((lamp, static.level if override is None else override))
+        elif (target := outcome.targets.get(lamp.ieee)) is not None:
+            if override is not None:
+                level = override
+            elif (
+                lamp.kind in (LampKind.COLOR_TEMP, LampKind.PLAIN)
+                and target.ct_brightness is not None
+            ):
+                level = level_from_percent(target.ct_brightness)
+            else:
+                level = level_from_percent(target.brightness)
+            targets.append((lamp, level))
+    return targets
 
 
 def _kept_uniform_level(

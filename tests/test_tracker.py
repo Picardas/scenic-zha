@@ -1,5 +1,6 @@
 """Whether zones still show their scene: switching off, manual colours, overlaps and restarts."""
 
+import asyncio
 from collections.abc import Generator
 from datetime import timedelta
 from typing import Any
@@ -35,7 +36,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.util.color import color_temperature_mired_to_kelvin
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN, SIGNAL_ZONE_CLEARED
 from custom_components.scenic_zha.engine import ActivationOutcome, TransportError
@@ -51,7 +52,9 @@ from custom_components.scenic_zha.models import (
 )
 from custom_components.scenic_zha.protocol import StaticSceneContent, nearest_planckian_mireds
 from custom_components.scenic_zha.tracker import (
+    FadePoller,
     ZoneStateTracker,
+    fade_poll_offsets,
 )
 
 from .common import (
@@ -674,3 +677,245 @@ async def test_zone_start_shows_on_rooms_inside_it(
     # a start in the room afterwards ends the group's, as before
     await manager.async_activate(SECOND_ZONE_ID, "bright")
     assert manager.zone_record(SECOND_ZONE_ID).active_key == "bright"
+
+
+@pytest.mark.parametrize(
+    ("transition", "expected"),
+    [
+        (29.9, []),
+        (30.0, [2.0, 15.0, 32.0]),
+        (60.0, [2.0, 15.0, 30.0, 45.0, 62.0]),
+        (300.0, [2.0, 50.0, 100.0, 150.0, 200.0, 250.0, 302.0]),
+        (1800.0, [2.0, *[60.0 * i for i in range(1, 30)], 1802.0]),
+        (3600.0, [2.0, *[60.0 * i for i in range(1, 60)], 3602.0]),
+    ],
+)
+def test_fade_poll_offsets(transition: float, expected: list[float]) -> None:
+    assert fade_poll_offsets(transition) == expected
+
+
+async def test_fade_poll_skips_zigbee3_rooms(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    transport: FakeTransport,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    manager: ScenicZhaManager = loaded.runtime_data
+    base_listeners = hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0)
+
+    await manager.async_activate(ZONE_ID, "read", transition=30.0)
+    # Only ZoneStateTracker attaches a listener; FadePoller stays idle for Zigbee 3.0 rooms.
+    assert hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0) == base_listeners + 1
+    for delta in (2, 13, 17):
+        freezer.tick(timedelta(seconds=delta))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert transport.level_reads == []
+
+
+@pytest.mark.parametrize(
+    "lamps",
+    [[lamp(1, zll=True), lamp(2, zll=True), lamp(3, LampKind.COLOR_TEMP), lamp(4, LampKind.COLOR)]],
+)
+async def test_fade_poll_lifecycle_and_listener_cleanup(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    transport: FakeTransport,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    manager: ScenicZhaManager = loaded.runtime_data
+    base_listeners = hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0)
+
+    # Short fades (< 30 s) do not poll or attach a FadePoller listener
+    # (ZoneStateTracker adds 1 listener when the scene starts).
+    await manager.async_activate(ZONE_ID, "read", transition=29.9)
+    assert hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0) == base_listeners + 1
+    freezer.tick(timedelta(seconds=40))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert transport.level_reads == []
+
+    # 30 s fade polls only the ZLL lamps at +2 s, +15 s, +32 s and then detaches its listener
+    for n in (1, 2):
+        transport.levels[lamp(n).ieee] = [20, 128, 254]
+    await manager.async_activate(ZONE_ID, "read", transition=30.0)
+    assert hass.bus.async_listeners()[EVENT_CALL_SERVICE] == base_listeners + 2
+
+    for delta, expected_rounds in ((2, 1), (13, 2), (17, 3)):
+        freezer.tick(timedelta(seconds=delta))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert len(transport.level_reads) == 2 * expected_rounds
+        assert set(transport.level_reads) == {lamp(1).ieee, lamp(2).ieee}
+
+    assert hass.bus.async_listeners()[EVENT_CALL_SERVICE] == base_listeners + 1
+    freezer.tick(timedelta(seconds=60))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(transport.level_reads) == 6
+
+
+@pytest.mark.parametrize(
+    "lamps",
+    [[lamp(1, zll=True), lamp(2, zll=True), lamp(3, LampKind.COLOR_TEMP), lamp(4, LampKind.COLOR)]],
+)
+async def test_fade_poll_stops_on_manual_touch_and_keeps_scene_active(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    transport: FakeTransport,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    manager: ScenicZhaManager = loaded.runtime_data
+
+    # Brightness call on a single bulb drops only that bulb; ZB3 siblings are already skipped
+    await manager.async_activate(ZONE_ID, "read", transition=60.0)
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: lamp(1).entity_id, ATTR_BRIGHTNESS: 90},
+        blocking=True,
+    )
+    freezer.tick(timedelta(seconds=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert transport.level_reads == [lamp(2).ieee]
+    assert manager.zone_record(ZONE_ID).active_key == "read"
+
+    # Brightness call on the zone light stops the whole zone poll while keeping the scene active
+    transport.level_reads.clear()
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: "light.zone_group", ATTR_BRIGHTNESS: 120},
+        blocking=True,
+    )
+    freezer.tick(timedelta(seconds=15))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert transport.level_reads == []
+    assert manager.zone_record(ZONE_ID).active_key == "read"
+
+    # async_clear_zone cancels polling too
+    await manager.async_activate(ZONE_ID, "read", transition=60.0)
+    manager.async_clear_zone(ZONE_ID)
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert transport.level_reads == []
+
+
+@pytest.mark.parametrize(
+    "lamps",
+    [
+        [
+            lamp(1, zll=True),
+            lamp(2, zll=True),
+            lamp(3, LampKind.COLOR_TEMP, zll=True),
+            lamp(4, LampKind.COLOR, zll=True),
+        ]
+    ],
+)
+async def test_fade_poll_overlapping_zones_dedupe_and_handoff(
+    hass: HomeAssistant,
+    overlapping: ScenicZhaManager,
+    transport: FakeTransport,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    manager = overlapping
+    await manager.async_activate(ZONE_ID, "read", transition=60.0)
+    # Starting a scene on SECOND_ZONE_ID drops its lamps from ZONE_ID's fade poll
+    await manager.async_activate(SECOND_ZONE_ID, "bright", transition=60.0)
+
+    freezer.tick(timedelta(seconds=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(transport.level_reads) == len(set(transport.level_reads))
+    assert {lamp(1).ieee, lamp(2).ieee, lamp(3).ieee, lamp(4).ieee} == set(transport.level_reads)
+
+
+async def test_fade_poll_drops_errors_none_off_unavailable_and_stalls(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    zones = {ZONE_ID: ZoneConfig(group_id=GROUP, entity_id="light.zone_group")}
+    lamps = [lamp(n) for n in range(1, 8)]
+    responses: dict[str, list[int | Exception | None]] = {
+        lamp(1).ieee: [TransportError("offline")],
+        lamp(2).ieee: [None],
+        lamp(5).ieee: [254, 254, 254],  # at target -> drops on 2nd read
+        lamp(6).ieee: [100, 100, 100, 100],  # stalled mid-fade -> drops on 3rd read
+        lamp(7).ieee: [20, 20, 20, 20],  # slow Nightlight fade -> keeps polling
+    }
+    reads: list[str] = []
+
+    async def read_level(target: Lamp) -> int | None:
+        reads.append(target.ieee)
+        item = responses[target.ieee].pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    hass.states.async_set(lamp(3).entity_id, STATE_OFF)
+    hass.states.async_set(lamp(4).entity_id, STATE_UNAVAILABLE)
+
+    poller = FadePoller(hass, zones, read_level)
+    try:
+        poller.start_fade(
+            ZONE_ID,
+            [(item, 26 if item == lamp(7) else 254) for item in lamps],
+            1800.0,
+        )
+        for delta, expected in (
+            (2, {lamp(1).ieee, lamp(2).ieee, lamp(5).ieee, lamp(6).ieee, lamp(7).ieee}),
+            (58, {lamp(5).ieee, lamp(6).ieee, lamp(7).ieee}),
+            (60, {lamp(6).ieee, lamp(7).ieee}),
+            (60, {lamp(7).ieee}),
+        ):
+            reads.clear()
+            freezer.tick(timedelta(seconds=delta))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+            assert set(reads) == expected
+    finally:
+        poller.async_stop()
+
+
+async def test_fade_poll_serializes_concurrent_rooms_and_cancels_on_shutdown(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    zones = {
+        ZONE_ID: ZoneConfig(group_id=GROUP, entity_id="light.zone_group"),
+        SECOND_ZONE_ID: ZoneConfig(group_id=SECOND_GROUP, entity_id="light.second_group"),
+    }
+    in_flight = 0
+    max_in_flight = 0
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_read(target: Lamp) -> int | None:
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        started.set()
+        try:
+            await release.wait()
+            return 100
+        finally:
+            in_flight -= 1
+
+    poller = FadePoller(hass, zones, slow_read)
+    poller.start_fade(ZONE_ID, [(lamp(1), 254)], 60.0)
+    poller.start_fade(SECOND_ZONE_ID, [(lamp(2), 254)], 60.0)
+
+    freezer.tick(timedelta(seconds=2))
+    async_fire_time_changed(hass)
+    await started.wait()
+    await asyncio.sleep(0)
+    assert max_in_flight == 1
+
+    poller.async_stop()
+    await asyncio.sleep(0)
+    assert poller._sessions == {}
+    assert in_flight == 0
+    assert hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0) == 0

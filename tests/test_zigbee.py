@@ -9,7 +9,7 @@ from homeassistant.helpers import entity_registry as er
 import pytest
 from zha.application.platforms.light import Light, LightGroup
 from zha.application.platforms.light.const import ColorMode
-from zigpy.exceptions import DeliveryError
+from zigpy.exceptions import DeliveryError, ZigbeeException
 from zigpy.types import EUI64
 from zigpy.util import ListenableMixin
 from zigpy.zcl import AttributeUpdatedEvent, foundation
@@ -603,3 +603,31 @@ async def test_find_rooms(hass: HomeAssistant, entity_registry: er.EntityRegistr
         found, known = async_find_rooms(hass)
         assert str(GROUP_TWO) in found
         assert {lamp(n).ieee for n in range(1, 5)} <= known
+
+
+async def test_read_level(hass: HomeAssistant, endpoint: MagicMock) -> None:
+    attr_id = LevelControl.AttributeDefs.current_level.id
+    cluster = endpoint.in_clusters[CLUSTER_LEVEL]
+    cluster.read_attributes = AsyncMock(return_value=({attr_id: 142}, {}))
+
+    assert await ZhaSceneTransport(hass).async_read_level(lamp(1)) == 142
+    cluster.read_attributes.assert_awaited_once_with([attr_id], allow_cache=False, retries=0)
+
+    # Clamps out-of-range ints and returns None for missing, bool, or non-int values
+    for returned, expected in (
+        ({attr_id: 255}, 254),
+        ({attr_id: -3}, 0),
+        ({}, None),
+        ({attr_id: True}, None),
+        ({attr_id: "50"}, None),
+    ):
+        cluster.read_attributes = AsyncMock(return_value=(returned, {}))
+        assert await ZhaSceneTransport(hass).async_read_level(lamp(1)) == expected
+
+    cluster.read_attributes = AsyncMock(side_effect=ZigbeeException("timeout"))
+    with pytest.raises(TransportError):
+        await ZhaSceneTransport(hass).async_read_level(lamp(1))
+
+    del endpoint.in_clusters[CLUSTER_LEVEL]
+    with pytest.raises(TransportError):
+        await ZhaSceneTransport(hass).async_read_level(lamp(1))
