@@ -1,8 +1,6 @@
 # Lights dashboard & configuration
 
-Scenic-ZHA adds a **Lights** dashboard to the Home Assistant sidebar for **all users** (`require_admin: false`). It is created automatically the first time an administrator opens Home Assistant, because Home Assistant only allows administrators to create new dashboards.
-
-It appears at `/lights`, or `/scenic-zha-lights` if another panel or dashboard already uses `lights`. On phones it shows one page at a time with a back arrow (swipe right on touch screens to go back); on wider screens the overview sits on the left and the open room or automation on the right.
+Scenic-ZHA automatically adds a **Lights** dashboard to the Home Assistant sidebar for all users (`/lights`, or `/scenic-zha-lights` if another panel or dashboard already uses `lights`). On phones it shows one page at a time with a back arrow (swipe right on touch screens to go back); on wider screens the overview sits on the left and the open room or automation on the right.
 
 Deleting the sidebar dashboard keeps it deleted; use **Configure > Add Lights Dashboard** to add it back on the next page load.
 

@@ -40,7 +40,7 @@ When ZHA groups or lights change, Scenic-ZHA reloads after 5 seconds and keeps e
 
 ## Lights dashboard
 
-The **Lights** dashboard is visible to **all users** (`/lights`, or `/scenic-zha-lights` if `lights` is already taken). Home Assistant requires an administrator to create a dashboard, so it is created automatically the first time an admin opens Home Assistant. Only the room/overview edit pencils are admin-only.
+A **Lights** dashboard is added automatically to the sidebar for all users (`/lights`, or `/scenic-zha-lights` if `lights` is already taken). Only the room and overview edit controls are admin-only.
 
 See [docs/dashboard.md](https://github.com/Picardas/scenic-zha/blob/main/docs/dashboard.md) for pages, editing, the `custom:scenic-zha-light-card` card, card recolouring, and **Configure** options.
 
