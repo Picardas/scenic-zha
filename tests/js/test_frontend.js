@@ -342,6 +342,22 @@ test("createOverviewLightsRedirect replaces matching routes and cleans up on dis
   equal(replaced.length, 3, "does not redirect after disable");
 });
 
+// ---- Room navigation from a group's lights ---------------------------------
+
+test("roomForLight resolves single-light rooms and skips current/umbrella/multi-lamp rooms", () => {
+  const zones = [
+    { zone_id: "house", umbrella: true, light_entity_id: "light.house", lamps: [{ entity_id: "light.living" }, { entity_id: "light.bed_a" }, { entity_id: "light.bed_b" }, { entity_id: "light.office_bulb" }] },
+    { zone_id: "living", umbrella: false, light_entity_id: "light.living", lamps: [{ entity_id: "light.living" }] },
+    { zone_id: "office", umbrella: false, light_entity_id: "light.office_group", lamps: [{ entity_id: "light.office_bulb" }] },
+    { zone_id: "bedroom", umbrella: false, light_entity_id: "light.bedroom", lamps: [{ entity_id: "light.bed_a" }, { entity_id: "light.bed_b" }] },
+  ];
+  equal(T.roomForLight(zones, "light.living", "house")?.zone_id, "living", "direct single-light room");
+  equal(T.roomForLight(zones, "light.office_bulb", "house")?.zone_id, "office", "one-lamp group room");
+  check(T.roomForLight(zones, "light.bed_a", "house") === null, "multi-lamp bulb stays inline");
+  check(T.roomForLight(zones, "light.living", "living") === null, "skips current room");
+  check(T.roomForLight(zones, "light.house", "living") === null, "skips umbrella zone");
+});
+
 // ---- Desktop scroll buttons -------------------------------------------------------
 
 test("attachScrollButtons hides when content fits and scrolls/disables at edges", () => {

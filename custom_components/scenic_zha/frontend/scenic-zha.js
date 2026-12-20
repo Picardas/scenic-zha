@@ -434,6 +434,17 @@
     return null;
   }
 
+  // If a lamp entity is its own non-umbrella room (either a single-light zone or a
+  // single-lamp ZHA group), return that room so tapping it opens the real room page.
+  function roomForLight(zones, entityId, currentZoneId) {
+    if (!Array.isArray(zones) || !entityId) return null;
+    const cur = String(currentZoneId ?? "");
+    const rooms = zones.filter((z) => !z.umbrella && String(z.zone_id) !== cur);
+    const direct = rooms.find((z) => z.light_entity_id === entityId);
+    if (direct) return direct;
+    return rooms.find((z) => Array.isArray(z.lamps) && z.lamps.length === 1 && z.lamps[0]?.entity_id === entityId) || null;
+  }
+
   // The rooms (not Whole House) in their usual order: by floor, then name.
   function defaultRoomOrder(zones) {
     const counts = areaCounts(zones);
@@ -3656,6 +3667,16 @@
       this._body = this._root.querySelector(".body");
       this._body.addEventListener("scenic-zha-open-light", (ev) => {
         ev.stopPropagation();
+        const targetRoom = roomForLight(lastSetup?.zones, ev.detail.entity_id, this._zone?.zone_id);
+        if (targetRoom) {
+          const openEv = new CustomEvent("scenic-zha-open", {
+            bubbles: true,
+            composed: true,
+            cancelable: true,
+            detail: { kind: "room", id: String(targetRoom.zone_id) },
+          });
+          if (!this.dispatchEvent(openEv)) return;
+        }
         this.light = ev.detail.entity_id;
       });
       this._ro?.disconnect();
@@ -4005,7 +4026,10 @@
         <div class="app" hidden><div class="left"></div><div class="right"><div class="col"></div></div></div>`;
       const $ = (sel) => this._root.querySelector(sel);
       this._el = { note: $(".note"), app: $(".app"), left: $(".left"), right: $(".right"), col: $(".col") };
-      this._el.left.addEventListener("scenic-zha-open", (ev) => this._open(ev.detail.kind, ev.detail.id));
+      this._el.app.addEventListener("scenic-zha-open", (ev) => {
+        ev.preventDefault();
+        this._open(ev.detail.kind, ev.detail.id);
+      });
       this._el.col.addEventListener("scenic-zha-back", (ev) => {
         ev.stopPropagation();
         this._back();
@@ -4921,7 +4945,7 @@
   if (globalThis.__scenicZhaTest) {
     Object.assign(globalThis.__scenicZhaTest, {
       rgbToHsv, hsvToRgb, shownColour, sceneLook, effectStops, controlWidgetKind, setAutomations, SceneEditor,
-      createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
+      createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, roomForLight, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
     });
   }
 })();
