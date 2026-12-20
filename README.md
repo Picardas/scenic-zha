@@ -1,14 +1,14 @@
-# ZHA Scenes
+# Scenic-ZHA
 
-Hue scenes for lamps on ZHA, without a Hue bridge.
-
-> Fork of [marcelveldt/zha-scenes](https://github.com/marcelveldt/zha-scenes) with event-driven active scene state tracking.
+Originally based on [ZHA Scenes](https://github.com/marcelveldt/zha-scenes) by Marcel van der Veldt. Changes are entirely vibe coded to create a Hue-like experience.
 
 <!-- ha-marketplace:exclude-start -->
-[![Open your Home Assistant instance and show ZHA Scenes in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Picardas&repository=zha-scenes&category=integration)
+[![Open your Home Assistant instance and show Scenic-ZHA in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Picardas&repository=scenic-zha&category=integration)
 <!-- ha-marketplace:exclude-end -->
 
-Moved your Philips Hue lamps from the Hue bridge to ZHA? ZHA Scenes brings back the scenes you know
+<p><img width="200" src="docs/images/overview-dark.png" alt="Overview, dark"> <img width="200" src="docs/images/room-dark.png" alt="Room, dark"> <img width="200" src="docs/images/light-dark.png" alt="Light, dark"> <img width="200" src="docs/images/room-light.png" alt="Room, light"></p>
+
+Moved your Philips Hue lamps from the Hue bridge to ZHA? Scenic-ZHA brings back the scenes you know
 from the Hue app:
 
 - **Smart scenes:** the three built-in 24-hour Hue schedules (**Natural light**, **Golden hours** and
@@ -28,13 +28,13 @@ from the Hue app:
 - **Your own scenes:** set the lights the way you like and save that as a scene, or make a dynamic scene
   from your own colours.
 - **Lights dashboard:** an automatic **Lights** dashboard in the Home Assistant sidebar and a reusable
-  **ZHA Scenes light** card (`custom:zha-scenes-light-card`), with rooms, scenes in each room's order, light
+  **Scenic-ZHA Light** card (`custom:scenic-zha-light-card`), with rooms, scenes in each room's order, light
   tiles you drag to dim, switches and plugs, an in-dashboard scene editor with live preview, and linked
   automations and scripts you can enable and tweak.
 
 ## Why scenes in the lamps
 
-ZHA Scenes stores every scene in the lamps themselves, just like a Hue bridge does:
+Scenic-ZHA stores every scene in the lamps themselves, just like a Hue bridge does:
 
 - **One command starts a scene.** Home Assistant sends a single Zigbee command to the whole zone, and
   every lamp switches at the same moment. Storing a scene in the lamps (on its first start or after a
@@ -58,15 +58,39 @@ ZHA Scenes stores every scene in the lamps themselves, just like a Hue bridge do
 ## Installation
 
 1. Select the button above, or open **Settings > Marketplace** and add
-   `https://github.com/Picardas/zha-scenes` as a custom repository of type *Integration*.
-2. Download **ZHA Scenes** and restart Home Assistant.
+   `https://github.com/Picardas/scenic-zha` as a custom repository of type *Integration*.
+2. Download **Scenic-ZHA** and restart Home Assistant.
 
-Without the Marketplace, copy `custom_components/zha_scenes` into the `custom_components` folder of your
+Without the Marketplace, copy `custom_components/scenic_zha` into the `custom_components` folder of your
 configuration and restart Home Assistant.
+
+## Moving from ZHA Scenes
+
+1. Delete the old **Lights** dashboard. If it stays, `/lights` is taken and the new one lands on
+   `/scenic-zha-lights`.
+2. Remove the **ZHA Scenes** integration (this cleans up `.storage/zha_scenes` while it is still loaded).
+3. Update to **Scenic-ZHA** in the Marketplace. If no update shows, remove the custom repository, add
+   `https://github.com/Picardas/scenic-zha` and download it.
+4. Delete the folder `custom_components/zha_scenes` if it is still present, then restart Home Assistant.
+5. Add **Scenic-ZHA** and set up rooms and scenes again.
+6. Import all eight blueprints from the new badges and choose **Override** when asked:
+   - **Wake Up**, **Evening Lights**, **Coming Home**, **Leaving Home**, **Bedtime** and **Tap Dial** keep
+     their file names and input keys, so existing automations carry over automatically.
+   - **Away** keeps its file name (`away.yaml`) but renames its inputs, so re-pick its **Rooms** and
+     **Stop time** (or recreate the automation) — otherwise it will quietly do nothing.
+   - **Dimmer Switch** is now `dimmer_switch.yaml`, so recreate Dimmer automations (or update their
+     `path:` in YAML) and delete the old "ZHA Scenes: Hue Dimmer switch" blueprint.
+7. Update your own automations, scripts and cards to the new names:
+   - the `scenic_zha.*` actions;
+   - the `scenic_zha_routine` event and its `routine` values `evening_lights`, `coming_home`,
+     `leaving_home` and `bedtime`;
+   - the Auto start and end event names, which follow each automation's name;
+   - the `sensor.scenic_zha_*` sensors;
+   - `custom:scenic-zha-light-card`.
 
 ## Getting started
 
-1. Go to **Settings > Devices & services > Add integration** and pick **ZHA Scenes**.
+1. Go to **Settings > Devices & services > Add integration** and pick **Scenic-ZHA**.
 2. Rooms appear by themselves. Each ZHA group with two or more lights is a room. Each light that is in no
    room group is a room of its own. A group that holds all the lights of another room, or every light, is
    the Whole House: it stays a room, but lights only in it are rooms of their own. Make groups in ZHA to
@@ -78,12 +102,12 @@ configuration and restart Home Assistant.
 The first start of a scene stores it in the lamps, which takes a moment. After that it starts right
 away.
 
-Rooms follow ZHA. When you change a ZHA group or light, ZHA Scenes reloads after 5 seconds and updates its
+Rooms follow ZHA. When you change a ZHA group or light, Scenic-ZHA reloads after 5 seconds and updates its
 rooms. A room that is still found keeps its scenes. A room that is gone is removed with its saved scenes.
 
 ## Configure
 
-Select **Configure** on ZHA Scenes. Scenes are not set here: choose, save, edit and make them on the
+Select **Configure** on Scenic-ZHA. Scenes are not set here: choose, save, edit and make them on the
 dashboard. Every screen saves when you select **Submit** and goes back.
 
 - **Default Scenes:** the scenes new rooms start with.
@@ -100,8 +124,8 @@ dashboard. Every screen saves when you select **Submit** and goes back.
 
 ## Lights dashboard
 
-When ZHA Scenes is set up, an administrator opening Home Assistant automatically gets a **Lights** dashboard in the sidebar (at
-`/lights`, or `/zha-scenes-lights` if another panel or dashboard already uses `lights`). It is built around
+When Scenic-ZHA is set up, an administrator opening Home Assistant automatically gets a **Lights** dashboard in the sidebar (at
+`/lights`, or `/scenic-zha-lights` if another panel or dashboard already uses `lights`). It is built around
 scenes: a room is first of all its scenes. On a phone it shows one page at a time with a back arrow; on a
 desktop the overview sits on the left and the open room on the right.
 
@@ -122,7 +146,7 @@ desktop the overview sits on the left and the open room on the right.
     available as an entity).
   - **Lights:** shown when the room has more than one light. Each tile fills to the light's brightness in its
     colour. Drag a tile up or down to dim it, tap the icon to switch it, or tap the tile to open the light.
-  - **Accessories:** the room's Hue Dimmer and Tap Dial switches (tap one to see the scenes it steps through
+  - **Accessories:** the room's Dimmer Switch and Tap Dial switches (tap one to see the scenes it steps through
     or the scene on each button) and its plugs (tap to switch on or off). A plug in the room's ZHA group goes
     on and off with the room and comes on with any room scene.
 - **Light page:** that light's brightness slider and the same scene strip. A scene pressed here is the
@@ -140,30 +164,27 @@ desktop the overview sits on the left and the open room on the right.
   Assistant control) in the automation's own order, then any helpers an administrator linked by hand,
   then when it last ran. A helper used by several linked automations shows on each of them.
 - **Edit (administrators only):** the small pencil just above **Rooms** on the overview (a tick while editing). Reorder the rooms for everyone, and link any automation or
-  script, with the helpers you want beside it, to the **Automations** section. Hue Dimmer and Tap Dial
+  script, with the helpers you want beside it, to the **Automations** section. Dimmer Switch and Tap Dial
   automations aren't offered: they show under their room's **Accessories**.
-- **Light card for any dashboard:** add the **ZHA Scenes light** card (`custom:zha-scenes-light-card`) from
+- **Light card for any dashboard:** add the **Scenic-ZHA Light** card (`custom:scenic-zha-light-card`) from
   the Lovelace card picker to place a single room's bar and scenes on any view.
 - **Same colours in Home Assistant's own cards:** turn on the **Recolour Home Assistant light cards** switch
-  (on the ZHA Scenes integration page, under Configuration) to show lights in Home Assistant's tile cards
+  (on the Scenic-ZHA integration page, under Configuration) to show lights in Home Assistant's tile cards
   and in the brightness slider of a light's dialog with the dashboard's colours: whites tinted by temperature
   instead of grey, and similar oranges spread apart. It is off by default. A tile with its own colour set
   keeps it, and if a Home Assistant update changes how it colours lights, the cards go back to Home
   Assistant's own colours by themselves.
 
-The standalone Automations card (`custom:zha-scenes-automations`) is removed; use overview **Edit** to link
-your automations and scripts instead.
-
 Deleting the sidebar dashboard keeps it deleted; use **Configure > Add Lights Dashboard** to add it back.
 
 ## Automations
 
-Every scene is a scene entity, so `scene.turn_on` works everywhere (Hue effects default to Hue's midpoint speed `0.5` plus any per-room speed saved on the dashboard; built-in colour presets are separate scenes, and any legacy saved preset migrates automatically to its preset scene). The **Activate** action can also
+Every scene is a scene entity, so `scene.turn_on` works everywhere (Hue effects default to Hue's midpoint speed `0.5` plus any per-room speed saved on the dashboard; built-in colour presets are separate scenes). The **Activate** action can also
 set the brightness, the transition, the speed of a dynamic scene or Hue effect, whether a dynamic scene
 animates, and the colour preset (`1` to `4`, where supported) of a Hue effect:
 
 ```yaml
-action: zha_scenes.activate
+action: scenic_zha.activate
 target:
   entity_id: scene.living_room_golden_pond
 data:
@@ -174,10 +195,10 @@ data:
   color_preset: 2 # 1 to 4, Hue effects only
 ```
 
-To start any ZHA Scenes library or room scene by name on a room's `select` entity — even if that scene is not added to the room — use **Activate scene**:
+To start any Scenic-ZHA library or room scene by name on a room's `select` entity — even if that scene is not added to the room — use **Activate scene**:
 
 ```yaml
-action: zha_scenes.activate_scene
+action: scenic_zha.activate_scene
 target:
   entity_id: select.living_room_scene
 data:
@@ -226,150 +247,151 @@ Assistant only sees their effect when the lamps report it, and a scene a remote 
 known to the integration. Turn **Track manual changes** off for a zone whose select should simply keep the
 last scene started.
 
-### ZHA Scenes: Hue Dimmer switch
+### Scenic-ZHA: Dimmer Switch
 
-Pairs a Hue Dimmer switch (`RWL020`, `RWL021` or `RWL022`) on ZHA with any room: **On** cycles
-through every scene configured on the room (or up to 10 scenes picked from the full ZHA Scenes
+Pairs a Philips Hue Dimmer switch (`RWL020`, `RWL021` or `RWL022`) on ZHA with any room: **On** cycles
+through every scene configured on the room (or up to 10 scenes picked from the full Scenic-ZHA
 library via **1st press** to **10th press**, playing even scenes not added to the room), and holding
 **On** jumps back to the first scene. The room's light is resolved automatically from the scene select
 entity; bind the dimmer to the room's ZHA group in ZHA for hardware **Off** and **Up** / **Down**
 dimming.
 
-[![Open your Home Assistant instance and show the blueprint import dialog with the ZHA Scenes: Hue Dimmer switch blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/hue_dimmer.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with the Scenic-ZHA: Dimmer Switch blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/dimmer_switch.yaml)
 
-### ZHA Scenes: Hue Tap Dial
+### Scenic-ZHA: Tap Dial
 
-Gives each of the four buttons of a Hue Tap Dial (`RDM002`) a scene with its own brightness. Bind the dial to the
+Gives each of the four buttons of a Philips Hue Tap Dial (`RDM002`) a scene with its own brightness. Bind the dial to the
 room's ZHA group, so dimming and switching off also work without Home Assistant.
 
-[![Open your Home Assistant instance and show the blueprint import dialog with the ZHA Scenes: Hue Tap Dial blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/tap_dial.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with the Scenic-ZHA: Tap Dial blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/tap_dial.yaml)
 
 ### Routine blueprints
 
 Six native Home Assistant automation blueprints cover everyday Hue-style lighting routines (and adapt
-across timezone/DST changes). Each routine targets your rooms' ZHA Scenes `select` entities, sets schedule
-times directly with a clock picker (optional dashboard time helpers live under **Advanced**). **ZHA Scenes: Bedtime** also has an optional
-**Turn off nightlight rooms afterwards helper** (a toggle helper) and **Nightlight time helper**, and **ZHA Scenes: Evening** and **ZHA Scenes: Coming home** each an optional
-**Minutes before sunset helper** (a number helper, minutes before sunset, 0 or more); **ZHA Scenes: Evening**
-also has an optional **Fade-in time helper** (a number helper in minutes, replacing **Transition**). **ZHA Scenes: Wake up** also has an optional **Turn off afterwards helper** (a toggle helper) and **Turn off after helper**
+across timezone/DST changes). Each routine targets your rooms' Scenic-ZHA `select` entities, sets schedule
+times directly with a clock picker (optional dashboard time helpers live under **Advanced**). **Scenic-ZHA: Bedtime** also has an optional
+**Turn off nightlight rooms afterwards helper** (a toggle helper) and **Nightlight time helper**, and **Scenic-ZHA: Evening Lights** and **Scenic-ZHA: Coming Home** each an optional
+**Minutes before sunset helper** (a number helper, minutes before sunset, 0 or more); **Scenic-ZHA: Evening Lights**
+also has an optional **Fade-in time helper** (a number helper in minutes, replacing **Transition**). **Scenic-ZHA: Wake Up** also has an optional **Turn off afterwards helper** (a toggle helper) and **Turn off after helper**
 (a number helper in minutes), next to its **Wake-up time helper**. Each overrides the
 typed value while set, so you can change it from the dashboard, includes a
-**Switches / plugs (optional)** selector under **Advanced** on **ZHA Scenes: Evening**, **ZHA Scenes: Coming home**,
-**ZHA Scenes: Leaving home**, and **ZHA Scenes: Bedtime fade** so smart plugs or switch entities can follow
+**Switches / plugs (optional)** selector under **Advanced** on **Scenic-ZHA: Evening Lights**, **Scenic-ZHA: Coming Home**,
+**Scenic-ZHA: Leaving Home**, and **Scenic-ZHA: Bedtime** so smart plugs or switch entities can follow
 directly without a second automation, and can fire optional custom Home Assistant events (configured via
-**Start event** / **End event** under **Advanced**, alongside internal `zha_scenes_routine` bus events) for
+**Start event** / **End event** under **Advanced**, alongside internal `scenic_zha_routine` bus events) for
 follow-up automations.
 
-**Scenes in routines:** **ZHA Scenes: Evening**, **ZHA Scenes: Coming home**, **ZHA Scenes: Away presence**,
-and **ZHA Scenes: Bedtime fade** (**Nightlight scene**)
-use a single scene dropdown (`sensor.zha_scenes_scenes`) listing all your offered and custom ZHA Scenes scenes
+**Scenes in routines:** **Scenic-ZHA: Evening Lights**, **Scenic-ZHA: Coming Home**, **Scenic-ZHA: Away**,
+and **Scenic-ZHA: Bedtime** (**Nightlight scene**)
+use a single scene dropdown (`sensor.scenic_zha_scenes`) listing all your offered and custom Scenic-ZHA scenes
 by name (without room prefixes), including custom 24hr scenes, gallery or custom dynamic scenes, Hue effects,
-and saved scenes, and activate the chosen scene in every selected room (via the `zha_scenes.activate_scene` action).
+and saved scenes, and activate the chosen scene in every selected room (via the `scenic_zha.activate_scene` action).
 
 **Manual installation:** if you install manually instead of importing via the badges below (for example by
-copying `custom_components/zha_scenes`), also copy the YAML files from `blueprints/automation/zha_scenes/`
-into `<config>/blueprints/automation/zha_scenes/` on your Home Assistant instance, then reload automations
+copying `custom_components/scenic_zha`), also copy the YAML files from `blueprints/automation/scenic_zha/`
+into `<config>/blueprints/automation/scenic_zha/` on your Home Assistant instance, then reload automations
 (or restart Home Assistant). Home Assistant loads blueprints from `<config>/blueprints/`, not from inside
 `custom_components/`.
 
-#### ZHA Scenes: Wake up
+#### Scenic-ZHA: Wake Up
 
 Fades one or more off rooms simultaneously through a Hue-matched sunrise (`Nightlight` at raw
-brightness `2` → `Rest` at 14% → `Relax` at 40% → `Bright` at 80% → a final 20% lift into your chosen
-**Finish scene**: `Bright`, `Read`, `Cool bright` by default, `Concentrate`, `Energize`, or
-`Daylight bright`), played directly via `zha_scenes.activate_scene` without needing any of those scenes
-added to each room. Includes a direct wake-up time picker and an explicit **Turn off afterwards** toggle
-+ delay (with optional dashboard helper, `Starting brightness`, and `Only when someone is home` under
-**Advanced**), handles midnight wraparound, skips already-on rooms, and cancels automatically if you
+brightness `2` → `Rest` at 14% → `Relax` at 40% → `Bright` at 80% → a final lift into your chosen
+**Finish scene**: `Bright`, `Read`, `Cool bright`, `Concentrate`, `Energize` by default, or
+`Daylight bright`), played directly via `scenic_zha.activate_scene` without needing any of those scenes
+added to each room. Defaults to `07:00`, Monday–Friday, a `30 min` fade, and **Turn off afterwards** on
+(`60 min` delay; optional dashboard helpers, `Starting brightness`, and `Only when someone is home` live
+under **Advanced**). Handles midnight wraparound, skips already-on rooms, and cancels automatically if you
 switch off or change scenes mid-fade.
 
-[![Open your Home Assistant instance and show the blueprint import dialog with the ZHA Scenes: Wake up blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/wake_up.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with the Scenic-ZHA: Wake Up blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/wake_up.yaml)
 
-#### ZHA Scenes: Evening
+#### Scenic-ZHA: Evening Lights
 
 Turns currently-off rooms and **Switches / plugs (optional)** on at a configurable offset
-around sunset (optionally gated under **Advanced** on someone being home), and emits `evening/started`.
-Leave **Rooms** empty to control only switches or use it purely as an event source.
+around sunset (default `-1h`, `1800 s` / 30 min fade-in, gated by default under **Advanced** on someone
+being home), and emits `evening_lights/started`. Leave **Rooms** empty to control only switches or use it
+purely as an event source.
 
-[![Open your Home Assistant instance and show the blueprint import dialog with the ZHA Scenes: Evening blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/evening_lights.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with the Scenic-ZHA: Evening Lights blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/evening_lights.yaml)
 
-#### ZHA Scenes: Coming home
+#### Scenic-ZHA: Coming Home
 
 Turns currently-off rooms and **Switches / plugs (optional)** on when someone arrives
 home from your sunset offset through the night (with presence zone and transition under **Advanced**) and
-emits `evening/started`. Leave **Rooms** empty to control only switches or act as an event source.
-The Coming home automation has its own independent toggle on the Lights dashboard.
+emits `coming_home/started`. Leave **Rooms** empty to control only switches or act as an event source.
+The Coming Home automation has its own independent toggle on the Lights dashboard.
 
-[![Open your Home Assistant instance and show the blueprint import dialog with the ZHA Scenes: Coming home blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/coming_home.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with the Scenic-ZHA: Coming Home blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/coming_home.yaml)
 
-#### ZHA Scenes: Bedtime fade
+#### Scenic-ZHA: Bedtime
 
 Fades normal lights (or a group such as Whole House) off over a configurable duration so
 they finish turning off at your chosen **Bedtime** (starting **Fade-off duration** earlier), turns off any
 currently-on **Switches / plugs (optional)** right at Bedtime once the fade finishes (before
-`goodnight/lights_off`), and switches currently-on nightlight rooms to your chosen **Nightlight scene**
+`bedtime/lights_off`), and switches currently-on nightlight rooms to your chosen **Nightlight scene**
 (default `Nightlight`), optionally fading them off after **Nightlight time** when **Turn off nightlight
 rooms afterwards** is on (and only if they are still on that scene), or leaving them on when toggled off. Runs on
 schedule on selected nights (times before `05:00` count toward the previous evening's weekday, so `00:30`
 Saturday matches Friday night; emits `reason: schedule`), with fade/hold durations, presence gating, and an optional **Bedtime helper**
 under **Advanced**.
 
-[![Open your Home Assistant instance and show the blueprint import dialog with the ZHA Scenes: Bedtime fade blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/bedtime.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with the Scenic-ZHA: Bedtime blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/bedtime.yaml)
 
-#### ZHA Scenes: Leaving home
+#### Scenic-ZHA: Leaving Home
 
 Waits a short delay after everyone leaves the presence zone, turns off selected lights and any currently-on
-**Switches / plugs (optional)**, and emits a `leaving` routine event so other automations can switch off too
-(`Presence zone` and `Transition` live under **Advanced**).
+**Switches / plugs (optional)** (default `5 s` fade-off), and emits a `leaving_home` routine event so
+other automations can switch off too (`Presence zone` and `Transition` live under **Advanced**).
 
-[![Open your Home Assistant instance and show the blueprint import dialog with the ZHA Scenes: Leaving home blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/leaving_home.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with the Scenic-ZHA: Leaving Home blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/leaving_home.yaml)
 
-#### ZHA Scenes: Away presence
+#### Scenic-ZHA: Away
 
 After the home has been empty for the delay after leaving during the evening window,
 rotates **one room at a time** at random intervals to simulate presence while saving power,
 resumes after Home Assistant restarts, leaves the lit room on if someone comes home, and fades
-everything off at **Stop time** (**Scene**, `+1h` sunset offset, `23:00` **Stop time**, `10 min` delay
-after leaving, rotation intervals, Stop-time helper, and presence zone live under **Advanced**).
+everything off at **Stop time** (**Scene**, `0` sunset offset, `23:00` **Stop time**, `10 min` delay
+after leaving, `20–60 min` rotation intervals, Stop-time helper, and presence zone live under **Advanced**).
 
-[![Open your Home Assistant instance and show the blueprint import dialog with the ZHA Scenes: Away presence blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/zha-scenes/blob/main/blueprints/automation/zha_scenes/away.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with the Scenic-ZHA: Away blueprint.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/away.yaml)
 
 ### Routine events
 
 For smart plugs and accent switches, the simplest option is the **Switches / plugs (optional)** picker under
-**Advanced** on **ZHA Scenes: Evening**, **ZHA Scenes: Coming home**, **ZHA Scenes: Leaving home**, and **ZHA Scenes: Bedtime fade**.
+**Advanced** on **Scenic-ZHA: Evening Lights**, **Scenic-ZHA: Coming Home**, **Scenic-ZHA: Leaving Home**, and **Scenic-ZHA: Bedtime**.
 
 For any other follow-up automation, all six routine blueprints provide a **Start event** selector under
-**Advanced** — and **ZHA Scenes: Wake up**, **ZHA Scenes: Bedtime fade**, and **ZHA Scenes: Away presence**
+**Advanced** — and **Scenic-ZHA: Wake Up**, **Scenic-ZHA: Bedtime**, and **Scenic-ZHA: Away**
 also provide an **End event** selector — with three options:
 
 - **Off** (default): no extra custom event is fired.
 - **Auto**: fires `<automation_name>_started` / `<automation_name>_ended` derived
-  from the automation's name (for example `evening_started` or `bedtime_fade_ended`).
+  from the automation's name (for example `evening_lights_started` or `bedtime_ended`).
 - **Custom name**: type any lowercase slug (`[a-z0-9][a-z0-9_]*`, max 64 characters; reserved Home
-  Assistant event names are rejected by `zha_scenes.fire_routine_event`).
+  Assistant event names are rejected by `scenic_zha.fire_routine_event`).
 
-`zha_scenes.fire_routine_event` is admin-only, like Home Assistant's own event firing. Automations,
+`scenic_zha.fire_routine_event` is admin-only, like Home Assistant's own event firing. Automations,
 including these blueprints, are fine, but a script run by a non-admin user that calls it is refused.
 
 Each custom event carries `{ source, automation, phase, reason }` in `event_data`. Under the hood, every
-routine blueprint also continues firing internal `zha_scenes_routine` bus events (`routine`, `phase`,
+routine blueprint also continues firing internal `scenic_zha_routine` bus events (`routine`, `phase`,
 `reason`, `source`, `zones`).
 
 #### Example: linking a smart plug or accent lamp
 
-Enable **Auto** for **Start event** on your *Evening* automation (producing
-`evening_started`) and for **End event** on *Bedtime fade* (`bedtime_fade_ended`), plus **Start event**
-on *Leaving home* (`leaving_home_started`), then listen for those events:
+Enable **Auto** for **Start event** on your *Evening Lights* automation (producing
+`evening_lights_started`) and for **End event** on *Bedtime* (`bedtime_ended`), plus **Start event**
+on *Leaving Home* (`leaving_home_started`), then listen for those events:
 
 ```yaml
 alias: Accent plug follows lighting routines
 triggers:
   - trigger: event
-    event_type: evening_started
+    event_type: evening_lights_started
     id: turn_on
   - trigger: event
-    event_type: bedtime_fade_ended
+    event_type: bedtime_ended
     id: turn_off
   - trigger: event
     event_type: leaving_home_started
@@ -396,12 +418,12 @@ actions:
 
 ## How it works
 
-[DEVELOPMENT.md](https://github.com/Picardas/zha-scenes/blob/main/DEVELOPMENT.md) explains the Zigbee
+[DEVELOPMENT.md](https://github.com/Picardas/scenic-zha/blob/main/DEVELOPMENT.md) explains the Zigbee
 commands, the design and how to run the tests. Inspired by
 [hass-scene_presets](https://github.com/Hypfer/hass-scene_presets) (Apache-2.0), which also provided the
 expanded Hue gallery palette presets.
 
 ## License
 
-[Apache-2.0](https://github.com/Picardas/zha-scenes/blob/main/LICENSE). ZHA Scenes is an independent
+[Apache-2.0](https://github.com/Picardas/scenic-zha/blob/main/LICENSE). Scenic-ZHA is an independent
 project, not affiliated with Signify or Philips Hue.
