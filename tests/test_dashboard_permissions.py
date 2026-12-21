@@ -84,7 +84,7 @@ async def test_claim_dashboard_requires_admin(
     "msg",
     [
         {"type": f"{DOMAIN}/set_room_order", "order": []},
-        {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": {"order": [], "hidden": []}},
+        {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": {"order": []}},
         {"type": f"{DOMAIN}/set_zone_scenes", "zone_id": ZONE_ID, "scenes": ["relax"]},
         {
             "type": f"{DOMAIN}/save_effect_settings",
@@ -188,47 +188,43 @@ async def test_set_scenes_error_codes(loaded: MockConfigEntry, ws_clients: dict[
 
     # Unknown zone -> not_found.
     assert (
-        await _code(
-            admin, "set_scenes", zone_id="999999", scenes={"order": ["relax"], "hidden": []}
-        )
+        await _code(admin, "set_scenes", zone_id="999999", scenes={"order": ["relax"]})
         == websocket_api.ERR_NOT_FOUND
     )
 
-    # Unknown scene in order or hidden -> unknown_scene.
-    for bad_layout in (
-        {"order": ["does_not_exist"], "hidden": []},
-        {"order": ["relax"], "hidden": ["does_not_exist"]},
-    ):
-        assert (
-            await _code(admin, "set_scenes", zone_id=ZONE_ID, scenes=bad_layout)
-            == ERR_UNKNOWN_SCENE
-        )
-
-    # Invalid format caught by schema (empty zone_id and non-list order).
+    # Unknown scene in order -> unknown_scene.
     assert (
-        await _code(admin, "set_scenes", zone_id="", scenes={"order": [], "hidden": []})
+        await _code(admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": ["does_not_exist"]})
+        == ERR_UNKNOWN_SCENE
+    )
+
+    # Invalid format caught by schema (empty zone_id, non-list order, removed hidden key).
+    assert (
+        await _code(admin, "set_scenes", zone_id="", scenes={"order": []})
         == websocket_api.ERR_INVALID_FORMAT
     )
     assert (
-        await _code(admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": "relax", "hidden": []})
+        await _code(admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": "relax"})
+        == websocket_api.ERR_INVALID_FORMAT
+    )
+    assert (
+        await _code(admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": ["relax"], "hidden": []})
         == websocket_api.ERR_INVALID_FORMAT
     )
 
     # Too many layouts blocks adding a new zone layout, while updating one still works.
     manager = loaded.runtime_data
     # Deliberate filler entry so MAX_LAYOUTS=1 hits capacity before ZONE_ID is added.
-    manager.set_dashboard_layout("other_zone", {"order": [], "hidden": []})
+    manager.set_dashboard_layout("other_zone", {"order": []})
     with patch("custom_components.scenic_zha.dashboard.MAX_LAYOUTS", 1):
         assert (
-            await _code(
-                admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": ["relax"], "hidden": []}
-            )
+            await _code(admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": ["relax"]})
             == ERR_TOO_MANY
         )
 
         manager.set_dashboard_layout("other_zone", None)
-        manager.set_dashboard_layout(ZONE_ID, {"order": ["bright"], "hidden": []})
-        await _ok(admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": ["relax"], "hidden": []})
+        manager.set_dashboard_layout(ZONE_ID, {"order": ["bright"]})
+        await _ok(admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": ["relax"]})
 
 
 async def test_set_automations_requires_admin_and_validates_schema(
@@ -300,7 +296,7 @@ async def test_commands_return_not_loaded_when_entry_unloaded(
         {"type": f"{DOMAIN}/subscribe"},
         {"type": f"{DOMAIN}/ui_options"},
         {"type": f"{DOMAIN}/claim_dashboard"},
-        {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": {"order": [], "hidden": []}},
+        {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": {"order": []}},
         {"type": f"{DOMAIN}/set_automations", "automations": []},
         {"type": f"{DOMAIN}/set_room_order", "order": []},
         {"type": f"{DOMAIN}/set_zone_scenes", "zone_id": ZONE_ID, "scenes": ["relax"]},

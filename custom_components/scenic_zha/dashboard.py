@@ -183,7 +183,6 @@ SCENE_IDS = vol.All(
 )
 SCENE_LAYOUT = {
     vol.Required("order"): SCENE_IDS,
-    vol.Required("hidden"): SCENE_IDS,
 }
 
 
@@ -705,9 +704,7 @@ def websocket_set_scenes(
     zone_id = zone.zone_id
     raw_scenes: dict[str, list[str]] = msg["scenes"]
     valid_keys = {scene.key for scene in manager.zone_ordered_scenes(zone)}
-    if any(
-        scene_id not in valid_keys for scene_id in (*raw_scenes["order"], *raw_scenes["hidden"])
-    ):
+    if any(scene_id not in valid_keys for scene_id in raw_scenes["order"]):
         connection.send_error(msg["id"], ERR_UNKNOWN_SCENE, "Unknown scene for this zone")
         return
     if zone_id not in manager.dashboard_layouts and len(manager.dashboard_layouts) >= MAX_LAYOUTS:

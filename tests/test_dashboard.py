@@ -778,7 +778,7 @@ async def test_subscribe_initial_and_live_updates(
             assert initial["smart_slots"][ZONE_ID]["natural_light"]["slot_label"] == "Energize"
             assert len(initial["smart_slots"][ZONE_ID]["natural_light"]["rgb_colors"]) == 1
 
-            # 1. set_scenes dedupes and ignores a `more` field (today's card still sends it).
+            # 1. set_scenes dedupes order.
             call_ws(
                 hass,
                 dashboard.websocket_set_scenes,
@@ -786,14 +786,12 @@ async def test_subscribe_initial_and_live_updates(
                     "zone_id": ZONE_ID,
                     "scenes": {
                         "order": ["bright", "relax", "custom:a", "relax"],
-                        "hidden": ["read", "read"],
                     },
                 },
             )
             assert len(await ws_pushed(hass, sub)) == 2
             assert ws_events(sub)[-1]["layouts"][ZONE_ID] == {
                 "order": ["bright", "relax", "custom:a"],
-                "hidden": ["read"],
             }
 
             # 2. Removing custom:b from library triggers push & omits stale scene key cleanly.
@@ -801,7 +799,6 @@ async def test_subscribe_initial_and_live_updates(
             assert len(await ws_pushed(hass, sub)) == 3
             assert ws_events(sub)[-1]["layouts"][ZONE_ID] == {
                 "order": ["bright", "relax", "custom:a"],
-                "hidden": ["read"],
             }
 
             # 3. Smart slot change triggers push with updated active slot; signals that arrive
@@ -824,11 +821,10 @@ async def test_subscribe_initial_and_live_updates(
             call_ws(
                 hass,
                 dashboard.websocket_set_scenes,
-                {"zone_id": ZONE_ID, "scenes": {"order": ["relax"], "hidden": []}},
+                {"zone_id": ZONE_ID, "scenes": {"order": ["relax"]}},
             )
             assert (await ws_pushed(hass, sub))[-1]["layouts"][ZONE_ID] == {
                 "order": ["relax"],
-                "hidden": [],
             }
 
             entry.runtime_data.set_dashboard_layout(ZONE_ID, None)
@@ -850,7 +846,7 @@ async def test_subscribe_initial_and_live_updates(
         # 6. Unsubscribe cleans up all listeners.
         count_after_unsub = len(ws_events(sub))
         async_dispatcher_send(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), None)
-        entry.runtime_data.set_dashboard_layout(ZONE_ID, {"order": ["relax"], "hidden": []})
+        entry.runtime_data.set_dashboard_layout(ZONE_ID, {"order": ["relax"]})
         assert len(ws_events(sub)) == count_after_unsub
 
 
@@ -1076,8 +1072,8 @@ async def test_dashboard_store_roundtrip_and_pruning(
             STORE_KEY_DASHBOARD: {
                 "added": True,
                 "layouts": {
-                    ZONE_ID: {"order": ["relax", 123, "relax"], "hidden": ["read"]},
-                    "deleted_zone": {"order": ["relax"], "hidden": []},
+                    ZONE_ID: {"order": ["relax", 123, "relax"]},
+                    "deleted_zone": {"order": ["relax"]},
                     "bad_type": "not-a-dict",
                 },
                 "room_order": [ZONE_ID, "deleted_zone", 5, ZONE_ID],
@@ -1093,7 +1089,7 @@ async def test_dashboard_store_roundtrip_and_pruning(
     assert "custom:bad" not in manager.palettes
     assert "Skipping malformed stored palette entry" in caplog.text
     assert manager.dashboard_added is True
-    assert manager.dashboard_layouts == {ZONE_ID: {"order": ["relax"], "hidden": ["read"]}}
+    assert manager.dashboard_layouts == {ZONE_ID: {"order": ["relax"]}}
     assert manager.room_order == (ZONE_ID,)
 
     # Save & reload preserves cleaned state.
@@ -1101,7 +1097,7 @@ async def test_dashboard_store_roundtrip_and_pruning(
     await hass.async_block_till_done()
     assert hass_storage[DOMAIN]["data"][STORE_KEY_DASHBOARD] == {
         "added": True,
-        "layouts": {ZONE_ID: {"order": ["relax"], "hidden": ["read"]}},
+        "layouts": {ZONE_ID: {"order": ["relax"]}},
         "room_order": [ZONE_ID],
     }
 
@@ -1125,10 +1121,12 @@ def test_parse_dashboard_store_malformed_inputs() -> None:
         {
             "added": True,
             "layouts": {
-                ZONE_ID: {"order": "bad", "hidden": []},
+                ZONE_ID: {"order": "bad"},
             },
         },
         {ZONE_ID},
     ) == (True, {}, [])
     assert dashboard_store.sanitize_scene_layout("bad") is None
-    assert dashboard_store.sanitize_scene_layout({"order": [], "hidden": "bad"}) is None
+    assert dashboard_store.sanitize_scene_layout({"order": ["relax"], "hidden": ["read"]}) == {
+        "order": ["relax"]
+    }

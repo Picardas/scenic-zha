@@ -1414,9 +1414,9 @@
           .pp::before { content: ""; position: absolute; inset: -7px; border-radius: 50%; }
           .pp:active { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 1px 2px rgba(0, 0, 0, 0.2); }
           .run.dyn .pp { display: grid; }
-          :host([editing]) .t { cursor: grab; box-shadow: var(--face); }
-          :host([editing]) .name { bottom: 38px; right: 8px; display: block; white-space: nowrap; text-overflow: ellipsis; }
-          :host([editing]) .icon { top: auto; bottom: 8px; left: 8px; width: 22px; height: 22px; --mdc-icon-size: 22px; }
+          :host([editing]) .t { cursor: grab; box-shadow: var(--face); -webkit-touch-callout: none; }
+          :host(.dragging) .t { cursor: grabbing; scale: 1.04; box-shadow: var(--face), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
+          :host([editing]) .name { bottom: var(--edit-name-bottom, 38px); right: 8px; display: block; white-space: nowrap; text-overflow: ellipsis; }
           .now { display: none; position: absolute; left: 10px; right: 8px; bottom: 6px; font-size: 11px;
                  line-height: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
                  color: color-mix(in srgb, var(--primary-text-color) 80%, transparent); }
@@ -1424,7 +1424,7 @@
           .t.step .name { -webkit-line-clamp: 1; }
           :host([editing]) .chk, :host([editing]) .pp, :host([editing]) .now { display: none !important; }
           .t { container-type: inline-size; }
-          @container (max-width: 104px) { .name { font-size: 12px; } .now { font-size: 11px; } }
+          @container (max-width: 104px) { .name { font-size: 12px; line-height: 15px; --edit-name-bottom: 35px; } .now { font-size: 11px; } }
         </style>
         <div class="t" role="button" tabindex="0">
           <span class="gw"><ha-icon class="ghost"></ha-icon></span>
@@ -1596,13 +1596,14 @@
     };
     const drop = (ev) => {
       if (!drag || ev.pointerId !== drag.pointer) return;
-      const { el, timer, dragging, raf } = drag;
+      const { el, timer, dragging, raf, startIds } = drag;
       drag = null;
       clearTimeout(timer);
       cancelAnimationFrame(raf);
       el.classList.remove("dragging");
       el.style.transform = "";
-      if (dragging) moved(ids());
+      const after = ids();
+      if (dragging && after.some((id, i) => id !== startIds[i])) moved(after);
     };
     list.addEventListener("pointerdown", (ev) => {
       const el = active() && ev.button === 0 && items().find((item) => item.contains(ev.target));
@@ -1614,7 +1615,7 @@
       const at = el.getBoundingClientRect();
       drag = {
         el, pointer: ev.pointerId, x: ev.clientX, y: ev.clientY, from: [ev.clientX, ev.clientY],
-        grab: { x: ev.clientX - at.left, y: ev.clientY - at.top }, dragging: false,
+        grab: { x: ev.clientX - at.left, y: ev.clientY - at.top }, dragging: false, startIds: ids(),
         timer: touch && !handle ? setTimeout(pickUp, PICK_UP_MS) : null,
       };
     });
@@ -1662,7 +1663,7 @@
   // ---- Shared settings -----------------------------------------------------
 
   // Shared across every dashboard via `scenic_zha/subscribe`:
-  //   layouts:     { "<zone_id>": { order: [...], hidden: [...], more?: [...] } }
+  //   layouts:     { "<zone_id>": { order: [...] } }
   //   smart_slots: { "<zone_id>": { "<smart_key>": { slot_key, slot_label, rgb_colors } } }
   //   zone_scenes: { "<zone_id>": [ { key, kind, name, icon, ... }, ... ] }
   //   automations: [ { entity_id, controls: [...], helpers: [...], config_id? }, ... ]
@@ -1860,17 +1861,15 @@
   function defaultSceneOrder(all) {
     const front = DEFAULT_FRONT_SCENES.filter((id) => all.includes(id));
     const rest = all.filter((id) => !front.includes(id));
-    return { order: [...front, ...rest], hidden: [] };
+    return { order: [...front, ...rest] };
   }
 
   function sceneOrder(all, saved, fallback) {
     const s = saved || fallback || defaultSceneOrder(all);
     const savedOrder = Array.isArray(s.order) ? s.order : [];
-    const savedHidden = Array.isArray(s.hidden) ? s.hidden : [];
     const unseen = all.filter((id) => !savedOrder.includes(id));
     const order = [...savedOrder.filter((id) => all.includes(id)), ...unseen];
-    const hidden = savedHidden.filter((id) => all.includes(id));
-    return { order, hidden };
+    return { order };
   }
 
   // The pencil's label: your own scenes (and effects, which only change speed) change; built-ins open a copy.
@@ -1894,20 +1893,21 @@
     .strip::-webkit-scrollbar { display: none; }
     .strip.scrolls { cursor: grab; }
     .strip > * { min-width: 0; }
-    .strip > .off { opacity: 0.4; }
-    .strip > .dragging { z-index: 5; box-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.5); }
+    .strip > .dragging { z-index: 5; }
     /* Manage: small round buttons sitting on the tile, in the card's colour. */
-    .eb, .handle { position: absolute; z-index: 5; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; display: grid;
-                   place-items: center; --mdc-icon-size: 16px; cursor: pointer;
-                   background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color);
-                   box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.14);
-                   -webkit-tap-highlight-color: transparent; transition: translate 80ms, box-shadow 120ms; }
-    .eb:active, .handle:active { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 1px 2px rgba(0, 0, 0, 0.2); }
-    .eye { top: 5px; left: 5px; }
+    .eb { position: absolute; z-index: 5; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; display: grid;
+          place-items: center; --mdc-icon-size: 16px; cursor: pointer;
+          background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color);
+          box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.14);
+          -webkit-tap-highlight-color: transparent; transition: translate 80ms, box-shadow 120ms; }
+    .eb:active { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 1px 2px rgba(0, 0, 0, 0.2); }
     .rm { top: 5px; right: 5px; }
-    .pen { top: 5px; right: 37px; }
-    .handle { right: 5px; bottom: 5px; --mdc-icon-size: 18px; color: var(--secondary-text-color); cursor: grab; touch-action: none; }
-    .eb::before, .handle::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+    .pen { right: 5px; bottom: 5px; }
+    .eb::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+    .handle { position: absolute; z-index: 4; left: 7px; bottom: 7px; width: 24px; height: 24px; display: grid;
+              place-items: center; color: var(--primary-text-color); opacity: 0.55; cursor: grab; }
+    .handle svg { display: block; width: 16px; height: 16px; }
+    .strip > .dragging .handle { cursor: grabbing; }
     .strip { -webkit-tap-highlight-color: transparent; }
     /* Add: an empty slot, set into the page where a new button would go. */
     .add { display: grid; place-items: center; align-content: center; gap: 4px; padding: 0; font: inherit; font-size: 13px; font-weight: 500;
@@ -1993,7 +1993,6 @@
       Object.assign(this, { holder, zoneId: String(zoneId), roomName, selectEntityId, roomLight, dynamicSwitch, target, admin });
       this.tiles = [];
       this.editing = false;
-      this._layout = { order: [], hidden: [] };
       this.grid = document.createElement("div");
       this.grid.className = "strip";
       freeScroll(this.grid, { skip: () => this.editing });
@@ -2006,12 +2005,12 @@
         this.grid,
         () => [...this.grid.querySelectorAll(":scope > :not(.add)")],
         () => this.editing,
-        (order) => setScenes(this.holder._hass, this.zoneId, { order, hidden: this._layout.hidden }),
-        { handle: ".handle", autoScroll: true },
+        (order) => setScenes(this.holder._hass, this.zoneId, { order }),
+        { autoScroll: true },
       );
     }
 
-    // Manage: hidden scenes show dimmed, each tile gets its controls, and a "+" tile ends the strip.
+    // Manage: each tile gets its controls and drag grip, and a "+" tile ends the strip.
     setEditing(on) {
       this.editing = on;
       this.grid.toggleAttribute("managing", on);
@@ -2019,23 +2018,24 @@
       if (this._last) this.sync(...this._last);
     }
 
-    _controls(scene, off) {
+    _controls(scene) {
       const { _hass: hass } = this.holder;
       const control = (cls, icon, label, fn) => {
-        const el = document.createElement(fn ? "button" : "span");
-        el.className = fn ? `eb ${cls}` : cls;
+        const el = document.createElement("button");
+        el.className = `eb ${cls}`;
         el.innerHTML = `<ha-icon icon="mdi:${icon}"></ha-icon>`;
         el.title = label;
         el.setAttribute("aria-label", label);
-        if (fn) onActivate(el, fn);
+        onActivate(el, fn);
         return el;
       };
+      const handle = document.createElement("span");
+      handle.className = "handle";
+      handle.title = "Hold and drag to move";
+      handle.setAttribute("aria-hidden", "true");
+      handle.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg>`;
       const saved = scene.kind === "saved";
       return [
-        control("eye", off ? "eye-off-outline" : "eye-outline", `${off ? "Show" : "Hide"} ${scene.name}`, () => {
-          const { order, hidden } = this._layout;
-          setScenes(hass, this.zoneId, { order, hidden: off ? hidden.filter((id) => id !== scene.key) : [...hidden, scene.key] });
-        }),
         control("pen", "pencil-outline", editSceneLabel(scene), () => openSceneEditor(hass, { zone_id: this.zoneId, name: this.roomName }, { scene })),
         control("rm", "close", `${saved ? "Delete" : "Remove"} ${scene.name}`, async () => {
           const ask = saved ? `Delete ${scene.name}?` : `Remove ${scene.name} From ${this.roomName}?`;
@@ -2046,7 +2046,7 @@
             : { type: `${DOMAIN}/set_zone_scenes`, zone_id: this.zoneId, scenes: roomSceneKeys(this.zoneId).filter((key) => key !== scene.key) },
           ).catch((err) => toast(errText(err)));
         }),
-        control("handle", "drag", "Drag To Move"),
+        handle,
       ];
     }
 
@@ -2084,16 +2084,13 @@
         }
         return tile;
       });
-      // Hidden scenes are left out, unless managing.
-      const { order, hidden } = (this._layout = sceneOrder(this.tiles.map((t) => t.id), layout));
+      const { order } = sceneOrder(this.tiles.map((t) => t.id), layout);
       const cards = new Map(this.tiles.map((t) => [t.id, t.card]));
-      for (const { id, card } of this.tiles) {
-        const off = this.editing && hidden.includes(id);
+      for (const { card } of this.tiles) {
         card.toggleAttribute("editing", this.editing);
-        card.classList.toggle("off", off);
-        card.replaceChildren(...(this.editing ? this._controls(card.scene, off) : []));
+        card.replaceChildren(...(this.editing ? this._controls(card.scene) : []));
       }
-      const shown = order.filter((id) => this.editing || !hidden.includes(id)).map((id) => cards.get(id));
+      const shown = order.map((id) => cards.get(id));
       if (this.editing) shown.push(this.add);
       if (shown.length !== this.count || shown.some((el, i) => el !== this.grid.children[i])) {
         this.grid.replaceChildren(...shown);
@@ -4945,7 +4942,7 @@
   if (globalThis.__scenicZhaTest) {
     Object.assign(globalThis.__scenicZhaTest, {
       rgbToHsv, hsvToRgb, shownColour, sceneLook, effectStops, controlWidgetKind, setAutomations, SceneEditor,
-      createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, roomForLight, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
+      createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, roomForLight, sceneOrder, sortable, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
     });
   }
 })();

@@ -285,7 +285,7 @@ async def test_save_edit_delete_smart_scene_lifecycle(
     manager: ScenicZhaManager = loaded.runtime_data
     manager.set_dashboard_layout(
         ZONE_ID,
-        {"order": ["relax", "bright"], "hidden": ["read"]},
+        {"order": ["relax", "bright"]},
     )
 
     admin = ws_clients["admin"]
@@ -311,7 +311,6 @@ async def test_save_edit_delete_smart_scene_lifecycle(
     assert scene_key in manager.zones[ZONE_ID].smart_scenes
     assert manager.dashboard_layouts[ZONE_ID] == {
         "order": ["relax", "bright", scene_key],
-        "hidden": ["read"],
     }
 
     scene_entity_id = entity_registry.async_get_entity_id(
@@ -358,7 +357,7 @@ async def test_delete_active_custom_smart_scene_stops_runner_and_clears_zone(
     """Deleting an active custom smart scene stops its runner, clears zone, layout and entity."""
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
     manager: ScenicZhaManager = loaded.runtime_data
-    manager.set_dashboard_layout(ZONE_ID, {"order": ["relax"], "hidden": []})
+    manager.set_dashboard_layout(ZONE_ID, {"order": ["relax"]})
     admin = ws_clients["admin"]
     reader = ws_clients["reader"]
 

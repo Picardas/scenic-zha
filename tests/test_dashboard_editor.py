@@ -116,9 +116,7 @@ async def test_save_copy_replaces_original(
     """A copy saved with `replaces` takes the built-in's place in this room only."""
     manager = loaded.runtime_data
     zone = manager.zones[ZONE_ID]
-    manager.set_dashboard_layout(
-        ZONE_ID, {"order": ["relax", "bright", "read"], "hidden": ["bright"]}
-    )
+    manager.set_dashboard_layout(ZONE_ID, {"order": ["relax", "bright", "read"]})
     other = ZoneConfig(group_id=None, entity_id="light.lamp_02", ieee=lamp(2).ieee)
     other.standard_scenes = ["bright"]
     manager.zones[other.zone_id] = other
@@ -135,7 +133,6 @@ async def test_save_copy_replaces_original(
     )["palette_id"]
     assert manager.dashboard_layouts[ZONE_ID] == {
         "order": ["relax", copy_id, "read"],
-        "hidden": [copy_id],
     }
     assert "bright" not in zone.standard_scenes
     assert copy_id in zone.palettes
@@ -188,13 +185,12 @@ async def test_save_palette_create_no_reload_updates_options_layout_entities_and
     persisted_zone = loaded.options[CONF_ZONES][0]
     assert palette_id in persisted_zone["palettes"]
 
-    # The first add creates a layout from the room's order, with the new scene last and visible.
+    # The first add creates a layout from the room's order, with the new scene last.
     layout = manager.dashboard_layouts[ZONE_ID]
     assert layout["order"][-1] == palette_id
     assert set(layout["order"]) == {
         scene.key for scene in manager.zone_ordered_scenes(manager.zones[ZONE_ID])
     }
-    assert layout["hidden"] == []
 
     # Scene entity created live without reload.
     scene_entity_id = entity_registry.async_get_entity_id(
@@ -649,7 +645,7 @@ async def test_save_captured_scene_create_rename_and_replace(
     admin, reader = ws_clients["admin"], ws_clients["reader"]
     manager = loaded.runtime_data
     zone = manager.zones[ZONE_ID]
-    manager.set_dashboard_layout(ZONE_ID, {"order": ["relax"], "hidden": []})
+    manager.set_dashboard_layout(ZONE_ID, {"order": ["relax"]})
     await _ok(reader, "subscribe")
     await reader.receive_json()
 
@@ -1304,7 +1300,7 @@ async def test_set_zone_scenes_updates_ha_entities_select_layout_and_lamps(
     assert manager.zone_record(ZONE_ID).active_key == "dimmed"
     manager.set_dashboard_layout(
         ZONE_ID,
-        {"order": ["relax", "dimmed", "bright"], "hidden": ["read"]},
+        {"order": ["relax", "dimmed", "bright"]},
     )
     await ws_drain(reader)
     transport.clear()
@@ -1333,7 +1329,6 @@ async def test_set_zone_scenes_updates_ha_entities_select_layout_and_lamps(
     assert manager.zone_record(ZONE_ID).active_key is None
     assert manager.dashboard_layouts[ZONE_ID] == {
         "order": ["bright", "natural_light", "candle", "savanna_sunset"],
-        "hidden": [],
     }
 
     assert shared.effects == ["candle"]

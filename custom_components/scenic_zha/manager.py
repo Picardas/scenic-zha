@@ -87,7 +87,7 @@ from .const import (
 from .dashboard_store import (
     AUTOMATION_CONTROL_DOMAINS,
     AUTOMATION_ENTITY_DOMAINS,
-    append_visible_to_layout,
+    append_to_layout,
     drop_from_layout,
     parse_dashboard_automations,
     parse_dashboard_store,
@@ -693,12 +693,11 @@ class ScenicZhaManager:
 
     @callback
     def _append_to_layout(self, zone: ZoneConfig, key: str) -> None:
-        """Append `key` visibly to a zone's layout, first creating one from the zone's order."""
+        """Append `key` to a zone's layout, first creating one from the zone's order."""
         layout = self._dashboard_layouts.get(zone.zone_id) or {
             "order": [item.key for item in self.zone_ordered_scenes(zone)],
-            "hidden": [],
         }
-        self._dashboard_layouts[zone.zone_id] = append_visible_to_layout(layout, key)
+        self._dashboard_layouts[zone.zone_id] = append_to_layout(layout, key)
         self._schedule_save()
 
     @callback
@@ -736,10 +735,7 @@ class ScenicZhaManager:
                 order = [item for item in layout["order"] if item != key]
                 if replaces in order:
                     order[order.index(replaces)] = key
-                hidden = [item for item in layout["hidden"] if item not in (key, replaces)]
-                if replaces in layout["hidden"]:
-                    hidden.append(key)
-                self._dashboard_layouts[zone_id] = {"order": order, "hidden": hidden}
+                self._dashboard_layouts[zone_id] = {"order": order}
                 original_attr = next(
                     name for name in get_args(_SceneAttr) if replaces in getattr(zone, name)
                 )

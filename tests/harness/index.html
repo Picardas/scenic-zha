@@ -720,8 +720,6 @@
       if (!layout) return;
       window.sharedData.layouts[String(zoneId)] = {
         order: (layout.order || []).filter((k) => k !== sceneKey),
-        hidden: (layout.hidden || []).filter((k) => k !== sceneKey),
-        ...(Array.isArray(layout.more) ? { more: layout.more.filter((k) => k !== sceneKey) } : {}),
       };
     };
     const captureZoneLights = (zone) => {
@@ -882,22 +880,10 @@
           const layout = window.sharedData.layouts[String(zone.zone_id)];
           if (layout) {
             const valid = new Set(zone.scenes.map((s) => s.key));
-            const hidden = (layout.hidden || []).filter((k) => valid.has(k));
             const baseOrder = (layout.order || []).filter((k) => valid.has(k));
-            const more = Array.isArray(layout.more) ? layout.more.filter((k) => valid.has(k)) : null;
             const added = zone.scenes.map((s) => s.key).filter((k) => !baseOrder.includes(k));
-            let order;
-            if (more) {
-              const moreSet = new Set(more);
-              const front = baseOrder.filter((k) => !moreSet.has(k));
-              order = [...front, ...added, ...more];
-            } else {
-              order = [...baseOrder, ...added];
-            }
             window.sharedData.layouts[String(zone.zone_id)] = {
-              order,
-              hidden,
-              ...(more ? { more } : {}),
+              order: [...baseOrder, ...added],
             };
           }
           const sel = zone.select_entity_id ? states[zone.select_entity_id] : null;
@@ -1009,9 +995,9 @@
           if (!zone) throw { code: "not_found", message: "Room not found" };
           if (msg.scenes) {
             const valid = new Set(zone.scenes.map((s) => s.key));
-            const keys = [...(msg.scenes.order || []), ...(msg.scenes.hidden || []), ...(msg.scenes.more || [])];
+            const keys = msg.scenes.order || [];
             if (keys.some((k) => !valid.has(k))) throw { code: "unknown_scene", message: "Scene not found" };
-            window.sharedData.layouts[msg.zone_id] = msg.scenes;
+            window.sharedData.layouts[msg.zone_id] = { order: [...keys] };
           } else {
             delete window.sharedData.layouts[msg.zone_id];
           }

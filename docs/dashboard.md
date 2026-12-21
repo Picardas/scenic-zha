@@ -18,7 +18,7 @@ Deleting the sidebar dashboard keeps it deleted; use **Configure > Add Lights Da
 
 Only administrators see the edit pencils; everyone else can use the dashboard normally.
 
-- **Manage scenes (room pencil):** Drag tiles to reorder, toggle visibility with the eye icon, edit with the pencil, or remove/delete with the cross (a built-in scene opens as a copy replacing the original in that room; a built-in effect opens its per-room speed). Tap **+** to add library scenes or create **New Dynamic**, **New Static**, **New 24hr**, **New Effect**, or **Save Current Lights** with live preview. Saved scenes also support **Update To Current Lights**. Scenes used by a switch or routine cannot be removed, deleted or renamed.
+- **Manage scenes (room pencil):** Drag tiles to reorder (press and hold on touch screens), edit with the bottom-right pencil, or remove/delete with the top-right cross (a built-in scene opens as a copy replacing the original in that room; a built-in effect opens its per-room speed). Tap **+** to add library scenes or create **New Dynamic**, **New Static**, **New 24hr**, **New Effect**, or **Save Current Lights** with live preview. Saved scenes also support **Update To Current Lights**. Scenes used by a switch or routine cannot be removed, deleted or renamed.
 - **Edit overview (overview pencil):** Reorder rooms for everyone, and link automations or scripts (plus extra helpers) into the **Automations** section. Dimmer Switch and Tap Dial automations are excluded here because they appear under their room's **Accessories**.
 
 ## Light card for any dashboard

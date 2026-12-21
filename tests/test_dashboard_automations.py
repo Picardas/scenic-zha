@@ -329,12 +329,12 @@ async def test_dashboard_automations_storage_roundtrip_and_omission(
 
     # With a layout present and automations cleared, the "automations" key is omitted.
     manager = entry.runtime_data
-    manager.set_dashboard_layout(ZONE_ID, {"order": ["relax"], "hidden": []})
+    manager.set_dashboard_layout(ZONE_ID, {"order": ["relax"]})
     manager.set_dashboard_automations([])
     await manager.async_save()
     assert hass_storage[DOMAIN]["data"][STORE_KEY_DASHBOARD] == {
         "added": False,
-        "layouts": {ZONE_ID: {"order": ["relax"], "hidden": []}},
+        "layouts": {ZONE_ID: {"order": ["relax"]}},
     }
     assert "automations" not in hass_storage[DOMAIN]["data"][STORE_KEY_DASHBOARD]
 

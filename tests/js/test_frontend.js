@@ -416,6 +416,125 @@ test("attachScrollButtons hides when content fits and scrolls/disables at edges"
   }
 });
 
+// ---- Scene order and drag-to-reorder ----------------------------------------------
+
+test("sceneOrder orders saved keys, appends unseen keys, drops missing keys, and omits hidden", () => {
+  const result = T.sceneOrder(
+    ["bright", "relax", "read", "candle"],
+    { order: ["read", "gone", "bright"], hidden: ["relax"] },
+  );
+  equal(result, { order: ["read", "bright", "relax", "candle"] }, "normalized order");
+  check(!("hidden" in result), "hidden omitted");
+  equal(Object.keys(result), ["order"], "only order key returned");
+
+  const fallback = T.sceneOrder(["candle", "relax", "natural_light"], null);
+  equal(fallback, { order: ["natural_light", "relax", "candle"] }, "default order");
+  check(!("hidden" in fallback), "default omits hidden");
+});
+
+test("sortable without handle uses touch hold delay, cancels on swipe, skips buttons, and only fires moved on change", () => {
+  const prevSetTimeout = globalThis.setTimeout;
+  const prevClearTimeout = globalThis.clearTimeout;
+  const prevRAF = globalThis.requestAnimationFrame;
+  const prevCAF = globalThis.cancelAnimationFrame;
+
+  let nextTimer = 1;
+  const timers = new Map();
+  globalThis.setTimeout = (fn, ms) => {
+    const id = nextTimer++;
+    timers.set(id, { fn, ms });
+    return id;
+  };
+  globalThis.clearTimeout = (id) => timers.delete(id);
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+
+  try {
+    const listHandlers = {};
+    const order = [];
+    const movedCalls = [];
+    const makeItem = (id, index) => {
+      const classes = new Set();
+      const item = {
+        dataset: { id },
+        style: {},
+        classList: {
+          add: (c) => classes.add(c),
+          remove: (c) => classes.delete(c),
+          contains: (c) => classes.has(c),
+        },
+        getBoundingClientRect: () => {
+          const i = order.indexOf(item);
+          return { left: i * 100, right: i * 100 + 90, top: 0, bottom: 88 };
+        },
+        before(node) {
+          const from = order.indexOf(node);
+          if (from >= 0) order.splice(from, 1);
+          order.splice(order.indexOf(item), 0, node);
+        },
+        after(node) {
+          const from = order.indexOf(node);
+          if (from >= 0) order.splice(from, 1);
+          order.splice(order.indexOf(item) + 1, 0, node);
+        },
+        contains: (t) => t === item || t?._parent === item,
+        closest: () => null,
+      };
+      return item;
+    };
+    const a = makeItem("a", 0);
+    const b = makeItem("b", 1);
+    order.push(a, b);
+    const list = {
+      scrollLeft: 0,
+      addEventListener(type, fn) { (listHandlers[type] ||= []).push(fn); },
+      removeEventListener(type, fn) { listHandlers[type] = (listHandlers[type] || []).filter((f) => f !== fn); },
+      setPointerCapture() {},
+      getBoundingClientRect: () => ({ left: 0, right: 300, top: 0, bottom: 100 }),
+    };
+    const fire = (type, ev) => (listHandlers[type] || []).forEach((fn) => fn(ev));
+    const sorter = T.sortable(list, () => [...order], () => true, (ids) => movedCalls.push(ids));
+    sorter.sync();
+
+    // 1. Touch waits for PICK_UP_MS; moving >= 6px before it fires cancels drag.
+    fire("pointerdown", { button: 0, pointerId: 1, pointerType: "touch", clientX: 20, clientY: 20, target: a });
+    check(timers.size === 1 && [...timers.values()][0].ms === 250, "touch schedules 250 ms hold");
+    check(sorter.isDragging() === false, "not dragging immediately on touch");
+    fire("pointermove", { pointerId: 1, clientX: 40, clientY: 20 });
+    check(timers.size === 0 && sorter.isDragging() === false, "swipe cancels hold timer");
+    fire("pointerup", { pointerId: 1 });
+    equal(movedCalls, [], "cancelled swipe does not fire moved");
+
+    // 2. Touch held for PICK_UP_MS lifts, reorders across sibling, and fires moved on drop.
+    fire("pointerdown", { button: 0, pointerId: 2, pointerType: "touch", clientX: 20, clientY: 20, target: a });
+    const [pending] = [...timers.values()];
+    pending.fn();
+    check(sorter.isDragging() === true && a.classList.contains("dragging"), "hold timer picks up item");
+    fire("pointermove", { pointerId: 2, clientX: 140, clientY: 20 });
+    equal(order.map((el) => el.dataset.id), ["b", "a"], "dragging over sibling reorders DOM");
+    fire("pointerup", { pointerId: 2 });
+    check(sorter.isDragging() === false && !a.classList.contains("dragging"), "drop clears dragging");
+    equal(movedCalls, [["b", "a"]], "drop fires moved when order changed");
+
+    // 3. Lifting and dropping in the same position does NOT fire moved.
+    fire("pointerdown", { button: 0, pointerId: 3, pointerType: "touch", clientX: 20, clientY: 20, target: b });
+    [...timers.values()][0].fn();
+    check(sorter.isDragging() === true, "picked up before no-op drop");
+    fire("pointerup", { pointerId: 3 });
+    equal(movedCalls, [["b", "a"]], "unchanged drop does not fire moved");
+
+    // 4. Pressing a <button> inside a tile does NOT start drag.
+    const btn = { _parent: b, closest: (sel) => (sel === "button" ? btn : null) };
+    fire("pointerdown", { button: 0, pointerId: 4, pointerType: "touch", clientX: 20, clientY: 20, target: btn });
+    check(timers.size === 0 && sorter.isDragging() === false, "button press does not schedule drag");
+  } finally {
+    globalThis.setTimeout = prevSetTimeout;
+    globalThis.clearTimeout = prevClearTimeout;
+    globalThis.requestAnimationFrame = prevRAF;
+    globalThis.cancelAnimationFrame = prevCAF;
+  }
+});
+
 // ---- Run ---------------------------------------------------------------------
 
 let failed = 0;

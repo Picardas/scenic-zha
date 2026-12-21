@@ -517,7 +517,8 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     `config.zones[].dynamic_switch_entity_id` (`switch.turn_on` / `turn_off`, state read from HA); on a light
     page it sends `set_playing` for that lamp. Tapping a scene on a light page sends `start_lamp_scene`.
   - `SceneStrip`: the scene strip (1 to 3 rows by scene count, drag-scroll with a mouse, free momentum scroll).
-    In Manage it adds drag to reorder, eye, pencil, cross and the Add tile. Section headers show desktop-only
+    In Manage it adds hold-and-drag reorder (with a borderless 6-dot grip), bottom-right pencil, top-right cross
+    and the Add tile. Section headers show desktop-only
     (`@media (hover: hover) and (pointer: fine)`) left/right scroll buttons for overflowing strips (`Scenes`,
     `Lights`, `Accessories`).
   - `scenic-zha-routine`: one linked automation or script. Enable or disable, its found helpers and
@@ -551,7 +552,7 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
 - **Harness:** open [`tests/harness/index.html`](tests/harness/index.html) (see Tests and checks) to run the dashboard
   against a mock `hass` without Home Assistant.
 - **Storage & options:** `.storage/scenic_zha` gains the additive `dashboard` key (`{"added": bool,
-  "layouts": {zone_id: {"order": [...], "hidden": [...]}}, "room_order"?: [zone_id]}`), pruned to live zones on load
+  "layouts": {zone_id: {"order": [...]}}, "room_order"?: [zone_id]}`), pruned to live zones on load
   and omitted when empty, `smart_scenes` storing up to 50 shared custom 24-hour smart scene schedules
   (`key`, `name`, `transition`, `slots`), and `custom_effects` storing up to 50 shared custom Hue effects
   (`EffectScene` records with `key`, `base`, `xy`/`mireds`, `brightness`, `speed`, `name`). Configure's **Add Lights Dashboard** is shown only when `added`
@@ -598,7 +599,7 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     cleared by `_after_dispatch` for every lamp of a room whose scene starts. `subscribe` carries
     `lamp_scenes` (`{entity_id: {zone_id, key, paused}}`) and re-sends on `SIGNAL_PLAYBACK_UPDATED` and on
     each room's activation and clear.
-  - `scenic_zha/set_scenes` (admin): stores normalized per-zone `{order, hidden}` tile layouts.
+  - `scenic_zha/set_scenes` (admin): stores normalized per-zone `{"order": [...]}` tile layouts.
   - `scenic_zha/library` (any authenticated user; optional `zone_id`): returns `palette_categories` (the 21
     Philips Hue Scene Gallery categories), `effect_categories` (the 5 Hue effect category tabs with ordered
     base keys), and the full `available_scene_options()` catalog in section order (`smart` -> `standard` ->
@@ -611,7 +612,7 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     and best-effort removing dropped stored scenes from lamps outside the lock (keeping standard scenes
     referenced by offered custom smart scenes). Scenes added to a room are also added to every room that
     shares one of its lamps (`zones_sharing_lamps`, one hop); removal stays per room. A new scene is always
-    appended visibly to the room's layout (`_append_to_layout`, which first creates a layout from the
+    appended to the room's layout (`_append_to_layout`, which first creates a layout from the
     room's order when there is none).
   - `scenic_zha/save_palette`, `scenic_zha/delete_palette`, `scenic_zha/save_custom_effect`,
     `scenic_zha/delete_custom_effect`, `scenic_zha/preview_effect`, `scenic_zha/save_smart_scene`,
@@ -622,7 +623,7 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     preservation, live active smart-scene and custom-effect refresh under zone locks, smart-schedule delete
     guards (`scene_in_use`), and reload-free option persistence. `save_palette`, `save_smart_scene` and
     `save_custom_effect` accept `replaces` (a key the room offers, refused when in use): the new scene
-    takes the original's place and hidden state in this room's layout and the original leaves this room only.
+    takes the original's place in this room's layout and the original leaves this room only.
     `save_custom_effect` `brightness` is optional (the base effect's default, or the existing value).
   - `scenic_zha/save_effect_settings` (admin): saves optional per-zone
     `speed` overrides (or resets to default speed with `None`) for built-in effect presets in `CONF_ZONES`
