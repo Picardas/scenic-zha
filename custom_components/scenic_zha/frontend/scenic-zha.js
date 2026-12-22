@@ -3643,7 +3643,7 @@
           .head { display: flex; align-items: center; gap: 2px; margin: 18px 0 4px; min-height: 24px; }
           .head h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 500; line-height: 24px; color: var(--primary-text-color); }
           ${PEN_CSS}
-          .penrow { margin-top: 0; }
+          .penrow { margin-top: 12px; }
           .penrow + .head { margin-top: 0; }
           ${TACTILE_CSS}
           /* A switch or remote: a plain plate like a light's, with its icon on a disc. */
