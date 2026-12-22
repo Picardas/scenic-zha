@@ -18,6 +18,7 @@ blueprint:
               model: RDM002
     button_1_scene:
       name: Button 1 scene
+      default: ""
       selector:
         entity:
           filter:
@@ -34,6 +35,7 @@ blueprint:
           mode: slider
     button_2_scene:
       name: Button 2 scene
+      default: ""
       selector:
         entity:
           filter:
@@ -50,6 +52,7 @@ blueprint:
           mode: slider
     button_3_scene:
       name: Button 3 scene
+      default: ""
       selector:
         entity:
           filter:
@@ -66,6 +69,7 @@ blueprint:
           mode: slider
     button_4_scene:
       name: Button 4 scene
+      default: ""
       selector:
         entity:
           filter:
@@ -175,10 +179,16 @@ triggers:
 variables:
   transition: !input transition
 
+conditions:
+  - condition: template
+    value_template: "{{ (scene | default('', true) | string | trim) != '' }}"
+
 actions:
   - action: scenic_zha.activate
     target:
       entity_id: "{{ scene }}"
     data: >-
-      {% set data = {'brightness': brightness} if brightness > 0 else {} %}
-      {{ dict(data, transition=transition) if transition is not none else data }}
+      {%- set bri = brightness | int(0) -%}
+      {%- set data = {'brightness': bri} if bri > 0 else {} -%}
+      {%- set tr = transition | float(-1) if transition is not none and (transition | string | trim) != '' else -1 -%}
+      {{ dict(data, transition=tr) if tr >= 0 else data }}

@@ -188,8 +188,7 @@ blueprint:
                 - label: Auto
                   value: auto
 
-mode: single
-max_exceeded: silent
+mode: restart
 
 trigger_variables:
   wake_time: !input wake_time
@@ -202,7 +201,8 @@ triggers:
     id: schedule
     value_template: >-
       {%- set helper = wake_time_helper | default('', true) | string | trim -%}
-      {%- set raw = (states(helper) | string) if (helper and '.' in helper) else (wake_time | default('', true) | string | trim) -%}
+      {%- set helper_val = (states(helper) | string | trim) if (helper and '.' in helper) else '' -%}
+      {%- set raw = helper_val if helper_val not in ['', 'unknown', 'unavailable', 'none'] else (wake_time | default('', true) | string | trim) -%}
       {%- set time_part = raw.split(' ')[-1] -%}
       {%- set parts = time_part.split(':') -%}
       {%- if raw in ['unknown', 'unavailable', 'none', ''] or parts | length < 2 or not (parts[0].isdigit() and parts[1].isdigit()) -%}
@@ -339,6 +339,19 @@ actions:
                 reason: "{{ reason }}"
                 source: "{{ this.entity_id }}"
                 zones: "{{ eligible }}"
+            - if:
+                - condition: template
+                  value_template: "{{ end_event_name != '' }}"
+              then:
+                - action: scenic_zha.fire_routine_event
+                  continue_on_error: true
+                  data:
+                    event_type: "{{ end_event_name }}"
+                    event_data:
+                      source: "{{ this.entity_id }}"
+                      automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
+                      phase: ended
+                      reason: cancelled
             - stop: Wake-up cancelled
         - action: scenic_zha.activate_scene
           target:
@@ -371,6 +384,19 @@ actions:
           reason: "{{ reason }}"
           source: "{{ this.entity_id }}"
           zones: "{{ eligible }}"
+      - if:
+          - condition: template
+            value_template: "{{ end_event_name != '' }}"
+        then:
+          - action: scenic_zha.fire_routine_event
+            continue_on_error: true
+            data:
+              event_type: "{{ end_event_name }}"
+              event_data:
+                source: "{{ this.entity_id }}"
+                automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
+                phase: ended
+                reason: cancelled
       - stop: Wake-up cancelled during finish step
   - event: scenic_zha_routine
     event_data:

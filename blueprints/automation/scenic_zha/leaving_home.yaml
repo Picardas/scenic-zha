@@ -100,6 +100,8 @@ actions:
         {{ [turn_off_lights_input] if turn_off_lights_input is string else (turn_off_lights_input or []) }}
       switches_list: >-
         {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
+      reason: >-
+        {{ 'everyone_left' if trigger is defined and trigger.id is defined and trigger.id == 'everyone_left' else 'manual' }}
       on_lights: "{{ lights_list | select('is_state', 'on') | list }}"
       on_switches: "{{ switches_list | select('is_state', 'on') | list }}"
   - if:
@@ -123,7 +125,7 @@ actions:
     event_data:
       routine: leaving_home
       phase: started
-      reason: everyone_left
+      reason: "{{ reason }}"
       source: "{{ this.entity_id }}"
       zones: []
   - if:
@@ -138,4 +140,4 @@ actions:
             source: "{{ this.entity_id }}"
             automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
             phase: started
-            reason: everyone_left
+            reason: "{{ reason }}"

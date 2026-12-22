@@ -184,6 +184,46 @@ async def test_quick_taps(
     assert [(c.service, c.data) for c in activate] == calls
 
 
+async def test_tap_dial_empty_button_and_blank_transition(
+    hass: HomeAssistant, tap_dial: str
+) -> None:
+    """Tap Dial allows omitted button scenes and ignores blank transition strings."""
+    activate = async_mock_service(hass, "scenic_zha", "activate")
+    config = {
+        "use_blueprint": {
+            "path": TAP_DIAL_PATH,
+            "input": {
+                "tap_dial": tap_dial,
+                "button_1_scene": TAP_DIAL_SCENES["button_1"],
+                "transition": "",
+            },
+        }
+    }
+    assert await async_setup_component(hass, "automation", {"automation": config})
+
+    hass.bus.async_fire(
+        "zha_event",
+        {
+            "device_ieee": TAP_DIAL_IEEE,
+            **TAP_DIAL_TRIGGERS[("remote_button_short_press", "button_2")],
+        },
+    )
+    await hass.async_block_till_done()
+    assert activate == []
+
+    hass.bus.async_fire(
+        "zha_event",
+        {
+            "device_ieee": TAP_DIAL_IEEE,
+            **TAP_DIAL_TRIGGERS[("remote_button_short_press", "button_1")],
+        },
+    )
+    await hass.async_block_till_done()
+    assert [(c.service, c.data) for c in activate] == [
+        ("activate", {"entity_id": [TAP_DIAL_SCENES["button_1"]]})
+    ]
+
+
 # ---------------------------------------------------------------------------
 # 2. Dimmer Switch blueprint (dimmer_switch.yaml)
 # ---------------------------------------------------------------------------

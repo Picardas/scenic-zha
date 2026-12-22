@@ -225,7 +225,8 @@ actions:
         {%- set now_dt = now() -%}
         {%- set next_set = state_attr('sun.sun', 'next_setting') -%}
         {%- set helper = stop_time_helper | default('', true) | string | trim -%}
-        {%- set bed_raw = (states(helper) | string) if (helper and '.' in helper) else (stop_time | default('', true) | string | trim) -%}
+        {%- set helper_val = (states(helper) | string | trim) if (helper and '.' in helper) else '' -%}
+        {%- set bed_raw = helper_val if helper_val not in ['', 'unknown', 'unavailable', 'none'] else (stop_time | default('', true) | string | trim) -%}
         {%- set bed_time_part = bed_raw.split(' ')[-1] -%}
         {%- set bed_parts = bed_time_part.split(':') -%}
         {%- if next_set is none or bed_raw in ['unknown', 'unavailable', 'none', ''] or bed_parts | length < 2 or not (bed_parts[0].isdigit() and bed_parts[1].isdigit()) -%}
@@ -258,16 +259,27 @@ actions:
             {%- set start_ts = today_sunset_ts + offset_sec - (5 if set_local.date() == now_dt.date() else 300) -%}
             {%- set bed_ts = as_timestamp(today_at(bed_hhmm)) -%}
             {%- set now_ts = as_timestamp(now_dt) -%}
-            {%- if bed_ts <= start_ts -%}
+            {%- if bhh < 5 -%}
               {{ now_ts >= start_ts or now_ts < bed_ts }}
             {%- else -%}
               {{ now_ts >= start_ts and now_ts < bed_ts }}
             {%- endif -%}
           {%- endif -%}
         {%- endif -%}
+      eligible_away_zones: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for z in away_zones_list -%}
+          {%- set light_id = state_attr(z, 'light_entity_id') -%}
+          {%- if light_id is not none and (is_state(light_id, 'on') or (req_scene != ''
+              and (req_scene in (state_attr(z, 'scene_entities') or {})
+                or req_scene in (state_attr(z, 'scene_entities_by_name') or {})))) -%}
+            {%- set ns.items = ns.items + [z] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
   - if:
       - condition: template
-        value_template: "{{ away_zones_list | length == 0 or not (in_evening_window | bool(false)) }}"
+        value_template: "{{ eligible_away_zones | length == 0 or not (in_evening_window | bool(false)) }}"
     then:
       - stop: No away zones configured or outside evening window
   - event: scenic_zha_routine
@@ -359,39 +371,54 @@ actions:
                     entity_id: "{{ prev_lights }}"
                   data:
                     transition: 2
-        - wait_for_trigger:
-            - trigger: numeric_state
-              id: returned
-              entity_id: !input presence_entity
-              above: 0
-            - trigger: template
-              id: stop_time
-              value_template: >-
-                {%- set helper = stop_time_helper | default('', true) | string | trim -%}
-                {%- set raw = (states(helper) | string) if (helper and '.' in helper) else (stop_time | default('', true) | string | trim) -%}
-                {%- set time_part = raw.split(' ')[-1] -%}
-                {%- set parts = time_part.split(':') -%}
-                {%- if raw in ['unknown', 'unavailable', 'none', ''] or parts | length < 2 or not (parts[0].isdigit() and parts[1].isdigit()) -%}
-                  false
-                {%- else -%}
-                  {%- set hh = parts[0] | int -%}
-                  {%- set mm = parts[1] | int -%}
-                  {%- if hh < 0 or hh > 23 or mm < 0 or mm > 59 -%}
-                    false
-                  {%- else -%}
-                    {{ (as_timestamp(now().replace(second=0, microsecond=0)) | int)
-                       == (as_timestamp(today_at('%02d:%02d' | format(hh, mm))) | int) }}
-                  {%- endif -%}
-                {%- endif -%}
-          timeout:
-            minutes: "{{ range(low_m, high_m + 1) | random }}"
-          continue_on_timeout: true
         - if:
             - condition: template
-              value_template: "{{ wait.trigger is not none }}"
+              value_template: "{{ states(presence_entity) | int(1) >= 1 }}"
           then:
             - variables:
-                finished_reason: "{{ 'someone_home' if wait.trigger.id == 'returned' else 'schedule' }}"
+                finished_reason: someone_home
+          else:
+            - if:
+                - condition: template
+                  value_template: *evening_window
+              then:
+                - wait_for_trigger:
+                    - trigger: numeric_state
+                      id: returned
+                      entity_id: !input presence_entity
+                      above: 0
+                    - trigger: template
+                      id: stop_time
+                      value_template: >-
+                        {%- set helper = stop_time_helper | default('', true) | string | trim -%}
+                        {%- set helper_val = (states(helper) | string | trim) if (helper and '.' in helper) else '' -%}
+                        {%- set raw = helper_val if helper_val not in ['', 'unknown', 'unavailable', 'none'] else (stop_time | default('', true) | string | trim) -%}
+                        {%- set time_part = raw.split(' ')[-1] -%}
+                        {%- set parts = time_part.split(':') -%}
+                        {%- if raw in ['unknown', 'unavailable', 'none', ''] or parts | length < 2 or not (parts[0].isdigit() and parts[1].isdigit()) -%}
+                          false
+                        {%- else -%}
+                          {%- set hh = parts[0] | int -%}
+                          {%- set mm = parts[1] | int -%}
+                          {%- if hh < 0 or hh > 23 or mm < 0 or mm > 59 -%}
+                            false
+                          {%- else -%}
+                            {{ (as_timestamp(now().replace(second=0, microsecond=0)) | int)
+                               == (as_timestamp(today_at('%02d:%02d' | format(hh, mm))) | int) }}
+                          {%- endif -%}
+                        {%- endif -%}
+                  timeout:
+                    minutes: "{{ range(low_m, high_m + 1) | random }}"
+                  continue_on_timeout: true
+                - if:
+                    - condition: template
+                      value_template: "{{ wait.trigger is not none }}"
+                  then:
+                    - variables:
+                        finished_reason: "{{ 'someone_home' if wait.trigger.id == 'returned' else 'schedule' }}"
+              else:
+                - variables:
+                    finished_reason: schedule
   - variables:
       finished_reason: >-
         {{ finished_reason if finished_reason != '' else ('schedule' if states(presence_entity) | int(1) < 1 else 'someone_home') }}

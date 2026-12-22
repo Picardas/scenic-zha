@@ -119,15 +119,13 @@ variables:
 
 conditions:
   - condition: template
-    value_template: "{{ states(presence_entity) | int(0) > 0 }}"
-
-actions:
-  - variables:
-      zones_list: "{{ [zones_input] if zones_input is string else (zones_input or []) }}"
-      switches_list: >-
-        {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
-      trig_id: "{{ trigger.id if trigger is defined and trigger.id is defined else 'manual' }}"
-      is_dark_window: >-
+    value_template: >-
+      {%- set trig_id = trigger.id if trigger is defined and trigger.id is defined else 'manual' -%}
+      {%- if trig_id == 'manual' -%}
+        true
+      {%- elif states(presence_entity) | int(0) <= 0 -%}
+        false
+      {%- else -%}
         {%- set helper = sunset_minutes_helper | default('', true) | string | trim -%}
         {%- set helper_minutes = (states(helper) | float(-1)) if (helper and '.' in helper) else -1 -%}
         {%- if helper_minutes >= 0 -%}
@@ -157,59 +155,62 @@ actions:
         {%- else -%}
           false
         {%- endif -%}
+      {%- endif -%}
+
+actions:
+  - variables:
+      zones_list: "{{ [zones_input] if zones_input is string else (zones_input or []) }}"
+      switches_list: >-
+        {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
+      trig_id: "{{ trigger.id if trigger is defined and trigger.id is defined else 'manual' }}"
+      req_scene: "{{ (scene_key or '') | string | trim }}"
+      target_zones: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for z in zones_list -%}
+          {%- set light_id = state_attr(z, 'light_entity_id') -%}
+          {%- if light_id is not none and is_state(light_id, 'off') and req_scene != ''
+              and (req_scene in (state_attr(z, 'scene_entities') or {})
+                or req_scene in (state_attr(z, 'scene_entities_by_name') or {})) -%}
+            {%- set ns.items = ns.items + [z] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
+      off_switches: "{{ switches_list | select('is_state', 'off') | list }}"
   - if:
       - condition: template
-        value_template: "{{ trig_id == 'manual' or (is_dark_window | bool(false)) }}"
+        value_template: "{{ target_zones | length > 0 }}"
     then:
-      - variables:
-          req_scene: "{{ (scene_key or '') | string | trim }}"
-          target_zones: >-
-            {%- set ns = namespace(items=[]) -%}
-            {%- for z in zones_list -%}
-              {%- set light_id = state_attr(z, 'light_entity_id') -%}
-              {%- if light_id is not none and is_state(light_id, 'off') and req_scene != ''
-                  and (req_scene in (state_attr(z, 'scene_entities') or {})
-                    or req_scene in (state_attr(z, 'scene_entities_by_name') or {})) -%}
-                {%- set ns.items = ns.items + [z] -%}
-              {%- endif -%}
-            {%- endfor -%}
-            {{ ns.items }}
-          off_switches: "{{ switches_list | select('is_state', 'off') | list }}"
-      - if:
-          - condition: template
-            value_template: "{{ target_zones | length > 0 }}"
-        then:
-          - action: scenic_zha.activate_scene
-            target:
-              entity_id: "{{ target_zones }}"
-            data:
-              scene: "{{ req_scene }}"
-              transition: "{{ transition | float(5) }}"
-      - if:
-          - condition: template
-            value_template: "{{ off_switches | length > 0 }}"
-        then:
-          - action: switch.turn_on
-            continue_on_error: true
-            target:
-              entity_id: "{{ off_switches }}"
-      - event: scenic_zha_routine
-        event_data:
-          routine: coming_home
-          phase: started
-          reason: "{{ trig_id }}"
-          source: "{{ this.entity_id }}"
-          zones: "{{ zones_list }}"
-      - if:
-          - condition: template
-            value_template: "{{ start_event_name != '' }}"
-        then:
-          - action: scenic_zha.fire_routine_event
-            continue_on_error: true
-            data:
-              event_type: "{{ start_event_name }}"
-              event_data:
-                source: "{{ this.entity_id }}"
-                automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
-                phase: started
-                reason: "{{ trig_id }}"
+      - action: scenic_zha.activate_scene
+        target:
+          entity_id: "{{ target_zones }}"
+        data:
+          scene: "{{ req_scene }}"
+          transition: "{{ transition | float(5) }}"
+  - if:
+      - condition: template
+        value_template: "{{ off_switches | length > 0 }}"
+    then:
+      - action: switch.turn_on
+        continue_on_error: true
+        target:
+          entity_id: "{{ off_switches }}"
+  - event: scenic_zha_routine
+    event_data:
+      routine: coming_home
+      phase: started
+      reason: "{{ trig_id }}"
+      source: "{{ this.entity_id }}"
+      zones: "{{ zones_list }}"
+  - if:
+      - condition: template
+        value_template: "{{ start_event_name != '' }}"
+    then:
+      - action: scenic_zha.fire_routine_event
+        continue_on_error: true
+        data:
+          event_type: "{{ start_event_name }}"
+          event_data:
+            source: "{{ this.entity_id }}"
+            automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
+            phase: started
+            reason: "{{ trig_id }}"

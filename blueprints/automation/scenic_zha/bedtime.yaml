@@ -218,7 +218,8 @@ triggers:
     id: schedule
     value_template: >-
       {%- set helper = bedtime_helper | default('', true) | string | trim -%}
-      {%- set raw = (states(helper) | string) if (helper and '.' in helper) else (bedtime | default('', true) | string | trim) -%}
+      {%- set helper_val = (states(helper) | string | trim) if (helper and '.' in helper) else '' -%}
+      {%- set raw = helper_val if helper_val not in ['', 'unknown', 'unavailable', 'none'] else (bedtime | default('', true) | string | trim) -%}
       {%- set time_part = raw.split(' ')[-1] -%}
       {%- set parts = time_part.split(':') -%}
       {%- if raw in ['unknown', 'unavailable', 'none', ''] or parts | length < 2 or not (parts[0].isdigit() and parts[1].isdigit()) -%}
@@ -254,9 +255,6 @@ variables:
   nightlight_auto_off_helper: !input nightlight_auto_off_helper
   nightlight_minutes_typed: !input nightlight_minutes
   nightlight_minutes_helper: !input nightlight_minutes_helper
-  nightlight_minutes: >-
-    {%- set helper = nightlight_minutes_helper | default('', true) | string | trim -%}
-    {{ (states(helper) | float(nightlight_minutes_typed | float(30)) | int) if (helper and '.' in helper) else nightlight_minutes_typed }}
   only_when_home: !input only_when_home
   presence_entity: !input presence_entity
   auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'scenic_zha' }}"
@@ -301,8 +299,9 @@ actions:
         {{ ns.items }}
       on_lights: >-
         {%- set ns = namespace(items=[], members=[]) -%}
+        {%- set nl_lights = active_nl | map('state_attr', 'light_entity_id') | select('string') | list -%}
         {%- for l in lights_list -%}
-          {%- if is_state(l, 'on') -%}
+          {%- if is_state(l, 'on') and l not in nl_lights -%}
             {%- if l not in ns.items -%}
               {%- set ns.items = ns.items + [l] -%}
             {%- endif -%}
@@ -394,12 +393,17 @@ actions:
           {%- set auto_off = (helper_state == 'on') if helper_state in ['on', 'off'] else (nightlight_auto_off | bool(true)) -%}
           {{ active_nl | length > 0 and auto_off }}
     then:
+      - variables:
+          nightlight_wait_minutes: >-
+            {%- set helper = nightlight_minutes_helper | default('', true) | string | trim -%}
+            {%- set helper_val = (states(helper) | float(-1)) if (helper and '.' in helper) else -1 -%}
+            {{ (helper_val | int) if helper_val >= 0 else (nightlight_minutes_typed | int(30)) }}
       - if:
           - condition: template
-            value_template: "{{ nightlight_minutes | int(30) > 0 }}"
+            value_template: "{{ nightlight_wait_minutes | int(30) > 0 }}"
         then:
           - delay:
-              minutes: "{{ nightlight_minutes | int(30) }}"
+              minutes: "{{ nightlight_wait_minutes | int(30) }}"
       - variables:
           still_nl_lights: >-
             {%- set ns = namespace(items=[]) -%}

@@ -10,6 +10,7 @@ from homeassistant.const import ATTR_RESTORED
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
+import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.scenic_zha import dashboard
@@ -542,6 +543,7 @@ async def test_set_dashboard_automations_sanitizes_and_schedules_save(
     ]
 
 
+@pytest.mark.usefixtures("cleanup_automations")
 async def test_subscribe_finds_helpers_and_lists_shared_ones_on_each(
     hass: HomeAssistant, loaded: MockConfigEntry
 ) -> None:

@@ -333,11 +333,15 @@ def _dimmer_scenes(
 ) -> tuple[tuple[tuple[str, str] | None, ...], bool]:
     """Return a dimmer's scenes and whether they come from an explicit list."""
     names: list[str] = []
+    seen: set[str] = set()
     for slot in range(1, _DIMMER_SLOTS + 1):
         value = variables.get(f"scene_{slot}")
         if not isinstance(value, str) or not (stripped := value.strip()):
             break
-        names.append(stripped)
+        folded = stripped.casefold()
+        if folded not in seen:
+            seen.add(folded)
+            names.append(stripped)
     if not names:
         return tuple(
             (zone.zone_id, scene.key) for scene in manager.zone_ordered_scenes(zone)

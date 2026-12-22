@@ -121,6 +121,13 @@ triggers:
     id: sunset
     options:
       offset: !input sunset_offset
+  - trigger: sun.sunset
+    id: sunset_zero
+    options:
+      offset:
+        hours: 0
+        minutes: 0
+        seconds: 0
   # A sun trigger's offset can't come from a helper, so with a helper set this one starts the routine
   # instead: once, in the minute that is the helper's minutes before sunset.
   - trigger: template
@@ -129,11 +136,11 @@ triggers:
       {%- set helper = sunset_minutes_helper | default('', true) | string | trim -%}
       {%- set minutes = (states(helper) | float(-1)) if (helper and '.' in helper) else -1 -%}
       {%- set next_set = state_attr('sun.sun', 'next_setting') -%}
-      {%- if minutes < 0 or next_set is none -%}
+      {%- if minutes <= 0 or next_set is none -%}
         false
       {%- else -%}
-        {{ ((as_timestamp(as_datetime(next_set)) - minutes * 60) / 60) | round(0, 'ceil')
-          == (as_timestamp(now().replace(second=0, microsecond=0)) / 60) | round(0) }}
+        {{ ((as_timestamp(as_datetime(next_set)) - minutes * 60) // 60)
+          == (as_timestamp(now()) // 60) }}
       {%- endif -%}
 
 variables:
@@ -164,7 +171,8 @@ conditions:
       {%- set trig = trigger.id if trigger is defined and trigger.id is defined else 'manual' -%}
       {%- set last = this.attributes.last_triggered -%}
       {{ (helper_minutes < 0) if trig == 'sunset'
-         else (last is none or (now() - last).total_seconds() > 21600) if trig == 'sunset_helper'
+         else (helper_minutes == 0) if trig == 'sunset_zero'
+         else (helper_minutes > 0 and (last is none or (now() - last).total_seconds() > 120)) if trig == 'sunset_helper'
          else true }}
   - condition: template
     value_template: >-
@@ -176,7 +184,7 @@ actions:
       switches_list: >-
         {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
       reason: >-
-        {{ 'sunset' if trigger is defined and trigger.id is defined and trigger.id in ['sunset', 'sunset_helper'] else 'manual' }}
+        {{ 'sunset' if trigger is defined and trigger.id is defined and trigger.id in ['sunset', 'sunset_zero', 'sunset_helper'] else 'manual' }}
       req_scene: "{{ (scene_key or '') | string | trim }}"
       target_zones: >-
         {%- set ns = namespace(items=[]) -%}

@@ -158,7 +158,11 @@ async def test_switches_in_subscribe(
         )
         await hass.async_block_till_done()
     else:
-        extra = {"scene_1": "custom:a", "scene_2": "custom:b"} if kind == "dimmer_list" else {}
+        extra = (
+            {"scene_1": "custom:a", "scene_2": "Custom:A", "scene_3": "custom:b"}
+            if kind == "dimmer_list"
+            else {}
+        )
         await _setup_dimmer_automation(hass, extra, scene_select=SELECT)
 
     with subscribed(hass) as admin_sub, subscribed(hass, admin=False) as user_sub:
