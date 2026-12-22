@@ -30,7 +30,7 @@ Eight Home Assistant automation blueprints are included for remotes and lighting
 
 All six routines share the same conventions:
 
-- Target your rooms' Scenic-ZHA `select` entities and pick scenes from `sensor.scenic_zha_scenes` (activated via `scenic_zha.activate_scene`, even if not added to each room).
+- Target your rooms' Scenic-ZHA `select` entities and pick scenes from `sensor.scenic_zha_scenes` (activated via `scenic_zha.activate_scene`, even if not added to each room; room-only Saved scenes only apply to the room where they were saved).
 - Safe across timezone and DST changes.
 - Optional dashboard helpers live under **Advanced** and override the typed value while set.
 - Optional **Switches / plugs** live under **Advanced** on **Evening Lights**, **Coming Home**, **Leaving Home**, and **Bedtime**.

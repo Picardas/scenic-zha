@@ -658,8 +658,9 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
 - **Custom routine events (`services.py`):** `scenic_zha.fire_routine_event` validates custom event names
   (`_validate_routine_event_type`, rejecting invalid slugs and reserved Home Assistant event names/prefixes)
   before firing user-configured **Start event** / **End event** notifications from the routine blueprints.
-- **Routine blueprints:** Evening Lights, Coming Home, Away and Bedtime call `scenic_zha.activate_scene` on the room
-  selects with the chosen scene name, so a room that lacks the scene still starts it. `routines.py` only reads
+- **Routine blueprints:** Evening Lights, Coming Home, Away and Bedtime call `scenic_zha.activate_scene` (with
+  `continue_on_error: true`) on the room selects with the chosen scene name, so a room that lacks the scene still
+  starts it and a room-only Saved scene does not abort other rooms, plugs, or routine events. `routines.py` only reads
   these automations; the manager sends `SIGNAL_DASHBOARD_UPDATED` when automations reload, Home Assistant starts,
   or a relevant registry entry changes.
 

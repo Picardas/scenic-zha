@@ -168,9 +168,7 @@ actions:
         {%- set ns = namespace(items=[]) -%}
         {%- for z in zones_list -%}
           {%- set light_id = state_attr(z, 'light_entity_id') -%}
-          {%- if light_id is not none and is_state(light_id, 'off') and req_scene != ''
-              and (req_scene in (state_attr(z, 'scene_entities') or {})
-                or req_scene in (state_attr(z, 'scene_entities_by_name') or {})) -%}
+          {%- if light_id is not none and is_state(light_id, 'off') and req_scene != '' -%}
             {%- set ns.items = ns.items + [z] -%}
           {%- endif -%}
         {%- endfor -%}
@@ -181,6 +179,7 @@ actions:
         value_template: "{{ target_zones | length > 0 }}"
     then:
       - action: scenic_zha.activate_scene
+        continue_on_error: true
         target:
           entity_id: "{{ target_zones }}"
         data:

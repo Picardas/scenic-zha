@@ -540,7 +540,7 @@ async def test_evening_lights_activates_off_zones_only_and_skips_when_away(
     hass.states.async_set("switch.holiday_lights", STATE_ON)
     _set_zone(hass, "select.living_scene", "light.living", "living", light_state=STATE_OFF)
     _set_zone(hass, "select.hall_scene", "light.hall", "hall", light_state=STATE_ON)
-    # a room that does not list the scene is skipped
+    # a room that does not list the scene in its own options is still activated
     _set_zone(hass, "select.office_scene", "light.office", "office", keys=("rest",))
 
     await _setup_automation_blueprint(
@@ -571,7 +571,7 @@ async def test_evening_lights_activates_off_zones_only_and_skips_when_away(
     await _trigger(hass, "automation.evening_home_gate")
     assert len(activate_calls) == 1
     assert activate_calls[0].data == {
-        ATTR_ENTITY_ID: ["select.living_scene"],
+        ATTR_ENTITY_ID: ["select.living_scene", "select.office_scene"],
         "scene": "relax",
         "transition": 120.0,
     }
@@ -2462,7 +2462,7 @@ async def test_single_dropdown_custom_24hr_and_saved_scene_across_routines(
     scene_var: str,
     extra_inputs: dict[str, Any],
 ) -> None:
-    """Routines start the scene only on off rooms that list it."""
+    """Routines start the chosen scene on off rooms even when not added to a room."""
     freezer.move_to(datetime(2026, 12, 15, 19, 0, 0, tzinfo=UTC))
     activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
 
@@ -3144,7 +3144,7 @@ async def test_away_no_eligible_zones_stops_without_started_event(
         "away.yaml",
         {
             "away_zones": ["select.office_scene"],
-            "away_scene": "relax",
+            "away_scene": "",
             "stop_time": "23:00:00",
         },
         automation_id="away_no_eligible",
@@ -3407,3 +3407,39 @@ async def test_bedtime_helper_fallback_live_nl_minutes_and_zero_fade_skip(
     await _settle()
     assert off_calls[0].data == {ATTR_ENTITY_ID: ["light.living"], "transition": 0}
     await _advance(hass, freezer, timedelta(seconds=1))
+
+
+async def test_evening_lights_activate_scene_error_does_not_abort_routine(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """A failing activate_scene (e.g. room-only Saved scene) still turns on plugs and emits."""
+    attempts: list[ServiceCall] = []
+
+    async def _failing_activate(call: ServiceCall) -> None:
+        attempts.append(call)
+        raise HomeAssistantError("scene_not_found")
+
+    hass.services.async_register(DOMAIN, SERVICE_ACTIVATE_SCENE, _failing_activate)
+    switch_on_calls = async_mock_service(hass, SWITCH_DOMAIN, SERVICE_TURN_ON)
+    events = _capture_routine_events(hass)
+
+    hass.states.async_set("zone.home", "1")
+    hass.states.async_set("switch.accent_lamp", STATE_OFF)
+    _set_zone(hass, "select.office_scene", "light.office", "office", light_state=STATE_OFF)
+
+    await _setup_automation_blueprint(
+        hass,
+        "evening_lights.yaml",
+        {
+            "zones": ["select.office_scene"],
+            "switches": ["switch.accent_lamp"],
+            "scene": "Movie night",
+        },
+        automation_id="evening_activate_err",
+        alias="Evening Activate Err",
+    )
+
+    await _trigger(hass, "automation.evening_activate_err")
+    assert len(attempts) == 1
+    assert switch_on_calls[0].data == {ATTR_ENTITY_ID: ["switch.accent_lamp"]}
+    assert [e.data["phase"] for e in events] == ["started"]
