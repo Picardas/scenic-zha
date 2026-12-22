@@ -63,7 +63,7 @@ _BLUEPRINT_HELPER_INPUTS: Final = {
         "nightlight_auto_off_helper",
         "nightlight_minutes_helper",
     ),
-    "coming_home.yaml": ("sunset_minutes_helper",),
+    "coming_home.yaml": ("sunset_minutes_helper", "fade_in_helper", "late_start_helper"),
     "away.yaml": ("stop_time_helper",),
 }
 _HELPER_ID: Final = re.compile(rf"(?:{'|'.join(_HELPER_DOMAINS)})\.[a-z0-9_]+")
@@ -543,6 +543,16 @@ def collect_room_automations(
     )
 
 
+def _routine_scene_names(blueprint: str, variables: Mapping[str, Any]) -> list[str]:
+    """Return the scene names a routine blueprint automation uses."""
+    zone_var, scene_var, default = _ROUTINE_SCENES[blueprint]
+    del zone_var
+    names: list[Any] = [variables.get(scene_var, default)]
+    if blueprint == "coming_home.yaml" and variables.get("late_night_mode") == "scene":
+        names.append(variables.get("late_scene_key", "Dimmed"))
+    return [name for name in names if isinstance(name, str) and name.strip()]
+
+
 def scene_users(
     hass: HomeAssistant, manager: ScenicZhaManager, key: str, *, zone_id: str | None = None
 ) -> list[str]:
@@ -569,16 +579,17 @@ def scene_users(
         variables = raw_config.get("variables")
         if not isinstance(variables, Mapping):
             continue
-        zone_var, scene_var, default = spec
-        scene = variables.get(scene_var, default)
+        zone_var = spec[0]
         zones: list[ZoneConfig | None] = [
             zone
             for select_id in _extract_zone_selects(variables, (zone_var,))
             if (zone := select_to_zone.get(select_id)) is not None
         ]
-        if isinstance(scene, str) and scene.strip():
-            for zone in zones or [None]:
-                if manager.resolve_scene_key(zone, scene) == key:
-                    users.append(display_name(hass, entity_id))
-                    break
+        scene_names = _routine_scene_names(blueprint, variables)
+        if any(
+            manager.resolve_scene_key(zone, scene) == key
+            for scene in scene_names
+            for zone in (zones or [None])
+        ):
+            users.append(display_name(hass, entity_id))
     return users

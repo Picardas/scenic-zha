@@ -17,6 +17,13 @@ activate:
           min: 1
           max: 255
           mode: slider
+    brightness_scale:
+      selector:
+        number:
+          min: 0.01
+          max: 1
+          step: 0.01
+          mode: slider
     transition:
       selector:
         number:
@@ -62,6 +69,13 @@ activate_scene:
         number:
           min: 1
           max: 255
+          mode: slider
+    brightness_scale:
+      selector:
+        number:
+          min: 0.01
+          max: 1
+          step: 0.01
           mode: slider
     transition:
       selector:

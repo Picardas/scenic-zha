@@ -636,3 +636,72 @@ async def test_room_automations_registry_area_updates_and_unload(
         count_after_unload = len(ws_events(sub))
         device_registry.async_update_device(group_device.id, area_id="bedroom")
         assert len(await ws_pushed(hass, sub)) == count_after_unload
+
+
+async def test_coming_home_routine_helpers_follow_blueprint_order(hass: HomeAssistant) -> None:
+    """Coming Home helpers follow _BLUEPRINT_HELPER_INPUTS order."""
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "coming_home.yaml",
+                f"{DOMAIN}/coming_home.yaml",
+                "coming_home",
+                "Coming Home",
+                {
+                    "late_start_helper": "input_datetime.late_start",
+                    "fade_in_helper": "input_number.fade_in",
+                    "sunset_minutes_helper": "input_number.sunset_lead",
+                },
+            )
+        ],
+    )
+    assert routine_helpers(hass, "automation.coming_home") == [
+        "input_number.sunset_lead",
+        "input_number.fade_in",
+        "input_datetime.late_start",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("late_night_mode", "expect_refusal"),
+    [
+        ("scene", True),
+        ("same", False),
+        ("skip", False),
+    ],
+)
+async def test_coming_home_late_scene_in_use_refusal(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    ws_clients: dict[str, Any],
+    late_night_mode: str,
+    expect_refusal: bool,
+) -> None:
+    """late_scene blocks deletion only when late_night_mode is scene."""
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "coming_home.yaml",
+                f"{DOMAIN}/coming_home.yaml",
+                "coming_home",
+                "Coming Home",
+                {
+                    "zones": [SELECT],
+                    "scene": "relax",
+                    "late_night_mode": late_night_mode,
+                    "late_scene": "custom:a",
+                },
+            )
+        ],
+    )
+    reply = await ws_send(
+        ws_clients["admin"],
+        type=f"{DOMAIN}/delete_palette",
+        zone_id=ZONE_ID,
+        palette_id="custom:a",
+    )
+    assert ws_error(reply) == (IN_USE if expect_refusal else None)
+    if expect_refusal:
+        assert reply["error"]["message"] == "Coming Home uses custom:a"

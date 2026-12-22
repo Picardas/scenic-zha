@@ -60,8 +60,10 @@ Turns off rooms and optional plugs on around sunset. Leave **Rooms** empty to co
 
 Turns off rooms and optional plugs on when someone arrives home from your sunset offset through the night. Leave **Rooms** empty to control only plugs or emit events.
 
-- **Defaults:** `Natural light`, `-1h` sunset offset, `5 s` fade-in.
-- **Helpers:** Minutes before sunset.
+- **Defaults:** `Natural light`, `-1h` sunset offset, `5 s` fade-in, `0 min` fade-in duration (turn straight on), **Late-night behaviour** `Keep normal scene` (`Dimmed`, `00:00`).
+- **Fade-in duration (optional):** Set **Fade-in duration** (or share **Evening Lights**'s **Fade-in time helper**) so arrivals during an evening fade join at the current brightness via `brightness_scale` and smoothly finish fading over the remaining time.
+- **Late-night behaviour:** Choose **Keep normal scene**, **Use late-night scene** (switches to **Late-night scene** from **Late-night start** until sunrise), or **Do nothing** (skips arrivals between **Late-night start** and sunrise). Cutoffs before or after midnight (for example `23:00`, `00:00`, `01:00`) are supported.
+- **Helpers:** Minutes before sunset, Fade-in time (minutes), Late-night start.
 - **Routine event:** `coming_home`.
 
 [![Import Scenic-ZHA: Coming Home](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/coming_home.yaml)

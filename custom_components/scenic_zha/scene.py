@@ -14,6 +14,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import ScenicZhaConfigEntry
 from .const import (
+    ATTR_BRIGHTNESS_SCALE,
     ATTR_COLOR_PRESET,
     ATTR_DYNAMIC,
     ATTR_SCENE_KEY,
@@ -220,6 +221,7 @@ class ZoneScene(BaseScene):
             self._key,
             speed=kwargs.get(ATTR_SPEED),
             brightness=kwargs.get(ATTR_BRIGHTNESS),
+            brightness_scale=kwargs.get(ATTR_BRIGHTNESS_SCALE),
             transition=kwargs.get(ATTR_TRANSITION),
             dynamic=kwargs.get(ATTR_DYNAMIC),
             color_preset=kwargs.get(ATTR_COLOR_PRESET),

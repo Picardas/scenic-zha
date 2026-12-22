@@ -4,15 +4,17 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN
+from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_ON, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+import probatio
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 
-from custom_components.scenic_zha.builtin import STANDARD_SCENES
+from custom_components.scenic_zha.builtin import HUE_EFFECTS, STANDARD_SCENES
 from custom_components.scenic_zha.const import (
+    ATTR_BRIGHTNESS_SCALE,
     ATTR_COLOR_PRESET,
     ATTR_DYNAMIC,
     ATTR_SCENE,
@@ -20,10 +22,21 @@ from custom_components.scenic_zha.const import (
     ATTR_SPEED,
     CONF_ZONES,
     DOMAIN,
+    SERVICE_ACTIVATE,
     SERVICE_ACTIVATE_SCENE,
 )
-from custom_components.scenic_zha.models import CapturedScene, LampState
-from custom_components.scenic_zha.protocol import hue_recall_payload
+from custom_components.scenic_zha.models import CapturedScene, Lamp, LampKind, LampState
+from custom_components.scenic_zha.protocol import (
+    CLUSTER_HUE_EFFECTS,
+    CLUSTER_SCENES,
+    CMD_HUE_EFFECT,
+    CMD_RECALL_SCENE,
+    EFFECT_CANDLE,
+    hue_effect_payload,
+    hue_recall_payload,
+    level_from_percent,
+    recall_scene_payload,
+)
 from custom_components.scenic_zha.select import (
     ATTR_ACTIVE_SCENE,
     ATTR_LIGHT_ENTITY_ID,
@@ -431,5 +444,246 @@ async def test_activate_scene_service_locale_aliases_and_saved_scene_scoping(
                 DOMAIN,
                 SERVICE_ACTIVATE_SCENE,
                 {ATTR_ENTITY_ID: zone_one_select, ATTR_SCENE: "Zone Two Look"},
+                blocking=True,
+            )
+
+
+async def test_brightness_scale_across_scene_types_and_precedence(
+    hass: HomeAssistant, loaded: MockConfigEntry, lamps: list[Lamp], transport: FakeTransport
+) -> None:
+    """brightness_scale scales each scene kind without overwriting caches or pinning brightness."""
+    manager = loaded.runtime_data
+    relax_level = level_from_percent(STANDARD_SCENES["relax"].brightness)
+    assert relax_level == 143
+
+    # Standard scene via activate_scene: half of Relax (72), record.brightness stays None.
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_ACTIVATE_SCENE,
+        {ATTR_ENTITY_ID: SELECT, ATTR_SCENE: "Relax", ATTR_BRIGHTNESS_SCALE: 0.5, "transition": 5},
+        blocking=True,
+    )
+    assert manager.zone_record(ZONE_ID).brightness is None
+    assert (
+        GROUP,
+        hue_recall_payload(GROUP, STANDARD_SCENES["relax"].scene_id, brightness=72, transition=50),
+    ) in transport.groupcasts
+
+    # Standard scene via activate service: explicit brightness overrides brightness_scale.
+    transport.groupcasts.clear()
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_ACTIVATE,
+        {
+            ATTR_ENTITY_ID: "scene.zone_group_relax",
+            "brightness": 200,
+            ATTR_BRIGHTNESS_SCALE: 0.2,
+            "transition": 2,
+        },
+        blocking=True,
+    )
+    assert transport.groupcasts == [
+        (
+            GROUP,
+            hue_recall_payload(
+                GROUP, STANDARD_SCENES["relax"].scene_id, brightness=200, transition=20
+            ),
+        )
+    ]
+    assert manager.zone_record(ZONE_ID).brightness == 200
+
+    # brightness_scale=1.0 takes the unscaled recall path.
+    transport.groupcasts.clear()
+    transport.group_commands.clear()
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_ACTIVATE_SCENE,
+        {ATTR_ENTITY_ID: SELECT, ATTR_SCENE: "Relax", ATTR_BRIGHTNESS_SCALE: 1.0},
+        blocking=True,
+    )
+    assert transport.groupcasts == []
+    assert transport.group_commands == [
+        (
+            GROUP,
+            CLUSTER_SCENES,
+            CMD_RECALL_SCENE,
+            recall_scene_payload(GROUP, STANDARD_SCENES["relax"].scene_id),
+        )
+    ]
+
+    # Smart scene: scales active slot without pinning record.brightness.
+    transport.groupcasts.clear()
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_ACTIVATE_SCENE,
+        {
+            ATTR_ENTITY_ID: SELECT,
+            ATTR_SCENE: "Natural light",
+            ATTR_BRIGHTNESS_SCALE: 0.5,
+            "transition": 5,
+        },
+        blocking=True,
+    )
+    assert manager.zone_record(ZONE_ID).brightness is None
+    slot_key = manager.zone_record(ZONE_ID).smart_slot_scene
+    assert slot_key is not None
+    expected_slot = round(level_from_percent(STANDARD_SCENES[slot_key].brightness) * 0.5)
+    assert (
+        GROUP,
+        hue_recall_payload(
+            GROUP, STANDARD_SCENES[slot_key].scene_id, brightness=expected_slot, transition=50
+        ),
+    ) in transport.groupcasts
+
+    # Palette (dynamic + static lamps): scales dynamic recall and static light.turn_on.
+    light_calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
+    transport.groupcasts.clear()
+    blossom = manager.palettes["blossom"]
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_ACTIVATE_SCENE,
+        {
+            ATTR_ENTITY_ID: SELECT,
+            ATTR_SCENE: "Blossom",
+            ATTR_DYNAMIC: False,
+            ATTR_BRIGHTNESS_SCALE: 0.5,
+            "transition": 3,
+        },
+        blocking=True,
+    )
+    assert manager.zone_record(ZONE_ID).brightness is None
+    ct_lamp = next(item for item in lamps if item.kind is LampKind.COLOR_TEMP)
+    ct_call = next(c for c in light_calls if c.data[ATTR_ENTITY_ID] == ct_lamp.entity_id)
+    assert blossom.color_temperature is not None
+    assert ct_call.data["brightness"] == round(
+        level_from_percent(blossom.color_temperature.brightness) * 0.5
+    )
+    expected_dyn = round(level_from_percent(blossom.colors[0].brightness) * 0.5)
+    assert transport.groupcasts == [
+        (GROUP, hue_recall_payload(0, 0x80, brightness=expected_dyn, transition=30))
+    ]
+    # Subsequent unscaled palette recall uses unscaled stored scene (no brightness byte override).
+    transport.groupcasts.clear()
+    transport.group_commands.clear()
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_ACTIVATE_SCENE,
+        {ATTR_ENTITY_ID: SELECT, ATTR_SCENE: "Blossom", ATTR_DYNAMIC: False},
+        blocking=True,
+    )
+    assert transport.groupcasts == []
+    assert transport.group_commands == [
+        (GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(0, 0x80))
+    ]
+
+    # Hue effect: scales effect.brightness (mixed lamp kinds -> unicast per lamp).
+    transport.signify_commands.clear()
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_ACTIVATE_SCENE,
+        {ATTR_ENTITY_ID: SELECT, ATTR_SCENE: "candle", ATTR_BRIGHTNESS_SCALE: 0.5},
+        blocking=True,
+    )
+    candle = HUE_EFFECTS["candle"]
+    expected_effect = round(level_from_percent(candle.default_brightness) * 0.5)
+    assert (
+        lamps[0].ieee,
+        CLUSTER_HUE_EFFECTS,
+        CMD_HUE_EFFECT,
+        hue_effect_payload(
+            EFFECT_CANDLE,
+            brightness=expected_effect,
+            xy=candle.chips[0].xy,
+            speed=candle.default_speed,
+        ),
+    ) in transport.signify_commands
+    assert (
+        lamps[2].ieee,
+        CLUSTER_HUE_EFFECTS,
+        CMD_HUE_EFFECT,
+        hue_effect_payload(
+            EFFECT_CANDLE,
+            brightness=expected_effect,
+            speed=candle.default_speed,
+        ),
+    ) in transport.signify_commands
+
+
+async def test_brightness_scale_saved_scenes_and_validation(
+    hass: HomeAssistant, loaded: MockConfigEntry, lamps: list[Lamp], transport: FakeTransport
+) -> None:
+    """Mixed Saved scenes scale via unicast, uniform via groupcast, and bad scales fail."""
+    manager = loaded.runtime_data
+    # Mixed Saved scene uses unicast per lamp so distinct levels scale proportionally.
+    manager.async_save_captured_scene(
+        ZONE_ID,
+        CapturedScene(
+            key="captured:01MIX",
+            name="Mixed",
+            scene_id=32,
+            lamps={
+                lamps[0].ieee: LampState(on=True, level=200, mireds=370),
+                lamps[1].ieee: LampState(on=True, level=200, mireds=370),
+                lamps[2].ieee: LampState(on=True, level=100, mireds=370),
+                lamps[3].ieee: LampState(on=True, level=100, mireds=370),
+            },
+        ),
+        is_new=True,
+    )
+    await hass.async_block_till_done()
+    transport.groupcasts.clear()
+    transport.unicasts.clear()
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_ACTIVATE_SCENE,
+        {ATTR_ENTITY_ID: SELECT, ATTR_SCENE: "Mixed", ATTR_BRIGHTNESS_SCALE: 0.5, "transition": 4},
+        blocking=True,
+    )
+    assert transport.groupcasts == []
+    unicast_by_ieee = dict(transport.unicasts)
+    assert unicast_by_ieee[lamps[0].ieee] == hue_recall_payload(
+        GROUP, 32, brightness=100, transition=40
+    )
+    assert unicast_by_ieee[lamps[2].ieee] == hue_recall_payload(
+        GROUP, 32, brightness=50, transition=40
+    )
+
+    # Uniform Saved scene still uses a single groupcast.
+    manager.async_save_captured_scene(
+        ZONE_ID,
+        CapturedScene(
+            key="captured:01UNI",
+            name="Uniform",
+            scene_id=33,
+            lamps={lamp.ieee: LampState(on=True, level=200, mireds=370) for lamp in lamps},
+        ),
+        is_new=True,
+    )
+    await hass.async_block_till_done()
+    transport.groupcasts.clear()
+    transport.unicasts.clear()
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_ACTIVATE_SCENE,
+        {
+            ATTR_ENTITY_ID: SELECT,
+            ATTR_SCENE: "Uniform",
+            ATTR_BRIGHTNESS_SCALE: 0.5,
+            "transition": 4,
+        },
+        blocking=True,
+    )
+    assert transport.groupcasts == [
+        (GROUP, hue_recall_payload(GROUP, 33, brightness=100, transition=40))
+    ]
+    assert transport.unicasts == []
+
+    # Out-of-range brightness_scale values are rejected by service schema.
+    for bad in (0, 1.5):
+        with pytest.raises(probatio.Invalid):
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_ACTIVATE_SCENE,
+                {ATTR_ENTITY_ID: SELECT, ATTR_SCENE: "Relax", ATTR_BRIGHTNESS_SCALE: bad},
                 blocking=True,
             )

@@ -1808,6 +1808,17 @@ def test_all_routine_blueprints_validate_against_schema(
         assert adv_inputs["away_max_minutes"]["default"] == 60
     if filename == "bedtime.yaml":
         assert adv_inputs["nightlight_auto_off"]["default"] is True
+        keys = list(adv_inputs)
+        start = keys.index("bedtime_helper")
+        assert keys[start : start + 4] == [
+            "bedtime_helper",
+            "use_nightlights_helper",
+            "nightlight_auto_off_helper",
+            "nightlight_minutes_helper",
+        ]
+        for key in ("use_nightlights_helper", "nightlight_auto_off_helper"):
+            assert adv_inputs[key]["default"] == ""
+            assert adv_inputs[key]["selector"]["entity"]["filter"] == [{"domain": "input_boolean"}]
     if filename == "wake_up.yaml":
         assert "after_wake" not in blueprint.inputs
         assert top_inputs["weekdays"]["default"] == ["mon", "tue", "wed", "thu", "fri"]
@@ -1830,18 +1841,8 @@ def test_all_routine_blueprints_validate_against_schema(
     if filename == "evening_lights.yaml":
         keys = list(adv_inputs)
         assert keys.index("sunset_minutes_helper") + 1 == keys.index("fade_in_helper")
-    if filename == "bedtime.yaml":
-        keys = list(adv_inputs)
-        start = keys.index("bedtime_helper")
-        assert keys[start : start + 4] == [
-            "bedtime_helper",
-            "use_nightlights_helper",
-            "nightlight_auto_off_helper",
-            "nightlight_minutes_helper",
-        ]
-        for key in ("use_nightlights_helper", "nightlight_auto_off_helper"):
-            assert adv_inputs[key]["default"] == ""
-            assert adv_inputs[key]["selector"]["entity"]["filter"] == [{"domain": "input_boolean"}]
+    if filename == "coming_home.yaml":
+        _assert_coming_home_schema(top_inputs, adv_inputs)
 
 
 async def test_coming_home_switches_respect_dark_window_and_empty_zones(
@@ -3443,3 +3444,420 @@ async def test_evening_lights_activate_scene_error_does_not_abort_routine(
     assert len(attempts) == 1
     assert switch_on_calls[0].data == {ATTR_ENTITY_ID: ["switch.accent_lamp"]}
     assert [e.data["phase"] for e in events] == ["started"]
+
+
+def _assert_coming_home_schema(top_inputs: dict[str, Any], adv_inputs: dict[str, Any]) -> None:
+    """Check Coming Home's late-night and fade-join input defaults and helper order."""
+    assert top_inputs["late_night_mode"]["default"] == "same"
+    assert top_inputs["late_scene"]["default"] == "Dimmed"
+    assert top_inputs["late_start"]["default"] == "00:00:00"
+    assert adv_inputs["fade_in_minutes"]["default"] == 0
+    keys = list(adv_inputs)
+    start = keys.index("sunset_minutes_helper")
+    assert keys[start : start + 3] == [
+        "sunset_minutes_helper",
+        "fade_in_helper",
+        "late_start_helper",
+    ]
+    assert adv_inputs["fade_in_helper"]["default"] == ""
+    assert adv_inputs["fade_in_helper"]["selector"]["entity"]["filter"] == [
+        {"domain": "input_number"}
+    ]
+    assert adv_inputs["late_start_helper"]["default"] == ""
+    assert adv_inputs["late_start_helper"]["selector"]["entity"]["filter"] == [
+        {"domain": ["input_datetime", "time"]}
+    ]
+
+
+async def test_coming_home_mid_fade_join_and_helpers(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Mid-fade arrival scales immediately, fires switches/event, then fades untouched rooms."""
+    events = _capture_routine_events(hass)
+    activate_calls = _mock_stateful_activate_scene(
+        hass,
+        {
+            "select.living_scene": ("light.living", "living"),
+            "select.hall_scene": ("light.hall", "hall"),
+            "select.kitchen_scene": ("light.kitchen", "kitchen"),
+        },
+    )
+    switch_on_calls = async_mock_service(hass, SWITCH_DOMAIN, SERVICE_TURN_ON)
+
+    # Sunset 16:30, lead helper 60m (start 15:30), fade helper 30m (end 16:00).
+    # Arrive at 15:45 (halfway): scale=0.5, transition=5s, remaining=895s.
+    freezer.move_to(datetime(2026, 12, 15, 15, 45, 0, tzinfo=UTC))
+    hass.states.async_set("sun.sun", "above_horizon", {"next_setting": "2026-12-15T16:30:00+00:00"})
+    hass.states.async_set("zone.home", "0")
+    hass.states.async_set("input_number.lead", "60")
+    hass.states.async_set("input_number.fade", "30")
+    hass.states.async_set("switch.accent_lamp", STATE_OFF)
+    _set_zone(hass, "select.living_scene", "light.living", "living", light_state=STATE_OFF)
+    _set_zone(hass, "select.hall_scene", "light.hall", "hall", light_state=STATE_OFF)
+    _set_zone(hass, "select.kitchen_scene", "light.kitchen", "kitchen", light_state=STATE_OFF)
+
+    await _setup_automation_blueprint(
+        hass,
+        "coming_home.yaml",
+        {
+            "zones": ["select.living_scene", "select.hall_scene", "select.kitchen_scene"],
+            "switches": ["switch.accent_lamp"],
+            "scene": "relax",
+            "transition": 5,
+            "sunset_minutes_helper": "input_number.lead",
+            "fade_in_helper": "input_number.fade",
+        },
+        automation_id="coming_home_fade_join",
+        alias="Coming Home Fade Join",
+    )
+
+    hass.states.async_set("zone.home", "1")
+    await _settle()
+
+    # Initial scaled call, switch turn-on, and started event fire immediately.
+    assert len(activate_calls) == 1
+    assert activate_calls[0].data == {
+        ATTR_ENTITY_ID: ["select.living_scene", "select.hall_scene", "select.kitchen_scene"],
+        "scene": "relax",
+        "brightness_scale": 0.5,
+        "transition": 5.0,
+    }
+    assert len(switch_on_calls) == 1
+    assert switch_on_calls[0].data == {ATTR_ENTITY_ID: ["switch.accent_lamp"]}
+    assert [e.data["phase"] for e in events] == ["started"]
+
+    # During the 5 s jump, user turns hall off and switches kitchen to another scene.
+    _set_zone(hass, "select.hall_scene", "light.hall", "hall", light_state=STATE_OFF)
+    _set_zone(
+        hass,
+        "select.kitchen_scene",
+        "light.kitchen",
+        "kitchen",
+        light_state=STATE_ON,
+        scene_key="bright",
+    )
+    await _advance(hass, freezer, timedelta(seconds=5))
+
+    assert len(activate_calls) == 2
+    assert activate_calls[1].data == {
+        ATTR_ENTITY_ID: ["select.living_scene"],
+        "scene": "relax",
+        "transition": 895,
+    }
+
+
+async def test_coming_home_mid_fade_all_changed_near_end_and_post_fade(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """All rooms changed skips 2nd call; near-end and post-fade send a single unscaled call."""
+    activate_calls = _mock_stateful_activate_scene(
+        hass, {"select.living_scene": ("light.living", "living")}
+    )
+
+    # Start 15:30, fade 30m (end 16:00). Arrive 15:45, turn off within 5 s -> no 2nd call.
+    freezer.move_to(datetime(2026, 12, 15, 15, 45, 0, tzinfo=UTC))
+    hass.states.async_set("sun.sun", "above_horizon", {"next_setting": "2026-12-15T16:30:00+00:00"})
+    hass.states.async_set("zone.home", "0")
+    _set_zone(hass, "select.living_scene", "light.living", "living", light_state=STATE_OFF)
+
+    await _setup_automation_blueprint(
+        hass,
+        "coming_home.yaml",
+        {
+            "zones": ["select.living_scene"],
+            "scene": "relax",
+            "sunset_offset": {"hours": -1, "minutes": 0, "seconds": 0},
+            "fade_in_minutes": 30,
+            "transition": 5,
+        },
+        automation_id="coming_home_fade_edge",
+        alias="Coming Home Fade Edge",
+    )
+
+    hass.states.async_set("zone.home", "1")
+    await _settle()
+    assert len(activate_calls) == 1
+    assert activate_calls[0].data["brightness_scale"] == 0.5
+    _set_zone(hass, "select.living_scene", "light.living", "living", light_state=STATE_OFF)
+    await _advance(hass, freezer, timedelta(seconds=5))
+    assert len(activate_calls) == 1
+
+    # Near end of fade (15:59:50 -> 10s left <= transition 5s + 10s) -> single unscaled call.
+    hass.states.async_set("zone.home", "0")
+    await _settle()
+    freezer.move_to(datetime(2026, 12, 15, 15, 59, 50, tzinfo=UTC))
+    hass.states.async_set("zone.home", "1")
+    await _settle()
+    await _advance(hass, freezer, timedelta(seconds=5))
+    assert len(activate_calls) == 2
+    assert activate_calls[1].data == {
+        ATTR_ENTITY_ID: ["select.living_scene"],
+        "scene": "relax",
+        "transition": 5.0,
+    }
+
+    # Post-fade (16:10) -> single unscaled call.
+    _set_zone(hass, "select.living_scene", "light.living", "living", light_state=STATE_OFF)
+    hass.states.async_set("zone.home", "0")
+    await _settle()
+    freezer.move_to(datetime(2026, 12, 15, 16, 10, 0, tzinfo=UTC))
+    hass.states.async_set("zone.home", "1")
+    await _settle()
+    await _advance(hass, freezer, timedelta(seconds=5))
+    assert len(activate_calls) == 3
+    assert activate_calls[2].data == {
+        ATTR_ENTITY_ID: ["select.living_scene"],
+        "scene": "relax",
+        "transition": 5.0,
+    }
+
+
+async def test_coming_home_mid_fade_below_horizon_positive_offset(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Mid-fade works below horizon with a positive sunset offset."""
+    activate_calls = _mock_stateful_activate_scene(
+        hass, {"select.living_scene": ("light.living", "living")}
+    )
+
+    # Today's sunset passed at 16:30; tomorrow's next_setting is 16:30.
+    # Offset +30m -> 17:00, fade 20m.
+    freezer.move_to(datetime(2026, 12, 15, 17, 10, 0, tzinfo=UTC))
+    hass.states.async_set("sun.sun", "below_horizon", {"next_setting": "2026-12-16T16:30:00+00:00"})
+    hass.states.async_set("zone.home", "0")
+    _set_zone(hass, "select.living_scene", "light.living", "living", light_state=STATE_OFF)
+
+    await _setup_automation_blueprint(
+        hass,
+        "coming_home.yaml",
+        {
+            "zones": ["select.living_scene"],
+            "scene": "relax",
+            "sunset_offset": {"hours": 0, "minutes": 30, "seconds": 0},
+            "fade_in_minutes": 20,
+            "transition": 5,
+        },
+        automation_id="coming_home_below_pos",
+        alias="Coming Home Below Pos",
+    )
+
+    hass.states.async_set("zone.home", "1")
+    await _settle()
+    assert activate_calls[0].data == {
+        ATTR_ENTITY_ID: ["select.living_scene"],
+        "scene": "relax",
+        "brightness_scale": 0.5,
+        "transition": 5.0,
+    }
+    await _advance(hass, freezer, timedelta(seconds=5))
+    assert activate_calls[1].data == {
+        ATTR_ENTITY_ID: ["select.living_scene"],
+        "scene": "relax",
+        "transition": 595,
+    }
+
+
+async def test_coming_home_mid_fade_below_horizon_drift_clamps_scale(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Lengthening-day sunset drift below horizon clamps elapsed to 0 and scale to 0.01."""
+    activate_calls = _mock_stateful_activate_scene(
+        hass, {"select.living_scene": ("light.living", "living")}
+    )
+
+    # Today's sunset was 18:00; tomorrow's is 18:02 (estimated today = 18:02).
+    # Arriving at 18:01 clamps elapsed to 0 -> brightness_scale 0.01.
+    freezer.move_to(datetime(2026, 3, 28, 18, 1, 0, tzinfo=UTC))
+    hass.states.async_set("sun.sun", "below_horizon", {"next_setting": "2026-03-29T18:02:00+00:00"})
+    hass.states.async_set("zone.home", "0")
+    _set_zone(hass, "select.living_scene", "light.living", "living", light_state=STATE_OFF)
+
+    await _setup_automation_blueprint(
+        hass,
+        "coming_home.yaml",
+        {
+            "zones": ["select.living_scene"],
+            "scene": "relax",
+            "sunset_offset": {"hours": 0, "minutes": 0, "seconds": 0},
+            "fade_in_minutes": 30,
+            "transition": 5,
+        },
+        automation_id="coming_home_below_drift",
+        alias="Coming Home Below Drift",
+    )
+    hass.states.async_set("zone.home", "1")
+    await _settle()
+    assert len(activate_calls) == 1
+    assert activate_calls[0].data == {
+        ATTR_ENTITY_ID: ["select.living_scene"],
+        "scene": "relax",
+        "brightness_scale": 0.01,
+        "transition": 5.0,
+    }
+    await _advance(hass, freezer, timedelta(seconds=5))
+    assert len(activate_calls) == 2
+    assert activate_calls[1].data == {
+        ATTR_ENTITY_ID: ["select.living_scene"],
+        "scene": "relax",
+        "transition": 1795,
+    }
+
+
+@pytest.mark.parametrize(
+    ("cutoff", "arrival_dt", "expect_late"),
+    [
+        ("23:00:00", datetime(2026, 12, 15, 22, 59, 0, tzinfo=UTC), False),
+        ("23:00:00", datetime(2026, 12, 15, 23, 0, 0, tzinfo=UTC), True),
+        ("23:00:00", datetime(2026, 12, 16, 1, 30, 0, tzinfo=UTC), True),
+        ("00:00:00", datetime(2026, 12, 15, 23, 30, 0, tzinfo=UTC), False),
+        ("00:00:00", datetime(2026, 12, 16, 0, 0, 0, tzinfo=UTC), True),
+        ("00:00:00", datetime(2026, 12, 16, 6, 30, 0, tzinfo=UTC), True),
+        ("01:00:00", datetime(2026, 12, 16, 0, 30, 0, tzinfo=UTC), False),
+        ("01:00:00", datetime(2026, 12, 16, 1, 0, 0, tzinfo=UTC), True),
+    ],
+)
+async def test_coming_home_late_night_scene_cutoffs(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    cutoff: str,
+    arrival_dt: datetime,
+    expect_late: bool,
+) -> None:
+    """Late-night scene activates from late_start (before or after midnight) until sunrise."""
+    activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
+    freezer.move_to(arrival_dt)
+    hass.states.async_set("sun.sun", "below_horizon", {"next_setting": "2026-12-16T16:30:00+00:00"})
+    hass.states.async_set("zone.home", "0")
+    _set_zone(hass, "select.living_scene", "light.living", "living", light_state=STATE_OFF)
+
+    await _setup_automation_blueprint(
+        hass,
+        "coming_home.yaml",
+        {
+            "zones": ["select.living_scene"],
+            "scene": "relax",
+            "late_night_mode": "scene",
+            "late_scene": "rest",
+            "late_start": cutoff,
+        },
+        automation_id="coming_home_late_scene",
+        alias="Coming Home Late Scene",
+    )
+
+    hass.states.async_set("zone.home", "1")
+    await _settle()
+    assert len(activate_calls) == 1
+    assert activate_calls[0].data == {
+        ATTR_ENTITY_ID: ["select.living_scene"],
+        "scene": "rest" if expect_late else "relax",
+        "transition": 5.0,
+    }
+
+
+async def test_coming_home_late_start_helper_fallback_and_beats_fade(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """late_start_helper overrides cutoff, falls back when unavailable, and beats fade-join."""
+    activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
+    freezer.move_to(datetime(2026, 12, 15, 22, 15, 0, tzinfo=UTC))
+    hass.states.async_set("sun.sun", "above_horizon", {"next_setting": "2026-12-15T22:45:00+00:00"})
+    hass.states.async_set("input_datetime.late", "22:00:00")
+    hass.states.async_set("zone.home", "0")
+    _set_zone(hass, "select.living_scene", "light.living", "living", light_state=STATE_OFF)
+
+    await _setup_automation_blueprint(
+        hass,
+        "coming_home.yaml",
+        {
+            "zones": ["select.living_scene"],
+            "scene": "relax",
+            "sunset_offset": {"hours": -1, "minutes": 0, "seconds": 0},
+            "fade_in_minutes": 60,
+            "late_night_mode": "scene",
+            "late_scene": "dimmed",
+            "late_start": "23:30:00",
+            "late_start_helper": "input_datetime.late",
+        },
+        automation_id="coming_home_late_beats_fade",
+        alias="Coming Home Late Beats Fade",
+    )
+
+    # 22:15 is mid-fade (21:45..22:45), but helper cutoff 22:00 wins -> single unscaled late scene.
+    hass.states.async_set("zone.home", "1")
+    await _settle()
+    await _advance(hass, freezer, timedelta(seconds=5))
+    assert len(activate_calls) == 1
+    assert activate_calls[0].data == {
+        ATTR_ENTITY_ID: ["select.living_scene"],
+        "scene": "dimmed",
+        "transition": 5.0,
+    }
+
+    # Helper unavailable falls back to typed 23:30 -> now mid-fade with relax (0.5).
+    hass.states.async_set("input_datetime.late", "unavailable")
+    hass.states.async_set("zone.home", "0")
+    await _settle()
+    hass.states.async_set("zone.home", "1")
+    await _settle()
+    assert len(activate_calls) == 2
+    assert activate_calls[1].data == {
+        ATTR_ENTITY_ID: ["select.living_scene"],
+        "scene": "relax",
+        "brightness_scale": 0.5,
+        "transition": 5.0,
+    }
+    await _advance(hass, freezer, timedelta(seconds=5))
+
+
+async def test_coming_home_late_night_skip_and_manual_override(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """late_night_mode=skip blocks late arrivals silently without blocking evening or manual."""
+    events = _capture_routine_events(hass)
+    activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
+    switch_on_calls = async_mock_service(hass, SWITCH_DOMAIN, SERVICE_TURN_ON)
+
+    freezer.move_to(datetime(2026, 12, 15, 23, 30, 0, tzinfo=UTC))
+    hass.states.async_set("sun.sun", "below_horizon", {"next_setting": "2026-12-16T16:30:00+00:00"})
+    hass.states.async_set("zone.home", "0")
+    hass.states.async_set("switch.accent_lamp", STATE_OFF)
+    _set_zone(hass, "select.living_scene", "light.living", "living", light_state=STATE_OFF)
+
+    await _setup_automation_blueprint(
+        hass,
+        "coming_home.yaml",
+        {
+            "zones": ["select.living_scene"],
+            "switches": ["switch.accent_lamp"],
+            "scene": "relax",
+            "late_night_mode": "skip",
+            "late_start": "23:00:00",
+        },
+        automation_id="coming_home_skip",
+        alias="Coming Home Skip",
+    )
+
+    # Late arrival fails conditions silently (no last_triggered update).
+    hass.states.async_set("zone.home", "1")
+    await _settle()
+    state = hass.states.get("automation.coming_home_skip")
+    assert state is not None
+    assert state.attributes.get("last_triggered") is None
+    assert activate_calls == []
+    assert switch_on_calls == []
+    assert events == []
+
+    # Manual trigger still runs even with skip_condition=False during late night.
+    await _trigger(hass, "automation.coming_home_skip", skip_condition=False)
+    assert len(activate_calls) == 1
+    assert len(switch_on_calls) == 1
+    assert [e.data["reason"] for e in events] == ["manual"]
+
+    # Earlier evening arrival (22:00) runs normally.
+    hass.states.async_set("zone.home", "0")
+    await _settle()
+    freezer.move_to(datetime(2026, 12, 15, 22, 0, 0, tzinfo=UTC))
+    hass.states.async_set("zone.home", "1")
+    await _settle()
+    assert len(activate_calls) == 2
+    assert events[-1].data["reason"] == "arrival"

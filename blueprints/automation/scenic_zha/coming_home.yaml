@@ -37,6 +37,36 @@ blueprint:
       selector:
         duration:
           mode: offset
+    late_night_mode:
+      name: Late-night behaviour
+      description: What to do when someone arrives between Late-night start and sunrise.
+      default: same
+      selector:
+        select:
+          mode: dropdown
+          options:
+            - label: Keep normal scene
+              value: same
+            - label: Use late-night scene
+              value: scene
+            - label: Do nothing
+              value: skip
+    late_scene:
+      name: Late-night scene
+      description: Quieter scene used when Late-night behaviour is set to Use late-night scene.
+      default: Dimmed
+      selector:
+        state:
+          entity_id: sensor.scenic_zha_scenes
+          hide_states:
+            - unavailable
+            - unknown
+    late_start:
+      name: Late-night start
+      description: Time when late-night behaviour begins (works before or after midnight, until sunrise).
+      default: "00:00:00"
+      selector:
+        time: {}
     advanced:
       name: Advanced
       collapsed: true
@@ -69,6 +99,19 @@ blueprint:
               step: 1
               unit_of_measurement: s
               mode: box
+        fade_in_minutes:
+          name: Fade-in duration
+          description: >-
+            Optional evening fade duration in minutes (0 = turn straight on). When arriving
+            mid-fade, rooms join the current point of the fade and finish smoothly.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 109
+              step: 1
+              unit_of_measurement: min
+              mode: box
         sunset_minutes_helper:
           name: Minutes before sunset helper (optional)
           description: >-
@@ -79,6 +122,27 @@ blueprint:
             entity:
               filter:
                 - domain: input_number
+        fade_in_helper:
+          name: Fade-in time helper (optional)
+          description: >-
+            A number helper (in minutes) that overrides Fade-in duration. Share the same helper as
+            Evening Lights to keep both in sync.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: input_number
+        late_start_helper:
+          name: Late-night start helper (optional)
+          description: >-
+            A time helper that overrides Late-night start, so you can change it from the dashboard.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain:
+                    - input_datetime
+                    - time
         start_event:
           name: Start event
           description: >-
@@ -108,10 +172,81 @@ variables:
   presence_entity: !input presence_entity
   zones_input: !input zones
   scene_key: !input scene
+  late_night_mode: !input late_night_mode
+  late_scene_key: !input late_scene
+  late_start_typed: !input late_start
   switches_input: !input switches
   sunset_offset: !input sunset_offset
   sunset_minutes_helper: !input sunset_minutes_helper
+  fade_in_minutes_typed: !input fade_in_minutes
+  fade_in_helper: !input fade_in_helper
+  late_start_helper: !input late_start_helper
   transition: !input transition
+  offset_sec: >-
+    {%- set helper = sunset_minutes_helper | default('', true) | string | trim -%}
+    {%- set helper_minutes = (states(helper) | float(-1)) if (helper and '.' in helper) else -1 -%}
+    {%- if helper_minutes >= 0 -%}
+      {{ 0 - helper_minutes * 60 }}
+    {%- elif sunset_offset is mapping -%}
+      {{ (sunset_offset.get('days', 0) | float(0)) * 86400
+        + (sunset_offset.get('hours', 0) | float(0)) * 3600
+        + (sunset_offset.get('minutes', 0) | float(0)) * 60
+        + (sunset_offset.get('seconds', 0) | float(0))
+        + (sunset_offset.get('milliseconds', 0) | float(0)) / 1000 }}
+    {%- else -%}
+      {%- set offset_td = as_timedelta(sunset_offset | string) or timedelta(0) -%}
+      {{ offset_td.days * 86400 + offset_td.seconds + offset_td.microseconds / 1000000 }}
+    {%- endif -%}
+  now_ts: "{{ as_timestamp(now()) }}"
+  sun_below: "{{ is_state('sun.sun', 'below_horizon') }}"
+  # next_setting is an absolute instant; −86400 s is DST-safe (wall-clock −1 day would be ±1 h wrong
+  # on clock-change eves). Error = daily sunset drift (≈2 min at 51°N, ≤5 min below ~70°N near equinox).
+  start_ts: >-
+    {%- set next_set = state_attr('sun.sun', 'next_setting') -%}
+    {%- if next_set is none -%}
+      {{ none }}
+    {%- else -%}
+      {%- set sunset_ts = as_timestamp(as_datetime(next_set)) - (86400 if (sun_below | bool(false)) else 0) -%}
+      {{ sunset_ts + (offset_sec | float(0)) }}
+    {%- endif -%}
+  in_dark_window: >-
+    {%- set off = offset_sec | float(0) -%}
+    {%- if sun_below | bool(false) -%}
+      {{ true if off <= 0 else (start_ts is not none and (now_ts | float(0)) >= (start_ts | float(0))) }}
+    {%- elif off < 0 and start_ts is not none -%}
+      {{ (now_ts | float(0)) >= (start_ts | float(0)) }}
+    {%- else -%}
+      false
+    {%- endif -%}
+  is_late_night: >-
+    {%- set helper = late_start_helper | default('', true) | string | trim -%}
+    {%- set helper_val = (states(helper) | string | trim) if (helper and '.' in helper) else '' -%}
+    {%- set raw = helper_val if helper_val not in ['', 'unknown', 'unavailable', 'none'] else (late_start_typed | default('', true) | string | trim) -%}
+    {%- set time_part = raw.split(' ')[-1] -%}
+    {%- set parts = time_part.split(':') -%}
+    {%- if raw in ['unknown', 'unavailable', 'none', ''] or parts | length < 2 or not (parts[0].isdigit() and parts[1].isdigit()) -%}
+      false
+    {%- else -%}
+      {%- set hh = parts[0] | int -%}
+      {%- set mm = parts[1] | int -%}
+      {%- if hh < 0 or hh > 23 or mm < 0 or mm > 59 -%}
+        false
+      {%- else -%}
+        {%- set now_dt = now() -%}
+        {%- set now_m = now_dt.hour * 60 + now_dt.minute -%}
+        {%- set cut_m = hh * 60 + mm -%}
+        {%- if hh < 12 -%}
+          {{ now_m < 720 and now_m >= cut_m }}
+        {%- else -%}
+          {{ now_m >= cut_m or now_m < 720 }}
+        {%- endif -%}
+      {%- endif -%}
+    {%- endif -%}
+  fade_sec: >-
+    {%- set helper = fade_in_helper | default('', true) | string | trim -%}
+    {%- set helper_min = (states(helper) | float(-1)) if (helper and '.' in helper) else -1 -%}
+    {%- set eff_min = helper_min if helper_min >= 0 else (fade_in_minutes_typed | float(0)) -%}
+    {{ ([eff_min * 60, 6553] | min) if eff_min > 0 else 0 }}
   auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'scenic_zha' }}"
   start_event_raw: !input start_event
   start_event_name: >-
@@ -126,35 +261,8 @@ conditions:
       {%- elif states(presence_entity) | int(0) <= 0 -%}
         false
       {%- else -%}
-        {%- set helper = sunset_minutes_helper | default('', true) | string | trim -%}
-        {%- set helper_minutes = (states(helper) | float(-1)) if (helper and '.' in helper) else -1 -%}
-        {%- if helper_minutes >= 0 -%}
-          {%- set offset_sec = 0 - helper_minutes * 60 -%}
-        {%- elif sunset_offset is mapping -%}
-          {%- set offset_sec = (sunset_offset.get('days', 0) | float(0)) * 86400
-            + (sunset_offset.get('hours', 0) | float(0)) * 3600
-            + (sunset_offset.get('minutes', 0) | float(0)) * 60
-            + (sunset_offset.get('seconds', 0) | float(0))
-            + (sunset_offset.get('milliseconds', 0) | float(0)) / 1000 -%}
-        {%- else -%}
-          {%- set offset_td = as_timedelta(sunset_offset | string) or timedelta(0) -%}
-          {%- set offset_sec = offset_td.days * 86400 + offset_td.seconds + offset_td.microseconds / 1000000 -%}
-        {%- endif -%}
-        {%- set next_set = state_attr('sun.sun', 'next_setting') -%}
-        {%- set now_ts = as_timestamp(now()) -%}
-        {%- if is_state('sun.sun', 'below_horizon') -%}
-          {%- if offset_sec <= 0 or next_set is none -%}
-            true
-          {%- else -%}
-            {#- next_setting is an absolute instant; −86400 s is DST-safe (wall-clock −1 day would be ±1 h wrong
-                on clock-change eves). Error = daily sunset drift (≈2 min at 51°N, ≤5 min below ~70°N near equinox). -#}
-            {{ now_ts >= (as_timestamp(as_datetime(next_set)) - 86400 + offset_sec) }}
-          {%- endif -%}
-        {%- elif offset_sec < 0 and next_set is not none -%}
-          {{ now_ts >= (as_timestamp(as_datetime(next_set)) + offset_sec) }}
-        {%- else -%}
-          false
-        {%- endif -%}
+        {{ (in_dark_window | bool(false))
+           and not (late_night_mode == 'skip' and (is_late_night | bool(false))) }}
       {%- endif -%}
 
 actions:
@@ -164,11 +272,34 @@ actions:
         {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
       trig_id: "{{ trigger.id if trigger is defined and trigger.id is defined else 'manual' }}"
       req_scene: "{{ (scene_key or '') | string | trim }}"
+      late_scene_clean: "{{ (late_scene_key or '') | string | trim }}"
+      use_late_scene: >-
+        {{ late_night_mode == 'scene' and (is_late_night | bool(false)) and late_scene_clean != '' }}
+      active_scene: "{{ late_scene_clean if (use_late_scene | bool(false)) else req_scene }}"
+      transition_sec: "{{ transition | float(5) }}"
+      elapsed_sec: >-
+        {{ ([((now_ts | float(0)) - (start_ts | float(0))), 0.0] | max) if start_ts is not none else -1 }}
+      remaining_sec: >-
+        {{ ((fade_sec | float(0)) - (elapsed_sec | float(0))) if (elapsed_sec | float(-1)) >= 0 else 0 }}
+      join_fade: >-
+        {{ (trig_id == 'arrival')
+           and not (use_late_scene | bool(false))
+           and (fade_sec | float(0)) > 0
+           and start_ts is not none
+           and (remaining_sec | float(0)) > ((transition_sec | float(5)) + 10) }}
+      initial_scale: >-
+        {%- if join_fade | bool(false) -%}
+          {{ ([[(elapsed_sec | float(0)) / (fade_sec | float(1)), 0.01] | max, 0.99] | min) | round(2) }}
+        {%- else -%}
+          1.0
+        {%- endif -%}
+      remaining_after_jump: >-
+        {{ ([[(remaining_sec | float(0)) - (transition_sec | float(5)), 1] | max, 6553] | min) | round(0) | int }}
       target_zones: >-
         {%- set ns = namespace(items=[]) -%}
         {%- for z in zones_list -%}
           {%- set light_id = state_attr(z, 'light_entity_id') -%}
-          {%- if light_id is not none and is_state(light_id, 'off') and req_scene != '' -%}
+          {%- if light_id is not none and is_state(light_id, 'off') and active_scene != '' -%}
             {%- set ns.items = ns.items + [z] -%}
           {%- endif -%}
         {%- endfor -%}
@@ -178,13 +309,26 @@ actions:
       - condition: template
         value_template: "{{ target_zones | length > 0 }}"
     then:
-      - action: scenic_zha.activate_scene
-        continue_on_error: true
-        target:
-          entity_id: "{{ target_zones }}"
-        data:
-          scene: "{{ req_scene }}"
-          transition: "{{ transition | float(5) }}"
+      - if:
+          - condition: template
+            value_template: "{{ join_fade | bool(false) }}"
+        then:
+          - action: scenic_zha.activate_scene
+            continue_on_error: true
+            target:
+              entity_id: "{{ target_zones }}"
+            data:
+              scene: "{{ active_scene }}"
+              brightness_scale: "{{ initial_scale | float(1.0) }}"
+              transition: "{{ transition_sec | float(5) }}"
+        else:
+          - action: scenic_zha.activate_scene
+            continue_on_error: true
+            target:
+              entity_id: "{{ target_zones }}"
+            data:
+              scene: "{{ active_scene }}"
+              transition: "{{ transition_sec | float(5) }}"
   - if:
       - condition: template
         value_template: "{{ off_switches | length > 0 }}"
@@ -213,3 +357,38 @@ actions:
             automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
             phase: started
             reason: "{{ trig_id }}"
+  - if:
+      - condition: template
+        value_template: "{{ (join_fade | bool(false)) and (target_zones | length > 0) }}"
+    then:
+      - if:
+          - condition: template
+            value_template: "{{ (transition_sec | float(5)) > 0 }}"
+        then:
+          - delay:
+              seconds: "{{ transition_sec | float(5) }}"
+      - variables:
+          still_fading_zones: >-
+            {%- set ns = namespace(items=[]) -%}
+            {%- set want = active_scene | lower -%}
+            {%- for z in target_zones -%}
+              {%- set light_id = state_attr(z, 'light_entity_id') -%}
+              {%- set matches = (state_attr(z, 'scene_key') | default('', true) | string | lower) == want
+                or (state_attr(z, 'active_scene') | default('', true) | string | lower) == want
+                or (states(z) | default('', true) | string | lower) == want -%}
+              {%- if light_id is not none and is_state(light_id, 'on') and matches -%}
+                {%- set ns.items = ns.items + [z] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.items }}
+      - if:
+          - condition: template
+            value_template: "{{ still_fading_zones | length > 0 }}"
+        then:
+          - action: scenic_zha.activate_scene
+            continue_on_error: true
+            target:
+              entity_id: "{{ still_fading_zones }}"
+            data:
+              scene: "{{ active_scene }}"
+              transition: "{{ remaining_after_jump | int }}"

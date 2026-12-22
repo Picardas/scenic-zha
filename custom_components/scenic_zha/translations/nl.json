@@ -709,6 +709,10 @@
           "name": "Helderheid",
           "description": "Helderheid voor alle lampen, 1–255."
         },
+        "brightness_scale": {
+          "name": "Helderheidsschaal",
+          "description": "Vermenigvuldig de eigen helderheid van de scène met 0,01–1 (genegeerd als Helderheid is ingesteld)."
+        },
         "transition": {
           "name": "Overgang",
           "description": "Duur van de overgang naar de scène."
@@ -738,6 +742,10 @@
         "brightness": {
           "name": "Helderheid",
           "description": "Helderheid voor alle lampen, 1–255."
+        },
+        "brightness_scale": {
+          "name": "Helderheidsschaal",
+          "description": "Vermenigvuldig de eigen helderheid van de scène met 0,01–1 (genegeerd als Helderheid is ingesteld)."
         },
         "transition": {
           "name": "Overgang",

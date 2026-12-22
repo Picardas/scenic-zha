@@ -14,6 +14,7 @@ from homeassistant.helpers import config_validation as cv, service
 import probatio
 
 from .const import (
+    ATTR_BRIGHTNESS_SCALE,
     ATTR_COLOR_PRESET,
     ATTR_DYNAMIC,
     ATTR_SCENE,
@@ -96,6 +97,9 @@ _ACTIVATE_OVERRIDE_SCHEMA: Final[dict[Any, Any]] = {
     ),
     probatio.Optional(ATTR_BRIGHTNESS): probatio.All(
         probatio.Coerce(int), probatio.Range(min=1, max=255)
+    ),
+    probatio.Optional(ATTR_BRIGHTNESS_SCALE): probatio.All(
+        probatio.Coerce(float), probatio.Range(min=0.01, max=1.0)
     ),
     probatio.Optional(ATTR_TRANSITION): probatio.All(
         probatio.Coerce(float), probatio.Range(min=0, max=6553)

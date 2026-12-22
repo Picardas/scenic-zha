@@ -709,6 +709,10 @@
           "name": "Brightness",
           "description": "Brightness for all lights, 1–255."
         },
+        "brightness_scale": {
+          "name": "Brightness scale",
+          "description": "Multiply the scene's own brightness by 0.01–1 (ignored when Brightness is set)."
+        },
         "transition": {
           "name": "Transition",
           "description": "Duration of the fade to the scene."
@@ -738,6 +742,10 @@
         "brightness": {
           "name": "Brightness",
           "description": "Brightness for all lights, 1–255."
+        },
+        "brightness_scale": {
+          "name": "Brightness scale",
+          "description": "Multiply the scene's own brightness by 0.01–1 (ignored when Brightness is set)."
         },
         "transition": {
           "name": "Transition",

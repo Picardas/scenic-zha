@@ -61,7 +61,7 @@ See [docs/blueprints.md](https://github.com/Picardas/scenic-zha/blob/main/docs/b
 
 ## Automations
 
-Use `scene.turn_on`, `scenic_zha.activate` (overrides for brightness, transition, speed, dynamic, or effect preset), or `scenic_zha.activate_scene` (any library or room scene by name on a room's `select` entity):
+Use `scene.turn_on`, `scenic_zha.activate` (overrides for brightness, `brightness_scale`, transition, speed, dynamic, or effect preset), or `scenic_zha.activate_scene` (any library or room scene by name on a room's `select` entity):
 
 ```yaml
 action: scenic_zha.activate_scene

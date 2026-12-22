@@ -271,6 +271,7 @@ class Activation:
     owner_key: str
     owner_kind: SceneKind | None
     emit_activated: bool
+    brightness_scale: float | None = None
     dynamic: bool | None = None
     color_preset: int | None = None
     verify_owner: bool = True
@@ -1760,6 +1761,7 @@ class ScenicZhaManager:
         *,
         speed: float | None = None,
         brightness: int | None = None,
+        brightness_scale: float | None = None,
         transition: float | None = None,
         dynamic: bool | None = None,
         color_preset: int | None = None,
@@ -1781,6 +1783,8 @@ class ScenicZhaManager:
         :param speed: Animation speed 0..1 instead of the palette's or effect's default; not
             used by a standard or saved scene.
         :param brightness: Brightness 1..255 for all lamps instead of the scene's.
+        :param brightness_scale: Multiplier 0.01..1 applied to the scene's own brightness; ignored
+            when `brightness` is set.
         :param transition: Transition time in seconds.
         :param dynamic: Whether a palette animates instead of recalling its start colours
             statically; None follows the zone's preference. Ignored for other scene kinds.
@@ -1798,6 +1802,7 @@ class ScenicZhaManager:
                 key,
                 speed=speed,
                 brightness=brightness,
+                brightness_scale=brightness_scale,
                 transition=transition,
                 dynamic=dynamic,
                 color_preset=color_preset,
@@ -2608,6 +2613,7 @@ class ScenicZhaManager:
         *,
         speed: float | None = None,
         brightness: int | None = None,
+        brightness_scale: float | None = None,
         transition: float | None = None,
         dynamic: bool | None = None,
         color_preset: int | None = None,
@@ -2652,6 +2658,11 @@ class ScenicZhaManager:
             # fail before the zone is touched, like an unknown palette did
             raise KeyError(key)
         self._preview_snapshots.pop(zone_id, None)
+        effective_scale = (
+            brightness_scale
+            if brightness is None and brightness_scale is not None and brightness_scale < 1.0
+            else None
+        )
         if kind is SceneKind.SMART:
             if owner_key is not None:
                 raise HomeAssistantError(
@@ -2663,6 +2674,7 @@ class ScenicZhaManager:
                 zone,
                 key,
                 brightness=brightness,
+                brightness_scale=effective_scale,
                 transition=transition,
                 context=context,
                 emit_activated=emit_activated,
@@ -2682,6 +2694,7 @@ class ScenicZhaManager:
             kind=kind,
             speed=speed,
             brightness=brightness,
+            brightness_scale=effective_scale,
             transition=transition,
             context=activation_context,
             source=source,
@@ -2770,6 +2783,7 @@ class ScenicZhaManager:
                 activation.lamps,
                 activation.key,
                 brightness=activation.brightness,
+                brightness_scale=activation.brightness_scale,
                 transition=activation.transition,
                 context=activation.context,
                 only=only,
@@ -2782,6 +2796,7 @@ class ScenicZhaManager:
                 self.effects[activation.key],
                 speed=activation.speed,
                 brightness=activation.brightness,
+                brightness_scale=activation.brightness_scale,
                 transition=activation.transition,
                 color_preset=activation.color_preset,
                 context=activation.context,
@@ -2794,6 +2809,7 @@ class ScenicZhaManager:
             self.palettes[activation.key],
             speed=activation.speed,
             brightness=activation.brightness,
+            brightness_scale=activation.brightness_scale,
             transition=activation.transition,
             dynamic=activation.dynamic,
             context=activation.context,
@@ -2879,7 +2895,12 @@ class ScenicZhaManager:
         if activation.transition is not None and activation.transition >= FADE_POLL_MIN_TRANSITION:
             self._fade_poller.start_fade(
                 zone_id,
-                _fade_poll_targets(sent_lamps, outcome, activation.brightness),
+                _fade_poll_targets(
+                    sent_lamps,
+                    outcome,
+                    activation.brightness,
+                    None if activation.kind is SceneKind.EFFECT else activation.brightness_scale,
+                ),
                 activation.transition,
                 context_id=activation.context.id,
             )
@@ -3091,6 +3112,7 @@ class ScenicZhaManager:
         key: str,
         *,
         brightness: int | None,
+        brightness_scale: float | None = None,
         transition: float | None,
         context: Context,
         only: Sequence[Lamp] | None = None,
@@ -3107,15 +3129,54 @@ class ScenicZhaManager:
         assert recall is not None
         scene_id, contents = recall
         included = {lamp for lamp, _ in contents}
+        target_contents = (
+            contents if only is None else [(lamp, c) for lamp, c in contents if lamp in only]
+        )
+        set_lamp = partial(self._async_set_lamp, context=context)
+        fade = None if transition is None else deciseconds(transition)
+        absent = [lamp for lamp in lamps if lamp not in included]
+        if brightness is None and brightness_scale is not None:
+            dimmable_levels = {
+                c.level for lamp, c in target_contents if lamp.kind is not LampKind.ON_OFF and c.on
+            }
+            if len(dimmable_levels) > 1:
+                await asyncio.gather(
+                    *(
+                        self._engine.async_recall(
+                            zone,
+                            scene_id,
+                            [(lamp, content)],
+                            set_lamp,
+                            brightness=(
+                                _scale_level(content.level, brightness_scale)
+                                if lamp.kind is not LampKind.ON_OFF and content.on
+                                else None
+                            ),
+                            transition=fade,
+                            groupcast=False,
+                        )
+                        for lamp, content in target_contents
+                    )
+                )
+                return ActivationOutcome(
+                    static_contents={lamp.ieee: content for lamp, content in contents}
+                )
+            scaled = (
+                _scale_level(next(iter(dimmable_levels)), brightness_scale)
+                if dimmable_levels
+                else None
+            )
+        else:
+            scaled = None if brightness is None else min(MAX_LEVEL, brightness)
         await self._engine.async_recall(
             zone,
             scene_id,
-            contents if only is None else [(lamp, c) for lamp, c in contents if lamp in only],
-            partial(self._async_set_lamp, context=context),
-            brightness=None if brightness is None else min(MAX_LEVEL, brightness),
-            transition=None if transition is None else deciseconds(transition),
+            target_contents,
+            set_lamp,
+            brightness=scaled,
+            transition=fade,
             groupcast=groupcast,
-            absent=[lamp for lamp in lamps if lamp not in included],
+            absent=absent,
         )
         return ActivationOutcome(static_contents={lamp.ieee: content for lamp, content in contents})
 
@@ -3127,6 +3188,7 @@ class ScenicZhaManager:
         *,
         speed: float | None,
         brightness: int | None,
+        brightness_scale: float | None = None,
         transition: float | None,
         dynamic: bool = True,
         context: Context,
@@ -3152,12 +3214,15 @@ class ScenicZhaManager:
                 (lamp, _scene_content(targets[lamp.ieee], lamp.ieee in gradient_lamps))
                 for lamp in dynamic_lamps
             ]
+            dyn_brightness = _dynamic_start_brightness(
+                dynamic_lamps, targets, brightness, brightness_scale
+            )
             failed = await self._engine.async_start(
                 zone,
                 palette,
                 contents,
                 speed=palette.speed if speed is None else speed,
-                brightness=None if brightness is None else min(MAX_LEVEL, brightness),
+                brightness=dyn_brightness,
                 transition=None if transition is None else deciseconds(transition),
                 dynamic=dynamic,
                 groupcast=groupcast,
@@ -3171,7 +3236,15 @@ class ScenicZhaManager:
         static = [lamp for lamp in send if lamp.kind is not LampKind.DYNAMIC] + failed
         results = await asyncio.gather(
             *(
-                self._async_turn_on(lamp, targets[lamp.ieee], brightness, transition, context)
+                self._async_turn_on(
+                    lamp,
+                    targets[lamp.ieee],
+                    _static_target_brightness(
+                        lamp, targets[lamp.ieee], brightness, brightness_scale
+                    ),
+                    transition,
+                    context,
+                )
                 for lamp in static
             ),
             return_exceptions=True,
@@ -3197,6 +3270,7 @@ class ScenicZhaManager:
         *,
         speed: float | None,
         brightness: int | None,
+        brightness_scale: float | None = None,
         transition: float | None,
         color_preset: int | None,
         context: Context,
@@ -3216,11 +3290,13 @@ class ScenicZhaManager:
             if color_preset is not None
             else EffectColorChip(xy=effect.xy, mireds=effect.mireds)
         )
-        level = (
-            level_from_percent(effect.brightness)
-            if brightness is None
-            else max(1, min(MAX_LEVEL, brightness))
-        )
+        base_level = level_from_percent(effect.brightness)
+        if brightness is not None:
+            level = max(1, min(MAX_LEVEL, brightness))
+        elif brightness_scale is not None:
+            level = _scale_level(base_level, brightness_scale)
+        else:
+            level = base_level
         transition_tenths = None if transition is None else deciseconds(transition)
         effect_lamps = [lamp for lamp in lamps if lamp.hue_effects]
         fallback_lamps = [lamp for lamp in lamps if not lamp.hue_effects]
@@ -3407,10 +3483,49 @@ def _match_scene_label(pairs: Iterable[tuple[str, str]], raw: str, raw_folded: s
     return folded_match
 
 
+def _scale_level(level: int, scale: float) -> int:
+    """Scale a Zigbee brightness level `1..MAX_LEVEL` by `scale`, clamped to `1..MAX_LEVEL`."""
+    return max(1, min(MAX_LEVEL, round(level * scale)))
+
+
+def _dynamic_start_brightness(
+    dynamic_lamps: Sequence[Lamp],
+    targets: Mapping[str, LampTarget],
+    brightness: int | None,
+    brightness_scale: float | None,
+) -> int | None:
+    """Return the brightness override level for a dynamic palette start, if any."""
+    if brightness is not None:
+        return min(MAX_LEVEL, brightness)
+    if brightness_scale is None:
+        return None
+    levels = [level_from_percent(targets[lamp.ieee].brightness) for lamp in dynamic_lamps]
+    return _scale_level(round(sum(levels) / len(levels)), brightness_scale)
+
+
+def _static_target_brightness(
+    lamp: Lamp,
+    target: LampTarget,
+    brightness: int | None,
+    brightness_scale: float | None,
+) -> int | None:
+    """Return the brightness override level for a static palette lamp, if any."""
+    if brightness is not None:
+        return brightness
+    if brightness_scale is None:
+        return None
+    white = lamp.kind in (LampKind.COLOR_TEMP, LampKind.PLAIN)
+    base_pct = (
+        target.ct_brightness if white and target.ct_brightness is not None else target.brightness
+    )
+    return _scale_level(level_from_percent(base_pct), brightness_scale)
+
+
 def _fade_poll_targets(
     lamps: Sequence[Lamp],
     outcome: ActivationOutcome,
     brightness: int | None,
+    brightness_scale: float | None = None,
 ) -> list[tuple[Lamp, int]]:
     """Return dimmable ZLL lamps switched on by an activation with their target levels `1..254`."""
     override = None if brightness is None else min(MAX_LEVEL, brightness)
@@ -3421,7 +3536,10 @@ def _fade_poll_targets(
         if (static := outcome.static_contents.get(lamp.ieee)) is not None:
             if not static.on:
                 continue
-            targets.append((lamp, static.level if override is None else override))
+            level = static.level if override is None else override
+            if override is None and brightness_scale is not None:
+                level = _scale_level(level, brightness_scale)
+            targets.append((lamp, level))
         elif (target := outcome.targets.get(lamp.ieee)) is not None:
             if override is not None:
                 level = override
@@ -3432,6 +3550,8 @@ def _fade_poll_targets(
                 level = level_from_percent(target.ct_brightness)
             else:
                 level = level_from_percent(target.brightness)
+            if override is None and brightness_scale is not None:
+                level = _scale_level(level, brightness_scale)
             targets.append((lamp, level))
     return targets
 

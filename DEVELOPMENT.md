@@ -660,9 +660,12 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   before firing user-configured **Start event** / **End event** notifications from the routine blueprints.
 - **Routine blueprints:** Evening Lights, Coming Home, Away and Bedtime call `scenic_zha.activate_scene` (with
   `continue_on_error: true`) on the room selects with the chosen scene name, so a room that lacks the scene still
-  starts it and a room-only Saved scene does not abort other rooms, plugs, or routine events. `routines.py` only reads
-  these automations; the manager sends `SIGNAL_DASHBOARD_UPDATED` when automations reload, Home Assistant starts,
-  or a relevant registry entry changes.
+  starts it and a room-only Saved scene does not abort other rooms, plugs, or routine events. Coming Home also supports
+  optional mid-fade catch-up (`brightness_scale` plus remaining transition) and late-night scene/skip behaviour from
+  `late_start` until sunrise; `routines.py` lists its three helpers (`sunset_minutes_helper`, `fade_in_helper`,
+  `late_start_helper`) and counts `late_scene_key` in `scene_users` when `late_night_mode` is `scene`. `routines.py`
+  only reads these automations; the manager sends `SIGNAL_DASHBOARD_UPDATED` when automations reload, Home Assistant
+  starts, or a relevant registry entry changes.
 
 ## Tests and checks
 
