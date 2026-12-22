@@ -140,6 +140,9 @@
       { entity_id: "automation.away", state: "off", attributes: { friendly_name: "Away", id: "1797200000005" } },
       { entity_id: "automation.living_room_dimmer", state: "on", attributes: { friendly_name: "Living Room Dimmer", id: "1797200000006" } },
       { entity_id: "automation.hall_tap_dial", state: "on", attributes: { friendly_name: "Hall Tap Dial" } },
+      { entity_id: "automation.living_room_blinds", state: "on", attributes: { friendly_name: "Close Blinds", id: "1797200000007", last_triggered: "2026-12-16T16:45:00+00:00" } },
+      { entity_id: "automation.floor_lamp_midnight", state: "off", attributes: { friendly_name: "Floor Lamp Midnight", id: "1797200000008" } },
+      { entity_id: "automation.office_fan", state: "on", attributes: { friendly_name: "Office Fan", id: "1797200000009", last_triggered: "2026-12-16T14:10:00+00:00" } },
       { entity_id: "script.goodnight", state: "off", attributes: { friendly_name: "Goodnight", icon: "mdi:weather-night" } },
       { entity_id: "input_datetime.wake_up_time", state: "07:00:00", attributes: { friendly_name: "Wake-up time", has_time: true, has_date: false } },
       { entity_id: "input_datetime.bedtime", state: "23:00:00", attributes: { friendly_name: "Bedtime", has_time: true, has_date: false } },
@@ -710,6 +713,29 @@
         },
         { entity_id: "script.goodnight", controls: ["input_number.nightlight_minutes", "switch.reading_plug"], helpers: ["input_datetime.bedtime"], config_id: "goodnight" },
         { entity_id: "automation.away", controls: [], helpers: [], config_id: "1797200000005" },
+      ],
+      room_automations: [
+        {
+          entity_id: "automation.living_room_blinds",
+          zone_ids: ["1001"],
+          light_entity_ids: [],
+          helpers: ["input_number.sunset_minutes"],
+          config_id: "1797200000007",
+        },
+        {
+          entity_id: "automation.floor_lamp_midnight",
+          zone_ids: [],
+          light_entity_ids: ["light.living_room_floor"],
+          helpers: ["input_datetime.bedtime"],
+          config_id: "1797200000008",
+        },
+        {
+          entity_id: "automation.office_fan",
+          zone_ids: ["1004"],
+          light_entity_ids: [],
+          helpers: [],
+          config_id: "1797200000009",
+        },
       ],
     };
     const syncZoneScenes = (zone) => {

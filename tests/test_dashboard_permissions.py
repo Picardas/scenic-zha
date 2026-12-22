@@ -8,6 +8,7 @@ from unittest.mock import patch
 from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser
 from pytest_homeassistant.typing import WebSocketGenerator
@@ -53,6 +54,7 @@ async def test_config_and_subscribe_allowed_for_all_authenticated_users(
             "lamp_scenes": {},
             "automations": [],
             "switches": [],
+            "room_automations": [],
         }
 
         await _ok(client, "ui_options")
@@ -63,6 +65,38 @@ async def test_config_and_subscribe_allowed_for_all_authenticated_users(
             "redirect_overview_lights": False,
             "dashboard_path": None,
         }
+
+
+async def test_room_automations_config_id_admin_only(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    ws_clients: dict[str, Any],
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    group_device: dr.DeviceEntry,
+) -> None:
+    """Admins get room_automations config_id; non-admin and read-only users do not."""
+    device_registry.async_update_device(group_device.id, area_id="living_room")
+    auto = entity_registry.async_get_or_create(
+        "automation",
+        "automation",
+        "living_room_blinds_uid",
+        suggested_object_id="living_room_blinds",
+    )
+    entity_registry.async_update_entity(auto.entity_id, area_id="living_room")
+    await hass.async_block_till_done()
+
+    for role, client in ws_clients.items():
+        await _ok(client, "subscribe")
+        event = await client.receive_json()
+        assert event["type"] == "event"
+        (row,) = event["event"]["room_automations"]
+        assert row["entity_id"] == auto.entity_id
+        assert row["zone_ids"] == [ZONE_ID]
+        if role == "admin":
+            assert row["config_id"] == "living_room_blinds_uid"
+        else:
+            assert "config_id" not in row
 
 
 async def test_claim_dashboard_requires_admin(

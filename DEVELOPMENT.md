@@ -574,11 +574,17 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   - `scenic_zha/subscribe` (any authenticated user): pushes `layouts`, `room_order` (the shared stored order
     pruned to live zones, then the remaining rooms in default order: umbrellas, floor level ascending,
     name, rooms without a floor last), `smart_slots`, `zone_scenes`,
-    `automations` (each row with `controls`, `helpers` and, for admins only, `config_id`), and `switches` (Hue Dimmer and Tap Dial
+    `automations` (each row with `controls`, `helpers` and, for admins only, `config_id`), `switches` (Hue Dimmer and Tap Dial
     automations from `routines.collect_switches`: `entity_id`, `name`, `kind`, `zone_ids` (umbrella rooms
     added to every switch), `scenes` as `{zone_id, key, name}` or null, and `config_id` for admins only),
-    updating on layout changes, library/entry changes, automation reloads, `SIGNAL_SMART_SCENE_SLOT`,
-    and a timer scheduled at the earliest inactive smart-scene boundary across zones.
+    and `room_automations` (enabled, non-restored `automation.*` entries matched to room areas or individual
+    lamps by `routines.collect_room_automations`, excluding `switches`: `entity_id`, `zone_ids` (ZHA groups
+    take their area's automations, single-light zones take their area's only when no non-umbrella ZHA group
+    shares that area, umbrellas are excluded, and single-light zones also take automations referencing their
+    lamp), `light_entity_ids` (lamps directly referenced by entity, device, or raw config), `helpers`, and
+    `config_id` for admins only),
+    updating on layout changes, library/entry changes, automation reloads, light/automation/device area changes,
+    `SIGNAL_SMART_SCENE_SLOT`, and a timer scheduled at the earliest inactive smart-scene boundary across zones.
   - `scenic_zha/set_room_order` (admin): stores the shared room order (`order: [zone_id]`); unknown ids give
     `not_found`. A zone's `floor_level` is the floor of most of its lamps (ties go lowest). An umbrella
     (Whole House) is a group whose lamps strictly contain another room's lamps.

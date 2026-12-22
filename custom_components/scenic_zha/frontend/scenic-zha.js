@@ -445,6 +445,16 @@
     return rooms.find((z) => Array.isArray(z.lamps) && z.lamps.length === 1 && z.lamps[0]?.entity_id === entityId) || null;
   }
 
+  function roomAutomationsFor(list, zoneId, lightEntityId = null) {
+    if (!Array.isArray(list)) return [];
+    if (lightEntityId) {
+      return list.filter((a) => Array.isArray(a.light_entity_ids) && a.light_entity_ids.includes(lightEntityId));
+    }
+    const zid = String(zoneId ?? "");
+    if (!zid) return [];
+    return list.filter((a) => Array.isArray(a.zone_ids) && a.zone_ids.map(String).includes(zid));
+  }
+
   // The rooms (not Whole House) in their usual order: by floor, then name.
   function defaultRoomOrder(zones) {
     const counts = areaCounts(zones);
@@ -2322,7 +2332,9 @@
     }
 
     _item() {
-      return linkedAutomations().find((a) => a.entity_id === this._config.entity_id);
+      const id = this._config.entity_id;
+      return linkedAutomations().find((a) => a.entity_id === id)
+        || (shared.data?.room_automations ?? []).find((a) => a.entity_id === id);
     }
 
     // Rows below the name: the helpers found in the automation, then the ones linked by hand.
@@ -2343,12 +2355,14 @@
 
     _render() {
       const id = this._config.entity_id;
+      const sheet = Boolean(this._config.sheet);
+      const isAutomation = entityDomain(id) === "automation";
       this._nodes = new Map();
       this._root.innerHTML = `
         <style>
           ${CIRCLE_CSS}
           ${FOCUS_CSS}
-          :host { display: block; padding: 0 var(--scenic-zha-pad, 16px) 32px; }
+          :host { display: block; padding: ${sheet ? "4px 24px 8px" : "0 var(--scenic-zha-pad, 16px) 32px"}; }
           [hidden] { display: none !important; }
           .top { display: flex; align-items: center; gap: 12px; height: 56px; }
           .ib { flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; cursor: pointer;
@@ -2363,7 +2377,7 @@
           .disc.on { background: color-mix(in srgb, var(--primary-color) 22%, transparent); color: var(--primary-color); }
           .name { flex: 1; min-width: 0; font-size: 22px; font-weight: 500; line-height: 28px; letter-spacing: -0.01em; color: var(--primary-text-color);
                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-          .rows { margin-top: 16px; border-radius: var(--ha-card-border-radius, 12px); border: 1px solid var(--divider-color);
+          .rows { margin-top: ${sheet ? "0" : "16px"}; border-radius: var(--ha-card-border-radius, 12px); border: 1px solid var(--divider-color);
                   background: var(--ha-card-background, var(--card-background-color, #fff)); }
           .row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 16px; font-size: 14px;
                  color: var(--primary-text-color); }
@@ -2398,31 +2412,50 @@
           .ctrl-val, .ctrl-unit { font-size: 12px; color: var(--secondary-text-color); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
           .ctrl-missing { font-size: 12px; color: var(--secondary-text-color); font-style: italic; }
         </style>
-        <div class="top">
+        ${sheet ? "" : `<div class="top">
           ${this._config.back ? `<button class="ib back" aria-label="Back"><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : ""}
           ${entityDomain(id) === "script"
             ? `<div class="circle disc inert"><ha-icon></ha-icon></div>`
             : `<div class="circle disc" role="button" tabindex="0"><ha-icon></ha-icon></div>`}
           <div class="name"></div>
           <button class="ib pen" title="Edit In Home Assistant" aria-label="Edit In Home Assistant"><ha-icon icon="mdi:pencil"></ha-icon></button>
-        </div>
+        </div>`}
         <div class="rows">
+          ${sheet && isAutomation ? `<div class="row enabled"><span class="lb">Enabled</span><div class="ctrl-widget"></div></div>` : ""}
           <button class="row add"><ha-icon icon="mdi:plus"></ha-icon>Add Helper</button>
           <div class="row last"><span class="lb">Last Ran</span><span class="val"></span></div>
         </div>`;
       const $ = (sel) => this._root.querySelector(sel);
+      let enabledRow = null;
+      let enabledToggle = null;
+      if (sheet && isAutomation) {
+        enabledRow = $(".enabled");
+        enabledToggle = customElements.get("ha-switch")
+          ? document.createElement("ha-switch")
+          : Object.assign(document.createElement("input"), { type: "checkbox" });
+        enabledToggle.className = "ctrl-toggle";
+        enabledToggle.setAttribute("aria-label", "Enabled");
+        enabledToggle.addEventListener("change", () => {
+          if (this._hass && Boolean(enabledToggle.checked) !== routineOn(id, this._hass?.states?.[id])) {
+            toggleRoutine(this._hass, id);
+          }
+        });
+        enabledRow.querySelector(".ctrl-widget").append(enabledToggle);
+      }
       this._el = {
         disc: $(".disc"), icon: $(".disc ha-icon"), name: $(".name"), pen: $(".pen"), rows: $(".rows"),
-        add: $(".add"), last: $(".last"),
+        add: $(".add"), last: $(".last"), enabledRow, enabledToggle,
       };
-      $(".back")?.addEventListener("click", () => {
-        this.dispatchEvent(new CustomEvent("scenic-zha-back", { bubbles: true, composed: true }));
-      });
-      if (!this._el.disc.classList.contains("inert")) onActivate(this._el.disc, () => toggleRoutine(this._hass, id));
-      this._el.pen.addEventListener("click", () => {
-        const configId = this._item()?.config_id;
-        if (configId) openHaEditor(entityDomain(id), configId);
-      });
+      if (!sheet) {
+        $(".back")?.addEventListener("click", () => {
+          this.dispatchEvent(new CustomEvent("scenic-zha-back", { bubbles: true, composed: true }));
+        });
+        if (!this._el.disc.classList.contains("inert")) onActivate(this._el.disc, () => toggleRoutine(this._hass, id));
+        this._el.pen.addEventListener("click", () => {
+          const configId = this._item()?.config_id;
+          if (configId) openHaEditor(entityDomain(id), configId);
+        });
+      }
       this._el.add.addEventListener("click", () => linkSheet(this._hass, { helpersFor: id }));
     }
 
@@ -2432,12 +2465,19 @@
       const st = this._hass?.states?.[id];
       const item = this._item();
       const admin = Boolean(this._hass?.user?.is_admin);
-      const editing = admin && this._editing;
-      const { disc, icon, name, pen, rows, add, last } = this._el;
-      icon.setAttribute("icon", automationIcon(id, st));
-      name.textContent = st?.attributes?.friendly_name || id;
-      disc.classList.toggle("on", routineOn(id, st));
-      pen.hidden = !(admin && item?.config_id);
+      const editing = !this._config.sheet && admin && this._editing;
+      const { disc, icon, name, pen, rows, add, last, enabledRow, enabledToggle } = this._el;
+      if (!this._config.sheet) {
+        icon.setAttribute("icon", automationIcon(id, st));
+        name.textContent = st?.attributes?.friendly_name || id;
+        disc.classList.toggle("on", routineOn(id, st));
+        pen.hidden = !(admin && item?.config_id);
+      }
+      if (enabledToggle) {
+        enabledToggle.checked = routineOn(id, st);
+        enabledToggle.disabled = !st || st.state === "unavailable" || st.state === "unknown";
+        enabledRow.classList.toggle("unavailable", enabledToggle.disabled);
+      }
       last.querySelector(".val").textContent = formatLastTriggered(st?.attributes?.last_triggered);
       const controls = item?.controls ?? [];
       const rowIds = this._rowIds();
@@ -2454,6 +2494,7 @@
         this._updateControlRow(node, ctrlId);
       }
       const want = [
+        ...(enabledRow ? [enabledRow] : []),
         ...rowIds.map((ctrlId) => this._nodes.get(ctrlId).row),
         ...(editing && controls.length < MAX_AUTOMATION_CONTROLS ? [add] : []),
         last,
@@ -3599,6 +3640,7 @@
       this._hass = hass;
       if (first && this._config) this._start();
       for (const child of this._children || []) child.hass = hass;
+      if (this._autos) this._syncAutomations();
       checkRooms(hass);
     }
 
@@ -3608,6 +3650,8 @@
     }
 
     disconnectedCallback() {
+      this._sheet?.close();
+      this._sheet = null;
       unwatchShared(this);
       this._ro?.disconnect();
     }
@@ -3645,7 +3689,7 @@
           ${PEN_CSS}
           .penrow { margin-top: 12px; }
           .penrow + .head { margin-top: 0; }
-          ${TACTILE_CSS}
+          ${CIRCLE_CSS}
           /* A switch or remote: a plain plate like a light's, with its icon on a disc. */
           .sw { position: relative; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;
                 padding: 10px; border-radius: var(--ha-card-border-radius, 12px); border: 0; text-align: left; cursor: pointer;
@@ -3659,6 +3703,21 @@
           .sw .swn { font-size: 13px; font-weight: 500; line-height: 16px; padding-bottom: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
           .sw { container-type: inline-size; }
           @container (max-width: 104px) { .sw .swn { font-size: 12px; } }
+          .au { position: relative; box-sizing: border-box; height: 100%; min-width: 0; padding: 10px;
+                display: flex; flex-direction: column; justify-content: space-between; cursor: pointer;
+                border-radius: var(--ha-card-border-radius, 12px); background: var(--tt-card);
+                box-shadow: var(--tt-rim), var(--tt-raise); color: var(--primary-text-color);
+                user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+                transition: translate 80ms, box-shadow 120ms, background-color 180ms; container-type: inline-size; }
+          .au:active:not(.unavailable):not(:has(.ai:active)) { translate: 0 1px; box-shadow: var(--tt-rim), var(--tt-sink); }
+          .au.unavailable { opacity: 0.5; filter: grayscale(1); box-shadow: var(--tt-rim); }
+          .au.on { background: color-mix(in srgb, var(--primary-color) 9%, var(--tt-card)); }
+          .au .ai { width: 36px; height: 36px; --mdc-icon-size: 20px; cursor: pointer; }
+          .au.on .ai { ${litDisc("var(--primary-color)")} }
+          .au .aun { font-size: 13px; font-weight: 500; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+          .au .aus { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
+          .au.on .aus { color: color-mix(in srgb, var(--primary-color) 60%, var(--primary-text-color)); }
+          @container (max-width: 104px) { .au .aun { font-size: 12px; } .au .aus { font-size: 11.5px; } }
         </style>
         <div class="body"></div>`;
       this._body = this._root.querySelector(".body");
@@ -3721,10 +3780,13 @@
     }
 
     _show() {
+      this._sheet?.close();
+      this._sheet = null;
       this._children = [];
       this._strips = [];
       this._rows = [];
       this._acc = null;
+      this._autos = null;
       this._body.replaceChildren();
       const zone = this._zone;
       const lamps = Array.isArray(zone.lamps) ? zone.lamps : [];
@@ -3782,6 +3844,16 @@
         this._acc = { section: this._section("Accessories", row), row, key: null, cards: [] };
         this._body.append(this._acc.section);
       }
+      const autoRow = this._row();
+      this._autos = {
+        section: this._section("Automations", autoRow),
+        row: autoRow,
+        sourceRef: null,
+        items: null,
+        seen: null,
+        sig: null,
+      };
+      this._body.append(this._autos.section);
       this._sharedChanged();
       this._size();
     }
@@ -3810,7 +3882,96 @@
       // An admin keeps the section (and its Manage button) even with no scenes showing.
       this._scenes.hidden = !strip.count && !(strip.admin && !this._light);
       if (this._acc) this._syncAccessories();
+      if (this._autos) this._syncAutomations();
       for (const child of this._children) child.refreshShared?.();
+    }
+
+    _syncAutomations() {
+      const autos = this._autos;
+      if (!autos || !this._zone) return;
+      const raw = shared.data?.room_automations;
+      if (raw !== autos.sourceRef || !autos.items) {
+        autos.sourceRef = raw;
+        autos.items = roomAutomationsFor(raw, String(this._zone.zone_id), this._light);
+        autos.seen = null;
+      }
+      const items = autos.items;
+      const states = this._hass?.states ?? {};
+      if (
+        autos.seen
+        && autos.seen.length === items.length
+        && autos.seen.every((prev, i) => {
+          const id = items[i].entity_id;
+          return states[id] === prev.st && routinePending.get(id)?.value === prev.pending;
+        })
+      ) return;
+      autos.seen = items.map((a) => ({
+        st: states[a.entity_id],
+        pending: routinePending.get(a.entity_id)?.value,
+      }));
+      const list = items.map((item) => {
+        const st = states[item.entity_id];
+        const unavailable = !st || st.state === "unavailable";
+        const on = routineOn(item.entity_id, st);
+        return {
+          item,
+          id: item.entity_id,
+          name: st?.attributes?.friendly_name || item.entity_id,
+          icon: automationIcon(item.entity_id, st),
+          on,
+          unavailable,
+          stateText: unavailable ? "Unavailable" : on ? "On" : "Off",
+        };
+      });
+      const sig = JSON.stringify(list.map(({ id, name, icon, on, unavailable }) => [id, name, icon, on, unavailable]));
+      if (sig === autos.sig) return;
+      autos.sig = sig;
+      autos.row.replaceChildren(...list.map((r) => {
+        const tile = document.createElement("div");
+        tile.className = `au${r.on ? " on" : ""}${r.unavailable ? " unavailable" : ""}`;
+        tile.setAttribute("role", "button");
+        tile.tabIndex = 0;
+        tile.innerHTML = `<div class="circle ai" role="button" tabindex="0"><ha-icon></ha-icon></div><div><div class="aun"></div><div class="aus"></div></div>`;
+        tile.querySelector("ha-icon").setAttribute("icon", r.icon);
+        tile.querySelector(".aun").textContent = r.name;
+        tile.querySelector(".aus").textContent = r.stateText;
+        onActivate(tile.querySelector(".ai"), () => toggleRoutine(this._hass, r.id));
+        onActivate(tile, () => this._openAutomation(r.item));
+        return tile;
+      }));
+      autos.section.hidden = !autos.row.children.length;
+      autos.row._syncScrollNav?.();
+    }
+
+    _openAutomation(item) {
+      this._sheet?.close();
+      const routine = document.createElement("scenic-zha-routine");
+      routine.setConfig({ type: "custom:scenic-zha-routine", entity_id: item.entity_id, sheet: true });
+      if (this._hass) routine.hass = this._hass;
+      this._children.push(routine);
+      const footer = document.createDocumentFragment();
+      const button = (label, onClick, extra = "") => {
+        const btn = textButton(label, onClick);
+        btn.style.cssText += extra;
+        return btn;
+      };
+      let sheet = null;
+      const configId = item.config_id ?? linkedAutomations().find((a) => a.entity_id === item.entity_id)?.config_id ?? null;
+      if (this._hass?.user?.is_admin && configId) {
+        const pencil = button("", () => { sheet.close(); openHaEditor("automation", configId); }, "margin-right: auto; display: grid; place-items: center;");
+        pencil.innerHTML = `<ha-icon icon="mdi:pencil"></ha-icon>`;
+        pencil.title = "Edit In Home Assistant";
+        pencil.setAttribute("aria-label", pencil.title);
+        footer.append(pencil);
+      }
+      footer.append(button("Close", () => sheet.close()));
+      const title = this._hass?.states?.[item.entity_id]?.attributes?.friendly_name || item.entity_id;
+      sheet = openSheet({ title, body: routine, footer });
+      this._sheet = sheet;
+      sheet.addEventListener("close", () => {
+        this._forget(routine);
+        if (this._sheet === sheet) this._sheet = null;
+      });
     }
 
     _syncAccessories() {
@@ -4942,7 +5103,7 @@
   if (globalThis.__scenicZhaTest) {
     Object.assign(globalThis.__scenicZhaTest, {
       rgbToHsv, hsvToRgb, shownColour, sceneLook, effectStops, controlWidgetKind, setAutomations, SceneEditor,
-      createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, roomForLight, sceneOrder, sortable, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
+      createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, roomForLight, roomAutomationsFor, sceneOrder, sortable, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
     });
   }
 })();

@@ -358,6 +358,27 @@ test("roomForLight resolves single-light rooms and skips current/umbrella/multi-
   check(T.roomForLight(zones, "light.house", "living") === null, "skips umbrella zone");
 });
 
+test("roomAutomationsFor filters by zone_ids for rooms and light_entity_ids for lamps", () => {
+  const items = [
+    { entity_id: "automation.blinds", zone_ids: ["1001"], light_entity_ids: [] },
+    { entity_id: "automation.floor_night", zone_ids: [], light_entity_ids: ["light.floor"] },
+    { entity_id: "automation.both", zone_ids: [1001], light_entity_ids: ["light.floor"] },
+  ];
+  equal(
+    T.roomAutomationsFor(items, 1001).map((a) => a.entity_id),
+    ["automation.blinds", "automation.both"],
+    "room mode matches string/number zone_id and excludes bulb-only items",
+  );
+  equal(
+    T.roomAutomationsFor(items, "1001", "light.floor").map((a) => a.entity_id),
+    ["automation.floor_night", "automation.both"],
+    "lamp mode matches light_entity_ids only",
+  );
+  equal(T.roomAutomationsFor(null, "1001"), [], "null list");
+  equal(T.roomAutomationsFor(items, ""), [], "empty zone_id");
+  equal(T.roomAutomationsFor([], "1001", "light.floor"), [], "empty list");
+});
+
 // ---- Desktop scroll buttons -------------------------------------------------------
 
 test("attachScrollButtons hides when content fits and scrolls/disables at edges", () => {

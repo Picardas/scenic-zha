@@ -98,7 +98,14 @@ from .models import (
     smart_schedule_error,
 )
 from .protocol import MAX_PALETTE_COLORS
-from .routines import collect_switches, display_name, routine_helpers, scene_users
+from .routines import (
+    RoomTarget,
+    collect_room_automations,
+    collect_switches,
+    display_name,
+    routine_helpers,
+    scene_users,
+)
 from .smart_scenes import ALLOWED_SMART_SLOT_KINDS
 from .zigbee import entity_area_id
 
@@ -1958,6 +1965,58 @@ def _zone_payload(
 
 
 @callback
+def _resolved_zone_area_id(
+    info: _ResolvedZone, entities: er.EntityRegistry, devices: dr.DeviceRegistry
+) -> str | None:
+    """Return the resolved zone's area id, falling back to a single shared member-lamp area."""
+    if (area_id := entity_area_id(info.light_entity_id, entities, devices)) is not None:
+        return area_id
+    distinct = {area_id for area_id in info.lamp_areas.values() if area_id is not None}
+    return next(iter(distinct)) if len(distinct) == 1 else None
+
+
+@callback
+def _room_automations_payload(
+    manager: ScenicZhaManager,
+    entities: er.EntityRegistry,
+    devices: dr.DeviceRegistry,
+    resolved: list[_ResolvedZone],
+    *,
+    umbrellas: AbstractSet[str],
+    switch_ids: AbstractSet[str],
+    is_admin: bool,
+) -> list[dict[str, Any]]:
+    """Serialize area-matched and bulb-referenced room automations for subscribe."""
+    targets = [
+        RoomTarget(
+            zone_id=info.zone.zone_id,
+            is_group=info.zone.group_id is not None,
+            umbrella=info.zone.zone_id in umbrellas,
+            area_id=_resolved_zone_area_id(info, entities, devices),
+            lamp_entity_ids=tuple(
+                dict.fromkeys(
+                    [*(lamp.entity_id for lamp in info.lamps)]
+                    + ([info.light_entity_id] if info.zone.group_id is None else [])
+                )
+            ),
+        )
+        for info in resolved
+    ]
+    room_automations = []
+    for item in collect_room_automations(manager.hass, targets, excluded_entity_ids=switch_ids):
+        auto_entry: dict[str, Any] = {
+            "entity_id": item.entity_id,
+            "zone_ids": list(item.zone_ids),
+            "light_entity_ids": list(item.light_entity_ids),
+            "helpers": list(item.helpers),
+        }
+        if is_admin:
+            auto_entry["config_id"] = _automation_config_id(manager.hass, entities, item.entity_id)
+        room_automations.append(auto_entry)
+    return room_automations
+
+
+@callback
 def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str, Any]:
     """Assemble the live event payload for `scenic_zha/subscribe`."""
     layouts: dict[str, dict[str, list[str]]] = {}
@@ -1985,8 +2044,9 @@ def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str
             smart_slots[zone_id] = zone_slots
 
     entities = er.async_get(manager.hass)
+    devices = dr.async_get(manager.hass)
     # the rooms _build_config shows, so the card sees the same room ids
-    resolved = _resolve_zones(manager, entities, dr.async_get(manager.hass))
+    resolved = _resolve_zones(manager, entities, devices)
     zone_scenes = {
         info.zone.zone_id: [
             _scene_payload(manager, info.zone, scene, entities)
@@ -2042,6 +2102,16 @@ def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str
             entry["config_id"] = _automation_config_id(manager.hass, entities, switch.entity_id)
         switches.append(entry)
 
+    room_automations = _room_automations_payload(
+        manager,
+        entities,
+        devices,
+        resolved,
+        umbrellas=umbrellas.keys(),
+        switch_ids={sw["entity_id"] for sw in switches},
+        is_admin=is_admin,
+    )
+
     return {
         "layouts": layouts,
         "room_order": room_order,
@@ -2050,6 +2120,7 @@ def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str
         "lamp_scenes": _lamp_scenes_payload(manager),
         "automations": automations,
         "switches": switches,
+        "room_automations": room_automations,
     }
 
 

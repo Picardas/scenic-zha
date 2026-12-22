@@ -393,6 +393,7 @@ class ScenicZhaManager:
             data.get(STORE_KEY_DASHBOARD)
         )
         self._unsub_entity_registry: CALLBACK_TYPE | None = None
+        self._unsub_device_registry: CALLBACK_TYPE | None = None
         self._unsub_automation_reloaded: CALLBACK_TYPE | None = None
         self._unsub_ha_started: CALLBACK_TYPE | None = None
         self._preview_snapshots: dict[str, _PreviewSnapshot] = {}
@@ -2205,6 +2206,10 @@ class ScenicZhaManager:
             self._unsub_entity_registry = self.hass.bus.async_listen(
                 er.EVENT_ENTITY_REGISTRY_UPDATED, self._handle_entity_registry_updated
             )
+        if self._unsub_device_registry is None:
+            self._unsub_device_registry = self.hass.bus.async_listen(
+                dr.EVENT_DEVICE_REGISTRY_UPDATED, self._handle_device_registry_updated
+            )
         self._start_routine_listeners()
         self._remove_dropped_zone_scenes()
 
@@ -2229,6 +2234,9 @@ class ScenicZhaManager:
         if self._unsub_entity_registry is not None:
             self._unsub_entity_registry()
             self._unsub_entity_registry = None
+        if self._unsub_device_registry is not None:
+            self._unsub_device_registry()
+            self._unsub_device_registry = None
         if self._unsub_automation_reloaded is not None:
             self._unsub_automation_reloaded()
             self._unsub_automation_reloaded = None
@@ -2246,6 +2254,25 @@ class ScenicZhaManager:
         """Tell the dashboard once Home Assistant finishes starting."""
         self._unsub_ha_started = None
         self._handle_automations_changed(event)
+
+    @callback
+    def _handle_device_registry_updated(
+        self, event: Event[dr.EventDeviceRegistryUpdatedData]
+    ) -> None:
+        """Refresh the dashboard when a light or automation device changes area."""
+        if self.hass.state is not CoreState.running:
+            return
+        data = event.data
+        if data["action"] != "update" or "area_id" not in data["changes"]:
+            return
+        entities = er.async_get(self.hass)
+        if any(
+            entry.domain in ("light", "automation")
+            for entry in er.async_entries_for_device(
+                entities, data["device_id"], include_disabled_entities=True
+            )
+        ):
+            async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
     def _handle_entity_registry_updated(
@@ -3698,9 +3725,15 @@ def _affects_routines(hass: HomeAssistant, data: er.EventEntityRegistryUpdatedDa
         return False  # the select's option list follows the library, which pushes on its own
     entity_id = data["entity_id"]
     old_entity_id = data.get("old_entity_id")
-    if entity_id.startswith("automation.") or (
+    is_auto = entity_id.startswith("automation.") or (
         isinstance(old_entity_id, str) and old_entity_id.startswith("automation.")
-    ):
+    )
+    is_light_area = (
+        data["action"] == "update"
+        and entity_id.startswith("light.")
+        and bool(set(data["changes"]) & {"area_id", "device_id"})
+    )
+    if is_auto or is_light_area:
         return True
     if entity_id.startswith("select.") or (
         isinstance(old_entity_id, str) and old_entity_id.startswith("select.")
