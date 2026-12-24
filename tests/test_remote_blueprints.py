@@ -541,3 +541,30 @@ async def test_hue_dimmer_blueprint_end_to_end_with_unoffered_library_scenes(
     assert state is not None
     assert state.state == "Relax"
     assert state.attributes[ATTR_ACTIVE_SCENE] == "Relax"
+
+
+async def test_hue_dimmer_blueprint_skips_off_option_when_cycling(hass: HomeAssistant) -> None:
+    """Cycling all room scenes skips the select entity's `off` option."""
+    calls = await _setup_dimmer_automation(hass)
+    options_with_off = [*DIMMER_OPTIONS, STATE_OFF]
+    hass.states.async_set(DIMMER_LIGHT, STATE_OFF)
+    hass.states.async_set(
+        DIMMER_SELECT,
+        STATE_OFF,
+        {"options": options_with_off, "light_entity_id": DIMMER_LIGHT},
+    )
+
+    # Pressing On from `off` starts at index 0.
+    await _fire_dimmer(hass, "on_short_release")
+    assert calls["activate_scene"][-1].data[ATTR_SCENE] == DIMMER_OPTIONS[0]
+
+    # Wrapping from the last real scene jumps back to index 0, never selecting `off`.
+    hass.states.async_set(DIMMER_LIGHT, STATE_ON, {ATTR_BRIGHTNESS: 200})
+    hass.states.async_set(
+        DIMMER_SELECT,
+        DIMMER_OPTIONS[-1],
+        {"options": options_with_off, "light_entity_id": DIMMER_LIGHT},
+    )
+    await _fire_dimmer(hass, "on_short_release")
+    assert calls["activate_scene"][-1].data[ATTR_SCENE] == DIMMER_OPTIONS[0]
+    assert all(c.data[ATTR_SCENE] != STATE_OFF for c in calls["activate_scene"])

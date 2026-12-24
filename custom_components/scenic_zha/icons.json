@@ -2,7 +2,10 @@
   "entity": {
     "select": {
       "dynamic_scene": {
-        "default": "mdi:palette"
+        "default": "mdi:palette",
+        "state": {
+          "off": "mdi:palette-outline"
+        }
       }
     },
     "switch": {

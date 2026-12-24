@@ -218,7 +218,7 @@ variables:
 actions:
   - variables:
       target_light: "{{ state_attr(scene_select, 'light_entity_id') }}"
-      all_options: "{{ state_attr(scene_select, 'options') or [] }}"
+      all_options: "{{ (state_attr(scene_select, 'options') or []) | reject('in', ['off', 'Off']) | list }}"
       chosen_scenes: >-
         {%- set slots = [scene_1, scene_2, scene_3, scene_4, scene_5, scene_6, scene_7, scene_8, scene_9, scene_10] -%}
         {%- set ns = namespace(picked=[], seen=[], stopped=false) -%}
@@ -253,7 +253,7 @@ actions:
                 {%- set step = step_count | int(1) -%}
                 {%- set current_attr = state_attr(scene_select, 'active_scene') -%}
                 {%- set current_state = states(scene_select) -%}
-                {%- set current = current_attr if current_attr else ('' if current_state in ['unknown', 'unavailable', 'none'] else current_state) -%}
+                {%- set current = current_attr if current_attr else ('' if current_state in ['unknown', 'unavailable', 'none', 'off', 'Off'] else current_state) -%}
                 {%- set current_key = (state_attr(scene_select, 'scene_key') or '') | string | trim -%}
                 {%- set current_folded = (current | string | trim) | lower -%}
                 {%- set key_folded = current_key | lower -%}

@@ -42,8 +42,8 @@ async def test_select_lists_and_starts_palettes(
 ) -> None:
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    # the standard scenes, then the palettes
-    assert state.attributes["options"] == [*STANDARD_NAMES, "custom:a", "custom:b"]
+    # the standard scenes, then the palettes, then `off`
+    assert state.attributes["options"] == [*STANDARD_NAMES, "custom:a", "custom:b", "off"]
 
     await hass.services.async_call(
         "select",

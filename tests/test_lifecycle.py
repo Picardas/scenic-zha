@@ -191,7 +191,7 @@ async def test_zone_scenes_are_ordered_with_unique_labels(
         OfferedScene(SceneKind.PALETTE, "custom:b", "Evening (palette)", "Evening"),
         OfferedScene(SceneKind.PALETTE, "rolling_hills", "Rolling hills"),
     ]
-    # the select lists both scenes of the same name
+    # the select lists both scenes of the same name, plus `off`
     assert hass.states.get(SELECT).attributes["options"] == [
         "Relax",
         "Read",
@@ -199,6 +199,7 @@ async def test_zone_scenes_are_ordered_with_unique_labels(
         "custom:a",
         "Evening (palette)",
         "Rolling hills",
+        "off",
     ]
 
 

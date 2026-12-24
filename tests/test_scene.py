@@ -77,7 +77,8 @@ async def test_zone_without_palettes(
     ]
     assert sorted(scenes) == sorted(f"dd92_{key}" for key in STANDARD_SCENES)
     assert hass.states.get(SELECT).attributes["options"] == [
-        *loaded.runtime_data.standard_scene_names().values()
+        *loaded.runtime_data.standard_scene_names().values(),
+        "off",
     ]
 
     await hass.services.async_call(
@@ -109,6 +110,7 @@ async def test_builtin_palette_names_are_translated(
         "Daglicht helder",
         "Bloesem",
         "custom:a",
+        "off",
     ]
 
 

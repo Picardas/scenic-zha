@@ -645,6 +645,9 @@
     "select": {
       "dynamic_scene": {
         "name": "Scene",
+        "state": {
+          "off": "Off"
+        },
         "state_attributes": {
           "previous_option": {
             "name": "Previous scene"

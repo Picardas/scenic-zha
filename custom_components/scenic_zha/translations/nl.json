@@ -645,6 +645,9 @@
     "select": {
       "dynamic_scene": {
         "name": "Scène",
+        "state": {
+          "off": "Uit"
+        },
         "state_attributes": {
           "previous_option": {
             "name": "Vorige scène"

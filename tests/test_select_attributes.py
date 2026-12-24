@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_ON, STATE_UNKNOWN
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNKNOWN,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -687,3 +694,75 @@ async def test_brightness_scale_saved_scenes_and_validation(
                 {ATTR_ENTITY_ID: SELECT, ATTR_SCENE: "Relax", ATTR_BRIGHTNESS_SCALE: bad},
                 blocking=True,
             )
+
+
+async def test_select_off_option_state_transitions_and_turn_off(
+    hass: HomeAssistant, loaded: MockConfigEntry, lamps: list[Lamp]
+) -> None:
+    """Scene select shows off when light is off, turns off on select, and keeps unknown on."""
+    manager = loaded.runtime_data
+    off_calls = async_mock_service(hass, "light", SERVICE_TURN_OFF)
+
+    # Light off with no active scene -> select shows `off`; sensors do not include `off`.
+    hass.states.async_set(GROUP_LIGHT, STATE_OFF)
+    await hass.async_block_till_done()
+    state = hass.states.get(SELECT)
+    assert state is not None
+    assert state.state == STATE_OFF
+    assert state.attributes["options"][-1] == STATE_OFF
+    assert STATE_OFF not in hass.states.get("sensor.scenic_zha_scenes").attributes["options"]
+    assert STATE_OFF not in hass.states.get("sensor.scenic_zha_library").attributes["options"]
+
+    # Manual light on (no active scene) -> select shows unknown; back off -> shows `off`.
+    hass.states.async_set(GROUP_LIGHT, STATE_ON)
+    await hass.async_block_till_done()
+    assert hass.states.get(SELECT).state == STATE_UNKNOWN
+    hass.states.async_set(GROUP_LIGHT, STATE_OFF)
+    await hass.async_block_till_done()
+    assert hass.states.get(SELECT).state == STATE_OFF
+
+    # Activating a scene sets the scene label; clearing while light is off shows `off`
+    # and keeps previous_option pointing at the last scene (not `off`).
+    await hass.services.async_call(
+        "scene", "turn_on", {ATTR_ENTITY_ID: "scene.zone_group_relax"}, blocking=True
+    )
+    assert hass.states.get(SELECT).state == "Relax"
+    manager.async_clear_zone(ZONE_ID)
+    await hass.async_block_till_done()
+    state = hass.states.get(SELECT)
+    assert state is not None
+    assert state.state == STATE_OFF
+    assert state.attributes[ATTR_PREVIOUS_OPTION] == "Relax"
+
+    # Selecting `off` turns the room's light off and clears any active scene.
+    hass.states.async_set(GROUP_LIGHT, STATE_ON)
+    await hass.services.async_call(
+        "scene", "turn_on", {ATTR_ENTITY_ID: "scene.zone_group_relax"}, blocking=True
+    )
+    assert hass.states.get(SELECT).state == "Relax"
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {ATTR_ENTITY_ID: SELECT, "option": STATE_OFF},
+        blocking=True,
+    )
+    assert len(off_calls) == 1
+    assert off_calls[0].data == {ATTR_ENTITY_ID: GROUP_LIGHT}
+    assert manager.zone_record(ZONE_ID).active_key is None
+    assert hass.states.get(SELECT).attributes[ATTR_PREVIOUS_OPTION] == "Relax"
+
+    # A saved scene literally named "Off" takes precedence without adding a duplicate `off`.
+    manager.async_save_captured_scene(
+        ZONE_ID,
+        CapturedScene(
+            key="captured:01OFF",
+            name="Off",
+            scene_id=34,
+            lamps={lamps[0].ieee: LampState(on=True, level=100, mireds=370)},
+        ),
+        is_new=True,
+    )
+    await hass.async_block_till_done()
+    options = hass.states.get(SELECT).attributes["options"]
+    assert "Off" in options
+    assert STATE_OFF not in options

@@ -4,14 +4,23 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ATTR_TRANSITION
+from homeassistant.components.light import ATTR_BRIGHTNESS, ATTR_TRANSITION, DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN
 from homeassistant.components.select import DOMAIN as SELECT_DOMAIN, SelectEntity
-from homeassistant.core import Context, Event, HomeAssistant, callback
+from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF, STATE_OFF
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Context,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_track_state_change_event
 
 from . import ScenicZhaConfigEntry
 from .const import (
@@ -82,6 +91,8 @@ class ZoneSceneSelect(SelectEntity):
         self._labels: dict[str, str] = {}
         self._scene_entity_ids: set[str] = set()
         self._light_entity_id: str | None = None
+        self._off_option: str | None = None
+        self._unsub_light: CALLBACK_TYPE | None = None
         self._attr_options = []
         self._attr_unique_id = zone.unique_id
         self.device_entry = manager.zone_device_entry(zone)
@@ -92,8 +103,9 @@ class ZoneSceneSelect(SelectEntity):
         self._refresh_options()
         self._zone_scene_entity_maps()
         self._light_entity_id = self._manager.zone_light_entity_id(self._zone)
-        active_key = self._manager.zone_record(self._zone.zone_id).active_key
-        self._attr_current_option = None if active_key is None else self._labels.get(active_key)
+        self._attr_current_option = self._resolve_current_option()
+        self._sync_light_listener()
+        self.async_on_remove(self._unsub_light_listener)
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass, SIGNAL_LIBRARY_UPDATED, self._handle_library_updated
@@ -160,7 +172,20 @@ class ZoneSceneSelect(SelectEntity):
         return attributes or None
 
     async def async_select_option(self, option: str) -> None:
-        """Start the selected scene with its default brightness, colour preset and speed."""
+        """Start the selected scene, or switch the zone off when `off` is chosen."""
+        if self._off_option is not None and option == self._off_option:
+            if (light_id := self._manager.zone_light_entity_id(self._zone)) is not None:
+                await self.hass.services.async_call(
+                    LIGHT_DOMAIN,
+                    SERVICE_TURN_OFF,
+                    {ATTR_ENTITY_ID: light_id},
+                    blocking=True,
+                    context=self._context,
+                )
+            self._manager.async_clear_zone(self._zone.zone_id, self._context)
+            self._attr_current_option = self._resolve_current_option()
+            self.async_write_ha_state()
+            return
         await self._manager.async_activate(
             self._zone.zone_id, self._keys[option], context=self._context
         )
@@ -200,10 +225,10 @@ class ZoneSceneSelect(SelectEntity):
 
     @callback
     def _handle_cleared(self, context: Context | None) -> None:
-        """Show that the zone no longer shows a known scene."""
+        """Show `off` when the zone's light is off, otherwise unknown."""
         if context is not None:
             self.async_set_context(context)
-        self._attr_current_option = None
+        self._attr_current_option = self._resolve_current_option()
         self.async_write_ha_state()
 
     @callback
@@ -215,8 +240,7 @@ class ZoneSceneSelect(SelectEntity):
     def _handle_library_updated(self) -> None:
         """Show the updated palettes and keep the active option label in sync."""
         self._refresh_options()
-        active_key = self._manager.zone_record(self._zone.zone_id).active_key
-        self._attr_current_option = None if active_key is None else self._labels.get(active_key)
+        self._attr_current_option = self._resolve_current_option()
         self.async_write_ha_state()
 
     def _zone_scene_entity_maps(self) -> tuple[dict[str, str], dict[str, str]]:
@@ -252,6 +276,8 @@ class ZoneSceneSelect(SelectEntity):
         light_changed = current_light != self._light_entity_id
         if light_changed:
             self._light_entity_id = current_light
+            self._sync_light_listener()
+            self._attr_current_option = self._resolve_current_option()
         scene_prefix = f"{SCENE_DOMAIN}."
         registry = er.async_get(self.hass)
         is_zone_scene = (
@@ -276,9 +302,54 @@ class ZoneSceneSelect(SelectEntity):
             self.async_write_ha_state()
 
     @callback
+    def _resolve_current_option(self) -> str | None:
+        """Return the active scene label, `off` when the light is off, or None."""
+        active_key = self._manager.zone_record(self._zone.zone_id).active_key
+        if active_key is not None:
+            return self._labels.get(active_key)
+        if (
+            self._off_option is not None
+            and self._light_entity_id is not None
+            and (light_state := self.hass.states.get(self._light_entity_id)) is not None
+            and light_state.state == STATE_OFF
+        ):
+            return self._off_option
+        return None
+
+    @callback
+    def _unsub_light_listener(self) -> None:
+        """Stop listening for the zone light's state changes."""
+        if self._unsub_light is not None:
+            self._unsub_light()
+            self._unsub_light = None
+
+    @callback
+    def _sync_light_listener(self) -> None:
+        """Listen for state changes on the zone's current light entity."""
+        self._unsub_light_listener()
+        if self._light_entity_id is not None:
+            self._unsub_light = async_track_state_change_event(
+                self.hass, [self._light_entity_id], self._handle_light_state_changed
+            )
+
+    @callback
+    def _handle_light_state_changed(self, _event: Event[EventStateChangedData]) -> None:
+        """Update the select between `off` and unknown when the room's light turns on or off."""
+        current = self._resolve_current_option()
+        if current != self._attr_current_option:
+            self._attr_current_option = current
+            self.async_write_ha_state()
+
+    @callback
     def _refresh_options(self) -> None:
-        """Read the scenes the zone offers, in the order of `zone_ordered_scenes`."""
+        """Read the scenes the zone offers, in the order of `zone_ordered_scenes`, plus `off`."""
         scenes = self._manager.zone_ordered_scenes(self._zone)
         self._keys = {scene.label: scene.key for scene in scenes}
         self._labels = {scene.key: scene.label for scene in scenes}
-        self._attr_options = list(self._keys)
+        self._off_option = (
+            STATE_OFF if STATE_OFF not in {label.casefold() for label in self._keys} else None
+        )
+        self._attr_options = [
+            *self._keys,
+            *([self._off_option] if self._off_option is not None else ()),
+        ]

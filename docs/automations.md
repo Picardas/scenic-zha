@@ -51,7 +51,7 @@ Turn a room's **Dynamic playback** switch off to pause a running dynamic scene o
 
 ## Which scene a zone shows
 
-A room's **Scene** select shows the last started scene. With **Track manual changes** on, it becomes `unknown` when:
+A room's **Scene** select shows the last started scene. When the room's light is off with no active scene, it shows `off` (**Off**), and selecting `off` turns the room off (it is skipped when cycling a room with the Dimmer Switch blueprint and does not appear in the Scenic-ZHA dashboard or `scene.*` / `sensor.scenic_zha_*` entities). With **Track manual changes** on, it clears — showing `off` when the lights are off, or `unknown` when lights are on with a manual change or unoffered scene — when:
 
 - all lamps the scene turned on are off (unavailable lamps and lamps saved as off do not count);
 - a `light.turn_on` or `light.toggle` call sets a colour, colour temperature, white, profile or effect on a lamp in the zone, its group, its area or all lights (dimming, transitions and on/off do not clear it);

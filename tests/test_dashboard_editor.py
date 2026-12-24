@@ -1356,6 +1356,7 @@ async def test_set_zone_scenes_updates_ha_entities_select_layout_and_lamps(
         "Candle",
         "custom:b",
         "Savanna sunset",
+        "off",
     ]
 
     # Subscriber received live zone_scenes with non-null scene_entity_id for newly added scenes.

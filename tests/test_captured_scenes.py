@@ -96,9 +96,16 @@ async def test_capture_stores_the_lamp_states_and_offers_the_scene(
     }
     assert entity_registry.async_get(SCENE).unique_id == f"dd92_{scene['key']}"
     assert hass.states.get(SCENE).name == "Zone group Evening"
-    # the standard scenes, then the saved scenes, then the palettes
+    # the standard scenes, then the saved scenes, then the palettes, then `off`
     options = hass.states.get(SELECT).attributes["options"]
-    assert options[8:] == ["Cool bright", "Daylight bright", "Evening", "custom:a", "custom:b"]
+    assert options[8:] == [
+        "Cool bright",
+        "Daylight bright",
+        "Evening",
+        "custom:a",
+        "custom:b",
+        "off",
+    ]
 
 
 @pytest.mark.parametrize(
