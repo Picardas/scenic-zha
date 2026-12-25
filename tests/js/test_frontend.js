@@ -556,6 +556,96 @@ test("sortable without handle uses touch hold delay, cancels on swipe, skips but
   }
 });
 
+// ---- Strategy dependencies & multi-scene adding -----------------------------------
+
+test("dashboard strategy declares empty registryDependencies and no shouldRegenerate", () => {
+  equal(T.ScenicZhaStrategy.registryDependencies, [], "ScenicZhaStrategy.registryDependencies");
+  check(T.ScenicZhaStrategy.shouldRegenerate === undefined, "ScenicZhaStrategy must not define shouldRegenerate");
+  const loader = read("custom_components/scenic_zha/frontend/scenic-zha-loader.js");
+  check(/static\s+registryDependencies\s*=\s*\[\s*\]/.test(loader), "loader must declare static registryDependencies = []");
+  check(!/shouldRegenerate/.test(loader), "loader must not declare shouldRegenerate");
+});
+
+test("createSceneAdder serializes, coalesces, undoes, skips no-ops, and rolls back on error", async () => {
+  const deferred = () => {
+    let resolve;
+    let reject;
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+  const sends = [];
+  const changes = [];
+  const errors = [];
+  const baseKeys = ["relax"];
+  const adder = T.createSceneAdder({
+    getBaseKeys: () => baseKeys,
+    send: (scenes) => {
+      const d = deferred();
+      sends.push({ scenes, ...d });
+      return d.promise;
+    },
+    onChange: (snap) => changes.push({ keys: [...snap.picked], count: snap.count }),
+    onError: (err) => errors.push(err),
+  });
+
+  // 1. Sequential adds while getBaseKeys() stays stale keep earlier additions.
+  const p1 = adder.toggle("scene_a");
+  check(adder.has("scene_a") && adder.count() === 1, "optimistic add A");
+  equal(sends.length, 1, "first send issued immediately");
+  equal(sends[0].scenes, ["relax", "scene_a"], "first send adds A");
+  sends[0].resolve();
+  await p1;
+
+  // 2. Rapid taps while B is in-flight coalesce into one follow-up send.
+  const p2 = adder.toggle("scene_b");
+  const p3 = adder.toggle("scene_c");
+  check(adder.has("scene_b") && adder.has("scene_c") && adder.count() === 3, "optimistic rapid adds B and C");
+  equal(sends.length, 2, "C waits behind in-flight B");
+  equal(sends[1].scenes, ["relax", "scene_a", "scene_b"], "second send has A and B");
+  // Also tap D and untap D while B is in-flight (returns to A,B,C).
+  const p4 = adder.toggle("scene_d");
+  const p5 = adder.toggle("scene_d");
+  sends[1].resolve();
+  await flush();
+  equal(sends.length, 3, "coalesced follow-up send issued");
+  equal(sends[2].scenes, ["relax", "scene_a", "scene_b", "scene_c"], "follow-up includes B and C without D");
+  sends[2].resolve();
+  await Promise.all([p2, p3, p4, p5]);
+
+  // 3. Tapping an already-added scene removes it.
+  const p6 = adder.toggle("scene_b");
+  equal(sends.length, 4, "undo send issued");
+  equal(sends[3].scenes, ["relax", "scene_a", "scene_c"], "undo removes B");
+  sends[3].resolve();
+  await p6;
+
+  // 4. Tap and untap D while a removal is in-flight so final state equals confirmed -> skips extra send.
+  const p7 = adder.toggle("scene_c");
+  equal(sends.length, 5, "remove C issued");
+  const p8 = adder.toggle("scene_d");
+  const p9 = adder.toggle("scene_d");
+  sends[4].resolve();
+  await Promise.all([p7, p8, p9]);
+  equal(sends.length, 5, "no redundant send when back to confirmed order");
+
+  // 5. Error rolls back to confirmedOrder, notifies onChange and onError, and subsequent add works.
+  const failErr = new Error("scene_in_use");
+  const p10 = adder.toggle("scene_e");
+  check(adder.has("scene_e") && adder.count() === 2, "optimistic add E");
+  sends[5].reject(failErr);
+  await p10;
+  equal(errors, [failErr], "onError receives rejection");
+  equal(adder.has("scene_e"), false, "rollback clears E");
+  equal(adder.has("scene_a") && adder.count() === 1, true, "rollback keeps confirmed A");
+  equal(changes[changes.length - 1], { keys: ["scene_a"], count: 1 }, "onChange fired with rolled-back state");
+
+  const p11 = adder.toggle("scene_f");
+  equal(sends.length, 7, "subsequent add after error works");
+  equal(sends[6].scenes, ["relax", "scene_a", "scene_f"], "uses clean confirmed state after rollback");
+  sends[6].resolve();
+  await p11;
+});
+
 // ---- Run ---------------------------------------------------------------------
 
 let failed = 0;

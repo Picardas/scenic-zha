@@ -66,6 +66,10 @@ if (!customElements.get(STRATEGY_TAG)) {
   customElements.define(
     STRATEGY_TAG,
     class extends HTMLElement {
+      // generate() always returns the same static panel view and scenic-zha-app
+      // handles live updates itself, so registry/entity changes must not reset it.
+      static registryDependencies = [];
+
       static async generate(config, hass) {
         // Waits on ready if all retries failed until online/visibilitychange succeeds.
         if (!window.__scenicZhaStrategy) {

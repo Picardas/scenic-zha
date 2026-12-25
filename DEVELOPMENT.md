@@ -497,8 +497,10 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   (`ll-strategy-dashboard-scenic-zha`) is registered as an extra JS module URL with a content-hash `?v=`
   query string derived from `scenic-zha-loader.js` and `scenic-zha.js`, added in `async_setup_entry` and removed on unload.
   `scenic-zha.js` is one classic script (an IIFE, no build step) holding the whole frontend. The Sections
-  strategy `custom:scenic-zha` (`ScenicZhaStrategy`) returns one panel view holding `custom:scenic-zha-app`,
-  which loads `scenic_zha/config` every time, so new rooms and scenes appear without editing anything.
+  strategy `custom:scenic-zha` (`ScenicZhaStrategy`) declares `static registryDependencies = []` so Home
+  Assistant does not regenerate and reset the dashboard on entity or registry changes; it returns one panel
+  view holding `custom:scenic-zha-app`, which loads `scenic_zha/config` every time, so new rooms and scenes
+  appear without editing anything.
 - **Elements:**
   - `scenic-zha-app` (`ScenicZhaApp`): the dashboard. Overview of room tiles and the Automations section beside
     the open room or routine (one pane at a time on a phone, with a back arrow). Holds the admin-only Edit pencil above Rooms
@@ -525,7 +527,8 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     hand-linked controls with native HA widgets, Last Ran, and an admin-only pencil to the HA editor.
   - `scenic-zha-light-card` (`ScenicZhaLightCard` + `ScenicZhaLightCardEditor`): one room for any dashboard.
   - `scenic-zha-sheet`: the dialog (a bottom sheet on a phone) behind `openSheet`, `confirmAction`
-    (question, the action and Cancel), `addSceneSheet` (Add To \<Room\>: search, type chips, library list,
+    (question, the action and Cancel), `addSceneSheet` (Add To \<Room\>: search, type chips, library list that
+    stays open for adding multiple scenes with serialized `set_zone_scenes` updates and a **Done** button,
     New Scene buttons) and `linkSheet` (link automations, scripts and helpers).
   - `SceneEditor`: one editor class, kind `static`, `dynamic`, `smart` (24hr), `effect`, `saved`, or `speed`
     (a built-in effect's per-room speed). It keeps the live preview (`preview_palette`, `preview_effect`,

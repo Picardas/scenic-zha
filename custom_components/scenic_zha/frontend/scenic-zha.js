@@ -471,6 +471,10 @@
   // The Lights dashboard is one panel view holding the app; the app loads
   // the setup itself and retries while Home Assistant starts (spec 13).
   class ScenicZhaStrategy extends HTMLElement {
+    // generate() always returns the same static panel view and scenic-zha-app
+    // handles live updates itself, so registry/entity changes must not reset it.
+    static registryDependencies = [];
+
     static async generate() {
       return {
         views: [{
@@ -3222,9 +3226,68 @@
   // The library scenes a room offers now (saved scenes belong to the room and aren't part of the list sent).
   const roomSceneKeys = (zoneId) => (shared.data?.zone_scenes?.[zoneId] ?? []).filter((s) => s.kind !== "saved").map((s) => s.key);
 
+  // Serializes and coalesces multi-scene additions against a stable baseline
+  // so rapid taps before `subscribe` catches up never overwrite earlier adds.
+  function createSceneAdder({ getBaseKeys, send, onChange, onError }) {
+    const picked = new Set();
+    let pickedOrder = [];
+    let confirmedOrder = [];
+    let baseKeys = null;
+    let syncing = false;
+    let dirty = false;
+    const snapshot = () => ({ picked: new Set(picked), count: pickedOrder.length });
+    const sameOrder = (a, b) => a.length === b.length && a.every((k, i) => k === b[i]);
+
+    async function flush() {
+      if (syncing) {
+        dirty = true;
+        return;
+      }
+      syncing = true;
+      try {
+        while (true) {
+          dirty = false;
+          const targetOrder = [...pickedOrder];
+          if (baseKeys !== null && sameOrder(targetOrder, confirmedOrder)) return;
+          if (baseKeys === null) baseKeys = [...getBaseKeys()];
+          try {
+            await send([...baseKeys, ...targetOrder]);
+            confirmedOrder = targetOrder;
+            if (!dirty) return;
+          } catch (err) {
+            pickedOrder = [...confirmedOrder];
+            picked.clear();
+            for (const k of confirmedOrder) picked.add(k);
+            dirty = false;
+            onChange?.(snapshot());
+            onError?.(err);
+            return;
+          }
+        }
+      } finally {
+        syncing = false;
+      }
+    }
+
+    function toggle(key) {
+      if (picked.has(key)) {
+        picked.delete(key);
+        pickedOrder = pickedOrder.filter((k) => k !== key);
+      } else {
+        picked.add(key);
+        pickedOrder.push(key);
+      }
+      onChange?.(snapshot());
+      return flush();
+    }
+
+    return { toggle, has: (key) => picked.has(key), count: () => pickedOrder.length };
+  }
+
   // Adds library scenes to a room, or starts a new scene.
   function addSceneSheet(hass, room) {
     const zid = String(room.zone_id);
+    const initial = new Set((shared.data?.zone_scenes?.[zid] ?? []).map((s) => s.key));
     const body = document.createElement("div");
     body.innerHTML = `
       <style>
@@ -3236,7 +3299,16 @@
         button { font: inherit; font-size: 14px; color: var(--primary-text-color); cursor: pointer; }
         .chip { flex: none; min-height: 36px; padding: 6px 14px; border-radius: 18px; background: none; border: 1px solid var(--divider-color); }
         .chip[aria-pressed="true"] { color: var(--primary-color); border-color: var(--primary-color); }
-        .row { display: flex; align-items: center; gap: 14px; width: 100%; padding: 8px 24px; border: 0; background: none; text-align: left; }
+        .row { display: flex; align-items: center; gap: 14px; width: 100%; padding: 8px 24px; border: 0; background: none; text-align: left;
+               transition: background-color 120ms; }
+        .row:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04); }
+        .row[aria-pressed="true"] { background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
+        .row[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
+        .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .mark { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; --mdc-icon-size: 16px;
+                background: var(--primary-color); color: var(--text-primary-color, #fff);
+                opacity: 0; scale: 0.75; transition: opacity 120ms, scale 120ms; }
+        .row[aria-pressed="true"] .mark { opacity: 1; scale: 1; }
         .sw { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; --mdc-icon-size: 20px;
               background: var(--wash, none), var(--card-background-color); box-shadow: inset 0 0 0 1px var(--divider-color);
               color: color-mix(in srgb, var(--c0) 50%, var(--primary-text-color)); }
@@ -3249,35 +3321,53 @@
       <div class="q"><input type="search" placeholder="Search" aria-label="Search" autocomplete="off"></div>
       <div class="chips"></div><div class="list"></div><h3>New Scene</h3><div class="new"></div>`;
     const [input, chips, list, make] = ["input", ".chips", ".list", ".new"].map((sel) => body.querySelector(sel));
-    const sheet = openSheet({ title: `Add To ${room.name}`, body });
+    const status = mk("span", {
+      style: "margin-right: auto; padding-left: 8px; font-size: 13px; color: var(--secondary-text-color);",
+    });
+    status.setAttribute("aria-live", "polite");
+    const footer = document.createDocumentFragment();
+    footer.append(status, textButton("Done", () => sheet.close()));
+    const sheet = openSheet({ title: `Add To ${room.name}`, body, footer });
     let scenes = null;
     let chip = "all";
+    const syncUI = () => {
+      const count = adder.count();
+      status.textContent = count > 0 ? `${count} added` : "";
+      list.querySelectorAll(".row[data-key]").forEach((el) => {
+        el.setAttribute("aria-pressed", String(adder.has(el.dataset.key)));
+      });
+    };
+    const adder = createSceneAdder({
+      getBaseKeys: () => roomSceneKeys(zid),
+      send: (nextScenes) => hass.callWS({ type: `${DOMAIN}/set_zone_scenes`, zone_id: zid, scenes: nextScenes }),
+      onChange: syncUI,
+      onError: (err) => toast(errText(err)),
+    });
     const fill = () => {
-      const taken = new Set((shared.data?.zone_scenes?.[zid] ?? []).map((s) => s.key));
       const query = input.value.trim().toLowerCase();
-      const found = (scenes ?? []).filter((s) => !taken.has(s.key) && s.kind !== "saved"
+      const found = (scenes ?? []).filter((s) => !initial.has(s.key) && s.kind !== "saved"
         && (chip === "all" || librarySceneSplit(s) === chip) && matchesLibrarySearch(s, query));
       chips.querySelectorAll(".chip").forEach((el) => el.setAttribute("aria-pressed", String(el.dataset.chip === chip)));
       list.replaceChildren(...found.map((scene) => {
         const row = document.createElement("button");
+        row.type = "button";
         row.className = "row";
-        row.innerHTML = `<span class="sw"><ha-icon></ha-icon></span><span></span>`;
+        row.dataset.key = scene.key;
+        row.setAttribute("aria-pressed", String(adder.has(scene.key)));
+        row.innerHTML = `<span class="sw"><ha-icon></ha-icon></span><span class="lbl"></span><span class="mark" aria-hidden="true"><ha-icon icon="mdi:check"></ha-icon></span>`;
         row.querySelector("ha-icon").setAttribute("icon", scene.icon || "mdi:palette");
-        row.lastChild.textContent = scene.name || scene.key;
+        row.querySelector(".lbl").textContent = scene.name || scene.key;
         for (const [name, value] of Object.entries(sceneLook(sceneColours(scene, zid), { raw: scene.kind === "effect", bri: sceneBri(scene) }))) {
           row.firstChild.style.setProperty(name, value);
         }
-        row.addEventListener("click", () => {
-          hass.callWS({ type: `${DOMAIN}/set_zone_scenes`, zone_id: zid, scenes: [...roomSceneKeys(zid), scene.key] })
-            .catch((err) => toast(errText(err)));
-          sheet.close();
-        });
+        row.addEventListener("click", () => { adder.toggle(scene.key); });
         return row;
       }));
       if (scenes && !found.length) list.innerHTML = `<div class="empty">No Matching Scenes</div>`;
     };
     for (const [key, label] of [["all", "All"], ["smart", "24hr"], ["static", "Static"], ["dynamic", "Dynamic"], ["effect", "Effects"]]) {
       const el = document.createElement("button");
+      el.type = "button";
       el.className = "chip";
       el.dataset.chip = key;
       el.textContent = label;
@@ -3289,6 +3379,7 @@
       ["effect", "New Effect", "auto-fix"], ["saved", "Save Current Lights", "content-save-outline"],
     ]) {
       const el = document.createElement("button");
+      el.type = "button";
       el.innerHTML = `<ha-icon icon="mdi:${icon}"></ha-icon><span>${label}</span>`;
       el.addEventListener("click", () => {
         sheet.close();
@@ -3676,6 +3767,7 @@
       this._strips = [];
       this._rows = [];
       this._zone = null;
+      this._managing = false;
       this._scroll = this._scroll || new Map();
       this._root.innerHTML = `
         <style>
@@ -3800,10 +3892,14 @@
         this._scenes = this._section("Scenes", strip.grid);
         // An admin's Manage pencil, on a room's page only, on a small line above the heading.
         if (strip.admin && target.kind === "room") {
+          if (this._managing) strip.setEditing(true);
           this._scenes.prepend(penRow("Manage scenes", strip.editing, () => {
-            strip.setEditing(!strip.editing);
+            this._managing = !strip.editing;
+            strip.setEditing(this._managing);
             return strip.editing;
           }));
+        } else {
+          this._managing = false;
         }
         return this._scenes;
       };
@@ -5102,7 +5198,7 @@
   // tests/js/test_frontend.js sets this before loading the script, to reach its helpers.
   if (globalThis.__scenicZhaTest) {
     Object.assign(globalThis.__scenicZhaTest, {
-      rgbToHsv, hsvToRgb, shownColour, sceneLook, effectStops, controlWidgetKind, setAutomations, SceneEditor,
+      rgbToHsv, hsvToRgb, shownColour, sceneLook, effectStops, controlWidgetKind, setAutomations, SceneEditor, ScenicZhaStrategy, createSceneAdder,
       createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, roomForLight, roomAutomationsFor, sceneOrder, sortable, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
     });
   }
