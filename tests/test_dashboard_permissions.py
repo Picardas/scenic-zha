@@ -21,6 +21,7 @@ from custom_components.scenic_zha.dashboard import (
     ERR_TOO_MANY,
     ERR_UNKNOWN_SCENE,
 )
+from custom_components.scenic_zha.dashboard_store import MAX_AUTOMATION_ORDER
 
 from .common import (
     ws_code as _code,
@@ -172,6 +173,7 @@ async def test_claim_dashboard_requires_admin(
     "msg",
     [
         {"type": f"{DOMAIN}/set_room_order", "order": []},
+        {"type": f"{DOMAIN}/set_automation_order", "order": []},
         {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": {"order": []}},
         {"type": f"{DOMAIN}/set_zone_scenes", "zone_id": ZONE_ID, "scenes": ["relax"]},
         {
@@ -315,6 +317,47 @@ async def test_set_scenes_error_codes(loaded: MockConfigEntry, ws_clients: dict[
         await _ok(admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": ["relax"]})
 
 
+async def test_set_automation_order_validation(
+    loaded: MockConfigEntry,
+    ws_clients: dict[str, Any],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """set_automation_order enforces routine entity schema, registry existence, and admin."""
+    admin = ws_clients["admin"]
+    auto = entity_registry.async_get_or_create(
+        "automation", "automation", "ord_auto_uid", suggested_object_id="ordered_auto"
+    )
+    script = entity_registry.async_get_or_create(
+        "script", "script", "ord_script_uid", suggested_object_id="ordered_script"
+    )
+    bad_orders: list[Any] = [
+        "not-a-list",
+        ["light.lamp_01"],
+        ["not_an_entity"],
+        ["automation.BAD_CASE"],
+        ["automation._leading"],
+        ["automation.trailing_"],
+        ["script.double__underscore"],
+        [123],
+        [f"automation.a_{idx}" for idx in range(MAX_AUTOMATION_ORDER + 1)],
+    ]
+    for bad in bad_orders:
+        assert (
+            await _code(admin, "set_automation_order", order=bad)
+            == websocket_api.ERR_INVALID_FORMAT
+        ), bad
+    assert (
+        await _code(admin, "set_automation_order", order=["automation.missing"])
+        == websocket_api.ERR_NOT_FOUND
+    )
+    assert loaded.runtime_data.automation_order == ()
+
+    assert (
+        await _ok(admin, "set_automation_order", order=[script.entity_id, auto.entity_id]) is None
+    )
+    assert loaded.runtime_data.automation_order == (script.entity_id, auto.entity_id)
+
+
 async def test_commands_return_not_loaded_when_entry_unloaded(
     hass: HomeAssistant, loaded: MockConfigEntry, ws_clients: dict[str, Any]
 ) -> None:
@@ -331,6 +374,7 @@ async def test_commands_return_not_loaded_when_entry_unloaded(
         {"type": f"{DOMAIN}/claim_dashboard"},
         {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": {"order": []}},
         {"type": f"{DOMAIN}/set_room_order", "order": []},
+        {"type": f"{DOMAIN}/set_automation_order", "order": []},
         {"type": f"{DOMAIN}/set_zone_scenes", "zone_id": ZONE_ID, "scenes": ["relax"]},
         {
             "type": f"{DOMAIN}/start_lamp_scene",

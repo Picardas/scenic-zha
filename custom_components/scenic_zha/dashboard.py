@@ -65,7 +65,9 @@ from .const import (
     SIGNAL_ZONE_CLEARED,
 )
 from .dashboard_store import (
+    MAX_AUTOMATION_ORDER,
     MAX_LAYOUTS,
+    is_routine_entity_id,
     sanitize_scene_layout,
 )
 from .models import (
@@ -298,6 +300,7 @@ async def async_register(hass: HomeAssistant) -> None:
         websocket_claim_dashboard,
         websocket_set_scenes,
         websocket_set_room_order,
+        websocket_set_automation_order,
         websocket_set_zone_scenes,
         websocket_start_lamp_scene,
         websocket_set_playing,
@@ -720,6 +723,40 @@ def websocket_set_room_order(
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown zone")
         return
     manager.set_room_order(msg["order"])
+    connection.send_result(msg["id"])
+
+
+def _valid_routine_entity_id(value: Any) -> str:  # noqa: ANN401
+    """Validate an automation or script entity id."""
+    if is_routine_entity_id(value):
+        return value
+    raise vol.Invalid("Expected an automation or script entity_id")
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_automation_order",
+        vol.Required("order"): vol.All(
+            list,
+            vol.Length(max=MAX_AUTOMATION_ORDER),
+            [_valid_routine_entity_id],
+        ),
+    }
+)
+@websocket_api.require_admin
+@_with_manager
+def websocket_set_automation_order(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ScenicZhaManager,
+) -> None:
+    """Save the shared Overview automation order."""
+    entities = er.async_get(hass)
+    if any(entities.async_get(eid) is None for eid in msg["order"]):
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown automation")
+        return
+    manager.set_automation_order(msg["order"])
     connection.send_result(msg["id"])
 
 
@@ -1974,6 +2011,12 @@ def _dashboard_automations_payload(
         label_id=manager.automations_label,
         excluded_entity_ids=switch_ids,
     )
+    if manager.automation_order:
+        order_index = {eid: idx for idx, eid in enumerate(manager.automation_order)}
+        fallback = len(order_index)
+        overview_items = sorted(
+            overview_items, key=lambda item: order_index.get(item.entity_id, fallback)
+        )
     automations: list[dict[str, Any]] = []
     for overview_item in overview_items:
         overview_entry: dict[str, Any] = {

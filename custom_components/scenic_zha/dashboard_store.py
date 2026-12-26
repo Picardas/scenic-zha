@@ -1,10 +1,35 @@
-"""Dashboard store normalization and parsing for zone scene layouts and room order."""
+"""Dashboard store normalization and parsing for zone scene layouts and dashboard ordering."""
 
 from __future__ import annotations
 
 from collections.abc import Collection
+import re
+from typing import TypeGuard
 
 MAX_LAYOUTS = 500
+MAX_AUTOMATION_ORDER = 500
+_ROUTINE_ENTITY_ID = re.compile(r"^(?:automation|script)\.(?!_)(?!.*__)[a-z0-9_]+(?<!_)$")
+
+
+def is_routine_entity_id(value: object) -> TypeGuard[str]:
+    """Return whether `value` is a valid `automation.*` or `script.*` entity id."""
+    return isinstance(value, str) and bool(_ROUTINE_ENTITY_ID.fullmatch(value))
+
+
+def sanitize_automation_order(value: object) -> list[str]:
+    """Return deduplicated valid routine entity ids capped at `MAX_AUTOMATION_ORDER`."""
+    if not isinstance(value, list):
+        return []
+    return list(dict.fromkeys(eid for eid in value if is_routine_entity_id(eid)))[
+        :MAX_AUTOMATION_ORDER
+    ]
+
+
+def parse_automation_order(raw: object) -> list[str]:
+    """Parse stored Overview automation order, falling back to an empty list."""
+    if not isinstance(raw, dict):
+        return []
+    return sanitize_automation_order(raw.get("automation_order"))
 
 
 def sanitize_scene_layout(

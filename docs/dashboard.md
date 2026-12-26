@@ -32,7 +32,7 @@ Labelled, enabled automations and scripts are routed automatically with no dupli
 Only administrators see the edit pencils; everyone else can use the dashboard normally.
 
 - **Manage scenes (room pencil):** Drag tiles to reorder (press and hold on touch screens), edit with the bottom-right pencil, or remove/delete with the top-right cross (a built-in scene opens as a copy replacing the original in that room; a built-in effect opens its per-room speed). Tap **+** to add library scenes or create **New Dynamic**, **New Static**, **New 24hr**, **New Effect**, or **Save Current Lights** with live preview. Saved scenes also support **Update To Current Lights**. Scenes used by a switch or routine cannot be removed, deleted or renamed.
-- **Edit room order (overview pencil):** Reorder rooms for everyone. Which automations and scripts appear on the dashboard is controlled solely by the Home Assistant label chosen in **Configure > Home Assistant**.
+- **Edit order (overview pencil):** Drag rooms or Overview **Automations** to reorder them for everyone. Which automations and scripts appear on the dashboard is still controlled solely by the Home Assistant label chosen in **Configure > Home Assistant**.
 
 ## Light card for any dashboard
 

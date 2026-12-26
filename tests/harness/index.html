@@ -814,6 +814,7 @@
       "scenic_zha/start_lamp_scene",
       "scenic_zha/set_playing",
       "scenic_zha/set_room_order",
+      "scenic_zha/set_automation_order",
     ]);
 
     window.hass = {
@@ -1306,6 +1307,15 @@
         if (msg.type === "scenic_zha/set_room_order") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           window.sharedData.room_order = msg.order;
+          setTimeout(window.publishShared, 0);
+          return null;
+        }
+        if (msg.type === "scenic_zha/set_automation_order") {
+          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
+          const at = new Map((msg.order || []).map((id, i) => [id, i]));
+          window.sharedData.automations = [...window.sharedData.automations].sort(
+            (a, b) => (at.get(a.entity_id) ?? at.size) - (at.get(b.entity_id) ?? at.size),
+          );
           setTimeout(window.publishShared, 0);
           return null;
         }

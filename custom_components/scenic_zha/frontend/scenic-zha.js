@@ -4277,12 +4277,13 @@
       const head = el("div", "head", "<h2>Rooms</h2>");
       this._autos = el("div", "autos");
       this._autosSig = null;
+      this._autosSort = null;
       // A room moved with the arrow keys re-renders the list: its new row keeps the focus.
-      const focused = editing && this.shadowRoot?.activeElement?.closest?.(".rooms > [data-id]")?.dataset.id;
+      const focused = editing && this.shadowRoot?.activeElement?.closest?.(".left > .rooms > [data-id]")?.dataset.id;
       this._el.left.replaceChildren(
         ...(houseCount ? [part("house", tiles.slice(0, houseCount))] : []),
-        // An admin's Edit pencil for reordering rooms, on a small line above Rooms.
-        ...(admin ? [penRow("Edit room order", editing, () => { this._toggleEdit(); return this._editing; })] : []),
+        // An admin's Edit pencil for reordering rooms and Overview automations.
+        ...(admin ? [penRow("Edit order", editing, () => { this._toggleEdit(); return this._editing; })] : []),
         head,
         rooms,
         this._autos,
@@ -4297,11 +4298,13 @@
     }
 
     // The Automations card: a tile per labelled overview routine, tinted while an
-    // automation is on or a script runs. Rebuilt only when something shows differently.
+    // automation is on or a script runs. In Edit mode, rows become draggable handles.
     _syncRoutines() {
+      if (this._autosSort?.isDragging()) return;
       const box = this._autos;
       if (!box) return;
       const states = this._hass?.states ?? {};
+      const editing = this._isAdmin() && this._editing;
       const list = overviewAutomations().map(({ entity_id: id }) => ({
         id,
         name: states[id]?.attributes?.friendly_name || id,
@@ -4310,41 +4313,69 @@
         off: !states[id] || states[id].state === "unavailable",
         script: entityDomain(id) === "script",
       }));
-      const sig = JSON.stringify(list);
+      const sig = JSON.stringify(
+        editing ? [true, list.map(({ id, name, icon }) => [id, name, icon])] : [false, list],
+      );
       if (sig === this._autosSig) return;
       this._autosSig = sig;
       if (shared.data && this._cur?.kind === "routine" && !list.some((r) => r.id === this._cur.id)) {
         this._cur = null;
         this._show();
       }
+      const focused = editing && this.shadowRoot?.activeElement?.closest?.(".autos .rooms > [data-id]")?.dataset.id;
       box.hidden = !list.length;
       const grid = document.createElement("div");
       grid.className = "rooms";
-      for (const r of list) {
-        const tile = document.createElement("div");
-        tile.className = `tl${r.on ? " on" : ""}${r.off ? " unavailable" : ""}`;
-        tile.dataset.id = r.id;
-        tile.innerHTML = `<div class="circle light"><ha-icon></ha-icon></div><span class="name"></span>`;
-        tile.querySelector("ha-icon").setAttribute("icon", r.icon);
-        tile.querySelector(".name").textContent = r.name;
-        const disc = tile.firstChild;
-        tile.setAttribute("role", "button");
-        tile.tabIndex = 0;
-        onActivate(tile, () => this._open("routine", r.id));
-        if (r.script) {
-          disc.classList.add("inert");
-        } else {
-          disc.setAttribute("role", "button");
-          disc.tabIndex = 0;
-          onActivate(disc, () => toggleRoutine(this._hass, r.id));
+      if (editing) {
+        for (const r of list) {
+          const flat = document.createElement("div");
+          flat.className = "tl edit";
+          flat.dataset.id = r.id;
+          flat.tabIndex = 0; // the arrow keys move a focused automation
+          flat.innerHTML = `<span class="circle light"><ha-icon></ha-icon></span><span class="name"></span><span class="handle"><ha-icon icon="mdi:drag"></ha-icon></span>`;
+          flat.querySelector("ha-icon").setAttribute("icon", r.icon);
+          flat.querySelector(".name").textContent = r.name;
+          grid.append(flat);
         }
-        grid.append(tile);
+        this._autosSort = sortable(grid, () => [...grid.children], () => this._editing, (ids) => {
+          changeShared(this._hass, { type: "set_automation_order", order: ids }, (data) => {
+            if (!Array.isArray(data.automations)) return;
+            const at = new Map(ids.map((id, i) => [id, i]));
+            data.automations = [...data.automations].sort(
+              (a, b) => (at.get(a.entity_id) ?? ids.length) - (at.get(b.entity_id) ?? ids.length),
+            );
+          });
+        }, { handle: ".handle" });
+        this._autosSort.sync();
+      } else {
+        this._autosSort = null;
+        for (const r of list) {
+          const tile = document.createElement("div");
+          tile.className = `tl${r.on ? " on" : ""}${r.off ? " unavailable" : ""}`;
+          tile.dataset.id = r.id;
+          tile.innerHTML = `<div class="circle light"><ha-icon></ha-icon></div><span class="name"></span>`;
+          tile.querySelector("ha-icon").setAttribute("icon", r.icon);
+          tile.querySelector(".name").textContent = r.name;
+          const disc = tile.firstChild;
+          tile.setAttribute("role", "button");
+          tile.tabIndex = 0;
+          onActivate(tile, () => this._open("routine", r.id));
+          if (r.script) {
+            disc.classList.add("inert");
+          } else {
+            disc.setAttribute("role", "button");
+            disc.tabIndex = 0;
+            onActivate(disc, () => toggleRoutine(this._hass, r.id));
+          }
+          grid.append(tile);
+        }
       }
       // A heading like the Rooms one, with the tiles straight under it.
       const head = document.createElement("div");
       head.className = "head";
       head.innerHTML = "<h2>Automations</h2>";
       box.replaceChildren(head, grid);
+      if (focused) [...grid.children].find((row) => row.dataset.id === focused)?.focus();
       this._mark();
     }
 

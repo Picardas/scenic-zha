@@ -90,7 +90,10 @@ from .const import (
 from .dashboard_store import (
     append_to_layout,
     drop_from_layout,
+    is_routine_entity_id,
+    parse_automation_order,
     parse_dashboard_store,
+    sanitize_automation_order,
 )
 from .engine import (
     CAPTURED_SCENE_IDS,
@@ -389,6 +392,7 @@ class ScenicZhaManager:
         self._dashboard_added, self._dashboard_layouts, self._room_order = parse_dashboard_store(
             data.get(STORE_KEY_DASHBOARD), self.zones
         )
+        self._automation_order: list[str] = parse_automation_order(data.get(STORE_KEY_DASHBOARD))
         self._unsub_entity_registry: CALLBACK_TYPE | None = None
         self._unsub_device_registry: CALLBACK_TYPE | None = None
         self._unsub_automation_reloaded: CALLBACK_TYPE | None = None
@@ -578,6 +582,11 @@ class ScenicZhaManager:
         return tuple(self._room_order)
 
     @property
+    def automation_order(self) -> tuple[str, ...]:
+        """Return the shared stored Overview automation order; empty means alphabetical."""
+        return tuple(self._automation_order)
+
+    @property
     def automations_label(self) -> str | None:
         """Return the configured Home Assistant label id for dashboard automations, if set."""
         value = self._entry.options.get(CONF_AUTOMATIONS_LABEL)
@@ -618,6 +627,13 @@ class ScenicZhaManager:
     def set_room_order(self, order: Sequence[str]) -> None:
         """Store the shared room order and notify subscribers."""
         self._room_order = list(dict.fromkeys(order))
+        self._schedule_save()
+        async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+
+    @callback
+    def set_automation_order(self, order: Sequence[str]) -> None:
+        """Store the shared Overview automation order and notify subscribers."""
+        self._automation_order = sanitize_automation_order(list(order))
         self._schedule_save()
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
@@ -2294,9 +2310,46 @@ class ScenicZhaManager:
     def _handle_entity_registry_updated(
         self, event: Event[er.EventEntityRegistryUpdatedData]
     ) -> None:
-        """Refresh the dashboard when registry updates affect routines or scripts."""
-        if self.hass.state is CoreState.running and _affects_routines(self.hass, event.data):
+        """Refresh the dashboard when registry updates affect routines or stored order."""
+        data = event.data
+        synced = self._sync_automation_order_from_registry(data)
+        changed = (
+            self.hass.state is CoreState.running and _affects_routines(self.hass, data)
+        ) or synced
+        if changed:
             async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+
+    @callback
+    def _sync_automation_order_from_registry(self, data: er.EventEntityRegistryUpdatedData) -> bool:
+        """Keep stored automation_order aligned with entity registry renames and removals."""
+        if not self._automation_order:
+            return False
+        action = data["action"]
+        entity_id = data["entity_id"]
+        if action == "remove":
+            if entity_id not in self._automation_order:
+                return False
+            self._automation_order = [eid for eid in self._automation_order if eid != entity_id]
+            self._schedule_save()
+            return True
+        if action != "update":
+            return False
+        old_entity_id = data.get("old_entity_id")
+        if (
+            not isinstance(old_entity_id, str)
+            or old_entity_id == entity_id
+            or old_entity_id not in self._automation_order
+            or old_entity_id.partition(".")[0] != entity_id.partition(".")[0]
+            or not is_routine_entity_id(entity_id)
+        ):
+            return False
+        self._automation_order = list(
+            dict.fromkeys(
+                entity_id if eid == old_entity_id else eid for eid in self._automation_order
+            )
+        )
+        self._schedule_save()
+        return True
 
     async def async_shutdown(self) -> None:
         """
@@ -2553,7 +2606,12 @@ class ScenicZhaManager:
             data[STORE_KEY_LAMP_SCENES] = {
                 ieee: own.to_dict() for ieee, own in self._lamp_scenes.items()
             }
-        if self._dashboard_added or self._dashboard_layouts or self._room_order:
+        if (
+            self._dashboard_added
+            or self._dashboard_layouts
+            or self._room_order
+            or self._automation_order
+        ):
             dashboard_data: dict[str, Any] = {
                 "added": self._dashboard_added,
                 "layouts": {
@@ -2563,6 +2621,8 @@ class ScenicZhaManager:
             }
             if self._room_order:
                 dashboard_data["room_order"] = list(self._room_order)
+            if self._automation_order:
+                dashboard_data["automation_order"] = list(self._automation_order)
             data[STORE_KEY_DASHBOARD] = dashboard_data
         return data
 

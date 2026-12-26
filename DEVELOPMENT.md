@@ -504,7 +504,7 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
 - **Elements:**
   - `scenic-zha-app` (`ScenicZhaApp`): the dashboard. Overview of room tiles and the Automations section beside
     the open room or routine (one pane at a time on a phone, with a back arrow). Holds the admin-only Edit pencil above Rooms
-    (drag-and-drop room order).
+    (drag-and-drop room order and Overview automation order).
   - `scenic-zha-room-tile`: a room's tile in the overview, tinted by its running scene.
   - `scenic-zha-room` (`ScenicZhaRoom`): a room page, and its light page. Header bar, Scenes (a `SceneStrip`),
     Lights row and Accessories row (switch panels read from `subscribe.switches`, plug tiles from
@@ -543,7 +543,7 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   `umbrella`. Changes go through `changeShared`, which updates the shared data at once and undoes it with the
   backend's message in a toast if the command fails.
 - **Commands the frontend sends:** `config`, `subscribe`, `library`, `claim_dashboard`, `set_scenes`,
-  `set_zone_scenes`, `set_room_order`, `set_playing`, `start_lamp_scene`, `save_palette`,
+  `set_zone_scenes`, `set_room_order`, `set_automation_order`, `set_playing`, `start_lamp_scene`, `save_palette`,
   `save_smart_scene`, `save_custom_effect`, `save_effect_settings`, `save_captured_scene`,
   `delete_captured_scene` and the preview commands above. Deleting palettes, 24hr scenes and custom effects
   uses `delete_palette`, `delete_smart_scene` and `delete_custom_effect`.
@@ -555,8 +555,8 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
 - **Harness:** open [`tests/harness/index.html`](tests/harness/index.html) (see Tests and checks) to run the dashboard
   against a mock `hass` without Home Assistant.
 - **Storage & options:** `.storage/scenic_zha` gains the additive `dashboard` key (`{"added": bool,
-  "layouts": {zone_id: {"order": [...]}}, "room_order"?: [zone_id]}`), pruned to live zones on load
-  and omitted when empty, `smart_scenes` storing up to 50 shared custom 24-hour smart scene schedules
+  "layouts": {zone_id: {"order": [...]}}, "room_order"?: [zone_id], "automation_order"?: [entity_id]}`),
+  pruned to live zones on load and omitted when empty, `smart_scenes` storing up to 50 shared custom 24-hour smart scene schedules
   (`key`, `name`, `transition`, `slots`), and `custom_effects` storing up to 50 shared custom Hue effects
   (`EffectScene` records with `key`, `base`, `xy`/`mireds`, `brightness`, `speed`, `name`). Configure's **Add Lights Dashboard** is shown only when `added`
   is set and the dashboard is gone; it calls `reset_dashboard_added()`, and the frontend loader then adds
@@ -577,7 +577,8 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   - `scenic_zha/subscribe` (any authenticated user): pushes `layouts`, `room_order` (the shared stored order
     pruned to live zones, then the remaining rooms in default order: umbrellas, floor level ascending,
     name, rooms without a floor last), `smart_slots`, `zone_scenes`,
-    `automations` (labelled overview rows with `entity_id`, `helpers` and, for admins only, `config_id`), `switches` (Hue Dimmer and Tap Dial
+    `automations` (labelled overview rows with `entity_id`, `helpers` and, for admins only, `config_id`,
+    ordered by stored `automation_order` with unordered items appended alphabetically), `switches` (Hue Dimmer and Tap Dial
     automations from `routines.collect_switches`: `entity_id`, `name`, `kind`, `zone_ids` (umbrella rooms
     added to every switch), `scenes` as `{zone_id, key, name}` or null, and `config_id` for admins only),
     and `room_automations` (labelled room/light rows with `entity_id`, `zone_ids`, `light_entity_ids`,
@@ -595,6 +596,11 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   - `scenic_zha/set_room_order` (admin): stores the shared room order (`order: [zone_id]`); unknown ids give
     `not_found`. A zone's `floor_level` is the floor of most of its lamps (ties go lowest). An umbrella
     (Whole House) is a group whose lamps strictly contain another room's lamps.
+  - `scenic_zha/set_automation_order` (admin): stores the shared Overview automation order
+    (`order: [entity_id]` for `automation.*` and `script.*`, capped at `MAX_AUTOMATION_ORDER`); unknown
+    entity ids give `not_found`. Membership stays strictly controlled by `CONF_AUTOMATIONS_LABEL`.
+    Entity registry renames update stored entries in-place (deduplicating on collision) and removals prune
+    them automatically.
   - `scenic_zha/claim_dashboard` (admin): atomically claims one-time dashboard creation (supports
     `release=True` rollback).
   - Every Manage command below is admin only (`@websocket_api.require_admin`); there is no per-zone

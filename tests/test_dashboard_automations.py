@@ -13,13 +13,20 @@ from homeassistant.setup import async_setup_component
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from custom_components.scenic_zha import dashboard
 from custom_components.scenic_zha.const import CONF_AUTOMATIONS_LABEL, DOMAIN
+from custom_components.scenic_zha.dashboard_store import (
+    MAX_AUTOMATION_ORDER,
+    parse_automation_order,
+    sanitize_automation_order,
+)
 from custom_components.scenic_zha.manager import STORE_KEY_DASHBOARD
 
 from .common import (
     GROUP,
     GROUP_TWO,
     ZONE_TWO_ID,
+    call_ws,
     lamp,
     setup_blueprint_automations,
     stored_data,
@@ -569,3 +576,142 @@ async def test_subscribe_finds_helpers_for_blueprints_and_scripts(
         "input_number.nightlight_minutes",
         "input_boolean.active",
     ]
+
+
+def test_sanitize_and_parse_automation_order() -> None:
+    """Order sanitizer validates, deduplicates preserving order, and caps length."""
+    assert sanitize_automation_order(None) == []
+    assert sanitize_automation_order("bad") == []
+    assert sanitize_automation_order(
+        [
+            "light.lamp_01",
+            "automation._bad",
+            "automation.bad_",
+            "script.two__underscores",
+            "automation.BAD",
+            123,
+            "automation.alpha",
+            "script.beta",
+            "automation.alpha",
+        ]
+    ) == ["automation.alpha", "script.beta"]
+    many = [f"automation.a_{idx}" for idx in range(MAX_AUTOMATION_ORDER + 5)]
+    capped = sanitize_automation_order(many)
+    assert len(capped) == MAX_AUTOMATION_ORDER
+    assert capped[0] == "automation.a_0"
+    assert capped[-1] == f"automation.a_{MAX_AUTOMATION_ORDER - 1}"
+    assert parse_automation_order(None) == []
+    assert parse_automation_order({"automation_order": "bad"}) == []
+    assert parse_automation_order({"automation_order": ["script.beta", "automation.alpha"]}) == [
+        "script.beta",
+        "automation.alpha",
+    ]
+
+
+async def test_automation_order_subscribe_storage_and_registry_sync(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Stored automation_order sorts Overview, persists, and follows renames/removals."""
+    _set_label_option(hass, loaded, LABEL)
+    auto_a = entity_registry.async_get_or_create(
+        "automation", "automation", "ord_a", suggested_object_id="alpha"
+    )
+    auto_b = entity_registry.async_get_or_create(
+        "automation", "automation", "ord_b", suggested_object_id="beta"
+    )
+    script_c = entity_registry.async_get_or_create(
+        "script", "script", "ord_c", suggested_object_id="gamma"
+    )
+    for ent in (auto_a, auto_b, script_c):
+        entity_registry.async_update_entity(ent.entity_id, labels={LABEL})
+    await hass.async_block_till_done()
+
+    with subscribed(hass) as sub:
+        assert [r["entity_id"] for r in ws_events(sub)[0]["automations"]] == [
+            auto_a.entity_id,
+            auto_b.entity_id,
+            script_c.entity_id,
+        ]
+        call_ws(
+            hass,
+            dashboard.websocket_set_automation_order,
+            {"order": [script_c.entity_id, auto_b.entity_id]},
+        )
+        # Ordered items come first; unordered items follow alphabetically.
+        assert [r["entity_id"] for r in (await ws_pushed(hass, sub))[-1]["automations"]] == [
+            script_c.entity_id,
+            auto_b.entity_id,
+            auto_a.entity_id,
+        ]
+
+        # Newly labelled items append in alphabetical order after ordered ones.
+        auto_d = entity_registry.async_get_or_create(
+            "automation", "automation", "ord_d", suggested_object_id="delta"
+        )
+        entity_registry.async_update_entity(auto_d.entity_id, labels={LABEL})
+        assert [r["entity_id"] for r in (await ws_pushed(hass, sub))[-1]["automations"]] == [
+            script_c.entity_id,
+            auto_b.entity_id,
+            auto_a.entity_id,
+            auto_d.entity_id,
+        ]
+
+        # Rename updates stored order in-place without losing slot.
+        entity_registry.async_update_entity(auto_b.entity_id, new_entity_id="automation.zeta")
+        assert loaded.runtime_data.automation_order == (script_c.entity_id, "automation.zeta")
+        assert [r["entity_id"] for r in (await ws_pushed(hass, sub))[-1]["automations"]] == [
+            script_c.entity_id,
+            "automation.zeta",
+            auto_a.entity_id,
+            auto_d.entity_id,
+        ]
+
+        # Rename collision deduplicates preserving first-seen slot.
+        hass.bus.async_fire(
+            er.EVENT_ENTITY_REGISTRY_UPDATED,
+            {
+                "action": "update",
+                "entity_id": script_c.entity_id,
+                "old_entity_id": "automation.zeta",
+                "changes": {"entity_id": "automation.zeta"},
+            },
+        )
+        await hass.async_block_till_done()
+        # Cross-domain collision must be ignored; same-domain collision deduplicates.
+        assert loaded.runtime_data.automation_order == (script_c.entity_id, "automation.zeta")
+        loaded.runtime_data.set_automation_order(["automation.zeta", auto_a.entity_id])
+        hass.bus.async_fire(
+            er.EVENT_ENTITY_REGISTRY_UPDATED,
+            {
+                "action": "update",
+                "entity_id": "automation.zeta",
+                "old_entity_id": auto_a.entity_id,
+                "changes": {"entity_id": auto_a.entity_id},
+            },
+        )
+        await hass.async_block_till_done()
+        assert loaded.runtime_data.automation_order == ("automation.zeta",)
+
+        # Removal prunes stored order.
+        entity_registry.async_remove("automation.zeta")
+        await hass.async_block_till_done()
+        assert loaded.runtime_data.automation_order == ()
+
+    # Save & reload round-trip, then omit STORE_KEY_DASHBOARD when cleared.
+    manager = loaded.runtime_data
+    manager.set_automation_order([script_c.entity_id, auto_d.entity_id])
+    await manager.async_save()
+    assert hass_storage[DOMAIN]["data"][STORE_KEY_DASHBOARD]["automation_order"] == [
+        script_c.entity_id,
+        auto_d.entity_id,
+    ]
+    assert await hass.config_entries.async_reload(loaded.entry_id)
+    await hass.async_block_till_done()
+    manager = loaded.runtime_data
+    assert manager.automation_order == (script_c.entity_id, auto_d.entity_id)
+    manager.set_automation_order([])
+    await manager.async_save()
+    assert STORE_KEY_DASHBOARD not in hass_storage[DOMAIN]["data"]
