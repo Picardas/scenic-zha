@@ -1,6 +1,7 @@
 """Config and options flow."""
 
 import json
+import re
 from typing import Any
 from unittest.mock import patch
 
@@ -184,6 +185,20 @@ def test_menu_titles_take_no_placeholders(language: str) -> None:
         for step_id, step in steps
         if "menu_options" in step and "{" in step.get("title", "")
     ]
+
+
+@pytest.mark.parametrize("language", ["en", "nl"])
+def test_translations_contain_no_html(language: str) -> None:
+    path = PALETTES_FILE.parent / "translations" / f"{language}.json"
+    stack: list[Any] = [json.loads(path.read_text())]
+    html_strings: list[str] = []
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, str) and re.search(r"<[^>]+>", item):
+            html_strings.append(item)
+    assert not html_strings
 
 
 def test_stored_scene_ids_keeps_standard_scenes_used_by_smart_scenes() -> None:

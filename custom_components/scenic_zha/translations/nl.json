@@ -100,7 +100,7 @@
           "recolour_light_cards": "Toon de kleuren van Scenic-ZHA op Home Assistant-tegelkaarten en helderheidsschuifregelaars.",
           "redirect_overview_lights": "Open het Scenic-ZHA-verlichtingsdashboard wanneer je op het standaard Verlichting-overzicht tikt.",
           "automations_label": "Toon automatiseringen en scripts met dit Home Assistant-label op het Verlichtingsdashboard. Laat leeg om ze te verbergen.",
-          "scene_images_path": "Submap onder /config/www met <scene_key>-afbeeldingen (.webp, .avif, .jpg, .jpeg, .png) die het ronde medaillon van elke scène vullen (de actieve gloed blijft gegenereerd). Laat leeg voor gegenereerde tegels."
+          "scene_images_path": "Submap onder /config/www met afbeeldingen met de scènesleutel als bestandsnaam (.webp, .avif, .jpg, .jpeg, .png) die het ronde medaillon van elke scène vullen (de actieve gloed blijft gegenereerd). Laat leeg voor gegenereerde tegels."
         }
       },
       "add_dashboard": {

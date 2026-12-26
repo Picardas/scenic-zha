@@ -100,7 +100,7 @@
           "recolour_light_cards": "Show Scenic-ZHA's colours on Home Assistant tile cards and light-dialog brightness sliders.",
           "redirect_overview_lights": "Open the Scenic-ZHA Lights dashboard when tapping the built-in Lights summary on Overview.",
           "automations_label": "Show automations and scripts with this Home Assistant label on the Lights dashboard. Leave empty to hide them.",
-          "scene_images_path": "Subfolder under /config/www holding <scene_key> images (.webp, .avif, .jpg, .jpeg, .png) that fill each scene's circular medallion (the active wash stays generated). Leave empty to use generated tiles."
+          "scene_images_path": "Subfolder under /config/www holding images named by scene key (.webp, .avif, .jpg, .jpeg, .png) that fill each scene's circular medallion (the active wash stays generated). Leave empty to use generated tiles."
         }
       },
       "add_dashboard": {
