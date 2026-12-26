@@ -180,9 +180,9 @@ class ZoneScene(BaseScene):
         self._zone_id = zone.zone_id
         self._key = key
         self._sync_area = sync_area
-        if name is None:
+        if name is None or manager.zone_custom_name(zone, key) is not None:
             self._attr_translation_key = effect_translation_key(key)
-        else:
+        if name is not None:
             self._attr_name = name
         self._attr_unique_id = _unique_id(zone, key)
         self._attr_extra_state_attributes = {ATTR_SCENE_KEY: key}
@@ -261,6 +261,19 @@ class ZoneScene(BaseScene):
                     self._attr_name = captured.name
                     self.async_write_ha_state()
                     return
+            self._sync_builtin_name(zone)
+
+    @callback
+    def _sync_builtin_name(self, zone: ZoneConfig) -> None:
+        """Apply or clear a built-in scene's room-local custom name."""
+        custom_name = self._manager.zone_custom_name(zone, self._key)
+        if custom_name is not None:
+            if not hasattr(self, "_attr_name") or self._attr_name != custom_name:
+                self._attr_name = custom_name
+                self.async_write_ha_state()
+        elif hasattr(self, "_attr_name"):
+            del self._attr_name
+            self.async_write_ha_state()
 
 
 def _unique_id(zone: ZoneConfig, key: str) -> str:

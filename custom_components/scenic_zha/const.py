@@ -46,7 +46,7 @@ SIGNAL_SMART_SCENE_SLOT: Final = SignalTypeFormat[str | None](f"{DOMAIN}_smart_s
 STORAGE_VERSION: Final = 1
 STORAGE_MINOR_VERSION: Final = 2
 
-DEFAULT_SPEED: Final = 0.627  # speed of the Hue gallery scenes
+DEFAULT_SPEED: Final = 0.6269841  # Hue 12-step default (step 8) for gallery scenes
 MIN_PALETTE_COLORS: Final = 1  # 1 colour recalls statically; 2..9 colours animate dynamically
 MAX_CUSTOM_PALETTES: Final = 50
 MAX_CUSTOM_SMART_SCENES: Final = 50

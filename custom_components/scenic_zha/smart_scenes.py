@@ -102,7 +102,7 @@ class SmartSceneRunner:
     @callback
     def resolve_schedule(self, zone: ZoneConfig, key: str) -> SmartSceneSchedule:
         """Return the schedule for a smart scene key on `zone`."""
-        schedule = self._manager.resolve_smart_schedule(key)
+        schedule = self._manager.resolve_smart_schedule(key, zone)
         if schedule is None:
             raise KeyError(key)
         return schedule

@@ -12,6 +12,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from custom_components.scenic_zha.const import CONF_AUTOMATIONS_LABEL, DOMAIN
 from custom_components.scenic_zha.routines import routine_helpers
@@ -21,8 +22,10 @@ from .common import (
     GROUP_TWO,
     SELECT,
     ZONE_TWO_ID,
+    FakeTransport,
     lamp,
     setup_blueprint_automations,
+    setup_two_zones,
     subscribed,
     ws_error,
     ws_events,
@@ -46,7 +49,7 @@ IN_USE = "scene_in_use"
     [
         ("routine", "delete", "Bedtime uses custom:a"),
         ("routine", "rename", "Bedtime uses custom:a"),
-        ("dimmer", "replaces", "Living Room Dimmer uses custom:a"),
+        ("dimmer", "rename_builtin", "Living Room Dimmer uses Relax"),
         ("dimmer", "delete", "Living Room Dimmer uses custom:a"),
         ("tap_dial", "remove", "Dial uses custom:a"),
         ("routine", "remove", None),
@@ -76,7 +79,8 @@ async def test_scene_in_use_refusals(
             ],
         )
     elif user == "dimmer":
-        await _setup_dimmer_automation(hass, {"scene_1": "custom:a"}, scene_select=SELECT)
+        scene_target = "relax" if command == "rename_builtin" else "custom:a"
+        await _setup_dimmer_automation(hass, {"scene_1": scene_target}, scene_select=SELECT)
     else:
         scene_id = er.async_get(hass).async_get_entity_id(
             "scene", DOMAIN, f"{loaded.runtime_data.zones[ZONE_ID].unique_id}_custom:a"
@@ -104,21 +108,110 @@ async def test_scene_in_use_refusals(
         reply = await ws_send(
             admin, type=f"{DOMAIN}/delete_palette", zone_id=ZONE_ID, palette_id="custom:a"
         )
-    elif command in ("rename", "replaces"):
+    elif command == "rename":
         reply = await ws_send(
             admin,
             type=f"{DOMAIN}/save_palette",
             zone_id=ZONE_ID,
-            **({"palette_id": "custom:a"} if command == "rename" else {"replaces": "custom:a"}),
+            palette_id="custom:a",
             name="Renamed",
             colors=[
                 {"rgb": [255, 100, 50], "brightness": 80},
                 {"rgb": [50, 100, 255], "brightness": 60},
             ],
         )
+    elif command == "rename_builtin":
+        reply = await ws_send(
+            admin,
+            type=f"{DOMAIN}/save_zone_scene",
+            zone_id=ZONE_ID,
+            scene_key="relax",
+            name="Evening Relax",
+        )
     else:
         reply = await ws_send(
             admin, type=f"{DOMAIN}/set_zone_scenes", zone_id=ZONE_ID, scenes=["custom:b"]
+        )
+
+    assert ws_error(reply) == (IN_USE if refusal else None)
+    if refusal:
+        assert reply["error"]["message"] == refusal
+
+
+@pytest.mark.parametrize(
+    ("target_zone", "scene_ref", "command", "refusal"),
+    [
+        ("same", "Sleep Glow", "rename", "Bedtime uses Sleep Glow"),
+        ("same", "Savanna sunset", "rename", "Bedtime uses Sleep Glow"),
+        ("other", "Sleep Glow", "rename", None),
+        ("same", "Sleep Glow", "remove", "Bedtime uses Sleep Glow"),
+        ("same", "Savanna sunset", "remove", None),
+    ],
+)
+async def test_builtin_room_custom_name_routine_refusals(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    hass_ws_client: WebSocketGenerator,
+    target_zone: str,
+    scene_ref: str,
+    command: str,
+    refusal: str | None,
+) -> None:
+    """Room-local built-in rename and custom-name-only removal respect targeted routines."""
+    entry, _zone1_lamps, _zone2_lamps = await setup_two_zones(
+        hass, device_registry, entity_registry, FakeTransport()
+    )
+    manager = entry.runtime_data
+    select_one = entity_registry.async_get_entity_id(
+        "select", DOMAIN, manager.zones[ZONE_ID].unique_id
+    )
+    select_two = entity_registry.async_get_entity_id(
+        "select", DOMAIN, manager.zones[ZONE_TWO_ID].unique_id
+    )
+    assert select_one is not None
+    assert select_two is not None
+
+    admin = await hass_ws_client(hass)
+    add_reply = await ws_send(
+        admin,
+        type=f"{DOMAIN}/save_zone_scene",
+        zone_id=ZONE_ID,
+        scene_key="savanna_sunset",
+        name="Sleep Glow",
+    )
+    assert add_reply["success"] is True
+
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "bedtime.yaml",
+                f"{DOMAIN}/bedtime.yaml",
+                "bedtime",
+                "Bedtime",
+                {
+                    "nightlight_zones": [select_one if target_zone == "same" else select_two],
+                    "nightlight_scene": scene_ref,
+                },
+            )
+        ],
+    )
+
+    if command == "rename":
+        reply = await ws_send(
+            admin,
+            type=f"{DOMAIN}/save_zone_scene",
+            zone_id=ZONE_ID,
+            scene_key="savanna_sunset",
+            name="Sunset Renamed",
+        )
+    else:
+        reply = await ws_send(
+            admin,
+            type=f"{DOMAIN}/set_zone_scenes",
+            zone_id=ZONE_ID,
+            scenes=["relax", "bright"],
         )
 
     assert ws_error(reply) == (IN_USE if refusal else None)

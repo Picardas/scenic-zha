@@ -256,6 +256,51 @@ async def test_colour_temperature_tolerance(
     assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
 
 
+async def test_colour_temperature_relative_tolerance_at_extremes(
+    hass: HomeAssistant,
+    tracker: ZoneStateTracker,
+    cleared: list[tuple[str, Context | None]],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    lamps = [lamp(3, LampKind.COLOR_TEMP, min_mireds=50, max_mireds=1000)]
+    _report(hass, 3, mireds=330)
+    await hass.async_block_till_done()
+    tracker.record_activation(
+        ZONE_ID,
+        "warm1000",
+        lamps,
+        _static(lamps, StaticSceneContent(128, 1000)),
+        transition=None,
+        context=Context(),
+    )
+    freezer.tick(SETTLED)
+    # LTA015 recalls 1000 K as 977 mired (delta 23 <= 30)
+    _report(hass, 3, mireds=977)
+    await hass.async_block_till_done()
+    assert cleared == []
+
+    _report(hass, 3, mireds=900)
+    await hass.async_block_till_done()
+    assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
+
+    cleared.clear()
+    _report(hass, 3, mireds=330)
+    await hass.async_block_till_done()
+    tracker.record_activation(
+        ZONE_ID,
+        "warm500",
+        lamps,
+        _static(lamps, StaticSceneContent(128, 500)),
+        transition=None,
+        context=Context(),
+    )
+    freezer.tick(SETTLED)
+    # 500 mired still uses the 15-mired absolute floor (delta 16 clears)
+    _report(hass, 3, mireds=484)
+    await hass.async_block_till_done()
+    assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
+
+
 async def test_out_of_gamut_colour_is_adopted_from_the_first_report(
     hass: HomeAssistant,
     tracker: ZoneStateTracker,

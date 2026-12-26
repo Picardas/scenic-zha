@@ -5,8 +5,9 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from zha.application.platforms.light import Light, LightGroup
 from zha.application.platforms.light.const import ColorMode
 from zigpy.exceptions import DeliveryError, ZigbeeException
@@ -603,6 +604,89 @@ async def test_find_rooms(hass: HomeAssistant, entity_registry: er.EntityRegistr
         found, known = async_find_rooms(hass)
         assert str(GROUP_TWO) in found
         assert {lamp(n).ieee for n in range(1, 5)} <= known
+
+
+async def test_find_rooms_keeps_multi_area_whole_house_and_single_lights(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    area_ids = {
+        name: area_registry.async_create(name).id
+        for name in ("bedroom", "office", "upstairs", "living_room")
+    }
+    # 1=bedroom, 2=office, 3=upstairs, 4=living_room_light, 5=lta015 (living_room)
+    lamp_areas = {1: "bedroom", 2: "office", 3: "upstairs", 4: "living_room", 5: "living_room"}
+    devices = {
+        EUI64.convert(lamp(n).ieee): MagicMock(ieee=EUI64.convert(lamp(n).ieee))
+        for n in range(1, 6)
+    }
+    lights = {n: MagicMock(spec=Light) for n in range(1, 6)}
+    refs = {}
+    entries = {}
+    zha_entry = MockConfigEntry(domain="zha")
+    zha_entry.add_to_hass(hass)
+    for n, device in enumerate(devices.values(), 1):
+        device.platform_entities = {n: lights[n]}
+        ha_entity_id = f"light.lamp_0{n}"
+        dev_entry = device_registry.async_get_or_create(
+            config_entry_id=zha_entry.entry_id, identifiers={("zha", lamp(n).ieee)}
+        )
+        device_registry.async_update_device(dev_entry.id, area_id=area_ids[lamp_areas[n]])
+        entries[n] = entity_registry.async_get_or_create(
+            "light",
+            "zha",
+            f"lamp_{n}",
+            suggested_object_id=f"lamp_0{n}",
+            device_id=dev_entry.id,
+        )
+        refs[device.ieee] = [MagicMock(ha_entity_id=ha_entity_id)]
+        refs[device.ieee][0].entity_data.entity = lights[n]
+        refs[device.ieee][0].entity_data.device_proxy.device = device
+
+    def members(*ns: int) -> list[MagicMock]:
+        return [
+            MagicMock(device=devices[EUI64.convert(lamp(n).ieee)], associated_entities=[lights[n]])
+            for n in ns
+        ]
+
+    group_entity = MagicMock(spec=LightGroup)
+    groups = {GROUP_TWO: MagicMock(members=members(1, 2, 3, 4), group_entities={"y": group_entity})}
+    house_ref = MagicMock(ha_entity_id="light.house", entity_data=MagicMock(is_group_entity=True))
+    house_ref.entity_data.entity = group_entity
+    house_ref.entity_data.group_proxy.group.group_id = GROUP_TWO
+    refs[f"group_{GROUP_TWO}"] = [house_ref]
+    entries["house"] = entity_registry.async_get_or_create(
+        "light", "zha", "house", suggested_object_id="house"
+    )
+    proxy = MagicMock(ha_entity_refs=refs)
+    proxy.gateway.groups = groups
+    proxy.gateway.devices = devices
+
+    with patch(f"{INTEGRATION}.zigbee.get_zha_gateway_proxy", return_value=proxy):
+        # Before Living Room group exists, Whole House misses lamp 5 (LTA015) yet keeps 1..5 single
+        found, known = async_find_rooms(hass)
+        assert {lamp(n).ieee for n in (1, 2, 3, 4, 5)} <= set(found)
+        assert {lamp(n).ieee for n in (1, 2, 3, 4, 5)} <= known
+
+        # After creating Living Room group {4, 5}, lamps 1, 2, 3 stay visible as single rooms
+        groups[GROUP] = MagicMock(members=members(4, 5), group_entities={"x": group_entity})
+        living_ref = MagicMock(
+            ha_entity_id="light.living", entity_data=MagicMock(is_group_entity=True)
+        )
+        living_ref.entity_data.entity = group_entity
+        living_ref.entity_data.group_proxy.group.group_id = GROUP
+        refs[f"group_{GROUP}"] = [living_ref]
+        entries["living"] = entity_registry.async_get_or_create(
+            "light", "zha", "living", suggested_object_id="living"
+        )
+        found, _ = async_find_rooms(hass)
+        assert str(GROUP_TWO) in found
+        assert str(GROUP) in found
+        assert {lamp(n).ieee for n in (1, 2, 3)} <= set(found)
+        assert lamp(4).ieee not in found
+        assert lamp(5).ieee not in found
 
 
 async def test_read_level(hass: HomeAssistant, endpoint: MagicMock) -> None:

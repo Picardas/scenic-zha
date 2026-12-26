@@ -725,14 +725,71 @@ def _routine_scene_names(blueprint: str, variables: Mapping[str, Any]) -> list[s
     return [name for name in names if isinstance(name, str) and name.strip()]
 
 
+def _iter_routine_scenes(
+    hass: HomeAssistant, manager: ScenicZhaManager
+) -> Iterator[tuple[str, list[ZoneConfig], list[str]]]:
+    """Yield `(display_name, target_zones, scene_names)` for each routine automation."""
+    select_to_zone = _select_to_zone_map(er.async_get(hass), manager)
+    for entity_id, blueprint, raw_config in _blueprint_automations(hass):
+        if (spec := _ROUTINE_SCENES.get(blueprint)) is None:
+            continue
+        variables = raw_config.get("variables")
+        if not isinstance(variables, Mapping):
+            continue
+        zones = [
+            zone
+            for select_id in _extract_zone_selects(variables, (spec[0],))
+            if (zone := select_to_zone.get(select_id)) is not None
+        ]
+        if scene_names := _routine_scene_names(blueprint, variables):
+            yield display_name(hass, entity_id), zones, scene_names
+
+
+def _routine_matches_key(
+    manager: ScenicZhaManager,
+    key: str,
+    zones: list[ZoneConfig],
+    scene_names: list[str],
+    *,
+    zone_id: str | None,
+    custom_name_only: bool,
+) -> bool:
+    """Return whether a routine's scene names match `key` for the given zone filter."""
+    if zone_id is None:
+        candidate_zones: list[ZoneConfig | None] = list(zones) if zones else [None]
+        return any(
+            manager.resolve_scene_key(zone, scene) == key
+            for scene in scene_names
+            for zone in candidate_zones
+        )
+    if zones and not any(zone.zone_id == zone_id for zone in zones):
+        return False
+    target_zone = manager.zones.get(zone_id)
+    if custom_name_only:
+        return target_zone is not None and any(
+            manager.resolve_scene_key(target_zone, scene) == key
+            and manager.resolve_scene_key(None, scene) != key
+            for scene in scene_names
+        )
+    return any(manager.resolve_scene_key(target_zone, scene) == key for scene in scene_names)
+
+
 def scene_users(
-    hass: HomeAssistant, manager: ScenicZhaManager, key: str, *, zone_id: str | None = None
+    hass: HomeAssistant,
+    manager: ScenicZhaManager,
+    key: str,
+    *,
+    zone_id: str | None = None,
+    check_routines: bool = False,
+    custom_name_only: bool = False,
 ) -> list[str]:
     """
     Return the names of the automations that use scene `key`.
 
-    With `zone_id` only switches that start it in that room count. Without, switches in any room
-    and the routines whose scene resolves to it do.
+    With `zone_id` only switches that start it in that room count unless `check_routines` is
+    set, in which case routines targeting that room (or all rooms when untargeted) are also
+    checked. When `custom_name_only` is set alongside `check_routines`, only routines that
+    resolve to `key` on `zone_id` solely via that room's custom name match.
     """
     users = [
         switch.name
@@ -742,26 +799,16 @@ def scene_users(
             ref is not None and ref[1] == key and zone_id in (None, ref[0]) for ref in switch.scenes
         )
     ]
-    if zone_id is not None:
+    if zone_id is not None and not check_routines:
         return users
-    select_to_zone = _select_to_zone_map(er.async_get(hass), manager)
-    for entity_id, blueprint, raw_config in _blueprint_automations(hass):
-        if (spec := _ROUTINE_SCENES.get(blueprint)) is None:
-            continue
-        variables = raw_config.get("variables")
-        if not isinstance(variables, Mapping):
-            continue
-        zone_var = spec[0]
-        zones: list[ZoneConfig | None] = [
-            zone
-            for select_id in _extract_zone_selects(variables, (zone_var,))
-            if (zone := select_to_zone.get(select_id)) is not None
-        ]
-        scene_names = _routine_scene_names(blueprint, variables)
-        if any(
-            manager.resolve_scene_key(zone, scene) == key
-            for scene in scene_names
-            for zone in (zones or [None])
+    for name, zones, scene_names in _iter_routine_scenes(hass, manager):
+        if _routine_matches_key(
+            manager,
+            key,
+            zones,
+            scene_names,
+            zone_id=zone_id,
+            custom_name_only=custom_name_only,
         ):
-            users.append(display_name(hass, entity_id))
+            users.append(name)
     return users

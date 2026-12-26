@@ -42,6 +42,7 @@ from .const import (
 )
 from .engine import CORRECTION_PIVOT
 from .models import DEFAULT_ZONE_SCENES, Lamp, ZoneConfig
+from .protocol import DEFAULT_MAX_MIREDS
 from .routines import display_name
 from .zigbee import async_color_temperature_lights, async_zha_ready
 
@@ -330,13 +331,14 @@ class ScenicZhaOptionsFlow(OptionsFlow):
         assert self._lamp is not None
         lamp = self._lamp
         assert lamp.max_mireds is not None  # only lights with colour temperature are offered
+        ceiling = min(lamp.max_mireds, DEFAULT_MAX_MIREDS)
         corrections: dict[str, int] = dict(self.config_entry.options.get(CONF_CORRECTIONS, {}))
         errors: dict[str, str] = {}
         if user_input is not None:
             kelvin = user_input.get(CONF_WARMEST_WHITE)
             if kelvin is None:
                 corrections.pop(lamp.ieee, None)
-            elif kelvin > 0 and CORRECTION_PIVOT < 1_000_000 / kelvin < lamp.max_mireds:
+            elif kelvin > 0 and CORRECTION_PIVOT < 1_000_000 / kelvin < ceiling:
                 corrections[lamp.ieee] = round(kelvin)
             else:
                 errors[CONF_WARMEST_WHITE] = "invalid_warmest_white"
@@ -363,7 +365,7 @@ class ScenicZhaOptionsFlow(OptionsFlow):
             description_placeholders={
                 "light": display_name(self.hass, lamp.entity_id),
                 # the valid whole Kelvin values
-                "min": str(math.floor(1_000_000 / lamp.max_mireds) + 1),
+                "min": str(math.floor(1_000_000 / ceiling) + 1),
                 "max": str(math.ceil(1_000_000 / CORRECTION_PIVOT) - 1),
             },
         )

@@ -40,27 +40,32 @@ PALETTES_FILE = Path(__file__).parent / "palettes.json"
 
 # Philips Hue Scene Gallery categories, in gallery display order
 PALETTE_CATEGORIES: tuple[str, ...] = (
+    "Get Cosy",
+    "Winding Down",
+    "Waking Up",
+    "Christmas",
     "Daily",
-    "Cozy",
+    "All-Day Scenes",
+    "Harvest Hues",
+    "Cosy",
+    "Refreshing",
+    "Wanderlust",
+    "Vibrant",
+    "Party Vibes",
+    "Rustic",
+    "Romantic",
     "Serenity",
     "Peaceful",
-    "Dreamy",
     "Sunrise",
-    "Refreshing",
+    "Luxurious",
     "Pure",
     "Lush",
-    "Vibrant",
-    "Party vibes",
+    "Summer Glow",
     "Futuristic",
-    "Romantic",
-    "Luxurious",
-    "Wanderlust",
-    "Rustic",
-    "Winter whisper",
-    "Winter holidays",
-    "Halloween",
+    "Dreamy",
     "Race Day",
-    "Sports live",
+    "Halloween",
+    "Sports Live",
 )
 
 # the white scenes of the Hue app, by key, in the order the zones offer them
@@ -68,17 +73,34 @@ STANDARD_SCENES = {
     scene.key: scene
     for scene in (
         StandardScene("dimmed", 10, 30, 370),
-        StandardScene("relax", 11, 56.25, 447),
-        StandardScene("read", 12, 100, 346),
+        StandardScene("relax", 11, 56.25, 447, categories=("Waking Up", "All-Day Scenes")),
+        StandardScene("read", 12, 100, 346, categories=("Waking Up", "All-Day Scenes")),
         StandardScene("bright", 13, 100, 370),
-        StandardScene("nightlight", 14, 10, 500, xy=(0.5610, 0.4042)),
-        StandardScene("concentrate", 15, 100, 233),
-        StandardScene("energize", 16, 100, 156),
-        StandardScene("rest", 17, 35, 500, xy=(0.5610, 0.4042)),
+        StandardScene(
+            "nightlight",
+            14,
+            10,
+            500,
+            xy=(0.5610, 0.4042),
+            categories=("Waking Up", "All-Day Scenes"),
+        ),
+        StandardScene("concentrate", 15, 100, 233, categories=("Waking Up", "All-Day Scenes")),
+        StandardScene("energize", 16, 100, 156, categories=("Waking Up", "All-Day Scenes")),
+        StandardScene(
+            "rest",
+            17,
+            35,
+            500,
+            xy=(0.5610, 0.4042),
+            categories=("Waking Up", "All-Day Scenes"),
+        ),
         StandardScene("cool_bright", 18, 100, 250),
         StandardScene("daylight_bright", 19, 100, 153),
     )
 }
+
+# native effects advertised by Signify White Ambiance (CT-only) lamps such as LTA015
+CT_SUPPORTED_EFFECTS: frozenset[str] = frozenset({"candle", "sparkle", "glisten"})
 
 # Philips Hue effect categories, in Hue app display order
 EFFECT_CATEGORIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
@@ -236,6 +258,7 @@ SMART_SCENES: dict[str, SmartSceneSchedule] = {
                 SmartSceneSlot(TimeSlotKind.TIME, "rest", 22, 0),
             ),
             transition=60,
+            categories=("All-Day Scenes",),
         ),
         SmartSceneSchedule(
             "golden_hours",
@@ -248,6 +271,7 @@ SMART_SCENES: dict[str, SmartSceneSchedule] = {
                 SmartSceneSlot(TimeSlotKind.TIME, "sleepy", 22, 0),
             ),
             transition=60,
+            categories=("All-Day Scenes", "Harvest Hues"),
         ),
         SmartSceneSchedule(
             "natures_colours",
@@ -260,6 +284,7 @@ SMART_SCENES: dict[str, SmartSceneSchedule] = {
                 SmartSceneSlot(TimeSlotKind.TIME, "dreamy_dusk", 22, 0),
             ),
             transition=60,
+            categories=("All-Day Scenes",),
         ),
     )
 }
@@ -287,10 +312,17 @@ async def async_scene_names(hass: HomeAssistant, language: str) -> dict[str, str
 
 def _parse_builtin_palette(item: dict[str, Any]) -> Palette:
     """Validate and construct one built-in palette from its JSON entry."""
-    category = item.get("category")
-    if not isinstance(category, str) or not category or category not in PALETTE_CATEGORIES:
-        raise ValueError(f"Invalid category {category!r} for palette {item.get('palette_id')!r}")
-    return Palette.from_dict({**item, "source": PaletteSource.BUILTIN, "category": category})
+    categories = item.get("categories")
+    if (
+        not isinstance(categories, list)
+        or not categories
+        or any(not isinstance(cat, str) or cat not in PALETTE_CATEGORIES for cat in categories)
+        or len(set(categories)) != len(categories)
+    ):
+        raise ValueError(
+            f"Invalid categories for built-in palette {item.get('palette_id')!r}: {categories!r}"
+        )
+    return Palette.from_dict({**item, "source": PaletteSource.BUILTIN, "categories": categories})
 
 
 @cache

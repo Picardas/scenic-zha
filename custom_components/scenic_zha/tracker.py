@@ -82,6 +82,8 @@ GRACE_MARGIN_SECONDS = 3.0
 XY_TOLERANCE = 0.02
 # how far a lamp's reported colour temperature may drift from the scene's, in mired
 MIRED_TOLERANCE = 15
+# relative tolerance for extended-range colour temperatures (> 500 mired)
+MIRED_RELATIVE_TOLERANCE = 0.03
 # smallest change of a reported colour, in CIE xy, that counts as a new colour
 XY_CHANGE_EPSILON = 1e-4
 
@@ -967,4 +969,5 @@ def _mireds_misfit(expected: int, new_state: State) -> bool:
     kelvin = new_state.attributes.get(ATTR_COLOR_TEMP_KELVIN)
     if not isinstance(kelvin, int | float) or kelvin <= 0:
         return False
-    return abs(color_temperature_kelvin_to_mired(kelvin) - expected) > MIRED_TOLERANCE
+    tolerance = max(MIRED_TOLERANCE, round(expected * MIRED_RELATIVE_TOLERANCE))
+    return abs(color_temperature_kelvin_to_mired(kelvin) - expected) > tolerance

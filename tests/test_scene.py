@@ -18,6 +18,7 @@ from custom_components.scenic_zha.models import (
     Lamp,
     SmartSceneSchedule,
     SmartSceneSlot,
+    StandardSceneSettings,
     TimeSlotKind,
 )
 from custom_components.scenic_zha.protocol import (
@@ -371,6 +372,23 @@ async def test_scene_exposes_unrecorded_scene_key(
     )
     assert smart_entity is not None
     assert hass.states.get(smart_entity).attributes[ATTR_SCENE_KEY] == "smart:test_24hr"
+
+
+async def test_builtin_scene_room_rename_and_revert_to_default(
+    hass: HomeAssistant, loaded: MockConfigEntry
+) -> None:
+    """Room-local built-in rename updates entity name and reverting restores translated name."""
+    await _offer(hass, loaded, [])
+    manager = loaded.runtime_data
+    assert hass.states.get(SCENE_RELAX).name == "Zone group Relax"
+
+    await manager.async_save_zone_scene(ZONE_ID, "relax", StandardSceneSettings(name="Cozy Sofa"))
+    await hass.async_block_till_done()
+    assert hass.states.get(SCENE_RELAX).name == "Zone group Cozy Sofa"
+
+    await manager.async_save_zone_scene(ZONE_ID, "relax", StandardSceneSettings(name=None))
+    await hass.async_block_till_done()
+    assert hass.states.get(SCENE_RELAX).name == "Zone group Relax"
 
 
 async def _choose(hass: HomeAssistant, entry: MockConfigEntry, scenes: list[str]) -> None:

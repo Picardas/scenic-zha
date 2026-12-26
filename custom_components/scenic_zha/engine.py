@@ -24,6 +24,8 @@ from .protocol import (
     CMD_RECALL_SCENE,
     CMD_REMOVE_SCENE,
     CMD_STORE_SCENE,
+    DEFAULT_MAX_MIREDS,
+    DEFAULT_MIN_MIREDS,
     FEATURE_GRADIENT,
     MANUFACTURER_SIGNIFY,
     STATUS_INSUFFICIENT_SPACE,
@@ -275,10 +277,13 @@ def corrected_mireds(mireds: int, max_mireds: int, shown_max_mireds: float) -> i
     """
     if mireds <= CORRECTION_PIVOT:
         return mireds
-    if shown_max_mireds <= CORRECTION_PIVOT:
+    if mireds > DEFAULT_MAX_MIREDS:
         return min(mireds, max_mireds)
-    stretch = (max_mireds - CORRECTION_PIVOT) / (shown_max_mireds - CORRECTION_PIVOT)
-    return min(max_mireds, round(CORRECTION_PIVOT + (mireds - CORRECTION_PIVOT) * stretch))
+    ceiling = min(max_mireds, DEFAULT_MAX_MIREDS)
+    if shown_max_mireds <= CORRECTION_PIVOT:
+        return min(mireds, ceiling)
+    stretch = (ceiling - CORRECTION_PIVOT) / (shown_max_mireds - CORRECTION_PIVOT)
+    return min(ceiling, round(CORRECTION_PIVOT + (mireds - CORRECTION_PIVOT) * stretch))
 
 
 def scene_key(group_id: int, scene_id: int) -> str:
@@ -1292,13 +1297,14 @@ def _direct_static_add(lamp: Lamp, content: StaticSceneContent) -> bool:
     """Return whether `lamp` can store `content` silently via Enhanced Add Scene."""
     if not lamp.signify:
         return False
-    return not (
-        lamp.zll
-        and lamp.kind is not LampKind.COLOR_TEMP
-        and content.on
-        and content.xy is None
-        and content.mireds is not None
-    )
+    if content.on and content.xy is None and content.mireds is not None:
+        if lamp.zll and lamp.kind is not LampKind.COLOR_TEMP:
+            return False
+        if lamp.kind is LampKind.COLOR_TEMP and (
+            content.mireds > DEFAULT_MAX_MIREDS or content.mireds < DEFAULT_MIN_MIREDS
+        ):
+            return False
+    return True
 
 
 def _cached_static_content(lamp: Lamp, content: StaticSceneContent) -> StaticSceneContent:

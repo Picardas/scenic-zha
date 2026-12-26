@@ -112,23 +112,63 @@ test("applyEntityOrder puts stored ids first, appends unseen items, and ignores 
 
 // ---- Scene editor ----------------------------------------------------------------
 
-test("changing a scene's colour or brightness clears its white point", () => {
+test("changing a scene's colour clears its white point while brightness preserves kelvin", () => {
   const find = (node, type) => (node.type === type ? node : node.children?.map((c) => find(c, type)).find(Boolean));
-  for (const [type, value] of [["color", "#00ff00"], ["range", "100"]]) {
+  const baseScene = () => ({
+    key: "custom:1", source: "custom", kind: "palette", name: "Night", rgb_colors: [[255, 140, 40]], brightness: [10],
+    color_temperature: { kelvin: 2200, brightness: 10 },
+  });
+
+  // Brightness change preserves kelvin and updates brightness.
+  const briEditor = new T.SceneEditor({}, { zone_id: "9" }, baseScene(), null, null);
+  equal(briEditor.previewMessage().color_temperature, { kelvin: 2200, brightness: 10 }, "untouched");
+  Object.assign(briEditor, { body: fakeElement("div"), saveBtn: {}, buttons: [] });
+  briEditor.render();
+  find(briEditor.body, "range").oninput({ target: { value: "100" } });
+  let saved = null;
+  briEditor.send = (msg) => (saved = msg);
+  briEditor.save();
+  equal(briEditor.previewMessage().color_temperature, { kelvin: 2200, brightness: 100 }, "brightness preview keeps kelvin");
+  equal(saved.color_temperature, { kelvin: 2200, brightness: 100 }, "brightness save keeps kelvin");
+
+  // Colour change clears color_temperature to null.
+  const colEditor = new T.SceneEditor({}, { zone_id: "9" }, baseScene(), null, null);
+  Object.assign(colEditor, { body: fakeElement("div"), saveBtn: {}, buttons: [] });
+  colEditor.render();
+  find(colEditor.body, "color").oninput({ target: { value: "#00ff00" } });
+  saved = null;
+  colEditor.send = (msg) => (saved = msg);
+  colEditor.save();
+  check(colEditor.previewMessage().color_temperature === null, "color: preview clears white point");
+  check(saved.color_temperature === null && "color_temperature" in saved, "color: save clears white point");
+});
+
+test("static scene editor White slider follows zone Kelvin bounds and preserves brightness edits", () => {
+  const findAll = (node, pred, out = []) => {
+    if (pred(node)) out.push(node);
+    for (const child of node.children || []) findAll(child, pred, out);
+    return out;
+  };
+  for (const [ctMin, ctMax, targetK] of [[1000, 20000, 1000], [2000, 6500, 2200]]) {
+    const zone = { zone_id: "9", ct_min_kelvin: ctMin, ct_max_kelvin: ctMax, lamps: [] };
     const scene = {
-      key: "custom:1", source: "custom", kind: "palette", name: "Night", rgb_colors: [[255, 140, 40]], brightness: [10],
-      color_temperature: { kelvin: 2200, brightness: 10 },
+      key: "custom:w", source: "custom", kind: "palette", name: "White", rgb_colors: [[255, 190, 120]], brightness: [40],
+      color_temperature: { kelvin: 2700, brightness: 40 },
     };
-    const editor = new T.SceneEditor({}, { zone_id: "9" }, scene, null, null);
-    equal(editor.previewMessage().color_temperature, { kelvin: 2200, brightness: 10 }, "untouched");
-    Object.assign(editor, { body: fakeElement("div"), saveBtn: {}, buttons: [] });
+    const editor = new T.SceneEditor({}, zone, scene, null, null);
+    Object.assign(editor, { ctMin, ctMax, hasCt: true, body: fakeElement("div"), saveBtn: {}, buttons: [] });
     editor.render();
-    find(editor.body, type).oninput({ target: { value } });
+    const ranges = findAll(editor.body, (n) => n.type === "range");
+    equal(ranges.length, 2, "brightness and white sliders");
+    equal(ranges[1].min, ctMin, "white min");
+    equal(ranges[1].max, ctMax, "white max");
+    ranges[1].oninput({ target: { value: String(targetK) } });
+    ranges[0].oninput({ target: { value: "80" } });
     let saved = null;
     editor.send = (msg) => (saved = msg);
     editor.save();
-    check(editor.previewMessage().color_temperature === null, `${type}: the preview keeps the old white point`);
-    check(saved.color_temperature === null && "color_temperature" in saved, `${type}: save keeps the old white point`);
+    equal(editor.previewMessage().color_temperature, { kelvin: targetK, brightness: 80 }, "preview keeps white");
+    equal(saved.color_temperature, { kelvin: targetK, brightness: 80 }, "save keeps white");
   }
 });
 
@@ -575,84 +615,332 @@ test("dashboard strategy declares empty registryDependencies and no shouldRegene
   check(!/shouldRegenerate/.test(loader), "loader must not declare shouldRegenerate");
 });
 
-test("createSceneAdder serializes, coalesces, undoes, skips no-ops, and rolls back on error", async () => {
-  const deferred = () => {
-    let resolve;
-    let reject;
-    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
-    return { promise, resolve, reject };
-  };
-  const sends = [];
-  const changes = [];
-  const errors = [];
-  const baseKeys = ["relax"];
-  const adder = T.createSceneAdder({
-    getBaseKeys: () => baseKeys,
-    send: (scenes) => {
-      const d = deferred();
-      sends.push({ scenes, ...d });
-      return d.promise;
-    },
-    onChange: (snap) => changes.push({ keys: [...snap.picked], count: snap.count }),
-    onError: (err) => errors.push(err),
+// ---- Dynamic 12-step speed, library grouping & unified SceneEditor ----------------
+
+test("effectStops renders actual colour gradient for customized prism", () => {
+  const defaultRainbow = T.effectStops({
+    kind: "effect", source: "builtin", base: "prism", preset: 1, key: "prism",
+    rgb_colors: [[255, 0, 0]], xy_colors: [[0.2116, 0.0759]],
   });
+  equal(defaultRainbow.stops, [[116, 86, 255], [255, 78, 176], [255, 192, 74], [52, 220, 214]], "default prism rainbow");
 
-  // 1. Sequential adds while getBaseKeys() stays stale keep earlier additions.
-  const p1 = adder.toggle("scene_a");
-  check(adder.has("scene_a") && adder.count() === 1, "optimistic add A");
-  equal(sends.length, 1, "first send issued immediately");
-  equal(sends[0].scenes, ["relax", "scene_a"], "first send adds A");
-  sends[0].resolve();
-  await p1;
+  const flagged = T.effectStops({
+    kind: "effect", source: "builtin", base: "prism", preset: 1, key: "prism",
+    customized: true, rgb_colors: [[255, 0, 0]], xy_colors: [[0.2116, 0.0759]],
+  });
+  check(flagged.stops.length === 3, "customized prism flag uses 3-stop gradient");
+  check(JSON.stringify(flagged.stops) !== JSON.stringify(defaultRainbow.stops), "customized prism leaves rainbow");
 
-  // 2. Rapid taps while B is in-flight coalesce into one follow-up send.
-  const p2 = adder.toggle("scene_b");
-  const p3 = adder.toggle("scene_c");
-  check(adder.has("scene_b") && adder.has("scene_c") && adder.count() === 3, "optimistic rapid adds B and C");
-  equal(sends.length, 2, "C waits behind in-flight B");
-  equal(sends[1].scenes, ["relax", "scene_a", "scene_b"], "second send has A and B");
-  // Also tap D and untap D while B is in-flight (returns to A,B,C).
-  const p4 = adder.toggle("scene_d");
-  const p5 = adder.toggle("scene_d");
-  sends[1].resolve();
-  await flush();
-  equal(sends.length, 3, "coalesced follow-up send issued");
-  equal(sends[2].scenes, ["relax", "scene_a", "scene_b", "scene_c"], "follow-up includes B and C without D");
-  sends[2].resolve();
-  await Promise.all([p2, p3, p4, p5]);
+  const shifted = T.effectStops({
+    kind: "effect", source: "builtin", base: "prism", preset: 1, key: "prism",
+    rgb_colors: [[255, 0, 0]], xy_colors: [[0.64, 0.33]],
+  });
+  check(shifted.stops.length === 3, "shifted prism xy uses 3-stop gradient");
 
-  // 3. Tapping an already-added scene removes it.
-  const p6 = adder.toggle("scene_b");
-  equal(sends.length, 4, "undo send issued");
-  equal(sends[3].scenes, ["relax", "scene_a", "scene_c"], "undo removes B");
-  sends[3].resolve();
-  await p6;
+  const white = T.effectStops({
+    kind: "effect", source: "builtin", base: "prism", preset: 1, key: "prism",
+    rgb_colors: [[255, 210, 160]], color_temperature: { kelvin: 3000, brightness: 100 },
+  });
+  check(white.stops.length === 3 && white.white === true, "kelvin prism uses 3-stop white gradient");
+});
 
-  // 4. Tap and untap D while a removal is in-flight so final state equals confirmed -> skips extra send.
-  const p7 = adder.toggle("scene_c");
-  equal(sends.length, 5, "remove C issued");
-  const p8 = adder.toggle("scene_d");
-  const p9 = adder.toggle("scene_d");
-  sends[4].resolve();
-  await Promise.all([p7, p8, p9]);
-  equal(sends.length, 5, "no redundant send when back to confirmed order");
+test("editSceneLabel always returns Change <name>", () => {
+  equal(T.editSceneLabel({ key: "savanna_sunset", source: "builtin", kind: "palette", name: "Savanna sunset" }), "Change Savanna sunset", "builtin palette");
+  equal(T.editSceneLabel({ key: "relax", source: "builtin", kind: "standard", name: "Relax" }), "Change Relax", "standard");
+  equal(T.editSceneLabel({ key: "candle", source: "builtin", kind: "effect", name: "Candle" }), "Change Candle", "effect");
+  equal(T.editSceneLabel({ key: "custom:1", source: "custom", kind: "palette", name: "Mine" }), "Change Mine", "custom");
+});
 
-  // 5. Error rolls back to confirmedOrder, notifies onChange and onError, and subsequent add works.
-  const failErr = new Error("scene_in_use");
-  const p10 = adder.toggle("scene_e");
-  check(adder.has("scene_e") && adder.count() === 2, "optimistic add E");
-  sends[5].reject(failErr);
-  await p10;
-  equal(errors, [failErr], "onError receives rejection");
-  equal(adder.has("scene_e"), false, "rollback clears E");
-  equal(adder.has("scene_a") && adder.count() === 1, true, "rollback keeps confirmed A");
-  equal(changes[changes.length - 1], { keys: ["scene_a"], count: 1 }, "onChange fired with rolled-back state");
+test("Hue 12-step dynamic speed helpers and off-step preservation in SceneEditor", () => {
+  equal(T.DYNAMIC_SPEED_STEPS.length, 12, "12 steps");
+  equal(T.DEFAULT_SPEED, 0.6269841, "default is step 8");
+  equal(T.nearestDynamicSpeedStep(0.6269841), 8, "step 8 exact");
+  equal(T.nearestDynamicSpeedStep(0.3730158), 1, "step 1 exact");
+  equal(T.nearestDynamicSpeedStep(0.8809523), 12, "step 12 exact");
+  equal(T.dynamicSpeedFromStep(0), 0.3730158, "clamps low");
+  equal(T.dynamicSpeedFromStep(15), 0.8809523, "clamps high");
+  equal(T.dynamicSpeedFromStep(4), 0.5, "step 4");
 
-  const p11 = adder.toggle("scene_f");
-  equal(sends.length, 7, "subsequent add after error works");
-  equal(sends[6].scenes, ["relax", "scene_a", "scene_f"], "uses clean confirmed state after rollback");
-  sends[6].resolve();
-  await p11;
+  const findAll = (node, pred, out = []) => {
+    if (pred(node)) out.push(node);
+    for (const child of node.children || []) findAll(child, pred, out);
+    return out;
+  };
+
+  for (const offStep of [0.0515873, 0.5833333, 0.6111111, 0.6904761]) {
+    const scene = {
+      key: "off", source: "builtin", kind: "palette", name: "Off-step",
+      rgb_colors: [[255, 80, 40], [40, 120, 255]], brightness: [80, 80], speed: offStep,
+    };
+    const editor = new T.SceneEditor({}, { zone_id: "9" }, scene, null, null, { mode: "add" });
+    let previewCalls = 0;
+    editor.queuePreview = () => { previewCalls++; };
+    Object.assign(editor, { body: fakeElement("div"), saveBtn: {}, buttons: [] });
+    editor.render();
+    let saved = null;
+    editor.send = (msg) => (saved = msg);
+    editor.save();
+    equal(saved.type, "scenic_zha/save_zone_scene", "uses save_zone_scene");
+    equal(saved.speed, offStep, `preserves untouched off-step speed ${offStep}`);
+
+    const slider = findAll(editor.body, (n) => n.type === "range")[0];
+    equal(slider.min, 1, "slider min");
+    equal(slider.max, 12, "slider max");
+    equal(slider.step, 1, "slider step");
+    slider.oninput({ target: { value: "10" } });
+    equal(previewCalls, 0, "dynamic speed slider does not trigger preview");
+    editor.save();
+    equal(saved.speed, T.DYNAMIC_SPEED_STEPS[9], "moving slider snaps to step 10");
+  }
+});
+
+test("groupLibraryScenes, subCategoriesForSplit, matchesSubCategory, and multi-category search", () => {
+  const paletteCats = ["Cozy", "Relax", "Unused"];
+  const effectCats = [
+    { key: "flames", name: "Flames", effects: ["candle", "fire"] },
+    { key: "loops", name: "Loops", effects: ["prism", "opal"] },
+  ];
+  const scenes = [
+    { key: "saved_1", kind: "saved", name: "Saved One" },
+    { key: "p_multi", kind: "palette", source: "builtin", name: "Warm Glow", categories: ["Cozy", "Relax"], rgb_colors: [[255, 100, 50], [200, 80, 40]] },
+    { key: "p_in_room", kind: "palette", source: "builtin", name: "Already Here", categories: ["Cozy"], rgb_colors: [[255, 100, 50], [200, 80, 40]] },
+    { key: "p_custom", kind: "palette", source: "custom", name: "My Dyn", rgb_colors: [[10, 20, 30], [40, 50, 60]] },
+    { key: "candle:2", kind: "effect", source: "builtin", base: "candle", preset: 2, chip_name: "Orange", name: "Candle · Orange" },
+    { key: "candle", kind: "effect", source: "builtin", base: "candle", preset: 1, chip_name: "Default", name: "Candle" },
+    { key: "fire", kind: "effect", source: "builtin", base: "fire", preset: 1, chip_name: "Default", name: "Fireplace" },
+    { key: "effect:custom1", kind: "effect", source: "custom", base: "candle", name: "My Candle" },
+  ];
+
+  const grouped = T.groupLibraryScenes(scenes, new Set(["p_in_room", "fire"]));
+  equal(grouped.map((s) => s.key), ["p_multi", "p_custom", "candle", "effect:custom1"], "filters saved/present and groups built-in effects");
+  const candleRow = grouped.find((s) => s.key === "candle");
+  equal(candleRow.presets.map((p) => p.preset), [1, 2], "attaches sorted presets to primary effect row");
+
+  equal(T.subCategoriesForSplit("all", grouped, paletteCats, effectCats), [], "all has no sub-categories");
+  equal(T.subCategoriesForSplit("static", grouped, paletteCats, effectCats), [], "static has no sub-categories");
+  equal(T.subCategoriesForSplit("smart", grouped, paletteCats, effectCats), [], "smart has no sub-categories");
+  equal(
+    T.subCategoriesForSplit("dynamic", grouped, paletteCats, effectCats),
+    [["all", "All"], ["Cozy", "Cozy"], ["Relax", "Relax"], ["__custom__", "Custom"]],
+    "dynamic sub-categories match available scenes + Custom",
+  );
+  equal(
+    T.subCategoriesForSplit("effect", grouped, paletteCats, effectCats),
+    [["all", "All"], ["flames", "Flames"], ["__custom__", "Custom"]],
+    "effect sub-categories match available built-in bases + Custom",
+  );
+
+  check(T.matchesSubCategory(grouped[0], "dynamic", "Cozy", effectCats) === true, "multi-category Cozy");
+  check(T.matchesSubCategory(grouped[0], "dynamic", "Relax", effectCats) === true, "multi-category Relax");
+  check(T.matchesSubCategory(grouped[1], "dynamic", "__custom__", effectCats) === true, "custom dynamic");
+  check(T.matchesSubCategory(grouped[0], "dynamic", "__custom__", effectCats) === false, "builtin not custom");
+  check(T.matchesSubCategory(candleRow, "effect", "flames", effectCats) === true, "builtin candle in flames");
+  check(T.matchesSubCategory(grouped[3], "effect", "flames", effectCats) === false, "custom candle not in flames");
+  check(T.matchesSubCategory(grouped[3], "effect", "__custom__", effectCats) === true, "custom effect in Custom");
+
+  equal(T.librarySceneSubtitle(grouped[0], effectCats), "Cozy · Relax", "subtitle joins categories");
+  equal(T.librarySceneSubtitle(candleRow, effectCats), "Flames", "effect subtitle uses category name");
+  check(T.matchesLibrarySearch(grouped[0], "relax", effectCats) === true, "search matches second category");
+  check(T.matchesLibrarySearch(candleRow, "flames", effectCats) === true, "search matches effect category name");
+  check(T.matchesLibrarySearch(candleRow, "orange", effectCats) === true, "search matches preset chip name");
+});
+
+test("SceneEditor handles CT-only rooms, Nightlight dual-mode, built-in effect presets, and add/edit dispatch", async () => {
+  const findAll = (node, pred, out = []) => {
+    if (pred(node)) out.push(node);
+    for (const child of node.children || []) findAll(child, pred, out);
+    return out;
+  };
+  const prevZones = T.shared.data;
+  const prevCreate = document.createElement;
+  document.createElement = (tag) => {
+    const attrs = {};
+    return {
+      ...fakeElement(tag),
+      attrs,
+      setAttribute(k, v) { attrs[k] = v; },
+      getAttribute(k) { return attrs[k]; },
+    };
+  };
+
+  try {
+    // 1. Nightlight dual-mode preserves xy when untouched or brightness changes, clears on White slider.
+    const nightlight = {
+      key: "nightlight", source: "builtin", kind: "standard", name: "Nightlight",
+      rgb_colors: [[255, 161, 40]], xy_colors: [[0.561, 0.4042]], brightness: [10],
+      color_temperature: { kelvin: 2000, mirek: 500, brightness: 10 },
+    };
+    const nlEdit = new T.SceneEditor({}, { zone_id: "nl" }, nightlight, null, null, { mode: "edit" });
+    Object.assign(nlEdit, { hasColor: true, hasCt: true, ctMin: 1000, ctMax: 20000, body: fakeElement("div"), saveBtn: {}, buttons: [] });
+    nlEdit.render();
+    let saved = null;
+    nlEdit.send = (msg) => (saved = msg);
+    nlEdit.save();
+    equal(saved.type, "scenic_zha/save_zone_scene", "nightlight uses save_zone_scene");
+    equal(saved.colors[0].xy, [0.561, 0.4042], "untouched nightlight preserves xy");
+    equal(saved.color_temperature, { kelvin: 2000, brightness: 10 }, "untouched nightlight preserves ct");
+
+    const nlRanges = findAll(nlEdit.body, (n) => n.type === "range");
+    nlRanges[0].oninput({ target: { value: "25" } });
+    nlEdit.save();
+    equal(saved.colors[0].xy, [0.561, 0.4042], "brightness keeps nightlight xy");
+    equal(saved.color_temperature, { kelvin: 2000, brightness: 25 }, "brightness updates ct brightness");
+
+    nlRanges[1].oninput({ target: { value: "1000" } });
+    nlEdit.save();
+    check(!("xy" in saved.colors[0]), "white slider clears xy");
+    equal(saved.color_temperature, { kelvin: 1000, brightness: 25 }, "white slider supports wide kelvin 1000 K");
+
+    // 2. CT-only room static editor never throws TypeError on White slider (no color input rendered).
+    const ctEditor = new T.SceneEditor({}, { zone_id: "ct" }, nightlight, null, null, { mode: "add" });
+    Object.assign(ctEditor, { hasColor: false, hasCt: true, ctMin: 2000, ctMax: 6500, body: fakeElement("div"), saveBtn: {}, buttons: [] });
+    ctEditor.render();
+    equal(findAll(ctEditor.body, (n) => n.type === "color").length, 0, "CT-only hides color picker");
+    const ctRanges = findAll(ctEditor.body, (n) => n.type === "range");
+    ctRanges[1].oninput({ target: { value: "4000" } });
+    ctEditor.send = (msg) => (saved = msg);
+    ctEditor.save();
+    equal(saved.color_temperature, { kelvin: 4000, brightness: 10 }, "CT-only white slider works without throwing");
+    equal(ctEditor.title, "Add Nightlight", "add mode title");
+    equal(ctEditor.saveLabel, "Add", "add mode button");
+
+    // 3. Built-in effect on CT-only room filters XY-only chips (keeps Candle preset 1 + CT), hides base <select>, defaults to 2000 K.
+    const candlePresets = [
+      { key: "candle", kind: "effect", source: "builtin", base: "candle", preset: 1, chip_name: "Default", name: "Candle", rgb_colors: [[255, 160, 40]], xy_colors: [[0.49, 0.41]], brightness: [26], speed: 0.5, min_speed: 0, max_speed: 1 },
+      { key: "candle:2", kind: "effect", source: "builtin", base: "candle", preset: 2, chip_name: "Orange", name: "Candle · Orange", rgb_colors: [[255, 120, 20]], xy_colors: [[0.58, 0.39]], brightness: [26], speed: 0.5, min_speed: 0, max_speed: 1 },
+      { key: "candle:3", kind: "effect", source: "builtin", base: "candle", preset: 3, chip_name: "Warm White", name: "Candle · Warm White", rgb_colors: [[255, 200, 120]], color_temperature: { kelvin: 2200, brightness: 26 }, brightness: [26], speed: 0.5, min_speed: 0, max_speed: 1 },
+    ];
+    const fxEditor = new T.SceneEditor({}, { zone_id: "ct" }, { ...candlePresets[0], presets: candlePresets }, null, null, { mode: "edit", library: candlePresets });
+    Object.assign(fxEditor, { hasColor: false, hasCt: true, ctMin: 2000, ctMax: 6500, hasLights: true, body: fakeElement("div"), saveBtn: {}, buttons: [] });
+    fxEditor._initEffect();
+    fxEditor.render();
+    equal(findAll(fxEditor.body, (n) => n.localName === "select").length, 0, "base select hidden on built-in effect");
+    const chips = findAll(fxEditor.body, (n) => n.className === "chip");
+    equal(chips.map((c) => c.textContent), ["Default", "Warm White"], "CT-only keeps Candle preset 1 + CT chip");
+    equal(fxEditor.fx.white, true, "CT-only effect defaults to white");
+    equal(fxEditor.fx.kelvin, 2000, "CT-only Candle defaults to 2000 K");
+    fxEditor.send = (msg) => (saved = msg);
+    fxEditor.save();
+    equal(saved.type, "scenic_zha/save_zone_scene", "effect edit uses save_zone_scene");
+    equal(saved.kelvin, 2000, "effect save sends kelvin");
+    equal(saved.apply, false, "not live so apply false");
+
+    // 4. Built-in 24hr scene in add mode dispatches save_zone_scene with slots & transition.
+    const smart = {
+      key: "natural_light", source: "builtin", kind: "smart", name: "Natural light", transition: 60,
+      slots: [
+        { kind: "time", scene_key: "energize", hour: 7, minute: 0 },
+        { kind: "sunset", scene_key: "relax", offset_minutes: 0 },
+      ],
+    };
+    const smartEditor = new T.SceneEditor({}, { zone_id: "9" }, smart, null, null, { mode: "add" });
+    smartEditor.send = (msg, startScene) => (saved = { msg, startScene });
+    smartEditor.save();
+    equal(saved.msg.type, "scenic_zha/save_zone_scene", "smart add uses save_zone_scene");
+    equal(saved.startScene, false, "smart does not call startScene");
+    equal(saved.msg.slots.length, 2, "smart includes slots");
+
+    // 5. Shared custom scene in add mode: unmodified -> set_zone_scenes, modified -> save_palette with add_to_zone.
+    T.shared.data = { zone_scenes: { 9: [{ key: "relax", kind: "standard", name: "Relax" }] } };
+    const customDyn = {
+      key: "custom:abc", source: "custom", kind: "palette", name: "My Palette",
+      rgb_colors: [[255, 0, 0], [0, 0, 255]], brightness: [80, 80], speed: 0.5,
+    };
+    const custEditor = new T.SceneEditor({}, { zone_id: "9" }, customDyn, null, null, { mode: "add" });
+    custEditor.send = (msg, startScene, explicitKey) => (saved = { msg, startScene, explicitKey });
+    custEditor.save();
+    equal(saved.msg.type, "scenic_zha/set_zone_scenes", "unmodified custom links via set_zone_scenes");
+    equal(saved.msg.scenes, ["relax", "custom:abc"], "appends key");
+    equal(saved.explicitKey, "custom:abc", "passes explicit key");
+    custEditor.f.name = "My Palette 2";
+    custEditor.save();
+    equal(saved.msg.type, "scenic_zha/save_palette", "modified custom saves via save_palette");
+    equal(saved.msg.add_to_zone, true, "modified custom sends add_to_zone: true");
+
+    // 6. Deterministic activation even when previewed === false (<300ms) + res.scene_key resolution.
+    const started = [];
+    const calls = [];
+    const detEditor = new T.SceneEditor(
+      { callWS: async (m) => { calls.push(m); return { scene_key: "nightlight" }; } },
+      { zone_id: "9" }, nightlight, null, null, { mode: "add" },
+    );
+    detEditor.hasLights = true;
+    detEditor.previewed = false;
+    detEditor.sheet = { close() {} };
+    detEditor.saveBtn = {};
+    detEditor.buttons = [];
+    detEditor.start = async (key, name) => { started.push([key, name]); };
+    await detEditor.send({ type: "scenic_zha/save_zone_scene", zone_id: "9", scene_key: "nightlight", name: "Nightlight" }, true);
+    equal(started, [["nightlight", "Nightlight"]], "activates deterministically using res.scene_key without prior preview");
+
+    // 7. Live effect edit skips scene.turn_on when apply: true (built-in) or backend auto-refreshes (custom).
+    T.shared.data = { zone_scenes: { fx: [{ key: "candle:2", kind: "effect", name: "Candle · Orange" }, { key: "effect:c1", kind: "effect", source: "custom", name: "My Glow" }] } };
+    const liveHass = { states: { "select.fx_scene": { state: "Candle · Orange" } } };
+    const liveFxCalls = [];
+    const liveBuiltin = new T.SceneEditor(liveHass, { zone_id: "fx" }, { ...candlePresets[1], presets: candlePresets }, null, null, { mode: "edit", library: candlePresets });
+    Object.assign(liveBuiltin, { hasColor: true, hasCt: true, hasLights: true, selectEntityId: "select.fx_scene", previewed: false, body: fakeElement("div"), saveBtn: {}, buttons: [] });
+    liveBuiltin._initEffect();
+    liveBuiltin.send = (msg, startScene) => liveFxCalls.push({ msg, startScene });
+    liveBuiltin.save();
+    equal(liveFxCalls[0].msg.apply, true, "live unpreviewed built-in effect edit sends apply: true");
+    equal(liveFxCalls[0].startScene, false, "live unpreviewed built-in effect edit skips scene.turn_on");
+
+    liveBuiltin.previewed = true;
+    liveBuiltin.save();
+    equal(liveFxCalls[1].msg.apply, false, "previewed built-in effect edit sends apply: false");
+    equal(liveFxCalls[1].startScene, true, "previewed built-in effect edit calls scene.turn_on");
+
+    const addBuiltin = new T.SceneEditor(liveHass, { zone_id: "fx" }, { ...candlePresets[1], presets: candlePresets }, null, null, { mode: "add", library: candlePresets });
+    Object.assign(addBuiltin, { hasColor: true, hasCt: true, hasLights: true, selectEntityId: "select.fx_scene", previewed: false, body: fakeElement("div"), saveBtn: {}, buttons: [] });
+    addBuiltin._initEffect();
+    addBuiltin.send = (msg, startScene) => liveFxCalls.push({ msg, startScene });
+    addBuiltin.save();
+    equal("apply" in liveFxCalls[2].msg, false, "built-in effect add omits apply");
+    equal(liveFxCalls[2].startScene, true, "built-in effect add calls scene.turn_on");
+
+    const customLiveHass = { states: { "select.fx_scene": { state: "My Glow" } } };
+    const customFx = { key: "effect:c1", kind: "effect", source: "custom", base: "candle", name: "My Glow", rgb_colors: [[255, 100, 50]], brightness: [80], speed: 0.5 };
+    const liveCustom = new T.SceneEditor(customLiveHass, { zone_id: "fx" }, customFx, null, null, { mode: "edit", library: candlePresets });
+    Object.assign(liveCustom, { hasColor: true, hasCt: true, hasLights: true, selectEntityId: "select.fx_scene", previewed: false, body: fakeElement("div"), saveBtn: {}, buttons: [] });
+    liveCustom._initEffect();
+    liveCustom.send = (msg, startScene) => liveFxCalls.push({ msg, startScene });
+    liveCustom.save();
+    equal(liveFxCalls[3].msg.type, "scenic_zha/save_custom_effect", "custom effect edit uses save_custom_effect");
+    equal(liveFxCalls[3].startScene, false, "live unpreviewed custom effect edit skips scene.turn_on");
+
+    liveCustom.previewed = true;
+    liveCustom.save();
+    equal(liveFxCalls[4].startScene, true, "previewed custom effect edit calls scene.turn_on");
+
+    // 8. New Effect changing base <select> updates fx colour/CT to the new base's default preset.
+    const multiLib = [
+      candlePresets[0],
+      { key: "underwater", kind: "effect", source: "builtin", base: "underwater", preset: 1, chip_name: "Default", name: "Underwater", rgb_colors: [[0, 120, 255]], xy_colors: [[0.15, 0.12]], brightness: [70], speed: 0.4, min_speed: 0, max_speed: 1 },
+      { key: "sparkle", kind: "effect", source: "builtin", base: "sparkle", preset: 1, chip_name: "Default", name: "Sparkle", rgb_colors: [[255, 255, 255]], color_temperature: { kelvin: 4000, brightness: 60 }, brightness: [60], speed: 0.3, min_speed: 0, max_speed: 1 },
+    ];
+    const newColorFx = new T.SceneEditor({}, { zone_id: "fx" }, null, "effect", null, { mode: "new", library: multiLib });
+    Object.assign(newColorFx, { hasColor: true, hasCt: true, ctMin: 2000, ctMax: 6500, hasLights: false, body: fakeElement("div"), saveBtn: {}, buttons: [] });
+    newColorFx.render();
+    const colorBaseSelect = findAll(newColorFx.body, (n) => n.localName === "select")[0];
+    colorBaseSelect.onchange({ target: { value: "underwater" } });
+    equal(newColorFx.fx.white, false, "underwater on colour room uses colour mode");
+    equal(newColorFx.fx.xy, [0.15, 0.12], "underwater updates xy to default preset");
+    equal(newColorFx.fx.rgb, [0, 120, 255], "underwater updates rgb to default preset");
+    equal(newColorFx.f.bri, 70, "underwater updates brightness to default preset");
+
+    const newCtFx = new T.SceneEditor({}, { zone_id: "ct" }, null, "effect", null, { mode: "new", library: multiLib });
+    Object.assign(newCtFx, { hasColor: false, hasCt: true, ctMin: 2000, ctMax: 6500, hasLights: false, body: fakeElement("div"), saveBtn: {}, buttons: [] });
+    newCtFx.render();
+    equal(newCtFx.fx.kelvin, 2000, "CT-only New Effect starts on Candle 2000 K");
+    const ctBaseSelect = findAll(newCtFx.body, (n) => n.localName === "select")[0];
+    ctBaseSelect.onchange({ target: { value: "sparkle" } });
+    equal(newCtFx.fx.white, true, "sparkle on CT-only room stays white mode");
+    equal(newCtFx.fx.kelvin, 4000, "sparkle updates kelvin to default preset");
+    equal(newCtFx.f.bri, 60, "sparkle updates brightness to default preset");
+  } finally {
+    T.shared.data = prevZones;
+    document.createElement = prevCreate;
+  }
 });
 
 // ---- Run ---------------------------------------------------------------------

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from collections.abc import Callable, Coroutine, Iterable, Set as AbstractSet
+from collections.abc import Callable, Coroutine, Iterable, Sequence, Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime
 import functools
@@ -42,6 +42,7 @@ import probatio as vol
 
 from .builtin import (
     BUILTIN_EFFECT_SCENES,
+    CT_SUPPORTED_EFFECTS,
     EFFECT_CATEGORIES,
     HUE_EFFECTS,
     PALETTE_CATEGORIES,
@@ -82,20 +83,30 @@ from .models import (
     CapturedScene,
     ColorTemperature,
     EffectScene,
+    EffectSettings,
     Lamp,
     LampKind,
     Palette,
     PaletteColor,
+    PaletteSettings,
     PaletteSource,
     SceneKind,
     SmartSceneSchedule,
+    SmartSceneSettings,
     SmartSceneSlot,
+    StandardScene,
+    StandardSceneSettings,
     TimeSlotKind,
     ZoneConfig,
     resolve_effect_speed,
     smart_schedule_error,
 )
-from .protocol import MAX_PALETTE_COLORS
+from .protocol import (
+    DEFAULT_MAX_MIREDS,
+    DEFAULT_MIN_MIREDS,
+    MAX_PALETTE_COLORS,
+    nearest_planckian_mireds,
+)
 from .routines import (
     RoomTarget,
     collect_dashboard_automations,
@@ -107,7 +118,7 @@ from .smart_scenes import ALLOWED_SMART_SLOT_KINDS
 from .zigbee import entity_area_id
 
 if TYPE_CHECKING:
-    from .manager import OfferedScene, ScenicZhaManager
+    from .manager import BuiltinSceneSettings, OfferedScene, ScenicZhaManager
 
 ERR_NOT_LOADED = "not_loaded"
 ERR_UNKNOWN_SCENE = "unknown_scene"
@@ -131,8 +142,8 @@ _MAX_RGB = 255
 _MAX_LEVEL = 254
 _MIN_BRIGHTNESS_PCT = 1
 _MAX_BRIGHTNESS_PCT = 100
-_MIN_KELVIN = 1500
-_MAX_KELVIN = 9000
+_MIN_KELVIN = 1000
+_MAX_KELVIN = 20000
 _DEFAULT_WARM_MIREDS = 370
 _MIN_UMBRELLA_LAMPS = 2
 _MAX_ZONE_ID_LENGTH = 255
@@ -316,7 +327,7 @@ async def async_register(hass: HomeAssistant) -> None:
         websocket_end_preview,
         websocket_save_captured_scene,
         websocket_delete_captured_scene,
-        websocket_save_effect_settings,
+        websocket_save_zone_scene,
         websocket_save_custom_effect,
         websocket_delete_custom_effect,
     ):
@@ -854,7 +865,18 @@ async def websocket_set_zone_scenes(
         connection.send_error(msg["id"], ERR_UNKNOWN_SCENE, "Scene not found")
         return
     removed_keys = zone.offered_keys - set(chosen)
-    if any(_refuse_in_use(connection, msg, manager, key, zone.zone_id) for key in removed_keys):
+    if any(
+        _refuse_in_use(
+            connection,
+            msg,
+            manager,
+            key,
+            zone.zone_id,
+            check_routines=manager.zone_custom_name(zone, key) is not None,
+            custom_name_only=True,
+        )
+        for key in removed_keys
+    ):
         return
     await manager.async_set_zone_scenes(zone.zone_id, chosen, context=connection.context(msg))
     connection.send_result(msg["id"])
@@ -973,69 +995,474 @@ async def websocket_set_playing(
         connection.send_result(msg["id"])
 
 
-def _effect_settings_target(
+def _xy_matches(a: tuple[float, float], b: tuple[float, float]) -> bool:
+    """Return whether two CIE xy pairs match within rounding tolerance."""
+    return math.isclose(a[0], b[0], abs_tol=1e-4) and math.isclose(a[1], b[1], abs_tol=1e-4)
+
+
+def _speed_override(speed: float | None, default_speed: float) -> float | None:
+    """Collapse `speed` to None when it matches `default_speed` within rounding tolerance."""
+    if speed is None or math.isclose(speed, default_speed, abs_tol=1e-4):
+        return None
+    return speed
+
+
+def _mireds_override(kelvin: int, default_mireds: int, resolved_mireds: int) -> int | None:
+    """Convert `kelvin` to a mired override, preserving resolved and collapsing defaults."""
+    if (
+        default_mireds > 0
+        and color_util.color_temperature_mired_to_kelvin(default_mireds) == kelvin
+    ):
+        return None
+    if (
+        resolved_mireds > 0
+        and color_util.color_temperature_mired_to_kelvin(resolved_mireds) == kelvin
+    ):
+        return resolved_mireds
+    mireds = color_util.color_temperature_kelvin_to_mired(kelvin)
+    return None if mireds == default_mireds else mireds
+
+
+def _resolve_zone_scene_name(
     connection: websocket_api.ActiveConnection,
-    manager: ScenicZhaManager,
     msg: dict[str, Any],
-) -> EffectScene | None:
-    """Validate target zone, permission and built-in effect membership, replying on error."""
-    if (zone := _zone_or_error(connection, manager, msg)) is None:
+    manager: ScenicZhaManager,
+    zone: ZoneConfig,
+    scene_key: str,
+) -> tuple[bool, str | None]:
+    """Validate optional `name` for a built-in scene override; return `(ok, name_override)`."""
+    if "name" not in msg:
+        return True, manager.zone_custom_name(zone, scene_key)
+    name: str = msg["name"].strip()
+    if not name:
+        connection.send_error(msg["id"], ERR_INVALID, "Give it a name.")
+        return False, None
+    default_label = manager.scene_label(None, scene_key)
+    current_label = manager.scene_label(zone, scene_key)
+    name_override = None if name == default_label else name
+    if (
+        scene_key in zone.offered_keys
+        and name != current_label
+        and _refuse_in_use(connection, msg, manager, scene_key, zone.zone_id, check_routines=True)
+    ):
+        return False, None
+    if (
+        name_override is not None
+        and name != current_label
+        and manager.is_zone_name_taken(zone, name, exclude_key=scene_key)
+    ):
+        connection.send_error(msg["id"], ERR_NAME_TAKEN, "A scene with that name already exists")
+        return False, None
+    return True, name_override
+
+
+def _build_zone_palette_colors(
+    raw_stops: list[dict[str, Any]],
+    default: Palette,
+    resolved: Palette,
+) -> tuple[PaletteColor, ...] | None:
+    """Build palette stop overrides, preserving exact built-in stops and collapsing unchanged."""
+    built: list[PaletteColor] = []
+    for index, stop in enumerate(raw_stops):
+        bri = stop["brightness"]
+        if index < len(default.colors):
+            def_color = default.colors[index]
+            color_same = (
+                _xy_matches(stop["xy"], def_color.xy)
+                if "xy" in stop
+                else stop["rgb"] == _xy_to_rgb(def_color.xy)
+            )
+            if color_same and bri == _clamp_brightness(def_color.brightness):
+                built.append(def_color)
+                continue
+        built.extend(_build_palette_colors([stop], resolved))
+    if len(built) == len(default.colors) and all(
+        _xy_matches(color.xy, def_color.xy)
+        and _clamp_brightness(color.brightness) == _clamp_brightness(def_color.brightness)
+        for color, def_color in zip(built, default.colors, strict=True)
+    ):
         return None
-    effect_key: str = msg["effect_key"]
-    if (effect := BUILTIN_EFFECT_SCENES.get(effect_key)) is None or effect_key not in zone.effects:
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Effect not found")
-        return None
-    return effect
+    return tuple(built)
+
+
+def _build_zone_palette_ct(
+    msg: dict[str, Any],
+    default: Palette,
+    resolved: Palette,
+    existing: PaletteSettings | None,
+) -> tuple[bool, ColorTemperature | None]:
+    """Build `(has_ct, color_temperature)` override for a built-in palette."""
+    if "color_temperature" not in msg:
+        if existing is not None:
+            return existing.has_ct, existing.color_temperature
+        return False, None
+    raw_ct = msg["color_temperature"]
+    if raw_ct is None:
+        return (default.color_temperature is not None), None
+    kelvin: int = raw_ct["kelvin"]
+    brightness: int = raw_ct["brightness"]
+    if (
+        default.color_temperature is not None
+        and default.color_temperature.mirek > 0
+        and color_util.color_temperature_mired_to_kelvin(default.color_temperature.mirek) == kelvin
+        and brightness == _clamp_brightness(default.color_temperature.brightness)
+    ):
+        return False, None
+    return True, _build_color_temperature(raw_ct, resolved)
+
+
+def _build_zone_palette_settings(
+    manager: ScenicZhaManager,
+    zone: ZoneConfig,
+    scene_key: str,
+    msg: dict[str, Any],
+    name_override: str | None,
+) -> tuple[PaletteSettings | None, str | None]:
+    """Build `PaletteSettings` from a `save_zone_scene` payload."""
+    default = manager.palettes[scene_key]
+    resolved = manager.zone_palette(zone, default)
+    existing = zone.palette_settings.get(scene_key)
+    colors = (
+        _build_zone_palette_colors(msg["colors"], default, resolved)
+        if "colors" in msg
+        else (existing.colors if existing is not None else None)
+    )
+    if "speed" in msg:
+        speed = _speed_override(msg["speed"], default.speed)
+    else:
+        speed = existing.speed if existing is not None else None
+    has_ct, ct = _build_zone_palette_ct(msg, default, resolved, existing)
+    return (
+        PaletteSettings(
+            colors=colors,
+            speed=speed,
+            color_temperature=ct,
+            has_ct=has_ct,
+            name=name_override,
+        ),
+        None,
+    )
+
+
+def _standard_stop_color_overrides(
+    stop: dict[str, Any],
+    raw_ct: dict[str, Any] | None,
+    default: StandardScene,
+    resolved: StandardScene,
+) -> tuple[int | None, tuple[float, float] | None, bool]:
+    """Resolve `(mireds, xy, clear_xy)` overrides from a 1-stop `colors` + optional CT payload."""
+    if raw_ct is not None and "xy" in stop:
+        xy: tuple[float, float] = stop["xy"]
+        xy_override = None if (default.xy is not None and _xy_matches(xy, default.xy)) else xy
+        return (
+            _mireds_override(raw_ct["kelvin"], default.mireds, resolved.mireds),
+            xy_override,
+            False,
+        )
+    if raw_ct is not None:
+        return (
+            _mireds_override(raw_ct["kelvin"], default.mireds, resolved.mireds),
+            None,
+            default.xy is not None,
+        )
+    xy = _resolve_standard_xy(stop, resolved)
+    xy_override = None if (default.xy is not None and _xy_matches(xy, default.xy)) else xy
+    planckian = nearest_planckian_mireds(xy)
+    return (None if planckian == default.mireds else planckian), xy_override, False
+
+
+def _resolve_standard_xy(data: dict[str, Any], resolved: StandardScene) -> tuple[float, float]:
+    """Resolve `xy` or `rgb` from `data`, preserving `resolved.xy` when RGB matches."""
+    if "xy" in data:
+        xy: tuple[float, float] = data["xy"]
+        return xy
+    rgb: list[int] = data["rgb"]
+    if resolved.xy is not None and _xy_to_rgb(resolved.xy) == rgb:
+        return resolved.xy
+    raw_x, raw_y = color_util.color_RGB_to_xy(rgb[0], rgb[1], rgb[2])
+    return (round(raw_x, _XY_DECIMALS), round(raw_y, _XY_DECIMALS))
+
+
+def _standard_simple_color_overrides(
+    msg: dict[str, Any],
+    default: StandardScene,
+    resolved: StandardScene,
+    existing: StandardSceneSettings | None,
+) -> tuple[tuple[int | None, tuple[float, float] | None, bool] | None, str | None]:
+    """Resolve `(mireds, xy, clear_xy)` overrides for the simple standard-scene form."""
+    color_keys = [key for key in ("kelvin", "rgb", "xy") if key in msg]
+    if len(color_keys) > 1:
+        return None, "Pick one colour or white temperature."
+    if not color_keys:
+        if existing is not None:
+            return (existing.mireds, existing.xy, existing.clear_xy), None
+        return (None, None, False), None
+    if color_keys[0] == "kelvin":
+        return (
+            (
+                _mireds_override(msg["kelvin"], default.mireds, resolved.mireds),
+                None,
+                default.xy is not None,
+            ),
+            None,
+        )
+    xy_val = _resolve_standard_xy(msg, resolved)
+    xy_override = None if (default.xy is not None and _xy_matches(xy_val, default.xy)) else xy_val
+    planckian = nearest_planckian_mireds(xy_val)
+    return (None if planckian == default.mireds else planckian, xy_override, False), None
+
+
+def _build_zone_standard_settings(
+    manager: ScenicZhaManager,
+    zone: ZoneConfig,
+    scene_key: str,
+    msg: dict[str, Any],
+    name_override: str | None,
+) -> tuple[StandardSceneSettings | None, str | None]:
+    """Build `StandardSceneSettings` from a `save_zone_scene` payload."""
+    default = STANDARD_SCENES[scene_key]
+    resolved, _ = manager.zone_standard_scene(zone, default)
+    existing = zone.standard_settings.get(scene_key)
+    if "colors" in msg:
+        stops: list[dict[str, Any]] = msg["colors"]
+        if len(stops) != 1:
+            return None, "Standard scenes take a single colour."
+        stop = stops[0]
+        raw_bri: int = stop["brightness"]
+        bri = None if raw_bri == _clamp_brightness(default.brightness) else float(raw_bri)
+        mireds, xy, clear_xy = _standard_stop_color_overrides(
+            stop, msg.get("color_temperature"), default, resolved
+        )
+        return (
+            StandardSceneSettings(
+                brightness=bri, mireds=mireds, xy=xy, clear_xy=clear_xy, name=name_override
+            ),
+            None,
+        )
+    bri = (
+        (
+            None
+            if msg["brightness"] == _clamp_brightness(default.brightness)
+            else float(msg["brightness"])
+        )
+        if "brightness" in msg
+        else (existing.brightness if existing is not None else None)
+    )
+    color_overrides, err = _standard_simple_color_overrides(msg, default, resolved, existing)
+    if err is not None or color_overrides is None:
+        return None, err
+    mireds, xy, clear_xy = color_overrides
+    return (
+        StandardSceneSettings(
+            brightness=bri, mireds=mireds, xy=xy, clear_xy=clear_xy, name=name_override
+        ),
+        None,
+    )
+
+
+def _effect_color_overrides(
+    msg: dict[str, Any],
+    default: EffectScene,
+    resolved: EffectScene,
+    existing: EffectSettings | None,
+) -> tuple[tuple[tuple[float, float] | None, int | None] | None, str | None]:
+    """Resolve `(xy, mireds)` overrides for a built-in effect scene."""
+    if not any(key in msg for key in ("xy", "rgb", "kelvin")):
+        if existing is not None:
+            return (existing.xy, existing.mireds), None
+        return (None, None), None
+    if (color := _build_effect_color(msg, resolved)) is None:
+        return None, "Pick one colour or white temperature."
+    cand_xy, cand_mireds = color
+    if cand_xy is not None:
+        xy = None if (default.xy is not None and _xy_matches(cand_xy, default.xy)) else cand_xy
+        return (xy, None), None
+    if (
+        cand_mireds is not None
+        and default.mireds is not None
+        and default.mireds > 0
+        and color_util.color_temperature_mired_to_kelvin(default.mireds)
+        == color_util.color_temperature_mired_to_kelvin(cand_mireds)
+    ):
+        return (None, None), None
+    return (None, cand_mireds), None
+
+
+def _build_zone_effect_settings(
+    manager: ScenicZhaManager,
+    zone: ZoneConfig,
+    scene_key: str,
+    msg: dict[str, Any],
+    name_override: str | None,
+) -> tuple[EffectSettings | None, str | None]:
+    """Build `EffectSettings` from a `save_zone_scene` payload."""
+    default = BUILTIN_EFFECT_SCENES[scene_key]
+    resolved = manager.zone_effect(zone, default)
+    base_effect = HUE_EFFECTS[default.base]
+    existing = zone.effect_settings.get(scene_key)
+    speed = (
+        _speed_override(msg["speed"], base_effect.default_speed)
+        if "speed" in msg
+        else (existing.speed if existing is not None else None)
+    )
+    brightness = (
+        (
+            None
+            if msg["brightness"] == _clamp_brightness(default.brightness)
+            else float(msg["brightness"])
+        )
+        if "brightness" in msg
+        else (existing.brightness if existing is not None else None)
+    )
+    color_overrides, err = _effect_color_overrides(msg, default, resolved, existing)
+    if err is not None or color_overrides is None:
+        return None, err
+    xy, mireds = color_overrides
+    return (
+        EffectSettings(
+            speed=speed,
+            brightness=brightness,
+            xy=xy,
+            mireds=mireds,
+            name=name_override,
+        ),
+        None,
+    )
+
+
+def _build_zone_smart_settings(
+    manager: ScenicZhaManager,
+    zone: ZoneConfig,
+    scene_key: str,
+    msg: dict[str, Any],
+    name_override: str | None,
+) -> tuple[SmartSceneSettings | None, str | None]:
+    """Build `SmartSceneSettings` from a `save_zone_scene` payload."""
+    default = SMART_SCENES[scene_key]
+    existing = zone.smart_scene_settings.get(scene_key)
+    if "transition" in msg:
+        transition: int = msg["transition"]
+    else:
+        transition = (
+            existing.transition
+            if existing is not None and existing.transition is not None
+            else default.transition
+        )
+    if "slots" in msg:
+        slots, err = _parse_ws_smart_slots(manager, msg["slots"], transition)
+        if err is not None or slots is None:
+            return None, err or "One of the slots isn't valid."
+    else:
+        slots = (
+            existing.slots if existing is not None and existing.slots is not None else default.slots
+        )
+        if (err := _validate_smart_slots_rules(slots, transition)) is not None:
+            return None, err
+    return (
+        SmartSceneSettings(
+            slots=None if slots == default.slots else slots,
+            transition=None if transition == default.transition else transition,
+            name=name_override,
+        ),
+        None,
+    )
+
+
+def _build_zone_scene_settings(
+    manager: ScenicZhaManager,
+    zone: ZoneConfig,
+    scene_key: str,
+    msg: dict[str, Any],
+    name_override: str | None,
+) -> tuple[BuiltinSceneSettings | None, str | None, str | None]:
+    """Dispatch per-kind settings builder; return `(settings, error_code, error_msg)`."""
+    settings: BuiltinSceneSettings | None
+    if scene_key in SMART_SCENES:
+        settings, err = _build_zone_smart_settings(manager, zone, scene_key, msg, name_override)
+    elif scene_key in STANDARD_SCENES:
+        settings, err = _build_zone_standard_settings(manager, zone, scene_key, msg, name_override)
+    elif scene_key in BUILTIN_EFFECT_SCENES:
+        settings, err = _build_zone_effect_settings(manager, zone, scene_key, msg, name_override)
+    elif (
+        palette := manager.palettes.get(scene_key)
+    ) is not None and palette.source is PaletteSource.BUILTIN:
+        settings, err = _build_zone_palette_settings(manager, zone, scene_key, msg, name_override)
+    else:
+        return None, websocket_api.ERR_NOT_FOUND, "Scene not found"
+    if err is not None or settings is None:
+        return None, ERR_INVALID, err or "Invalid settings"
+    return settings, None, None
 
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): f"{DOMAIN}/save_effect_settings",
+        vol.Required("type"): f"{DOMAIN}/save_zone_scene",
         vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
-        vol.Required("effect_key"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
+        vol.Required("scene_key"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
+        vol.Optional("name"): vol.All(str, vol.Length(1, MAX_NAME_LENGTH)),
+        vol.Optional("colors"): _PALETTE_COLORS_SCHEMA,
+        vol.Optional("color_temperature"): _COLOR_TEMPERATURE_SCHEMA,
         vol.Optional("speed"): vol.Any(None, _validate_speed),
+        vol.Optional("brightness"): vol.All(
+            _strict_json_int, vol.Range(_MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT)
+        ),
+        vol.Optional("xy"): _validate_xy,
+        vol.Optional("rgb"): _RGB_SCHEMA,
+        vol.Optional("kelvin"): vol.All(_strict_json_int, vol.Range(_MIN_KELVIN, _MAX_KELVIN)),
+        vol.Optional("slots"): _SMART_SLOTS_SCHEMA,
+        vol.Optional("transition"): vol.All(_strict_json_int, vol.Range(0, MAX_SMART_TRANSITION)),
         vol.Optional("apply", default=False): bool,
     }
 )
 @websocket_api.require_admin
 @websocket_api.async_response
 @_with_async_manager
-async def websocket_save_effect_settings(
+async def websocket_save_zone_scene(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
     manager: ScenicZhaManager,
 ) -> None:
-    """Save per-zone speed preference for a built-in Hue effect preset."""
-    if (effect := _effect_settings_target(connection, manager, msg)) is None:
+    """Save per-zone overrides for a built-in scene, adding it to the zone when absent."""
+    if (zone := _zone_or_error(connection, manager, msg)) is None:
         return
-    zone_id: str = msg["zone_id"]
-    effect_key: str = msg["effect_key"]
-    kwargs: dict[str, Any] = {"speed": msg["speed"]} if "speed" in msg else {}
+    scene_key: str = msg["scene_key"]
+    if not _is_builtin_scene_key(manager, scene_key):
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
+        return
+    name_ok, name_override = _resolve_zone_scene_name(connection, msg, manager, zone, scene_key)
+    if not name_ok:
+        return
+    settings, err_code, err_msg = _build_zone_scene_settings(
+        manager, zone, scene_key, msg, name_override
+    )
+    if err_code is not None or settings is None:
+        connection.send_error(msg["id"], err_code or ERR_INVALID, err_msg or "Invalid settings")
+        return
     try:
-        updated = await manager.async_save_effect_settings(
-            zone_id,
-            effect_key,
+        await manager.async_save_zone_scene(
+            zone.zone_id,
+            scene_key,
+            settings,
             apply=msg["apply"],
             context=connection.context(msg),
-            **kwargs,
         )
     except KeyError:
-        error: tuple[str, str] = (websocket_api.ERR_NOT_FOUND, "Effect not found")
-    except ValueError as val_err:
-        error = (ERR_INVALID, str(val_err))
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
     except HomeAssistantError as ha_err:
-        error = (websocket_api.ERR_HOME_ASSISTANT_ERROR, str(ha_err))
+        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(ha_err))
     else:
-        if updated is None:
-            connection.send_error(msg["id"], ERR_NOT_LOADED, "Scenic-ZHA is not loaded")
-            return
-        resolved_speed = resolve_effect_speed(
-            manager.zones.get(zone_id), effect, HUE_EFFECTS[effect.base]
-        )
-        connection.send_result(msg["id"], {"speed": resolved_speed})
-        return
-    connection.send_error(msg["id"], error[0], error[1])
+        connection.send_result(msg["id"], {"scene_key": scene_key})
+
+
+def _is_builtin_scene_key(manager: ScenicZhaManager, scene_key: str) -> bool:
+    """Return whether `scene_key` names a built-in smart, standard, effect or palette scene."""
+    if scene_key in SMART_SCENES or scene_key in STANDARD_SCENES:
+        return True
+    if scene_key in BUILTIN_EFFECT_SCENES:
+        return True
+    palette = manager.palettes.get(scene_key)
+    return palette is not None and palette.source is PaletteSource.BUILTIN
 
 
 def _build_effect_color(
@@ -1101,7 +1528,7 @@ def _validate_save_custom_effect(
     zone, existing = target
     effect_key: str | None = msg.get("effect_key")
     name = msg["name"].strip()
-    if _refuse_save(connection, msg, manager, zone, existing, key=effect_key):
+    if _refuse_save(connection, msg, manager, existing, key=effect_key):
         return None
     if (color := _build_effect_color(msg, existing)) is None:
         connection.send_error(msg["id"], ERR_INVALID, "Pick one colour or white temperature.")
@@ -1141,7 +1568,7 @@ def _validate_save_custom_effect(
         vol.Optional("xy"): _validate_xy,
         vol.Optional("rgb"): _RGB_SCHEMA,
         vol.Optional("kelvin"): vol.All(_strict_json_int, vol.Range(_MIN_KELVIN, _MAX_KELVIN)),
-        vol.Optional("replaces"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
+        vol.Optional("add_to_zone", default=False): bool,
     }
 )
 @websocket_api.require_admin
@@ -1161,8 +1588,7 @@ async def websocket_save_custom_effect(
         await manager.async_save_custom_effect(
             zone.zone_id,
             new_effect,
-            add_to_zone=is_new,
-            replaces=msg.get("replaces"),
+            add_to_zone=(is_new or msg["add_to_zone"]),
             context=connection.context(msg),
         )
     except HomeAssistantError as err:
@@ -1209,7 +1635,7 @@ def websocket_delete_custom_effect(
         vol.Required("colors"): _PALETTE_COLORS_SCHEMA,
         vol.Optional("speed"): _validate_speed,
         vol.Optional("color_temperature"): _COLOR_TEMPERATURE_SCHEMA,
-        vol.Optional("replaces"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
+        vol.Optional("add_to_zone", default=False): bool,
     }
 )
 @websocket_api.require_admin
@@ -1238,7 +1664,7 @@ def websocket_save_palette(
         connection.send_error(msg["id"], ERR_TOO_MANY, "Scene limit reached. Delete one first.")
         return
     name = msg["name"].strip()
-    if _refuse_save(connection, msg, manager, zone, existing, key=palette_id):
+    if _refuse_save(connection, msg, manager, existing, key=palette_id):
         return
     if "color_temperature" in msg:
         color_temperature = _build_color_temperature(msg["color_temperature"], existing)
@@ -1255,8 +1681,7 @@ def websocket_save_palette(
     manager.async_save_custom_palette(
         zone.zone_id,
         new_palette,
-        add_to_zone=(palette_id is None),
-        replaces=msg.get("replaces"),
+        add_to_zone=(palette_id is None or msg["add_to_zone"]),
     )
     connection.send_result(msg["id"], {"palette_id": new_palette.palette_id})
 
@@ -1367,10 +1792,10 @@ def _validate_save_smart_scene(
     """Validate `save_smart_scene` input, replying on error or returning the schedule."""
     if (target := _smart_scene_target_and_access(connection, manager, msg)) is None:
         return None
-    zone, existing = target
+    _zone, existing = target
     scene_key: str | None = msg.get("scene_key")
     name = msg["name"].strip()
-    if _refuse_save(connection, msg, manager, zone, existing, key=scene_key):
+    if _refuse_save(connection, msg, manager, existing, key=scene_key):
         return None
     transition: int = msg.get(
         "transition", existing.transition if existing is not None else DEFAULT_SMART_TRANSITION
@@ -1396,7 +1821,7 @@ def _validate_save_smart_scene(
         vol.Required("name"): vol.All(str, vol.Length(1, MAX_NAME_LENGTH)),
         vol.Required("slots"): _SMART_SLOTS_SCHEMA,
         vol.Optional("transition"): vol.All(_strict_json_int, vol.Range(0, MAX_SMART_TRANSITION)),
-        vol.Optional("replaces"): vol.All(str, vol.Length(1, _MAX_SCENE_ID_LENGTH)),
+        vol.Optional("add_to_zone", default=False): bool,
     }
 )
 @websocket_api.require_admin
@@ -1414,8 +1839,7 @@ async def websocket_save_smart_scene(
     await manager.async_save_custom_smart_scene(
         msg["zone_id"],
         new_schedule,
-        add_to_zone=("scene_key" not in msg),
-        replaces=msg.get("replaces"),
+        add_to_zone=("scene_key" not in msg or msg["add_to_zone"]),
     )
     connection.send_result(msg["id"], {"scene_key": new_schedule.key})
 
@@ -1639,7 +2063,7 @@ def websocket_save_captured_scene(
         return
     name = msg["name"].strip()
     # a saved scene belongs to its room, so only that room's names count
-    if _refuse_save(connection, msg, manager, zone, existing, key=scene_key, zones=[zone]):
+    if _refuse_save(connection, msg, manager, existing, key=scene_key, zones=[zone]):
         return
     should_replace: bool = msg["replace"]
     try:
@@ -1692,7 +2116,6 @@ def _refuse_save(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
     manager: ScenicZhaManager,
-    zone: ZoneConfig,
     existing: Palette | EffectScene | SmartSceneSchedule | CapturedScene | None,
     *,
     key: str | None,
@@ -1701,8 +2124,8 @@ def _refuse_save(
     """
     Reply with an error and return True when a scene can't be saved under `msg['name']`.
 
-    That is when the name is empty or taken in `zones` (all zones by default), when `existing`
-    is renamed while in use, or when the scene it `replaces` can't go.
+    That is when the name is empty or taken in `zones` (all zones by default), or when `existing`
+    is renamed while in use.
     """
     name = msg["name"].strip()
     if not name:
@@ -1711,30 +2134,12 @@ def _refuse_save(
     if manager.is_name_taken(name, key, manager.zones.values() if zones is None else zones):
         connection.send_error(msg["id"], ERR_NAME_TAKEN, "A scene with that name already exists")
         return True
-    if (
+    return bool(
         existing is not None
         and existing.name != name
         and key is not None
         and _refuse_in_use(connection, msg, manager, key)
-    ):
-        return True
-    return _refuse_replaces(connection, msg, manager, zone)
-
-
-@callback
-def _refuse_replaces(
-    connection: websocket_api.ActiveConnection,
-    msg: dict[str, Any],
-    manager: ScenicZhaManager,
-    zone: ZoneConfig,
-) -> bool:
-    """Reply with an error and return True when `replaces` is not offered or is in use."""
-    if (replaces := msg.get("replaces")) is None:
-        return False
-    if replaces not in zone.offered_keys:
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
-        return True
-    return _refuse_in_use(connection, msg, manager, replaces, zone.zone_id)
+    )
 
 
 @callback
@@ -1744,9 +2149,21 @@ def _refuse_in_use(
     manager: ScenicZhaManager,
     key: str,
     zone_id: str | None = None,
+    *,
+    check_routines: bool = False,
+    custom_name_only: bool = False,
 ) -> bool:
     """Reply that a switch or routine uses scene `key` and return True, or return False."""
-    if not (users := scene_users(manager.hass, manager, key, zone_id=zone_id)):
+    if not (
+        users := scene_users(
+            manager.hass,
+            manager,
+            key,
+            zone_id=zone_id,
+            check_routines=check_routines,
+            custom_name_only=custom_name_only,
+        )
+    ):
         return False
     label = manager.scene_label(manager.zones.get(msg["zone_id"]), key)
     connection.send_error(msg["id"], ERR_SCENE_IN_USE, f"{users[0]} uses {label}")
@@ -1942,6 +2359,29 @@ def _build_config(hass: HomeAssistant, manager: ScenicZhaManager) -> dict[str, A
     }
 
 
+def _zone_ct_bounds(lamps: Sequence[Lamp]) -> tuple[int | None, int | None]:
+    """Return the editor Kelvin range `(min_k, max_k)` for a zone's CT-capable lamps."""
+    ct_lamps = [lamp for lamp in lamps if lamp.max_mireds is not None]
+    if not ct_lamps:
+        return (None, None)
+    max_m = max(lamp.max_mireds for lamp in ct_lamps if lamp.max_mireds is not None)
+    min_vals = [
+        lamp.min_mireds for lamp in ct_lamps if lamp.min_mireds is not None and lamp.min_mireds > 0
+    ]
+    min_m = min(min_vals) if min_vals else DEFAULT_MIN_MIREDS
+    ct_min = (
+        max(_MIN_KELVIN, color_util.color_temperature_mired_to_kelvin(max_m))
+        if max_m > DEFAULT_MAX_MIREDS
+        else 2000
+    )
+    ct_max = (
+        min(_MAX_KELVIN, color_util.color_temperature_mired_to_kelvin(min_m))
+        if min_m < DEFAULT_MIN_MIREDS
+        else 6500
+    )
+    return (ct_min, ct_max)
+
+
 @callback
 def _zone_payload(
     hass: HomeAssistant,
@@ -1988,6 +2428,7 @@ def _zone_payload(
         plug for plug_zone in (zone, *inner_zones) for plug in _safe_zone_plugs(manager, plug_zone)
     )
 
+    ct_min_kelvin, ct_max_kelvin = _zone_ct_bounds(lamps)
     return {
         "zone_id": zone.zone_id,
         "unique_id": zone.unique_id,
@@ -2009,6 +2450,8 @@ def _zone_payload(
         else True,
         "has_dynamic": any(lamp.kind is LampKind.DYNAMIC for lamp in lamps),
         "has_signify": any(lamp.signify for lamp in lamps),
+        "ct_min_kelvin": ct_min_kelvin,
+        "ct_max_kelvin": ct_max_kelvin,
         "lamps": lamp_entries,
         "plugs": [
             {"entity_id": plug, "name": display_name(hass, plug, include_device=True)}
@@ -2133,7 +2576,7 @@ def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str
             if smart_key not in SMART_SCENES and smart_key not in manager.custom_smart_scenes:
                 continue
             slot_key, slot_label = manager.smart_scene_current_slot(zone, smart_key)
-            rgb_colors, _ = _smart_slot_swatch(manager, zone, slot_key)
+            rgb_colors, _ = _smart_slot_swatch(manager, zone, slot_key, zone_settings=True)
             zone_slots[smart_key] = {
                 "slot_key": slot_key,
                 "slot_label": slot_label,
@@ -2358,15 +2801,23 @@ def _saved_scene_swatch(zone: ZoneConfig, key: str) -> tuple[list[list[int]], li
 
 
 def _non_smart_swatch(
-    manager: ScenicZhaManager, zone: ZoneConfig | None, kind: SceneKind, key: str
+    manager: ScenicZhaManager,
+    zone: ZoneConfig | None,
+    kind: SceneKind,
+    key: str,
+    *,
+    zone_settings: bool = False,
 ) -> tuple[list[list[int]], list[int]]:
     """Compute RGB swatches and brightness percentages for any non-smart scene."""
-    if kind is SceneKind.STANDARD and (standard := STANDARD_SCENES.get(key)) is not None:
+    eff_zone = zone if zone_settings else None
+    if kind is SceneKind.STANDARD and (raw_std := STANDARD_SCENES.get(key)) is not None:
+        standard, _ = manager.zone_standard_scene(eff_zone, raw_std)
         rgb = (
             _xy_to_rgb(standard.xy) if standard.xy is not None else _mireds_to_rgb(standard.mireds)
         )
         return [rgb], [_clamp_brightness(standard.brightness)]
-    if kind is SceneKind.PALETTE and (palette := manager.palettes.get(key)) is not None:
+    if kind is SceneKind.PALETTE and (raw_palette := manager.palettes.get(key)) is not None:
+        palette = manager.zone_palette(eff_zone, raw_palette)
         if palette.colors:
             return (
                 [_xy_to_rgb(color.xy) for color in palette.colors],
@@ -2377,7 +2828,8 @@ def _non_smart_swatch(
                 [_mireds_to_rgb(palette.color_temperature.mirek)],
                 [_clamp_brightness(palette.color_temperature.brightness)],
             )
-    if kind is SceneKind.EFFECT and (effect := manager.effects.get(key)) is not None:
+    if kind is SceneKind.EFFECT and (raw_effect := manager.effects.get(key)) is not None:
+        effect = manager.zone_effect(eff_zone, raw_effect)
         rgb = (
             _xy_to_rgb(effect.xy)
             if effect.xy is not None
@@ -2390,7 +2842,11 @@ def _non_smart_swatch(
 
 
 def _smart_slot_swatch(
-    manager: ScenicZhaManager, zone: ZoneConfig | None, slot_key: str | None
+    manager: ScenicZhaManager,
+    zone: ZoneConfig | None,
+    slot_key: str | None,
+    *,
+    zone_settings: bool = False,
 ) -> tuple[list[list[int]], list[int]]:
     """Compute RGB swatches and brightness percentages for a smart scene's active slot."""
     if slot_key is None:
@@ -2398,7 +2854,7 @@ def _smart_slot_swatch(
     slot_kind = manager.resolve_scene_kind(zone, slot_key)
     if slot_kind not in ALLOWED_SMART_SLOT_KINDS:
         return _default_swatch()
-    return _non_smart_swatch(manager, zone, slot_kind, slot_key)
+    return _non_smart_swatch(manager, zone, slot_kind, slot_key, zone_settings=zone_settings)
 
 
 def _serialize_smart_slot(slot: SmartSceneSlot) -> dict[str, Any]:
@@ -2416,7 +2872,7 @@ def _serialize_smart_slot(slot: SmartSceneSlot) -> dict[str, Any]:
 
 
 def _add_palette_metadata(payload: dict[str, Any], palette: Palette) -> None:
-    """Attach palette source, speed, xy stops, optional CT, and category to a payload."""
+    """Attach palette source, speed, xy stops, optional CT, and categories to a payload."""
     payload["source"] = palette.source.value
     payload["speed"] = palette.speed
     if palette.colors:
@@ -2431,8 +2887,8 @@ def _add_palette_metadata(payload: dict[str, Any], palette: Palette) -> None:
         is not None
     ):
         payload["color_temperature"] = ct
-    if palette.source is PaletteSource.BUILTIN and palette.category:
-        payload["category"] = palette.category
+    if palette.source is PaletteSource.BUILTIN and palette.categories:
+        payload["categories"] = list(palette.categories)
 
 
 def _add_effect_metadata(
@@ -2459,14 +2915,47 @@ def _add_effect_metadata(
         payload["color_temperature"] = ct
 
 
+def _smart_scene_entry(
+    manager: ScenicZhaManager,
+    zone: ZoneConfig | None,
+    payload: dict[str, Any],
+    key: str,
+    *,
+    zone_settings: bool,
+) -> dict[str, Any]:
+    """Populate smart-scene fields on a `_scene_entry` payload."""
+    eff_zone = zone if zone_settings else None
+    slot_key, slot_label = manager.smart_scene_current_slot(eff_zone, key)
+    rgb_colors, brightness = _smart_slot_swatch(
+        manager, eff_zone, slot_key, zone_settings=zone_settings
+    )
+    is_custom = key in manager.custom_smart_scenes
+    payload["rgb_colors"] = rgb_colors
+    payload["brightness"] = brightness
+    payload["slot_key"] = slot_key
+    payload["slot_label"] = slot_label
+    payload["source"] = "custom" if is_custom else "builtin"
+    if (schedule := manager.resolve_smart_schedule(key, eff_zone)) is not None:
+        payload["transition"] = schedule.transition
+        payload["slots"] = [_serialize_smart_slot(slot) for slot in schedule.slots]
+        if not is_custom and schedule.categories:
+            payload["categories"] = list(schedule.categories)
+    if zone_settings and manager.zone_has_scene_override(zone, key):
+        payload["customized"] = True
+    return payload
+
+
 def _scene_entry(
     manager: ScenicZhaManager,
     zone: ZoneConfig | None,
     kind: SceneKind,
     key: str,
     name: str,
+    *,
+    zone_settings: bool,
 ) -> dict[str, Any]:
     """Build scene metadata shared by `scenic_zha/config`, `subscribe` and `library`."""
+    eff_zone = zone if zone_settings else None
     payload: dict[str, Any] = {
         "key": key,
         "kind": kind.value,
@@ -2474,46 +2963,63 @@ def _scene_entry(
         "icon": _scene_icon(kind, key),
     }
     if kind is SceneKind.SMART:
-        slot_key, slot_label = manager.smart_scene_current_slot(zone, key)
-        rgb_colors, brightness = _smart_slot_swatch(manager, zone, slot_key)
-        payload["rgb_colors"] = rgb_colors
-        payload["brightness"] = brightness
-        payload["slot_key"] = slot_key
-        payload["slot_label"] = slot_label
-        payload["source"] = "custom" if key in manager.custom_smart_scenes else "builtin"
-        if (schedule := manager.resolve_smart_schedule(key)) is not None:
-            payload["transition"] = schedule.transition
-            payload["slots"] = [_serialize_smart_slot(slot) for slot in schedule.slots]
-        return payload
+        return _smart_scene_entry(manager, zone, payload, key, zone_settings=zone_settings)
 
-    rgb_colors, brightness = _non_smart_swatch(manager, zone, kind, key)
+    rgb_colors, brightness = _non_smart_swatch(
+        manager, zone, kind, key, zone_settings=zone_settings
+    )
     payload["rgb_colors"] = rgb_colors
     payload["brightness"] = brightness
-    if kind is SceneKind.STANDARD and (standard := STANDARD_SCENES.get(key)) is not None:
+    if kind is SceneKind.STANDARD and (raw_std := STANDARD_SCENES.get(key)) is not None:
+        standard, _ = manager.zone_standard_scene(eff_zone, raw_std)
+        payload["source"] = "builtin"
         if standard.xy is not None:
             payload["xy_colors"] = [[standard.xy[0], standard.xy[1]]]
         if (ct := _serialize_color_temperature(standard.mireds, standard.brightness)) is not None:
             payload["color_temperature"] = ct
-    elif kind is SceneKind.EFFECT and (effect := manager.effects.get(key)) is not None:
-        _add_effect_metadata(payload, zone, effect)
-    elif kind is SceneKind.PALETTE and (palette := manager.palettes.get(key)) is not None:
-        _add_palette_metadata(payload, palette)
+        if raw_std.categories:
+            payload["categories"] = list(raw_std.categories)
+    elif kind is SceneKind.EFFECT and (raw_effect := manager.effects.get(key)) is not None:
+        _add_effect_metadata(payload, eff_zone, manager.zone_effect(eff_zone, raw_effect))
+    elif kind is SceneKind.PALETTE and (raw_palette := manager.palettes.get(key)) is not None:
+        _add_palette_metadata(payload, manager.zone_palette(eff_zone, raw_palette))
+    if zone_settings and manager.zone_has_scene_override(zone, key):
+        payload["customized"] = True
     return payload
 
 
 @callback
 def _build_library(manager: ScenicZhaManager, zone: ZoneConfig | None) -> dict[str, Any]:
     """Assemble the `scenic_zha/library` response payload."""
+    ct_only = False
+    if zone is not None:
+        lamps = _safe_zone_lamps(manager, zone)
+        ct_only = bool(lamps) and not any(
+            lamp.kind in (LampKind.DYNAMIC, LampKind.COLOR) for lamp in lamps
+        )
+    effect_categories = []
+    for key, name, effects in EFFECT_CATEGORIES:
+        filtered = (
+            [effect for effect in effects if effect in CT_SUPPORTED_EFFECTS]
+            if ct_only
+            else list(effects)
+        )
+        if filtered:
+            effect_categories.append({"key": key, "name": name, "effects": filtered})
+    scenes = [
+        _scene_entry(manager, zone, kind, key, label, zone_settings=False)
+        for kind, key, label in manager.available_scene_options()
+        if not (
+            ct_only
+            and kind is SceneKind.EFFECT
+            and (effect := manager.effects.get(key)) is not None
+            and effect.base not in CT_SUPPORTED_EFFECTS
+        )
+    ]
     return {
         "palette_categories": list(PALETTE_CATEGORIES),
-        "effect_categories": [
-            {"key": key, "name": name, "effects": list(effects)}
-            for key, name, effects in EFFECT_CATEGORIES
-        ],
-        "scenes": [
-            _scene_entry(manager, zone, kind, key, label)
-            for kind, key, label in manager.available_scene_options()
-        ],
+        "effect_categories": effect_categories,
+        "scenes": scenes,
     }
 
 
@@ -2524,7 +3030,7 @@ def _scene_payload(
     entities: er.EntityRegistry,
 ) -> dict[str, Any]:
     """Build one scene entry for `scenic_zha/config` and `subscribe`."""
-    payload = _scene_entry(manager, zone, scene.kind, scene.key, scene.label)
+    payload = _scene_entry(manager, zone, scene.kind, scene.key, scene.label, zone_settings=True)
     payload["scene_entity_id"] = entities.async_get_entity_id(
         "scene", DOMAIN, f"{zone.unique_id}_{scene.key}"
     )

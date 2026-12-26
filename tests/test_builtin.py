@@ -57,6 +57,11 @@ SCENE_REGISTRIES: tuple[Mapping[str, object], ...] = (
     STANDARD_SCENES,
     BUILTIN_EFFECT_SCENES,
 )
+LEGACY_PALETTE_IDS = {
+    "color_burst": "Colour burst",
+    "fall_harvest": "Autumn harvest",
+    "nighttime": "Night-time",
+}
 
 
 async def test_builtin_palettes(hass: HomeAssistant) -> None:
@@ -64,7 +69,11 @@ async def test_builtin_palettes(hass: HomeAssistant) -> None:
 
     assert len(palettes) == 133
     for palette_id, palette in palettes.items():
-        assert palette.palette_id == palette_id == slugify(palette.name.replace("'", ""))
+        assert palette.palette_id == palette_id
+        if palette_id in LEGACY_PALETTE_IDS:
+            assert palette.name == LEGACY_PALETTE_IDS[palette_id]
+        else:
+            assert palette_id == slugify(palette.name.replace("'", ""))
         assert palette.source is PaletteSource.BUILTIN
         assert 2 <= len(palette.colors) <= MAX_PALETTE_COLORS
         assert 0 < palette.speed <= 1
@@ -77,21 +86,41 @@ async def test_builtin_palettes(hass: HomeAssistant) -> None:
         assert 153 <= palette.color_temperature.mirek <= 500
         assert 0 < palette.color_temperature.brightness <= 100
     assert palettes["babys_breath"].name == "Baby's breath"
+    assert palettes["arctic_aurora"].name == "Arctic Aurora"
+    assert palettes["blue_planet"].name == "Blue Planet"
+    assert palettes["scarlet_dream"].speed == 0.0515873
+    for palette_id in (
+        "chinatown",
+        "hazy_days",
+        "midsummer_sun",
+        "midwinter",
+        "misty_ridge",
+        "sailing_away",
+        "shine",
+    ):
+        assert len(palettes[palette_id].colors) == 4
+    assert len(palettes["winter_mountain"].colors) == 3
 
 
 async def test_builtin_palette_categories(hass: HomeAssistant) -> None:
     palettes = await async_builtin_palettes(hass)
 
-    assert len(PALETTE_CATEGORIES) == 21
-    assert len(set(PALETTE_CATEGORIES)) == 21
+    assert len(PALETTE_CATEGORIES) == 26
+    assert len(set(PALETTE_CATEGORIES)) == 26
 
-    categories_used = {palette.category for palette in palettes.values()}
+    for palette in palettes.values():
+        assert palette.categories
+        assert len(palette.categories) == len(set(palette.categories))
+        assert set(palette.categories) <= set(PALETTE_CATEGORIES)
+
+    categories_used = {category for palette in palettes.values() for category in palette.categories}
     assert categories_used == set(PALETTE_CATEGORIES)
 
-    assert palettes["miami"].category == "Race Day"
-    assert palettes["malibu_pink"].category == "Party vibes"
-    assert palettes["savanna_sunset"].category == "Cozy"
-    assert palettes["stadium"].category == "Sports live"
+    assert palettes["miami"].categories == ("Race Day",)
+    assert palettes["malibu_pink"].categories == ("Vibrant", "Summer Glow")
+    assert palettes["savanna_sunset"].categories == ("Cosy", "Summer Glow")
+    assert palettes["stadium"].categories == ("Sports Live",)
+    assert palettes["scarlet_dream"].categories == ("Winding Down", "Luxurious")
 
 
 def test_builtin_palette_category_validation_and_model_roundtrip() -> None:
@@ -103,12 +132,14 @@ def test_builtin_palette_category_validation_and_model_roundtrip() -> None:
     }
     for bad in (
         base,
-        {**base, "category": ""},
-        {**base, "category": None},
-        {**base, "category": 123},
-        {**base, "category": "Not A Real Category"},
+        {**base, "categories": []},
+        {**base, "categories": "Cosy"},
+        {**base, "categories": ["Cosy", "Cosy"]},
+        {**base, "categories": None},
+        {**base, "categories": [123]},
+        {**base, "categories": ["Not A Real Category"]},
     ):
-        with pytest.raises(ValueError, match="Invalid category"):
+        with pytest.raises(ValueError, match="Invalid categories"):
             _parse_builtin_palette(bad)
 
     custom = Palette(
@@ -118,13 +149,13 @@ def test_builtin_palette_category_validation_and_model_roundtrip() -> None:
         [PaletteColor(0.5, 0.4, 80.0)],
         0.5,
     )
-    assert custom.category == ""
-    assert "category" not in custom.to_dict()
+    assert custom.categories == ()
+    assert "categories" not in custom.to_dict()
     assert Palette.from_dict(custom.to_dict()) == custom
 
-    categorized = _parse_builtin_palette({**base, "category": "Cozy"})
-    assert categorized.category == "Cozy"
-    assert categorized.to_dict()["category"] == "Cozy"
+    categorized = _parse_builtin_palette({**base, "categories": ["Cosy"]})
+    assert categorized.categories == ("Cosy",)
+    assert categorized.to_dict()["categories"] == ["Cosy"]
     assert Palette.from_dict(categorized.to_dict()) == categorized
 
 
@@ -147,6 +178,10 @@ def test_standard_scenes() -> None:
     assert all(key == scene.key for key, scene in STANDARD_SCENES.items())
     # the keys zones offer by default
     assert tuple(STANDARD_SCENES) == STANDARD_SCENE_KEYS
+    for key in ("concentrate", "energize", "nightlight", "read", "relax", "rest"):
+        assert STANDARD_SCENES[key].categories == ("Waking Up", "All-Day Scenes")
+    for key in ("dimmed", "bright", "cool_bright", "daylight_bright"):
+        assert STANDARD_SCENES[key].categories == ()
 
 
 def test_hue_effects() -> None:
@@ -218,6 +253,9 @@ def test_smart_scenes() -> None:
         assert (schedule.slots[0].hour, schedule.slots[0].minute) == (0, 0)
         for slot in schedule.slots:
             assert slot.scene_key in STANDARD_SCENES or slot.scene_key in palettes
+    assert SMART_SCENES["natural_light"].categories == ("All-Day Scenes",)
+    assert SMART_SCENES["golden_hours"].categories == ("All-Day Scenes", "Harvest Hues")
+    assert SMART_SCENES["natures_colours"].categories == ("All-Day Scenes",)
     assert SMART_SCENES["natural_light"].slots == (
         SmartSceneSlot(TimeSlotKind.TIME, "nightlight", 0, 0),
         SmartSceneSlot(TimeSlotKind.TIME, "energize", 7, 0),

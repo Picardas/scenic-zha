@@ -714,10 +714,15 @@ async def test_config_all_five_scene_kinds_and_swatches(
     assert custom["rgb_colors"] == [[255, 54, 26], [0, 255, 66], [57, 53, 255]]
     assert (
         scenes["savanna_sunset"]["source"],
-        scenes["savanna_sunset"]["category"],
-        sub_scenes["savanna_sunset"]["category"],
-    ) == ("builtin", "Cozy", "Cozy")
-    assert all("category" not in scene_map["custom:a"] for scene_map in (scenes, sub_scenes))
+        scenes["savanna_sunset"]["categories"],
+        sub_scenes["savanna_sunset"]["categories"],
+    ) == ("builtin", ["Cosy", "Summer Glow"], ["Cosy", "Summer Glow"])
+    assert all(
+        "category" not in scene_map[k]
+        for scene_map in (scenes, sub_scenes)
+        for k in ("savanna_sunset", "custom:a")
+    )
+    assert all("categories" not in scene_map["custom:a"] for scene_map in (scenes, sub_scenes))
     assert len(scenes["savanna_sunset"]["rgb_colors"]) == len(
         entry.runtime_data.palettes["savanna_sunset"].colors
     )

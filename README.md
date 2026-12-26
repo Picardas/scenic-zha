@@ -13,8 +13,8 @@ Originally based on [ZHA Scenes](https://github.com/marcelveldt/zha-scenes) by M
 - **Scenes stored in the lamps:** Recalls a room with one Zigbee group command and runs dynamic animations directly on Hue colour lamps.
 - **24-hour schedules:** Three built-in schedules (**Natural light**, **Golden hours**, **Nature's colours**) plus custom schedules with automatic catch-up when a lamp powers back on.
 - **Standard scenes & native Hue effects:** Ten white scenes on any ZHA light, plus the ten firmware effects on Signify's `0xFC03` cluster.
-- **Dynamic & custom scenes:** 133 gallery scenes, plus saved states and custom static or dynamic scenes.
-- **Lights dashboard & card:** Sidebar dashboard for all users and a `custom:scenic-zha-light-card` card, with in-dashboard scene editing and live preview for administrators.
+- **Dynamic & custom scenes:** 133 gallery scenes (multi-category), plus saved states and custom static or dynamic scenes with a 12-step dynamic speed slider and wide-Kelvin (`1000–20000 K`) white support.
+- **Lights dashboard & card:** Sidebar dashboard for all users and a `custom:scenic-zha-light-card` card, with sub-category browsing, pre-add configuration, per-room editing, and live preview for administrators.
 - **Blueprints:** Two remote blueprints (Dimmer Switch, Tap Dial) and six routine blueprints (Wake Up, Evening Lights, Coming Home, Bedtime, Leaving Home, Away).
 
 ## Requirements

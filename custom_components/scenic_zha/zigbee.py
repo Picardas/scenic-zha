@@ -487,6 +487,30 @@ def send_failed(err: Exception) -> HomeAssistantError:
     )
 
 
+def _group_area_ids(
+    proxy: ZHAGatewayProxy, entities: er.EntityRegistry, devices: dr.DeviceRegistry
+) -> dict[int, set[str]]:
+    """Return distinct non-None Home Assistant area ids across each ZHA group's light members."""
+    group_areas: dict[int, set[str]] = {}
+    for group_id, group in proxy.gateway.groups.items():
+        areas: set[str] = set()
+        for member in group.members:
+            light = next((e for e in member.associated_entities if isinstance(e, BaseLight)), None)
+            if light is None:
+                continue
+            refs = proxy.ha_entity_refs.get(member.device.ieee, [])
+            entity_id = next(
+                (ref.ha_entity_id for ref in refs if ref.entity_data.entity is light), None
+            )
+            if (
+                entity_id is not None
+                and (area_id := entity_area_id(entity_id, entities, devices)) is not None
+            ):
+                areas.add(area_id)
+        group_areas[int(group_id)] = areas
+    return group_areas
+
+
 @callback
 def async_find_rooms(
     hass: HomeAssistant, stored: AbstractSet[str] = frozenset()
@@ -510,7 +534,10 @@ def async_find_rooms(
     """
     if not async_zha_ready(hass):
         return None
-    gateway = _gateway_proxy(hass).gateway
+    proxy = _gateway_proxy(hass)
+    gateway = proxy.gateway
+    registry = er.async_get(hass)
+    devices = dr.async_get(hass)
     group_lights = {
         int(group_id): {
             str(m.device.ieee)
@@ -519,6 +546,7 @@ def async_find_rooms(
         }
         for group_id, group in gateway.groups.items()
     }
+    group_areas = _group_area_ids(proxy, registry, devices)
     with_entity = {
         int(group_id)
         for group_id, group in gateway.groups.items()
@@ -535,20 +563,21 @@ def async_find_rooms(
         if any(isinstance(e, Light) for e in device.platform_entities.values())
     }
 
-    def is_whole_house(ieees: set[str]) -> bool:
-        return any(ieees > other for other in group_lights.values()) or (
-            len(ieees) >= _MIN_WHOLE_HOUSE_LIGHTS and ieees >= all_lights
+    def is_whole_house(group_id: int, ieees: set[str]) -> bool:
+        return (
+            any(ieees > other for other in group_lights.values())
+            or (len(ieees) >= _MIN_WHOLE_HOUSE_LIGHTS and ieees >= all_lights)
+            or len(group_areas.get(group_id, ())) >= _MIN_WHOLE_HOUSE_LIGHTS
         )
 
     grouped = {
         ieee
         for group_id, ieees in group_lights.items()
-        if group_id in with_entity and not is_whole_house(ieees)
+        if group_id in with_entity and not is_whole_house(group_id, ieees)
         for ieee in ieees
     }
     single_ieees = all_lights - grouped
 
-    registry = er.async_get(hass)
     zones: list[ZoneConfig] = []
     for entity_id, group_id in async_group_lights(hass).items():
         if group_id in with_entity and (entry := registry.async_get(entity_id)):
@@ -590,16 +619,28 @@ def async_listen_room_changes(hass: HomeAssistant, on_change: Callable[[], None]
     @callback
     def _handle_registry(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
         data = event.data
-        if data["action"] in ("create", "remove") and data["entity_id"].startswith("light."):
+        if not data["entity_id"].startswith("light."):
+            return
+        if data["action"] in ("create", "remove") or (
+            data["action"] == "update" and "area_id" in data["changes"]
+        ):
+            debouncer.async_schedule_call()
+
+    @callback
+    def _handle_device_registry(event: Event[dr.EventDeviceRegistryUpdatedData]) -> None:
+        data = event.data
+        if data["action"] == "update" and "area_id" in data["changes"]:
             debouncer.async_schedule_call()
 
     unsub_zha = async_dispatcher_connect(hass, ZHA_GW_MSG, _handle_message)
     unsub_registry = hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _handle_registry)
+    unsub_device = hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _handle_device_registry)
 
     @callback
     def _unsub() -> None:
         unsub_zha()
         unsub_registry()
+        unsub_device()
         debouncer.async_shutdown()
 
     return _unsub

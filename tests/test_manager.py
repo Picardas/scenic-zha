@@ -86,8 +86,13 @@ async def test_activate_mixed_zone(
         )
     ]
     assert sorted((call.data for call in calls), key=lambda d: d["entity_id"]) == [
-        {"entity_id": "light.lamp_03", "brightness": 128, "color_temp_kelvin": 2500},
-        {"entity_id": "light.lamp_04", "brightness": 153, "xy_color": BLUE.xy},
+        {
+            "entity_id": "light.lamp_03",
+            "brightness": 128,
+            "color_temp_kelvin": 2500,
+            "transition": 0.4,
+        },
+        {"entity_id": "light.lamp_04", "brightness": 153, "xy_color": BLUE.xy, "transition": 0.4},
     ]
     assert transport.signify_requests == []
 
@@ -143,6 +148,7 @@ async def test_failed_gradient_lamp_gets_its_first_gradient_point(
         "entity_id": "light.lamp_02",
         "brightness": 178,
         "xy_color": RED.xy,
+        "transition": 0.4,
     }
 
 
@@ -178,6 +184,10 @@ async def test_activate_overrides_and_failed_lamp_fallback(
         "transition": 1.5,
     }
     assert len(calls) == 3
+
+    calls.clear()
+    await manager.async_activate(ZONE_ID, "custom:a", transition=0)
+    assert all(call.data["transition"] == 0 for call in calls)
 
 
 @pytest.mark.usefixtures("zha")
@@ -387,6 +397,7 @@ async def test_color_temp_lamp_without_palette_ct_uses_planckian_kelvin(
             "entity_id": ct_lamp.entity_id,
             "brightness": by_entity[color_lamp.entity_id]["brightness"],
             ATTR_COLOR_TEMP_KELVIN: color_temperature_mired_to_kelvin(454),
+            "transition": 0.4,
         }
 
         calls.clear()

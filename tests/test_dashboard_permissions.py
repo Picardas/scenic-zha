@@ -181,9 +181,9 @@ async def test_claim_dashboard_requires_admin(
         {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": {"order": []}},
         {"type": f"{DOMAIN}/set_zone_scenes", "zone_id": ZONE_ID, "scenes": ["relax"]},
         {
-            "type": f"{DOMAIN}/save_effect_settings",
+            "type": f"{DOMAIN}/save_zone_scene",
             "zone_id": ZONE_ID,
-            "effect_key": "candle",
+            "scene_key": "candle",
             "speed": 0.4,
         },
         {
@@ -475,9 +475,9 @@ async def test_commands_return_not_loaded_when_entry_unloaded(
         {"type": f"{DOMAIN}/save_captured_scene", "zone_id": ZONE_ID, "name": "Test"},
         {"type": f"{DOMAIN}/delete_captured_scene", "zone_id": ZONE_ID, "scene_key": "captured:1"},
         {
-            "type": f"{DOMAIN}/save_effect_settings",
+            "type": f"{DOMAIN}/save_zone_scene",
             "zone_id": ZONE_ID,
-            "effect_key": "candle",
+            "scene_key": "candle",
             "speed": 0.4,
         },
         {

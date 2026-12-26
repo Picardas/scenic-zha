@@ -149,13 +149,26 @@
     return s < 0.15;
   }
 
+  const PRISM_DEFAULT_XY = [0.2116, 0.0759];
+  function isPrismCustomized(scene) {
+    if (scene?.customized) return true;
+    if (Number(scene?.preset || 1) === 1) {
+      if (scene?.color_temperature) return true;
+      const xy = scene?.xy_colors?.[0];
+      if (Array.isArray(xy) && xy.length === 2) {
+        return Math.abs(xy[0] - PRISM_DEFAULT_XY[0]) > 0.002 || Math.abs(xy[1] - PRISM_DEFAULT_XY[1]) > 0.002;
+      }
+    }
+    return false;
+  }
+
   function effectStops(scene) {
     const raw = rawEffectChip(scene);
     const white = isWhiteEffectChip(raw, scene);
     const chip = white ? raw : shownColour(raw);
     const base = scene?.base || scene?.key || "";
     const preset = Number(scene?.preset) || 1;
-    const isCustom = scene?.source === "custom";
+    const isCustom = scene?.source === "custom" || (base === "prism" && isPrismCustomized(scene));
     return { chip, white, stops: effectBarGradient(base, preset, chip, white, isCustom) };
   }
 
@@ -1841,10 +1854,9 @@
     return { order };
   }
 
-  // The pencil's label: your own scenes (and effects, which only change speed) change; built-ins open a copy.
+  // The pencil's label: every scene opens for editing in this room.
   function editSceneLabel(scene) {
-    const own = scene.source === "custom" || scene.kind === "saved" || scene.kind === "effect";
-    return `${own ? "Change" : "Copy Of"} ${scene.name || scene.key}`;
+    return `Change ${scene.name || scene.key}`;
   }
 
   // ---- Scene strip ---------------------------------------------------------
@@ -2774,11 +2786,36 @@
 
   // ---- Scene editor --------------------------------------------------------
 
-  const DEFAULT_SPEED = 0.627;
+  const DYNAMIC_SPEED_STEPS = [
+    0.3730158, 0.4365079, 0.4841269, 0.5, 0.5396825, 0.563492,
+    0.6031746, 0.6269841, 0.7301587, 0.7539682, 0.8174603, 0.8809523,
+  ];
+  const DEFAULT_SPEED = DYNAMIC_SPEED_STEPS[7];
+
+  function nearestDynamicSpeedStep(speed) {
+    const val = typeof speed === "number" && Number.isFinite(speed) ? speed : DEFAULT_SPEED;
+    let best = 0;
+    let bestDist = Math.abs(DYNAMIC_SPEED_STEPS[0] - val);
+    for (let i = 1; i < DYNAMIC_SPEED_STEPS.length; i++) {
+      const dist = Math.abs(DYNAMIC_SPEED_STEPS[i] - val);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = i;
+      }
+    }
+    return best + 1;
+  }
+
+  function dynamicSpeedFromStep(step) {
+    const n = Number(step);
+    const clamped = Math.max(1, Math.min(12, Math.round(Number.isFinite(n) ? n : 8)));
+    return DYNAMIC_SPEED_STEPS[clamped - 1];
+  }
+
   const CT_MIN_KELVIN = 2000;
   const CT_MAX_KELVIN = 6500;
-  const CT_HARD_MIN_KELVIN = 1500;
-  const CT_HARD_MAX_KELVIN = 9000;
+  const CT_HARD_MIN_KELVIN = 1000;
+  const CT_HARD_MAX_KELVIN = 20000;
 
   function kelvinToRgb(kelvin) {
     const k = Math.min(CT_HARD_MAX_KELVIN, Math.max(CT_HARD_MIN_KELVIN, Number(kelvin) || 2700)) / 100;
@@ -2900,10 +2937,6 @@
     return minGap * 60;
   }
 
-  function truncateName(text, max = 50) {
-    return Array.from(String(text || "")).slice(0, max).join("");
-  }
-
   // The backend's own message when there is one; the code map is the fallback.
   function errorText(err) {
     const byCode = {
@@ -2954,17 +2987,113 @@
     return "dynamic";
   }
 
-  function librarySceneSubtitle(scene) {
+  function isBuiltinScene(scene) {
+    return Boolean(scene && (scene.kind === "standard" || scene.source === "builtin"));
+  }
+
+  function sceneCategories(scene) {
+    return Array.isArray(scene?.categories)
+      ? scene.categories.filter((c) => typeof c === "string" && c.trim()).map((c) => c.trim())
+      : [];
+  }
+
+  function sceneEffectCategoryName(scene, effectCategories = []) {
+    if (scene?.kind !== "effect" || scene?.source === "custom" || !Array.isArray(effectCategories)) return "";
+    const base = scene.base || scene.key;
+    const cat = effectCategories.find((c) => Array.isArray(c?.effects) && c.effects.includes(base));
+    return cat?.name || "";
+  }
+
+  function groupLibraryScenes(scenes, initialKeys) {
+    const have = initialKeys instanceof Set ? initialKeys : new Set(initialKeys || []);
+    const list = Array.isArray(scenes) ? scenes : [];
+    const presetsByBase = new Map();
+    for (const s of list) {
+      if (s?.kind === "effect" && s.source !== "custom") {
+        const base = s.base || s.key;
+        if (!presetsByBase.has(base)) presetsByBase.set(base, []);
+        presetsByBase.get(base).push(s);
+      }
+    }
+    const seenBases = new Set();
+    const out = [];
+    for (const s of list) {
+      if (!s || s.kind === "saved") continue;
+      if (s.kind === "effect" && s.source !== "custom") {
+        const base = s.base || s.key;
+        if (seenBases.has(base)) continue;
+        seenBases.add(base);
+        if (have.has(base)) continue;
+        const presets = [...(presetsByBase.get(base) || [s])].sort((a, b) => (Number(a.preset) || 1) - (Number(b.preset) || 1));
+        const primary = presets.find((p) => (Number(p.preset) || 1) === 1) || presets[0];
+        out.push({ ...primary, presets });
+      } else {
+        if (have.has(s.key)) continue;
+        out.push(s);
+      }
+    }
+    return out;
+  }
+
+  function subCategoriesForSplit(split, availableScenes, paletteCategories = [], effectCategories = []) {
+    const list = Array.isArray(availableScenes) ? availableScenes : [];
+    if (split === "dynamic") {
+      const dyn = list.filter((s) => librarySceneSplit(s) === "dynamic");
+      const matchingGalleryCats = (Array.isArray(paletteCategories) ? paletteCategories : []).filter((cat) =>
+        dyn.some((s) => Array.isArray(s.categories) && s.categories.includes(cat)),
+      );
+      const hasCustomDyn = dyn.some((s) => isCustomLibraryScene(s));
+      return [
+        ["all", "All"],
+        ...matchingGalleryCats.map((c) => [c, c]),
+        ...(hasCustomDyn ? [["__custom__", "Custom"]] : []),
+      ];
+    }
+    if (split === "effect") {
+      const eff = list.filter((s) => librarySceneSplit(s) === "effect");
+      const matchingEffectCats = (Array.isArray(effectCategories) ? effectCategories : []).filter((cat) =>
+        Array.isArray(cat?.effects) && eff.some((s) => s.source !== "custom" && cat.effects.includes(s.base || s.key)),
+      );
+      const hasCustomEff = eff.some((s) => s.source === "custom");
+      return [
+        ["all", "All"],
+        ...matchingEffectCats.map((c) => [c.key, c.name]),
+        ...(hasCustomEff ? [["__custom__", "Custom"]] : []),
+      ];
+    }
+    return [];
+  }
+
+  function matchesSubCategory(scene, split, subChip, effectCategories = []) {
+    if (!subChip || subChip === "all") return true;
+    if (split === "dynamic") {
+      return subChip === "__custom__"
+        ? isCustomLibraryScene(scene)
+        : Boolean(scene?.categories?.includes(subChip));
+    }
+    if (split === "effect") {
+      if (subChip === "__custom__") return scene?.source === "custom";
+      const cat = Array.isArray(effectCategories) ? effectCategories.find((c) => c?.key === subChip) : null;
+      return scene?.source !== "custom" && Boolean(cat?.effects?.includes(scene?.base));
+    }
+    return true;
+  }
+
+  function librarySceneSubtitle(scene, effectCategories = []) {
     if (!scene) return "";
     if (scene.kind === "smart") {
       return scene.slot_label ? `24hr · ${scene.slot_label}` : "24hr scene";
     }
     if (scene.kind === "standard") return "Standard";
     if (scene.kind === "saved") return "Saved";
-    if (scene.kind === "effect") return scene.source === "custom" ? "Custom · Effect" : "Effect";
+    if (scene.kind === "effect") {
+      if (scene.source === "custom") return "Custom · Effect";
+      return sceneEffectCategoryName(scene, effectCategories) || "Effect";
+    }
     if (isCustomLibraryScene(scene)) return isStaticCustomScene(scene) ? "Custom · Static" : "Custom · Dynamic";
     if (scene.kind === "palette") {
-      return typeof scene.category === "string" && scene.category.trim() ? scene.category.trim() : "Dynamic";
+      const cats = sceneCategories(scene);
+      return cats.length ? cats.join(" · ") : "Dynamic";
     }
     return scene.kind || "";
   }
@@ -2975,15 +3104,19 @@
     return lower.startsWith(query) || lower.split(/[\s\-·]+/).some((word) => word.startsWith(query));
   }
 
-  function matchesLibrarySearch(scene, query) {
+  function matchesLibrarySearch(scene, query, effectCategories = []) {
     if (!scene) return false;
     if (!query) return true;
-    const identityFields = [scene.name, scene.key, scene.category, scene.slot_label, scene.chip_name, scene.base];
-    if (identityFields.some((value) => value && String(value).toLowerCase().includes(query))) {
+    const q = String(query).toLowerCase();
+    const cats = sceneCategories(scene);
+    const effCatName = sceneEffectCategoryName(scene, effectCategories);
+    const presetNames = Array.isArray(scene.presets) ? scene.presets.map((p) => p?.chip_name) : [];
+    const identityFields = [scene.name, scene.key, ...cats, effCatName, scene.slot_label, scene.chip_name, scene.base, ...presetNames];
+    if (identityFields.some((value) => value && String(value).toLowerCase().includes(q))) {
       return true;
     }
     const split = librarySceneSplit(scene);
-    const kindSynonyms = [librarySplitLabel(split), librarySceneSubtitle(scene)];
+    const kindSynonyms = [librarySplitLabel(split), librarySceneSubtitle(scene, effectCategories)];
     if (scene.kind === "smart") {
       kindSynonyms.push("smart", "24hr", "24-hour", "24 hour");
       if (scene.source === "custom") kindSynonyms.push("custom", "custom 24hr", "custom smart");
@@ -2996,7 +3129,7 @@
       if (isStaticCustomScene(scene)) kindSynonyms.push("custom", "static", "custom static");
       else kindSynonyms.push("custom", "custom palette");
     } else kindSynonyms.push("dynamic scene");
-    return kindSynonyms.some((term) => matchesLibraryPrefix(term, query));
+    return kindSynonyms.some((term) => matchesLibraryPrefix(term, q));
   }
 
   // ---- Sheets & confirmations ----------------------------------------------
@@ -3089,68 +3222,11 @@
   // The library scenes a room offers now (saved scenes belong to the room and aren't part of the list sent).
   const roomSceneKeys = (zoneId) => (shared.data?.zone_scenes?.[zoneId] ?? []).filter((s) => s.kind !== "saved").map((s) => s.key);
 
-  // Serializes and coalesces multi-scene additions against a stable baseline
-  // so rapid taps before `subscribe` catches up never overwrite earlier adds.
-  function createSceneAdder({ getBaseKeys, send, onChange, onError }) {
-    const picked = new Set();
-    let pickedOrder = [];
-    let confirmedOrder = [];
-    let baseKeys = null;
-    let syncing = false;
-    let dirty = false;
-    const snapshot = () => ({ picked: new Set(picked), count: pickedOrder.length });
-    const sameOrder = (a, b) => a.length === b.length && a.every((k, i) => k === b[i]);
-
-    async function flush() {
-      if (syncing) {
-        dirty = true;
-        return;
-      }
-      syncing = true;
-      try {
-        while (true) {
-          dirty = false;
-          const targetOrder = [...pickedOrder];
-          if (baseKeys !== null && sameOrder(targetOrder, confirmedOrder)) return;
-          if (baseKeys === null) baseKeys = [...getBaseKeys()];
-          try {
-            await send([...baseKeys, ...targetOrder]);
-            confirmedOrder = targetOrder;
-            if (!dirty) return;
-          } catch (err) {
-            pickedOrder = [...confirmedOrder];
-            picked.clear();
-            for (const k of confirmedOrder) picked.add(k);
-            dirty = false;
-            onChange?.(snapshot());
-            onError?.(err);
-            return;
-          }
-        }
-      } finally {
-        syncing = false;
-      }
-    }
-
-    function toggle(key) {
-      if (picked.has(key)) {
-        picked.delete(key);
-        pickedOrder = pickedOrder.filter((k) => k !== key);
-      } else {
-        picked.add(key);
-        pickedOrder.push(key);
-      }
-      onChange?.(snapshot());
-      return flush();
-    }
-
-    return { toggle, has: (key) => picked.has(key), count: () => pickedOrder.length };
-  }
-
-  // Adds library scenes to a room, or starts a new scene.
-  function addSceneSheet(hass, room) {
+  // Adds library scenes to a room (via pre-add configuration), or starts a new scene.
+  function addSceneSheet(hass, room, initialState = {}) {
     const zid = String(room.zone_id);
     const initial = new Set((shared.data?.zone_scenes?.[zid] ?? []).map((s) => s.key));
+    let { chip = "all", subChip = "all", query = "" } = initialState;
     const body = document.createElement("div");
     body.innerHTML = `
       <style>
@@ -3158,20 +3234,17 @@
         input { width: 100%; box-sizing: border-box; font: inherit; padding: 10px 12px; border-radius: 8px; color: var(--primary-text-color);
                 background: transparent; border: 1px solid var(--divider-color); }
         @media (pointer: coarse) { input { font-size: 16px; } }
-        .chips { display: flex; gap: 8px; padding: 0 24px 8px; overflow-x: auto; }
+        .chips { display: flex; gap: 8px; padding: 0 24px 8px; overflow-x: auto; scrollbar-width: none; }
+        .chips::-webkit-scrollbar { display: none; }
+        .subchips { padding-top: 0; }
+        .subchips .chip { min-height: 30px; padding: 4px 12px; font-size: 13px; }
         button { font: inherit; font-size: 14px; color: var(--primary-text-color); cursor: pointer; }
         .chip { flex: none; min-height: 36px; padding: 6px 14px; border-radius: 18px; background: none; border: 1px solid var(--divider-color); }
         .chip[aria-pressed="true"] { color: var(--primary-color); border-color: var(--primary-color); }
         .row { display: flex; align-items: center; gap: 14px; width: 100%; padding: 8px 24px; border: 0; background: none; text-align: left;
                transition: background-color 120ms; }
         .row:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04); }
-        .row[aria-pressed="true"] { background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
-        .row[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
         .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .mark { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; --mdc-icon-size: 16px;
-                background: var(--primary-color); color: var(--text-primary-color, #fff);
-                opacity: 0; scale: 0.75; transition: opacity 120ms, scale 120ms; }
-        .row[aria-pressed="true"] .mark { opacity: 1; scale: 1; }
         .sw { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; --mdc-icon-size: 20px;
               background: var(--wash, none), var(--card-background-color); box-shadow: inset 0 0 0 1px var(--divider-color);
               color: color-mix(in srgb, var(--c0) 50%, var(--primary-text-color)); }
@@ -3182,48 +3255,59 @@
                       background: none; border: 1px solid var(--divider-color); --mdc-icon-size: 20px; }
       </style>
       <div class="q"><input type="search" placeholder="Search" aria-label="Search" autocomplete="off"></div>
-      <div class="chips"></div><div class="list"></div><h3>New Scene</h3><div class="new"></div>`;
-    const [input, chips, list, make] = ["input", ".chips", ".list", ".new"].map((sel) => body.querySelector(sel));
-    const status = mk("span", {
-      style: "margin-right: auto; padding-left: 8px; font-size: 13px; color: var(--secondary-text-color);",
-    });
-    status.setAttribute("aria-live", "polite");
+      <div class="chips"></div><div class="chips subchips" hidden></div><div class="list"></div><h3>New Scene</h3><div class="new"></div>`;
+    const [input, chips, subchips, list, make] = ["input", ".chips", ".subchips", ".list", ".new"].map((sel) => body.querySelector(sel));
+    input.value = query;
+    freeScroll(chips);
+    freeScroll(subchips);
     const footer = document.createDocumentFragment();
-    footer.append(status, textButton("Done", () => sheet.close()));
+    footer.append(textButton("Close", () => sheet.close()));
     const sheet = openSheet({ title: `Add To ${room.name}`, body, footer });
+    let libRes = null;
     let scenes = null;
-    let chip = "all";
-    const syncUI = () => {
-      const count = adder.count();
-      status.textContent = count > 0 ? `${count} added` : "";
-      list.querySelectorAll(".row[data-key]").forEach((el) => {
-        el.setAttribute("aria-pressed", String(adder.has(el.dataset.key)));
-      });
-    };
-    const adder = createSceneAdder({
-      getBaseKeys: () => roomSceneKeys(zid),
-      send: (nextScenes) => hass.callWS({ type: `${DOMAIN}/set_zone_scenes`, zone_id: zid, scenes: nextScenes }),
-      onChange: syncUI,
-      onError: (err) => toast(errText(err)),
-    });
+    let paletteCategories = [];
+    let effectCategories = [];
     const fill = () => {
-      const query = input.value.trim().toLowerCase();
-      const found = (scenes ?? []).filter((s) => !initial.has(s.key) && s.kind !== "saved"
-        && (chip === "all" || librarySceneSplit(s) === chip) && matchesLibrarySearch(s, query));
+      const q = input.value.trim().toLowerCase();
+      const available = scenes ? groupLibraryScenes(scenes, initial) : [];
+      const subItems = subCategoriesForSplit(chip, available, paletteCategories, effectCategories);
+      if (subChip !== "all" && !subItems.some(([k]) => k === subChip)) subChip = "all";
+      subchips.hidden = subItems.length <= 1;
+      subchips.replaceChildren(...subItems.map(([key, label]) => {
+        const el = document.createElement("button");
+        el.type = "button";
+        el.className = "chip";
+        el.dataset.subchip = key;
+        el.textContent = label;
+        el.setAttribute("aria-pressed", String(key === subChip));
+        el.addEventListener("click", () => { subChip = key; fill(); });
+        return el;
+      }));
+      const found = available.filter((s) =>
+        (chip === "all" || librarySceneSplit(s) === chip)
+        && matchesSubCategory(s, chip, subChip, effectCategories)
+        && matchesLibrarySearch(s, q, effectCategories));
       chips.querySelectorAll(".chip").forEach((el) => el.setAttribute("aria-pressed", String(el.dataset.chip === chip)));
       list.replaceChildren(...found.map((scene) => {
         const row = document.createElement("button");
         row.type = "button";
         row.className = "row";
         row.dataset.key = scene.key;
-        row.setAttribute("aria-pressed", String(adder.has(scene.key)));
-        row.innerHTML = `<span class="sw"><ha-icon></ha-icon></span><span class="lbl"></span><span class="mark" aria-hidden="true"><ha-icon icon="mdi:check"></ha-icon></span>`;
+        row.innerHTML = `<span class="sw"><ha-icon></ha-icon></span><span class="lbl"></span>`;
         row.querySelector("ha-icon").setAttribute("icon", scene.icon || "mdi:palette");
         row.querySelector(".lbl").textContent = scene.name || scene.key;
         for (const [name, value] of Object.entries(sceneLook(sceneColours(scene, zid), { raw: scene.kind === "effect", bri: sceneBri(scene) }))) {
           row.firstChild.style.setProperty(name, value);
         }
-        row.addEventListener("click", () => { adder.toggle(scene.key); });
+        row.addEventListener("click", () => {
+          sheet.close();
+          openSceneEditor(hass, room, {
+            scene,
+            mode: "add",
+            library: libRes,
+            back: () => addSceneSheet(hass, room, { chip, subChip, query: input.value }),
+          });
+        });
         return row;
       }));
       if (scenes && !found.length) list.innerHTML = `<div class="empty">No Matching Scenes</div>`;
@@ -3234,7 +3318,7 @@
       el.className = "chip";
       el.dataset.chip = key;
       el.textContent = label;
-      el.addEventListener("click", () => { chip = key; fill(); });
+      el.addEventListener("click", () => { chip = key; subChip = "all"; fill(); });
       chips.append(el);
     }
     for (const [kind, label, icon] of [
@@ -3246,22 +3330,30 @@
       el.innerHTML = `<ha-icon icon="mdi:${icon}"></ha-icon><span>${label}</span>`;
       el.addEventListener("click", () => {
         sheet.close();
-        openSceneEditor(hass, room, { kind, back: () => addSceneSheet(hass, room) });
+        openSceneEditor(hass, room, {
+          kind,
+          mode: "new",
+          library: libRes,
+          back: () => addSceneSheet(hass, room, { chip, subChip, query: input.value }),
+        });
       });
       make.append(el);
     }
     input.addEventListener("input", fill);
     fill();
     hass.callWS({ type: `${DOMAIN}/library`, zone_id: zid }).then((res) => {
+      libRes = res;
       scenes = Array.isArray(res?.scenes) ? res.scenes : [];
+      paletteCategories = Array.isArray(res?.palette_categories) ? res.palette_categories : [];
+      effectCategories = Array.isArray(res?.effect_categories) ? res.effect_categories : [];
       fill();
     }, (err) => toast(errText(err)));
   }
 
-  // One short form per kind, in a sheet: static, dynamic, smart (24hr), effect, saved, or a built-in
-  // effect's speed. The room's lights preview the scene while it is edited.
-  function openSceneEditor(hass, room, { scene = null, kind = null, back = null } = {}) {
-    new SceneEditor(hass, room, scene, kind, back).open();
+  // Unified scene editor for new scenes ("new"), pre-add configuration ("add"), and room edits ("edit").
+  // The room's lights preview the scene while it is edited.
+  function openSceneEditor(hass, room, { scene = null, kind = null, back = null, mode = null, library = null } = {}) {
+    new SceneEditor(hass, room, scene, kind, back, { mode, library }).open();
   }
 
   const NEW_TITLES = { dynamic: "New Dynamic", static: "New Static", smart: "New 24hr", effect: "New Effect", saved: "Save Current Lights" };
@@ -3269,6 +3361,10 @@
     .f { display: flex; flex-direction: column; gap: 12px; padding: 8px 24px 12px; }
     .r { display: flex; align-items: center; gap: 10px; min-height: 40px; font-size: 14px; }
     .r > span { flex: none; width: 84px; color: var(--secondary-text-color); }
+    .presets { flex: 1; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+    .chip { flex: none; min-height: 30px; padding: 4px 12px; border-radius: 15px; background: none; border: 1px solid var(--divider-color);
+            font: inherit; font-size: 13px; color: var(--primary-text-color); cursor: pointer; }
+    .chip[aria-pressed="true"] { color: var(--primary-color); border-color: var(--primary-color); }
     input, select { font: inherit; font-size: 14px; color: var(--primary-text-color); background: transparent; box-sizing: border-box;
                     min-width: 0; padding: 8px 10px; border: 1px solid var(--divider-color); border-radius: 8px; }
     select option { background: var(--card-background-color); }
@@ -3282,44 +3378,78 @@
     .slot button { border: 0; background: none; padding: 4px; cursor: pointer; color: var(--secondary-text-color); }`;
 
   class SceneEditor {
-    constructor(hass, room, scene, kind, back) {
+    constructor(hass, room, scene, kind, back, opts = {}) {
       const zid = String(room.zone_id);
       const zone = findZone(lastSetup, { zone_id: zid });
       const own = Boolean(scene && (scene.source === "custom" || scene.kind === "saved"));
+      const mode = opts.mode || (scene ? "edit" : "new");
+      const rawLib = opts.library;
+      const initialLib = Array.isArray(rawLib) ? rawLib : (Array.isArray(rawLib?.scenes) ? rawLib.scenes : []);
       Object.assign(this, {
-        hass, zid, scene, back, own, copy: Boolean(scene && !own && scene.kind !== "effect"),
-        hasLights: Boolean(zone?.lamps?.length || zone?.light_entity_id), selectEntityId: zone?.select_entity_id || null,
-        lib: [], busy: false, previewed: false, tried: null, timer: null, buttons: [],
+        hass, zid, scene, back, own, mode,
+        hasLights: Boolean(zone?.lamps?.length || zone?.light_entity_id),
+        selectEntityId: zone?.select_entity_id || null,
+        hasColor: zone ? Boolean(zone.has_color) : true,
+        ctMin: zone?.ct_min_kelvin ?? CT_MIN_KELVIN,
+        ctMax: zone?.ct_max_kelvin ?? CT_MAX_KELVIN,
+        hasCt: zone?.ct_min_kelvin != null && zone?.ct_max_kelvin != null,
+        lib: initialLib, _initialLib: initialLib, _initialSig: null,
+        busy: false, previewed: false, tried: null, timer: null, buttons: [],
       });
       const stops = scene ? paletteStopsFromScene(scene) : [];
       this.kind = !scene ? kind
-        : scene.kind === "effect" ? (own ? "effect" : "speed")
+        : scene.kind === "effect" ? "effect"
         : scene.kind === "saved" || scene.kind === "smart" ? scene.kind
         : scene.kind === "standard" || stops.length <= 1 ? "static" : "dynamic";
       const name = scene?.name || scene?.key || "";
-      this.f = { name: this.copy ? truncateName(`Copy Of ${name}`) : name };
-      this.title = !scene ? NEW_TITLES[kind] : this.kind === "speed" ? `${name} Speed` : `${this.copy ? "Copy Of" : "Change"} ${name}`;
+      this.f = { name };
+      this.title = mode === "new" ? NEW_TITLES[kind]
+        : mode === "add" ? `Add ${name}`
+        : `Change ${name}`;
+      this.saveLabel = mode === "add" ? "Add" : "Save";
       if (this.kind === "static" || this.kind === "dynamic") {
         this.f.colours = scene ? stops.slice(0, this.kind === "static" ? 1 : 9) : this.kind === "static" ? [defaultStaticColour()] : defaultDynamicStops();
+        // Preserve untouched off-step defaults; only overwrite inside the speed slider's oninput.
         this.f.speed = typeof scene?.speed === "number" ? Math.min(1, Math.max(0, scene.speed)) : DEFAULT_SPEED;
-        // The scene's own white point for white-only lamps, kept until the colour or brightness changes.
-        // Null lets Home Assistant work it out from the colours (and clears a saved one).
         this.ct = colorTempFromScene(scene);
+        if (!scene && this.kind === "static" && !this.hasColor && this.hasCt) {
+          const k = Math.min(this.ctMax, Math.max(this.ctMin, 2700));
+          this.ct = { kelvin: k, brightness: 75 };
+          this.f.colours[0] = { rgb: kelvinToRgb(k), brightness: 75 };
+        }
       }
       if (this.kind === "smart") {
         this.f.slots = scene ? smartSlotsFromScene(scene) : defaultSmartSlots();
         this.f.transition = typeof scene?.transition === "number" ? Math.max(0, Math.min(1800, Math.round(scene.transition))) : DEFAULT_SMART_TRANSITION;
       }
+      if (this.kind === "effect" && initialLib.length) this._initEffect();
+      this._initialSig = this._stateSignature();
+    }
+
+    _stateSignature() {
+      const { kind, f } = this;
+      if (kind === "static" || kind === "dynamic") {
+        return JSON.stringify({ name: f.name.trim(), colours: f.colours, speed: f.speed, ct: this.ct });
+      }
+      if (kind === "effect") {
+        return JSON.stringify({ name: f.name.trim(), base: f.base, bri: f.bri, speed: f.speed, fx: this.fx });
+      }
+      if (kind === "smart") {
+        return JSON.stringify({ name: f.name.trim(), slots: f.slots, transition: f.transition });
+      }
+      return JSON.stringify({ name: f.name.trim() });
     }
 
     async open() {
-      const { kind, f, scene: s } = this;
+      const { kind } = this;
       if (kind === "smart" || kind === "effect") {
-        try {
-          this.lib = (await this.hass.callWS({ type: `${DOMAIN}/library`, zone_id: this.zid }))?.scenes ?? [];
-        } catch (err) {
-          toast(errorText(err));
-          return;
+        if (!this._initialLib.length) {
+          try {
+            this.lib = (await this.hass.callWS({ type: `${DOMAIN}/library`, zone_id: this.zid }))?.scenes ?? [];
+          } catch (err) {
+            toast(errorText(err));
+            return;
+          }
         }
       }
       if (kind === "smart") {
@@ -3330,11 +3460,11 @@
         this.options = [...byKey.values()].map((sc) => [sc.key, sc.name || sc.key]);
       }
       if (kind === "effect") this._initEffect();
-      if (kind === "speed") f.speed = typeof s.speed === "number" ? Math.min(1, Math.max(0, s.speed)) : effectSpeedRange(s).def;
+      this._initialSig = this._stateSignature();
       this.body = mk("div");
-      const del = this.own && textButton("Delete", () => this.remove(), "var(--error-color, #db4437)");
+      const del = this.mode === "edit" && this.own && textButton("Delete", () => this.remove(), "var(--error-color, #db4437)");
       if (del) del.style.marginRight = "auto";
-      this.saveBtn = textButton("Save", () => this.save());
+      this.saveBtn = textButton(this.saveLabel, () => this.save());
       this.buttons = [del, textButton("Cancel", () => { this.sheet.close(); this.back?.(); }), this.saveBtn].filter(Boolean);
       const footer = document.createDocumentFragment();
       footer.append(...this.buttons);
@@ -3347,24 +3477,71 @@
     _initEffect() {
       const { f, scene: s } = this;
       this.bases = new Map();
-      for (const sc of this.lib) {
-        if (sc.kind !== "effect" || sc.source === "custom") continue;
+      this.presetsByBase = new Map();
+      const sourceList = [...this.lib, ...(Array.isArray(s?.presets) ? s.presets : [])];
+      const seenPresetKeys = new Set();
+      for (const sc of sourceList) {
+        if (sc?.kind !== "effect" || sc.source === "custom") continue;
         const base = sc.base || sc.key;
-        if (!this.bases.has(base) || (sc.preset || 1) === 1) this.bases.set(base, sc);
+        if (!this.bases.has(base) || (Number(sc.preset) || 1) === 1) this.bases.set(base, sc);
+        const pk = `${base}:${Number(sc.preset) || 1}`;
+        if (!seenPresetKeys.has(pk)) {
+          seenPresetKeys.add(pk);
+          if (!this.presetsByBase.has(base)) this.presetsByBase.set(base, []);
+          this.presetsByBase.get(base).push(sc);
+        }
+      }
+      for (const list of this.presetsByBase.values()) {
+        list.sort((a, b) => (Number(a.preset) || 1) - (Number(b.preset) || 1));
       }
       f.base = s?.base || [...this.bases.keys()][0];
-      const src = s ?? this.bases.get(f.base);
+      f.bri = 100;
+      this._applyEffectSource(s ?? this.bases.get(f.base));
+      f.speed = typeof s?.speed === "number" ? Math.min(1, Math.max(0, s.speed)) : this.range().def;
+    }
+
+    _applyEffectSource(src, fallbackRgb = [255, 170, 90]) {
+      const { f } = this;
       const ct = colorTempFromScene(src);
       const rgb = src?.rgb_colors?.[0];
       const xy = src?.xy_colors?.[0];
       const bri = Number(src?.brightness?.[0]);
+      const useWhite = Boolean(ct) || (!this.hasColor && this.hasCt);
+      const fallbackKelvin = f.base === "candle" ? 2000 : 2700;
+      const kelvin = ct
+        ? Math.min(this.ctMax, Math.max(this.ctMin, Math.round(ct.kelvin)))
+        : Math.min(this.ctMax, Math.max(this.ctMin, fallbackKelvin));
+      const nextRgb = Array.isArray(rgb) && rgb.length >= 3
+        ? rgb.map((c) => Math.max(0, Math.min(255, Math.round(Number(c) || 0))))
+        : (useWhite ? kelvinToRgb(kelvin) : [...fallbackRgb]);
       this.fx = {
-        white: Boolean(ct), kelvin: ct ? Math.min(CT_MAX_KELVIN, Math.max(CT_MIN_KELVIN, Math.round(ct.kelvin))) : 2700,
-        rgb: Array.isArray(rgb) && rgb.length >= 3 ? rgb.map((c) => Math.max(0, Math.min(255, Math.round(Number(c) || 0)))) : [255, 170, 90],
-        xy: !ct && Array.isArray(xy) && xy.length === 2 ? [xy[0], xy[1]] : null,
+        white: useWhite,
+        kelvin,
+        rgb: useWhite && ct ? kelvinToRgb(kelvin) : nextRgb,
+        xy: !useWhite && Array.isArray(xy) && xy.length === 2 ? [xy[0], xy[1]] : null,
       };
-      f.bri = Number.isFinite(bri) && bri >= 1 ? Math.min(100, Math.round(bri)) : 100;
-      f.speed = typeof s?.speed === "number" ? Math.min(1, Math.max(0, s.speed)) : this.range().def;
+      if (Number.isFinite(bri) && bri >= 1) f.bri = Math.min(100, Math.round(bri));
+    }
+
+    _effectPresets(base) {
+      const all = this.presetsByBase?.get(base) || [];
+      if (this.hasColor) return all;
+      return all.filter((p) => Boolean(colorTempFromScene(p)) || (base === "candle" && (Number(p.preset) || 1) === 1));
+    }
+
+    _isPresetActive(p) {
+      const fx = this.fx;
+      if (!fx) return false;
+      const pct = colorTempFromScene(p);
+      if (fx.white) {
+        if (pct) return Math.abs(Math.round(pct.kelvin) - fx.kelvin) <= 10;
+        return !this.hasColor && this.f.base === "candle" && (Number(p.preset) || 1) === 1;
+      }
+      const pxy = p?.xy_colors?.[0];
+      if (fx.xy && Array.isArray(pxy) && pxy.length === 2) {
+        return Math.abs(pxy[0] - fx.xy[0]) < 0.002 && Math.abs(pxy[1] - fx.xy[1]) < 0.002;
+      }
+      return false;
     }
 
     range() {
@@ -3410,7 +3587,7 @@
 
     sync() {
       for (const b of this.buttons) b.disabled = this.busy;
-      if (this.kind !== "speed" && !this.f.name.trim()) this.saveBtn.disabled = true;
+      if (!this.f.name.trim()) this.saveBtn.disabled = true;
     }
 
     render() {
@@ -3419,35 +3596,114 @@
       const slider = (value, oninput, min = 0) => mk("input", { type: "range", min, max: 100, step: 1, value, oninput: (e) => oninput(Number(e.target.value)) });
       const select = (items, value, onchange, className = "") => mk("select", { className, onchange: (e) => onchange(e.target.value) },
         ...items.map(([v, label]) => mk("option", { value: v, textContent: label, selected: v === value })));
-      const rows = [];
-      if (kind !== "speed") {
-        rows.push(row("Name", mk("input", { className: "grow", value: f.name, maxLength: 50, autocomplete: "off",
-          oninput: (e) => { f.name = e.target.value; this.saveBtn.disabled = this.busy || !f.name.trim(); } })));
-      }
+      const rows = [
+        row("Name", mk("input", { className: "grow", value: f.name, maxLength: 50, autocomplete: "off",
+          oninput: (e) => { f.name = e.target.value; this.saveBtn.disabled = this.busy || !f.name.trim(); } })),
+      ];
       if (kind === "static" || kind === "dynamic") {
-        rows.push(row(f.colours.length > 1 ? "Colours" : "Colour", ...f.colours.map((c, i) => mk("input", {
-          type: "color", value: hex(c.rgb), ariaLabel: `Colour ${i + 1}`,
-          oninput: (e) => { c.rgb = rgbOf(e.target.value); delete c.xy; this.ct = null; this.queuePreview(); },
-        }))));
+        const showColor = kind === "dynamic" || this.hasColor;
+        const colorInputs = showColor
+          ? f.colours.map((c, i) => mk("input", {
+            type: "color", value: hex(c.rgb), ariaLabel: `Colour ${i + 1}`,
+            oninput: (e) => { c.rgb = rgbOf(e.target.value); delete c.xy; this.ct = null; this.queuePreview(); },
+          }))
+          : [];
+        if (showColor) rows.push(row(f.colours.length > 1 ? "Colours" : "Colour", ...colorInputs));
         rows.push(kind === "static"
-          ? row("Brightness", slider(f.colours[0].brightness, (v) => { f.colours[0].brightness = v; this.ct = null; this.queuePreview(); }, 1))
-          : row("Speed", slider(Math.round(f.speed * 100), (v) => { f.speed = v / 100; })));
+          ? row("Brightness", slider(f.colours[0].brightness, (v) => {
+            f.colours[0].brightness = v;
+            if (this.ct) this.ct = { kelvin: this.ct.kelvin, brightness: v };
+            this.queuePreview();
+          }, 1))
+          : row("Speed", mk("input", {
+            type: "range", min: 1, max: 12, step: 1, value: nearestDynamicSpeedStep(f.speed), ariaLabel: "Speed",
+            oninput: (e) => { f.speed = dynamicSpeedFromStep(Number(e.target.value)); },
+          })));
+        if (kind === "static" && this.hasCt) {
+          const initialK = Math.min(this.ctMax, Math.max(this.ctMin, Math.round(this.ct?.kelvin ?? 2700)));
+          const readout = mk("span", { textContent: `${initialK} K` });
+          rows.push(row(
+            "White",
+            mk("input", {
+              type: "range", min: this.ctMin, max: this.ctMax, step: 100, value: initialK, ariaLabel: "White Temperature",
+              oninput: (e) => {
+                const k = Number(e.target.value);
+                this.ct = { kelvin: k, brightness: f.colours[0].brightness };
+                f.colours[0].rgb = kelvinToRgb(k);
+                delete f.colours[0].xy;
+                if (colorInputs[0]) colorInputs[0].value = hex(f.colours[0].rgb);
+                readout.textContent = `${k} K`;
+                this.queuePreview();
+              },
+            }),
+            readout,
+          ));
+        }
       }
       if (kind === "effect") {
         const fx = this.fx;
-        rows.push(row("Effect", select([...this.bases].map(([base, sc]) => [base, sc.name || base]), f.base, (base) => {
-          f.base = base;
-          f.speed = this.range().def;
-          if (!this.scene) f.bri = Number(this.bases.get(base)?.brightness?.[0]) || 100;
-          this.render();
-          this.queuePreview();
-        }, "grow")));
-        rows.push(row("Colour", mk("input", {
-          type: "color", value: hex(fx.white ? kelvinToRgb(fx.kelvin) : fx.rgb), ariaLabel: "Colour",
-          oninput: (e) => { Object.assign(fx, { white: false, xy: null, rgb: rgbOf(e.target.value) }); this.queuePreview(); },
-        })));
-      }
-      if (kind === "effect" || kind === "speed") {
+        if (!this.scene || this.scene.source === "custom") {
+          rows.push(row("Effect", select([...this.bases].map(([base, sc]) => [base, sc.name || base]), f.base, (base) => {
+            f.base = base;
+            f.speed = this.range().def;
+            if (!this.scene) {
+              f.bri = 100;
+              this._applyEffectSource(this.bases.get(base));
+            }
+            this.render();
+            this.queuePreview();
+          }, "grow")));
+        }
+        const presets = this._effectPresets(f.base);
+        const presetButtons = presets.map((p) => {
+          const btn = mk("button", {
+            type: "button",
+            className: "chip",
+            textContent: p.chip_name || p.name || "Default",
+            onclick: () => {
+              this._applyEffectSource(p, this.fx.rgb);
+              this.render();
+              this.queuePreview();
+            },
+          });
+          btn.setAttribute("aria-pressed", String(this._isPresetActive(p)));
+          return btn;
+        });
+        if (presetButtons.length) {
+          rows.push(mk("div", { className: "r" }, mk("span", { textContent: "Presets" }), mk("div", { className: "presets" }, ...presetButtons)));
+        }
+        const syncPresetActive = () => presetButtons.forEach((btn, i) => btn.setAttribute("aria-pressed", String(this._isPresetActive(presets[i]))));
+        let colorInput = null;
+        if (this.hasColor) {
+          colorInput = mk("input", {
+            type: "color", value: hex(fx.white ? kelvinToRgb(fx.kelvin) : fx.rgb), ariaLabel: "Colour",
+            oninput: (e) => {
+              Object.assign(fx, { white: false, xy: null, rgb: rgbOf(e.target.value) });
+              syncPresetActive();
+              this.queuePreview();
+            },
+          });
+          rows.push(row("Colour", colorInput));
+        }
+        if (this.hasCt) {
+          const initialK = Math.min(this.ctMax, Math.max(this.ctMin, Math.round(fx.kelvin ?? 2700)));
+          const readout = mk("span", { textContent: `${initialK} K` });
+          rows.push(row(
+            "White",
+            mk("input", {
+              type: "range", min: this.ctMin, max: this.ctMax, step: 100, value: initialK, ariaLabel: "White Temperature",
+              oninput: (e) => {
+                const k = Number(e.target.value);
+                Object.assign(fx, { white: true, kelvin: k, xy: null, rgb: kelvinToRgb(k) });
+                if (colorInput) colorInput.value = hex(fx.rgb);
+                readout.textContent = `${k} K`;
+                syncPresetActive();
+                this.queuePreview();
+              },
+            }),
+            readout,
+          ));
+        }
         const range = this.range();
         rows.push(row("Speed", slider(speedToSliderPct(f.speed, range), (pct) => { f.speed = sliderPctToSpeed(pct, range); this.queuePreview(); })));
       }
@@ -3459,6 +3715,14 @@
       if (kind === "smart") this._renderSlots(rows, select);
       this.body.replaceChildren(mk("style", { textContent: EDITOR_CSS }), mk("div", { className: "f" }, ...rows));
       this.sync();
+    }
+
+    _preparedSlots() {
+      const { f } = this;
+      const nominal = (slot) => (slot.kind === "time" ? slot.hour * 60 + slot.minute : (slot.kind === "sunrise" ? 360 : 1080) + slot.offset_minutes);
+      const slots = f.slots.map(normalizeSmartSlot).sort((a, b) => nominal(a) - nominal(b));
+      const gap = smartFixedMinGapSeconds(slots);
+      return { slots, transition: gap == null ? f.transition : Math.min(f.transition, Math.max(0, gap - 1)) };
     }
 
     _renderSlots(rows, select) {
@@ -3495,33 +3759,58 @@
     }
 
     save() {
-      const { f, kind, scene: s, zid } = this;
-      const common = { zone_id: zid, name: f.name.trim() };
-      const replaces = this.copy ? { replaces: s.key } : {};
+      const { f, kind, scene: s, zid, mode } = this;
+      const name = f.name.trim();
+      const common = { zone_id: zid, name };
+      if (isBuiltinScene(s) && (mode === "add" || mode === "edit")) {
+        const msg = { type: `${DOMAIN}/save_zone_scene`, zone_id: zid, scene_key: s.key, name };
+        if (kind === "static" || kind === "dynamic") {
+          msg.colors = f.colours.map(cloneColourStop);
+          msg.color_temperature = cloneColorTemp(this.ct);
+          msg.speed = kind === "static" ? DEFAULT_SPEED : f.speed;
+          return this.send(msg, true);
+        }
+        if (kind === "effect") {
+          const live = activeZoneScene(this.hass, zid, this.selectEntityId)?.key === s.key;
+          const apply = mode === "edit" && this.hasLights && live && !this.previewed;
+          Object.assign(msg, {
+            speed: f.speed,
+            brightness: f.bri,
+            ...this.colourPayload(),
+            ...(mode === "edit" ? { apply } : {}),
+          });
+          return this.send(msg, !apply);
+        }
+        if (kind === "smart") {
+          Object.assign(msg, this._preparedSlots());
+          return this.send(msg, false);
+        }
+      }
+      const addToZone = mode === "add" && s?.source === "custom";
+      if (addToZone && this._stateSignature() === this._initialSig) {
+        const nextKeys = [...new Set([...roomSceneKeys(zid), s.key])];
+        return this.send({ type: `${DOMAIN}/set_zone_scenes`, zone_id: zid, scenes: nextKeys }, kind !== "smart", s.key);
+      }
+      const addFlag = addToZone ? { add_to_zone: true } : {};
       if (kind === "static" || kind === "dynamic") {
         return this.send({
           type: `${DOMAIN}/save_palette`, ...common, colors: f.colours.map(cloneColourStop), color_temperature: cloneColorTemp(this.ct),
-          speed: kind === "static" ? DEFAULT_SPEED : f.speed, ...(this.own ? { palette_id: s.key } : {}), ...replaces,
+          speed: kind === "static" ? DEFAULT_SPEED : f.speed, ...(this.own ? { palette_id: s.key } : {}), ...addFlag,
         }, true);
       }
       if (kind === "smart") {
-        const nominal = (slot) => (slot.kind === "time" ? slot.hour * 60 + slot.minute : (slot.kind === "sunrise" ? 360 : 1080) + slot.offset_minutes);
-        const slots = f.slots.map(normalizeSmartSlot).sort((a, b) => nominal(a) - nominal(b));
-        const gap = smartFixedMinGapSeconds(slots);
+        const { slots, transition } = this._preparedSlots();
         return this.send({
-          type: `${DOMAIN}/save_smart_scene`, ...common, slots, transition: gap == null ? f.transition : Math.min(f.transition, Math.max(0, gap - 1)),
-          ...(this.own ? { scene_key: s.key } : {}), ...replaces,
+          type: `${DOMAIN}/save_smart_scene`, ...common, slots, transition,
+          ...(this.own ? { scene_key: s.key } : {}), ...addFlag,
         });
       }
       if (kind === "saved") return this.send({ type: `${DOMAIN}/save_captured_scene`, ...common, ...(s ? { scene_key: s.key } : {}) });
-      if (kind === "speed") {
-        const live = activeZoneScene(this.hass, zid, this.selectEntityId)?.key === s.key;
-        return this.send({ type: `${DOMAIN}/save_effect_settings`, zone_id: zid, effect_key: s.key, speed: f.speed, apply: this.hasLights && live });
-      }
+      const liveCustomEdit = mode === "edit" && !this.previewed && activeZoneScene(this.hass, zid, this.selectEntityId)?.key === s?.key;
       return this.send({
         type: `${DOMAIN}/save_custom_effect`, ...common, ...(s ? { effect_key: s.key } : {}), base: f.base, brightness: f.bri, speed: f.speed,
-        ...this.colourPayload(),
-      }, true);
+        ...this.colourPayload(), ...addFlag,
+      }, !liveCustomEdit);
     }
 
     async remove() {
@@ -3533,16 +3822,17 @@
     }
 
     // Sends one command. On a failure the editor stays open and the message goes to a toast.
-    async send(msg, startScene = false) {
+    async send(msg, startScene = false, explicitKey = null) {
       if (this.busy) return;
       this.busy = true;
       clearTimeout(this.timer);
       this.sync();
       try {
         const res = await this.hass.callWS(msg);
-        if (startScene && this.previewed) {
-          await this.endPreview(false);
-          await this.start(res?.palette_id ?? res?.effect_key ?? this.scene?.key, msg.name);
+        if (startScene && this.hasLights) {
+          if (this.previewed) await this.endPreview(false);
+          const targetKey = explicitKey ?? res?.scene_key ?? res?.palette_id ?? res?.effect_key ?? this.scene?.key;
+          if (targetKey) await this.start(targetKey, msg.name ?? this.f.name.trim());
         }
         this.sheet.close();
       } catch (err) {
@@ -3552,7 +3842,7 @@
       }
     }
 
-    // After saving while previewing, the scene keeps running on the lights.
+    // After saving or adding a scene, start it deterministically on the room's lights.
     async start(key, name) {
       const entityId = (await waitForZoneScene(this.zid, key, 1500))?.scene_entity_id;
       try {
@@ -5159,7 +5449,10 @@
   // tests/js/test_frontend.js sets this before loading the script, to reach its helpers.
   if (globalThis.__scenicZhaTest) {
     Object.assign(globalThis.__scenicZhaTest, {
-      rgbToHsv, hsvToRgb, shownColour, sceneLook, effectStops, controlWidgetKind, SceneEditor, ScenicZhaStrategy, createSceneAdder,
+      rgbToHsv, hsvToRgb, shownColour, sceneLook, effectStops, controlWidgetKind, SceneEditor, ScenicZhaStrategy,
+      DYNAMIC_SPEED_STEPS, DEFAULT_SPEED, nearestDynamicSpeedStep, dynamicSpeedFromStep,
+      groupLibraryScenes, subCategoriesForSplit, matchesSubCategory, isBuiltinScene, editSceneLabel,
+      librarySceneSubtitle, matchesLibrarySearch,
       createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, roomForLight, roomAutomationsFor, applyEntityOrder, sceneOrder, sortable, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
     });
   }

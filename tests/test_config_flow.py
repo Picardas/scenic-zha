@@ -116,6 +116,30 @@ async def test_light_correction(hass: HomeAssistant, loaded: MockConfigEntry) ->
         assert loaded.options[CONF_CORRECTIONS] == {}
 
 
+async def test_light_correction_caps_wide_range_lamp(
+    hass: HomeAssistant, loaded: MockConfigEntry
+) -> None:
+    wide = lamp(3, LampKind.COLOR_TEMP, signify=True, min_mireds=50, max_mireds=1000)
+    hass.states.async_set("light.lamp_03", "on", {"friendly_name": "LTA015"})
+    with patch(
+        f"{INTEGRATION}.config_flow.async_color_temperature_lights",
+        return_value={"light.lamp_03": wide},
+    ):
+        result = await _menu(hass, loaded, "light_correction")
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"light": "light.lamp_03"}
+        )
+        assert result["description_placeholders"] == {
+            "light": "LTA015",
+            "min": "2001",
+            "max": "3333",
+        }
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"warmest_white": 1500}
+        )
+        assert result["errors"] == {"warmest_white": "invalid_warmest_white"}
+
+
 async def test_light_correction_without_colour_temperature_lights(
     hass: HomeAssistant, empty_entry: MockConfigEntry
 ) -> None:

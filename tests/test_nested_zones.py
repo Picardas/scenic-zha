@@ -20,7 +20,7 @@ from custom_components.scenic_zha.const import (
     SIGNAL_ZONE_CLEARED,
 )
 from custom_components.scenic_zha.manager import STORE_KEY_ZONES, ScenicZhaManager
-from custom_components.scenic_zha.models import Lamp, LampKind
+from custom_components.scenic_zha.models import Lamp, LampKind, StandardSceneSettings
 
 from .common import FakeTransport, capture_signal, lamp, stored_data
 from .conftest import GROUP, ZONE_ID
@@ -220,3 +220,19 @@ async def test_pausing_the_whole_house_pauses_its_rooms(
     assert [manager.is_paused(zone_id) for zone_id in ZONES] == [True] * 3
     await manager.async_set_playing(ZONE_ID, playing=True)
     assert [manager.zone_record(zone_id).dynamic for zone_id in ZONES] == [True] * 3
+
+
+async def test_smart_scene_mismatch_when_slot_scene_customized(
+    hass: HomeAssistant, loaded: MockConfigEntry
+) -> None:
+    """A room with a customized slot scene does not match the umbrella's smart scene."""
+    manager = loaded.runtime_data
+    whole = manager.zones[ZONE_ID]
+    room = manager.zones[ROOMS[0]]
+    assert manager._zone_scene_matches(whole, room, "natural_light") is True
+
+    room.standard_settings["relax"] = StandardSceneSettings(brightness=15.0)
+    assert manager._zone_scene_matches(whole, room, "natural_light") is False
+
+    whole.standard_settings["relax"] = StandardSceneSettings(brightness=15.0)
+    assert manager._zone_scene_matches(whole, room, "natural_light") is True

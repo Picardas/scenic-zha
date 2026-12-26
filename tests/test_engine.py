@@ -519,21 +519,62 @@ def test_cache_state_round_trips_and_saves() -> None:
 
 
 @pytest.mark.parametrize(
-    ("mireds", "shown_max", "expected"),
+    ("mireds", "max_mireds", "shown_max", "expected"),
     [
         # a GLEDOPTO controller whose warmest setting (495 mired) shows as 2237 K
-        (447, 1_000_000 / 2237, 495),
-        (370, 1_000_000 / 2237, 393),
-        (346, 1_000_000 / 2237, 361),
-        (500, 1_000_000 / 2237, 495),
-        (300, 1_000_000 / 2237, 300),
-        (233, 1_000_000 / 2237, 233),
+        (447, 495, 1_000_000 / 2237, 495),
+        (370, 495, 1_000_000 / 2237, 393),
+        (346, 495, 1_000_000 / 2237, 361),
+        (500, 495, 1_000_000 / 2237, 495),
+        (300, 495, 1_000_000 / 2237, 300),
+        (233, 495, 1_000_000 / 2237, 233),
         # shown_max at or below the pivot clamps without dividing by zero
-        (500, 300, 495),
+        (500, 495, 300, 495),
+        # extended-range lamp (max_mireds=1000) caps stretch ceiling at 500 mired
+        (447, 1000, 1_000_000 / 2237, 500),
+        (500, 1000, 1_000_000 / 2237, 500),
+        (370, 1000, 1_000_000 / 2237, 395),
+        (346, 1000, 1_000_000 / 2237, 363),
+        # explicit >500 mired bypasses warm-stretch and clamps only to max_mireds
+        (1000, 1000, 1_000_000 / 2237, 1000),
+        (1000, 500, 1_000_000 / 2237, 500),
+        (1000, 495, 1_000_000 / 2237, 495),
     ],
 )
-def test_corrected_mireds(mireds: int, shown_max: float, expected: int) -> None:
-    assert corrected_mireds(mireds, 495, shown_max) == expected
+def test_corrected_mireds(mireds: int, max_mireds: int, shown_max: float, expected: int) -> None:
+    assert corrected_mireds(mireds, max_mireds, shown_max) == expected
+
+
+async def test_wide_range_color_temp_uses_store_scene_not_fill_xy() -> None:
+    transport, cache, engine = make_engine()
+    setter = Setter(transport)
+    wide = lamp(1, LampKind.COLOR_TEMP, signify=True, min_mireds=50, max_mireds=1000)
+
+    for mireds in (1000, 50):
+        transport.requests.clear()
+        setter.calls.clear()
+        content = StaticSceneContent(level=128, mireds=mireds)
+        await engine.async_recall(ZONE, 0x20, [(wide, content)], setter)
+        assert transport.requests == [
+            (wide.ieee, CMD_ENHANCED_ADD_SCENE, add_empty_scene_payload(GROUP, 0x20, 4)),
+            (wide.ieee, CMD_STORE_SCENE, store_scene_payload(GROUP, 0x20)),
+        ]
+        assert setter.calls == [(wide.ieee, content, 0, 1)]
+        assert cache.stored(wide.ieee, GROUP, 0x20) == replace(content, stored_state=True)
+
+    transport.requests.clear()
+    setter.calls.clear()
+    classic = StaticSceneContent(level=128, mireds=500)
+    await engine.async_recall(ZONE, 0x21, [(wide, classic)], setter)
+    assert transport.requests == [
+        (
+            wide.ieee,
+            CMD_ENHANCED_ADD_SCENE,
+            add_static_scene_payload(GROUP, 0x21, classic, 4, fill_xy=True),
+        )
+    ]
+    assert setter.calls == []
+    assert cache.stored(wide.ieee, GROUP, 0x21) == classic
 
 
 async def test_hue_lamps_store_the_standard_scene_silently_then_recall_it() -> None:
