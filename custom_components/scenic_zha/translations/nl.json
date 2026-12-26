@@ -27,7 +27,8 @@
         "menu_options": {
           "edit_default_scenes": "Standaardscènes bewerken",
           "reset_room": "Een kamer herstellen",
-          "reset_default_scenes": "Herstellen naar app-standaarden"
+          "reset_default_scenes": "Herstellen naar app-standaarden",
+          "init": "Terug"
         }
       },
       "edit_default_scenes": {
@@ -116,6 +117,7 @@
       "not_loaded": "De integratie draait niet.",
       "no_color_temperature_lights": "Er zijn geen ZHA-lampen met kleurtemperatuur.",
       "no_matched_rooms": "Geen enkele kamer heeft meer dan één lamp.",
+      "no_rooms": "Er zijn geen kamers.",
       "room_gone": "Deze kamer bestaat niet meer."
     }
   },

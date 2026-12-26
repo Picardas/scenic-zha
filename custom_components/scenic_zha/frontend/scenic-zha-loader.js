@@ -12,20 +12,49 @@ const STRATEGY_TAG = "ll-strategy-dashboard-scenic-zha";
 const WAITS = [1, 2, 4, 8, 15, 30, 30, 30, 30, 30, 30, 30, 30];
 
 // scenic-zha.js beside this file, with this file's version.
+const loaderUrl = new URL(import.meta.url);
 const script = new URL("scenic-zha.js", import.meta.url);
-script.search = new URL(import.meta.url).search;
+script.search = loaderUrl.search;
+const version = loaderUrl.searchParams.get("v") || null;
 
 let tries = 0;
 let loading = false;
 let loaded = false;
 let waiting = null;
 let markReady;
-const ready = new Promise((resolve) => {
-  markReady = resolve;
-});
+let settled = false;
+let ready;
+function resetReady() {
+  settled = false;
+  ready = new Promise((resolve) => {
+    markReady = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+  });
+}
+resetReady();
+
+function notifyReloadNeeded() {
+  document.querySelector("home-assistant")?.dispatchEvent(
+    new CustomEvent("hass-notification", {
+      detail: { message: "Scenic-ZHA was updated. Reload the page to use the new version." },
+      bubbles: true,
+      composed: true,
+    }),
+  );
+}
 
 function done() {
   loaded = true;
+  if (version) {
+    if (window.__scenicZhaVersion && window.__scenicZhaVersion !== version) {
+      notifyReloadNeeded();
+    } else {
+      window.__scenicZhaVersion = version;
+    }
+  }
   window.removeEventListener("online", tryNow);
   document.removeEventListener("visibilitychange", tryNow);
   markReady();
@@ -39,6 +68,7 @@ async function load() {
     done();
     return;
   }
+  if (settled && !loaded) resetReady();
   loading = true;
   // A page remembers a script that failed and won't ask for it again, so
   // each try after the first asks for it at its own address.
@@ -50,7 +80,12 @@ async function load() {
     done();
   } catch (err) {
     console.warn(`Scenic-ZHA: couldn't load its dashboard script (try ${tries})`, err);
-    if (tries <= WAITS.length) waiting = setTimeout(load, WAITS[tries - 1] * 1000);
+    if (tries <= WAITS.length) {
+      waiting = setTimeout(load, WAITS[tries - 1] * 1000);
+    } else {
+      // Stop hanging on an infinite spinner; online/visibilitychange can still retry later.
+      markReady();
+    }
   } finally {
     loading = false;
   }
@@ -71,10 +106,26 @@ if (!customElements.get(STRATEGY_TAG)) {
       static registryDependencies = [];
 
       static async generate(config, hass) {
-        // Waits on ready if all retries failed until online/visibilitychange succeeds.
         if (!window.__scenicZhaStrategy) {
           if (!loaded) load();
           await ready;
+        }
+        if (!window.__scenicZhaStrategy) {
+          return {
+            views: [{
+              title: "Lights",
+              path: "lights",
+              icon: "mdi:lamps",
+              cards: [{
+                type: "markdown",
+                title: "Scenic-ZHA couldn't load",
+                content: "The dashboard script could not be loaded after multiple attempts. Check your connection and reload the page.",
+              }],
+            }],
+          };
+        }
+        if (version && window.__scenicZhaVersion && window.__scenicZhaVersion !== version) {
+          notifyReloadNeeded();
         }
         const latest = document.querySelector("home-assistant")?.hass || hass;
         return window.__scenicZhaStrategy.generate(config, latest);

@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
 from homeassistant.components.lovelace.const import LOVELACE_DATA
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
@@ -1015,7 +1016,7 @@ async def test_claim_and_add_lights_dashboard(hass: HomeAssistant, loaded: MockC
     flow = await hass.config_entries.options.async_configure(
         flow["flow_id"], {"next_step_id": "confirm_add_dashboard"}
     )
-    assert flow["step_id"] == "init"
+    assert flow["type"] is FlowResultType.CREATE_ENTRY
     assert loaded.runtime_data.dashboard_added is False
     assert _last_result(call_ws(hass, dashboard.websocket_config))["add_dashboard"] is True
 

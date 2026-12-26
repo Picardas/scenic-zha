@@ -7,9 +7,7 @@ from unittest.mock import patch
 
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import (
-    FlowResultType,
-)
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.exceptions import HomeAssistantError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
@@ -94,16 +92,20 @@ async def test_light_correction(hass: HomeAssistant, loaded: MockConfigEntry) ->
             "min": "2021",
             "max": "3333",
         }
-        for kelvin in (0, 2020, 3334):
-            result = await hass.config_entries.options.async_configure(
-                result["flow_id"], {"warmest_white": kelvin}
-            )
-            assert result["errors"] == {"warmest_white": "invalid_warmest_white"}
+        selector = schema_field(result, "warmest_white")
+        assert selector.config["min"] == 2021
+        assert selector.config["max"] == 3333
+        for kelvin in (0, 2020, 2020.4, 3333.6, 3334):
+            with pytest.raises(InvalidData):
+                await hass.config_entries.options.async_configure(
+                    result["flow_id"], {"warmest_white": kelvin}
+                )
         result = await hass.config_entries.options.async_configure(
-            result["flow_id"], {"warmest_white": 2237.0}
+            result["flow_id"], {"warmest_white": 2021.4}
         )
-        assert result["step_id"] == "init"
-        assert loaded.options[CONF_CORRECTIONS] == {controller.ieee: 2237}
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["data"] == dict(loaded.options)
+        assert loaded.options[CONF_CORRECTIONS] == {controller.ieee: 2021}
         await hass.async_block_till_done()
 
         # the current correction is shown, and an empty value clears it
@@ -111,9 +113,10 @@ async def test_light_correction(hass: HomeAssistant, loaded: MockConfigEntry) ->
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], {"light": "light.lamp_03"}
         )
-        assert get_schema_suggested_value(result["data_schema"].schema, "warmest_white") == 2237
+        assert get_schema_suggested_value(result["data_schema"].schema, "warmest_white") == 2021
         result = await hass.config_entries.options.async_configure(result["flow_id"], {})
-        assert result["step_id"] == "init"
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["data"] == dict(loaded.options)
         assert loaded.options[CONF_CORRECTIONS] == {}
 
 
@@ -135,10 +138,31 @@ async def test_light_correction_caps_wide_range_lamp(
             "min": "2001",
             "max": "3333",
         }
-        result = await hass.config_entries.options.async_configure(
-            result["flow_id"], {"warmest_white": 1500}
-        )
-        assert result["errors"] == {"warmest_white": "invalid_warmest_white"}
+        with pytest.raises(InvalidData):
+            await hass.config_entries.options.async_configure(
+                result["flow_id"], {"warmest_white": 1500}
+            )
+
+
+async def test_light_correction_filters_cool_only_lights(
+    hass: HomeAssistant, loaded: MockConfigEntry
+) -> None:
+    cool = lamp(3, LampKind.COLOR_TEMP, signify=False, max_mireds=300)
+    warm = lamp(4, LampKind.COLOR_TEMP, signify=False, max_mireds=495)
+    with patch(
+        f"{INTEGRATION}.config_flow.async_color_temperature_lights",
+        return_value={"light.lamp_03": cool},
+    ):
+        result = await _menu(hass, loaded, "light_correction")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_color_temperature_lights"
+
+    with patch(
+        f"{INTEGRATION}.config_flow.async_color_temperature_lights",
+        return_value={"light.lamp_03": cool, "light.lamp_04": warm},
+    ):
+        result = await _menu(hass, loaded, "light_correction")
+    assert schema_field(result, "light").config["include_entities"] == ["light.lamp_04"]
 
 
 async def test_light_correction_without_colour_temperature_lights(
@@ -148,6 +172,25 @@ async def test_light_correction_without_colour_temperature_lights(
         result = await _menu(hass, empty_entry, "light_correction")
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_color_temperature_lights"
+
+
+async def test_reset_room_without_zones_aborts(
+    hass: HomeAssistant, empty_entry: MockConfigEntry
+) -> None:
+    result = await _menu(hass, empty_entry, "default_scenes")
+    result = await _flow_steps(result, hass, {"next_step_id": "reset_room"})
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_rooms"
+
+
+async def test_options_substep_aborts_when_unloaded_mid_flow(
+    hass: HomeAssistant, loaded: MockConfigEntry
+) -> None:
+    result = await _menu(hass, loaded, "default_scenes")
+    assert await hass.config_entries.async_unload(loaded.entry_id)
+    result = await _flow_steps(result, hass, {"next_step_id": "reset_room"})
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_loaded"
 
 
 @pytest.mark.parametrize("language", ["en", "nl"])
@@ -179,7 +222,12 @@ async def test_default_scenes_config_flow_and_reset(
 ) -> None:
     manager = loaded.runtime_data
     result = await _menu(hass, loaded, "default_scenes")
-    assert result["menu_options"] == ["edit_default_scenes", "reset_room", "reset_default_scenes"]
+    assert result["menu_options"] == [
+        "edit_default_scenes",
+        "reset_room",
+        "reset_default_scenes",
+        "init",
+    ]
 
     # Submit saves, keeping the order added, and returns to the menu
     result = await _flow_steps(result, hass, {"next_step_id": "edit_default_scenes"})
@@ -208,6 +256,11 @@ async def test_default_scenes_config_flow_and_reset(
     assert result["step_id"] == "default_scenes"
     assert CONF_DEFAULT_SCENES not in loaded.options
     assert manager.default_zone_scenes() == list(DEFAULT_ZONE_SCENES)
+
+    # Back returns to the top-level options menu
+    result = await _flow_steps(result, hass, {"next_step_id": "init"})
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "init"
 
 
 async def test_matched_lights(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
@@ -238,8 +291,8 @@ async def test_matched_lights(hass: HomeAssistant, loaded: MockConfigEntry) -> N
         "light.lamp_04",
     ]
     result = await _flow_steps(result, hass, {"lights": ["light.lamp_01", "light.lamp_02"]})
-    assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "init"
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == dict(loaded.options)
     cluster = [lamp(1).ieee, lamp(2).ieee]
     assert manager.zones[ZONE_ID].clusters == [cluster]
 
@@ -251,7 +304,8 @@ async def test_matched_lights(hass: HomeAssistant, loaded: MockConfigEntry) -> N
         "light.lamp_02",
     ]
     result = await _flow_steps(result, hass, {"lights": []})
-    assert result["step_id"] == "init"
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == dict(loaded.options)
     assert manager.zones[ZONE_ID].clusters == []
 
     # a room removed while the flow is open ends it
@@ -301,7 +355,8 @@ async def test_home_assistant_options(hass: HomeAssistant, loaded: MockConfigEnt
             CONF_SCENE_IMAGES_PATH: "/local/scenic_zha/scenes/",
         },
     )
-    assert result["step_id"] == "init"
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == dict(loaded.options)
     assert loaded.options[CONF_RECOLOUR_LIGHT_CARDS] is True
     assert loaded.options[CONF_REDIRECT_OVERVIEW_LIGHTS] is True
     assert loaded.options[CONF_AUTOMATIONS_LABEL] == "scenic_zha"
@@ -329,7 +384,8 @@ async def test_home_assistant_options(hass: HomeAssistant, loaded: MockConfigEnt
         hass,
         {CONF_RECOLOUR_LIGHT_CARDS: False, CONF_REDIRECT_OVERVIEW_LIGHTS: False},
     )
-    assert result["step_id"] == "init"
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == dict(loaded.options)
     assert CONF_RECOLOUR_LIGHT_CARDS not in loaded.options
     assert CONF_REDIRECT_OVERVIEW_LIGHTS not in loaded.options
     assert CONF_AUTOMATIONS_LABEL not in loaded.options

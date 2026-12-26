@@ -27,7 +27,8 @@
         "menu_options": {
           "edit_default_scenes": "Edit Default Scenes",
           "reset_room": "Reset a Room",
-          "reset_default_scenes": "Reset to App Defaults"
+          "reset_default_scenes": "Reset to App Defaults",
+          "init": "Back"
         }
       },
       "edit_default_scenes": {
@@ -116,6 +117,7 @@
       "not_loaded": "The integration is not running.",
       "no_color_temperature_lights": "There are no ZHA lights with colour temperature.",
       "no_matched_rooms": "No room has more than one light.",
+      "no_rooms": "There are no rooms.",
       "room_gone": "This room no longer exists."
     }
   },
