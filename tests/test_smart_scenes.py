@@ -1,6 +1,5 @@
 """Smart scenes: activation, slot transitions, mutual stop, tracking, restore and teardown."""
 
-from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
@@ -17,7 +16,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -43,35 +41,9 @@ from .common import (
     FakeTransport,
     capture_signal,
     lamp,
-    palette,
     stored_data,
 )
 from .conftest import ZONE_ID
-
-
-@pytest.fixture
-def smart_entry(make_entry: Callable[..., MockConfigEntry]) -> MockConfigEntry:
-    """Entry with smart scenes enabled and no standard scenes individually offered."""
-    return make_entry(
-        smart_scenes=["natural_light", "golden_hours"],
-        standard_scenes=["relax"],
-        effects=["candle"],
-        palettes=["custom:a"],
-    )
-
-
-@pytest.fixture
-async def smart_loaded(
-    hass: HomeAssistant,
-    smart_entry: MockConfigEntry,
-    zha: None,
-    group_device: dr.DeviceEntry,
-) -> MockConfigEntry:
-    """Set up smart_entry in UTC with deterministic astral times and mocked light services."""
-    assert await hass.config_entries.async_setup(smart_entry.entry_id)
-    smart_entry.runtime_data.async_update_palettes([palette("custom:a")])
-    await hass.async_block_till_done()
-    return smart_entry
 
 
 async def test_smart_scene_activation_order_signal_and_select_attribute(

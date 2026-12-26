@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from pathlib import Path
+import shutil
 from typing import Any
 from unittest.mock import patch
 
@@ -55,7 +57,10 @@ TAP_DIAL_SCENES = {f"button_{n}": f"scene.zone_group_palette_{n}" for n in (1, 2
 
 @pytest.fixture
 def tap_dial(hass: HomeAssistant, device_registry: dr.DeviceRegistry) -> Generator[str]:
-    """Register a Tap Dial paired to ZHA and return its device id."""
+    """Copy tap_dial.yaml, register a Tap Dial paired to ZHA, and return its device id."""
+    target = Path(hass.config.path("blueprints", "automation", TAP_DIAL_PATH))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(AUTO_BP_DIR / "tap_dial.yaml", target)
     hass.config.components.add("zha")
     zha_entry = MockConfigEntry(domain="zha", state=ConfigEntryState.LOADED)
     zha_entry.add_to_hass(hass)
@@ -360,6 +365,14 @@ async def test_hue_dimmer_blueprint_cycles_and_resets_after_off(hass: HomeAssist
     await _fire_dimmer(hass, "on_short_release")
     assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Natural light"
 
+    # Missing light_entity_id and unknown select state still start at index 0 and cycle.
+    hass.states.async_set(DIMMER_SELECT, STATE_UNKNOWN, {"options": DIMMER_OPTIONS})
+    await _fire_dimmer(hass, "on_short_release")
+    assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Natural light"
+    hass.states.async_set(DIMMER_SELECT, "Natural light", {"options": DIMMER_OPTIONS})
+    await _fire_dimmer(hass, "on_short_release")
+    assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Nature's colours"
+
 
 async def test_hue_dimmer_blueprint_ignores_off_and_dim_buttons(hass: HomeAssistant) -> None:
     """Off and Up/Down presses do not trigger HA light calls (left for ZHA hardware binding)."""
@@ -385,21 +398,6 @@ async def test_hue_dimmer_blueprint_ignores_off_and_dim_buttons(hass: HomeAssist
     assert calls["activate_scene"] == []
     assert calls["on"] == []
     assert calls["off"] == []
-
-
-async def test_hue_dimmer_blueprint_missing_light_attr_cycles_all_options(
-    hass: HomeAssistant,
-) -> None:
-    """Empty 1st press falls back to all room options, and missing light_entity_id still cycles."""
-    calls = await _setup_dimmer_automation(hass)
-    hass.states.async_set(DIMMER_SELECT, STATE_UNKNOWN, {"options": DIMMER_OPTIONS})
-
-    await _fire_dimmer(hass, "on_short_release")
-    assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Natural light"
-
-    hass.states.async_set(DIMMER_SELECT, "Natural light", {"options": DIMMER_OPTIONS})
-    await _fire_dimmer(hass, "on_short_release")
-    assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Nature's colours"
 
 
 async def test_hue_dimmer_blueprint_progressive_library_slots_schema_and_cycling(

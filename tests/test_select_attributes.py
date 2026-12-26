@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from unittest.mock import patch
 
 from homeassistant.const import (
@@ -197,31 +198,18 @@ async def test_scene_registry_rename_and_new_scene_sync(
     assert "custom:c" not in state.attributes[ATTR_SCENE_ENTITIES]
 
 
+@pytest.mark.usefixtures("zha", "group_device")
 async def test_light_entity_rename_and_removal_updates_attribute(
     hass: HomeAssistant,
-    zha: None,
-    group_device: object,
+    make_entry: Callable[..., MockConfigEntry],
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Renaming or removing the zone's light entity updates light_entity_id."""
     light_entry = entity_registry.async_get(GROUP_LIGHT)
     assert light_entry is not None
 
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        options={
-            CONF_ZONES: [
-                {
-                    "group_id": GROUP,
-                    # Reference the light by its registry UUID, as the config flow stores it.
-                    "entity_id": light_entry.id,
-                    "clusters": [],
-                    "palettes": [],
-                }
-            ]
-        },
-    )
-    entry.add_to_hass(hass)
+    # Reference the light by its registry UUID, as the config flow stores it.
+    entry = make_entry(entity_id=light_entry.id, palettes=[])
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 

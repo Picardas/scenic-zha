@@ -6538,6 +6538,7 @@
       librarySceneSubtitle, matchesLibrarySearch, sceneImageUrl, stripRows, stripSizes,
       gallerySectionRows, buildGallerySections, buildEffectSections,
       createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, roomForLight, roomAutomationsFor, applyEntityOrder, sceneOrder, sortable, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
+      pctToBri, scaleBrightnessProportional, ScenicZhaLightBar, changeShared, waitForZoneScene, normalizeSmartSlot, parseSlotTime, smartFixedMinGapSeconds,
     });
   }
 })();

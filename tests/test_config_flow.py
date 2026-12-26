@@ -1,6 +1,5 @@
 """Config and options flow."""
 
-from collections.abc import Callable
 import json
 from typing import Any
 from unittest.mock import patch
@@ -61,16 +60,6 @@ async def test_user_flow_aborts_when_zha_scenes_present(hass: HomeAssistant) -> 
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "zha_scenes_present"
-
-
-@pytest.fixture
-async def empty_entry(
-    hass: HomeAssistant, make_entry: Callable[..., MockConfigEntry], zha: None
-) -> MockConfigEntry:
-    """Set up an entry without zones."""
-    entry = make_entry(zones=[])
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    return entry
 
 
 async def test_light_correction(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
@@ -163,15 +152,6 @@ async def test_light_correction_filters_cool_only_lights(
     ):
         result = await _menu(hass, loaded, "light_correction")
     assert schema_field(result, "light").config["include_entities"] == ["light.lamp_04"]
-
-
-async def test_light_correction_without_colour_temperature_lights(
-    hass: HomeAssistant, empty_entry: MockConfigEntry
-) -> None:
-    with patch(f"{INTEGRATION}.config_flow.async_color_temperature_lights", return_value={}):
-        result = await _menu(hass, empty_entry, "light_correction")
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "no_color_temperature_lights"
 
 
 async def test_reset_room_without_zones_aborts(

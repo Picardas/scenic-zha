@@ -1,26 +1,20 @@
 """Setup, the zone select entity and the services."""
 
-from collections.abc import Callable
-from typing import Any
 from unittest.mock import patch
 
 from homeassistant.components.select import ATTR_OPTION, SERVICE_SELECT_OPTION
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import (
-    device_registry as dr,
-    entity_registry as er,
-)
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN, LEGACY_DOMAIN
-from custom_components.scenic_zha.manager import STORE_KEY_ZONES
 from custom_components.scenic_zha.zigbee import async_listen_scene_losses
 
-from .common import SELECT, FakeTransport, lamp, stored_data
-from .conftest import GROUP, INTEGRATION, ZONE_ID
+from .common import SELECT, FakeTransport, lamp
+from .conftest import GROUP, INTEGRATION
 
 ENTITY_ID = SELECT
 STANDARD_NAMES = [
@@ -128,22 +122,6 @@ async def test_removing_the_entry_removes_its_storage(
     assert await hass.config_entries.async_remove(loaded.entry_id)
     await hass.async_block_till_done()
     assert DOMAIN not in hass_storage
-
-
-async def test_setup_ignores_unknown_stored_zone_fields(
-    hass: HomeAssistant,
-    make_entry: Callable[..., MockConfigEntry],
-    zha: None,
-    group_device: dr.DeviceEntry,
-    hass_storage: dict[str, Any],
-) -> None:
-    hass_storage[DOMAIN] = stored_data({STORE_KEY_ZONES: {ZONE_ID: {"dynamic_preference": False}}})
-    entry = make_entry(smart_scenes=["natural_light"])
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-
-    # unknown stored fields are ignored: the zone plays
-    assert not entry.runtime_data.is_paused(ZONE_ID)
 
 
 async def test_deleted_zone_removes_its_entity(

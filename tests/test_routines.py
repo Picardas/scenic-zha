@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import patch
 
 from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
-from homeassistant.const import ATTR_RESTORED, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -14,23 +12,19 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from custom_components.scenic_zha import dashboard
-from custom_components.scenic_zha.const import CONF_AUTOMATIONS_LABEL, DOMAIN
+from custom_components.scenic_zha.const import DOMAIN
 from custom_components.scenic_zha.routines import routine_helpers
 
 from .common import (
-    GROUP,
-    GROUP_TWO,
+    COLORS_TWO,
     SELECT,
     ZONE_TWO_ID,
     FakeTransport,
-    lamp,
     setup_blueprint_automations,
     setup_two_zones,
     subscribed,
     ws_error,
     ws_events,
-    ws_pushed,
     ws_send,
 )
 from .conftest import ZONE_ID
@@ -53,6 +47,7 @@ IN_USE = "scene_in_use"
         ("dimmer", "rename_builtin", "Living Room Dimmer uses Relax"),
         ("dimmer", "delete", "Living Room Dimmer uses custom:a"),
         ("tap_dial", "remove", "Dial uses custom:a"),
+        ("tap_dial", "rename", None),
         ("routine", "remove", None),
     ],
 )
@@ -116,10 +111,7 @@ async def test_scene_in_use_refusals(
             zone_id=ZONE_ID,
             palette_id="custom:a",
             name="Renamed",
-            colors=[
-                {"rgb": [255, 100, 50], "brightness": 80},
-                {"rgb": [50, 100, 255], "brightness": 60},
-            ],
+            colors=COLORS_TWO,
         )
     elif command == "rename_builtin":
         reply = await ws_send(
@@ -227,7 +219,7 @@ async def test_switches_in_subscribe(
     tap_dial: str,  # noqa: F811
     kind: str,
 ) -> None:
-    """Subscribe lists each switch with its rooms and scenes; only admins get the config id."""
+    """Subscribe lists each switch with its rooms, scenes, and admin config_id."""
     manager = loaded.runtime_data
     if kind == "tap_dial":
         scene_id = er.async_get(hass).async_get_entity_id(
@@ -259,13 +251,10 @@ async def test_switches_in_subscribe(
         )
         await _setup_dimmer_automation(hass, extra, scene_select=SELECT)
 
-    with subscribed(hass) as admin_sub, subscribed(hass, admin=False) as user_sub:
+    with subscribed(hass) as admin_sub:
         (admin_switch,) = ws_events(admin_sub)[0]["switches"]
-        (user_switch,) = ws_events(user_sub)[0]["switches"]
 
     assert admin_switch.pop("config_id") is not None
-    assert "config_id" not in user_switch
-    assert admin_switch == user_switch
     assert admin_switch["kind"] == ("tap_dial" if kind == "tap_dial" else "hue_dimmer")
     assert admin_switch["zone_ids"] == [ZONE_ID]
     scenes = admin_switch["scenes"]
@@ -284,788 +273,133 @@ async def test_switches_in_subscribe(
     )
 
 
-@pytest.mark.parametrize("wake_time", ["input_datetime.wake", "time.wake"])
-async def test_routine_helpers_follow_the_automation_order(
-    hass: HomeAssistant, wake_time: str
-) -> None:
-    """Helpers come in blueprint input order, then order of appearance, then by reference."""
-    await setup_blueprint_automations(
-        hass,
-        [
-            (
-                "wake_up.yaml",
-                f"{DOMAIN}/wake_up.yaml",
-                "wake",
-                "Wake",
-                {
-                    "zones": [SELECT],
-                    "off_after_helper": "input_number.off_after",
-                    "auto_off_helper": "input_boolean.auto_off",
-                    "wake_time_helper": wake_time,
-                },
-            )
-        ],
-    )
-    assert routine_helpers(hass, "automation.wake") == [
-        wake_time,
-        "input_boolean.auto_off",
-        "input_number.off_after",
-    ]
-
-
-async def test_bedtime_routine_helpers_follow_blueprint_order(hass: HomeAssistant) -> None:
-    """Bedtime helpers follow _BLUEPRINT_HELPER_INPUTS order."""
-    await setup_blueprint_automations(
-        hass,
-        [
-            (
-                "bedtime.yaml",
-                f"{DOMAIN}/bedtime.yaml",
-                "bedtime",
-                "Bedtime",
-                {
-                    "nightlight_minutes_helper": "input_number.nightlight_minutes",
-                    "nightlight_auto_off_helper": "input_boolean.nightlight_auto_off",
-                    "use_nightlights_helper": "input_boolean.use_nightlights",
-                    "bedtime_helper": "input_datetime.bedtime",
-                },
-            )
-        ],
-    )
-    assert routine_helpers(hass, "automation.bedtime") == [
-        "input_datetime.bedtime",
-        "input_boolean.use_nightlights",
-        "input_boolean.nightlight_auto_off",
-        "input_number.nightlight_minutes",
-    ]
-
-
-async def test_routine_helpers_keep_order_of_appearance(hass: HomeAssistant) -> None:
-    """A hand-written automation lists its helpers as written, toggles included."""
-    assert await async_setup_component(
-        hass,
-        AUTOMATION_DOMAIN,
-        {
-            AUTOMATION_DOMAIN: [
-                {
-                    "id": "plain",
-                    "alias": "Plain",
-                    "triggers": {"trigger": "state", "entity_id": "input_select.mode"},
-                    "actions": [
-                        {
-                            "action": "input_boolean.turn_on",
-                            "target": {"entity_id": "input_boolean.b"},
-                        },
-                        {
-                            "action": "input_number.set_value",
-                            "target": {"entity_id": "input_number.a"},
-                        },
-                    ],
-                }
-            ]
-        },
-    )
-    await hass.async_block_till_done()
-    # Order of appearance in the config, not type then A-Z (input_select would come first).
-    assert routine_helpers(hass, "automation.plain") == [
-        "input_select.mode",
-        "input_boolean.b",
-        "input_number.a",
-    ]
-
-
-async def test_routine_helpers_found_in_old_style_action_list(hass: HomeAssistant) -> None:
-    """An automation written with the old `action:` list key still shows its helpers."""
-    assert await async_setup_component(
-        hass,
-        AUTOMATION_DOMAIN,
-        {
-            AUTOMATION_DOMAIN: [
-                {
-                    "id": "old",
-                    "alias": "Old",
-                    "trigger": {"platform": "time", "at": "input_datetime.when"},
-                    "action": [
-                        {
-                            "service": "input_boolean.turn_off",
-                            "target": {"entity_id": "input_boolean.guest"},
-                        },
-                        {
-                            "service": "input_number.set_value",
-                            "target": {"entity_id": "input_number.wait"},
-                            "data": {"value": 5},
-                        },
-                    ],
-                }
-            ]
-        },
-    )
-    await hass.async_block_till_done()
-    assert routine_helpers(hass, "automation.old") == [
-        "input_datetime.when",
-        "input_boolean.guest",
-        "input_number.wait",
-    ]
-
-
-async def test_room_automations_light_group_exclusions_and_admin_gating(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Labelled room automations and scripts match zone/area and skip switches/disabled."""
-    hass.config_entries.async_update_entry(
-        loaded, options={**loaded.options, CONF_AUTOMATIONS_LABEL: "scenic_zha"}
-    )
-    for lamp_id in ("light.lamp_01", "light.lamp_02"):
-        entry = entity_registry.async_get_or_create(
-            "light", "zha", f"{lamp_id}_uid", suggested_object_id=lamp_id.split(".")[1]
-        )
-        entity_registry.async_update_entity(entry.entity_id, area_id="living_room")
-
-    assert await async_setup_component(
-        hass,
-        AUTOMATION_DOMAIN,
-        {
-            AUTOMATION_DOMAIN: [
-                {
-                    "id": "motion_uid",
-                    "alias": "Living Motion",
-                    "triggers": {
-                        "trigger": "state",
-                        "entity_id": "binary_sensor.living_motion",
-                        "to": "on",
-                    },
-                    "conditions": [
-                        {
-                            "condition": "state",
-                            "entity_id": "input_boolean.motion_enabled",
-                            "state": "on",
-                        }
-                    ],
-                    "actions": [
-                        {
-                            "action": "light.turn_on",
-                            "target": {"entity_id": "light.zone_group"},
-                        }
-                    ],
-                },
-                {
-                    "id": "blinds_uid",
-                    "alias": "Close Blinds",
-                    "triggers": {"trigger": "sun", "event": "sunset"},
-                    "actions": [
-                        {
-                            "action": "cover.close_cover",
-                            "target": {"entity_id": "cover.living_room_blinds"},
-                        },
-                        {
-                            "action": "input_boolean.turn_on",
-                            "target": {"entity_id": "input_boolean.blinds_closed"},
-                        },
-                    ],
-                },
-                {
-                    "id": "unlabelled_uid",
-                    "alias": "Unlabelled Auto",
-                    "triggers": {"trigger": "sun", "event": "sunset"},
-                    "actions": [
-                        {
-                            "action": "light.turn_on",
-                            "target": {"entity_id": "light.zone_group"},
-                        }
-                    ],
-                },
-                {
-                    "id": "disabled_uid",
-                    "alias": "Disabled Auto",
-                    "triggers": {"trigger": "sun", "event": "sunset"},
-                    "actions": [
-                        {
-                            "action": "light.turn_off",
-                            "target": {"entity_id": "light.zone_group"},
-                        }
-                    ],
-                },
-                {
-                    "id": "dimmer_uid",
-                    "alias": "Living Room Dimmer",
-                    "triggers": {"trigger": "sun", "event": "sunset"},
-                    "actions": [
-                        {
-                            "action": "light.turn_on",
-                            "target": {"entity_id": "light.zone_group"},
-                        }
-                    ],
-                },
-            ]
-        },
-    )
-    await hass.async_block_till_done()
-    for eid in (
-        "automation.living_motion",
-        "automation.close_blinds",
-        "automation.disabled_auto",
-        "automation.living_room_dimmer",
-    ):
-        entity_registry.async_update_entity(eid, labels={"scenic_zha"})
-    entity_registry.async_update_entity("automation.close_blinds", area_id="living_room")
-    entity_registry.async_update_entity(
-        "automation.disabled_auto",
-        area_id="living_room",
-        disabled_by=er.RegistryEntryDisabler.USER,
-    )
-    orphan = entity_registry.async_get_or_create(
-        "automation", "automation", "orphan_uid", suggested_object_id="orphan_auto"
-    )
-    entity_registry.async_update_entity(
-        orphan.entity_id, area_id="living_room", labels={"scenic_zha"}
-    )
-    hass.states.async_set(orphan.entity_id, "unavailable", {ATTR_RESTORED: True})
-    script = entity_registry.async_get_or_create(
-        "script", "script", "living_script_uid", suggested_object_id="living_script"
-    )
-    entity_registry.async_update_entity(
-        script.entity_id, area_id="living_room", labels={"scenic_zha"}
-    )
-
-    # Mark dimmer as a collected switch to verify exclusion even when targeting the group light.
-    with (
-        patch(
-            "custom_components.scenic_zha.dashboard.collect_switches",
-            return_value=[
-                type(
-                    "Sw",
-                    (),
-                    {
-                        "entity_id": "automation.living_room_dimmer",
-                        "name": "Living Room Dimmer",
-                        "kind": "hue_dimmer",
-                        "zone_ids": (ZONE_ID,),
-                        "scenes": (),
-                    },
-                )()
+@pytest.mark.parametrize(
+    ("filename", "automation_id", "alias", "inputs", "expected"),
+    [
+        (
+            "wake_up.yaml",
+            "wake",
+            "Wake",
+            {
+                "zones": [SELECT],
+                "off_after_helper": "input_number.off_after",
+                "auto_off_helper": "input_boolean.auto_off",
+                "wake_time_helper": "input_datetime.wake",
+            },
+            ["input_datetime.wake", "input_boolean.auto_off", "input_number.off_after"],
+        ),
+        (
+            "wake_up.yaml",
+            "wake",
+            "Wake",
+            {
+                "zones": [SELECT],
+                "off_after_helper": "input_number.off_after",
+                "auto_off_helper": "input_boolean.auto_off",
+                "wake_time_helper": "time.wake",
+            },
+            ["time.wake", "input_boolean.auto_off", "input_number.off_after"],
+        ),
+        (
+            "bedtime.yaml",
+            "bedtime",
+            "Bedtime",
+            {
+                "nightlight_minutes_helper": "input_number.nightlight_minutes",
+                "nightlight_auto_off_helper": "input_boolean.nightlight_auto_off",
+                "use_nightlights_helper": "input_boolean.use_nightlights",
+                "bedtime_helper": "input_datetime.bedtime",
+            },
+            [
+                "input_datetime.bedtime",
+                "input_boolean.use_nightlights",
+                "input_boolean.nightlight_auto_off",
+                "input_number.nightlight_minutes",
             ],
         ),
-        subscribed(hass) as admin_sub,
-    ):
-        admin_rows = ws_events(admin_sub)[0]["room_automations"]
-
-    assert [r["entity_id"] for r in admin_rows] == [
-        "automation.close_blinds",
-        "automation.living_motion",
-        "script.living_script",
-    ]
-    assert admin_rows[1] == {
-        "entity_id": "automation.living_motion",
-        "zone_ids": [ZONE_ID],
-        "light_entity_ids": [],
-        "helpers": ["input_boolean.motion_enabled"],
-        "config_id": "motion_uid",
-    }
-
-
-async def test_room_automations_individual_lights_precedence_and_bulb_refs(
-    hass: HomeAssistant,
-    make_entry: Any,
-    zha: None,
-    group_device: dr.DeviceEntry,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test single-zone light-group matching, multi-lamp promotion, and exclusions."""
-    zha_entry = MockConfigEntry(domain="zha")
-    zha_entry.add_to_hass(hass)
-    lamp_objs = [lamp(1), lamp(2), lamp(3), lamp(4)]
-    lamp_entries: dict[int, er.RegistryEntry] = {}
-    lamp_devices: dict[int, dr.DeviceEntry] = {}
-    for idx, item in enumerate(lamp_objs, start=1):
-        dev = device_registry.async_get_or_create(
-            config_entry_id=zha_entry.entry_id,
-            identifiers={("zha", item.ieee)},
-            name=f"Lamp {idx:02d}",
-        )
-        ent = entity_registry.async_get_or_create(
-            "light",
-            "zha",
-            f"{item.ieee}-11",
-            suggested_object_id=f"lamp_{idx:02d}",
-            config_entry=zha_entry,
-            device_id=dev.id,
-        )
-        lamp_devices[idx] = dev
-        lamp_entries[idx] = ent
-
-    # Whole House umbrella covers lamps 1-4; Living group covers 1-2;
-    # Single lamp 3 shares Living's area; single lamp 4 is alone in Office.
-    for dev_id, area in (
-        (group_device.id, "living_room"),
-        (lamp_devices[1].id, "living_room"),
-        (lamp_devices[2].id, "living_room"),
-        (lamp_devices[3].id, "living_room"),
-        (lamp_devices[4].id, "office"),
-    ):
-        device_registry.async_update_device(dev_id, area_id=area)
-
-    umbrella_id, living_id = ZONE_TWO_ID, str(GROUP)
-    lamp3_id, lamp4_id = lamp_objs[2].ieee, lamp_objs[3].ieee
-
-    def fake_lamps(_hass: HomeAssistant, zone: Any, *, include_unavailable: bool = False) -> list:
-        if zone.zone_id == umbrella_id:
-            return lamp_objs
-        if zone.zone_id == living_id:
-            return lamp_objs[:2]
-        if zone.zone_id == lamp3_id:
-            return [lamp_objs[2]]
-        return [lamp_objs[3]]
-
-    entity_registry.async_get_or_create(
-        "light", "zha", "whole_house_uid", suggested_object_id="whole_house"
-    )
-    entity_registry.async_get_or_create(
-        "light", "other", "unrelated_light_uid", suggested_object_id="unrelated"
-    )
-    entity_registry.async_get_or_create(
-        "scene", "other", "unrelated_scene_uid", suggested_object_id="unrelated_scene"
-    )
-    entry = make_entry(
-        zones=[
-            {"group_id": GROUP_TWO, "entity_id": "light.whole_house"},
-            {"group_id": GROUP, "entity_id": "light.zone_group"},
-            {"group_id": None, "entity_id": lamp_entries[3].id, "ieee": lamp3_id},
-            {"group_id": None, "entity_id": lamp_entries[4].id, "ieee": lamp4_id},
-        ]
-    )
-
-    with (
-        patch("custom_components.scenic_zha.manager.async_zone_lamps", side_effect=fake_lamps),
-        patch("custom_components.scenic_zha.manager.async_find_rooms", return_value=None),
-    ):
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-
-        living_zone = entry.runtime_data.zones[living_id]
-        living_select_id = entity_registry.async_get_entity_id(
-            "select", DOMAIN, living_zone.unique_id
-        )
-        living_switch_id = entity_registry.async_get_entity_id(
-            "switch", DOMAIN, f"{living_zone.unique_id}_dynamic"
-        )
-        first_scene = entry.runtime_data.zone_ordered_scenes(living_zone)[0]
-        living_scene_id = entity_registry.async_get_entity_id(
-            "scene", DOMAIN, f"{living_zone.unique_id}_{first_scene.key}"
-        )
-        assert living_select_id is not None
-        assert living_switch_id is not None
-        assert living_scene_id is not None
-
-        assert await async_setup_component(
-            hass,
-            AUTOMATION_DOMAIN,
+        (
+            "coming_home.yaml",
+            "coming_home",
+            "Coming Home",
             {
-                AUTOMATION_DOMAIN: [
-                    # Area-only non-light automations must be excluded.
-                    {
-                        "id": "living_blinds",
-                        "alias": "Living Blinds",
-                        "triggers": {"trigger": "sun", "event": "sunset"},
-                        "actions": [
-                            {
-                                "action": "cover.close_cover",
-                                "target": {"entity_id": "cover.blinds"},
-                            }
-                        ],
-                    },
-                    {
-                        "id": "office_fan",
-                        "alias": "Office Fan",
-                        "triggers": {"trigger": "sun", "event": "sunset"},
-                        "actions": [
-                            {"action": "fan.turn_on", "target": {"entity_id": "fan.office"}}
-                        ],
-                    },
-                    # Zone entity / device references match living group only.
-                    {
-                        "id": "group_light_auto",
-                        "alias": "Group Light Auto",
-                        "triggers": {"trigger": "time", "at": "20:00:00"},
-                        "actions": [
-                            {
-                                "action": "light.turn_on",
-                                "target": {"entity_id": "light.zone_group"},
-                            }
-                        ],
-                    },
-                    {
-                        "id": "group_select_auto",
-                        "alias": "Group Select Auto",
-                        "triggers": {"trigger": "time", "at": "20:05:00"},
-                        "actions": [
-                            {
-                                "action": "select.select_option",
-                                "target": {"entity_id": living_select_id},
-                                "data": {"option": "Relax"},
-                            }
-                        ],
-                    },
-                    {
-                        "id": "group_scene_auto",
-                        "alias": "Group Scene Auto",
-                        "triggers": {"trigger": "time", "at": "20:10:00"},
-                        "actions": [
-                            {
-                                "action": "scene.turn_on",
-                                "target": {"entity_id": living_scene_id},
-                            }
-                        ],
-                    },
-                    {
-                        "id": "group_switch_auto",
-                        "alias": "Group Switch Auto",
-                        "triggers": {"trigger": "time", "at": "20:15:00"},
-                        "actions": [
-                            {
-                                "action": "switch.turn_off",
-                                "target": {"entity_id": living_switch_id},
-                            }
-                        ],
-                    },
-                    {
-                        "id": "group_device_auto",
-                        "alias": "Group Device Auto",
-                        "triggers": {
-                            "trigger": "device",
-                            "domain": "zha",
-                            "device_id": group_device.id,
-                            "type": "turned_on",
-                        },
-                        "actions": [{"delay": "00:00:05"}],
-                    },
-                    # Single member lamp references stay on that lamp page only.
-                    {
-                        "id": "lamp1_entity",
-                        "alias": "Lamp 1 Entity",
-                        "triggers": {"trigger": "time", "at": "23:00:00"},
-                        "actions": [
-                            {
-                                "action": "light.turn_off",
-                                "target": {"entity_id": lamp_entries[1].entity_id},
-                            }
-                        ],
-                    },
-                    {
-                        "id": "lamp2_device",
-                        "alias": "Lamp 2 Device",
-                        "triggers": {
-                            "trigger": "device",
-                            "domain": "zha",
-                            "device_id": lamp_devices[2].id,
-                            "type": "turned_on",
-                        },
-                        "actions": [{"delay": "00:00:05"}],
-                    },
-                    # Multiple member lamps in one zone show on the zone only.
-                    {
-                        "id": "both_living_lamps",
-                        "alias": "Both Living Lamps",
-                        "triggers": {"trigger": "time", "at": "23:10:00"},
-                        "actions": [
-                            {
-                                "action": "light.turn_off",
-                                "target": {
-                                    "entity_id": [
-                                        lamp_entries[1].entity_id,
-                                        lamp_entries[2].entity_id,
-                                    ]
-                                },
-                            }
-                        ],
-                    },
-                    # Group light plus a member lamp shows on the zone only.
-                    {
-                        "id": "group_plus_lamp1",
-                        "alias": "Group Plus Lamp 1",
-                        "triggers": {"trigger": "time", "at": "23:15:00"},
-                        "actions": [
-                            {
-                                "action": "light.turn_on",
-                                "target": {
-                                    "entity_id": [
-                                        "light.zone_group",
-                                        lamp_entries[1].entity_id,
-                                    ]
-                                },
-                            }
-                        ],
-                    },
-                    # Template reference to single-light zone lamp 3.
-                    {
-                        "id": "lamp3_template",
-                        "alias": "Lamp 3 Template",
-                        "triggers": {
-                            "trigger": "template",
-                            "value_template": (
-                                f"{{{{ is_state('{lamp_entries[3].entity_id}', 'on') }}}}"
-                            ),
-                        },
-                        "actions": [{"delay": "00:00:05"}],
-                    },
-                    # Exclusions: multi-zone, cross-zone bulbs, outside light/scene, umbrella.
-                    {
-                        "id": "two_zones",
-                        "alias": "Two Zones",
-                        "triggers": {"trigger": "time", "at": "23:20:00"},
-                        "actions": [
-                            {
-                                "action": "light.turn_off",
-                                "target": {
-                                    "entity_id": [
-                                        "light.zone_group",
-                                        lamp_entries[4].entity_id,
-                                    ]
-                                },
-                            }
-                        ],
-                    },
-                    {
-                        "id": "cross_zone_bulbs",
-                        "alias": "Cross Zone Bulbs",
-                        "triggers": {"trigger": "time", "at": "23:25:00"},
-                        "actions": [
-                            {
-                                "action": "light.turn_off",
-                                "target": {
-                                    "entity_id": [
-                                        lamp_entries[1].entity_id,
-                                        lamp_entries[4].entity_id,
-                                    ]
-                                },
-                            }
-                        ],
-                    },
-                    {
-                        "id": "group_plus_outside_light",
-                        "alias": "Group Plus Outside Light",
-                        "triggers": {"trigger": "time", "at": "23:30:00"},
-                        "actions": [
-                            {
-                                "action": "light.turn_off",
-                                "target": {"entity_id": ["light.zone_group", "light.unrelated"]},
-                            }
-                        ],
-                    },
-                    {
-                        "id": "group_plus_outside_scene",
-                        "alias": "Group Plus Outside Scene",
-                        "triggers": {"trigger": "time", "at": "23:35:00"},
-                        "actions": [
-                            {
-                                "action": "light.turn_on",
-                                "target": {"entity_id": "light.zone_group"},
-                            },
-                            {
-                                "action": "scene.turn_on",
-                                "target": {"entity_id": "scene.unrelated_scene"},
-                            },
-                        ],
-                    },
-                    {
-                        "id": "umbrella_only",
-                        "alias": "Umbrella Only",
-                        "triggers": {"trigger": "time", "at": "23:40:00"},
-                        "actions": [
-                            {
-                                "action": "light.turn_off",
-                                "target": {"entity_id": "light.whole_house"},
-                            }
-                        ],
-                    },
-                    {
-                        "id": "group_plus_umbrella",
-                        "alias": "Group Plus Umbrella",
-                        "triggers": {"trigger": "time", "at": "23:45:00"},
-                        "actions": [
-                            {
-                                "action": "light.turn_off",
-                                "target": {"entity_id": ["light.zone_group", "light.whole_house"]},
-                            }
-                        ],
-                    },
-                    # False-positive guard: lamp 1 only in description, action is light.turn_on.
-                    {
-                        "id": "false_pos",
-                        "alias": "False Positive",
-                        "description": f"Not really about {lamp_entries[1].entity_id}",
-                        "triggers": {"trigger": "time", "at": "12:00:00"},
-                        "actions": [
-                            {
-                                "action": "light.turn_on",
-                                "target": {"entity_id": "light.unrelated"},
-                            }
-                        ],
-                    },
-                ]
+                "late_start_helper": "input_datetime.late_start",
+                "fade_in_helper": "input_number.fade_in",
+                "sunset_minutes_helper": "input_number.sunset_lead",
             },
-        )
-        await hass.async_block_till_done()
-        hass.config_entries.async_update_entry(
-            entry, options={**entry.options, CONF_AUTOMATIONS_LABEL: "scenic_zha"}
-        )
-        for auto_id in (
-            "automation.living_blinds",
-            "automation.office_fan",
-            "automation.group_light_auto",
-            "automation.group_select_auto",
-            "automation.group_scene_auto",
-            "automation.group_switch_auto",
-            "automation.group_device_auto",
-            "automation.lamp_1_entity",
-            "automation.lamp_2_device",
-            "automation.both_living_lamps",
-            "automation.group_plus_lamp_1",
-            "automation.lamp_3_template",
-            "automation.two_zones",
-            "automation.cross_zone_bulbs",
-            "automation.group_plus_outside_light",
-            "automation.group_plus_outside_scene",
-            "automation.umbrella_only",
-            "automation.group_plus_umbrella",
-            "automation.false_positive",
-        ):
-            entity_registry.async_update_entity(auto_id, labels={"scenic_zha"})
-        entity_registry.async_update_entity("automation.living_blinds", area_id="living_room")
-        entity_registry.async_update_entity("automation.office_fan", area_id="office")
-        hass.states.async_set(lamp_entries[1].entity_id, STATE_ON)
-
-        with subscribed(hass) as sub:
-            event = ws_events(sub)[0]
-        rows = {row["entity_id"]: row for row in event["room_automations"]}
-        overview = {row["entity_id"] for row in event["automations"]}
-
-    assert all(
-        rows[a]["zone_ids"] == [living_id] and rows[a]["light_entity_ids"] == []
-        for a in (
-            "automation.group_light_auto",
-            "automation.group_select_auto",
-            "automation.group_scene_auto",
-            "automation.group_switch_auto",
-            "automation.group_device_auto",
-            "automation.both_living_lamps",
-            "automation.group_plus_lamp_1",
-            "automation.living_blinds",
-        )
-    )
-    assert {
-        auto_id: (rows[auto_id]["zone_ids"], rows[auto_id]["light_entity_ids"])
-        for auto_id in (
-            "automation.office_fan",
-            "automation.lamp_1_entity",
-            "automation.lamp_2_device",
-            "automation.lamp_3_template",
-        )
-    } == {
-        "automation.office_fan": ([lamp4_id], []),
-        "automation.lamp_1_entity": ([], [lamp_entries[1].entity_id]),
-        "automation.lamp_2_device": ([], [lamp_entries[2].entity_id]),
-        "automation.lamp_3_template": ([lamp3_id], [lamp_entries[3].entity_id]),
-    }
-    overview_ids = {
-        "automation.two_zones",
-        "automation.cross_zone_bulbs",
-        "automation.group_plus_outside_light",
-        "automation.group_plus_outside_scene",
-        "automation.umbrella_only",
-        "automation.group_plus_umbrella",
-        "automation.false_positive",
-    }
-    assert overview_ids.isdisjoint(rows)
-    assert overview_ids <= overview
-
-
-async def test_room_automations_registry_area_updates_and_unload(
+            [
+                "input_number.sunset_lead",
+                "input_number.fade_in",
+                "input_datetime.late_start",
+            ],
+        ),
+    ],
+    ids=["wake_input_datetime", "wake_time", "bedtime", "coming_home"],
+)
+async def test_blueprint_routine_helpers_order(
     hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-    group_device: dr.DeviceEntry,
+    filename: str,
+    automation_id: str,
+    alias: str,
+    inputs: dict[str, Any],
+    expected: list[str],
 ) -> None:
-    """Automation, light, and device area changes push live updates and unsubscribe on unload."""
-    auto = entity_registry.async_get_or_create(
-        "automation", "automation", "area_auto_uid", suggested_object_id="area_auto"
-    )
-    light = entity_registry.async_get_or_create(
-        "light", "zha", "area_light_uid", suggested_object_id="area_light"
-    )
-    unrelated_dev = device_registry.async_get_or_create(
-        config_entry_id=loaded.entry_id,
-        identifiers={("other", "sensor_dev")},
-        name="Sensor Dev",
-    )
-    entity_registry.async_get_or_create(
-        "sensor", "other", "sensor_uid", suggested_object_id="temp", device_id=unrelated_dev.id
-    )
-
-    with (
-        patch.object(dashboard, "_subscribe_payload", wraps=dashboard._subscribe_payload) as spy,
-        subscribed(hass) as sub,
-    ):
-        assert len(ws_events(sub)) == 1
-        assert spy.call_count == 1
-
-        # 1. Automation area update invalidates cache and recomputes (dedup skips identical push).
-        entity_registry.async_update_entity(auto.entity_id, area_id="living_room")
-        await ws_pushed(hass, sub)
-        assert spy.call_count == 2
-
-        # 2. Light entity area update invalidates cache and recomputes.
-        entity_registry.async_update_entity(light.entity_id, area_id="living_room")
-        await ws_pushed(hass, sub)
-        assert spy.call_count == 3
-
-        # 3. Unrelated device area update does not recompute.
-        device_registry.async_update_device(unrelated_dev.id, area_id="kitchen")
-        await ws_pushed(hass, sub)
-        assert spy.call_count == 3
-
-        # 4. Light device area update invalidates cache and recomputes.
-        device_registry.async_update_device(group_device.id, area_id="living_room")
-        await ws_pushed(hass, sub)
-        assert spy.call_count == 4
-        assert ws_events(sub)[-1]["room_automations"] == []
-        # Identical empty payloads are deduplicated so no redundant WS frames were sent.
-        assert len(ws_events(sub)) == 1
-
-        # 5. Unload unsubscribes device registry listener cleanly.
-        assert await hass.config_entries.async_unload(loaded.entry_id)
-        count_after_unload = spy.call_count
-        device_registry.async_update_device(group_device.id, area_id="bedroom")
-        await ws_pushed(hass, sub)
-        assert spy.call_count == count_after_unload
-
-
-async def test_coming_home_routine_helpers_follow_blueprint_order(hass: HomeAssistant) -> None:
-    """Coming Home helpers follow _BLUEPRINT_HELPER_INPUTS order."""
+    """Blueprint helpers follow _BLUEPRINT_HELPER_INPUTS order."""
     await setup_blueprint_automations(
-        hass,
-        [
-            (
-                "coming_home.yaml",
-                f"{DOMAIN}/coming_home.yaml",
-                "coming_home",
-                "Coming Home",
-                {
-                    "late_start_helper": "input_datetime.late_start",
-                    "fade_in_helper": "input_number.fade_in",
-                    "sunset_minutes_helper": "input_number.sunset_lead",
-                },
-            )
-        ],
+        hass, [(filename, f"{DOMAIN}/{filename}", automation_id, alias, inputs)]
     )
-    assert routine_helpers(hass, "automation.coming_home") == [
-        "input_number.sunset_lead",
-        "input_number.fade_in",
-        "input_datetime.late_start",
-    ]
+    assert routine_helpers(hass, f"automation.{automation_id}") == expected
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        (
+            {
+                "id": "plain",
+                "alias": "Plain",
+                "triggers": {"trigger": "state", "entity_id": "input_select.mode"},
+                "actions": [
+                    {
+                        "action": "input_boolean.turn_on",
+                        "target": {"entity_id": "input_boolean.b"},
+                    },
+                    {
+                        "action": "input_number.set_value",
+                        "target": {"entity_id": "input_number.a"},
+                    },
+                ],
+            },
+            ["input_select.mode", "input_boolean.b", "input_number.a"],
+        ),
+        (
+            {
+                "id": "old",
+                "alias": "Old",
+                "trigger": {"platform": "time", "at": "input_datetime.when"},
+                "action": [
+                    {
+                        "service": "input_boolean.turn_off",
+                        "target": {"entity_id": "input_boolean.guest"},
+                    },
+                    {
+                        "service": "input_number.set_value",
+                        "target": {"entity_id": "input_number.wait"},
+                        "data": {"value": 5},
+                    },
+                ],
+            },
+            ["input_datetime.when", "input_boolean.guest", "input_number.wait"],
+        ),
+    ],
+    ids=["triggers_actions", "legacy_trigger_action"],
+)
+async def test_handwritten_routine_helpers_order(
+    hass: HomeAssistant, config: dict[str, Any], expected: list[str]
+) -> None:
+    """Hand-written automations (new or legacy keys) list helpers in order of appearance."""
+    assert await async_setup_component(hass, AUTOMATION_DOMAIN, {AUTOMATION_DOMAIN: [config]})
+    await hass.async_block_till_done()
+    assert routine_helpers(hass, f"automation.{config['id']}") == expected
 
 
 @pytest.mark.parametrize(

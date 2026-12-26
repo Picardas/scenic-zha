@@ -24,7 +24,7 @@ from custom_components.scenic_zha.protocol import (
     recall_scene_payload,
 )
 
-from .common import BLUE, GREEN, RED, SELECT, FakeTransport, lamp
+from .common import BLUE, GREEN, RED, SELECT, FakeTransport, lamp, register_zha_lamps
 from .conftest import GROUP
 
 IEEE = lamp(1).ieee
@@ -42,19 +42,8 @@ def lamp_light(
     hass: HomeAssistant, device_registry: dr.DeviceRegistry, entity_registry: er.EntityRegistry
 ) -> er.RegistryEntry:
     """Register the device and the light of lamp 1, as ZHA does."""
-    zha_entry = MockConfigEntry(domain="zha")
-    zha_entry.add_to_hass(hass)
-    device = device_registry.async_get_or_create(
-        config_entry_id=zha_entry.entry_id, identifiers={("zha", IEEE)}, name="Lamp 01"
-    )
-    return entity_registry.async_get_or_create(
-        "light",
-        "zha",
-        f"{IEEE}-11",
-        suggested_object_id="lamp_01",
-        config_entry=zha_entry,
-        device_id=device.id,
-    )
+    (entry,) = register_zha_lamps(hass, device_registry, entity_registry, [lamp(1)])
+    return entry
 
 
 @pytest.fixture
@@ -116,25 +105,6 @@ async def test_entities_on_the_lamp_device(
         f"{IEEE}_custom:a": ("scene.lamp_01_custom_a", lamp_light.device_id),
         f"{IEEE}_custom:b": ("scene.lamp_01_custom_b", lamp_light.device_id),
     }
-
-
-async def test_stale_recolour_switch_removed_on_setup(
-    hass: HomeAssistant,
-    entry: MockConfigEntry,
-    zha: None,
-    group_device: dr.DeviceEntry,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """A leftover recolour switch entity is cleaned up automatically on setup."""
-    stale = entity_registry.async_get_or_create(
-        "switch",
-        DOMAIN,
-        f"{DOMAIN}_recolour_light_cards",
-        config_entry=entry,
-    )
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    assert entity_registry.async_get(stale.entity_id) is None
 
 
 async def test_scene_starts_the_palette_with_a_unicast(

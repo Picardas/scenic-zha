@@ -1,7 +1,7 @@
 """Whether zones still show their scene: switching off, manual colours, overlaps and restarts."""
 
 import asyncio
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock
@@ -38,7 +38,7 @@ from homeassistant.util.color import color_temperature_mired_to_kelvin
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN, SIGNAL_ZONE_CLEARED
+from custom_components.scenic_zha.const import DOMAIN, SIGNAL_ZONE_CLEARED
 from custom_components.scenic_zha.engine import ActivationOutcome, TransportError
 from custom_components.scenic_zha.manager import STORE_KEY_ZONES, ScenicZhaManager
 from custom_components.scenic_zha.models import (
@@ -47,7 +47,6 @@ from custom_components.scenic_zha.models import (
     Palette,
     PaletteColor,
     PaletteSource,
-    SceneKind,
     ZoneConfig,
 )
 from custom_components.scenic_zha.protocol import StaticSceneContent, nearest_planckian_mireds
@@ -228,77 +227,42 @@ async def test_stale_colour_and_dimming_keep_the_scene(
     assert manager.zone_record(ZONE_ID).active_key == key
 
 
+@pytest.mark.parametrize(
+    ("target_mireds", "min_mireds", "max_mireds", "keep_mireds", "clear_mireds"),
+    [
+        pytest.param(153, 153, 500, 163, 170, id="classic_153_floor"),
+        pytest.param(500, 50, 1000, 485, 484, id="wide_500_floor"),
+        pytest.param(1000, 50, 1000, 977, 900, id="wide_1000_relative"),
+    ],
+)
 async def test_colour_temperature_tolerance(
     hass: HomeAssistant,
     tracker: ZoneStateTracker,
     cleared: list[tuple[str, Context | None]],
     freezer: FrozenDateTimeFactory,
+    target_mireds: int,
+    min_mireds: int,
+    max_mireds: int,
+    keep_mireds: int,
+    clear_mireds: int,
 ) -> None:
-    lamps = [lamp(3, LampKind.COLOR_TEMP)]
+    lamps = [lamp(3, LampKind.COLOR_TEMP, min_mireds=min_mireds, max_mireds=max_mireds)]
     _report(hass, 3, mireds=330)
     await hass.async_block_till_done()
     tracker.record_activation(
         ZONE_ID,
         "white",
         lamps,
-        _static(lamps, StaticSceneContent(200, 153)),
+        _static(lamps, StaticSceneContent(128, target_mireds)),
         transition=None,
         context=Context(),
     )
     freezer.tick(SETTLED)
-    # the report of the scene arrives late, a few mired off
-    _report(hass, 3, mireds=153)
-    await hass.async_block_till_done()
-    _report(hass, 3, mireds=163)
+    _report(hass, 3, mireds=keep_mireds)
     await hass.async_block_till_done()
     assert cleared == []
 
-    _report(hass, 3, mireds=170)
-    await hass.async_block_till_done()
-    assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
-
-
-async def test_colour_temperature_relative_tolerance_at_extremes(
-    hass: HomeAssistant,
-    tracker: ZoneStateTracker,
-    cleared: list[tuple[str, Context | None]],
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    lamps = [lamp(3, LampKind.COLOR_TEMP, min_mireds=50, max_mireds=1000)]
-    _report(hass, 3, mireds=330)
-    await hass.async_block_till_done()
-    tracker.record_activation(
-        ZONE_ID,
-        "warm1000",
-        lamps,
-        _static(lamps, StaticSceneContent(128, 1000)),
-        transition=None,
-        context=Context(),
-    )
-    freezer.tick(SETTLED)
-    # LTA015 recalls 1000 K as 977 mired (delta 23 <= 30)
-    _report(hass, 3, mireds=977)
-    await hass.async_block_till_done()
-    assert cleared == []
-
-    _report(hass, 3, mireds=900)
-    await hass.async_block_till_done()
-    assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
-
-    cleared.clear()
-    _report(hass, 3, mireds=330)
-    await hass.async_block_till_done()
-    tracker.record_activation(
-        ZONE_ID,
-        "warm500",
-        lamps,
-        _static(lamps, StaticSceneContent(128, 500)),
-        transition=None,
-        context=Context(),
-    )
-    freezer.tick(SETTLED)
-    # 500 mired still uses the 15-mired absolute floor (delta 16 clears)
-    _report(hass, 3, mireds=484)
+    _report(hass, 3, mireds=clear_mireds)
     await hass.async_block_till_done()
     assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
 
@@ -475,24 +439,19 @@ async def test_own_start_is_ignored_while_it_runs(
 
 @pytest.fixture
 async def overlapping(
-    hass: HomeAssistant, zha: None, group_device: dr.DeviceEntry
+    hass: HomeAssistant,
+    make_entry: Callable[..., MockConfigEntry],
+    zha: None,
+    group_device: dr.DeviceEntry,
 ) -> ScenicZhaManager:
     """Set up two groups of the same lamps and a zone of lamp 4 alone."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        options={
-            CONF_ZONES: [
-                {"group_id": GROUP, "entity_id": "light.zone_group", "palettes": ["custom:a"]},
-                {
-                    "group_id": SECOND_GROUP,
-                    "entity_id": "light.other_group",
-                    "palettes": ["custom:a"],
-                },
-                {"group_id": None, "entity_id": _entity(4), "ieee": MEMBER_ZONE_ID},
-            ]
-        },
+    entry = make_entry(
+        zones=[
+            {"group_id": GROUP, "entity_id": "light.zone_group", "palettes": ["custom:a"]},
+            {"group_id": SECOND_GROUP, "entity_id": "light.other_group", "palettes": ["custom:a"]},
+            {"group_id": None, "entity_id": _entity(4), "ieee": MEMBER_ZONE_ID},
+        ]
     )
-    entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     manager: ScenicZhaManager = entry.runtime_data
     manager.async_update_palettes([palette("custom:a")])
@@ -642,10 +601,37 @@ async def test_restore_watches_a_zone_that_is_on(
     assert manager.zone_record(ZONE_ID).active_key is None
 
 
-async def test_color_temp_lamp_tracks_planckian_fallback_mireds(
-    hass: HomeAssistant, manager: ScenicZhaManager, freezer: FrozenDateTimeFactory
+@pytest.mark.parametrize("captured", [False, True], ids=["palette_no_ct", "captured_xy"])
+async def test_color_temp_lamp_tracks_planckian_mireds(
+    hass: HomeAssistant,
+    manager: ScenicZhaManager,
+    tracker: ZoneStateTracker,
+    cleared: list[tuple[str, Any]],
+    freezer: FrozenDateTimeFactory,
+    captured: bool,
 ) -> None:
     deep_red = (0.69, 0.30)
+    if captured:
+        ct_lamp = lamp(3, LampKind.COLOR_TEMP, max_mireds=454)
+        _report(hass, 3, mireds=250)
+        await hass.async_block_till_done()
+        tracker.record_activation(
+            ZONE_ID,
+            "captured:red",
+            [ct_lamp],
+            _static([ct_lamp], StaticSceneContent(180, None, xy=deep_red)),
+            transition=None,
+            context=Context(),
+        )
+        freezer.tick(SETTLED)
+        _report(hass, 3, mireds=454)
+        await hass.async_block_till_done()
+        assert cleared == []
+        _report(hass, 3, mireds=250)
+        await hass.async_block_till_done()
+        assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
+        return
+
     manager.async_update_palettes(
         [
             Palette(
@@ -661,69 +647,14 @@ async def test_color_temp_lamp_tracks_planckian_fallback_mireds(
     _report(hass, 3, mireds=250)
     await hass.async_block_till_done()
     await manager.async_activate(ZONE_ID, "custom:red")
-
-    expected_mirek = nearest_planckian_mireds(deep_red)
-    assert expected_mirek == 500
-
+    assert nearest_planckian_mireds(deep_red) == 500
     freezer.tick(SETTLED)
     _report(hass, 3, mireds=500)
     await hass.async_block_till_done()
     assert manager.zone_record(ZONE_ID).active_key == "custom:red"
-
     _report(hass, 3, mireds=250)
     await hass.async_block_till_done()
     assert manager.zone_record(ZONE_ID).active_key is None
-
-
-async def test_captured_xy_scene_tracks_planckian_mireds_on_color_temp_lamp(
-    hass: HomeAssistant,
-    tracker: ZoneStateTracker,
-    cleared: list[tuple[str, Any]],
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    ct_lamp = lamp(3, LampKind.COLOR_TEMP, max_mireds=454)
-    _report(hass, 3, mireds=250)
-    await hass.async_block_till_done()
-    tracker.record_activation(
-        ZONE_ID,
-        "captured:red",
-        [ct_lamp],
-        _static([ct_lamp], StaticSceneContent(180, None, xy=(0.69, 0.30))),
-        transition=None,
-        context=Context(),
-    )
-
-    freezer.tick(SETTLED)
-    _report(hass, 3, mireds=454)
-    await hass.async_block_till_done()
-    assert cleared == []
-
-    _report(hass, 3, mireds=250)
-    await hass.async_block_till_done()
-    assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
-
-
-async def test_zone_start_shows_on_rooms_inside_it(
-    hass: HomeAssistant, overlapping: ScenicZhaManager, transport: FakeTransport
-) -> None:
-    manager = overlapping
-    member_signals = _cleared_signals(hass, MEMBER_ZONE_ID)
-
-    # the group offers the palette to a room of the same lamps, but not to the lamp alone
-    await manager.async_activate(MEMBER_ZONE_ID, "read")
-    await manager.async_activate(ZONE_ID, "custom:a")
-
-    shown = manager.zone_record(SECOND_ZONE_ID)
-    assert (shown.active_key, shown.active_kind) == ("custom:a", SceneKind.PALETTE)
-    assert manager.zone_record(MEMBER_ZONE_ID).active_key is None
-    assert len(member_signals) == 1
-    assert all(group_id == GROUP for group_id, _ in transport.groupcasts)
-    assert manager.zone_expected_on(SECOND_ZONE_ID)
-    assert manager.zone_expected_on(ZONE_ID)
-
-    # a start in the room afterwards ends the group's, as before
-    await manager.async_activate(SECOND_ZONE_ID, "bright")
-    assert manager.zone_record(SECOND_ZONE_ID).active_key == "bright"
 
 
 @pytest.mark.parametrize(
@@ -741,40 +672,48 @@ def test_fade_poll_offsets(transition: float, expected: list[float]) -> None:
     assert fade_poll_offsets(transition) == expected
 
 
-async def test_fade_poll_skips_zigbee3_rooms(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    transport: FakeTransport,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    manager: ScenicZhaManager = loaded.runtime_data
-    base_listeners = hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0)
-
-    await manager.async_activate(ZONE_ID, "read", transition=30.0)
-    # Only ZoneStateTracker attaches a listener; FadePoller stays idle for Zigbee 3.0 rooms.
-    assert hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0) == base_listeners + 1
-    for delta in (2, 13, 17):
-        freezer.tick(timedelta(seconds=delta))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-    assert transport.level_reads == []
-
-
 @pytest.mark.parametrize(
-    "lamps",
-    [[lamp(1, zll=True), lamp(2, zll=True), lamp(3, LampKind.COLOR_TEMP), lamp(4, LampKind.COLOR)]],
+    ("lamps", "is_zll"),
+    [
+        pytest.param(
+            [lamp(1), lamp(2), lamp(3, LampKind.COLOR_TEMP), lamp(4, LampKind.COLOR)],
+            False,
+            id="zb3_skip",
+        ),
+        pytest.param(
+            [
+                lamp(1, zll=True),
+                lamp(2, zll=True),
+                lamp(3, LampKind.COLOR_TEMP),
+                lamp(4, LampKind.COLOR),
+            ],
+            True,
+            id="zll_poll",
+        ),
+    ],
 )
 async def test_fade_poll_lifecycle_and_listener_cleanup(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
+    is_zll: bool,
 ) -> None:
     manager: ScenicZhaManager = loaded.runtime_data
     base_listeners = hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0)
 
+    if not is_zll:
+        await manager.async_activate(ZONE_ID, "read", transition=30.0)
+        # Only ZoneStateTracker attaches a listener; FadePoller stays idle for Zigbee 3.0 rooms.
+        assert hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0) == base_listeners + 1
+        for delta in (2, 13, 17):
+            freezer.tick(timedelta(seconds=delta))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+        assert transport.level_reads == []
+        return
+
     # Short fades (< 30 s) do not poll or attach a FadePoller listener
-    # (ZoneStateTracker adds 1 listener when the scene starts).
     await manager.async_activate(ZONE_ID, "read", transition=29.9)
     assert hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0) == base_listeners + 1
     freezer.tick(timedelta(seconds=40))

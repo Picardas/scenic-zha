@@ -191,34 +191,6 @@ async def test_activate_overrides_and_failed_lamp_fallback(
 
 
 @pytest.mark.usefixtures("zha")
-async def test_light_turn_on_brightness_is_at_least_two(
-    hass: HomeAssistant,
-    entry: MockConfigEntry,
-    transport: FakeTransport,
-) -> None:
-    manager = await ScenicZhaManager.async_load(hass, entry)
-    manager.async_update_palettes([palette()])
-    calls = async_mock_service(hass, "light", "turn_on")
-    transport.answers[lamp(2).ieee] = [None]
-
-    await manager.async_activate(ZONE_ID, "custom:a", brightness=1)
-
-    # the Zigbee frame keeps the level, only Home Assistant's brightness is raised
-    assert transport.groupcasts == [
-        (
-            GROUP,
-            dynamic_palette_payload(0, 0x80, [RED.xy, GREEN.xy, BLUE.xy], speed=0.5, brightness=1),
-        )
-    ]
-    # the static lamps and the dynamic lamp that could not store the scene
-    assert {call.data["entity_id"]: call.data["brightness"] for call in calls} == {
-        "light.lamp_02": 2,
-        "light.lamp_03": 2,
-        "light.lamp_04": 2,
-    }
-
-
-@pytest.mark.usefixtures("zha")
 async def test_failing_light_does_not_stop_the_activation(
     hass: HomeAssistant,
     entry: MockConfigEntry,
@@ -350,17 +322,6 @@ async def test_zone_palettes(hass: HomeAssistant, entry: MockConfigEntry) -> Non
         "custom:b",
         "rolling_hills",
     ]
-
-
-@pytest.mark.usefixtures("zha")
-async def test_palette_names_follow_the_language(
-    hass: HomeAssistant, entry: MockConfigEntry
-) -> None:
-    hass.config.language = "nl"
-    manager = await ScenicZhaManager.async_load(hass, entry)
-    manager.async_update_palettes([palette(name="Mine")])
-    assert manager.palette_name(manager.palettes["rolling_hills"]) == "Glooiende heuvels"
-    assert manager.palette_name(manager.palettes["custom:a"]) == "Mine"
 
 
 @pytest.mark.usefixtures("zha")

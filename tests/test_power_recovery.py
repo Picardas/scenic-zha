@@ -26,9 +26,8 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
 )
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, ServiceCall, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util.color import color_temperature_mired_to_kelvin
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed, async_mock_service
@@ -153,16 +152,6 @@ def announce_bus() -> Generator[AnnounceBus]:
         side_effect=bus.listen,
     ):
         yield bus
-
-
-@pytest.fixture
-def smart_entry(make_entry: Callable[..., MockConfigEntry]) -> MockConfigEntry:
-    """Entry with smart scenes enabled on the test group zone."""
-    return make_entry(
-        smart_scenes=["natural_light", "golden_hours"],
-        standard_scenes=["relax"],
-        palettes=["custom:a"],
-    )
 
 
 @pytest.fixture
@@ -475,21 +464,11 @@ async def test_retry_after_failure_releases_lock_and_picks_up_boundary_slot_chan
         # boundary tick at 09:59:00 (energize -> concentrate, scene 15) runs unblocked!
         transport.clear()
         slot_updated = asyncio.Event()
-
-        @callback
-        def _on_slot(_slot_key: str | None) -> None:
-            slot_updated.set()
-
-        unsub_slot = async_dispatcher_connect(
-            hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), _on_slot
-        )
-        try:
-            fire_10 = datetime(2026, 4, 15, 9, 59, 0, tzinfo=UTC)
-            freezer.move_to(fire_10)
-            async_fire_time_changed(hass, fire_10)
-            await asyncio.wait_for(slot_updated.wait(), timeout=2.0)
-        finally:
-            unsub_slot()
+        capture_signal(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), event=slot_updated)
+        fire_10 = datetime(2026, 4, 15, 9, 59, 0, tzinfo=UTC)
+        freezer.move_to(fire_10)
+        async_fire_time_changed(hass, fire_10)
+        await asyncio.wait_for(slot_updated.wait(), timeout=2.0)
         assert manager.zone_record(ZONE_ID).smart_slot_scene == "concentrate"
 
         # lamp 1 finishes booting; release retry sleep

@@ -6,20 +6,23 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from homeassistant.auth.const import GROUP_ID_USER
+from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
 from homeassistant.components import websocket_api
 from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er, floor_registry as fr
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.setup import async_setup_component
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser
 from pytest_homeassistant.typing import WebSocketGenerator
 
+from custom_components.scenic_zha import dashboard
 from custom_components.scenic_zha.const import (
     CONF_AUTOMATIONS_LABEL,
     CONF_SCENE_IMAGES_PATH,
     DOMAIN,
+    SIGNAL_PLAYBACK_UPDATED,
 )
 from custom_components.scenic_zha.dashboard import (
     ERR_NOT_LOADED,
@@ -27,8 +30,17 @@ from custom_components.scenic_zha.dashboard import (
     ERR_UNKNOWN_SCENE,
 )
 from custom_components.scenic_zha.dashboard_store import MAX_AUTOMATION_ORDER, MAX_LAYOUTS
+from custom_components.scenic_zha.models import LampScene
 
 from .common import (
+    BASIC_SLOTS,
+    COLORS_TWO,
+    FEATURES_GRADIENT,
+    INTEGRATION,
+    SELECT,
+    ZONE_TWO_ID,
+    FakeTransport,
+    setup_two_zones,
     ws_code as _code,
     ws_error as _error,
     ws_ok as _ok,
@@ -36,6 +48,7 @@ from .common import (
     ws_token,
 )
 from .conftest import ZONE_ID
+from .test_remote_blueprints import _setup_dimmer_automation
 
 
 async def test_config_and_subscribe_allowed_for_all_authenticated_users(
@@ -211,10 +224,7 @@ async def test_claim_dashboard_requires_admin(
             "type": f"{DOMAIN}/save_smart_scene",
             "zone_id": ZONE_ID,
             "name": "Test Smart",
-            "slots": [
-                {"kind": "time", "scene_key": "relax", "hour": 8, "minute": 0},
-                {"kind": "time", "scene_key": "read", "hour": 20, "minute": 0},
-            ],
+            "slots": BASIC_SLOTS,
         },
         {"type": f"{DOMAIN}/delete_smart_scene", "zone_id": ZONE_ID, "scene_key": "smart:a"},
         {
@@ -469,7 +479,6 @@ async def test_commands_return_not_loaded_when_entry_unloaded(
     """All dashboard and editor commands return not_loaded after the entry unloads."""
     assert await hass.config_entries.async_unload(loaded.entry_id)
     admin = ws_clients["admin"]
-    colors = [{"rgb": [255, 100, 50], "brightness": 80}, {"rgb": [50, 100, 255], "brightness": 60}]
 
     for msg in (
         {"type": f"{DOMAIN}/config"},
@@ -495,19 +504,21 @@ async def test_commands_return_not_loaded_when_entry_unloaded(
             "entity_id": "light.lamp_01",
             "playing": False,
         },
-        {"type": f"{DOMAIN}/save_palette", "zone_id": ZONE_ID, "name": "Test", "colors": colors},
+        {
+            "type": f"{DOMAIN}/save_palette",
+            "zone_id": ZONE_ID,
+            "name": "Test",
+            "colors": COLORS_TWO,
+        },
         {"type": f"{DOMAIN}/delete_palette", "zone_id": ZONE_ID, "palette_id": "custom:a"},
         {
             "type": f"{DOMAIN}/save_smart_scene",
             "zone_id": ZONE_ID,
             "name": "Test Smart",
-            "slots": [
-                {"kind": "time", "scene_key": "relax", "hour": 8, "minute": 0},
-                {"kind": "time", "scene_key": "read", "hour": 20, "minute": 0},
-            ],
+            "slots": BASIC_SLOTS,
         },
         {"type": f"{DOMAIN}/delete_smart_scene", "zone_id": ZONE_ID, "scene_key": "smart:a"},
-        {"type": f"{DOMAIN}/preview_palette", "zone_id": ZONE_ID, "colors": colors},
+        {"type": f"{DOMAIN}/preview_palette", "zone_id": ZONE_ID, "colors": COLORS_TWO},
         {"type": f"{DOMAIN}/end_preview", "zone_id": ZONE_ID, "restore": False},
         {"type": f"{DOMAIN}/save_captured_scene", "zone_id": ZONE_ID, "name": "Test"},
         {"type": f"{DOMAIN}/delete_captured_scene", "zone_id": ZONE_ID, "scene_key": "captured:1"},
@@ -564,3 +575,189 @@ async def test_non_admin_receives_configured_scene_images(
         lib = await _ok(ws_clients["user"], "library")
         lib_scenes = {s["key"]: s for s in lib["scenes"]}
         assert lib_scenes["relax"]["image"].startswith("/local/scenic_zha/scenes/relax.webp?v=")
+
+
+@pytest.mark.usefixtures("cleanup_automations")
+async def test_switches_config_id_admin_only(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    ws_clients: dict[str, Any],
+) -> None:
+    """Only admins receive config_id on switch entries in real websocket subscriptions."""
+    del loaded
+    await _setup_dimmer_automation(hass, {"scene_1": "custom:a"}, scene_select=SELECT)
+
+    for role, client in ws_clients.items():
+        await _ok(client, "subscribe")
+        event = await client.receive_json()
+        assert event["type"] == "event"
+        (switch_row,) = event["event"]["switches"]
+        assert switch_row["zone_ids"] == [ZONE_ID]
+        if role == "admin":
+            assert switch_row["config_id"] is not None
+        else:
+            assert "config_id" not in switch_row
+
+
+async def test_subscribe_cache_separates_admin_and_cleans_up(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    hass_ws_client: WebSocketGenerator,
+    ws_clients: dict[str, Any],
+) -> None:
+    """Shared subscribe cache reuses matching role payloads, separates admin, and cleans up."""
+    auto = entity_registry.async_get_or_create(
+        "automation", "automation", "cache_uid", suggested_object_id="cache_auto"
+    )
+    entity_registry.async_update_entity(auto.entity_id, labels={"scenic_cache"})
+    hass.config_entries.async_update_entry(
+        loaded, options={**loaded.options, CONF_AUTOMATIONS_LABEL: "scenic_cache"}
+    )
+    await hass.async_block_till_done()
+
+    admin_a = ws_clients["admin"]
+    admin_group = await hass.auth.async_get_group(GROUP_ID_ADMIN)
+    admin_b = await hass_ws_client(
+        hass, await ws_token(hass, MockUser(groups=[admin_group]).add_to_hass(hass))
+    )
+    reader = ws_clients["reader"]
+
+    real_build = dashboard._subscribe_payload
+    with patch.object(dashboard, "_subscribe_payload", wraps=real_build) as spy:
+        sub_a = await _send(admin_a, type=f"{DOMAIN}/subscribe")
+        assert sub_a["success"]
+        event_a = await admin_a.receive_json()
+
+        sub_b = await _send(admin_b, type=f"{DOMAIN}/subscribe")
+        assert sub_b["success"]
+        event_b = await admin_b.receive_json()
+
+        sub_r = await _send(reader, type=f"{DOMAIN}/subscribe")
+        assert sub_r["success"]
+        event_r = await reader.receive_json()
+
+        assert spy.call_count == 2
+        assert "config_id" in event_a["event"]["automations"][0]
+        assert "config_id" in event_b["event"]["automations"][0]
+        assert "config_id" not in event_r["event"]["automations"][0]
+        assert dashboard.DATA_SUBSCRIBE_CACHE in hass.data
+
+        # No-op playback signal is deduplicated by _last and sends no duplicate frame.
+        async_dispatcher_send(hass, SIGNAL_PLAYBACK_UPDATED)
+        await hass.async_block_till_done()
+        for client in (admin_a, reader):
+            await client.send_json_auto_id({"type": "ping"})
+            assert (await client.receive_json())["type"] == "pong"
+
+        # Floor registry updates invalidate the shared subscribe cache without other signals.
+        calls_before = spy.call_count
+        fr.async_get(hass).async_create("Ground Floor", level=0)
+        await hass.async_block_till_done()
+        user_c = ws_clients["user"]
+        sub_u = await _send(user_c, type=f"{DOMAIN}/subscribe")
+        assert sub_u["success"]
+        await user_c.receive_json()
+        assert spy.call_count == calls_before + 1
+
+        for client, sub in (
+            (admin_a, sub_a),
+            (admin_b, sub_b),
+            (reader, sub_r),
+            (user_c, sub_u),
+        ):
+            await _send(client, type="unsubscribe_events", subscription=sub["id"])
+
+    assert dashboard.DATA_SUBSCRIBE_CACHE not in hass.data
+    await admin_b.close()
+
+
+async def test_set_playing_cross_zone_own_scene_auth_and_roundtrip(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    hass_ws_client: WebSocketGenerator,
+    hass_admin_user: MockUser,
+    local_auth: Any,
+    transport: FakeTransport,
+) -> None:
+    """set_playing denies cross-zone Own Scene control and handles real success/not_found."""
+    entry, zone1_lamps, zone2_lamps = await setup_two_zones(
+        hass, device_registry, entity_registry, transport
+    )
+    manager = entry.runtime_data
+    lamp1 = zone1_lamps[0]
+    transport.features[lamp1.ieee] = FEATURES_GRADIENT
+
+    admin = await hass_ws_client(hass, await ws_token(hass, hass_admin_user))
+    zone1_light = manager.zone_light_entity_id(manager.zones[ZONE_ID])
+    assert zone1_light is not None
+    user_z1 = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
+    user_z1.mock_policy(
+        {
+            "entities": {
+                "entity_ids": {
+                    lamp1.entity_id: True,
+                    zone1_light: True,
+                }
+            }
+        }
+    )
+    client_z1 = await hass_ws_client(hass, await ws_token(hass, user_z1))
+
+    with patch(
+        f"{INTEGRATION}.manager.async_zone_lamps",
+        side_effect=lambda _hass, zone, **_kwargs: (
+            zone1_lamps if zone.zone_id == ZONE_ID else zone2_lamps
+        ),
+    ):
+        # Unknown zone -> not_found.
+        assert (
+            await _code(
+                admin,
+                "set_playing",
+                zone_id="999999",
+                entity_id=lamp1.entity_id,
+                playing=False,
+            )
+            == websocket_api.ERR_NOT_FOUND
+        )
+
+        # Own Scene belonging to zone 2 is denied for a user who only controls zone 1's lamp.
+        manager._lamp_scenes[lamp1.ieee] = LampScene(ZONE_TWO_ID, "custom:a")
+        assert (
+            await _code(
+                client_z1,
+                "set_playing",
+                zone_id=ZONE_ID,
+                entity_id=lamp1.entity_id,
+                playing=False,
+            )
+            == websocket_api.ERR_UNAUTHORIZED
+        )
+
+        # Real start_lamp_scene + set_playing roundtrip succeeds for authorized user.
+        manager._lamp_scenes.pop(lamp1.ieee, None)
+        assert (
+            await _ok(
+                client_z1,
+                "start_lamp_scene",
+                zone_id=ZONE_ID,
+                entity_id=lamp1.entity_id,
+                scene_key="custom:a",
+            )
+            is None
+        )
+        assert (
+            await _ok(
+                client_z1,
+                "set_playing",
+                zone_id=ZONE_ID,
+                entity_id=lamp1.entity_id,
+                playing=False,
+            )
+            is None
+        )
+        assert manager._lamp_scenes[lamp1.ieee].paused is True
+    await admin.close()
+    await client_z1.close()

@@ -42,16 +42,6 @@ SWITCH = "switch.zone_group_dynamic_playback"
 COLORS = [RED.xy, GREEN.xy, BLUE.xy]
 
 
-def _clear_frames(transport: FakeTransport) -> None:
-    """Clear recorded frames on the fake transport."""
-    transport.requests.clear()
-    transport.signify_requests.clear()
-    transport.groupcasts.clear()
-    transport.unicasts.clear()
-    transport.commands.clear()
-    transport.group_commands.clear()
-
-
 async def test_starting_a_palette_after_a_pause_plays_and_turns_the_switch_on(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
@@ -72,7 +62,7 @@ async def test_starting_a_palette_after_a_pause_plays_and_turns_the_switch_on(
     assert transport.groupcasts == []
     assert manager.zone_record(ZONE_ID).dynamic is False
     assert hass.states.get(SWITCH).state == STATE_OFF
-    _clear_frames(transport)
+    transport.clear()
 
     # starting the palette again plays it
     await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE_A}, blocking=True)
@@ -101,7 +91,7 @@ async def test_toggle_keeps_per_stop_levels_and_adopts_a_uniform_dim(
     # the user dimmed both lamps alike: the toggle keeps that brightness
     hass.states.async_set(lamp(1).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 80})
     hass.states.async_set(lamp(2).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 80})
-    _clear_frames(transport)
+    transport.clear()
 
     await hass.services.async_call(
         SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: SWITCH}, blocking=True
@@ -127,8 +117,7 @@ async def test_partial_on_toggle_unicasts_only_to_on_dynamic_lamp(
     hass.states.async_set(lamp(3).entity_id, STATE_OFF)
     hass.states.async_set(lamp(4).entity_id, STATE_OFF)
     calls.clear()
-    _clear_frames(transport)
-    transport.assumed.clear()
+    transport.clear()
 
     # toggle OFF: unicast static recall only to lamp 2; no rewrites, no groupcast, no turn_on
     await hass.services.async_call(
@@ -148,8 +137,7 @@ async def test_partial_on_toggle_unicasts_only_to_on_dynamic_lamp(
 
     # toggle ON while lamp 2 is dimmed: unicast dynamic start only to lamp 2, never wake lamp 1/3/4
     hass.states.async_set(lamp(2).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 90})
-    _clear_frames(transport)
-    transport.assumed.clear()
+    transport.clear()
     await hass.services.async_call(
         SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: SWITCH}, blocking=True
     )
@@ -180,7 +168,7 @@ async def test_pausing_without_a_moving_scene_does_nothing(
 
     # standard scene active
     await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE_RELAX}, blocking=True)
-    _clear_frames(transport)
+    transport.clear()
     await hass.services.async_call(
         SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: SWITCH}, blocking=True
     )

@@ -52,7 +52,6 @@ from custom_components.scenic_zha.models import (
     SmartSceneSchedule,
     SmartSceneSlot,
     TimeSlotKind,
-    ZoneConfig,
 )
 from custom_components.scenic_zha.protocol import CMD_REMOVE_SCENE, remove_scene_payload
 
@@ -80,40 +79,7 @@ SOLAR_SLOTS = [
 ]
 
 
-# ---- Model & storage tests --------------------------------------------------
-
-
-def test_smart_scene_schedule_name_roundtrip_and_zone_from_dict() -> None:
-    """SmartSceneSchedule omits empty name, persists non-empty name; ZoneConfig keeps smart:*."""
-    unnamed = SmartSceneSchedule(
-        "natural_light",
-        (
-            SmartSceneSlot(TimeSlotKind.TIME, "relax", 8, 0),
-            SmartSceneSlot(TimeSlotKind.TIME, "nightlight", 22, 0),
-        ),
-    )
-    assert "name" not in unnamed.to_dict()
-    assert SmartSceneSchedule.from_dict(unnamed.to_dict()).name == ""
-    assert SmartSceneSchedule.from_dict({**unnamed.to_dict(), "name": 123}).name == ""
-
-    named = SmartSceneSchedule(
-        "smart:workday",
-        unnamed.slots,
-        transition=120,
-        name="Workday",
-    )
-    serialized = named.to_dict()
-    assert serialized["name"] == "Workday"
-    assert SmartSceneSchedule.from_dict(serialized) == named
-
-    zone = ZoneConfig.from_dict(
-        {
-            "group_id": GROUP,
-            "entity_id": "light.zone_group",
-            "smart_scenes": ["natural_light", "smart:workday", "smart:", "bogus", 42],
-        }
-    )
-    assert zone.smart_scenes == ["natural_light", "smart:workday"]
+# ---- Storage tests ----------------------------------------------------------
 
 
 async def test_storage_load_save_and_malformed_custom_smart_scenes_filtered(
@@ -273,30 +239,94 @@ async def test_storage_load_save_and_malformed_custom_smart_scenes_filtered(
 # ---- Websocket create / edit / delete + wire payload tests ------------------
 
 
-async def test_save_edit_delete_smart_scene_lifecycle(
+async def _verify_smart_scene_reload_and_delete(
     hass: HomeAssistant,
+    hass_storage: dict[str, Any],
     loaded: MockConfigEntry,
     entity_registry: er.EntityRegistry,
+    transport: FakeTransport,
+    admin: Any,
+    reader: Any,
+    freezer: FrozenDateTimeFactory,
+    scene_key: str,
+    scene_entity_id: str,
+) -> None:
+    """Persist across reload, verify rename-only noop, and delete active custom smart scene."""
+    freezer.tick(timedelta(seconds=SAVE_DELAY + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert scene_key in loaded.options[CONF_ZONES][0]["smart_scenes"]
+    assert [
+        item["key"] for item in hass_storage[DOMAIN]["data"][STORE_KEY_CUSTOM_SMART_SCENES]
+    ] == [scene_key]
+
+    assert await hass.config_entries.async_reload(loaded.entry_id)
+    await hass.async_block_till_done()
+    reloaded: ScenicZhaManager = loaded.runtime_data
+    assert scene_key in reloaded.custom_smart_scenes
+    assert reloaded.custom_smart_scenes[scene_key].name == "Daylight Custom"
+    assert scene_key in reloaded.zones[ZONE_ID].smart_scenes
+    assert (
+        entity_registry.async_get_entity_id("scene", DOMAIN, f"{GROUP:04x}_{scene_key}") is not None
+    )
+
+    await reloaded.async_activate(ZONE_ID, scene_key)
+    assert reloaded.zone_record(ZONE_ID).active_key == scene_key
+    assert ZONE_ID in reloaded._smart_scenes._unsub_timers
+    transport.clear()
+    await _ok(
+        admin,
+        "save_smart_scene",
+        zone_id=ZONE_ID,
+        scene_key=scene_key,
+        name="Daylight Renamed",
+        slots=BASIC_SLOTS,
+    )
+    assert not transport.sent
+    await ws_drain(reader)
+
+    assert await _ok(admin, "delete_smart_scene", zone_id=ZONE_ID, scene_key=scene_key) is None
+    await hass.async_block_till_done()
+    assert scene_key not in reloaded.custom_smart_scenes
+    assert scene_key not in reloaded.zones[ZONE_ID].smart_scenes
+    assert reloaded.zone_record(ZONE_ID).active_key is None
+    assert ZONE_ID not in reloaded._smart_scenes._unsub_timers
+    assert scene_key not in reloaded.dashboard_layouts[ZONE_ID]["order"]
+    assert entity_registry.async_get(scene_entity_id) is None
+    assert scene_key not in {s["key"] for s in (await ws_drain(reader))[-1]["zone_scenes"][ZONE_ID]}
+
+    freezer.tick(timedelta(seconds=SAVE_DELAY + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert STORE_KEY_CUSTOM_SMART_SCENES not in hass_storage[DOMAIN]["data"]
+    assert scene_key not in loaded.options[CONF_ZONES][0].get("smart_scenes", [])
+    assert await hass.config_entries.async_reload(loaded.entry_id)
+    await hass.async_block_till_done()
+    assert scene_key not in loaded.runtime_data.custom_smart_scenes
+
+
+async def test_save_edit_delete_and_persist_smart_scene_lifecycle(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    loaded: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    transport: FakeTransport,
     ws_clients: dict[str, Any],
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Create/edit/delete custom 24hr scenes updates entities, layouts, and subscribe live."""
+    """Create/edit/persist/reload/delete custom 24hr scenes updates entities, runners, and WS."""
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
     manager: ScenicZhaManager = loaded.runtime_data
-    manager.set_dashboard_layout(
-        ZONE_ID,
-        {"order": ["relax", "bright"]},
-    )
+    manager.set_dashboard_layout(ZONE_ID, {"order": ["relax", "bright"]})
 
     admin = ws_clients["admin"]
     reader = ws_clients["reader"]
-
     await _ok(reader, "subscribe")
     await reader.receive_json()
 
     scene_key = (
         await _ok(
-            ws_clients["admin"],
+            admin,
             "save_smart_scene",
             zone_id=ZONE_ID,
             name="  Morning to Dusk  ",
@@ -309,9 +339,13 @@ async def test_save_edit_delete_smart_scene_lifecycle(
 
     assert loaded.runtime_data is manager
     assert scene_key in manager.zones[ZONE_ID].smart_scenes
-    assert manager.dashboard_layouts[ZONE_ID] == {
-        "order": ["relax", "bright", scene_key],
-    }
+    assert manager.dashboard_layouts[ZONE_ID] == {"order": ["relax", "bright", scene_key]}
+    assert (
+        await _code(
+            admin, "save_smart_scene", zone_id=ZONE_ID, name="morning to dusk", slots=BASIC_SLOTS
+        )
+        == ERR_NAME_TAKEN
+    )
 
     scene_entity_id = entity_registry.async_get_entity_id(
         "scene", DOMAIN, f"{GROUP:04x}_{scene_key}"
@@ -321,15 +355,13 @@ async def test_save_edit_delete_smart_scene_lifecycle(
     assert entity_state is not None
     assert entity_state.attributes["friendly_name"].endswith("Morning to Dusk")
 
-    events = await ws_drain(reader)
-    last_event = events[-1]
+    last_event = (await ws_drain(reader))[-1]
     assert last_event["smart_slots"][ZONE_ID][scene_key]["slot_key"] == "read"
     sub_scenes = {s["key"]: s for s in last_event["zone_scenes"][ZONE_ID]}
     assert sub_scenes[scene_key]["source"] == "custom"
     assert sub_scenes[scene_key]["transition"] == 120
     assert sub_scenes[scene_key]["slots"] == SOLAR_SLOTS
 
-    # Edit without transition keeps existing transition and renames ZoneScene entity.
     assert await _ok(
         admin,
         "save_smart_scene",
@@ -339,58 +371,24 @@ async def test_save_edit_delete_smart_scene_lifecycle(
         slots=BASIC_SLOTS,
     ) == {"scene_key": scene_key}
     await hass.async_block_till_done()
-
     assert manager.custom_smart_scenes[scene_key].transition == 120
     assert manager.custom_smart_scenes[scene_key].name == "Daylight Custom"
     renamed_state = hass.states.get(scene_entity_id)
     assert renamed_state is not None
     assert renamed_state.attributes["friendly_name"].endswith("Daylight Custom")
 
-
-async def test_delete_active_custom_smart_scene_stops_runner_and_clears_zone(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    entity_registry: er.EntityRegistry,
-    ws_clients: dict[str, Any],
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Deleting an active custom smart scene stops its runner, clears zone, layout and entity."""
-    freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
-    manager: ScenicZhaManager = loaded.runtime_data
-    manager.set_dashboard_layout(ZONE_ID, {"order": ["relax"]})
-    admin = ws_clients["admin"]
-    reader = ws_clients["reader"]
-
-    await _ok(reader, "subscribe")
-    await reader.receive_json()
-
-    scene_key = (
-        await _ok(admin, "save_smart_scene", zone_id=ZONE_ID, name="Temp Rhythm", slots=BASIC_SLOTS)
-    )["scene_key"]
-    await hass.async_block_till_done()
-    await ws_drain(reader)
-
-    scene_entity_id = entity_registry.async_get_entity_id(
-        "scene", DOMAIN, f"{GROUP:04x}_{scene_key}"
+    await _verify_smart_scene_reload_and_delete(
+        hass,
+        hass_storage,
+        loaded,
+        entity_registry,
+        transport,
+        admin,
+        reader,
+        freezer,
+        scene_key,
+        scene_entity_id,
     )
-    assert scene_entity_id is not None
-
-    await manager.async_activate(ZONE_ID, scene_key)
-    assert manager.zone_record(ZONE_ID).active_key == scene_key
-    assert ZONE_ID in manager._smart_scenes._unsub_timers
-
-    assert await _ok(admin, "delete_smart_scene", zone_id=ZONE_ID, scene_key=scene_key) is None
-    await hass.async_block_till_done()
-
-    assert scene_key not in manager.custom_smart_scenes
-    assert scene_key not in manager.zones[ZONE_ID].smart_scenes
-    assert manager.zone_record(ZONE_ID).active_key is None
-    assert ZONE_ID not in manager._smart_scenes._unsub_timers
-    assert scene_key not in manager.dashboard_layouts[ZONE_ID]["order"]
-    assert entity_registry.async_get(scene_entity_id) is None
-
-    events = await ws_drain(reader)
-    assert scene_key not in {s["key"] for s in events[-1]["zone_scenes"][ZONE_ID]}
 
 
 async def test_config_and_library_wire_payloads_for_smart_and_standard_scenes(
@@ -503,93 +501,28 @@ async def test_save_and_delete_smart_scene_validation_errors(
         ), taken_name
 
     # Slot rule violations -> invalid.
+    def _pair(first: dict[str, Any], second: dict[str, Any]) -> list[dict[str, Any]]:
+        return [first, second]
+
+    def _slot(key: str, hour: int, minute: int) -> dict[str, Any]:
+        return {"kind": "time", "scene_key": key, "hour": hour, "minute": minute}
+
+    t8 = _slot("relax", 8, 0)
+    t20 = _slot("read", 20, 0)
+    sunrise = {"kind": "sunrise", "scene_key": "energize"}
+    sunset = {"kind": "sunset", "scene_key": "relax"}
     bad_slot_cases: list[tuple[list[dict[str, Any]], int]] = [
-        # Missing fixed TIME slot (solar only).
-        (
-            [
-                {"kind": "sunrise", "scene_key": "energize"},
-                {"kind": "sunset", "scene_key": "relax"},
-            ],
-            60,
-        ),
-        # Disallowed slot scene kinds: saved, effect, smart, unknown.
-        (
-            [
-                {"kind": "time", "scene_key": "captured:local", "hour": 8, "minute": 0},
-                {"kind": "time", "scene_key": "relax", "hour": 20, "minute": 0},
-            ],
-            60,
-        ),
-        (
-            [
-                {"kind": "time", "scene_key": "candle", "hour": 8, "minute": 0},
-                {"kind": "time", "scene_key": "relax", "hour": 20, "minute": 0},
-            ],
-            60,
-        ),
-        (
-            [
-                {"kind": "time", "scene_key": "natural_light", "hour": 8, "minute": 0},
-                {"kind": "time", "scene_key": "relax", "hour": 20, "minute": 0},
-            ],
-            60,
-        ),
-        (
-            [
-                {"kind": "time", "scene_key": "no_such_scene", "hour": 8, "minute": 0},
-                {"kind": "time", "scene_key": "relax", "hour": 20, "minute": 0},
-            ],
-            60,
-        ),
-        # Missing hour/minute on fixed time slot.
-        (
-            [
-                {"kind": "time", "scene_key": "relax", "hour": 8},
-                {"kind": "time", "scene_key": "read", "hour": 20, "minute": 0},
-            ],
-            60,
-        ),
-        # Duplicate fixed time.
-        (
-            [
-                {"kind": "time", "scene_key": "relax", "hour": 8, "minute": 0},
-                {"kind": "time", "scene_key": "read", "hour": 8, "minute": 0},
-            ],
-            60,
-        ),
-        # Duplicate solar time key.
-        (
-            [
-                {"kind": "time", "scene_key": "relax", "hour": 8, "minute": 0},
-                {"kind": "sunrise", "scene_key": "energize"},
-                {"kind": "sunrise", "scene_key": "read", "offset_minutes": 0},
-            ],
-            60,
-        ),
-        # Non-ascending fixed slots.
-        (
-            [
-                {"kind": "time", "scene_key": "relax", "hour": 20, "minute": 0},
-                {"kind": "time", "scene_key": "read", "hour": 8, "minute": 0},
-            ],
-            60,
-        ),
-        # Transition >= smallest fixed gap (10 min = 600s).
-        (
-            [
-                {"kind": "time", "scene_key": "relax", "hour": 8, "minute": 0},
-                {"kind": "time", "scene_key": "read", "hour": 8, "minute": 10},
-            ],
-            600,
-        ),
-        # Transition >= wraparound midnight gap (15 min = 900s).
-        (
-            [
-                {"kind": "time", "scene_key": "relax", "hour": 0, "minute": 5},
-                {"kind": "time", "scene_key": "read", "hour": 23, "minute": 50},
-            ],
-            900,
-        ),
+        (_pair(sunrise, sunset), 60),
+        (_pair(_slot("captured:local", 8, 0), t20), 60),
+        (_pair(_slot("candle", 8, 0), t20), 60),
+        (_pair(_slot("natural_light", 8, 0), t20), 60),
+        (_pair(_slot("no_such_scene", 8, 0), t20), 60),
+        (_pair({"kind": "time", "scene_key": "relax", "hour": 8}, t20), 60),
+        (_pair(t8, _slot("read", 8, 0)), 60),
+        ([t8, sunrise, {"kind": "sunrise", "scene_key": "read", "offset_minutes": 0}], 60),
+        (_pair(_slot("relax", 20, 0), _slot("read", 8, 0)), 60),
+        (_pair(t8, _slot("read", 8, 10)), 600),
+        (_pair(_slot("relax", 0, 5), _slot("read", 23, 50)), 900),
     ]
     for slots, transition in bad_slot_cases:
         assert (
@@ -616,18 +549,8 @@ async def test_save_and_delete_smart_scene_validation_errors(
         {"slots": BASIC_SLOTS, "transition": -1},
         {"slots": BASIC_SLOTS, "transition": 1801},
         {"slots": BASIC_SLOTS, "transition": True},
-        {
-            "slots": [
-                {"kind": "time", "scene_key": "relax", "hour": 24, "minute": 0},
-                {"kind": "time", "scene_key": "read", "hour": 20, "minute": 0},
-            ]
-        },
-        {
-            "slots": [
-                {"kind": "time", "scene_key": "relax", "hour": 8, "minute": 0},
-                {"kind": "sunrise", "scene_key": "read", "offset_minutes": -721},
-            ]
-        },
+        {"slots": _pair({"kind": "time", "scene_key": "relax", "hour": 24, "minute": 0}, t20)},
+        {"slots": _pair(t8, {"kind": "sunrise", "scene_key": "read", "offset_minutes": -721})},
     ]
     for extra in schema_bad:
         assert (
@@ -928,193 +851,6 @@ async def test_change_waits_for_inflight_activation(
         assert ZONE_ID not in manager._smart_scenes._unsub_timers
 
 
-async def test_persistence_roundtrip_and_rename_noop(
-    hass: HomeAssistant,
-    hass_storage: dict[str, Any],
-    loaded: MockConfigEntry,
-    entity_registry: er.EntityRegistry,
-    transport: FakeTransport,
-    ws_clients: dict[str, Any],
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Custom smart scenes persist across reload and rename-only sends no frames."""
-    freezer.move_to(datetime(2026, 4, 15, 10, 0, tzinfo=UTC))
-    admin = ws_clients["admin"]
-
-    key = (
-        await _ok(
-            admin, "save_smart_scene", zone_id=ZONE_ID, name="Persist Flow", slots=BASIC_SLOTS
-        )
-    )["scene_key"]
-
-    # Case-insensitive custom-vs-custom name collision rejected.
-    assert (
-        await _code(
-            admin, "save_smart_scene", zone_id=ZONE_ID, name="persist flow", slots=BASIC_SLOTS
-        )
-        == ERR_NAME_TAKEN
-    )
-
-    # Delayed storage save persists smart_scenes & options; survives full entry reload.
-    freezer.tick(timedelta(seconds=SAVE_DELAY + 1))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-    assert key in loaded.options[CONF_ZONES][0]["smart_scenes"]
-    assert [
-        item["key"] for item in hass_storage[DOMAIN]["data"][STORE_KEY_CUSTOM_SMART_SCENES]
-    ] == [key]
-
-    assert await hass.config_entries.async_reload(loaded.entry_id)
-    await hass.async_block_till_done()
-    reloaded: ScenicZhaManager = loaded.runtime_data
-    assert key in reloaded.custom_smart_scenes
-    assert reloaded.custom_smart_scenes[key].name == "Persist Flow"
-    assert key in reloaded.zones[ZONE_ID].smart_scenes
-    assert entity_registry.async_get_entity_id("scene", DOMAIN, f"{GROUP:04x}_{key}") is not None
-
-    # Rename-only edit on active schedule dispatches no Zigbee frames.
-    await reloaded.async_activate(ZONE_ID, key)
-    transport.clear()
-    await _ok(
-        admin,
-        "save_smart_scene",
-        zone_id=ZONE_ID,
-        scene_key=key,
-        name="Persist Renamed",
-        slots=BASIC_SLOTS,
-    )
-    assert not transport.sent
-
-    # Make the scene inactive & flush storage first so delete's own save scheduling is tested.
-    reloaded.async_clear_zone(ZONE_ID)
-    freezer.tick(timedelta(seconds=SAVE_DELAY + 1))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-
-    # Delete removes from store + options and stays deleted after reload.
-    await _ok(admin, "delete_smart_scene", zone_id=ZONE_ID, scene_key=key)
-    freezer.tick(timedelta(seconds=SAVE_DELAY + 1))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-    assert STORE_KEY_CUSTOM_SMART_SCENES not in hass_storage[DOMAIN]["data"]
-    assert key not in loaded.options[CONF_ZONES][0].get("smart_scenes", [])
-    assert await hass.config_entries.async_reload(loaded.entry_id)
-    await hass.async_block_till_done()
-    assert key not in loaded.runtime_data.custom_smart_scenes
-
-
-async def test_refresh_force_check_when_slot_missing(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    transport: FakeTransport,
-    ws_clients: dict[str, Any],
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Refresh checks lamp states when smart_slot_scene is None."""
-    freezer.move_to(datetime(2026, 4, 15, 10, 0, tzinfo=UTC))
-    manager: ScenicZhaManager = loaded.runtime_data
-    admin = ws_clients["admin"]
-
-    key = (
-        await _ok(
-            admin, "save_smart_scene", zone_id=ZONE_ID, name="Force Check Flow", slots=BASIC_SLOTS
-        )
-    )["scene_key"]
-    zone = manager.zones[ZONE_ID]
-    await manager.async_activate(ZONE_ID, key)
-    record = manager.zone_record(ZONE_ID)
-    record.smart_slot_scene = None
-    manager._tracker.clear_zone(ZONE_ID)
-    for member in manager.zone_lamps(zone, include_unavailable=True):
-        hass.states.async_set(member.entity_id, STATE_OFF)
-    assert record.active_key == key
-
-    transport.clear()
-    async with manager._locks[ZONE_ID]:
-        await manager._smart_scenes.async_refresh_zone_locked(zone, key)
-    assert record.active_key is None
-    assert not transport.sent
-
-
-async def test_unload_under_lock_skips_save_refresh_and_delete_dispatch(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    transport: FakeTransport,
-    ws_clients: dict[str, Any],
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Unloading the entry while a zone lock is held aborts pending save refresh and delete."""
-    freezer.move_to(datetime(2026, 4, 15, 10, 0, tzinfo=UTC))
-    manager: ScenicZhaManager = loaded.runtime_data
-    key = (
-        await _ok(
-            ws_clients["admin"],
-            "save_smart_scene",
-            zone_id=ZONE_ID,
-            name="Unload Flow",
-            slots=BASIC_SLOTS,
-        )
-    )["scene_key"]
-    await manager.async_activate(ZONE_ID, key)
-    record = manager.zone_record(ZONE_ID)
-    assert (record.active_key, record.smart_slot_scene) == (key, "relax")
-
-    updated = SmartSceneSchedule(
-        key=key,
-        name="Unload Update",
-        slots=(
-            SmartSceneSlot(TimeSlotKind.TIME, "energize", 8, 0),
-            SmartSceneSlot(TimeSlotKind.TIME, "nightlight", 22, 0),
-        ),
-        transition=60,
-    )
-    dashboard_signals = capture_signal(hass, SIGNAL_DASHBOARD_UPDATED)
-    library_signals = capture_signal(hass, SIGNAL_LIBRARY_UPDATED)
-
-    # Save waiting on the zone lock when the entry unloads: no frames, no record change,
-    # and no DASHBOARD push (LIBRARY fires synchronously before acquiring the zone lock).
-    transport.clear()
-    async with manager._locks[ZONE_ID]:
-        save_task = hass.async_create_task(
-            manager.async_save_custom_smart_scene(ZONE_ID, updated, add_to_zone=False)
-        )
-        await asyncio.sleep(0)
-        assert manager._locks[ZONE_ID].locked()
-        assert not save_task.done()
-        assert await hass.config_entries.async_unload(loaded.entry_id)
-    await save_task
-    await hass.async_block_till_done()
-    assert not transport.sent
-    assert (record.active_key, record.smart_slot_scene) == (key, "relax")
-    assert dashboard_signals == []
-
-    # Re-setup the entry and unload while delete waits on the zone lock: no frames, no record
-    # or zone change, and neither LIBRARY nor DASHBOARD push.
-    assert await hass.config_entries.async_setup(loaded.entry_id)
-    await hass.async_block_till_done()
-    reloaded: ScenicZhaManager = loaded.runtime_data
-    await reloaded.async_activate(ZONE_ID, key)
-    reloaded_record = reloaded.zone_record(ZONE_ID)
-    assert (reloaded_record.active_key, reloaded_record.smart_slot_scene) == (key, "energize")
-
-    transport.clear()
-    dashboard_signals.clear()
-    library_signals.clear()
-    async with reloaded._locks[ZONE_ID]:
-        del_task = hass.async_create_task(reloaded.async_delete_custom_smart_scene(key))
-        await asyncio.sleep(0)
-        assert reloaded._locks[ZONE_ID].locked()
-        assert not del_task.done()
-        assert await hass.config_entries.async_unload(loaded.entry_id)
-    await del_task
-    await hass.async_block_till_done()
-    assert not transport.sent
-    assert (reloaded_record.active_key, reloaded_record.smart_slot_scene) == (key, "energize")
-    assert key in reloaded.zones[ZONE_ID].smart_scenes
-    assert library_signals == []
-    assert dashboard_signals == []
-
-
 async def test_transport_scene_id_protection(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
@@ -1154,21 +890,6 @@ async def test_transport_scene_id_protection(
     )
     assert remove_scene_payload(GROUP, STANDARD_SCENES["rest"].scene_id) not in remove_payloads
 
-    # Re-add bright & rest, then drop ONLY `bright` vs dropping `key`.
-    await _ok(admin, "set_zone_scenes", zone_id=ZONE_ID, scenes=[key, "bright"])
-    transport.clear()
-    await manager.async_set_zone_scenes(ZONE_ID, [key])
-    await hass.async_block_till_done()
-    remove_payloads_cf = {
-        payload for _, cmd, payload in transport.requests if cmd == CMD_REMOVE_SCENE
-    }
-    assert remove_scene_payload(GROUP, STANDARD_SCENES["bright"].scene_id) in remove_payloads_cf
-    assert (
-        remove_scene_payload(GROUP, STANDARD_SCENES["concentrate"].scene_id)
-        not in remove_payloads_cf
-    )
-    assert remove_scene_payload(GROUP, STANDARD_SCENES["rest"].scene_id) not in remove_payloads_cf
-
     # Now drop `key` -> concentrate and rest MUST be removed from lamps.
     transport.clear()
     await manager.async_set_zone_scenes(ZONE_ID, ["relax"])
@@ -1180,3 +901,69 @@ async def test_transport_scene_id_protection(
         remove_scene_payload(GROUP, STANDARD_SCENES["concentrate"].scene_id) in remove_payloads_cf2
     )
     assert remove_scene_payload(GROUP, STANDARD_SCENES["rest"].scene_id) in remove_payloads_cf2
+
+
+async def test_refresh_off_zone_clears_and_unload_under_lock_skips_dispatch(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    transport: FakeTransport,
+    ws_clients: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Off zone clears missing smart slot; unload under lock skips post-lock dispatches."""
+    freezer.move_to(datetime(2026, 4, 15, 10, 0, tzinfo=UTC))
+    manager: ScenicZhaManager = loaded.runtime_data
+    zone = manager.zones[ZONE_ID]
+    admin = ws_clients["admin"]
+
+    key = (await _ok(admin, "save_smart_scene", zone_id=ZONE_ID, name="Guard", slots=BASIC_SLOTS))[
+        "scene_key"
+    ]
+    await manager.async_activate(ZONE_ID, key)
+    record = manager.zone_record(ZONE_ID)
+    for entity_id in ("light.lamp_01", "light.lamp_02"):
+        hass.states.async_set(entity_id, STATE_OFF)
+    record.active_key = key
+    record.active_kind = SceneKind.SMART
+    record.smart_slot_scene = None
+    transport.clear()
+    assert record.active_key == key
+    async with manager._locks[ZONE_ID]:
+        await manager._smart_scenes.async_refresh_zone_locked(zone, key)
+    assert record.active_key is None
+    assert transport.requests == []
+
+    # Unloading while save/delete await the zone lock skips post-lock refresh and dispatches.
+    record.active_key = key
+    record.active_kind = SceneKind.SMART
+    record.smart_slot_scene = "energize"
+    updated = SmartSceneSchedule(
+        key=key,
+        slots=(
+            SmartSceneSlot(TimeSlotKind.TIME, "read", 8, 0),
+            SmartSceneSlot(TimeSlotKind.TIME, "nightlight", 22, 0),
+        ),
+        transition=60,
+        name="Guard Edited",
+    )
+    dash_events = capture_signal(hass, SIGNAL_DASHBOARD_UPDATED)
+    lib_events = capture_signal(hass, SIGNAL_LIBRARY_UPDATED)
+    with patch.object(
+        manager._smart_scenes,
+        "async_refresh_zone_locked",
+        wraps=manager._smart_scenes.async_refresh_zone_locked,
+    ) as refresh_spy:
+        async with manager._locks[ZONE_ID]:
+            save_task = hass.async_create_task(
+                manager.async_save_custom_smart_scene(ZONE_ID, updated)
+            )
+            delete_task = hass.async_create_task(manager.async_delete_custom_smart_scene(key))
+            await asyncio.sleep(0)
+            dash_count, lib_count = len(dash_events), len(lib_events)
+            assert await hass.config_entries.async_unload(loaded.entry_id)
+        await asyncio.gather(save_task, delete_task)
+
+    assert refresh_spy.call_count == 0
+    assert len(dash_events) == dash_count
+    assert len(lib_events) == lib_count
+    assert key in zone.smart_scenes

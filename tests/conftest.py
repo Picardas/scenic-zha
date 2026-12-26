@@ -1,8 +1,6 @@
 """Fixtures for Scenic-ZHA."""
 
 from collections.abc import AsyncIterator, Callable, Generator
-from pathlib import Path
-import shutil
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -22,7 +20,6 @@ from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN
 from custom_components.scenic_zha.models import Lamp, LampKind, ZoneConfig
 
 from .common import (
-    AUTO_BP_DIR,
     GROUP,
     INTEGRATION,
     FakeTransport,
@@ -37,10 +34,7 @@ ZONE_ID = str(GROUP)
 
 @pytest.fixture
 def hass_config_dir(hass_tmp_config_dir: str) -> str:
-    """Use a temporary configuration directory, holding the Tap Dial blueprint."""
-    target = Path(hass_tmp_config_dir, "blueprints", "automation", DOMAIN, "tap_dial.yaml")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy(AUTO_BP_DIR / "tap_dial.yaml", target)
+    """Use a temporary configuration directory."""
     return hass_tmp_config_dir
 
 
@@ -225,3 +219,39 @@ async def loaded(
     entry.runtime_data.async_update_palettes([palette("custom:a"), palette("custom:b")])
     await hass.async_block_till_done()
     return entry
+
+
+@pytest.fixture
+async def empty_entry(
+    hass: HomeAssistant, make_entry: Callable[..., MockConfigEntry], zha: None
+) -> MockConfigEntry:
+    """Set up an entry without zones."""
+    config_entry = make_entry(zones=[])
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    return config_entry
+
+
+@pytest.fixture
+def smart_entry(make_entry: Callable[..., MockConfigEntry]) -> MockConfigEntry:
+    """Return a config entry with smart scenes, relax, candle effect, and `custom:a`."""
+    return make_entry(
+        smart_scenes=["natural_light", "golden_hours"],
+        standard_scenes=["relax"],
+        effects=["candle"],
+        palettes=["custom:a"],
+    )
+
+
+@pytest.fixture
+async def smart_loaded(
+    hass: HomeAssistant,
+    smart_entry: MockConfigEntry,
+    zha: None,
+    group_device: dr.DeviceEntry,
+) -> MockConfigEntry:
+    """Set up `smart_entry` with palette `custom:a` in the library."""
+    assert await hass.config_entries.async_setup(smart_entry.entry_id)
+    smart_entry.runtime_data.async_update_palettes([palette("custom:a")])
+    await hass.async_block_till_done()
+    return smart_entry

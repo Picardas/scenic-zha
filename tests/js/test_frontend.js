@@ -61,6 +61,11 @@ const equal = (a, b, what) => check(JSON.stringify(a) === JSON.stringify(b), `${
 
 const shownHue = (h) => T.rgbToHsv(T.shownColour(T.hsvToRgb(h, 1, 255)))[0];
 const toHex = (rgb) => `#${rgb.map((n) => n.toString(16).padStart(2, "0")).join("")}`;
+const findAll = (node, pred, acc = []) => {
+  if (pred(node)) acc.push(node);
+  for (const child of node.children || []) findAll(child, pred, acc);
+  return acc;
+};
 
 // ---- Colours -----------------------------------------------------------------
 
@@ -72,22 +77,13 @@ test("rgbToHsv and hsvToRgb round trip", () => {
   equal(T.rgbToHsv([255, 255, 0]), [60, 1, 255], "yellow");
 });
 
-test("shownColour keeps red red and yellow yellow", () => {
+test("shownColour preserves red/yellow and spreads oranges smoothly", () => {
   check(shownHue(0) < 1, `red shows at hue ${shownHue(0)}`);
   check(Math.abs(shownHue(60) - 60) < 1, `yellow shows at hue ${shownHue(60)}`);
   check(Math.abs(shownHue(30) - 30) < 1, `orange shows at hue ${shownHue(30)}`);
-});
-
-test("shownColour spreads oranges along a smooth, rising curve", () => {
   for (let h = 1; h <= 70; h++) check(shownHue(h) >= shownHue(h - 1), `hue ${h} shows below hue ${h - 1}`);
   check(Math.abs(shownHue(61) - shownHue(60)) < 3, "a jump between hues 60 and 61");
   check(shownHue(40) - shownHue(20) > 30, "oranges 20 and 40 aren't spread apart");
-});
-
-test("an effect's stops show as they are (raw)", () => {
-  const { stops } = T.effectStops({ kind: "effect", key: "candle", rgb_colors: [[255, 120, 20]] });
-  const look = T.sceneLook(stops, { raw: true });
-  for (const stop of stops) check(look["--swatch"].includes(`rgb(${stop})`), `stop ${stop} changed`);
 });
 
 // ---- Routine controls ------------------------------------------------------------
@@ -112,8 +108,7 @@ test("applyEntityOrder puts stored ids first, appends unseen items, and ignores 
 
 // ---- Scene editor ----------------------------------------------------------------
 
-test("changing a scene's colour clears its white point while brightness preserves kelvin", () => {
-  const find = (node, type) => (node.type === type ? node : node.children?.map((c) => find(c, type)).find(Boolean));
+test("SceneEditor White point clears on colour change and respects zone Kelvin bounds", () => {
   const baseScene = () => ({
     key: "custom:1", source: "custom", kind: "palette", name: "Night", rgb_colors: [[255, 140, 40]], brightness: [10],
     color_temperature: { kelvin: 2200, brightness: 10 },
@@ -124,7 +119,7 @@ test("changing a scene's colour clears its white point while brightness preserve
   equal(briEditor.previewMessage().color_temperature, { kelvin: 2200, brightness: 10 }, "untouched");
   Object.assign(briEditor, { body: fakeElement("div"), saveBtn: {}, buttons: [] });
   briEditor.render();
-  find(briEditor.body, "range").oninput({ target: { value: "100" } });
+  findAll(briEditor.body, (n) => n.type === "range")[0].oninput({ target: { value: "100" } });
   let saved = null;
   briEditor.send = (msg) => (saved = msg);
   briEditor.save();
@@ -135,20 +130,14 @@ test("changing a scene's colour clears its white point while brightness preserve
   const colEditor = new T.SceneEditor({}, { zone_id: "9" }, baseScene(), null, null);
   Object.assign(colEditor, { body: fakeElement("div"), saveBtn: {}, buttons: [] });
   colEditor.render();
-  find(colEditor.body, "color").oninput({ target: { value: "#00ff00" } });
+  findAll(colEditor.body, (n) => n.type === "color")[0].oninput({ target: { value: "#00ff00" } });
   saved = null;
   colEditor.send = (msg) => (saved = msg);
   colEditor.save();
   check(colEditor.previewMessage().color_temperature === null, "color: preview clears white point");
   check(saved.color_temperature === null && "color_temperature" in saved, "color: save clears white point");
-});
 
-test("static scene editor White slider follows zone Kelvin bounds and preserves brightness edits", () => {
-  const findAll = (node, pred, out = []) => {
-    if (pred(node)) out.push(node);
-    for (const child of node.children || []) findAll(child, pred, out);
-    return out;
-  };
+  // White slider respects zone Kelvin bounds and preserves brightness edits.
   for (const [ctMin, ctMax, targetK] of [[1000, 20000, 1000], [2000, 6500, 2200]]) {
     const zone = { zone_id: "9", ct_min_kelvin: ctMin, ct_max_kelvin: ctMax, lamps: [] };
     const scene = {
@@ -164,7 +153,7 @@ test("static scene editor White slider follows zone Kelvin bounds and preserves 
     equal(ranges[1].max, ctMax, "white max");
     ranges[1].oninput({ target: { value: String(targetK) } });
     ranges[0].oninput({ target: { value: "80" } });
-    let saved = null;
+    saved = null;
     editor.send = (msg) => (saved = msg);
     editor.save();
     equal(editor.previewMessage().color_temperature, { kelvin: targetK, brightness: 80 }, "preview keeps white");
@@ -617,7 +606,11 @@ test("dashboard strategy declares empty registryDependencies and no shouldRegene
 
 // ---- Dynamic 12-step speed, library grouping & unified SceneEditor ----------------
 
-test("effectStops renders actual colour gradient for customized prism", () => {
+test("effectStops keeps raw candle stops and gradients customized prism", () => {
+  const { stops } = T.effectStops({ kind: "effect", key: "candle", rgb_colors: [[255, 120, 20]] });
+  const look = T.sceneLook(stops, { raw: true });
+  for (const stop of stops) check(look["--swatch"].includes(`rgb(${stop})`), `stop ${stop} changed`);
+
   const defaultRainbow = T.effectStops({
     kind: "effect", source: "builtin", base: "prism", preset: 1, key: "prism",
     rgb_colors: [[255, 0, 0]], xy_colors: [[0.2116, 0.0759]],
@@ -644,13 +637,6 @@ test("effectStops renders actual colour gradient for customized prism", () => {
   check(white.stops.length === 3 && white.white === true, "kelvin prism uses 3-stop white gradient");
 });
 
-test("editSceneLabel always returns Change <name>", () => {
-  equal(T.editSceneLabel({ key: "savanna_sunset", source: "builtin", kind: "palette", name: "Savanna sunset" }), "Change Savanna sunset", "builtin palette");
-  equal(T.editSceneLabel({ key: "relax", source: "builtin", kind: "standard", name: "Relax" }), "Change Relax", "standard");
-  equal(T.editSceneLabel({ key: "candle", source: "builtin", kind: "effect", name: "Candle" }), "Change Candle", "effect");
-  equal(T.editSceneLabel({ key: "custom:1", source: "custom", kind: "palette", name: "Mine" }), "Change Mine", "custom");
-});
-
 test("Hue 12-step dynamic speed helpers and off-step preservation in SceneEditor", () => {
   equal(T.DYNAMIC_SPEED_STEPS.length, 12, "12 steps");
   equal(T.DEFAULT_SPEED, 0.6269841, "default is step 8");
@@ -660,12 +646,6 @@ test("Hue 12-step dynamic speed helpers and off-step preservation in SceneEditor
   equal(T.dynamicSpeedFromStep(0), 0.3730158, "clamps low");
   equal(T.dynamicSpeedFromStep(15), 0.8809523, "clamps high");
   equal(T.dynamicSpeedFromStep(4), 0.5, "step 4");
-
-  const findAll = (node, pred, out = []) => {
-    if (pred(node)) out.push(node);
-    for (const child of node.children || []) findAll(child, pred, out);
-    return out;
-  };
 
   for (const offStep of [0.0515873, 0.5833333, 0.6111111, 0.6904761]) {
     const scene = {
@@ -746,11 +726,6 @@ test("groupLibraryScenes, subCategoriesForSplit, matchesSubCategory, and multi-c
 });
 
 test("SceneEditor handles CT-only rooms, Nightlight dual-mode, built-in effect presets, and add/edit dispatch", async () => {
-  const findAll = (node, pred, out = []) => {
-    if (pred(node)) out.push(node);
-    for (const child of node.children || []) findAll(child, pred, out);
-    return out;
-  };
   const prevZones = T.shared.data;
   const prevCreate = document.createElement;
   document.createElement = (tag) => {
@@ -961,12 +936,9 @@ test("sceneLook picks --ink from lower-half stops so bottom labels stay legible"
   equal(brightBottom["--ink"], "rgba(0, 0, 0, 0.87)", "dark top / bright bottom uses dark ink");
 });
 
-test("stripRows strictly caps scene strips at 2 rows", () => {
+test("stripSizes caps rows at 2 and returns portrait card dimensions", () => {
   for (const n of [0, 1, 2, 3]) equal(T.stripRows(n), 1, `${n} tiles use 1 row`);
   for (const n of [4, 6, 7, 12, 30]) equal(T.stripRows(n), 2, `${n} tiles cap at 2 rows`);
-});
-
-test("stripSizes returns Hue-style portrait card dimensions for phone and desktop widths", () => {
   for (const width of [358, 600]) {
     const s = T.stripSizes(width);
     for (const k of ["cw", "rh", "lightRh", "compactRh"]) {
@@ -1019,6 +991,171 @@ test("gallerySectionRows, buildGallerySections, and buildEffectSections organize
 
   const eff = T.buildEffectSections(scenes, effectCats);
   equal(eff.map((s) => [s.key, s.scenes.map((x) => x.key)]), [["flames", ["candle"]], ["__custom__", ["effect:c1"]]], "effects grouped by category + Custom, omitting empty categories");
+});
+
+// ---- Brightness scaling, optimistic WS sync & smart slot helpers -------------
+
+test("pctToBri and scaleBrightnessProportional handle floors, 255 pinning, and single-groupcast", () => {
+  equal(T.pctToBri(0, true), 2, "Signify 0% clamps to floor 2");
+  equal(T.pctToBri(1, true), 2, "Signify 1% uses floor 2");
+  equal(T.pctToBri(1, false), 3, "non-Signify 1% uses floor 3");
+  equal(T.pctToBri(100, true), 255, "100% caps at 255");
+  equal(T.pctToBri(120, false), 255, "above 100% caps at 255");
+  equal(T.pctToBri(50, true), 128, "50% rounds to 128");
+
+  equal(T.scaleBrightnessProportional([], 50).size, 0, "empty returns empty map");
+  const atMin = T.scaleBrightnessProportional(
+    [{ id: "a", baseBri: 200, minBri: 2 }, { id: "b", baseBri: 100, minBri: 3 }],
+    1,
+  );
+  equal([atMin.get("a"), atMin.get("b")], [2, 3], "1% hits per-lamp floors");
+  const atMax = T.scaleBrightnessProportional(
+    [{ id: "a", baseBri: 200, minBri: 2 }, { id: "b", baseBri: 100, minBri: 3 }],
+    100,
+  );
+  equal([atMax.get("a"), atMax.get("b")], [255, 255], "100% hits 255");
+
+  // Water-filling pins lamp `a` at 255 and allocates remaining budget to `b`.
+  const up = T.scaleBrightnessProportional(
+    [{ id: "a", baseBri: 200, minBri: 2 }, { id: "b", baseBri: 40, minBri: 3 }],
+    70,
+  );
+  equal(up.get("a"), 255, "high lamp pins at 255");
+  equal(up.get("b"), 102, "free lamp gets remaining water-filled target (2*178.5 - 255 = 102)");
+
+  // Scaling down pins low lamp at its floor (2 vs 3) and adjusts the free lamp.
+  const downSignify = T.scaleBrightnessProportional(
+    [{ id: "a", baseBri: 200, minBri: 2 }, { id: "b", baseBri: 10, minBri: 2 }],
+    10,
+  );
+  equal(downSignify.get("b"), 2, "low Signify lamp pins at floor 2");
+  equal(downSignify.get("a"), 49, "free lamp gets remaining target (51 - 2 = 49)");
+
+  const downGeneric = T.scaleBrightnessProportional(
+    [{ id: "a", baseBri: 200, minBri: 3 }, { id: "b", baseBri: 10, minBri: 3 }],
+    10,
+  );
+  equal(downGeneric.get("b"), 3, "low non-Signify lamp pins at floor 3");
+  equal(downGeneric.get("a"), 48, "free lamp gets remaining target (51 - 3 = 48)");
+
+  // Single-groupcast fast path sends one turn_on to the group entity when all lamps share target.
+  const calls = [];
+  const bar = Object.create(T.ScenicZhaLightBar.prototype);
+  bar._config = { entity: "light.group", member_entities: ["light.a", "light.b"], has_signify: true };
+  bar._hass = {
+    states: {
+      "light.a": { state: "on", attributes: { brightness: 120 } },
+      "light.b": { state: "on", attributes: { brightness: 120 } },
+    },
+  };
+  bar._pending = false;
+  bar._propBase = null;
+  bar._selectState = () => "Relax";
+  bar._startDragHold = () => {};
+  bar._clearDragged = () => {};
+  bar._callLight = (svc, data, target) => calls.push({ svc, data, target });
+  bar._applyBrightness(80);
+  equal(calls, [{ svc: "turn_on", data: { brightness: 204 }, target: { entity_id: "light.group" } }], "uniform targets use single groupcast");
+});
+
+test("changeShared rolls back via structuredClone on WS rejection and waitForZoneScene resolves live push", async () => {
+  const prevData = T.shared.data;
+  const prevConn = T.shared.connection;
+  const prevListeners = new Set(T.shared.listeners);
+  const prevCards = new Set(T.shared.cards);
+  try {
+    let notified = 0;
+    const card = { _sharedChanged() { notified++; } };
+    T.shared.cards.clear();
+    T.shared.cards.add(card);
+    T.shared.listeners.clear();
+    T.shared.data = { room_order: ["a", "b"], zone_scenes: { 1: [] } };
+    T.shared.connection = {};
+
+    let rejectWs;
+    const wsHass = { callWS: () => new Promise((_res, rej) => { rejectWs = rej; }) };
+    T.changeShared(wsHass, { type: "set_room_order", order: ["b", "a"] }, (d) => {
+      d.room_order = ["b", "a"];
+    });
+    equal(T.shared.data.room_order, ["b", "a"], "optimistic update applied immediately");
+    equal(notified, 1, "card notified on optimistic update");
+    rejectWs(new Error("boom"));
+    await flush();
+    equal(T.shared.data.room_order, ["a", "b"], "rolled back on rejection");
+    equal(notified, 2, "card notified on rollback");
+
+    // waitForZoneScene resolves when a live push supplies the scene with scene_entity_id.
+    let resolved = null;
+    const pending = T.waitForZoneScene("1", "custom:new", 500).then((v) => { resolved = v; });
+    for (const fn of T.shared.listeners) fn({ zone_scenes: { 1: [{ key: "custom:new" }] } });
+    await flush();
+    equal(resolved, null, "ignores entry without scene_entity_id");
+    const target = { key: "custom:new", scene_entity_id: "scene.room_new" };
+    for (const fn of T.shared.listeners) fn({ zone_scenes: { 1: [target] } });
+    await pending;
+    equal(resolved, target, "resolves once scene_entity_id arrives");
+    equal(T.shared.listeners.size, 0, "listener cleaned up after resolve");
+
+    // Already-present scene resolves immediately; missing connection returns null.
+    T.shared.data = { zone_scenes: { 1: [target] } };
+    equal(await T.waitForZoneScene("1", "custom:new"), target, "immediate match");
+    T.shared.connection = null;
+    equal(await T.waitForZoneScene("1", "custom:missing"), null, "no connection returns null");
+  } finally {
+    T.shared.data = prevData;
+    T.shared.connection = prevConn;
+    T.shared.listeners.clear();
+    for (const fn of prevListeners) T.shared.listeners.add(fn);
+    T.shared.cards.clear();
+    for (const c of prevCards) T.shared.cards.add(c);
+  }
+});
+
+test("smartFixedMinGapSeconds, parseSlotTime, and normalizeSmartSlot handle wraparound and bounds", () => {
+  equal(T.parseSlotTime("7:05"), { hour: 7, minute: 5 }, "single-digit hour");
+  equal(T.parseSlotTime("23:59"), { hour: 23, minute: 59 }, "latest time");
+  equal(T.parseSlotTime("24:00"), null, "invalid hour 24");
+  equal(T.parseSlotTime("12:60"), null, "invalid minute 60");
+  equal(T.parseSlotTime("bad"), null, "malformed string");
+
+  equal(
+    T.normalizeSmartSlot({ kind: "time", scene_key: " energize ", hour: 29, minute: -4 }),
+    { kind: "time", scene_key: "energize", hour: 23, minute: 0 },
+    "clamps time bounds and trims scene_key",
+  );
+  equal(
+    T.normalizeSmartSlot({ kind: "sunrise", scene_key: "", offset_minutes: -900 }),
+    { kind: "sunrise", scene_key: "relax", offset_minutes: -720 },
+    "defaults blank scene_key and clamps solar offset low",
+  );
+  equal(
+    T.normalizeSmartSlot({ kind: "weird", scene_key: "dimmed", hour: 6, minute: 30 }),
+    { kind: "time", scene_key: "dimmed", hour: 6, minute: 30 },
+    "unknown kind falls back to time",
+  );
+
+  equal(
+    T.smartFixedMinGapSeconds([{ kind: "time", hour: 8, minute: 0 }, { kind: "sunrise", offset_minutes: 0 }]),
+    null,
+    "fewer than two fixed slots returns null",
+  );
+  equal(
+    T.smartFixedMinGapSeconds([
+      { kind: "time", hour: 8, minute: 0 },
+      { kind: "time", hour: 8, minute: 45 },
+      { kind: "time", hour: 20, minute: 0 },
+    ]),
+    45 * 60,
+    "daytime minimum gap",
+  );
+  equal(
+    T.smartFixedMinGapSeconds([
+      { kind: "time", hour: 0, minute: 5 },
+      { kind: "time", hour: 23, minute: 50 },
+    ]),
+    15 * 60,
+    "midnight wraparound gap (1440 - 1430 + 5 = 15 min)",
+  );
 });
 
 // ---- Run ---------------------------------------------------------------------

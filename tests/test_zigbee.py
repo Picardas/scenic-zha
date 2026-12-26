@@ -1,15 +1,28 @@
 """Frames and reads through ZHA's zigpy application, with zigpy's own response parsing."""
 
-from collections.abc import Generator
+from collections.abc import Awaitable, Callable, Generator
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from zha.application.const import (
+    ATTR_TYPE,
+    ZHA_GW_MSG,
+    ZHA_GW_MSG_DEVICE_JOINED,
+    ZHA_GW_MSG_DEVICE_REMOVED,
+    ZHA_GW_MSG_GROUP_MEMBER_ADDED,
+    ZHA_GW_MSG_GROUP_MEMBER_REMOVED,
+    ZHA_GW_MSG_GROUP_REMOVED,
+)
 from zha.application.platforms.light import Light, LightGroup
 from zha.application.platforms.light.const import ColorMode
+from zha.application.platforms.switch import Switch
 from zigpy.exceptions import DeliveryError, ZigbeeException
 from zigpy.types import EUI64
 from zigpy.util import ListenableMixin
@@ -18,7 +31,7 @@ from zigpy.zcl.clusters.general import LevelControl, OnOff, Scenes
 
 from custom_components.scenic_zha import zigbee
 from custom_components.scenic_zha.engine import TransportError
-from custom_components.scenic_zha.models import LampKind, ZoneConfig
+from custom_components.scenic_zha.models import Lamp, LampKind, ZoneConfig
 from custom_components.scenic_zha.protocol import (
     ATTR_HUE_FEATURES,
     CLUSTER_HUE_EFFECTS,
@@ -39,10 +52,12 @@ from custom_components.scenic_zha.zigbee import (
     async_device_lights,
     async_find_rooms,
     async_listen_device_announces,
+    async_listen_room_changes,
     async_zone_lamps,
+    async_zone_plugs,
 )
 
-from .common import GROUP_TWO, lamp
+from .common import GROUP_TWO, lamp, register_zha_lamps
 from .conftest import GROUP, INTEGRATION
 
 
@@ -130,80 +145,77 @@ async def test_read_features_without_bitmap(
         await ZhaSceneTransport(hass).async_read_features(lamp(1))
 
 
-async def test_start_dynamic_lamp(hass: HomeAssistant, endpoint: MagicMock) -> None:
+@pytest.mark.parametrize(
+    "case",
+    ["dynamic_lamp", "command"],
+)
+async def test_unicast_command_framing(hass: HomeAssistant, endpoint: MagicMock, case: str) -> None:
     endpoint.request = AsyncMock(return_value=None)
+    transport = ZhaSceneTransport(hass)
+    if case == "dynamic_lamp":
+        await transport.async_start_dynamic_lamp(lamp(1), b"\x01\x02")
+        # cluster and manufacturer specific without default response, Signify, tsn, command 0x00
+        expected_cluster, expected_cmd, expected_hex = (
+            CLUSTER_SCENES,
+            CMD_DYNAMIC_PALETTE,
+            "150b102a000102",
+        )
+    else:
+        await transport.async_command(lamp(1), CLUSTER_LEVEL, CMD_MOVE_TO_LEVEL, b"\xc8")
+        # cluster specific without default response, tsn, command 0x00
+        expected_cluster, expected_cmd, expected_hex = CLUSTER_LEVEL, CMD_MOVE_TO_LEVEL, "112a00c8"
 
-    await ZhaSceneTransport(hass).async_start_dynamic_lamp(lamp(1), b"\x01\x02")
-
-    # cluster and manufacturer specific without default response, Signify, tsn, command 0x00
     endpoint.request.assert_awaited_once_with(
-        CLUSTER_SCENES,
+        expected_cluster,
         0x2A,
-        bytes.fromhex("150b102a000102"),
-        command_id=CMD_DYNAMIC_PALETTE,
+        bytes.fromhex(expected_hex),
+        command_id=expected_cmd,
         expect_reply=False,
         retries=SEND_RETRIES,
         retry_delay=SEND_RETRY_DELAY,
     )
+    if case == "command":
+        endpoint.request = AsyncMock(side_effect=DeliveryError("Send failed: CCA_FAILURE"))
+        with pytest.raises(TransportError):
+            await transport.async_command(lamp(1), CLUSTER_LEVEL, CMD_MOVE_TO_LEVEL, b"\xc8")
 
 
-async def test_command(hass: HomeAssistant, endpoint: MagicMock) -> None:
-    endpoint.request = AsyncMock(return_value=None)
+@pytest.mark.parametrize(
+    ("side_effect", "expected_calls", "error_match"),
+    [
+        pytest.param(None, 1, None, id="ok"),
+        pytest.param([DeliveryError("Send failed: CCA_FAILURE"), None], 2, None, id="retry_ok"),
+        pytest.param(
+            DeliveryError("Send failed: CCA_FAILURE"),
+            SEND_RETRIES + 1,
+            "CCA_FAILURE",
+            id="exhausted",
+        ),
+        pytest.param(TimeoutError, 1, "TimeoutError", id="timeout"),
+    ],
+)
+async def test_group_command_retry_and_errors(
+    hass: HomeAssistant,
+    group: MagicMock,
+    side_effect: object,
+    expected_calls: int,
+    error_match: str | None,
+) -> None:
+    if isinstance(side_effect, list) or side_effect is not None:
+        group.request.side_effect = side_effect
 
-    await ZhaSceneTransport(hass).async_command(lamp(1), CLUSTER_LEVEL, CMD_MOVE_TO_LEVEL, b"\xc8")
-
-    # cluster specific without default response, tsn, command 0x00
-    endpoint.request.assert_awaited_once_with(
-        CLUSTER_LEVEL,
-        0x2A,
-        bytes.fromhex("112a00c8"),
-        command_id=CMD_MOVE_TO_LEVEL,
-        expect_reply=False,
-        retries=SEND_RETRIES,
-        retry_delay=SEND_RETRY_DELAY,
-    )
-
-
-async def test_group_command(hass: HomeAssistant, group: MagicMock) -> None:
-    await ZhaSceneTransport(hass).async_group_command(
-        GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, b"\x92\xdd\x0a"
-    )
-
-    # the Home Automation profile, cluster specific without default response, command 0x05
-    group.request.assert_awaited_once_with(
-        0x0104, CLUSTER_SCENES, 0x2A, bytes.fromhex("112a0592dd0a")
-    )
-
-
-async def test_group_command_sent_again(hass: HomeAssistant, group: MagicMock) -> None:
-    # the radio found no clear channel the first time
-    group.request.side_effect = [DeliveryError("Send failed: CCA_FAILURE"), None]
-
-    await ZhaSceneTransport(hass).async_group_command(
-        GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, b"\x92\xdd\x0a"
-    )
+    if error_match is None:
+        await ZhaSceneTransport(hass).async_group_command(
+            GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, b"\x92\xdd\x0a"
+        )
+    else:
+        with pytest.raises(TransportError, match=error_match):
+            await ZhaSceneTransport(hass).async_group_command(
+                GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, b"\x92\xdd\x0a"
+            )
 
     frame = call(0x0104, CLUSTER_SCENES, 0x2A, bytes.fromhex("112a0592dd0a"))
-    assert group.request.await_args_list == [frame, frame]
-
-
-async def test_group_command_not_sent(hass: HomeAssistant, group: MagicMock) -> None:
-    group.request.side_effect = DeliveryError("Send failed: CCA_FAILURE")
-    with pytest.raises(TransportError, match="CCA_FAILURE"):
-        await ZhaSceneTransport(hass).async_group_command(
-            GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, b"\x92\xdd\x0a"
-        )
-    assert group.request.await_count == SEND_RETRIES + 1
-
-
-async def test_group_command_timeout(hass: HomeAssistant, group: MagicMock) -> None:
-    group.request.side_effect = TimeoutError
-    with pytest.raises(TransportError, match="TimeoutError"):
-        await ZhaSceneTransport(hass).async_group_command(
-            GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, b"\x92\xdd\x0a"
-        )
-    # only a frame that was not sent is sent again
-    group.request.assert_awaited_once()
+    assert group.request.await_args_list == [frame] * expected_calls
 
 
 async def test_assume_state(hass: HomeAssistant, endpoint: MagicMock) -> None:
@@ -313,12 +325,6 @@ async def test_assume_state_updates_light_color_cache(
     assert light._color_temp == 350
 
 
-async def test_start_dynamic_lamp_not_delivered(hass: HomeAssistant, endpoint: MagicMock) -> None:
-    endpoint.request = AsyncMock(side_effect=DeliveryError("no route"))
-    with pytest.raises(TransportError, match="no route"):
-        await ZhaSceneTransport(hass).async_start_dynamic_lamp(lamp(1), b"\x01")
-
-
 @pytest.mark.parametrize("missing", ["device", "endpoint", "group", "cluster"])
 async def test_missing_zha_object_raises_transport_error(hass: HomeAssistant, missing: str) -> None:
     ep = MagicMock(in_clusters={} if missing == "cluster" else {CLUSTER_HUE_EFFECTS: MagicMock()})
@@ -392,64 +398,72 @@ def light_zone(entity_registry: er.EntityRegistry) -> ZoneConfig:
     return ZoneConfig(group_id=None, entity_id=entry.id, ieee=lamp(1).ieee)
 
 
-@pytest.mark.usefixtures("light_proxy")
-async def test_device_lights(hass: HomeAssistant) -> None:
-    assert async_device_lights(hass) == {"light.lamp_01": lamp(1).ieee}
-    assert async_color_temperature_lights(hass) == {"light.lamp_01": lamp(1)}
-
-
-async def test_lamp_of_another_brand_without_colour_temperature(
-    hass: HomeAssistant, light_proxy: MagicMock, light_zone: ZoneConfig
+@pytest.mark.parametrize(
+    ("manufacturer", "modes", "has_effects", "expected", "ct_map"),
+    [
+        pytest.param(
+            "Signify Netherlands B.V.",
+            {ColorMode.XY, ColorMode.COLOR_TEMP},
+            True,
+            lamp(1),
+            {"light.lamp_01": lamp(1)},
+            id="signify_dynamic",
+        ),
+        pytest.param(
+            "Signify Netherlands B.V.",
+            {ColorMode.COLOR_TEMP},
+            True,
+            lamp(1, LampKind.COLOR_TEMP),
+            {"light.lamp_01": lamp(1, LampKind.COLOR_TEMP)},
+            id="signify_ct",
+        ),
+        pytest.param(
+            "Signify Netherlands B.V.",
+            {ColorMode.XY, ColorMode.COLOR_TEMP},
+            False,
+            lamp(1, LampKind.COLOR, hue_effects=False),
+            {"light.lamp_01": lamp(1, LampKind.COLOR, hue_effects=False)},
+            id="signify_no_effects",
+        ),
+        pytest.param(
+            "GLEDOPTO",
+            {ColorMode.BRIGHTNESS},
+            True,
+            lamp(1, LampKind.PLAIN, signify=False, max_mireds=None),
+            {},
+            id="other_plain",
+        ),
+        pytest.param(
+            "SONOFF",
+            {ColorMode.ONOFF},
+            True,
+            lamp(1, LampKind.ON_OFF, signify=False, max_mireds=None),
+            {},
+            id="other_on_off",
+        ),
+    ],
+)
+async def test_lamp_classification(
+    hass: HomeAssistant,
+    light_proxy: MagicMock,
+    light_zone: ZoneConfig,
+    manufacturer: str,
+    modes: set[ColorMode],
+    has_effects: bool,
+    expected: Lamp,
+    ct_map: dict[str, Lamp],
 ) -> None:
     light = light_proxy.get_entity_reference("light.lamp_01").entity_data.entity
-    light.device.manufacturer = "GLEDOPTO"
-    light.supported_color_modes = {ColorMode.BRIGHTNESS}
-
-    assert async_zone_lamps(hass, light_zone) == [
-        lamp(1, LampKind.PLAIN, signify=False, max_mireds=None)
-    ]
-    assert async_color_temperature_lights(hass) == {}
-
-
-async def test_on_off_light(
-    hass: HomeAssistant, light_proxy: MagicMock, light_zone: ZoneConfig
-) -> None:
-    light = light_proxy.get_entity_reference("light.lamp_01").entity_data.entity
-    light.device.manufacturer = "SONOFF"
-    light.supported_color_modes = {ColorMode.ONOFF}
-
-    assert async_zone_lamps(hass, light_zone) == [
-        lamp(1, LampKind.ON_OFF, signify=False, max_mireds=None)
-    ]
-
-
-@pytest.mark.usefixtures("light_proxy")
-async def test_zone_lamps(hass: HomeAssistant, light_zone: ZoneConfig) -> None:
+    light.device.manufacturer = manufacturer
+    light.supported_color_modes = modes
+    light.device.device.endpoints[11].in_clusters = (
+        {CLUSTER_HUE_EFFECTS: MagicMock()} if has_effects else {}
+    )
     group_zone = ZoneConfig(group_id=GROUP, entity_id="light.zone_group")
-    # a dynamic lamp: a Signify colour lamp with the Hue effects cluster
-    assert async_zone_lamps(hass, group_zone) == [lamp(1)]
-    assert async_zone_lamps(hass, light_zone) == [lamp(1)]
-
-
-async def test_hue_effects_cluster_of_signify_lamps(
-    hass: HomeAssistant, light_proxy: MagicMock, light_zone: ZoneConfig
-) -> None:
-    light = light_proxy.get_entity_reference("light.lamp_01").entity_data.entity
-    # a white ambiance lamp has it too
-    light.supported_color_modes = {ColorMode.COLOR_TEMP}
-    assert async_zone_lamps(hass, light_zone) == [lamp(1, LampKind.COLOR_TEMP)]
-
-    # a colour lamp without it does not animate palettes
-    light.device.device.endpoints[11].in_clusters = {}
-    light.supported_color_modes = {ColorMode.XY, ColorMode.COLOR_TEMP}
-    assert async_zone_lamps(hass, light_zone) == [lamp(1, LampKind.COLOR, hue_effects=False)]
-
-
-async def test_unavailable_single_light_has_no_lamps(
-    hass: HomeAssistant, light_proxy: MagicMock, light_zone: ZoneConfig
-) -> None:
-    light_proxy.get_entity_reference("light.lamp_01").entity_data.entity.device.available = False
-    assert async_zone_lamps(hass, light_zone) == []
+    assert async_device_lights(hass) == {"light.lamp_01": lamp(1).ieee}
+    assert async_color_temperature_lights(hass) == ct_map
+    assert async_zone_lamps(hass, group_zone) == [expected]
+    assert async_zone_lamps(hass, light_zone) == [expected]
 
 
 async def test_unavailable_lamps_on_request(
@@ -458,6 +472,7 @@ async def test_unavailable_lamps_on_request(
     light_proxy.get_entity_reference("light.lamp_01").entity_data.entity.device.available = False
     group_zone = ZoneConfig(group_id=GROUP, entity_id="light.zone_group")
     assert async_zone_lamps(hass, group_zone) == []
+    assert async_zone_lamps(hass, light_zone) == []
     # a lamp whose wall switch is off still belongs to the zone
     assert async_zone_lamps(hass, group_zone, include_unavailable=True) == [lamp(1)]
     assert async_zone_lamps(hass, light_zone, include_unavailable=True) == [lamp(1)]
@@ -479,9 +494,19 @@ class _FakeZdo(ListenableMixin):
         self._listeners: dict[int, tuple[object, bool]] = {}
 
 
-async def test_listen_device_announces_registers_and_removes_by_identity(
-    hass: HomeAssistant,
-) -> None:
+@pytest.mark.parametrize("ready", [True, False], ids=["ready", "not_ready"])
+async def test_listen_device_announces(hass: HomeAssistant, ready: bool) -> None:
+    announced: list[str] = []
+    if not ready:
+        with patch(
+            f"{INTEGRATION}.zigbee.get_zha_gateway_proxy", side_effect=ValueError("not ready")
+        ):
+            unsub = async_listen_device_announces(hass, [lamp(1).ieee], announced.append)
+        unsub()
+        unsub()
+        assert announced == []
+        return
+
     zdo_1 = _FakeZdo()
     zdo_2 = _FakeZdo()
     dev_1 = MagicMock()
@@ -496,7 +521,6 @@ async def test_listen_device_announces_registers_and_removes_by_identity(
         EUI64.convert(lamp(2).ieee): dev_2,
     }
 
-    announced: list[str] = []
     with patch(f"{INTEGRATION}.zigbee.get_zha_gateway_proxy", return_value=proxy):
         # duplicate and unknown IEEEs are handled cleanly
         unsub = async_listen_device_announces(
@@ -520,15 +544,6 @@ async def test_listen_device_announces_registers_and_removes_by_identity(
 
     zdo_1.listener_event("device_announce", dev_1.device)
     assert announced == [lamp(1).ieee, lamp(2).ieee]
-
-
-async def test_listen_device_announces_noop_when_zha_not_ready(hass: HomeAssistant) -> None:
-    announced: list[str] = []
-    with patch(f"{INTEGRATION}.zigbee.get_zha_gateway_proxy", side_effect=ValueError("not ready")):
-        unsub = async_listen_device_announces(hass, [lamp(1).ieee], announced.append)
-    unsub()
-    unsub()
-    assert announced == []
 
 
 async def test_transport_translates_zha_not_ready_to_transport_error(hass: HomeAssistant) -> None:
@@ -626,31 +641,24 @@ async def test_find_rooms_keeps_multi_area_whole_house_and_single_lights(
         for name in ("bedroom", "office", "upstairs", "living_room")
     }
     # 1=bedroom, 2=office, 3=upstairs, 4=living_room_light, 5=lta015 (living_room)
-    lamp_areas = {1: "bedroom", 2: "office", 3: "upstairs", 4: "living_room", 5: "living_room"}
+    lamp_list = [lamp(n) for n in range(1, 6)]
+    lamp_areas = {
+        lamp(1).ieee: "bedroom",
+        lamp(2).ieee: "office",
+        lamp(3).ieee: "upstairs",
+        lamp(4).ieee: "living_room",
+        lamp(5).ieee: "living_room",
+    }
+    area_map = {ieee: area_ids[name] for ieee, name in lamp_areas.items()}
+    register_zha_lamps(hass, device_registry, entity_registry, lamp_list, areas=area_map)
     devices = {
-        EUI64.convert(lamp(n).ieee): MagicMock(ieee=EUI64.convert(lamp(n).ieee))
-        for n in range(1, 6)
+        EUI64.convert(item.ieee): MagicMock(ieee=EUI64.convert(item.ieee)) for item in lamp_list
     }
     lights = {n: MagicMock(spec=Light) for n in range(1, 6)}
     refs = {}
-    entries = {}
-    zha_entry = MockConfigEntry(domain="zha")
-    zha_entry.add_to_hass(hass)
     for n, device in enumerate(devices.values(), 1):
         device.platform_entities = {n: lights[n]}
-        ha_entity_id = f"light.lamp_0{n}"
-        dev_entry = device_registry.async_get_or_create(
-            config_entry_id=zha_entry.entry_id, identifiers={("zha", lamp(n).ieee)}
-        )
-        device_registry.async_update_device(dev_entry.id, area_id=area_ids[lamp_areas[n]])
-        entries[n] = entity_registry.async_get_or_create(
-            "light",
-            "zha",
-            f"lamp_{n}",
-            suggested_object_id=f"lamp_0{n}",
-            device_id=dev_entry.id,
-        )
-        refs[device.ieee] = [MagicMock(ha_entity_id=ha_entity_id)]
+        refs[device.ieee] = [MagicMock(ha_entity_id=f"light.lamp_0{n}")]
         refs[device.ieee][0].entity_data.entity = lights[n]
         refs[device.ieee][0].entity_data.device_proxy.device = device
 
@@ -666,9 +674,11 @@ async def test_find_rooms_keeps_multi_area_whole_house_and_single_lights(
     house_ref.entity_data.entity = group_entity
     house_ref.entity_data.group_proxy.group.group_id = GROUP_TWO
     refs[f"group_{GROUP_TWO}"] = [house_ref]
-    entries["house"] = entity_registry.async_get_or_create(
-        "light", "zha", "house", suggested_object_id="house"
-    )
+    entries = {
+        "house": entity_registry.async_get_or_create(
+            "light", "zha", "house", suggested_object_id="house"
+        )
+    }
     proxy = MagicMock(ha_entity_refs=refs)
     proxy.gateway.groups = groups
     proxy.gateway.devices = devices
@@ -724,3 +734,158 @@ async def test_read_level(hass: HomeAssistant, endpoint: MagicMock) -> None:
     del endpoint.in_clusters[CLUSTER_LEVEL]
     with pytest.raises(TransportError):
         await ZhaSceneTransport(hass).async_read_level(lamp(1))
+
+
+async def test_async_zone_plugs(hass: HomeAssistant) -> None:
+    """async_zone_plugs returns only ZHA Switch plug entities, excluding config entities."""
+    plug_dev = MagicMock(ieee=EUI64.convert(lamp(2).ieee))
+    plug_switch = MagicMock(spec=Switch)
+    config_switch = MagicMock()  # config/diagnostic switch entity (not ZHA Switch)
+    plug_ref = MagicMock(ha_entity_id="switch.desk_plug")
+    plug_ref.entity_data.entity = plug_switch
+    config_ref = MagicMock(ha_entity_id="switch.desk_plug_child_lock")
+    config_ref.entity_data.entity = config_switch
+
+    config_only_dev = MagicMock(ieee=EUI64.convert(lamp(3).ieee))
+    config_only_ref = MagicMock(ha_entity_id="switch.lamp_03_power_on_behavior")
+    config_only_ref.entity_data.entity = MagicMock()
+
+    lamp_dev = MagicMock(ieee=EUI64.convert(lamp(1).ieee))
+    lamp_entity = MagicMock(spec=Light)
+    lamp_ref = MagicMock(ha_entity_id="light.lamp_01")
+    lamp_ref.entity_data.entity = lamp_entity
+
+    unmapped_plug_dev = MagicMock(ieee=EUI64.convert(lamp(4).ieee))
+
+    proxy = MagicMock()
+    proxy.ha_entity_refs = {
+        lamp_dev.ieee: [lamp_ref],
+        plug_dev.ieee: [config_ref, plug_ref],
+        config_only_dev.ieee: [config_only_ref],
+        unmapped_plug_dev.ieee: [],
+    }
+    proxy.gateway.groups = {
+        GROUP: MagicMock(
+            members=[
+                MagicMock(device=lamp_dev, associated_entities=[lamp_entity]),
+                MagicMock(device=plug_dev, associated_entities=[config_switch, plug_switch]),
+                MagicMock(
+                    device=config_only_dev,
+                    associated_entities=[config_only_ref.entity_data.entity],
+                ),
+                MagicMock(device=unmapped_plug_dev, associated_entities=[MagicMock(spec=Switch)]),
+            ]
+        )
+    }
+
+    with patch(f"{INTEGRATION}.zigbee.get_zha_gateway_proxy", return_value=proxy):
+        single = ZoneConfig(group_id=None, entity_id="light.lamp_01", ieee=lamp(1).ieee)
+        assert async_zone_plugs(hass, single) == []
+
+        group_zone = ZoneConfig(group_id=GROUP, entity_id="light.zone_group")
+        assert async_zone_plugs(hass, group_zone) == ["switch.desk_plug"]
+
+        missing = ZoneConfig(group_id=GROUP_TWO, entity_id="light.missing")
+        with pytest.raises(HomeAssistantError) as err:
+            async_zone_plugs(hass, missing)
+        assert err.value.translation_key == "group_not_found"
+
+
+async def _assert_individual_room_triggers(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    light_entity_id: str,
+    dev_id: str,
+    calls: list[None],
+    advance: Callable[[float], Awaitable[None]],
+) -> int:
+    """Verify each ZHA message and area update fires its own debounced callback."""
+    expected = len(calls)
+    for msg_type in (
+        ZHA_GW_MSG_GROUP_MEMBER_ADDED,
+        ZHA_GW_MSG_GROUP_MEMBER_REMOVED,
+        ZHA_GW_MSG_GROUP_REMOVED,
+        ZHA_GW_MSG_DEVICE_REMOVED,
+    ):
+        async_dispatcher_send(hass, ZHA_GW_MSG, {ATTR_TYPE: msg_type})
+        await advance(5)
+        expected += 1
+        assert len(calls) == expected, msg_type
+    entity_registry.async_update_entity(light_entity_id, area_id="living")
+    await advance(5)
+    expected += 1
+    assert len(calls) == expected
+    device_registry.async_update_device(dev_id, area_id="office")
+    await advance(5)
+    expected += 1
+    assert len(calls) == expected
+    return expected
+
+
+async def test_async_listen_room_changes_debounces(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """async_listen_room_changes filters relevant events and debounces bursts by 5 s."""
+    calls: list[None] = []
+    unsub = async_listen_room_changes(hass, lambda: calls.append(None))
+
+    async def _advance(seconds: float) -> None:
+        freezer.tick(timedelta(seconds=seconds))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    try:
+        # Ignored ZHA message, non-light entity registry event, and non-area updates do not fire
+        async_dispatcher_send(hass, ZHA_GW_MSG, {ATTR_TYPE: ZHA_GW_MSG_DEVICE_JOINED})
+        sensor = entity_registry.async_get_or_create("sensor", "test", "temp")
+        entity_registry.async_update_entity(sensor.entity_id, area_id="kitchen")
+        light_ent = entity_registry.async_get_or_create("light", "zha", "l1")
+        await hass.async_block_till_done()
+        assert calls == []
+        # Light create scheduled a debounced call: not fired at +4 s, fires at +5 s
+        await _advance(4)
+        assert calls == []
+        await _advance(1)
+        assert len(calls) == 1
+
+        # Non-area light update and non-area device update are ignored
+        entity_registry.async_update_entity(light_ent.entity_id, name="Renamed")
+        zha_entry = MockConfigEntry(domain="zha")
+        zha_entry.add_to_hass(hass)
+        dev = device_registry.async_get_or_create(
+            config_entry_id=zha_entry.entry_id,
+            identifiers={("zha", "plug-1")},
+        )
+        device_registry.async_update_device(dev.id, name_by_user="Desk")
+        await _advance(6)
+        assert len(calls) == 1
+
+        # Burst of two messages coalesces into one 5 s call.
+        async_dispatcher_send(hass, ZHA_GW_MSG, {ATTR_TYPE: ZHA_GW_MSG_GROUP_MEMBER_ADDED})
+        await _advance(3)
+        assert len(calls) == 1
+        async_dispatcher_send(hass, ZHA_GW_MSG, {ATTR_TYPE: ZHA_GW_MSG_DEVICE_REMOVED})
+        await _advance(2)
+        assert len(calls) == 2
+
+        # With no timer pending, each ZHA message and area update fires its own debounced call.
+        expected = await _assert_individual_room_triggers(
+            hass, device_registry, entity_registry, light_ent.entity_id, dev.id, calls, _advance
+        )
+
+        # Light removal also notifies after 5 s
+        entity_registry.async_remove(light_ent.entity_id)
+        await _advance(5)
+        assert len(calls) == expected + 1
+
+        # Unsubscribing cancels pending debounced calls and detaches all listeners
+        async_dispatcher_send(hass, ZHA_GW_MSG, {ATTR_TYPE: ZHA_GW_MSG_GROUP_MEMBER_ADDED})
+        unsub()
+        await _advance(10)
+        assert len(calls) == expected + 1
+    finally:
+        unsub()

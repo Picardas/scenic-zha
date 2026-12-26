@@ -18,7 +18,6 @@ from custom_components.scenic_zha.models import (
     Lamp,
     SmartSceneSchedule,
     SmartSceneSlot,
-    StandardSceneSettings,
     TimeSlotKind,
 )
 from custom_components.scenic_zha.protocol import (
@@ -29,7 +28,7 @@ from custom_components.scenic_zha.protocol import (
 )
 from custom_components.scenic_zha.scene import ZoneScene
 
-from .common import BLUE, GREEN, RED, SELECT, FakeTransport, palette
+from .common import BLUE, GREEN, RED, SELECT, FakeTransport, palette, register_zha_lamps
 from .conftest import GROUP, ZONE_ID
 
 SCENE_A = "scene.zone_group_custom_a"
@@ -292,22 +291,15 @@ async def test_scene_area_sync_and_manual_override(
     office = area_registry.async_create("Office")
     zha_entry_id = group_device.config_entry_id
     assert zha_entry_id is not None
-    lamp_devs: list[str] = []
-    for idx, zone_lamp in enumerate(lamps, start=1):
-        lamp_dev = device_registry.async_get_or_create(
-            config_entry_id=zha_entry_id,
-            identifiers={("zha", zone_lamp.ieee)},
-            name=f"Lamp {idx}",
-        )
-        lamp_devs.append(lamp_dev.id)
-        device_registry.async_update_device(lamp_dev.id, area_id=living.id)
-        entity_registry.async_get_or_create(
-            "light",
-            "zha",
-            f"{zone_lamp.ieee}-11",
-            suggested_object_id=f"lamp_{idx:02d}",
-            device_id=lamp_dev.id,
-        )
+    lamp_entries = register_zha_lamps(
+        hass,
+        device_registry,
+        entity_registry,
+        lamps,
+        zha_entry=zha_entry_id,
+        areas=living.id,
+    )
+    lamp_devs = [entry.device_id for entry in lamp_entries if entry.device_id is not None]
 
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -372,23 +364,6 @@ async def test_scene_exposes_unrecorded_scene_key(
     )
     assert smart_entity is not None
     assert hass.states.get(smart_entity).attributes[ATTR_SCENE_KEY] == "smart:test_24hr"
-
-
-async def test_builtin_scene_room_rename_and_revert_to_default(
-    hass: HomeAssistant, loaded: MockConfigEntry
-) -> None:
-    """Room-local built-in rename updates entity name and reverting restores translated name."""
-    await _offer(hass, loaded, [])
-    manager = loaded.runtime_data
-    assert hass.states.get(SCENE_RELAX).name == "Zone group Relax"
-
-    await manager.async_save_zone_scene(ZONE_ID, "relax", StandardSceneSettings(name="Cozy Sofa"))
-    await hass.async_block_till_done()
-    assert hass.states.get(SCENE_RELAX).name == "Zone group Cozy Sofa"
-
-    await manager.async_save_zone_scene(ZONE_ID, "relax", StandardSceneSettings(name=None))
-    await hass.async_block_till_done()
-    assert hass.states.get(SCENE_RELAX).name == "Zone group Relax"
 
 
 async def _choose(hass: HomeAssistant, entry: MockConfigEntry, scenes: list[str]) -> None:

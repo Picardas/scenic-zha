@@ -32,6 +32,7 @@ from .common import (
     ZONE_TWO_ID,
     call_ws,
     lamp,
+    register_zha_lamps,
     setup_blueprint_automations,
     stored_data,
     subscribed,
@@ -107,34 +108,21 @@ def _setup_routing_devices(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> tuple[list[Any], dict[int, er.RegistryEntry]]:
-    zha_entry = MockConfigEntry(domain="zha")
-    zha_entry.add_to_hass(hass)
     lamp_objs = [lamp(1), lamp(2), lamp(3), lamp(4)]
-    lamp_entries: dict[int, er.RegistryEntry] = {}
-    lamp_devices: dict[int, dr.DeviceEntry] = {}
-    for idx, item in enumerate(lamp_objs, start=1):
-        dev = device_registry.async_get_or_create(
-            config_entry_id=zha_entry.entry_id,
-            identifiers={("zha", item.ieee)},
-            name=f"Lamp {idx:02d}",
-        )
-        lamp_devices[idx] = dev
-        lamp_entries[idx] = entity_registry.async_get_or_create(
-            "light",
-            "zha",
-            f"{item.ieee}-11",
-            suggested_object_id=f"lamp_{idx:02d}",
-            config_entry=zha_entry,
-            device_id=dev.id,
-        )
-    for dev_id, area in (
-        (group_device.id, "living_room"),
-        (lamp_devices[1].id, "living_room"),
-        (lamp_devices[2].id, "living_room"),
-        (lamp_devices[3].id, "living_room"),
-        (lamp_devices[4].id, "office"),
-    ):
-        device_registry.async_update_device(dev_id, area_id=area)
+    registered = register_zha_lamps(
+        hass,
+        device_registry,
+        entity_registry,
+        lamp_objs,
+        areas={
+            lamp_objs[0].ieee: "living_room",
+            lamp_objs[1].ieee: "living_room",
+            lamp_objs[2].ieee: "living_room",
+            lamp_objs[3].ieee: "office",
+        },
+    )
+    lamp_entries = dict(enumerate(registered, start=1))
+    device_registry.async_update_device(group_device.id, area_id="living_room")
     entity_registry.async_get_or_create(
         "light", "zha", "whole_house_uid", suggested_object_id="whole_house"
     )
@@ -147,7 +135,13 @@ def _setup_routing_devices(
     return lamp_objs, lamp_entries
 
 
-def _routing_automations(lamp_entries: dict[int, er.RegistryEntry]) -> list[dict[str, Any]]:
+def _routing_automations(
+    lamp_entries: dict[int, er.RegistryEntry],
+    *,
+    living_select_id: str,
+    living_scene_id: str,
+    group_device_id: str,
+) -> list[dict[str, Any]]:
     return [
         {
             "id": "unlabelled_group",
@@ -160,6 +154,35 @@ def _routing_automations(lamp_entries: dict[int, er.RegistryEntry]) -> list[dict
             "alias": "Zone Group Auto",
             "triggers": {"trigger": "time", "at": "20:00:00"},
             "actions": [{"action": "light.turn_on", "target": {"entity_id": "light.zone_group"}}],
+        },
+        {
+            "id": "group_select_auto",
+            "alias": "Group Select Auto",
+            "triggers": {"trigger": "time", "at": "20:05:00"},
+            "actions": [
+                {
+                    "action": "select.select_option",
+                    "target": {"entity_id": living_select_id},
+                    "data": {"option": "Relax"},
+                }
+            ],
+        },
+        {
+            "id": "group_scene_auto",
+            "alias": "Group Scene Auto",
+            "triggers": {"trigger": "time", "at": "20:10:00"},
+            "actions": [{"action": "scene.turn_on", "target": {"entity_id": living_scene_id}}],
+        },
+        {
+            "id": "group_device_auto",
+            "alias": "Group Device Auto",
+            "triggers": {
+                "trigger": "device",
+                "domain": "zha",
+                "device_id": group_device_id,
+                "type": "turned_on",
+            },
+            "actions": [{"delay": "00:00:05"}],
         },
         {
             "id": "single_lamp_auto",
@@ -179,6 +202,15 @@ def _routing_automations(lamp_entries: dict[int, er.RegistryEntry]) -> list[dict
                     "target": {"entity_id": [lamp_entries[1].entity_id, lamp_entries[2].entity_id]},
                 }
             ],
+        },
+        {
+            "id": "lamp3_template",
+            "alias": "Lamp 3 Template",
+            "triggers": {
+                "trigger": "template",
+                "value_template": f"{{{{ is_state('{lamp_entries[3].entity_id}', 'on') }}}}",
+            },
+            "actions": [{"delay": "00:00:05"}],
         },
         {
             "id": "area_blinds",
@@ -255,6 +287,13 @@ def _routing_automations(lamp_entries: dict[int, er.RegistryEntry]) -> list[dict
             ],
         },
         {
+            "id": "false_pos",
+            "alias": "False Positive",
+            "description": f"Not really about {lamp_entries[1].entity_id}",
+            "triggers": {"trigger": "time", "at": "12:00:00"},
+            "actions": [{"action": "light.turn_on", "target": {"entity_id": "light.unrelated"}}],
+        },
+        {
             "id": "disabled_labelled",
             "alias": "Disabled Labelled",
             "triggers": {"trigger": "time", "at": "22:50:00"},
@@ -306,9 +345,29 @@ async def test_label_routing_matrix_automations_and_scripts(
         patch("custom_components.scenic_zha.manager.async_find_rooms", return_value=None),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        living_zone = entry.runtime_data.zones[living_id]
+        living_select_id = entity_registry.async_get_entity_id(
+            "select", DOMAIN, living_zone.unique_id
+        )
+        first_scene = entry.runtime_data.zone_ordered_scenes(living_zone)[0]
+        living_scene_id = entity_registry.async_get_entity_id(
+            "scene", DOMAIN, f"{living_zone.unique_id}_{first_scene.key}"
+        )
+        assert living_select_id is not None
+        assert living_scene_id is not None
         _set_label_option(hass, entry, LABEL)
         assert await async_setup_component(
-            hass, AUTOMATION_DOMAIN, {AUTOMATION_DOMAIN: _routing_automations(lamp_entries)}
+            hass,
+            AUTOMATION_DOMAIN,
+            {
+                AUTOMATION_DOMAIN: _routing_automations(
+                    lamp_entries,
+                    living_select_id=living_select_id,
+                    living_scene_id=living_scene_id,
+                    group_device_id=group_device.id,
+                )
+            },
         )
         assert await async_setup_component(
             hass,
@@ -333,8 +392,12 @@ async def test_label_routing_matrix_automations_and_scripts(
         await hass.async_block_till_done()
         for eid in (
             "automation.zone_group_auto",
+            "automation.group_select_auto",
+            "automation.group_scene_auto",
+            "automation.group_device_auto",
             "automation.single_lamp_auto",
             "automation.both_lamps_auto",
+            "automation.lamp_3_template",
             "automation.area_blinds",
             "automation.no_area_routine",
             "automation.umbrella_area_auto",
@@ -344,6 +407,7 @@ async def test_label_routing_matrix_automations_and_scripts(
             "automation.zone_plus_outside_scene",
             "automation.outside_light_only_area",
             "automation.outside_scene_only_area",
+            "automation.false_positive",
             "automation.disabled_labelled",
             "automation.switch_labelled",
             "script.living_group_script",
@@ -404,12 +468,17 @@ async def test_label_routing_matrix_automations_and_scripts(
         "automation.zone_plus_outside_scene",
         "automation.outside_light_only_area",
         "automation.outside_scene_only_area",
+        "automation.false_positive",
     }
     assert {eid: (r["zone_ids"], r["light_entity_ids"]) for eid, r in rooms.items()} == {
         "automation.zone_group_auto": ([living_id], []),
+        "automation.group_select_auto": ([living_id], []),
+        "automation.group_scene_auto": ([living_id], []),
+        "automation.group_device_auto": ([living_id], []),
         "script.living_group_script": ([living_id], []),
         "automation.single_lamp_auto": ([], [lamp_entries[1].entity_id]),
         "automation.both_lamps_auto": ([living_id], []),
+        "automation.lamp_3_template": ([lamp3_id], [lamp_entries[3].entity_id]),
         "automation.area_blinds": ([living_id], []),
         "script.office_area_script": ([lamp4_id], []),
     }
@@ -421,6 +490,31 @@ async def test_label_routing_matrix_automations_and_scripts(
     ):
         assert eid not in overview
         assert eid not in rooms
+
+
+async def _assert_registry_area_token_filtering(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Assert sensor-only device area updates do not bump token while light area updates do."""
+    sensor_dev = device_registry.async_get_or_create(
+        config_entry_id=loaded.entry_id,
+        identifiers={("other", "sensor_only_dev")},
+        name="Sensor Only",
+    )
+    entity_registry.async_get_or_create(
+        "sensor", "other", "sensor_only_uid", device_id=sensor_dev.id
+    )
+    await hass.async_block_till_done()
+    token_before = loaded.runtime_data.subscribe_cache_token
+    device_registry.async_update_device(sensor_dev.id, area_id="kitchen")
+    await hass.async_block_till_done()
+    assert loaded.runtime_data.subscribe_cache_token == token_before
+    entity_registry.async_update_entity("light.renamed_lamp", area_id="living_room")
+    await hass.async_block_till_done()
+    assert loaded.runtime_data.subscribe_cache_token > token_before
 
 
 async def test_label_live_updates_and_unload(
@@ -502,6 +596,8 @@ async def test_label_live_updates_and_unload(
         )
         entity_registry.async_update_entity(lamp_ent.entity_id, new_entity_id="light.renamed_lamp")
         assert len(await ws_pushed(hass, sub)) == 8
+
+        await _assert_registry_area_token_filtering(hass, loaded, device_registry, entity_registry)
 
         assert await hass.config_entries.async_unload(loaded.entry_id)
         count = len(ws_events(sub))

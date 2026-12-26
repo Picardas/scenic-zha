@@ -122,13 +122,17 @@ async def ws_ok(client: Any, command: str, **msg: Any) -> Any:
     return reply["result"]
 
 
-def capture_signal(hass: HomeAssistant, signal: str) -> list[Any]:
+def capture_signal(
+    hass: HomeAssistant, signal: str, *, event: asyncio.Event | None = None
+) -> list[Any]:
     """Capture dispatcher payloads for `signal` synchronously on the event loop."""
     received: list[Any] = []
 
     @callback
     def _on_signal(*args: Any) -> None:
         received.append(args[0] if len(args) == 1 else args)
+        if event is not None:
+            event.set()
 
     async_dispatcher_connect(hass, signal, _on_signal)
     return received
@@ -260,6 +264,60 @@ def lamp(
             else wide_gamut
         ),
     )
+
+
+def register_zha_lamps(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    lamps: Sequence[Lamp],
+    *,
+    zha_entry: MockConfigEntry | str | None = None,
+    areas: str | Mapping[str, str] | None = None,
+) -> list[er.RegistryEntry]:
+    """Register ZHA device and light entity entries for `lamps` and return the entity entries.
+
+    Creates and adds a `MockConfigEntry(domain="zha")` when `zha_entry` is `None`;
+    accepts either a `MockConfigEntry` or a config entry id string.
+    `areas` may be a single area id applied to every lamp device, or a mapping keyed
+    by `lamp.ieee` or `lamp.entity_id`.
+    """
+    config_entry: MockConfigEntry | None
+    if zha_entry is None:
+        config_entry = MockConfigEntry(domain="zha")
+        config_entry.add_to_hass(hass)
+        config_entry_id = config_entry.entry_id
+    elif isinstance(zha_entry, str):
+        config_entry = None
+        config_entry_id = zha_entry
+    else:
+        config_entry = zha_entry
+        config_entry_id = zha_entry.entry_id
+
+    entries: list[er.RegistryEntry] = []
+    for item in lamps:
+        dev = device_registry.async_get_or_create(
+            config_entry_id=config_entry_id,
+            identifiers={("zha", item.ieee)},
+            name=item.entity_id.split(".", 1)[1].replace("_", " ").capitalize(),
+        )
+        area_id = (
+            areas
+            if areas is None or isinstance(areas, str)
+            else areas.get(item.ieee, areas.get(item.entity_id))
+        )
+        if area_id is not None:
+            device_registry.async_update_device(dev.id, area_id=area_id)
+        ent = entity_registry.async_get_or_create(
+            "light",
+            "zha",
+            item.ieee,
+            suggested_object_id=item.entity_id.split(".", 1)[1],
+            config_entry=config_entry,
+            device_id=dev.id,
+        )
+        entries.append(ent)
+    return entries
 
 
 def palette(palette_id: str = "custom:a", *, name: str | None = None) -> Palette:

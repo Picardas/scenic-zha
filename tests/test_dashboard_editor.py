@@ -86,6 +86,7 @@ from custom_components.scenic_zha.protocol import (
 )
 
 from .common import (
+    COLORS_TWO,
     FEATURES_GRADIENT,
     FakeTransport,
     lamp,
@@ -98,11 +99,6 @@ from .common import (
 )
 from .conftest import GROUP, INTEGRATION, ZONE_ID
 
-COLORS_TWO = [
-    {"rgb": [255, 100, 50], "brightness": 80},
-    {"rgb": [50, 100, 255], "brightness": 60},
-]
-
 
 async def _pushed(reader: Any) -> dict[str, dict[str, Any]]:
     """Return the zone's scenes by key, from the last update pushed to `reader`."""
@@ -110,29 +106,6 @@ async def _pushed(reader: Any) -> dict[str, dict[str, Any]]:
 
 
 # ---- save_palette -----------------------------------------------------------
-
-
-async def test_save_custom_add_to_zone_on_edit(
-    loaded: MockConfigEntry,
-    ws_clients: dict[str, Any],
-) -> None:
-    """Editing an existing custom palette with `add_to_zone=True` offers it on that zone."""
-    admin = ws_clients["admin"]
-    manager = loaded.runtime_data
-    zone = manager.zones[ZONE_ID]
-    await _ok(admin, "set_zone_scenes", zone_id=ZONE_ID, scenes=["relax"])
-    assert "custom:a" not in zone.palettes
-
-    await _ok(
-        admin,
-        "save_palette",
-        zone_id=ZONE_ID,
-        palette_id="custom:a",
-        name="custom:a",
-        colors=COLORS_TWO,
-        add_to_zone=True,
-    )
-    assert "custom:a" in zone.palettes
 
 
 async def test_save_palette_create_no_reload_updates_options_layout_entities_and_subscribers(
@@ -284,37 +257,67 @@ async def test_save_palette_edit_preserves_exact_xy_and_color_temp(
     )
     assert manager.palettes["custom:exact"].speed == 0.8
 
+    # Active custom palette rename keeps select current_option without dropping to unknown.
+    select_entity_id = entity_registry.async_get_entity_id("select", DOMAIN, f"{GROUP:04x}")
+    assert select_entity_id is not None
+    await manager.async_activate(ZONE_ID, "custom:a")
+    assert hass.states.get(select_entity_id).state == manager.palettes["custom:a"].name
+    await _ok(
+        ws_clients["admin"],
+        "save_palette",
+        zone_id=ZONE_ID,
+        palette_id="custom:a",
+        name="Custom A Renamed",
+        colors=COLORS_TWO,
+    )
+    await hass.async_block_till_done()
+    select_state = hass.states.get(select_entity_id)
+    assert select_state is not None
+    assert select_state.state == "Custom A Renamed"
+    assert "Custom A Renamed" in select_state.attributes["options"]
 
-async def test_save_palette_validation_limits_and_collisions(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    ws_clients: dict[str, Any],
-) -> None:
-    """save_palette enforces name, schema, boolean rejection, and MAX_CUSTOM_PALETTES."""
-    admin = ws_clients["admin"]
+    # Editing an existing custom palette with add_to_zone=True re-offers it on that zone.
+    zone = manager.zones[ZONE_ID]
+    await _ok(ws_clients["admin"], "set_zone_scenes", zone_id=ZONE_ID, scenes=["relax"])
+    assert "custom:a" not in zone.palettes
+    await _ok(
+        ws_clients["admin"],
+        "save_palette",
+        zone_id=ZONE_ID,
+        palette_id="custom:a",
+        name="Custom A Renamed",
+        colors=COLORS_TWO,
+        add_to_zone=True,
+    )
+    assert "custom:a" in zone.palettes
 
-    # Unknown zone / unknown palette / builtin palette -> not_found.
+
+async def _check_save_palette_errors(admin: Any) -> None:
     for msg in (
         {"zone_id": "999999", "name": "Test", "colors": COLORS_TWO},
-        {"zone_id": ZONE_ID, "palette_id": "custom:missing", "name": "Test", "colors": COLORS_TWO},
-        {"zone_id": ZONE_ID, "palette_id": "savanna_sunset", "name": "Test", "colors": COLORS_TWO},
+        {
+            "zone_id": ZONE_ID,
+            "palette_id": "custom:missing",
+            "name": "Test",
+            "colors": COLORS_TWO,
+        },
+        {
+            "zone_id": ZONE_ID,
+            "palette_id": "savanna_sunset",
+            "name": "Test",
+            "colors": COLORS_TWO,
+        },
     ):
         assert await _code(admin, "save_palette", **msg) == websocket_api.ERR_NOT_FOUND, msg
-
-    # Whitespace-only name -> invalid.
     assert (
         await _code(admin, "save_palette", zone_id=ZONE_ID, name="   ", colors=COLORS_TWO)
         == ERR_INVALID
     )
-
-    # Duplicate names (casefold) against standard scene, smart scene, effect, palette -> name_taken.
     for taken in ("RELAX", "natural light", "Candle", "custom:a", "Savanna Sunset"):
         assert (
             await _code(admin, "save_palette", zone_id=ZONE_ID, name=taken, colors=COLORS_TWO)
             == ERR_NAME_TAKEN
         ), taken
-
-    # Editing a palette with its own existing name is allowed.
     await _ok(
         admin,
         "save_palette",
@@ -323,8 +326,6 @@ async def test_save_palette_validation_limits_and_collisions(
         name="custom:a",
         colors=COLORS_TWO,
     )
-
-    # Bool rejected in rgb, brightness, xy, speed; invalid counts / ranges rejected.
     bad_payloads: list[dict[str, Any]] = [
         {"colors": [{"rgb": [True, 0, 0], "brightness": 50}, COLORS_TWO[1]]},
         {"colors": [{"rgb": [255, 0, 0], "brightness": True}, COLORS_TWO[1]]},
@@ -332,8 +333,8 @@ async def test_save_palette_validation_limits_and_collisions(
         {"colors": COLORS_TWO, "speed": True},
         {"colors": COLORS_TWO, "speed": -0.1},
         {"colors": COLORS_TWO, "speed": 1.1},
-        {"colors": []},  # < 1 stop
-        {"colors": [COLORS_TWO[0]] * 10},  # > 9 stops
+        {"colors": []},
+        {"colors": [COLORS_TWO[0]] * 10},
         {"colors": [{"rgb": [255, 0, 0], "brightness": 0}, COLORS_TWO[1]]},
         {"colors": [{"rgb": [255, 0, 0], "brightness": 50, "xy": [1.5, 0.5]}, COLORS_TWO[1]]},
     ]
@@ -342,16 +343,11 @@ async def test_save_palette_validation_limits_and_collisions(
             await _code(admin, "save_palette", zone_id=ZONE_ID, name="Bad Test", **bad)
             == websocket_api.ERR_INVALID_FORMAT
         ), bad
-
-    # Directly verify NaN / Inf speed and xy rejected by validators.
-    with pytest.raises(vol.Invalid):
-        _validate_speed(math.nan)
-    with pytest.raises(vol.Invalid):
-        _validate_speed(math.inf)
+    for bad_num in (math.nan, math.inf):
+        with pytest.raises(vol.Invalid):
+            _validate_speed(bad_num)
     with pytest.raises(vol.Invalid):
         _validate_xy([math.nan, 0.5])
-
-    # MAX_CUSTOM_PALETTES blocks creation but still allows editing.
     with patch("custom_components.scenic_zha.dashboard.MAX_CUSTOM_PALETTES", 2):
         assert (
             await _code(
@@ -367,6 +363,107 @@ async def test_save_palette_validation_limits_and_collisions(
             name="Still Editable",
             colors=COLORS_TWO,
         )
+
+
+async def _check_captured_scene_errors(admin: Any, zone: Any) -> None:
+    assert await _code(admin, "save_captured_scene", zone_id=ZONE_ID, name="   ") == ERR_INVALID
+    assert (
+        await _code(admin, "save_captured_scene", zone_id=ZONE_ID, name="Relax") == ERR_NAME_TAKEN
+    )
+    for cmd, msg in (
+        ("save_captured_scene", {"zone_id": "999999", "name": "Test"}),
+        (
+            "save_captured_scene",
+            {"zone_id": ZONE_ID, "scene_key": "captured:missing", "name": "Test"},
+        ),
+        ("delete_captured_scene", {"zone_id": ZONE_ID, "scene_key": "captured:missing"}),
+    ):
+        assert await _code(admin, cmd, **msg) == websocket_api.ERR_NOT_FOUND, (cmd, msg)
+    zone.captured_scenes = [
+        CapturedScene(key=f"captured:{sid}", name=f"Saved {sid}", scene_id=sid, lamps={})
+        for sid in CAPTURED_SCENE_IDS
+    ]
+    assert (
+        await _code(admin, "save_captured_scene", zone_id=ZONE_ID, name="Overflow") == ERR_TOO_MANY
+    )
+
+
+async def _check_set_zone_scenes_errors(admin: Any, manager: Any, zone: Any) -> None:
+    zone.captured_scenes.append(
+        CapturedScene(
+            key="captured:keep", name="Keep Me", scene_id=CAPTURED_SCENE_IDS.start, lamps={}
+        )
+    )
+    assert (
+        await _code(admin, "set_zone_scenes", zone_id="999999", scenes=["relax"])
+        == websocket_api.ERR_NOT_FOUND
+    )
+    for bad_key in ("does_not_exist", "captured:keep"):
+        assert (
+            await _code(admin, "set_zone_scenes", zone_id=ZONE_ID, scenes=["relax", bad_key])
+            == ERR_UNKNOWN_SCENE
+        ), bad_key
+    await _ok(admin, "set_zone_scenes", zone_id=ZONE_ID, scenes=["relax", "custom:b"])
+    assert (zone.smart_scenes, zone.standard_scenes, zone.palettes) == (
+        [],
+        ["relax"],
+        ["custom:b"],
+    )
+    relax_id = STANDARD_SCENES["relax"].scene_id
+    manager._cache.set_stored(lamp(1).ieee, GROUP, relax_id, StaticSceneContent(254, 447))
+    with patch(
+        f"{INTEGRATION}.manager.async_zone_lamps",
+        side_effect=HomeAssistantError("group temporarily unavailable"),
+    ):
+        await _ok(admin, "set_zone_scenes", zone_id=ZONE_ID, scenes=["custom:b"])
+    assert manager._cache.stored(lamp(1).ieee, GROUP, relax_id) is None
+
+
+async def _check_save_zone_scene_errors(admin: Any) -> None:
+    for bad_msg in (
+        {"zone_id": "999999", "scene_key": "candle:2", "speed": 0.4},
+        {"zone_id": ZONE_ID, "scene_key": "custom:a", "speed": 0.4},
+        {"zone_id": ZONE_ID, "scene_key": "unknown_scene", "speed": 0.4},
+    ):
+        assert await _code(admin, "save_zone_scene", **bad_msg) == websocket_api.ERR_NOT_FOUND
+    for bad_err in (
+        {"zone_id": ZONE_ID, "scene_key": "candle", "rgb": [255, 0, 0], "kelvin": 2700},
+        {"zone_id": ZONE_ID, "scene_key": "relax", "name": "   "},
+        {"zone_id": ZONE_ID, "scene_key": "relax", "colors": COLORS_TWO},
+    ):
+        assert await _code(admin, "save_zone_scene", **bad_err) == ERR_INVALID
+    for bad_schema in (
+        {"zone_id": ZONE_ID, "scene_key": "candle:2", "speed": True},
+        {"zone_id": ZONE_ID, "scene_key": "candle:2", "speed": 1.2},
+        {"zone_id": ZONE_ID, "scene_key": "candle:2", "color_preset": 2},
+    ):
+        assert (
+            await _code(admin, "save_zone_scene", **bad_schema) == websocket_api.ERR_INVALID_FORMAT
+        )
+
+
+@pytest.mark.parametrize(
+    "scope",
+    ["save_palette", "captured_scene", "set_zone_scenes", "save_zone_scene"],
+)
+async def test_editor_validation_errors(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    ws_clients: dict[str, Any],
+    scope: str,
+) -> None:
+    """Editor websocket commands enforce schema, name, collision, lookup, and capacity rules."""
+    admin = ws_clients["admin"]
+    manager = loaded.runtime_data
+    zone = manager.zones[ZONE_ID]
+    if scope == "save_palette":
+        await _check_save_palette_errors(admin)
+    elif scope == "captured_scene":
+        await _check_captured_scene_errors(admin, zone)
+    elif scope == "set_zone_scenes":
+        await _check_set_zone_scenes_errors(admin, manager, zone)
+    else:
+        await _check_save_zone_scene_errors(admin)
 
 
 # ---- delete_palette ---------------------------------------------------------
@@ -429,18 +526,73 @@ async def test_delete_palette_clears_active_and_respects_smart_schedule_guard(
 # ---- preview_palette & end_preview ------------------------------------------
 
 
-async def test_preview_palette_and_end_preview_restore_active_scene(
+async def _verify_preview_lamp_state_restore(
+    hass: HomeAssistant,
+    manager: Any,
+    lamps: list[Lamp],
+    admin: Any,
+    turn_on: list[Any],
+    turn_off: list[Any],
+) -> None:
+    """Verify non-scene lamp_states restore (including ON_OFF), discard, and shutdown."""
+    manager.async_clear_zone(ZONE_ID)
+    lamps.append(lamp(5, LampKind.ON_OFF, signify=False, max_mireds=None))
+    hass.states.async_set(
+        "light.lamp_01",
+        "on",
+        {ATTR_BRIGHTNESS: 150, ATTR_COLOR_MODE: ColorMode.XY, ATTR_XY_COLOR: (0.4, 0.4)},
+    )
+    hass.states.async_set("light.lamp_02", "off")
+    hass.states.async_set(
+        "light.lamp_03",
+        "on",
+        {ATTR_BRIGHTNESS: 200, ATTR_COLOR_MODE: ColorMode.COLOR_TEMP, ATTR_COLOR_TEMP_KELVIN: 2700},
+    )
+    hass.states.async_set("light.lamp_05", "on")
+
+    turn_on.clear()
+    await _ok(admin, "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
+    on_off_calls = [c for c in turn_on if c.data[ATTR_ENTITY_ID] == "light.lamp_05"]
+    assert len(on_off_calls) == 1
+    assert ATTR_BRIGHTNESS not in on_off_calls[0].data
+
+    turn_on.clear()
+    turn_off.clear()
+    await _ok(admin, "end_preview", zone_id=ZONE_ID, restore=True)
+    assert [c.data[ATTR_ENTITY_ID] for c in turn_off] == ["light.lamp_02"]
+    restored_by_entity = {c.data[ATTR_ENTITY_ID]: c.data for c in turn_on}
+    assert restored_by_entity["light.lamp_01"][ATTR_XY_COLOR] == (0.4, 0.4)
+    assert restored_by_entity["light.lamp_01"][ATTR_BRIGHTNESS] == 150
+    assert ATTR_COLOR_TEMP_KELVIN in restored_by_entity["light.lamp_03"]
+    assert "light.lamp_05" in restored_by_entity
+
+    await _ok(admin, "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
+    turn_on.clear()
+    turn_off.clear()
+    await _ok(admin, "end_preview", zone_id=ZONE_ID, restore=False)
+    assert ZONE_ID not in manager._preview_snapshots
+    assert not turn_on
+    assert not turn_off
+
+    await _ok(admin, "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
+    assert ZONE_ID in manager._preview_snapshots
+    await manager.async_shutdown()
+    assert not manager._preview_snapshots
+
+
+async def test_preview_palette_restore_modes_and_on_off(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
+    lamps: list[Lamp],
     transport: FakeTransport,
     ws_clients: dict[str, Any],
 ) -> None:
-    """Preview handles missing groups, keeps first snapshot, and restores active or smart scene."""
+    """Preview handles missing groups, active/smart/lamp_states restore, ON_OFF, and discard."""
     admin = ws_clients["admin"]
     manager = loaded.runtime_data
     turn_on = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
+    turn_off = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
 
-    # Missing ZHA group surfaces cleanly as home_assistant_error without storing a snapshot.
     with patch(
         f"{INTEGRATION}.manager.async_zone_lamps",
         side_effect=HomeAssistantError("group gone"),
@@ -451,24 +603,12 @@ async def test_preview_palette_and_end_preview_restore_active_scene(
         )
     assert ZONE_ID not in manager._preview_snapshots
 
-    # Make lamp 1 a gradient lamp to test gradient fallback to points[0].
     transport.features[lamp(1).ieee] = FEATURES_GRADIENT
     await manager.async_activate(ZONE_ID, "custom:a", brightness=180, speed=0.35, dynamic=True)
     assert manager.zone_record(ZONE_ID).active_key == "custom:a"
     turn_on.clear()
     transport.clear()
 
-    # Read-only user cannot preview or end_preview.
-    assert (
-        await _code(ws_clients["reader"], "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
-        == websocket_api.ERR_UNAUTHORIZED
-    )
-    assert (
-        await _code(ws_clients["reader"], "end_preview", zone_id=ZONE_ID, restore=True)
-        == websocket_api.ERR_UNAUTHORIZED
-    )
-
-    # First preview captures snapshot, clears active scene, and sends light.turn_on to all lamps.
     await _ok(admin, "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
     assert manager.zone_record(ZONE_ID).active_key is None
     assert ZONE_ID in manager._preview_snapshots
@@ -486,7 +626,6 @@ async def test_preview_palette_and_end_preview_restore_active_scene(
         "light.lamp_04",
     }
 
-    # Second preview preserves the FIRST snapshot (does not overwrite with cleared state).
     turn_on.clear()
     await _ok(
         admin,
@@ -500,7 +639,6 @@ async def test_preview_palette_and_end_preview_restore_active_scene(
     assert manager._preview_snapshots[ZONE_ID] is first_snapshot
     assert len(turn_on) == 4
 
-    # end_preview(restore=True) restores custom:a with its original brightness/speed/dynamic.
     turn_on.clear()
     transport.clear()
     await _ok(admin, "end_preview", zone_id=ZONE_ID, restore=True)
@@ -513,7 +651,6 @@ async def test_preview_palette_and_end_preview_restore_active_scene(
         True,
     )
 
-    # Cancelling a preview with restore=True also restores an active smart scene.
     manager.zones[ZONE_ID].smart_scenes = ["natural_light"]
     await manager.async_activate(ZONE_ID, "natural_light")
     assert manager.zone_record(ZONE_ID).active_key == "natural_light"
@@ -522,66 +659,7 @@ async def test_preview_palette_and_end_preview_restore_active_scene(
     await _ok(admin, "end_preview", zone_id=ZONE_ID, restore=True)
     assert manager.zone_record(ZONE_ID).active_key == "natural_light"
 
-
-async def test_preview_palette_restore_lamp_states_and_discard_and_on_off(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    lamps: list[Lamp],
-    ws_clients: dict[str, Any],
-) -> None:
-    """When no scene was active, restore=True restores lamp_states; restore=False discards."""
-    admin = ws_clients["admin"]
-    manager = loaded.runtime_data
-    lamps.append(lamp(5, LampKind.ON_OFF, signify=False, max_mireds=None))
-
-    turn_on = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
-    turn_off = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
-
-    # Set initial lamp states with NO active scene.
-    hass.states.async_set(
-        "light.lamp_01",
-        "on",
-        {ATTR_BRIGHTNESS: 150, ATTR_COLOR_MODE: ColorMode.XY, ATTR_XY_COLOR: (0.4, 0.4)},
-    )
-    hass.states.async_set("light.lamp_02", "off")
-    hass.states.async_set(
-        "light.lamp_03",
-        "on",
-        {ATTR_BRIGHTNESS: 200, ATTR_COLOR_MODE: ColorMode.COLOR_TEMP, ATTR_COLOR_TEMP_KELVIN: 2700},
-    )
-    hass.states.async_set("light.lamp_05", "on")
-
-    # Preview turns on all lamps (ON_OFF lamp gets only entity_id, no brightness).
-    await _ok(admin, "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
-    on_off_calls = [c for c in turn_on if c.data[ATTR_ENTITY_ID] == "light.lamp_05"]
-    assert len(on_off_calls) == 1
-    assert ATTR_BRIGHTNESS not in on_off_calls[0].data
-
-    # restore=True restores captured states (lamp_02 off, lamp_01 xy, lamp_03 ct, lamp_05 on).
-    turn_on.clear()
-    turn_off.clear()
-    await _ok(admin, "end_preview", zone_id=ZONE_ID, restore=True)
-    assert [c.data[ATTR_ENTITY_ID] for c in turn_off] == ["light.lamp_02"]
-    restored_by_entity = {c.data[ATTR_ENTITY_ID]: c.data for c in turn_on}
-    assert restored_by_entity["light.lamp_01"][ATTR_XY_COLOR] == (0.4, 0.4)
-    assert restored_by_entity["light.lamp_01"][ATTR_BRIGHTNESS] == 150
-    assert ATTR_COLOR_TEMP_KELVIN in restored_by_entity["light.lamp_03"]
-    assert "light.lamp_05" in restored_by_entity
-
-    # restore=False discards snapshot without calling turn_on/turn_off.
-    await _ok(admin, "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
-    turn_on.clear()
-    turn_off.clear()
-    await _ok(admin, "end_preview", zone_id=ZONE_ID, restore=False)
-    assert ZONE_ID not in manager._preview_snapshots
-    assert not turn_on
-    assert not turn_off
-
-    # Shutdown clears any remaining preview snapshots.
-    await _ok(admin, "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
-    assert ZONE_ID in manager._preview_snapshots
-    await manager.async_shutdown()
-    assert not manager._preview_snapshots
+    await _verify_preview_lamp_state_restore(hass, manager, lamps, admin, turn_on, turn_off)
 
 
 @pytest.mark.parametrize(
@@ -628,16 +706,59 @@ async def test_failed_first_preview_restores_room(
 # ---- save_captured_scene & delete_captured_scene ----------------------------
 
 
-async def test_save_captured_scene_create_rename_and_replace(
+async def _verify_captured_replace_and_delete(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    transport: FakeTransport,
+    admin: Any,
+    reader: Any,
+    manager: Any,
+    zone: Any,
+    scene_key: str,
+    scene_id: int,
+    scene_entity_id: str,
+) -> None:
+    hass.states.async_set(
+        "light.lamp_01",
+        "on",
+        {ATTR_BRIGHTNESS: 100, ATTR_COLOR_MODE: ColorMode.XY, ATTR_XY_COLOR: (0.15, 0.06)},
+    )
+    await _ok(
+        admin,
+        "save_captured_scene",
+        zone_id=ZONE_ID,
+        scene_key=scene_key,
+        name="Late Night Book",
+        replace=True,
+    )
+    replaced = next(s for s in zone.captured_scenes if s.key == scene_key)
+    assert replaced.scene_id == scene_id
+    assert replaced.name == "Late Night Book"
+    assert replaced.lamps[lamp(1).ieee] == LampState(on=True, level=100, xy=(0.15, 0.06))
+    assert manager._cache.stored(lamp(1).ieee, GROUP, scene_id) is None
+
+    transport.clear()
+    await _ok(admin, "delete_captured_scene", zone_id=ZONE_ID, scene_key=scene_key)
+    assert not any(s.key == scene_key for s in zone.captured_scenes)
+    assert manager.zone_record(ZONE_ID).active_key is None
+    assert any(cmd == CMD_REMOVE_SCENE for _, cmd, _ in transport.requests)
+    assert entity_registry.async_get(scene_entity_id) is None
+    assert scene_key not in await _pushed(reader)
+
+
+async def test_save_captured_scene_crud_and_delete(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     entity_registry: er.EntityRegistry,
+    transport: FakeTransport,
     ws_clients: dict[str, Any],
 ) -> None:
-    """A saved scene's create, rename, replace (clearing its cache) and delete reach subscribers."""
+    """Saved scene create, active rename, replace (cache clear) and active delete sync live."""
     admin, reader = ws_clients["admin"], ws_clients["reader"]
     manager = loaded.runtime_data
     zone = manager.zones[ZONE_ID]
+    select_entity_id = entity_registry.async_get_entity_id("select", DOMAIN, f"{GROUP:04x}")
+    assert select_entity_id is not None
     manager.set_dashboard_layout(ZONE_ID, {"order": ["relax"]})
     await _ok(reader, "subscribe")
     await reader.receive_json()
@@ -649,7 +770,6 @@ async def test_save_captured_scene_create_rename_and_replace(
     )
     hass.states.async_set("light.lamp_02", "off")
 
-    # 1. Create captured scene.
     scene_key = (await _ok(admin, "save_captured_scene", zone_id=ZONE_ID, name="Cozy Reading"))[
         "key"
     ]
@@ -676,263 +796,40 @@ async def test_save_captured_scene_create_rename_and_replace(
     assert (pushed["name"], pushed["kind"]) == ("Cozy Reading", "saved")
     assert pushed["scene_entity_id"] == scene_entity_id
 
-    # Seed stored scene cache to test rename (keeps cache) vs replace (clears cache).
     cached_content = StaticSceneContent(level=220, mireds=None, xy=(0.68, 0.31))
     manager._cache.set_stored(lamp(1).ieee, GROUP, saved.scene_id, cached_content)
+    await manager.async_activate(ZONE_ID, scene_key)
+    assert hass.states.get(select_entity_id).state == "Cozy Reading"
 
-    # 2. Rename (replace=False) updates scene.* entity name live and preserves cache & lamps.
     assert await _ok(
         admin, "save_captured_scene", zone_id=ZONE_ID, scene_key=scene_key, name="Evening Book"
     ) == {"key": scene_key}
+    await hass.async_block_till_done()
     renamed_state = hass.states.get(scene_entity_id)
     assert renamed_state is not None
     assert renamed_state.attributes["friendly_name"].endswith("Evening Book")
+    renamed_select = hass.states.get(select_entity_id)
+    assert renamed_select is not None
+    assert renamed_select.state == "Evening Book"
+    assert "Evening Book" in renamed_select.attributes["options"]
     assert manager._cache.stored(lamp(1).ieee, GROUP, saved.scene_id) == cached_content
     assert (await _pushed(reader))[scene_key]["name"] == "Evening Book"
 
-    # 3. Replace (replace=True) recaptures lamp states, keeps scene_id, and clears scene cache.
-    hass.states.async_set(
-        "light.lamp_01",
-        "on",
-        {ATTR_BRIGHTNESS: 100, ATTR_COLOR_MODE: ColorMode.XY, ATTR_XY_COLOR: (0.15, 0.06)},
-    )
-    await _ok(
+    await _verify_captured_replace_and_delete(
+        hass,
+        entity_registry,
+        transport,
         admin,
-        "save_captured_scene",
-        zone_id=ZONE_ID,
-        scene_key=scene_key,
-        name="Late Night Book",
-        replace=True,
-    )
-    replaced = next(s for s in zone.captured_scenes if s.key == scene_key)
-    assert replaced.scene_id == saved.scene_id
-    assert replaced.name == "Late Night Book"
-    assert replaced.lamps[lamp(1).ieee] == LampState(on=True, level=100, xy=(0.15, 0.06))
-    assert manager._cache.stored(lamp(1).ieee, GROUP, saved.scene_id) is None
-
-    # 4. Delete.
-    await _ok(admin, "delete_captured_scene", zone_id=ZONE_ID, scene_key=scene_key)
-    assert scene_key not in await _pushed(reader)
-
-
-async def test_delete_captured_scene_removes_clears_and_guards(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    entity_registry: er.EntityRegistry,
-    transport: FakeTransport,
-    ws_clients: dict[str, Any],
-) -> None:
-    """delete_captured_scene respects smart schedule guard, clears active zone, sends Remove."""
-    admin = ws_clients["admin"]
-    manager = loaded.runtime_data
-    zone = manager.zones[ZONE_ID]
-
-    hass.states.async_set(
-        "light.lamp_01",
-        "on",
-        {ATTR_BRIGHTNESS: 200, ATTR_COLOR_MODE: ColorMode.XY, ATTR_XY_COLOR: (0.68, 0.31)},
-    )
-    reply = await _send(
-        admin,
-        type=f"{DOMAIN}/save_captured_scene",
-        zone_id=ZONE_ID,
-        name="Dinner Mood",
-    )
-    assert _error(reply) is None
-    scene_key = reply["result"]["key"]
-    await hass.async_block_till_done()
-    scene_entity_id = entity_registry.async_get_entity_id(
-        "scene", DOMAIN, f"{GROUP:04x}_{scene_key}"
-    )
-    assert scene_entity_id is not None
-
-    # Activate the saved scene, then delete it -> clears active record and sends Remove Scene.
-    await manager.async_activate(ZONE_ID, scene_key)
-    assert manager.zone_record(ZONE_ID).active_key == scene_key
-    transport.clear()
-
-    delete_reply = await _send(
-        admin,
-        type=f"{DOMAIN}/delete_captured_scene",
-        zone_id=ZONE_ID,
-        scene_key=scene_key,
-    )
-    assert _error(delete_reply) is None
-    assert delete_reply["result"] is None
-    assert not any(s.key == scene_key for s in zone.captured_scenes)
-    assert manager.zone_record(ZONE_ID).active_key is None
-    assert any(cmd == CMD_REMOVE_SCENE for _, cmd, _ in transport.requests)
-    assert entity_registry.async_get(scene_entity_id) is None
-
-
-async def test_captured_scene_errors_and_limits(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    ws_clients: dict[str, Any],
-) -> None:
-    """save_captured_scene and delete_captured_scene enforce validation errors and limits."""
-    admin = ws_clients["admin"]
-    zone = loaded.runtime_data.zones[ZONE_ID]
-
-    # Empty name -> invalid; duplicate name -> name_taken.
-    assert await _code(admin, "save_captured_scene", zone_id=ZONE_ID, name="   ") == ERR_INVALID
-    assert (
-        await _code(admin, "save_captured_scene", zone_id=ZONE_ID, name="Relax") == ERR_NAME_TAKEN
-    )
-
-    # Unknown zone / unknown scene_key -> not_found.
-    for msg in (
-        {"type": f"{DOMAIN}/save_captured_scene", "zone_id": "999999", "name": "Test"},
-        {
-            "type": f"{DOMAIN}/save_captured_scene",
-            "zone_id": ZONE_ID,
-            "scene_key": "captured:missing",
-            "name": "Test",
-        },
-        {
-            "type": f"{DOMAIN}/delete_captured_scene",
-            "zone_id": ZONE_ID,
-            "scene_key": "captured:missing",
-        },
-    ):
-        assert _error(await _send(admin, **msg)) == websocket_api.ERR_NOT_FOUND, msg
-
-    # Exhaust CAPTURED_SCENE_IDS -> too_many.
-    zone.captured_scenes = [
-        CapturedScene(key=f"captured:{sid}", name=f"Saved {sid}", scene_id=sid, lamps={})
-        for sid in CAPTURED_SCENE_IDS
-    ]
-    assert (
-        await _code(admin, "save_captured_scene", zone_id=ZONE_ID, name="Overflow") == ERR_TOO_MANY
+        reader,
+        manager,
+        zone,
+        scene_key,
+        saved.scene_id,
+        scene_entity_id,
     )
 
 
-async def test_active_rename_keeps_select_current_option(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    entity_registry: er.EntityRegistry,
-    ws_clients: dict[str, Any],
-) -> None:
-    """Renaming an active custom palette or saved scene updates the select state."""
-    admin = ws_clients["admin"]
-    manager = loaded.runtime_data
-    select_entity_id = entity_registry.async_get_entity_id("select", DOMAIN, f"{GROUP:04x}")
-    assert select_entity_id is not None
-
-    # Active custom palette rename updates select state without dropping to unknown.
-    await manager.async_activate(ZONE_ID, "custom:a")
-    assert hass.states.get(select_entity_id).state == manager.palettes["custom:a"].name
-
-    await _ok(
-        admin,
-        "save_palette",
-        zone_id=ZONE_ID,
-        palette_id="custom:a",
-        name="Custom A Renamed",
-        colors=COLORS_TWO,
-    )
-    await hass.async_block_till_done()
-    select_state = hass.states.get(select_entity_id)
-    assert select_state is not None
-    assert select_state.state == "Custom A Renamed"
-    assert "Custom A Renamed" in select_state.attributes["options"]
-
-    # Active captured scene rename updates select state cleanly too.
-    hass.states.async_set(
-        "light.lamp_01",
-        "on",
-        {ATTR_BRIGHTNESS: 200, ATTR_COLOR_MODE: ColorMode.XY, ATTR_XY_COLOR: (0.5, 0.4)},
-    )
-    scene_key = (await _ok(admin, "save_captured_scene", zone_id=ZONE_ID, name="Initial Shot"))[
-        "key"
-    ]
-    await hass.async_block_till_done()
-
-    await manager.async_activate(ZONE_ID, scene_key)
-    assert hass.states.get(select_entity_id).state == "Initial Shot"
-
-    await _ok(
-        admin, "save_captured_scene", zone_id=ZONE_ID, scene_key=scene_key, name="Evening Shot"
-    )
-    await hass.async_block_till_done()
-    renamed_select = hass.states.get(select_entity_id)
-    assert renamed_select is not None
-    assert renamed_select.state == "Evening Shot"
-    assert "Evening Shot" in renamed_select.attributes["options"]
-
-
-async def test_preview_snapshot_discarded_on_activation_and_ws_close(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    hass_ws_client: WebSocketGenerator,
-    ws_clients: dict[str, Any],
-) -> None:
-    """Preview snapshots clear on non-preview activation and WS disconnect (respecting owner)."""
-    admin = ws_clients["admin"]
-    manager = loaded.runtime_data
-
-    # 1. Activating another scene during preview drops the stale snapshot.
-    await manager.async_activate(ZONE_ID, "custom:a")
-    await _ok(admin, "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
-    assert manager.has_preview(ZONE_ID)
-    await manager.async_activate(ZONE_ID, "custom:b")
-    assert not manager.has_preview(ZONE_ID)
-    await _ok(admin, "end_preview", zone_id=ZONE_ID, restore=True)
-    assert manager.zone_record(ZONE_ID).active_key == "custom:b"
-
-    # 2. Disconnecting preview client restores prior scene automatically.
-    await manager.async_activate(ZONE_ID, "custom:a")
-    await _ok(admin, "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
-    assert manager.has_preview(ZONE_ID)
-    await admin.close()
-    await hass.async_block_till_done()
-    assert not manager.has_preview(ZONE_ID)
-    assert manager.zone_record(ZONE_ID).active_key == "custom:a"
-
-    # 3. Handing preview ownership to client 2 keeps preview alive if client 1 disconnects.
-    admin_group = await hass.auth.async_get_group(GROUP_ID_ADMIN)
-    admin1 = await hass_ws_client(
-        hass, await _token(hass, MockUser(groups=[admin_group]).add_to_hass(hass))
-    )
-    admin2 = await hass_ws_client(
-        hass, await _token(hass, MockUser(groups=[admin_group]).add_to_hass(hass))
-    )
-    await _ok(admin1, "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
-    await _ok(
-        admin2,
-        "preview_palette",
-        zone_id=ZONE_ID,
-        colors=[
-            {"rgb": [10, 200, 10], "brightness": 70},
-            {"rgb": [10, 10, 200], "brightness": 70},
-        ],
-    )
-    await admin1.close()
-    await hass.async_block_till_done()
-    assert manager.has_preview(ZONE_ID)
-    await _ok(admin2, "end_preview", zone_id=ZONE_ID, restore=False)
-    assert not manager.has_preview(ZONE_ID)
-
-
-async def test_preview_toggle_dynamic_and_close_mid_preview(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    ws_clients: dict[str, Any],
-) -> None:
-    """Toggling dynamic preserves preview snapshot, and closing mid-preview still restores."""
-    admin = ws_clients["admin"]
-    manager = loaded.runtime_data
-
-    # Pausing while previewing preserves the snapshot.
-    await manager.async_activate(ZONE_ID, "custom:a")
-    await _ok(admin, "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
-    await manager.async_set_playing(ZONE_ID, playing=False)
-    assert manager.has_preview(ZONE_ID)
-    await _ok(admin, "end_preview", zone_id=ZONE_ID, restore=True)
-    assert not manager.has_preview(ZONE_ID)
-    assert manager.zone_record(ZONE_ID).active_key == "custom:a"
-
-    # Closing socket mid-preview (before snapshot creation finishes) still restores on exit.
+async def _verify_mid_preview_disconnect(hass: HomeAssistant, admin: Any, manager: Any) -> None:
     await manager.async_activate(ZONE_ID, "custom:a")
     orig_preview = manager.async_preview_palette
     orig_end = manager.async_end_preview
@@ -967,6 +864,61 @@ async def test_preview_toggle_dynamic_and_close_mid_preview(
     assert ran
     assert not manager.has_preview(ZONE_ID)
     assert manager.zone_record(ZONE_ID).active_key == "custom:a"
+
+
+async def test_preview_snapshot_lifecycle_and_disconnect(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+    ws_clients: dict[str, Any],
+) -> None:
+    """Preview snapshots handle activation, pause, ownership handoff, and mid-preview disconnect."""
+    admin = ws_clients["admin"]
+    manager = loaded.runtime_data
+
+    await manager.async_activate(ZONE_ID, "custom:a")
+    await _ok(admin, "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
+    assert manager.has_preview(ZONE_ID)
+    await manager.async_activate(ZONE_ID, "custom:b")
+    assert not manager.has_preview(ZONE_ID)
+    await _ok(admin, "end_preview", zone_id=ZONE_ID, restore=True)
+    assert manager.zone_record(ZONE_ID).active_key == "custom:b"
+
+    await manager.async_activate(ZONE_ID, "custom:a")
+    await _ok(admin, "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
+    await manager.async_set_playing(ZONE_ID, playing=False)
+    assert manager.has_preview(ZONE_ID)
+    await _ok(admin, "end_preview", zone_id=ZONE_ID, restore=True)
+    assert not manager.has_preview(ZONE_ID)
+    assert manager.zone_record(ZONE_ID).active_key == "custom:a"
+
+    admin_group = await hass.auth.async_get_group(GROUP_ID_ADMIN)
+    admin1 = await hass_ws_client(
+        hass, await _token(hass, MockUser(groups=[admin_group]).add_to_hass(hass))
+    )
+    admin2 = await hass_ws_client(
+        hass, await _token(hass, MockUser(groups=[admin_group]).add_to_hass(hass))
+    )
+    await _ok(admin1, "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
+    await _ok(
+        admin2,
+        "preview_palette",
+        zone_id=ZONE_ID,
+        colors=[
+            {"rgb": [10, 200, 10], "brightness": 70},
+            {"rgb": [10, 10, 200], "brightness": 70},
+        ],
+    )
+    await admin1.close()
+    await hass.async_block_till_done()
+    assert manager.has_preview(ZONE_ID)
+    # Closing the owning client triggers _cleanup_preview and restores the previous scene.
+    await admin2.close()
+    await hass.async_block_till_done()
+    assert not manager.has_preview(ZONE_ID)
+    assert manager.zone_record(ZONE_ID).active_key == "custom:a"
+
+    await _verify_mid_preview_disconnect(hass, admin, manager)
 
 
 async def test_reload_order_push_includes_created_scene_entity_id(
@@ -1200,92 +1152,37 @@ async def test_library_catalog_order_fields_and_smart_slots(
     )
 
 
-async def test_set_zone_scenes_errors_and_smart_schedule_guard(
+async def _verify_smart_slot_and_removed_timer(manager: Any, admin: Any) -> None:
+    await manager.async_activate(ZONE_ID, "natural_light")
+    record = manager.zone_record(ZONE_ID)
+    assert ZONE_ID in manager._smart_scenes._unsub_timers
+    smart_entry = next(
+        s
+        for s in (await _ok(admin, "library", zone_id=ZONE_ID))["scenes"]
+        if s["key"] == "natural_light"
+    )
+    assert smart_entry["slot_key"] == record.smart_slot_scene
+    assert smart_entry["slot_label"]
+    await _ok(admin, "set_zone_scenes", zone_id=ZONE_ID, scenes=["bright"])
+    assert record.active_key is None
+    assert ZONE_ID not in manager._smart_scenes._unsub_timers
+
+
+def _assert_zone_scene_entities(
     hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    ws_clients: dict[str, Any],
+    entity_registry: er.EntityRegistry,
+    expected_keys: tuple[str, ...],
+    removed_keys: tuple[str, ...],
 ) -> None:
-    """set_zone_scenes enforces permissions, unknown zone/scene, and smart schedule guard."""
-    admin = ws_clients["admin"]
-    reader = ws_clients["reader"]
-    zone = loaded.runtime_data.zones[ZONE_ID]
-
-    zone.captured_scenes.append(
-        CapturedScene(
-            key="captured:keep",
-            name="Keep Me",
-            scene_id=CAPTURED_SCENE_IDS.start,
-            lamps={},
-        )
-    )
-
-    assert (
-        _error(
-            await _send(admin, type=f"{DOMAIN}/set_zone_scenes", zone_id="999999", scenes=["relax"])
-        )
-        == websocket_api.ERR_NOT_FOUND
-    )
-    assert (
-        _error(
-            await _send(
-                admin,
-                type=f"{DOMAIN}/set_zone_scenes",
-                zone_id=ZONE_ID,
-                scenes=["does_not_exist"],
-            )
-        )
-        == ERR_UNKNOWN_SCENE
-    )
-    assert (
-        _error(
-            await _send(reader, type=f"{DOMAIN}/set_zone_scenes", zone_id=ZONE_ID, scenes=["relax"])
-        )
-        == websocket_api.ERR_UNAUTHORIZED
-    )
-    assert (
-        _error(
-            await _send(admin, type=f"{DOMAIN}/set_zone_scenes", zone_id="999999", scenes=["relax"])
-        )
-        == websocket_api.ERR_NOT_FOUND
-    )
-    for bad_key in ("does_not_exist", "captured:keep"):
+    """Assert expected scene entities exist with states and removed ones are gone."""
+    for key in expected_keys:
+        eid = entity_registry.async_get_entity_id("scene", DOMAIN, f"{GROUP:04x}_{key}")
+        assert eid is not None, key
+        assert hass.states.get(eid) is not None, key
+    for removed in removed_keys:
         assert (
-            _error(
-                await _send(
-                    admin,
-                    type=f"{DOMAIN}/set_zone_scenes",
-                    zone_id=ZONE_ID,
-                    scenes=["relax", bad_key],
-                )
-            )
-            == ERR_UNKNOWN_SCENE
-        ), bad_key
-
-    # Unchecking scenes succeeds.
-    both_off = await _send(
-        admin,
-        type=f"{DOMAIN}/set_zone_scenes",
-        zone_id=ZONE_ID,
-        scenes=["relax", "custom:b"],
-    )
-    assert _error(both_off) is None
-    assert zone.smart_scenes == []
-    assert zone.standard_scenes == ["relax"]
-    assert zone.palettes == ["custom:b"]
-
-    # Best-effort lamp removal failure forgets cached scene ids and still succeeds.
-    manager = loaded.runtime_data
-    relax_id = STANDARD_SCENES["relax"].scene_id
-    manager._cache.set_stored(lamp(1).ieee, GROUP, relax_id, StaticSceneContent(254, 447))
-    with patch(
-        f"{INTEGRATION}.manager.async_zone_lamps",
-        side_effect=HomeAssistantError("group temporarily unavailable"),
-    ):
-        drop_relax = await _send(
-            admin, type=f"{DOMAIN}/set_zone_scenes", zone_id=ZONE_ID, scenes=["custom:b"]
-        )
-    assert _error(drop_relax) is None
-    assert manager._cache.stored(lamp(1).ieee, GROUP, relax_id) is None
+            entity_registry.async_get_entity_id("scene", DOMAIN, f"{GROUP:04x}_{removed}") is None
+        ), removed
 
 
 async def test_set_zone_scenes_updates_ha_entities_select_layout_and_lamps(
@@ -1296,13 +1193,12 @@ async def test_set_zone_scenes_updates_ha_entities_select_layout_and_lamps(
     ws_clients: dict[str, Any],
 ) -> None:
     """set_zone_scenes syncs HA entities, select, layout, options, subscriber and lamp scenes."""
-    admin, user, reader = ws_clients["admin"], ws_clients["admin"], ws_clients["reader"]
+    admin, reader = ws_clients["admin"], ws_clients["reader"]
     manager = loaded.runtime_data
     zone = manager.zones[ZONE_ID]
     select_entity_id = entity_registry.async_get_entity_id("select", DOMAIN, f"{GROUP:04x}")
     assert select_entity_id is not None
 
-    # Create a saved scene to confirm set_zone_scenes preserves saved scenes untouched.
     hass.states.async_set(
         "light.lamp_01",
         "on",
@@ -1314,7 +1210,6 @@ async def test_set_zone_scenes_updates_ha_entities_select_layout_and_lamps(
     await _ok(reader, "subscribe")
     await reader.receive_json()
 
-    # Activate dimmed (will be removed) and set a custom dashboard layout.
     await manager.async_activate(ZONE_ID, "dimmed")
     assert manager.zone_record(ZONE_ID).active_key == "dimmed"
     manager.set_dashboard_layout(
@@ -1324,19 +1219,22 @@ async def test_set_zone_scenes_updates_ha_entities_select_layout_and_lamps(
     await ws_drain(reader)
     transport.clear()
 
-    # A single-light room shares lamp 1 with the group, so scenes added to the group reach it.
     shared = ZoneConfig(
         group_id=None, entity_id="light.lamp_01", ieee=lamp(1).ieee, standard_scenes=[]
     )
     manager.zones[shared.zone_id] = shared
 
-    # Update scenes as ordinary user: natural_light keeps relax/read/nightlight/concentrate/
-    # energize/rest stored on lamps, while dimmed/cool_bright/daylight_bright are removed.
+    await _ok(admin, "save_zone_scene", zone_id=ZONE_ID, scene_key="bright", brightness=80)
+    await _ok(admin, "save_zone_scene", zone_id=ZONE_ID, scene_key="dimmed", brightness=20)
+    assert {"bright", "dimmed"} <= zone.standard_settings.keys()
+
     chosen = ["natural_light", "natural_light", "bright", "candle", "savanna_sunset", "custom:b"]
-    assert await _ok(user, "set_zone_scenes", zone_id=ZONE_ID, scenes=chosen) is None
+    assert await _ok(admin, "set_zone_scenes", zone_id=ZONE_ID, scenes=chosen) is None
     await hass.async_block_till_done()
 
-    # Same manager instance proves no config entry reload; persisted options & saved scenes intact.
+    assert "bright" in zone.standard_settings
+    assert "dimmed" not in zone.standard_settings
+
     assert loaded.runtime_data is manager
     persisted = loaded.options[CONF_ZONES][0]
     assert persisted["smart_scenes"] == zone.smart_scenes == ["natural_light"]
@@ -1354,18 +1252,11 @@ async def test_set_zone_scenes_updates_ha_entities_select_layout_and_lamps(
     assert "savanna_sunset" in shared.palettes
     assert manager.dashboard_layouts[shared.zone_id]["order"][-1] == "savanna_sunset"
 
-    # HA scene.* entities created for additions, kept for kept+saved, removed for removals.
     expected_keys = ("natural_light", "bright", "candle", "savanna_sunset", "custom:b", saved_key)
-    for key in expected_keys:
-        eid = entity_registry.async_get_entity_id("scene", DOMAIN, f"{GROUP:04x}_{key}")
-        assert eid is not None, key
-        assert hass.states.get(eid) is not None, key
-    for removed in ("dimmed", "relax", "read", "custom:a"):
-        assert (
-            entity_registry.async_get_entity_id("scene", DOMAIN, f"{GROUP:04x}_{removed}") is None
-        ), removed
+    _assert_zone_scene_entities(
+        hass, entity_registry, expected_keys, ("dimmed", "relax", "read", "custom:a")
+    )
 
-    # Select entity options updated live.
     select_state = hass.states.get(select_entity_id)
     assert select_state is not None
     assert select_state.attributes["options"] == [
@@ -1378,13 +1269,11 @@ async def test_set_zone_scenes_updates_ha_entities_select_layout_and_lamps(
         "off",
     ]
 
-    # Subscriber received live zone_scenes with non-null scene_entity_id for newly added scenes.
     pushed_by_key = await _pushed(reader)
     assert set(pushed_by_key) == set(expected_keys)
     for added in ("natural_light", "candle", "savanna_sunset"):
         assert str(pushed_by_key[added]["scene_entity_id"]).startswith("scene.")
 
-    # CMD_REMOVE_SCENE sent ONLY for dropped standard scenes NOT referenced by natural_light.
     removed_scene_ids = {
         struct.unpack("<HB", payload)[1]
         for _, cmd, payload in transport.requests
@@ -1396,63 +1285,10 @@ async def test_set_zone_scenes_updates_ha_entities_select_layout_and_lamps(
         STANDARD_SCENES["daylight_bright"].scene_id,
     }
 
-
-async def test_set_zone_scenes_reports_smart_slot_and_stops_smart_timer(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    ws_clients: dict[str, Any],
-) -> None:
-    """set_zone_scenes reports smart slots and stops timers."""
-    admin = ws_clients["admin"]
-    manager = loaded.runtime_data
-    await _ok(admin, "set_zone_scenes", zone_id=ZONE_ID, scenes=["natural_light", "bright"])
-    await manager.async_activate(ZONE_ID, "natural_light")
-    record = manager.zone_record(ZONE_ID)
-    assert record.active_key == "natural_light"
-    assert ZONE_ID in manager._smart_scenes._unsub_timers
-
-    lib_reply = await _ok(admin, "library", zone_id=ZONE_ID)
-    smart_entry = next(s for s in lib_reply["scenes"] if s["key"] == "natural_light")
-    assert smart_entry["slot_key"] == record.smart_slot_scene
-    assert smart_entry["slot_label"]
-
-    await _ok(admin, "set_zone_scenes", zone_id=ZONE_ID, scenes=["bright"])
-    assert record.active_key is None
-    assert ZONE_ID not in manager._smart_scenes._unsub_timers
+    await _verify_smart_slot_and_removed_timer(manager, admin)
 
 
 # ---- save_zone_scene --------------------------------------------------------
-
-
-async def test_save_zone_scene_errors(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    ws_clients: dict[str, Any],
-) -> None:
-    """save_zone_scene validates zone, built-in key, colours, and schema."""
-    user = ws_clients["admin"]
-    for bad_msg in (
-        {"zone_id": "999999", "scene_key": "candle:2", "speed": 0.4},
-        {"zone_id": ZONE_ID, "scene_key": "custom:a", "speed": 0.4},
-        {"zone_id": ZONE_ID, "scene_key": "unknown_scene", "speed": 0.4},
-    ):
-        assert await _code(user, "save_zone_scene", **bad_msg) == websocket_api.ERR_NOT_FOUND
-
-    for bad_err in (
-        {"zone_id": ZONE_ID, "scene_key": "candle", "rgb": [255, 0, 0], "kelvin": 2700},
-        {"zone_id": ZONE_ID, "scene_key": "relax", "name": "   "},
-        {"zone_id": ZONE_ID, "scene_key": "relax", "colors": COLORS_TWO},
-    ):
-        assert await _code(user, "save_zone_scene", **bad_err) == ERR_INVALID
-
-    for bad_schema in (
-        {"zone_id": ZONE_ID, "scene_key": "candle:2", "speed": True},
-        {"zone_id": ZONE_ID, "scene_key": "candle:2", "speed": 1.2},
-        {"zone_id": ZONE_ID, "scene_key": "candle:2", "color_preset": 2},
-    ):
-        assert (
-            await _code(user, "save_zone_scene", **bad_schema) == websocket_api.ERR_INVALID_FORMAT
-        )
 
 
 async def test_save_zone_scene_rounding_safe_pre_add_and_propagation(
@@ -1618,6 +1454,28 @@ async def test_save_zone_scene_standard_modes_cache_forget_and_names(
     )
     saved = zone.standard_settings["nightlight"]
     assert (saved.brightness, saved.mireds, saved.xy, saved.clear_xy) == (15.0, 1000, None, True)
+    overridden, ct_overridden = manager.zone_standard_scene(zone, nightlight)
+    assert ct_overridden is True
+    wide_lamp = Lamp(
+        lamp(1).ieee,
+        11,
+        "light.wide",
+        LampKind.COLOR_TEMP,
+        signify=False,
+        hue_effects=False,
+        max_mireds=1000,
+    )
+    classic_lamp = Lamp(
+        lamp(2).ieee,
+        11,
+        "light.classic",
+        LampKind.COLOR_TEMP,
+        signify=False,
+        hue_effects=False,
+        max_mireds=500,
+    )
+    assert manager._standard_content(wide_lamp, overridden, ct_overridden=True).mireds == 1000
+    assert manager._standard_content(classic_lamp, overridden, ct_overridden=True).mireds == 500
 
     # Explicit RGB sets xy and nearest Planckian mireds.
     await _ok(
@@ -1644,8 +1502,14 @@ async def test_save_zone_scene_standard_modes_cache_forget_and_names(
     )
     await _ok(admin, "save_zone_scene", zone_id=ZONE_ID, scene_key="relax", name="Sofa Time")
     assert zone.standard_settings["relax"].name == "Sofa Time"
+    relax_state = hass.states.get("scene.zone_group_relax")
+    assert relax_state is not None
+    assert relax_state.name == "Zone group Sofa Time"
     await _ok(admin, "save_zone_scene", zone_id=ZONE_ID, scene_key="relax", name="Relax")
     assert "relax" not in zone.standard_settings
+    relax_state = hass.states.get("scene.zone_group_relax")
+    assert relax_state is not None
+    assert relax_state.name == "Zone group Relax"
 
 
 async def test_save_zone_scene_smart_refresh_and_reset_clears_all(
@@ -1701,24 +1565,24 @@ async def test_save_zone_scene_smart_refresh_and_reset_clears_all(
     refresh_zone.assert_awaited_once_with(zone, "natural_light")
 
 
-async def test_save_zone_scene_effect_partial_update_reset_subscribe_and_apply(
+async def test_save_zone_scene_effect_partial_update_and_live_reapply(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     transport: FakeTransport,
     ws_clients: dict[str, Any],
 ) -> None:
-    """save_zone_scene persists effect speed, pushes updates, and preserves dim levels."""
-    user, reader = ws_clients["admin"], ws_clients["reader"]
+    """save_zone_scene persists effect speed, pushes updates, preserves dim, and skips off lamps."""
+    admin, reader = ws_clients["admin"], ws_clients["reader"]
     manager = loaded.runtime_data
 
-    await _ok(user, "set_zone_scenes", zone_id=ZONE_ID, scenes=["candle:2", "candle:3", "relax"])
+    await _ok(admin, "set_zone_scenes", zone_id=ZONE_ID, scenes=["candle:2", "candle:3", "relax"])
     await _ok(reader, "subscribe")
     await reader.receive_json()
     transport.clear()
 
     # Save speed on candle:2 without applying -> no Zigbee traffic, persisted cleanly.
     assert await _ok(
-        user,
+        admin,
         "save_zone_scene",
         zone_id=ZONE_ID,
         scene_key="candle:2",
@@ -1731,7 +1595,7 @@ async def test_save_zone_scene_effect_partial_update_reset_subscribe_and_apply(
 
     # apply=True starts candle:2 (xy-only preset 2 -> COLOR_TEMP drops xy -> unicast).
     assert await _ok(
-        user, "save_zone_scene", zone_id=ZONE_ID, scene_key="candle:2", speed=0.25, apply=True
+        admin, "save_zone_scene", zone_id=ZONE_ID, scene_key="candle:2", speed=0.25, apply=True
     ) == {"scene_key": "candle:2"}
     candle = HUE_EFFECTS["candle"]
     default_level = level_from_percent(candle.default_brightness)
@@ -1755,7 +1619,7 @@ async def test_save_zone_scene_effect_partial_update_reset_subscribe_and_apply(
     for n in range(1, 5):
         hass.states.async_set(lamp(n).entity_id, "on", {ATTR_BRIGHTNESS: 42})
     assert await _ok(
-        user, "save_zone_scene", zone_id=ZONE_ID, scene_key="candle:2", speed=0.35, apply=True
+        admin, "save_zone_scene", zone_id=ZONE_ID, scene_key="candle:2", speed=0.35, apply=True
     ) == {"scene_key": "candle:2"}
     assert (
         lamp(1).ieee,
@@ -1772,36 +1636,21 @@ async def test_save_zone_scene_effect_partial_update_reset_subscribe_and_apply(
 
     # Subscriber received live speed updates; reset with None clears saved override.
     assert (await _pushed(reader))["candle:2"]["speed"] == 0.35
-
     assert await _ok(
-        user, "save_zone_scene", zone_id=ZONE_ID, scene_key="candle:2", speed=None
+        admin, "save_zone_scene", zone_id=ZONE_ID, scene_key="candle:2", speed=None
     ) == {"scene_key": "candle:2"}
     assert "effect_settings" not in loaded.options[CONF_ZONES][0]
 
-
-async def test_save_zone_scene_effect_live_reapply_skips_off_lamps(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    transport: FakeTransport,
-    ws_clients: dict[str, Any],
-) -> None:
-    """Re-applying an active effect sends only to on-lamps and persists even if send fails."""
-    admin, user = ws_clients["admin"], ws_clients["admin"]
-    candle = HUE_EFFECTS["candle"]
-    default_level = level_from_percent(candle.default_brightness)
+    # Live reapply sends only to on-lamps and persists even if send fails.
     three_dynamic = [lamp(1), lamp(2), lamp(3, LampKind.DYNAMIC)]
     await _ok(admin, "set_zone_scenes", zone_id=ZONE_ID, scenes=["candle:2"])
     for item in three_dynamic:
         hass.states.async_set(item.entity_id, STATE_ON, {ATTR_BRIGHTNESS: default_level})
 
+    transport.clear()
     with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=three_dynamic):
         await _ok(
-            user,
-            "save_zone_scene",
-            zone_id=ZONE_ID,
-            scene_key="candle:2",
-            speed=0.5,
-            apply=True,
+            admin, "save_zone_scene", zone_id=ZONE_ID, scene_key="candle:2", speed=0.5, apply=True
         )
         assert len(transport.signify_group_commands) == 1
 
@@ -1810,12 +1659,7 @@ async def test_save_zone_scene_effect_live_reapply_skips_off_lamps(
         for item in (lamp(1), lamp(3)):
             hass.states.async_set(item.entity_id, STATE_ON, {ATTR_BRIGHTNESS: 60})
         await _ok(
-            user,
-            "save_zone_scene",
-            zone_id=ZONE_ID,
-            scene_key="candle:2",
-            speed=0.25,
-            apply=True,
+            admin, "save_zone_scene", zone_id=ZONE_ID, scene_key="candle:2", speed=0.25, apply=True
         )
         assert transport.signify_group_commands == []
         expected = hue_effect_payload(
@@ -1833,7 +1677,7 @@ async def test_save_zone_scene_effect_live_reapply_skips_off_lamps(
         transport.unreachable.add(lamp(1).ieee)
         assert (
             await _code(
-                user,
+                admin,
                 "save_zone_scene",
                 zone_id=ZONE_ID,
                 scene_key="candle:2",
@@ -1854,14 +1698,14 @@ async def test_custom_effect_crud_preview_disconnect_and_reset_preserves(
     hass_admin_user: MockUser,
 ) -> None:
     """Custom effects support xy/rgb/kelvin CRUD, live preview cleanup, limit and reset."""
-    admin, user = ws_clients["admin"], ws_clients["admin"]
+    admin = ws_clients["admin"]
     manager = loaded.runtime_data
 
     # Reject invalid colour count (0 or >1 of xy/rgb/kelvin).
     for bad_color in ({}, {"xy": [0.2, 0.3], "kelvin": 2700}):
         assert (
             await _code(
-                user,
+                admin,
                 "save_custom_effect",
                 zone_id=ZONE_ID,
                 base="candle",
@@ -1876,7 +1720,7 @@ async def test_custom_effect_crud_preview_disconnect_and_reset_preserves(
     # Create with xy, duplicate name check, edit with kelvin & active zone refresh.
     eff_key = (
         await _ok(
-            user,
+            admin,
             "save_custom_effect",
             zone_id=ZONE_ID,
             base="fire",
@@ -1892,7 +1736,7 @@ async def test_custom_effect_crud_preview_disconnect_and_reset_preserves(
 
     assert (
         await _code(
-            user,
+            admin,
             "save_custom_effect",
             zone_id=ZONE_ID,
             base="candle",
@@ -1910,7 +1754,7 @@ async def test_custom_effect_crud_preview_disconnect_and_reset_preserves(
     for n in range(1, 5):
         hass.states.async_set(lamp(n).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 120})
     await _ok(
-        user,
+        admin,
         "save_custom_effect",
         zone_id=ZONE_ID,
         effect_key=eff_key,
@@ -1926,7 +1770,7 @@ async def test_custom_effect_crud_preview_disconnect_and_reset_preserves(
     assert transport.signify_commands
 
     # Library includes custom effect with single-colour payload and color_temperature.
-    lib = await _ok(user, "library", zone_id=ZONE_ID)
+    lib = await _ok(admin, "library", zone_id=ZONE_ID)
     entry = next(s for s in lib["scenes"] if s["key"] == eff_key)
     assert (entry["source"], entry["base"], entry["name"], entry["brightness"], entry["speed"]) == (
         "custom",
@@ -1999,18 +1843,18 @@ async def test_single_color_custom_palette_saves_previews_and_shrunk_stays_stati
     ws_clients: dict[str, Any],
 ) -> None:
     """Single-colour and shrunk palettes stay static on recall, toggle and restore."""
-    user = ws_clients["admin"]
+    admin = ws_clients["admin"]
     manager = loaded.runtime_data
     zone = manager.zones[ZONE_ID]
 
     transport.features[lamp(1).ieee] = FEATURES_GRADIENT
     one_color = [{"rgb": [255, 110, 40], "brightness": 75}]
-    await _ok(user, "preview_palette", zone_id=ZONE_ID, colors=one_color)
-    await _ok(user, "end_preview", zone_id=ZONE_ID, restore=False)
+    await _ok(admin, "preview_palette", zone_id=ZONE_ID, colors=one_color)
+    await _ok(admin, "end_preview", zone_id=ZONE_ID, restore=False)
 
     palette_id = (
         await _ok(
-            user, "save_palette", zone_id=ZONE_ID, name="Single Glow", colors=one_color, speed=0.5
+            admin, "save_palette", zone_id=ZONE_ID, name="Single Glow", colors=one_color, speed=0.5
         )
     )["palette_id"]
     assert len(manager.palettes[palette_id].colors) == 1
@@ -2033,7 +1877,7 @@ async def test_single_color_custom_palette_saves_previews_and_shrunk_stays_stati
     # Shrinking an animating multi-colour palette to one colour stops dynamic and stays static.
     shrunk_id = (
         await _ok(
-            user, "save_palette", zone_id=ZONE_ID, name="Shrink Test", colors=COLORS_TWO, speed=0.5
+            admin, "save_palette", zone_id=ZONE_ID, name="Shrink Test", colors=COLORS_TWO, speed=0.5
         )
     )["palette_id"]
 
@@ -2041,7 +1885,7 @@ async def test_single_color_custom_palette_saves_previews_and_shrunk_stays_stati
     assert manager.zone_record(ZONE_ID).dynamic is True
 
     await _ok(
-        user,
+        admin,
         "save_palette",
         zone_id=ZONE_ID,
         palette_id=shrunk_id,
@@ -2067,12 +1911,12 @@ async def test_single_color_custom_palette_saves_previews_and_shrunk_stays_stati
     assert outcome.animating == frozenset()
 
 
-async def test_save_and_preview_palette_color_temperature(
+async def test_palette_color_temperature_and_wide_kelvin_bounds(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     ws_clients: dict[str, Any],
 ) -> None:
-    """save_palette and preview_palette accept, serialize, preserve, clear, and validate CT."""
+    """save_palette/preview_palette handle CT roundtrip, wide Kelvin bounds, and CT filtering."""
     admin, reader = ws_clients["admin"], ws_clients["reader"]
     manager = loaded.runtime_data
     turn_on = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
@@ -2151,19 +1995,6 @@ async def test_save_and_preview_palette_color_temperature(
     by_key2 = {s["key"]: s for s in (await _ok(reader, "config"))["zones"][0]["scenes"]}
     assert "color_temperature" not in by_key2[pid]
 
-    # Read-only user cannot save a palette with color_temperature.
-    assert (
-        await _code(
-            reader,
-            "save_palette",
-            zone_id=ZONE_ID,
-            name="Denied CT",
-            colors=COLORS_TWO,
-            color_temperature={"kelvin": 2700, "brightness": 50},
-        )
-        == websocket_api.ERR_UNAUTHORIZED
-    )
-
     # Invalid color_temperature payloads are rejected on both commands.
     for bad_ct in (
         {"kelvin": True, "brightness": 50},
@@ -2198,12 +2029,7 @@ async def test_save_and_preview_palette_color_temperature(
             == websocket_api.ERR_INVALID_FORMAT
         ), bad_ct
 
-
-async def test_wide_kelvin_bounds_and_ct_library_filtering(
-    loaded: MockConfigEntry,
-    ws_clients: dict[str, Any],
-) -> None:
-    admin = ws_clients["admin"]
+    # Wide Kelvin bounds (1000..20000) and CT-only library filtering.
     for kelvin in (1000, 20000):
         saved = await _ok(
             admin,

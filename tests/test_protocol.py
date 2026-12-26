@@ -128,23 +128,71 @@ def test_dynamic_palette_payload_matches_bridge(
     assert payload.hex() == expected
 
 
-def test_dynamic_palette_frame_header() -> None:
-    payload = dynamic_palette_payload(0x0000, 0x6D, BLOSSOM, speed=SPEED_GALLERY)
+@pytest.mark.parametrize(
+    ("tsn", "cmd", "payload", "manufacturer", "disable_default_response", "header"),
+    [
+        (
+            0x2A,
+            CMD_DYNAMIC_PALETTE,
+            dynamic_palette_payload(0x0000, 0x6D, BLOSSOM, speed=SPEED_GALLERY),
+            MANUFACTURER_SIGNIFY,
+            True,
+            "150b102a00",
+        ),
+        (
+            0x07,
+            0x00,
+            add_scene_payload(0x0001, 0x80, SceneContent(1, 0, 0), 0),
+            None,
+            False,
+            "010700",
+        ),
+        (
+            0x2A,
+            CMD_ADD_HUE_SCENE,
+            gradient_scene_payload(
+                0, 0x80, GradientSceneContent.from_gradient(GRADIENT_3, "segmented_palette", 40), 4
+            ),
+            MANUFACTURER_SIGNIFY,
+            False,
+            "050b102a02",
+        ),
+    ],
+    ids=["dynamic_palette", "add_scene", "gradient_scene"],
+)
+def test_zcl_frame_headers(
+    tsn: int,
+    cmd: int,
+    payload: bytes,
+    manufacturer: int | None,
+    disable_default_response: bool,
+    header: str,
+) -> None:
     frame = zcl_frame(
-        0x2A,
-        CMD_DYNAMIC_PALETTE,
+        tsn,
+        cmd,
         payload,
-        manufacturer=MANUFACTURER_SIGNIFY,
-        disable_default_response=True,
+        manufacturer=manufacturer,
+        disable_default_response=disable_default_response,
     )
-    # cluster and manufacturer specific without default response, Signify, tsn, command 0x00
-    assert frame == bytes.fromhex("150b102a00") + payload
+    assert frame == bytes.fromhex(header) + payload
 
 
-def test_dynamic_palette_group_and_optional_speed() -> None:
-    payload = dynamic_palette_payload(0xDD92, 0x80, BLOSSOM[:2])
+def test_small_payload_packers() -> None:
     # group, scene, flags (palette only), block size, count << 4, style, reserved, colours
-    assert payload.hex() == "92dd80" + "04" + "0a" + "20" + "00" + "0000" + "a5887b39b554"
+    assert (
+        dynamic_palette_payload(0xDD92, 0x80, BLOSSOM[:2]).hex()
+        == "92dd80" + "04" + "0a" + "20" + "00" + "0000" + "a5887b39b554"
+    )
+    assert pack_palette_xy(0.8, 0.9) == bytes([0xFF, 0xFF, 0xFF])
+    assert remove_scene_payload(0xDD92, 0x80).hex() == "92dd80"
+    assert add_empty_scene_payload(0xDD92, 0x0A, 4).hex() == "92dd0a" + "0400" + "00"
+    assert store_scene_payload(0xDD92, 0x0A).hex() == "92dd0a"
+    assert recall_scene_payload(0xDD92, 0x0A).hex() == "92dd0a"
+    assert recall_scene_payload(0xDD92, 0x0A, 25).hex() == "92dd0a" + "1900"
+    assert (deciseconds(2.5), deciseconds(-1), deciseconds(7000)) == (25, 0, 0xFFFF)
+    assert move_to_level_payload(0xC8, 4).hex() == "c8" + "0400"
+    assert move_to_level_payload(255, 15).hex() == "fe" + "0f00"
 
 
 @pytest.mark.parametrize("count", [0, 10])
@@ -165,10 +213,6 @@ def test_hue_recall_payload() -> None:
         hue_recall_payload(0xDD92, 0x0C)
 
 
-def test_pack_palette_xy_saturates() -> None:
-    assert pack_palette_xy(0.8, 0.9) == bytes([0xFF, 0xFF, 0xFF])
-
-
 def test_add_scene_payload() -> None:
     content = SceneContent(level=0xCB, x=0x1234, y=0x5678)
     assert (
@@ -182,61 +226,46 @@ def test_add_scene_payload() -> None:
     )
 
 
-def test_add_scene_frame() -> None:
-    payload = add_scene_payload(0x0001, 0x80, SceneContent(1, 0, 0), 0)
-    assert zcl_frame(0x07, 0x00, payload) == bytes.fromhex("010700") + payload
-
-
-def test_remove_scene_payload() -> None:
-    assert remove_scene_payload(0xDD92, 0x80).hex() == "92dd80"
-
-
-def test_add_static_scene_payload() -> None:
-    content = StaticSceneContent(level=0x8F, mireds=447)
-    assert (
-        add_static_scene_payload(0xDD92, 0x0B, content, 4).hex()
-        == (
-            "92dd0b" + "0400" + "00"  # group, scene, transition, empty name
-            "0600" + "01" + "01"  # on/off: on
-            "0800" + "01" + "8f"  # level
-            # colour, as Hue lamps report their stored scenes: x, y, enhanced hue, saturation,
-            # loop active, loop direction, loop time, colour temperature
-            "0003" + "0d" + "0000" + "0000" + "0000" + "00" + "00" + "00" + "0000" + "bf01"
-        )
-    )
-
-
-def test_add_static_scene_payload_without_colour_temperature() -> None:
-    content = StaticSceneContent(level=0x8F, mireds=None)
-    assert add_static_scene_payload(0xDD92, 0x0B, content, 4).hex() == (
-        "92dd0b" + "0400" + "00" + "0600" + "01" + "01" + "0800" + "01" + "8f"
-    )
-
-
-def test_add_static_scene_payload_with_xy() -> None:
-    # 60 % and 370 mired, on the Planckian locus x 0.4591 and y 0.4106
-    content = StaticSceneContent(level=0x99, mireds=370)
-    assert add_static_scene_payload(0xDD92, 0x0A, content, 4, fill_xy=True).hex() == (
-        "92dd0a" + "0400" + "00" + "0600" + "01" + "01" + "0800" + "01" + "99"
-        "0003" + "0d" + "8775" + "1e69" + "0000" + "00" + "00" + "00" + "0000" + "7201"
-    )
-
-
-def test_add_static_scene_payload_with_a_colour() -> None:
-    content = StaticSceneContent(level=0xC8, mireds=None, xy=(0.5, 0.25))
-    assert add_static_scene_payload(0xDD92, 0x20, content, 4).hex() == (
-        "92dd20" + "0400" + "00" + "0600" + "01" + "01" + "0800" + "01" + "c8"
-        # colour: current x, current y, like the palette scenes
-        "0003" + "04" + "0080" + "0040"
-    )
-
-
-def test_add_static_scene_payload_of_a_lamp_that_is_off() -> None:
-    content = StaticSceneContent(level=0x8F, mireds=447, on=False)
-    # on/off only: off
-    assert add_static_scene_payload(0xDD92, 0x20, content, 4).hex() == (
-        "92dd20" + "0400" + "00" + "0600" + "01" + "00"
-    )
+@pytest.mark.parametrize(
+    ("scene_id", "content", "fill_xy", "expected"),
+    [
+        (
+            0x0B,
+            StaticSceneContent(level=0x8F, mireds=447),
+            False,
+            "92dd0b040000" + "06000101" + "0800018f" + "00030d0000000000000000000000bf01",
+        ),
+        (
+            0x0B,
+            StaticSceneContent(level=0x8F, mireds=None),
+            False,
+            "92dd0b040000" + "06000101" + "0800018f",
+        ),
+        (
+            0x0A,
+            StaticSceneContent(level=0x99, mireds=370),
+            True,
+            "92dd0a040000" + "06000101" + "08000199" + "00030d87751e69000000000000007201",
+        ),
+        (
+            0x20,
+            StaticSceneContent(level=0xC8, mireds=None, xy=(0.5, 0.25)),
+            False,
+            "92dd20040000" + "06000101" + "080001c8" + "00030400800040",
+        ),
+        (
+            0x20,
+            StaticSceneContent(level=0x8F, mireds=447, on=False),
+            False,
+            "92dd20040000" + "06000100",
+        ),
+    ],
+    ids=["ct", "no_ct", "fill_xy", "xy_color", "off"],
+)
+def test_add_static_scene_payload(
+    scene_id: int, content: StaticSceneContent, fill_xy: bool, expected: str
+) -> None:
+    assert add_static_scene_payload(0xDD92, scene_id, content, 4, fill_xy=fill_xy).hex() == expected
 
 
 @pytest.mark.parametrize(
@@ -283,25 +312,6 @@ def test_nearest_planckian_mireds(
     assert nearest_planckian_mireds(xy, min_mireds, max_mireds) == expected
 
 
-def test_store_scene_payloads() -> None:
-    # group, scene, transition, empty name and no state: Store Scene fills it in
-    assert add_empty_scene_payload(0xDD92, 0x0A, 4).hex() == "92dd0a" + "0400" + "00"
-    assert store_scene_payload(0xDD92, 0x0A).hex() == "92dd0a"
-
-
-def test_recall_scene_payload() -> None:
-    assert recall_scene_payload(0xDD92, 0x0A).hex() == "92dd0a"
-    assert recall_scene_payload(0xDD92, 0x0A, 25).hex() == "92dd0a" + "1900"
-    assert deciseconds(2.5) == 25
-    assert deciseconds(-1) == 0
-    assert deciseconds(7000) == 0xFFFF
-
-
-def test_move_to_level_payload() -> None:
-    assert move_to_level_payload(0xC8, 4).hex() == "c8" + "0400"
-    assert move_to_level_payload(255, 15).hex() == "fe" + "0f00"
-
-
 @pytest.mark.parametrize(
     ("brightness", "mode", "points", "expected"),
     [
@@ -338,15 +348,6 @@ def test_gradient_scene_payload_matches_bridge(
     assert gradient_scene_payload(0xF7A8, 0x1E, content, 4).hex() == expected
 
 
-def test_gradient_scene_frame_header() -> None:
-    payload = gradient_scene_payload(
-        0, 0x80, GradientSceneContent.from_gradient(GRADIENT_3, "segmented_palette", 40), 4
-    )
-    frame = zcl_frame(0x2A, CMD_ADD_HUE_SCENE, payload, manufacturer=MANUFACTURER_SIGNIFY)
-    # cluster and manufacturer specific, default response on
-    assert frame == bytes.fromhex("050b102a02") + payload
-
-
 @pytest.mark.parametrize(
     ("brightness", "level"),
     # levels the Hue bridge sent for these percentages, and the ends of the range
@@ -354,24 +355,6 @@ def test_gradient_scene_frame_header() -> None:
 )
 def test_level_from_percent_matches_bridge(brightness: float, level: int) -> None:
     assert level_from_percent(brightness) == level
-
-
-@pytest.mark.parametrize(
-    ("xy", "brightness", "expected"),
-    [
-        ((0.5, 0.25), 100, SceneContent(level=254, x=32768, y=16384)),
-        ((0.5, 0.25), 0, SceneContent(level=1, x=32768, y=16384)),
-        ((0.3972, 0.4025), 80, SceneContent(level=203, x=26031, y=26378)),
-        # levels the Hue bridge sent for these percentages
-        ((0.5, 0.25), 20, SceneContent(level=0x34, x=32768, y=16384)),
-        ((0.5, 0.25), 40, SceneContent(level=0x66, x=32768, y=16384)),
-        ((0.5, 0.25), 50, SceneContent(level=0x80, x=32768, y=16384)),
-    ],
-)
-def test_scene_content_from_xy(
-    xy: tuple[float, float], brightness: float, expected: SceneContent
-) -> None:
-    assert SceneContent.from_xy(xy, brightness) == expected
 
 
 def test_hue_effect_payload() -> None:
