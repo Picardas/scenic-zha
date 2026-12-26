@@ -848,11 +848,16 @@ class FadePoller:
     @callback
     def _handle_service_call(self, event: Event[Mapping[str, Any]]) -> None:
         """Stop polling fading zones or lamps touched by a manual light control call."""
+        active = [
+            (zone_id, session)
+            for zone_id, session in self._sessions.items()
+            if session.context_id is None or event.context.id != session.context_id
+        ]
+        if not active:
+            return
         targeted = _targeted_entities(self._hass, event.data.get(ATTR_SERVICE_DATA) or {})
         registry = er.async_get(self._hass)
-        for zone_id, session in list(self._sessions.items()):
-            if session.context_id is not None and event.context.id == session.context_id:
-                continue
+        for zone_id, session in active:
             if targeted is None:
                 self.stop_zone(zone_id)
                 continue

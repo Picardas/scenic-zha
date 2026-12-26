@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from homeassistant.components.light import ATTR_BRIGHTNESS
+from homeassistant.components.light import ATTR_BRIGHTNESS, DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.scene import ATTR_TRANSITION, DOMAIN as SCENE_DOMAIN, BaseScene
 from homeassistant.core import Context, Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -52,6 +52,21 @@ def _sync_scene_area(
 
 
 @callback
+def _is_light_area_update(data: er.EventEntityRegistryUpdatedData) -> bool:
+    """Return whether an entity registry event updates the area of a light entity."""
+    if data["action"] != "update" or "area_id" not in data["changes"]:
+        return False
+    entity_id = data["entity_id"]
+    if entity_id.startswith(f"{SCENE_DOMAIN}."):
+        return False
+    light_prefix = f"{LIGHT_DOMAIN}."
+    old_entity_id = data.get("old_entity_id")
+    return entity_id.startswith(light_prefix) or (
+        isinstance(old_entity_id, str) and old_entity_id.startswith(light_prefix)
+    )
+
+
+@callback
 def _register_area_sync(
     hass: HomeAssistant,
     entry: ScenicZhaConfigEntry,
@@ -72,18 +87,20 @@ def _register_area_sync(
 
     @callback
     def _handle_entity_registry_updated(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
-        data = event.data
-        if (
-            data["action"] == "update"
-            and "area_id" in data["changes"]
-            and not data["entity_id"].startswith(f"{SCENE_DOMAIN}.")
-        ):
+        if _is_light_area_update(event.data):
             _sync_live_scene_areas()
 
     @callback
     def _handle_device_registry_updated(event: Event[dr.EventDeviceRegistryUpdatedData]) -> None:
         data = event.data
-        if data["action"] == "update" and "area_id" in data["changes"]:
+        if data["action"] != "update" or "area_id" not in data["changes"]:
+            return
+        if any(
+            entry.domain == LIGHT_DOMAIN
+            for entry in er.async_entries_for_device(
+                registry, data["device_id"], include_disabled_entities=True
+            )
+        ):
             _sync_live_scene_areas()
 
     entry.async_on_unload(

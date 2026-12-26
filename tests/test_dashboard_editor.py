@@ -440,14 +440,14 @@ async def test_preview_palette_and_end_preview_restore_active_scene(
     manager = loaded.runtime_data
     turn_on = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
 
-    # Missing ZHA group surfaces cleanly as not_found without storing a snapshot.
+    # Missing ZHA group surfaces cleanly as home_assistant_error without storing a snapshot.
     with patch(
         f"{INTEGRATION}.manager.async_zone_lamps",
         side_effect=HomeAssistantError("group gone"),
     ):
         assert (
             await _code(admin, "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
-            == websocket_api.ERR_NOT_FOUND
+            == websocket_api.ERR_HOME_ASSISTANT_ERROR
         )
     assert ZONE_ID not in manager._preview_snapshots
 

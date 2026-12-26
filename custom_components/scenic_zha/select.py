@@ -90,6 +90,7 @@ class ZoneSceneSelect(SelectEntity):
         self._keys: dict[str, str] = {}
         self._labels: dict[str, str] = {}
         self._scene_entity_ids: set[str] = set()
+        self._cached_scene_maps: tuple[dict[str, str], dict[str, str]] | None = None
         self._light_entity_id: str | None = None
         self._off_option: str | None = None
         self._unsub_light: CALLBACK_TYPE | None = None
@@ -245,6 +246,9 @@ class ZoneSceneSelect(SelectEntity):
 
     def _zone_scene_entity_maps(self) -> tuple[dict[str, str], dict[str, str]]:
         """Return enabled HA scene entities keyed by scene key and by display name."""
+        if self._cached_scene_maps is not None:
+            cached_entities, cached_by_name = self._cached_scene_maps
+            return dict(cached_entities), dict(cached_by_name)
         registry = er.async_get(self.hass)
         scene_entities: dict[str, str] = {}
         scene_entities_by_name: dict[str, str] = {}
@@ -263,15 +267,21 @@ class ZoneSceneSelect(SelectEntity):
             if key in scene_entities:
                 scene_entities_by_name.setdefault(alias, scene_entities[key])
         self._scene_entity_ids = set(scene_entities.values())
-        return scene_entities, scene_entities_by_name
+        self._cached_scene_maps = (scene_entities, scene_entities_by_name)
+        return dict(scene_entities), dict(scene_entities_by_name)
 
     @callback
     def _handle_entity_registry_updated(
         self, event: Event[er.EventEntityRegistryUpdatedData]
     ) -> None:
         """Refresh state when this zone's scene or light entities change in the registry."""
-        entity_id = event.data["entity_id"]
-        old_entity_id = event.data.get("old_entity_id")
+        data = event.data
+        if data["action"] == "update" and not (
+            {"entity_id", "disabled_by"}.intersection(data["changes"])
+        ):
+            return
+        entity_id = data["entity_id"]
+        old_entity_id = data.get("old_entity_id")
         current_light = self._manager.zone_light_entity_id(self._zone)
         light_changed = current_light != self._light_entity_id
         if light_changed:
@@ -299,6 +309,8 @@ class ZoneSceneSelect(SelectEntity):
                 and old_entity_id in {current_light, self._zone.entity_id}
             )
         ):
+            if is_zone_scene:
+                self._cached_scene_maps = None
             self.async_write_ha_state()
 
     @callback
@@ -353,3 +365,4 @@ class ZoneSceneSelect(SelectEntity):
             *self._keys,
             *([self._off_option] if self._off_option is not None else ()),
         ]
+        self._cached_scene_maps = None

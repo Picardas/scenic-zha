@@ -12,6 +12,7 @@ import hashlib
 import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+import weakref
 
 from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.components import websocket_api
@@ -62,8 +63,6 @@ from .const import (
     SIGNAL_LIBRARY_UPDATED,
     SIGNAL_PLAYBACK_UPDATED,
     SIGNAL_SMART_SCENE_SLOT,
-    SIGNAL_ZONE_ACTIVATED,
-    SIGNAL_ZONE_CLEARED,
 )
 from .dashboard_store import (
     MAX_AUTOMATION_ORDER,
@@ -438,6 +437,78 @@ class _ResolvedZone:
     lamp_areas: dict[str, str | None]
 
 
+class _SubscribeCache:
+    """Shared epoch-keyed `scenic_zha/subscribe` payload cache for one Home Assistant instance."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        """Attach shared invalidation listeners for active dashboard subscriptions."""
+        self._hass = hass
+        self._count = 0
+        self._epoch = 0
+        self._key: tuple[int, int] | None = None
+        self._manager_ref: weakref.ReferenceType[ScenicZhaManager] | None = None
+        self._payloads: dict[bool, dict[str, Any]] = {}
+        self._unsubs: list[CALLBACK_TYPE] = [
+            async_dispatcher_connect(hass, SIGNAL_DASHBOARD_UPDATED, self.invalidate),
+            async_dispatcher_connect(hass, SIGNAL_LIBRARY_UPDATED, self.invalidate),
+            async_dispatcher_connect(hass, SIGNAL_PLAYBACK_UPDATED, self.invalidate),
+            hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self.invalidate),
+            hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, self.invalidate),
+            hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, self.invalidate),
+            hass.bus.async_listen(fr.EVENT_FLOOR_REGISTRY_UPDATED, self.invalidate),
+        ]
+
+    @callback
+    def invalidate(self, *_ignored: object) -> None:
+        """Bump cache epoch and drop cached payloads."""
+        self._epoch += 1
+        self._payloads.clear()
+
+    @callback
+    def get(self, manager: ScenicZhaManager, *, is_admin: bool) -> dict[str, Any]:
+        """Return the cached subscribe payload for `(manager, token, epoch, is_admin)`."""
+        token = int(getattr(manager, "subscribe_cache_token", 0))
+        key = (token, self._epoch)
+        if key != self._key or self._manager_ref is None or self._manager_ref() is not manager:
+            self._payloads.clear()
+            self._key = key
+            self._manager_ref = weakref.ref(manager)
+        if is_admin not in self._payloads:
+            self._payloads[is_admin] = _subscribe_payload(manager, is_admin=is_admin)
+        return self._payloads[is_admin]
+
+    @callback
+    def acquire(self) -> None:
+        """Register one active subscriber."""
+        self._count += 1
+
+    @callback
+    def release(self) -> None:
+        """Unregister one subscriber and clean up listeners when none remain."""
+        self._count -= 1
+        if self._count > 0:
+            return
+        while self._unsubs:
+            self._unsubs.pop()()
+        self._payloads.clear()
+        self._manager_ref = None
+        self._hass.data.pop(DATA_SUBSCRIBE_CACHE, None)
+
+
+DATA_SUBSCRIBE_CACHE: HassKey[_SubscribeCache] = HassKey(f"{DOMAIN}_subscribe_cache")
+
+
+@callback
+def _acquire_subscribe_cache(hass: HomeAssistant) -> _SubscribeCache:
+    """Return the shared subscribe payload cache for `hass`, creating it when needed."""
+    cache = hass.data.get(DATA_SUBSCRIBE_CACHE)
+    if cache is None:
+        cache = _SubscribeCache(hass)
+        hass.data[DATA_SUBSCRIBE_CACHE] = cache
+    cache.acquire()
+    return cache
+
+
 class _DashboardSubscription:
     """Manages dispatcher bindings for one `scenic_zha/subscribe` websocket client."""
 
@@ -452,6 +523,9 @@ class _DashboardSubscription:
         self._hass = hass
         self._connection = connection
         self._msg_id = msg_id
+        self._cache: _SubscribeCache | None = _acquire_subscribe_cache(hass)
+        self._last: dict[str, Any] | None = None
+        self._bound_zones: tuple[str, ...] = ()
         self._slot_unsubs: list[CALLBACK_TYPE] = []
         self._boundary_unsub: CALLBACK_TYPE | None = None
         self._send_handle: asyncio.Handle | None = None
@@ -466,13 +540,14 @@ class _DashboardSubscription:
 
     @callback
     def send(self, manager: ScenicZhaManager) -> None:
-        """Send the current subscription payload for `manager`."""
-        self._connection.send_message(
-            websocket_api.event_message(
-                self._msg_id,
-                _subscribe_payload(manager, is_admin=self._connection.user.is_admin),
-            )
-        )
+        """Send the current subscription payload for `manager` if it changed."""
+        if self._cache is None:
+            return
+        payload = self._cache.get(manager, is_admin=self._connection.user.is_admin)
+        if payload is self._last or payload == self._last:
+            return
+        self._last = payload
+        self._connection.send_message(websocket_api.event_message(self._msg_id, payload))
 
     @callback
     def unsubscribe(self) -> None:
@@ -484,6 +559,9 @@ class _DashboardSubscription:
         self._clear_slots()
         while self._global_unsubs:
             self._global_unsubs.pop()()
+        if self._cache is not None:
+            self._cache.release()
+            self._cache = None
 
     @callback
     def _clear_boundary(self) -> None:
@@ -495,14 +573,20 @@ class _DashboardSubscription:
     def _clear_slots(self) -> None:
         while self._slot_unsubs:
             self._slot_unsubs.pop()()
+        self._bound_zones = ()
 
     @callback
     def _bind_slots(self, manager: ScenicZhaManager) -> None:
+        zones = tuple(manager.zones)
+        if zones == self._bound_zones:
+            return
         self._clear_slots()
+        self._bound_zones = zones
         self._slot_unsubs.extend(
-            async_dispatcher_connect(self._hass, signal.format(zone_id), self._send_current)
-            for zone_id in manager.zones
-            for signal in (SIGNAL_SMART_SCENE_SLOT, SIGNAL_ZONE_ACTIVATED, SIGNAL_ZONE_CLEARED)
+            async_dispatcher_connect(
+                self._hass, SIGNAL_SMART_SCENE_SLOT.format(zone_id), self._invalidate_and_send
+            )
+            for zone_id in zones
         )
 
     @callback
@@ -518,7 +602,14 @@ class _DashboardSubscription:
         self._boundary_unsub = None
         if (current := _get_loaded_manager(self._hass)) is not None:
             self._schedule_boundary(current)
-            self._send_current()
+            self._invalidate_and_send()
+
+    @callback
+    def _invalidate_and_send(self, *_ignored: object) -> None:
+        """Invalidate the shared payload cache and schedule a coalesced send."""
+        if self._cache is not None:
+            self._cache.invalidate()
+        self._send_current()
 
     @callback
     def _send_current(self, *_ignored: object) -> None:
@@ -544,6 +635,8 @@ class _DashboardSubscription:
         if entry.domain == DOMAIN and entry.state is ConfigEntryState.LOADED:
             if (current := _get_loaded_manager(self._hass)) is not None:
                 current.schedule_scene_images_refresh()
+            if self._cache is not None:
+                self._cache.invalidate()
             self._rebind_and_send()
 
 
@@ -725,7 +818,11 @@ def websocket_set_scenes(
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/set_room_order",
-        vol.Required("order"): [vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH))],
+        vol.Required("order"): vol.All(
+            list,
+            vol.Length(max=MAX_LAYOUTS),
+            [vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH))],
+        ),
     }
 )
 @websocket_api.require_admin
@@ -811,6 +908,13 @@ def websocket_set_zone_accessory_order(
     if any(entities.async_get(eid) is None for eid in msg["order"]):
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown accessory")
         return
+    if (
+        msg["order"]
+        and zone.zone_id not in manager.zone_accessory_orders
+        and len(manager.zone_accessory_orders) >= MAX_LAYOUTS
+    ):
+        connection.send_error(msg["id"], ERR_TOO_MANY, "Too many saved layouts")
+        return
     manager.set_zone_accessory_order(zone.zone_id, msg["order"])
     connection.send_result(msg["id"])
 
@@ -840,6 +944,13 @@ def websocket_set_zone_automation_order(
     entities = er.async_get(hass)
     if any(entities.async_get(eid) is None for eid in msg["order"]):
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown automation")
+        return
+    if (
+        msg["order"]
+        and zone.zone_id not in manager.zone_automation_orders
+        and len(manager.zone_automation_orders) >= MAX_LAYOUTS
+    ):
+        connection.send_error(msg["id"], ERR_TOO_MANY, "Too many saved layouts")
         return
     manager.set_zone_automation_order(zone.zone_id, msg["order"])
     connection.send_result(msg["id"])
@@ -1933,7 +2044,7 @@ async def websocket_preview_palette(
         context=connection.context(msg),
     )
     await _async_run_preview(
-        connection, msg, manager, preview, error_code=websocket_api.ERR_NOT_FOUND
+        connection, msg, manager, preview, error_code=websocket_api.ERR_HOME_ASSISTANT_ERROR
     )
 
 
@@ -2413,7 +2524,7 @@ def _zone_payload(
     lamps = info.lamps
     lamp_areas = info.lamp_areas
     entry = entities.async_get(light_entity_id)
-    area_id = entity_area_id(light_entity_id, entities, devices)
+    area_id = _resolved_zone_area_id(info, entities, devices)
     area = areas.async_get_area(area_id) if area_id is not None else None
 
     lamp_entries = sorted(
@@ -2954,7 +3065,7 @@ def _smart_scene_entry(
             payload["categories"] = list(schedule.categories)
     if zone_settings and manager.zone_has_scene_override(zone, key):
         payload["customized"] = True
-    if (image_url := manager.scene_images.get(key)) is not None:
+    if (image_url := manager.scene_images.get(key.replace(":", "_").lower())) is not None:
         payload["image"] = image_url
     return payload
 
@@ -2999,7 +3110,7 @@ def _scene_entry(
         _add_palette_metadata(payload, manager.zone_palette(eff_zone, raw_palette))
     if zone_settings and manager.zone_has_scene_override(zone, key):
         payload["customized"] = True
-    if (image_url := manager.scene_images.get(key)) is not None:
+    if (image_url := manager.scene_images.get(key.replace(":", "_").lower())) is not None:
         payload["image"] = image_url
     return payload
 

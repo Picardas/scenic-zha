@@ -346,6 +346,7 @@ class ScenicZhaManager:
         self.hass = hass
         self._closed = False
         self._draining = False
+        self._subscribe_cache_token = 0
         # zones with a start in flight, which a shutdown waits for
         self._starting: set[str] = set()
         self._entry = entry
@@ -778,6 +779,16 @@ class ScenicZhaManager:
             return None
 
     @property
+    def subscribe_cache_token(self) -> int:
+        """Return a monotonic token bumped whenever shared subscription snapshot data changes."""
+        return self._subscribe_cache_token
+
+    @callback
+    def bump_subscribe_cache(self) -> None:
+        """Invalidate the shared dashboard subscription snapshot cache."""
+        self._subscribe_cache_token += 1
+
+    @property
     def scene_images(self) -> Mapping[str, str]:
         """Return a read-only map of `<scene_key>` to its cache-busted `/local/...` image URL."""
         return MappingProxyType(self._scene_images)
@@ -788,6 +799,8 @@ class ScenicZhaManager:
         if rel is None:
             changed = bool(self._scene_images)
             self._scene_images = {}
+            if changed:
+                self._subscribe_cache_token += 1
             if changed and notify and not self._closed:
                 async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
             return
@@ -798,6 +811,8 @@ class ScenicZhaManager:
             return
         changed = images != self._scene_images
         self._scene_images = images
+        if changed:
+            self._subscribe_cache_token += 1
         if changed and notify and not self._closed:
             async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
@@ -853,6 +868,7 @@ class ScenicZhaManager:
         else:
             self._dashboard_layouts[zone_id] = layout
         self._schedule_save()
+        self.bump_subscribe_cache()
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
@@ -860,6 +876,7 @@ class ScenicZhaManager:
         """Store the shared room order and notify subscribers."""
         self._room_order = list(dict.fromkeys(order))
         self._schedule_save()
+        self.bump_subscribe_cache()
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
@@ -867,6 +884,7 @@ class ScenicZhaManager:
         """Store the shared Overview automation order and notify subscribers."""
         self._automation_order = sanitize_automation_order(list(order))
         self._schedule_save()
+        self.bump_subscribe_cache()
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
@@ -878,6 +896,7 @@ class ScenicZhaManager:
         else:
             self._zone_accessory_orders.pop(zone_id, None)
         self._schedule_save()
+        self.bump_subscribe_cache()
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
@@ -889,6 +908,7 @@ class ScenicZhaManager:
         else:
             self._zone_automation_orders.pop(zone_id, None)
         self._schedule_save()
+        self.bump_subscribe_cache()
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
@@ -1096,6 +1116,7 @@ class ScenicZhaManager:
         ):
             self._persist_zones()
         self.async_update_palettes([palette])
+        self.bump_subscribe_cache()
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     async def async_save_custom_smart_scene(
@@ -1120,6 +1141,7 @@ class ScenicZhaManager:
         await self._async_refresh_custom_smart_scene(schedule.key)
         if not self.is_closed:
             self._sync_smart_timers()
+            self.bump_subscribe_cache()
             async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     def _is_covered_smart_refresh(
@@ -1241,6 +1263,7 @@ class ScenicZhaManager:
             if replaced:
                 self._cache.forget_scenes(zone.scene_group, [scene.scene_id], zone.ieee)
         self._persist_zones()
+        self.bump_subscribe_cache()
         async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
@@ -1309,6 +1332,7 @@ class ScenicZhaManager:
             self._persist_zones()
             self._drop_stale_lamp_scenes()
             self._sync_smart_timers()
+            self.bump_subscribe_cache()
             async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
             async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
             removed_ids = old_stored_ids - zone_stored_scene_ids(zone, self.custom_smart_scenes)
@@ -1362,8 +1386,10 @@ class ScenicZhaManager:
                 self._schedule_save()
             self._persist_zones()
             self._drop_stale_lamp_scenes()
+            self.bump_subscribe_cache()
             async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
             await self._async_refresh_reset_smart_scenes_locked(zone, reset_smart_keys)
+            self.bump_subscribe_cache()
             async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
             removed_ids = old_stored_ids - zone_stored_scene_ids(zone, self.custom_smart_scenes)
         if not self.is_closed:
@@ -1544,6 +1570,7 @@ class ScenicZhaManager:
             elif attr in ("standard_scenes", "palettes"):
                 self._sync_smart_timers()
             if not self.is_closed:
+                self.bump_subscribe_cache()
                 async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
             if apply and attr == "effects" and not self.is_closed:
                 resolved = self.zone_effect(zone, BUILTIN_EFFECT_SCENES[scene_key])
@@ -1571,6 +1598,7 @@ class ScenicZhaManager:
         if zones_changed:
             self._persist_zones()
         self._library_updated()
+        self.bump_subscribe_cache()
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
         if is_new:
             return
@@ -1605,6 +1633,7 @@ class ScenicZhaManager:
         ):
             self._persist_zones()
         self._library_updated()
+        self.bump_subscribe_cache()
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
@@ -1816,6 +1845,7 @@ class ScenicZhaManager:
     @callback
     def _persist_zones(self) -> None:
         """Persist current zones to config entry options without reloading the entry."""
+        self.bump_subscribe_cache()
         self.hass.config_entries.async_update_entry(
             self._entry,
             options={
@@ -2375,6 +2405,7 @@ class ScenicZhaManager:
                     raise send_failed(err) from err
                 own.paused = not playing
                 self._schedule_save()
+                self.bump_subscribe_cache()
                 async_dispatcher_send(self.hass, SIGNAL_PLAYBACK_UPDATED)
                 return
             record = self.zone_record(zone_id)
@@ -2430,6 +2461,7 @@ class ScenicZhaManager:
                 for shown in (zone, *(nested_zone for nested_zone, _ in nested)):
                     self._ensure_record(shown.zone_id).dynamic = playing
             self._schedule_save()
+            self.bump_subscribe_cache()
             async_dispatcher_send(self.hass, SIGNAL_PLAYBACK_UPDATED)
 
     async def async_start_lamp_scene(
@@ -2495,6 +2527,7 @@ class ScenicZhaManager:
                 if kind is SceneKind.SMART:
                     self._smart_scenes.start_lamp(zone, key, lamp.ieee)
                 self._schedule_save()
+                self.bump_subscribe_cache()
                 async_dispatcher_send(self.hass, SIGNAL_PLAYBACK_UPDATED)
             finally:
                 self._starting.discard(zone_id)
@@ -2596,6 +2629,7 @@ class ScenicZhaManager:
             self._smart_scenes.stop_lamp(ieee)
         if any(popped):
             self._schedule_save()
+            self.bump_subscribe_cache()
             async_dispatcher_send(self.hass, SIGNAL_PLAYBACK_UPDATED)
 
     @staticmethod
@@ -2656,6 +2690,7 @@ class ScenicZhaManager:
         stopped_smart = self._smart_scenes.stop_zone(zone_id)
         if (record := self._zone_records.get(zone_id)) is None or record.active_key is None:
             if stopped_smart:
+                self.bump_subscribe_cache()
                 async_dispatcher_send(self.hass, SIGNAL_SMART_SCENE_SLOT.format(zone_id), None)
             return
         was_smart = record.active_kind is SceneKind.SMART
@@ -2670,6 +2705,7 @@ class ScenicZhaManager:
         self._schedule_save()
         async_dispatcher_send(self.hass, SIGNAL_ZONE_CLEARED.format(zone_id), context)
         if was_smart or stopped_smart:
+            self.bump_subscribe_cache()
             async_dispatcher_send(self.hass, SIGNAL_SMART_SCENE_SLOT.format(zone_id), None)
         if was_smart and not self.is_closed:
             self._sync_smart_timers()
@@ -2790,6 +2826,7 @@ class ScenicZhaManager:
     @callback
     def _handle_automations_changed(self, _event: Event) -> None:
         """Tell the dashboard that the automations changed."""
+        self.bump_subscribe_cache()
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
@@ -2805,6 +2842,7 @@ class ScenicZhaManager:
             or bool(old_state.attributes.get(ATTR_RESTORED))
             != bool(new_state.attributes.get(ATTR_RESTORED))
         ):
+            self.bump_subscribe_cache()
             async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
@@ -2830,6 +2868,7 @@ class ScenicZhaManager:
                 entities, data["device_id"], include_disabled_entities=True
             )
         ):
+            self.bump_subscribe_cache()
             async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
@@ -2843,6 +2882,7 @@ class ScenicZhaManager:
             self.hass.state is CoreState.running and _affects_routines(self.hass, data)
         ) or synced
         if changed:
+            self.bump_subscribe_cache()
             async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
@@ -3159,6 +3199,7 @@ class ScenicZhaManager:
         """Persist the library and tell the zones."""
         self._drop_stale_lamp_scenes()
         self._schedule_save()
+        self.bump_subscribe_cache()
         async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
 
     @callback
@@ -3548,7 +3589,10 @@ class ScenicZhaManager:
                 activation.owner_key,
                 activation.context,
             )
-        if activation.owner_kind is not SceneKind.SMART and (was_smart or stopped_smart):
+        if activation.owner_kind is SceneKind.SMART:
+            self.bump_subscribe_cache()
+        elif was_smart or stopped_smart:
+            self.bump_subscribe_cache()
             async_dispatcher_send(self.hass, SIGNAL_SMART_SCENE_SLOT.format(zone_id), None)
 
     @callback
@@ -3692,10 +3736,12 @@ class ScenicZhaManager:
                 activation.context,
             )
         if activation.owner_kind is SceneKind.SMART:
+            self.bump_subscribe_cache()
             async_dispatcher_send(
                 self.hass, SIGNAL_SMART_SCENE_SLOT.format(zone_id), activation.key
             )
         elif was_smart or stopped:
+            self.bump_subscribe_cache()
             async_dispatcher_send(self.hass, SIGNAL_SMART_SCENE_SLOT.format(zone_id), None)
 
     @callback
@@ -3820,45 +3866,24 @@ class ScenicZhaManager:
         set_lamp = partial(self._async_set_lamp, context=context)
         fade = None if transition is None else deciseconds(transition)
         absent = [lamp for lamp in lamps if lamp not in included]
-        failed: list[Lamp] = []
+        scaled: int | None = None
+        lamp_brightness: dict[str, int] | None = None
         if brightness is None and brightness_scale is not None:
             dimmable_levels = {
                 c.level for lamp, c in target_contents if lamp.kind is not LampKind.ON_OFF and c.on
             }
             if len(dimmable_levels) > 1:
-                results = await asyncio.gather(
-                    *(
-                        self._engine.async_recall(
-                            zone,
-                            scene_id,
-                            [(lamp, content)],
-                            set_lamp,
-                            brightness=(
-                                _scale_level(content.level, brightness_scale)
-                                if lamp.kind is not LampKind.ON_OFF and content.on
-                                else None
-                            ),
-                            transition=fade,
-                            groupcast=False,
-                        )
-                        for lamp, content in target_contents
-                    )
+                lamp_brightness = {
+                    lamp.ieee: _scale_level(content.level, brightness_scale)
+                    for lamp, content in target_contents
+                    if lamp.kind is not LampKind.ON_OFF and content.on
+                }
+            else:
+                scaled = (
+                    _scale_level(next(iter(dimmable_levels)), brightness_scale)
+                    if dimmable_levels
+                    else None
                 )
-                failed = [lamp for group in results for lamp in group]
-                failed_ieees = {lamp.ieee for lamp in failed}
-                return ActivationOutcome(
-                    static_contents={
-                        lamp.ieee: content
-                        for lamp, content in contents
-                        if lamp.ieee not in failed_ieees
-                    },
-                    failed=frozenset(lamp.entity_id for lamp in failed),
-                )
-            scaled = (
-                _scale_level(next(iter(dimmable_levels)), brightness_scale)
-                if dimmable_levels
-                else None
-            )
         else:
             scaled = None if brightness is None else min(MAX_LEVEL, brightness)
         failed = await self._engine.async_recall(
@@ -3867,6 +3892,7 @@ class ScenicZhaManager:
             target_contents,
             set_lamp,
             brightness=scaled,
+            lamp_brightness=lamp_brightness,
             transition=fade,
             groupcast=groupcast,
             absent=absent,

@@ -160,7 +160,7 @@ def parse_dashboard_store(
                 for zone_id in raw_order
                 if isinstance(zone_id, str) and zone_id in valid_zone_ids
             )
-        )
+        )[:MAX_LAYOUTS]
         if isinstance(raw_order, list)
         else []
     )

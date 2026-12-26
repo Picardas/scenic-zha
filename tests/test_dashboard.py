@@ -26,6 +26,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from custom_components.scenic_zha import dashboard, dashboard_store
 from custom_components.scenic_zha.builtin import HUE_EFFECTS, STANDARD_SCENES
 from custom_components.scenic_zha.const import (
+    CONF_AUTOMATIONS_LABEL,
     CONF_RECOLOUR_LIGHT_CARDS,
     CONF_REDIRECT_OVERVIEW_LIGHTS,
     CONF_SCENE_IMAGES_PATH,
@@ -38,6 +39,7 @@ from custom_components.scenic_zha.manager import STORE_KEY_DASHBOARD
 from custom_components.scenic_zha.models import (
     CapturedScene,
     ColorTemperature,
+    EffectScene,
     Lamp,
     LampKind,
     LampState,
@@ -905,7 +907,13 @@ async def test_subscribe_rebinds_slot_listeners_across_zone_changes(
         count_after_add_reload = len(ws_events(sub))
         assert zone2_id in ws_events(sub)[-1]["smart_slots"]
 
-        async_dispatcher_send(hass, SIGNAL_SMART_SCENE_SLOT.format(zone2_id), "energize")
+        record2 = entry.runtime_data._ensure_record(zone2_id)
+        current_slot = ws_events(sub)[-1]["smart_slots"][zone2_id]["natural_light"]["slot_key"]
+        next_slot = "relax" if current_slot != "relax" else "energize"
+        record2.active_key = "natural_light"
+        record2.active_kind = SceneKind.SMART
+        record2.smart_slot_scene = next_slot
+        async_dispatcher_send(hass, SIGNAL_SMART_SCENE_SLOT.format(zone2_id), next_slot)
         assert len(await ws_pushed(hass, sub)) == count_after_add_reload + 1
 
         hass.config_entries.async_update_entry(
@@ -917,7 +925,11 @@ async def test_subscribe_rebinds_slot_listeners_across_zone_changes(
         count_after_remove_reload = len(ws_events(sub))
         assert zone2_id not in ws_events(sub)[-1]["smart_slots"]
 
-        async_dispatcher_send(hass, SIGNAL_SMART_SCENE_SLOT.format(zone2_id), "relax")
+        record2 = entry.runtime_data._ensure_record(zone2_id)
+        record2.active_key = "natural_light"
+        record2.active_kind = SceneKind.SMART
+        record2.smart_slot_scene = "nightlight"
+        async_dispatcher_send(hass, SIGNAL_SMART_SCENE_SLOT.format(zone2_id), "nightlight")
         assert len(ws_events(sub)) == count_after_remove_reload
 
 
@@ -1293,3 +1305,104 @@ async def test_scene_images_auto_refresh_overwrite_and_inflight_race(
 
         assert set(manager.scene_images) == {"read"}
         assert manager.scene_images["read"].startswith("/local/folder_b/read.webp?v=")
+
+
+async def test_scene_image_key_normalization_colon_and_case(
+    hass: HomeAssistant, loaded: MockConfigEntry, tmp_path: Path
+) -> None:
+    """Scene image lookup maps colon and mixed-case keys like `candle:2` and `custom:01ARZ...`."""
+    www = tmp_path / "www"
+    folder = www / "scenes"
+    folder.mkdir(parents=True)
+    (folder / "candle_2.webp").write_bytes(b"candle")
+    (folder / "custom_01arz123.webp").write_bytes(b"custom")
+    manager = loaded.runtime_data
+    manager.async_update_palettes([palette("custom:01ARZ123")])
+    manager.zones[ZONE_ID].palettes = [*manager.zones[ZONE_ID].palettes, "custom:01ARZ123"]
+    await manager.async_save_custom_effect(
+        ZONE_ID,
+        EffectScene(
+            key="candle:2",
+            base="candle",
+            name="Warm Candle",
+            source=PaletteSource.CUSTOM,
+        ),
+        add_to_zone=True,
+    )
+
+    with patch.object(hass.config, "path", return_value=str(www)):
+        hass.config_entries.async_update_entry(
+            loaded, options={**loaded.options, CONF_SCENE_IMAGES_PATH: "scenes"}
+        )
+        await manager.async_refresh_scene_images(notify=True)
+        await hass.async_block_till_done()
+        cfg = call_ws(hass, dashboard.websocket_config).send_result.call_args.args[1]
+        by_key = {s["key"]: s for s in cfg["zones"][0]["scenes"]}
+        assert by_key["candle:2"]["image"].startswith("/local/scenes/candle_2.webp?v=")
+        assert by_key["custom:01ARZ123"]["image"].startswith(
+            "/local/scenes/custom_01arz123.webp?v="
+        )
+
+
+async def test_zone_payload_inherits_single_shared_lamp_area(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """A group zone without an area_id falls back to its member lamps' single shared area."""
+    office = area_registry.async_create("Office", icon="mdi:desk")
+    zha_entry = MockConfigEntry(domain="zha")
+    zha_entry.add_to_hass(hass)
+    for idx in range(1, 5):
+        _register_lamp(
+            hass,
+            zha_entry,
+            device_registry,
+            entity_registry,
+            lamp(idx),
+            name=f"Lamp {idx}",
+            area_id=office.id,
+        )
+
+    cfg = call_ws(hass, dashboard.websocket_config).send_result.call_args.args[1]
+    assert cfg["zones"][0]["area_id"] == office.id
+    assert cfg["zones"][0]["area_name"] == "Office"
+    assert cfg["zones"][0]["area_icon"] == "mdi:desk"
+
+
+async def test_subscribe_cache_separates_admin_and_cleans_up(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Shared subscribe cache reuses matching role payloads, separates admin, and cleans up."""
+    auto = entity_registry.async_get_or_create(
+        "automation", "automation", "cache_uid", suggested_object_id="cache_auto"
+    )
+    entity_registry.async_update_entity(auto.entity_id, labels={"scenic_cache"})
+    hass.config_entries.async_update_entry(
+        loaded, options={**loaded.options, CONF_AUTOMATIONS_LABEL: "scenic_cache"}
+    )
+    await hass.async_block_till_done()
+
+    real_build = dashboard._subscribe_payload
+    with (
+        patch.object(dashboard, "_subscribe_payload", wraps=real_build) as spy,
+        subscribed(hass, admin=True) as admin_a,
+        subscribed(hass, admin=True) as admin_b,
+        subscribed(hass, admin=False) as reader,
+    ):
+        assert spy.call_count == 2
+        assert "config_id" in ws_events(admin_a)[0]["automations"][0]
+        assert "config_id" in ws_events(admin_b)[0]["automations"][0]
+        assert "config_id" not in ws_events(reader)[0]["automations"][0]
+        assert dashboard.DATA_SUBSCRIBE_CACHE in hass.data
+
+        # No-op playback signal is deduplicated by _last and sends no duplicate frame.
+        async_dispatcher_send(hass, SIGNAL_PLAYBACK_UPDATED)
+        assert len(await ws_pushed(hass, admin_a)) == 1
+        assert len(await ws_pushed(hass, reader)) == 1
+
+    assert dashboard.DATA_SUBSCRIBE_CACHE not in hass.data

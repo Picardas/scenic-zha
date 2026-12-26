@@ -1129,3 +1129,29 @@ async def test_eviction_loops_and_release_preserves_unremoved_lamps() -> None:
     )
     assert transport.group_commands == []
     assert transport.groupcasts == []
+
+
+async def test_heterogeneous_lamp_brightness_without_transition_skips_unmapped_hue_lamp() -> None:
+    transport, _, engine = make_engine()
+    setter = Setter(transport)
+    off_hue = StaticSceneContent(0, None, on=False)
+    contents = [(lamp(1), COLOR), (lamp(2), WHITE), (lamp(3), off_hue)]
+
+    failed = await engine.async_recall(
+        ZONE,
+        0x20,
+        contents,
+        setter,
+        lamp_brightness={lamp(1).ieee: 100, lamp(2).ieee: 50},
+        transition=None,
+    )
+    assert failed == []
+    assert transport.groupcasts == []
+    assert transport.group_commands == []
+    assert transport.unicasts == [
+        (lamp(1).ieee, hue_recall_payload(GROUP, 0x20, brightness=100)),
+        (lamp(2).ieee, hue_recall_payload(GROUP, 0x20, brightness=50)),
+    ]
+    assert transport.commands == [
+        (lamp(3).ieee, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(GROUP, 0x20))
+    ]

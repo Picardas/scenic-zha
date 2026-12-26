@@ -26,7 +26,7 @@ from custom_components.scenic_zha.dashboard import (
     ERR_TOO_MANY,
     ERR_UNKNOWN_SCENE,
 )
-from custom_components.scenic_zha.dashboard_store import MAX_AUTOMATION_ORDER
+from custom_components.scenic_zha.dashboard_store import MAX_AUTOMATION_ORDER, MAX_LAYOUTS
 
 from .common import (
     ws_code as _code,
@@ -429,6 +429,38 @@ async def test_set_zone_item_orders_validation(
     )
     assert loaded.runtime_data.zone_accessory_orders[ZONE_ID] == (plug.entity_id, sw.entity_id)
     assert loaded.runtime_data.zone_automation_orders[ZONE_ID] == (script.entity_id, sw.entity_id)
+
+    # set_room_order rejects lists longer than MAX_LAYOUTS.
+    assert (
+        await _code(admin, "set_room_order", order=[f"z{idx}" for idx in range(MAX_LAYOUTS + 1)])
+        == websocket_api.ERR_INVALID_FORMAT
+    )
+
+    # Per-zone order commands enforce MAX_LAYOUTS when inserting a new non-empty zone key.
+    manager = loaded.runtime_data
+    manager.set_zone_accessory_order(ZONE_ID, [])
+    manager.set_zone_automation_order(ZONE_ID, [])
+    manager.set_zone_accessory_order("other_zone", [plug.entity_id])
+    manager.set_zone_automation_order("other_zone", [script.entity_id])
+    with patch("custom_components.scenic_zha.dashboard.MAX_LAYOUTS", 1):
+        assert (
+            await _code(
+                admin,
+                "set_zone_accessory_order",
+                zone_id=ZONE_ID,
+                order=[plug.entity_id],
+            )
+            == ERR_TOO_MANY
+        )
+        assert (
+            await _code(
+                admin,
+                "set_zone_automation_order",
+                zone_id=ZONE_ID,
+                order=[script.entity_id],
+            )
+            == ERR_TOO_MANY
+        )
 
 
 async def test_commands_return_not_loaded_when_entry_unloaded(

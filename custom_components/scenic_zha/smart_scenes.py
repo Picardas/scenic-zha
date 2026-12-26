@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Sequence
 from datetime import date, datetime, timedelta, tzinfo
 import logging
@@ -64,6 +65,8 @@ CATCHUP_SUPPRESS_SECONDS = 5.0
 CATCHUP_RETRY_DELAY = 3.0
 # delay before a scheduled slot change that failed is tried once more
 SLOT_RETRY_DELAY = 30.0
+# max cached local-day sunrise/sunset lookups
+_SOLAR_CACHE_MAX_SIZE = 16
 
 
 class SmartSceneRunner:
@@ -89,6 +92,10 @@ class SmartSceneRunner:
         self._generations: dict[str, int] = {}
         self._recovery_generations: dict[str, int] = {}
         self._stop_epoch = 0
+        self._solar_cache: OrderedDict[
+            tuple[date, str, float, float, float, object],
+            tuple[datetime | None, datetime | None],
+        ] = OrderedDict()
 
     @property
     def _closed(self) -> bool:
@@ -951,7 +958,22 @@ class SmartSceneRunner:
     def _solar_for_day(self, day: date) -> tuple[datetime | None, datetime | None]:
         """Return UTC sunrise and sunset for a local calendar day."""
         tz = self._timezone()
-        return (
+        key = (
+            day,
+            str(tz),
+            self._hass.config.latitude,
+            self._hass.config.longitude,
+            self._hass.config.elevation,
+            get_astral_event_date,
+        )
+        if key in self._solar_cache:
+            self._solar_cache.move_to_end(key)
+            return self._solar_cache[key]
+        result = (
             self._solar_event_for_local_day(SUN_EVENT_SUNRISE, day, tz),
             self._solar_event_for_local_day(SUN_EVENT_SUNSET, day, tz),
         )
+        self._solar_cache[key] = result
+        if len(self._solar_cache) > _SOLAR_CACHE_MAX_SIZE:
+            self._solar_cache.popitem(last=False)
+        return result

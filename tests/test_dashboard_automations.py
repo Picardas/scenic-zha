@@ -451,57 +451,57 @@ async def test_label_live_updates_and_unload(
     with subscribed(hass) as sub:
         assert ws_events(sub)[0]["automations"] == []
         _set_label_option(hass, loaded, LABEL)
-        assert len(await ws_pushed(hass, sub)) == 2
+        assert len(await ws_pushed(hass, sub)) == 1
 
         entity_registry.async_update_entity(auto.entity_id, labels={LABEL})
-        assert len(await ws_pushed(hass, sub)) == 3
+        assert len(await ws_pushed(hass, sub)) == 2
         assert ws_events(sub)[-1]["automations"] == [
             {"entity_id": auto.entity_id, "helpers": [], "config_id": "auto_uid_1"}
         ]
 
         entity_registry.async_update_entity(auto.entity_id, new_unique_id="auto_uid_9")
-        assert len(await ws_pushed(hass, sub)) == 4
+        assert len(await ws_pushed(hass, sub)) == 3
         assert ws_events(sub)[-1]["automations"][0]["config_id"] == "auto_uid_9"
 
         entity_registry.async_update_entity(script.entity_id, labels={LABEL})
-        assert len(await ws_pushed(hass, sub)) == 5
+        assert len(await ws_pushed(hass, sub)) == 4
         assert {r["entity_id"] for r in ws_events(sub)[-1]["automations"]} == {
             auto.entity_id,
             script.entity_id,
         }
 
         device_registry.async_update_device(script_dev.id, area_id="living_room")
-        assert len(await ws_pushed(hass, sub)) == 6
+        assert len(await ws_pushed(hass, sub)) == 5
         assert [r["entity_id"] for r in ws_events(sub)[-1]["room_automations"]] == [
             script.entity_id
         ]
         assert [r["entity_id"] for r in ws_events(sub)[-1]["automations"]] == [auto.entity_id]
 
         entity_registry.async_update_entity(auto.entity_id, labels=set())
-        assert len(await ws_pushed(hass, sub)) == 7
+        assert len(await ws_pushed(hass, sub)) == 6
         assert ws_events(sub)[-1]["automations"] == []
 
         # Normal script off <-> on runs do not push.
         hass.states.async_set(script.entity_id, "off")
-        assert len(await ws_pushed(hass, sub)) == 8
+        assert len(await ws_pushed(hass, sub)) == 6
         hass.states.async_set(script.entity_id, "on")
         hass.states.async_set(script.entity_id, "off")
+        assert len(await ws_pushed(hass, sub)) == 6
+
+        # Restored transitions change config_id and do push; removing an off state does not.
+        hass.states.async_set(script.entity_id, "unavailable", {ATTR_RESTORED: True})
+        assert len(await ws_pushed(hass, sub)) == 7
+        hass.states.async_set(script.entity_id, "off")
+        assert len(await ws_pushed(hass, sub)) == 8
+        hass.states.async_remove(script.entity_id)
         assert len(await ws_pushed(hass, sub)) == 8
 
-        # Restored transitions and state removal (as in script.reload) do push.
-        hass.states.async_set(script.entity_id, "unavailable", {ATTR_RESTORED: True})
-        assert len(await ws_pushed(hass, sub)) == 9
-        hass.states.async_set(script.entity_id, "off")
-        assert len(await ws_pushed(hass, sub)) == 10
-        hass.states.async_remove(script.entity_id)
-        assert len(await ws_pushed(hass, sub)) == 11
-
-        # Light entity_id rename pushes so light_entity_ids stay current.
+        # Unrelated light entity_id rename is deduplicated when the payload is unchanged.
         lamp_ent = entity_registry.async_get_or_create(
             "light", "zha", "rename_uid", suggested_object_id="rename_lamp"
         )
         entity_registry.async_update_entity(lamp_ent.entity_id, new_entity_id="light.renamed_lamp")
-        assert len(await ws_pushed(hass, sub)) == 12
+        assert len(await ws_pushed(hass, sub)) == 8
 
         assert await hass.config_entries.async_unload(loaded.entry_id)
         count = len(ws_events(sub))

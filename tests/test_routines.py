@@ -14,6 +14,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
+from custom_components.scenic_zha import dashboard
 from custom_components.scenic_zha.const import CONF_AUTOMATIONS_LABEL, DOMAIN
 from custom_components.scenic_zha.routines import routine_helpers
 
@@ -1004,31 +1005,42 @@ async def test_room_automations_registry_area_updates_and_unload(
         "sensor", "other", "sensor_uid", suggested_object_id="temp", device_id=unrelated_dev.id
     )
 
-    with subscribed(hass) as sub:
+    with (
+        patch.object(dashboard, "_subscribe_payload", wraps=dashboard._subscribe_payload) as spy,
+        subscribed(hass) as sub,
+    ):
         assert len(ws_events(sub)) == 1
+        assert spy.call_count == 1
 
-        # 1. Automation area update triggers push.
+        # 1. Automation area update invalidates cache and recomputes (dedup skips identical push).
         entity_registry.async_update_entity(auto.entity_id, area_id="living_room")
-        assert len(await ws_pushed(hass, sub)) == 2
+        await ws_pushed(hass, sub)
+        assert spy.call_count == 2
 
-        # 2. Light entity area update triggers push.
+        # 2. Light entity area update invalidates cache and recomputes.
         entity_registry.async_update_entity(light.entity_id, area_id="living_room")
-        assert len(await ws_pushed(hass, sub)) == 3
+        await ws_pushed(hass, sub)
+        assert spy.call_count == 3
 
-        # 3. Unrelated device area update does not trigger push.
+        # 3. Unrelated device area update does not recompute.
         device_registry.async_update_device(unrelated_dev.id, area_id="kitchen")
-        assert len(await ws_pushed(hass, sub)) == 3
+        await ws_pushed(hass, sub)
+        assert spy.call_count == 3
 
-        # 4. Light device area update triggers push.
+        # 4. Light device area update invalidates cache and recomputes.
         device_registry.async_update_device(group_device.id, area_id="living_room")
-        assert len(await ws_pushed(hass, sub)) == 4
+        await ws_pushed(hass, sub)
+        assert spy.call_count == 4
         assert ws_events(sub)[-1]["room_automations"] == []
+        # Identical empty payloads are deduplicated so no redundant WS frames were sent.
+        assert len(ws_events(sub)) == 1
 
         # 5. Unload unsubscribes device registry listener cleanly.
         assert await hass.config_entries.async_unload(loaded.entry_id)
-        count_after_unload = len(ws_events(sub))
+        count_after_unload = spy.call_count
         device_registry.async_update_device(group_device.id, area_id="bedroom")
-        assert len(await ws_pushed(hass, sub)) == count_after_unload
+        await ws_pushed(hass, sub)
+        assert spy.call_count == count_after_unload
 
 
 async def test_coming_home_routine_helpers_follow_blueprint_order(hass: HomeAssistant) -> None:
