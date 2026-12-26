@@ -1,4 +1,4 @@
-"""Dashboard store normalization and parsing for zone scene layouts and dashboard ordering."""
+"""Dashboard store normalization, ordering parsers and scene image folder scanning."""
 
 from __future__ import annotations
 

@@ -8,6 +8,14 @@
         }
       }
     },
+    "sensor": {
+      "scenes": {
+        "default": "mdi:palette-outline"
+      },
+      "library": {
+        "default": "mdi:palette-swatch-outline"
+      }
+    },
     "switch": {
       "dynamic_playback": {
         "default": "mdi:animation-play",

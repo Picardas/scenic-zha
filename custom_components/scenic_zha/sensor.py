@@ -29,7 +29,7 @@ async def async_setup_entry(
 class _ScenicZhaOptionSensor(SensorEntity):
     """Shared base for hub-level enum sensors refreshed on library updates."""
 
-    _attr_has_entity_name = False
+    _attr_has_entity_name = True
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_should_poll = False
@@ -65,9 +65,8 @@ class _ScenicZhaOptionSensor(SensorEntity):
 class ScenicZhaCatalogSensor(_ScenicZhaOptionSensor):
     """Enum sensor exposing every offered and custom Scenic-ZHA display name."""
 
-    _attr_name = "Scenic-ZHA Scenes"
+    _attr_translation_key = "scenes"
     _attr_unique_id = f"{DOMAIN}_scenes"
-    _attr_icon = "mdi:palette-outline"
 
     def __init__(self, manager: ScenicZhaManager) -> None:
         """Initialize the catalog sensor."""
@@ -114,9 +113,8 @@ class ScenicZhaCatalogSensor(_ScenicZhaOptionSensor):
 class ScenicZhaLibrarySensor(_ScenicZhaOptionSensor):
     """Enum sensor exposing every scene name in the full Scenic-ZHA library and saved scenes."""
 
-    _attr_name = "Scenic-ZHA Library"
+    _attr_translation_key = "library"
     _attr_unique_id = f"{DOMAIN}_library"
-    _attr_icon = "mdi:palette-swatch-outline"
 
     def __init__(self, manager: ScenicZhaManager) -> None:
         """Initialize the library sensor."""

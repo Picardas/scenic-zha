@@ -9,7 +9,7 @@ Eight Home Assistant automation blueprints are included for remotes and lighting
 
 ## Remote blueprints
 
-Dimmer Switch and Tap Dial automations appear automatically under their room's **Accessories** on the **Lights** dashboard (no Home Assistant label required).
+Dimmer Switch and Tap Dial automations appear under their room's **Accessories** on the **Lights** dashboard automatically (see [Lights dashboard: Showing automations & scripts](dashboard.md#showing-automations--scripts)).
 
 ### Scenic-ZHA: Dimmer Switch (`dimmer_switch.yaml`)
 
@@ -32,16 +32,16 @@ Dimmer Switch and Tap Dial automations appear automatically under their room's *
 
 All six routines share the same conventions:
 
-- Target your rooms' Scenic-ZHA `select` entities and pick scenes from `sensor.scenic_zha_scenes` (activated via `scenic_zha.activate_scene`, even if not added to each room; room-only Saved scenes only apply to the room where they were saved).
+- **Leaving Home** and **Bedtime** fade-off target `light.*` entities; **Wake Up** picks its finish scene from 6 fixed whites (`Bright`, `Read`, `Cool bright`, `Concentrate`, `Energize`, `Daylight bright`); the four scene routines (**Evening Lights**, **Coming Home**, **Bedtime** nightlight, and **Away**) list scenes from `sensor.scenic_zha_library` and run them via `scenic_zha.activate_scene` (even if not added to each room; room-only Saved scenes only apply to the room where they were saved).
 - Safe across timezone and DST changes.
 - Optional dashboard helpers live under **Advanced** and override the typed value while set.
 - Optional **Switches / plugs** live under **Advanced** on **Evening Lights**, **Coming Home**, **Leaving Home**, and **Bedtime**.
 - Optional **Start event** (and **End event** on Wake Up, Bedtime, and Away) live under **Advanced**.
-- To show a routine automation (and its helpers) on the **Lights** dashboard, set **Automations label** under **Configure > Home Assistant** and assign that Home Assistant label to the automation.
+- See [Lights dashboard: Showing automations & scripts](dashboard.md#showing-automations--scripts) to show routine automations and their helpers on the dashboard.
 
 ### Scenic-ZHA: Wake Up (`wake_up.yaml`)
 
-Fades off rooms through a sunrise (`Nightlight` → `Rest` → `Relax` → `Bright` → **Finish scene**), skipping already-on rooms and cancelling if a room is switched off or changed mid-fade.
+Fades unlit rooms up through a sunrise (`Nightlight` → `Rest` → `Relax` → `Bright` → **Finish scene**), skipping already-on rooms and cancelling if a room is switched off or changed mid-fade.
 
 - **Defaults:** `07:00`, Monday–Friday, finish `Energize`, `30 min` fade, **Turn off afterwards** `on` (`60 min`), **Only when someone is home** `on`.
 - **Helpers:** Wake-up time, Turn off afterwards, Turn off after.
@@ -51,7 +51,7 @@ Fades off rooms through a sunrise (`Nightlight` → `Rest` → `Relax` → `Brig
 
 ### Scenic-ZHA: Evening Lights (`evening_lights.yaml`)
 
-Turns off rooms and optional plugs on around sunset. Leave **Rooms** empty to control only plugs or emit events.
+Turns unlit rooms and optional plugs on around sunset. Leave **Rooms** empty to control only plugs or emit events.
 
 - **Defaults:** `Natural light`, `-1h` sunset offset, `1800 s` (`30 min`) fade-in, **Only when someone is home** `on`.
 - **Helpers:** Minutes before sunset, Fade-in time (minutes).
@@ -61,10 +61,10 @@ Turns off rooms and optional plugs on around sunset. Leave **Rooms** empty to co
 
 ### Scenic-ZHA: Coming Home (`coming_home.yaml`)
 
-Turns off rooms and optional plugs on when someone arrives home from your sunset offset through the night. Leave **Rooms** empty to control only plugs or emit events.
+Turns unlit rooms and optional plugs on when someone arrives home from your sunset offset through the night. Leave **Rooms** empty to control only plugs or emit events.
 
 - **Defaults:** `Natural light`, `-1h` sunset offset, `5 s` fade-in, `0 min` fade-in duration (turn straight on), **Late-night behaviour** `Keep normal scene` (`Dimmed`, `00:00`).
-- **Fade-in duration (optional):** Set **Fade-in duration** (or share **Evening Lights**'s **Fade-in time helper**) so arrivals during an evening fade join at the current brightness via `brightness_scale` and smoothly finish fading over the remaining time.
+- **Fade-in duration (optional):** Set **Fade-in duration** (or share the **Fade-in time helper** with **Evening Lights**) so arrivals during an evening fade join at the current brightness via `brightness_scale` and smoothly finish fading over the remaining time.
 - **Late-night behaviour:** Choose **Keep normal scene**, **Use late-night scene** (switches to **Late-night scene** from **Late-night start** until sunrise), or **Do nothing** (skips arrivals between **Late-night start** and sunrise). Cutoffs before or after midnight (for example `23:00`, `00:00`, `01:00`) are supported.
 - **Helpers:** Minutes before sunset, Fade-in time (minutes), Late-night start.
 - **Routine event:** `coming_home`.
@@ -73,7 +73,7 @@ Turns off rooms and optional plugs on when someone arrives home from your sunset
 
 ### Scenic-ZHA: Bedtime (`bedtime.yaml`)
 
-Fades lights off to finish at **Bedtime** (times before `05:00` count toward the previous evening's weekday), turns off plugs once the fade finishes, and switches on nightlight rooms to your **Nightlight scene**. Create two automations if you want separate weekday and weekend times.
+Fades lights off to finish at **Bedtime** (times before `05:00` count toward the previous evening's weekday), turns off plugs once the fade finishes, and switches already-on nightlight rooms to your **Nightlight scene**. Create two automations if you want separate weekday and weekend times.
 
 - **Defaults:** `23:00`, Monday–Sunday, `15 min` fade-off, `Nightlight`, **Turn off nightlight rooms afterwards** `on` (`30 min`).
 - **Helpers:** Bedtime, Use nightlights, Turn off nightlight rooms afterwards, Nightlight time.

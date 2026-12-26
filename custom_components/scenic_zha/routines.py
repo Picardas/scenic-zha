@@ -1,4 +1,4 @@
-"""Reading the Scenic-ZHA blueprint automations: names, zone selects and automation entities."""
+"""Reading Scenic-ZHA blueprint automations, remote switches, dashboard routines and helpers."""
 
 from __future__ import annotations
 
@@ -41,7 +41,8 @@ _ACTIVATE_ACTION: Final = f"{DOMAIN}.{SERVICE_ACTIVATE}"
 _ACTIVATE_SCENE_ACTION: Final = f"{DOMAIN}.{SERVICE_ACTIVATE_SCENE}"
 _FIRE_EVENT_ACTION: Final = f"{DOMAIN}.{SERVICE_FIRE_ROUTINE_EVENT}"
 _ACTIONS: Final = (_ACTIVATE_ACTION, _ACTIVATE_SCENE_ACTION, _FIRE_EVENT_ACTION)
-# blueprint file -> (zone variable, scene variable, default scene name)
+# blueprint file -> (zone variable, scene variable, default scene name);
+# coming_home also checks late_scene_key.
 _ROUTINE_SCENES: Final[dict[str, tuple[str, str, str]]] = {
     "evening_lights.yaml": ("zones_input", "scene_key", "Natural light"),
     "coming_home.yaml": ("zones_input", "scene_key", "Natural light"),

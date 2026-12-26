@@ -19,7 +19,7 @@
 //                                 (timers, numbers, selects) and last run
 //   custom:scenic-zha-light-card  one room for any dashboard, in the card picker
 //
-// Each zone's scene order/visibility, live smart-scene slots, and the room
+// Each zone's scene order, live smart-scene slots, and the room
 // order are shared across dashboards via websocket (`scenic_zha/subscribe`).
 
 (() => {
@@ -2258,7 +2258,7 @@
       this.grid = mk("div", { className: "strip" });
       freeScroll(this.grid, { skip: () => this.editing });
       this.grid.addEventListener("scroll", () => this._memo?.map.set(this._memo.key, this.grid.scrollLeft));
-      this.add = mk("button", { type: "button", className: "add" }, haIcon("mdi:plus"), mk("span", { textContent: "Add Scene" }));
+      this.add = mk("button", { type: "button", className: "add" }, haIcon("mdi:plus"), mk("span", { textContent: "Add scene" }));
       onActivate(this.add, () => addSceneSheet(this.holder._hass, { zone_id: this.zoneId, name: this.roomName }));
       this.sorter = sortable(
         this.grid,
@@ -2294,7 +2294,7 @@
         control("rm", "close", `${saved ? "Delete" : "Remove"} ${scene.name}`, async () => {
           const hass = this.holder._hass;
           if (!hass) return;
-          const ask = saved ? `Delete ${scene.name}?` : `Remove ${scene.name} From ${this.roomName}?`;
+          const ask = saved ? `Delete ${scene.name}?` : `Remove ${scene.name} from ${this.roomName}?`;
           if (!(await confirmAction(ask, saved ? "Delete" : "Remove"))) return;
           // A saved scene belongs to this room alone, so it is deleted; the others leave the room.
           hass.callWS(saved
@@ -2646,11 +2646,11 @@
           ${this._config.back ? `<button class="ib back" aria-label="Back"><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : ""}
           <button type="button" class="circle disc"><ha-icon></ha-icon></button>
           <div class="name"></div>
-          <button class="ib pen" title="Edit In Home Assistant" aria-label="Edit In Home Assistant"><ha-icon icon="mdi:pencil"></ha-icon></button>
+          <button class="ib pen" title="Edit in Home Assistant" aria-label="Edit in Home Assistant"><ha-icon icon="mdi:pencil"></ha-icon></button>
         </div>`}
         <div class="rows">
           ${sheet && isAutomation ? `<div class="row enabled"><span class="lb">Enabled</span><div class="ctrl-widget"></div></div>` : ""}
-          <div class="row last"><span class="lb">Last Ran</span><span class="val"></span></div>
+          <div class="row last"><span class="lb">Last ran</span><span class="val"></span></div>
         </div>`;
       const $ = (sel) => this._root.querySelector(sel);
       let enabledRow = null;
@@ -3338,10 +3338,10 @@
     if (scene.kind === "standard") return "Standard";
     if (scene.kind === "saved") return "Saved";
     if (scene.kind === "effect") {
-      if (scene.source === "custom") return "Custom · Effect";
+      if (scene.source === "custom") return "Custom · effect";
       return sceneEffectCategoryName(scene, effectCategories) || "Effect";
     }
-    if (isCustomLibraryScene(scene)) return isStaticCustomScene(scene) ? "Custom · Static" : "Custom · Dynamic";
+    if (isCustomLibraryScene(scene)) return isStaticCustomScene(scene) ? "Custom · static" : "Custom · dynamic";
     if (scene.kind === "palette") {
       const cats = sceneCategories(scene);
       return cats.length ? cats.join(" · ") : "Dynamic";
@@ -3418,7 +3418,7 @@
     }
     if (chip === "static") {
       push("defaults", "Defaults", sortGalleryDefaults(pool.filter((s) => s.kind === "standard")), false);
-      push("custom_static", "Custom Static", pool.filter((s) => isStaticCustomScene(s)), false);
+      push("custom_static", "Custom static", pool.filter((s) => isStaticCustomScene(s)), false);
       return sections;
     }
     if (chip === "dynamic") {
@@ -3644,7 +3644,7 @@
   // The library scenes a room offers now (saved scenes belong to the room and aren't part of the list sent).
   const roomSceneKeys = (zoneId) => (shared.data?.zone_scenes?.[zoneId] ?? []).filter((s) => s.kind !== "saved").map((s) => s.key);
 
-  // Three-view Hue-style Add Scene flow: "hub" ("Add a scene"), "gallery" ("Scene gallery"
+  // Three-view Hue-style Add scene flow: "hub" ("Add a scene"), "gallery" ("Scene gallery"
   // with categorized 1-or-2-row horizontal carousels), and "effects" (dedicated Effects picker).
   function addSceneSheet(hass, room, initialState = {}) {
     const zid = String(room.zone_id);
@@ -3767,7 +3767,7 @@
         <div class="view-effects">
           <div class="hero">
             <h2 class="hero-title">Effects</h2>
-            <p class="hero-sub">Dynamic light animations powered directly by your bulbs</p>
+            <p class="hero-sub">Animations built into Hue bulbs.</p>
           </div>
           <div class="chips fx-chips" hidden></div>
           <div class="gal fx-content"></div>
@@ -3791,7 +3791,7 @@
     const fxChips = $(".fx-chips");
     const fxContent = $(".fx-content");
 
-    hubSub.textContent = `Browse, customise or create scenes to save to ${room.name}`;
+    hubSub.textContent = `Pick or create a scene for ${room.name}.`;
     input.value = query;
     freeScroll(galChips);
     freeScroll(galSubChips);
@@ -3866,11 +3866,11 @@
       hubGrid.replaceChildren(
         galleryCard,
         effectsCard,
-        makeHubCard("New Dynamic", haIcon("mdi:animation-outline"), () => openNewEditor("dynamic", { view: "hub", libRes })),
-        makeHubCard("New Static", haIcon("mdi:pencil"), () => openNewEditor("static", { view: "hub", libRes })),
-        makeHubCard("New Effect", haIcon("mdi:auto-fix"), () => openNewEditor("effect", { view: "hub", libRes })),
+        makeHubCard("New dynamic", haIcon("mdi:animation-outline"), () => openNewEditor("dynamic", { view: "hub", libRes })),
+        makeHubCard("New static", haIcon("mdi:pencil"), () => openNewEditor("static", { view: "hub", libRes })),
+        makeHubCard("New effect", haIcon("mdi:auto-fix"), () => openNewEditor("effect", { view: "hub", libRes })),
         makeHubCard("New 24hr", haIcon("mdi:sun-clock"), () => openNewEditor("smart", { view: "hub", libRes })),
-        makeHubCard("Save Current Lights", haIcon("mdi:camera-outline"), () => openNewEditor("saved", { view: "hub", libRes })),
+        makeHubCard("Save current lights", haIcon("mdi:camera-outline"), () => openNewEditor("saved", { view: "hub", libRes })),
       );
     };
 
@@ -3939,7 +3939,7 @@
           return;
         }
         if (!found.length) {
-          galContent.innerHTML = `<div class="empty">No Matching Scenes</div>`;
+          galContent.innerHTML = `<div class="empty">No matching scenes</div>`;
           return;
         }
         galContent.replaceChildren(mk("div", { className: "grid-2" }, ...found.map((s) => makeSceneCard(s, { backState }))));
@@ -3954,7 +3954,7 @@
       }
       if (!sections.length) {
         galleryCarousels = [];
-        galContent.innerHTML = `<div class="empty">No Matching Scenes</div>`;
+        galContent.innerHTML = `<div class="empty">No matching scenes</div>`;
         return;
       }
       const carousels = [];
@@ -3990,7 +3990,7 @@
       if (scenes && !filtered.length) {
         nodes.push(mk("div", {
           className: "empty",
-          textContent: available.length ? "No Matching Effects" : "All available effects are already in this room",
+          textContent: available.length ? "No matching effects" : "All available effects are already in this room",
         }));
       } else {
         for (const section of filtered) {
@@ -3998,7 +3998,7 @@
           nodes.push(gallerySection(section.title, cards).wrap);
         }
       }
-      const newFxBtn = makeHubCard("New Effect", haIcon("mdi:auto-fix"), () => openNewEditor("effect", {
+      const newFxBtn = makeHubCard("New effect", haIcon("mdi:auto-fix"), () => openNewEditor("effect", {
         view: "effects", effectChip, libRes, scrollTop: body.parentElement?.scrollTop || 0,
       }));
       newFxBtn.classList.add("wide-btn");
@@ -4082,7 +4082,7 @@
     new SceneEditor(hass, room, scene, kind, back, { mode, library }).open();
   }
 
-  const NEW_TITLES = { dynamic: "New Dynamic", static: "New Static", smart: "New 24hr", effect: "New Effect", saved: "Save Current Lights" };
+  const NEW_TITLES = { dynamic: "New dynamic", static: "New static", smart: "New 24hr", effect: "New effect", saved: "Save current lights" };
   const EDITOR_CSS = `
     .f { display: flex; flex-direction: column; gap: 12px; padding: 8px 24px 12px; }
     .r { display: flex; align-items: center; gap: 10px; min-height: 40px; font-size: 14px; }
@@ -4467,7 +4467,7 @@
           rows.push(row(
             "White",
             mk("input", {
-              type: "range", min: this.ctMin, max: this.ctMax, step: 100, value: initialK, ariaLabel: "White Temperature",
+              type: "range", min: this.ctMin, max: this.ctMax, step: 100, value: initialK, ariaLabel: "White temperature",
               oninput: (e) => {
                 const k = Number(e.target.value);
                 this.ct = { kelvin: k, brightness: f.colours[0].brightness };
@@ -4528,7 +4528,7 @@
           rows.push(row(
             "White",
             mk("input", {
-              type: "range", min: this.ctMin, max: this.ctMax, step: 100, value: initialK, ariaLabel: "White Temperature",
+              type: "range", min: this.ctMin, max: this.ctMax, step: 100, value: initialK, ariaLabel: "White temperature",
               oninput: (e) => {
                 const k = Number(e.target.value);
                 Object.assign(fx, { white: true, kelvin: k, xy: null, rgb: kelvinToRgb(k) });
@@ -4545,7 +4545,7 @@
         rows.push(row("Speed", slider(speedToSliderPct(f.speed, range), (pct) => { f.speed = sliderPctToSpeed(pct, range); this.queuePreview(); })));
       }
       if (kind === "saved" && this.scene) {
-        rows.push(mk("div", {}, textButton("Update To Current Lights", () => this.send({
+        rows.push(mk("div", {}, textButton("Update to current lights", () => this.send({
           type: `${DOMAIN}/save_captured_scene`, zone_id: this.zid, scene_key: this.scene.key, name: f.name.trim() || this.scene.name, replace: true,
         }))));
       }
@@ -4612,16 +4612,16 @@
               syncTransitionBounds();
             }
           } })
-          : [mk("input", { type: "number", step: 5, min: -720, max: 720, value: slot.offset_minutes, ariaLabel: "Offset In Minutes",
+          : [mk("input", { type: "number", step: 5, min: -720, max: 720, value: slot.offset_minutes, ariaLabel: "Offset in minutes",
             oninput: (e) => { slot.offset_minutes = Math.max(-720, Math.min(720, Math.trunc(Number(e.target.value) || 0))); } }),
           mk("span", { textContent: "min" })];
         rows.push(mk("div", { className: "slot" }, when, ...[at].flat(),
           select(items, slot.scene_key, (key) => { slot.scene_key = key; }, "sc"),
-          ...(slots.length > 2 ? [mk("button", { type: "button", title: "Remove Time", ariaLabel: "Remove Time",
+          ...(slots.length > 2 ? [mk("button", { type: "button", title: "Remove time", ariaLabel: "Remove time",
             innerHTML: `<ha-icon icon="mdi:close"></ha-icon>`, onclick: () => { slots.splice(i, 1); this.render(); } })] : [])));
       });
       if (slots.length < 24) {
-        rows.push(mk("div", {}, textButton("Add Time", () => {
+        rows.push(mk("div", {}, textButton("Add time", () => {
           const used = new Set(slots.filter(isValidFixedSlotTime).map((s) => s.hour));
           let hour = 12;
           while (used.has(hour) && used.size < 24) hour = (hour + 1) % 24;
@@ -4982,12 +4982,12 @@
         strip.restoreScroll(this._scroll, key);
         this._strips.push(strip);
         this._scenes = this._section("Scenes", strip.grid);
-        // Admin Add Scene (+) and Manage room (pencil) controls sit inline in the Scenes header.
+        // Admin Add scene (+) and Manage room (pencil) controls sit inline in the Scenes header.
         if (strip.admin && target.kind === "room") {
           if (this._managing) strip.setEditing(true);
           const slot = this._scenes.querySelector(".slot");
-          const addBtn = mk("button", { type: "button", className: "add-hdr", title: "Add Scene" }, haIcon("mdi:plus"));
-          addBtn.setAttribute("aria-label", "Add Scene");
+          const addBtn = mk("button", { type: "button", className: "add-hdr", title: "Add scene" }, haIcon("mdi:plus"));
+          addBtn.setAttribute("aria-label", "Add scene");
           addBtn.addEventListener("click", () => addSceneSheet(this._hass, { zone_id: zid, name: this._display.name }));
           const penBtn = mk("button", { type: "button", className: "pen" });
           this._penBtn = penBtn;
@@ -5249,7 +5249,7 @@
       const live = (shared.data?.room_automations ?? []).find((a) => a.entity_id === item.entity_id) ?? item;
       const configId = live.config_id ?? null;
       const footer = sheetFooter([
-        this._hass?.user?.is_admin && configId && penButton("Edit In Home Assistant", () => {
+        this._hass?.user?.is_admin && configId && penButton("Edit in Home Assistant", () => {
           sheet.close();
           openHaEditor(entityDomain(item.entity_id), configId);
         }),
@@ -5334,7 +5334,7 @@
     // A read-only panel: the scenes a switch's buttons run.
     _openSwitch(sw) {
       const heading = mk("div", {
-        textContent: sw.kind === "tap_dial" ? "Buttons" : "Steps Through",
+        textContent: sw.kind === "tap_dial" ? "Buttons" : "Steps through",
         style: "font-size: 14px; font-weight: 500; color: var(--secondary-text-color);",
       });
       const listEl = mk("ol", {
@@ -5367,7 +5367,7 @@
       const body = mk("div", { style: "padding: 8px 24px" }, heading, listEl);
       let sheet = null;
       const footer = sheetFooter([
-        this._hass?.user?.is_admin && sw.config_id && penButton("Edit In Home Assistant", () => {
+        this._hass?.user?.is_admin && sw.config_id && penButton("Edit in Home Assistant", () => {
           sheet.close();
           openHaEditor("automation", sw.config_id);
         }),
@@ -5633,7 +5633,7 @@
       }, () => {
         const starting = this._hass.config?.state !== "RUNNING";
         this._note(
-          starting ? "Scenic-ZHA Is Starting…" : "Scenic-ZHA Isn't Set Up",
+          starting ? "Scenic-ZHA is starting…" : "Scenic-ZHA isn't set up.",
           starting ? [] : [["Open Scenic-ZHA integration", "/config/integrations/integration/scenic_zha"]],
         );
       });
@@ -5655,7 +5655,7 @@
     _build() {
       const zones = this._setup.zones || [];
       this._note(
-        zones.length ? "" : "No Rooms Yet. Create a ZHA group or configure Scenic-ZHA to add rooms.",
+        zones.length ? "" : "No rooms yet. Create a ZHA group or configure Scenic-ZHA to add rooms.",
         zones.length ? [] : [
           ["Configure ZHA groups", "/config/zha/groups"],
           ["Open Scenic-ZHA integration", "/config/integrations/integration/scenic_zha"],
@@ -5986,7 +5986,7 @@
   class ScenicZhaLightCard extends ScenicZhaCard {
     setConfig(config) {
       if (!config?.zone_id && !config?.entity) {
-        throw new Error("Choose a Scenic-ZHA zone or light entity");
+        throw new Error("Choose a Scenic-ZHA room or light entity");
       }
       clearTimeout(this._retryTimer);
       this._retryTimer = null;
@@ -6025,7 +6025,7 @@
       }, (setup) => {
         this.replaceChildren(mk("ha-card", {
           style: "padding: 16px;",
-          textContent: setup ? "Scenic-ZHA zone not found." : "Scenic-ZHA isn't set up.",
+          textContent: setup ? "Scenic-ZHA room not found." : "Scenic-ZHA isn't set up.",
         }));
       });
     }

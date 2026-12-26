@@ -14,9 +14,10 @@
   "options": {
     "step": {
       "init": {
+        "description": "Stel standaardscènes, afgestemde lampen, lampcorrectie en Home Assistant-opties in.",
         "menu_options": {
           "default_scenes": "Standaardscènes",
-          "matched_lights": "Gekoppelde lampen",
+          "matched_lights": "Afgestemde lampen",
           "light_correction": "Lampcorrectie",
           "home_assistant": "Home Assistant",
           "add_dashboard": "Verlichtingsdashboard toevoegen"
@@ -24,6 +25,7 @@
       },
       "default_scenes": {
         "title": "Standaardscènes",
+        "description": "Beheer de scènes waarmee nieuwe en herstelde kamers beginnen.",
         "menu_options": {
           "edit_default_scenes": "Standaardscènes bewerken",
           "reset_room": "Een kamer herstellen",
@@ -45,7 +47,7 @@
       },
       "reset_room_ask": {
         "title": "Herstellen naar standaardscènes?",
-        "description": "**{room}**",
+        "description": "Vervang de scènes in **{room}** door je standaardscènes.",
         "menu_options": {
           "confirm_reset_room": "Herstellen",
           "default_scenes": "Annuleren"
@@ -59,15 +61,17 @@
         }
       },
       "matched_lights": {
-        "title": "Gekoppelde lampen",
+        "title": "Afgestemde lampen",
+        "description": "Kies een kamer met meer dan één lamp om startkleuren op elkaar af te stemmen.",
         "data": {
           "room": "Kamer"
         }
       },
       "matched_lights_room": {
         "title": "{room}",
+        "description": "Kies twee of meer lampen in {room} die altijd met dezelfde kleur starten. Laat leeg om er geen af te stemmen.",
         "data": {
-          "lights": "Gekoppelde lampen"
+          "lights": "Afgestemde lampen"
         }
       },
       "light_correction": {
@@ -88,19 +92,20 @@
         "title": "Home Assistant",
         "data": {
           "recolour_light_cards": "Home Assistant-lichtkaarten herkleuren",
-          "redirect_overview_lights": "Overzicht-verlichting doorsturen naar Scenic-ZHA",
+          "redirect_overview_lights": "Verlichting op Overzicht openen in Scenic-ZHA",
           "automations_label": "Label voor automatiseringen",
           "scene_images_path": "Map met scèneafbeeldingen"
         },
         "data_description": {
           "recolour_light_cards": "Toon de kleuren van Scenic-ZHA op Home Assistant-tegelkaarten en helderheidsschuifregelaars.",
           "redirect_overview_lights": "Open het Scenic-ZHA-verlichtingsdashboard wanneer je op het standaard Verlichting-overzicht tikt.",
-          "automations_label": "Toon automatiseringen en scripts met dit Home Assistant-label op het Verlichting-dashboard. Laat leeg om ze te verbergen.",
-          "scene_images_path": "Submap onder /config/www met <scene_key>.webp/.jpg/.png-afbeeldingen (bijv. scenic_zha/scenes). Laat leeg voor gegenereerde kleurtegels."
+          "automations_label": "Toon automatiseringen en scripts met dit Home Assistant-label op het Verlichtingsdashboard. Laat leeg om ze te verbergen.",
+          "scene_images_path": "Submap onder /config/www met <scene_key>-afbeeldingen (.webp, .avif, .jpg, .jpeg, .png) die het ronde medaillon van elke scène vullen (de actieve gloed blijft gegenereerd). Laat leeg voor gegenereerde tegels."
         }
       },
       "add_dashboard": {
         "title": "Verlichtingsdashboard toevoegen?",
+        "description": "Voeg het Scenic-ZHA-verlichtingsdashboard toe aan Home Assistant.",
         "menu_options": {
           "confirm_add_dashboard": "Toevoegen",
           "init": "Annuleren"
@@ -355,7 +360,7 @@
         "name": "Majestueuze ochtend"
       },
       "malibu_pink": {
-        "name": "Malibu pink"
+        "name": "Malibu-roze"
       },
       "memento": {
         "name": "Memento"
@@ -442,7 +447,7 @@
         "name": "Fantoom"
       },
       "precious": {
-        "name": "Precious"
+        "name": "Kostbaar"
       },
       "prism": {
         "name": "Prisma"
@@ -499,7 +504,7 @@
         "name": "São Paulo"
       },
       "savanna_sunset": {
-        "name": "Savanne zonsondergang"
+        "name": "Savannezonsondergang"
       },
       "scarlet_dream": {
         "name": "Scharlaken droom"
@@ -628,7 +633,7 @@
         "name": "Dageraad in de vallei"
       },
       "vapor_wave": {
-        "name": "Dampgolf"
+        "name": "Vaporwave"
       },
       "warm_embrace": {
         "name": "Warme omhelzing"
@@ -661,8 +666,25 @@
           },
           "smart_scene_slot": {
             "name": "Huidige 24-uursstap"
+          },
+          "active_scene": {
+            "name": "Actieve scène"
+          },
+          "scene_key": {
+            "name": "Scènesleutel"
+          },
+          "light_entity_id": {
+            "name": "Lampentiteit"
           }
         }
+      }
+    },
+    "sensor": {
+      "scenes": {
+        "name": "Scenic-ZHA-scènes"
+      },
+      "library": {
+        "name": "Scenic-ZHA-bibliotheek"
       }
     },
     "switch": {
@@ -729,7 +751,7 @@
         },
         "dynamic": {
           "name": "Dynamisch",
-          "description": "Laat de kleuren bewegen. Uit toont ze stilstaand."
+          "description": "Laat de kleuren bewegen. Uit houdt de startkleuren vast."
         },
         "color_preset": {
           "name": "Kleurvoorinstelling",
@@ -763,7 +785,7 @@
         },
         "dynamic": {
           "name": "Dynamisch",
-          "description": "Laat de kleuren bewegen. Uit toont ze stilstaand."
+          "description": "Laat de kleuren bewegen. Uit houdt de startkleuren vast."
         },
         "color_preset": {
           "name": "Kleurvoorinstelling",

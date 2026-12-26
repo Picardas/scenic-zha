@@ -14,6 +14,7 @@
   "options": {
     "step": {
       "init": {
+        "description": "Configure default scenes, matched lights, light colour correction and Home Assistant integration options.",
         "menu_options": {
           "default_scenes": "Default Scenes",
           "matched_lights": "Matched Lights",
@@ -24,6 +25,7 @@
       },
       "default_scenes": {
         "title": "Default Scenes",
+        "description": "Manage the scenes new and reset rooms start with.",
         "menu_options": {
           "edit_default_scenes": "Edit Default Scenes",
           "reset_room": "Reset a Room",
@@ -45,7 +47,7 @@
       },
       "reset_room_ask": {
         "title": "Reset to Default Scenes?",
-        "description": "**{room}**",
+        "description": "Replace the scenes in **{room}** with your default scenes.",
         "menu_options": {
           "confirm_reset_room": "Reset",
           "default_scenes": "Cancel"
@@ -60,12 +62,14 @@
       },
       "matched_lights": {
         "title": "Matched Lights",
+        "description": "Choose a room with more than one light to match starting colours.",
         "data": {
           "room": "Room"
         }
       },
       "matched_lights_room": {
         "title": "{room}",
+        "description": "Pick two or more lights in {room} that always start with the same colour. Leave empty to match none.",
         "data": {
           "lights": "Matched Lights"
         }
@@ -96,11 +100,12 @@
           "recolour_light_cards": "Show Scenic-ZHA's colours on Home Assistant tile cards and light-dialog brightness sliders.",
           "redirect_overview_lights": "Open the Scenic-ZHA Lights dashboard when tapping the built-in Lights summary on Overview.",
           "automations_label": "Show automations and scripts with this Home Assistant label on the Lights dashboard. Leave empty to hide them.",
-          "scene_images_path": "Subfolder under /config/www holding <scene_key>.webp/.jpg/.png images (e.g. scenic_zha/scenes). Leave empty to use generated colour tiles."
+          "scene_images_path": "Subfolder under /config/www holding <scene_key> images (.webp, .avif, .jpg, .jpeg, .png) that fill each scene's circular medallion (the active wash stays generated). Leave empty to use generated tiles."
         }
       },
       "add_dashboard": {
         "title": "Add the Lights Dashboard?",
+        "description": "Add the Scenic-ZHA Lights dashboard to Home Assistant.",
         "menu_options": {
           "confirm_add_dashboard": "Add",
           "init": "Cancel"
@@ -661,8 +666,25 @@
           },
           "smart_scene_slot": {
             "name": "Current 24hr step"
+          },
+          "active_scene": {
+            "name": "Active scene"
+          },
+          "scene_key": {
+            "name": "Scene key"
+          },
+          "light_entity_id": {
+            "name": "Light entity"
           }
         }
+      }
+    },
+    "sensor": {
+      "scenes": {
+        "name": "Scenic-ZHA Scenes"
+      },
+      "library": {
+        "name": "Scenic-ZHA Library"
       }
     },
     "switch": {
@@ -729,7 +751,7 @@
         },
         "dynamic": {
           "name": "Dynamic",
-          "description": "Animate the colours. Off shows them standing still."
+          "description": "Animate the colours. Off holds the start colours."
         },
         "color_preset": {
           "name": "Colour preset",
@@ -763,7 +785,7 @@
         },
         "dynamic": {
           "name": "Dynamic",
-          "description": "Animate the colours. Off shows them standing still."
+          "description": "Animate the colours. Off holds the start colours."
         },
         "color_preset": {
           "name": "Colour preset",

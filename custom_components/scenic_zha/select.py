@@ -69,7 +69,7 @@ class ZoneSceneSelect(SelectEntity):
     The smart scenes, standard scenes, saved scenes, effects and palettes of a zone.
 
     The state is the last started scene, from the zone's record: lamps do not report what
-    they run. It is unknown once the zone's lamps are switched off or changed from outside,
+    they run. It shows `off` once the zone's light is off, and unknown when changed from outside,
     with the scene it showed before as an attribute.
     """
 
@@ -136,7 +136,7 @@ class ZoneSceneSelect(SelectEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return scene metadata, the previous scene and the active smart-scene slot."""
+        """Return scene metadata, light entity, previous scene and active smart-scene slot."""
         record = self._manager.zone_record(self._zone.zone_id)
         attributes: dict[str, Any] = {}
         if (
@@ -234,7 +234,7 @@ class ZoneSceneSelect(SelectEntity):
 
     @callback
     def _handle_library_updated(self) -> None:
-        """Show the updated palettes and keep the active option label in sync."""
+        """Refresh offered scenes and keep the active option label in sync."""
         self._refresh_options()
         self._attr_current_option = self._resolve_current_option()
         self.async_write_ha_state()

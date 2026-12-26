@@ -51,7 +51,7 @@ blueprint:
               domain: select
     finish_scene:
       name: Finish scene
-      description: Scene the final 20% of the sunrise lifts into at wake-up time.
+      description: Scene the sunrise finishes in at wake-up time.
       default: energize
       selector:
         select:

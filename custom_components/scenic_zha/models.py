@@ -597,7 +597,7 @@ class SmartSceneSchedule:
     A 24-hour smart scene schedule made of ordered time slots.
 
     :param key: Stable id, also the translation key of its name for built-in schedules.
-    :param slots: Time slots of the schedule, in canonical day order.
+    :param slots: Time slots of the schedule (fixed slots in ascending clock order plus solar).
     :param transition: Lead-in transition duration in seconds before each slot boundary.
     :param name: Display name for a custom shared smart scene; empty for built-in schedules.
     :param categories: Scene gallery categories for built-in schedules.
@@ -726,8 +726,12 @@ class ZoneConfig:
     :param captured_scenes: Scenes saved from the zone's lamps.
     :param effects: Keys of the native Hue effects offered in the zone (built-in keys in
         `EFFECT_KEYS` / `base:preset` form and custom `effect:<ulid>` keys).
-    :param smart_scenes: Keys of the smart scenes offered in the zone, in the order of
-        `SMART_SCENE_KEYS`.
+    :param effect_settings: Per-zone overrides for built-in Hue effects.
+    :param palette_settings: Per-zone overrides for built-in palette scenes.
+    :param standard_settings: Per-zone overrides for built-in standard scenes.
+    :param smart_scene_settings: Per-zone overrides for built-in smart scenes.
+    :param smart_scenes: Keys of the smart scenes offered in the zone (built-in keys in
+        `SMART_SCENE_KEYS` and custom `smart:<ulid>` keys).
     """
 
     group_id: int | None
