@@ -314,13 +314,12 @@ async def test_routine_helpers_found_in_old_style_action_list(hass: HomeAssistan
     ]
 
 
-async def test_room_automations_area_matching_exclusions_and_admin_gating(
+async def test_room_automations_light_group_exclusions_and_admin_gating(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Area-matched automations use fallback lamp area, skip switches/disabled/restored/scripts."""
-    # Group light has no area itself, while all member lamps share living_room.
+    """Zone automations match light groups only and skip area-only/switches/disabled/scripts."""
     for lamp_id in ("light.lamp_01", "light.lamp_02"):
         entry = entity_registry.async_get_or_create(
             "light", "zha", f"{lamp_id}_uid", suggested_object_id=lamp_id.split(".")[1]
@@ -332,6 +331,28 @@ async def test_room_automations_area_matching_exclusions_and_admin_gating(
         AUTOMATION_DOMAIN,
         {
             AUTOMATION_DOMAIN: [
+                {
+                    "id": "motion_uid",
+                    "alias": "Living Motion",
+                    "triggers": {
+                        "trigger": "state",
+                        "entity_id": "binary_sensor.living_motion",
+                        "to": "on",
+                    },
+                    "conditions": [
+                        {
+                            "condition": "state",
+                            "entity_id": "input_boolean.motion_enabled",
+                            "state": "on",
+                        }
+                    ],
+                    "actions": [
+                        {
+                            "action": "light.turn_on",
+                            "target": {"entity_id": "light.zone_group"},
+                        }
+                    ],
+                },
                 {
                     "id": "blinds_uid",
                     "alias": "Close Blinds",
@@ -351,19 +372,29 @@ async def test_room_automations_area_matching_exclusions_and_admin_gating(
                     "id": "disabled_uid",
                     "alias": "Disabled Auto",
                     "triggers": {"trigger": "sun", "event": "sunset"},
-                    "actions": [{"action": "light.turn_off"}],
+                    "actions": [
+                        {
+                            "action": "light.turn_off",
+                            "target": {"entity_id": "light.zone_group"},
+                        }
+                    ],
                 },
                 {
                     "id": "dimmer_uid",
                     "alias": "Living Room Dimmer",
                     "triggers": {"trigger": "sun", "event": "sunset"},
-                    "actions": [{"delay": "00:00:01"}],
+                    "actions": [
+                        {
+                            "action": "light.turn_on",
+                            "target": {"entity_id": "light.zone_group"},
+                        }
+                    ],
                 },
             ]
         },
     )
     await hass.async_block_till_done()
-    # Set areas on the automations, disable one, and add a restored orphan + script.
+    # Area-only blinds automation must not match; disable one, add restored orphan + script.
     entity_registry.async_update_entity("automation.close_blinds", area_id="living_room")
     entity_registry.async_update_entity(
         "automation.disabled_auto",
@@ -380,7 +411,7 @@ async def test_room_automations_area_matching_exclusions_and_admin_gating(
     )
     entity_registry.async_update_entity(script.entity_id, area_id="living_room")
 
-    # Mark dimmer as a collected switch to verify exclusion in room_automations.
+    # Mark dimmer as a collected switch to verify exclusion even when targeting the group light.
     with (
         patch(
             "custom_components.scenic_zha.dashboard.collect_switches",
@@ -404,13 +435,13 @@ async def test_room_automations_area_matching_exclusions_and_admin_gating(
         admin_rows = ws_events(admin_sub)[0]["room_automations"]
         user_rows = ws_events(user_sub)[0]["room_automations"]
 
-    assert [r["entity_id"] for r in admin_rows] == ["automation.close_blinds"]
+    assert [r["entity_id"] for r in admin_rows] == ["automation.living_motion"]
     assert admin_rows[0] == {
-        "entity_id": "automation.close_blinds",
+        "entity_id": "automation.living_motion",
         "zone_ids": [ZONE_ID],
         "light_entity_ids": [],
-        "helpers": ["input_boolean.blinds_closed"],
-        "config_id": "blinds_uid",
+        "helpers": ["input_boolean.motion_enabled"],
+        "config_id": "motion_uid",
     }
     assert user_rows[0] == {k: v for k, v in admin_rows[0].items() if k != "config_id"}
 
@@ -423,7 +454,7 @@ async def test_room_automations_individual_lights_precedence_and_bulb_refs(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test umbrella exclusion, group precedence, and entity/device/raw_config bulb matching."""
+    """Test single-zone light-group matching, multi-lamp promotion, and exclusions."""
     zha_entry = MockConfigEntry(domain="zha")
     zha_entry.add_to_hass(hass)
     lamp_objs = [lamp(1), lamp(2), lamp(3), lamp(4)]
@@ -448,18 +479,20 @@ async def test_room_automations_individual_lights_precedence_and_bulb_refs(
 
     # Whole House umbrella covers lamps 1-4; Living group covers 1-2;
     # Single lamp 3 shares Living's area; single lamp 4 is alone in Office.
-    device_registry.async_update_device(group_device.id, area_id="living_room")
-    device_registry.async_update_device(lamp_devices[1].id, area_id="living_room")
-    device_registry.async_update_device(lamp_devices[2].id, area_id="living_room")
-    device_registry.async_update_device(lamp_devices[3].id, area_id="living_room")
-    device_registry.async_update_device(lamp_devices[4].id, area_id="office")
+    for dev_id, area in (
+        (group_device.id, "living_room"),
+        (lamp_devices[1].id, "living_room"),
+        (lamp_devices[2].id, "living_room"),
+        (lamp_devices[3].id, "living_room"),
+        (lamp_devices[4].id, "office"),
+    ):
+        device_registry.async_update_device(dev_id, area_id=area)
 
     umbrella_id = ZONE_TWO_ID
     living_id = str(GROUP)
     lamp3_id = lamp_objs[2].ieee
     lamp4_id = lamp_objs[3].ieee
 
-    # Patch zha_helpers so each zone resolves its lamps and group light.
     def fake_lamps(_hass: HomeAssistant, zone: Any, *, include_unavailable: bool = False) -> list:
         if zone.zone_id == umbrella_id:
             return lamp_objs
@@ -471,6 +504,12 @@ async def test_room_automations_individual_lights_precedence_and_bulb_refs(
 
     entity_registry.async_get_or_create(
         "light", "zha", "whole_house_uid", suggested_object_id="whole_house"
+    )
+    entity_registry.async_get_or_create(
+        "light", "other", "unrelated_light_uid", suggested_object_id="unrelated"
+    )
+    entity_registry.async_get_or_create(
+        "scene", "other", "unrelated_scene_uid", suggested_object_id="unrelated_scene"
     )
     entry = make_entry(
         zones=[
@@ -488,12 +527,27 @@ async def test_room_automations_individual_lights_precedence_and_bulb_refs(
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
+        living_zone = entry.runtime_data.zones[living_id]
+        living_select_id = entity_registry.async_get_entity_id(
+            "select", DOMAIN, living_zone.unique_id
+        )
+        living_switch_id = entity_registry.async_get_entity_id(
+            "switch", DOMAIN, f"{living_zone.unique_id}_dynamic"
+        )
+        first_scene = entry.runtime_data.zone_ordered_scenes(living_zone)[0]
+        living_scene_id = entity_registry.async_get_entity_id(
+            "scene", DOMAIN, f"{living_zone.unique_id}_{first_scene.key}"
+        )
+        assert living_select_id is not None
+        assert living_switch_id is not None
+        assert living_scene_id is not None
+
         assert await async_setup_component(
             hass,
             AUTOMATION_DOMAIN,
             {
                 AUTOMATION_DOMAIN: [
-                    # Area-only automation in living_room: group gets it; umbrella/lamp 3 do not.
+                    # Area-only non-light automations must be excluded.
                     {
                         "id": "living_blinds",
                         "alias": "Living Blinds",
@@ -505,7 +559,6 @@ async def test_room_automations_individual_lights_precedence_and_bulb_refs(
                             }
                         ],
                     },
-                    # Area-only automation in office: sole 1-bulb zone gets it.
                     {
                         "id": "office_fan",
                         "alias": "Office Fan",
@@ -514,7 +567,64 @@ async def test_room_automations_individual_lights_precedence_and_bulb_refs(
                             {"action": "fan.turn_on", "target": {"entity_id": "fan.office"}}
                         ],
                     },
-                    # Entity reference to lamp 1 (inside group).
+                    # Zone entity / device references match living group only.
+                    {
+                        "id": "group_light_auto",
+                        "alias": "Group Light Auto",
+                        "triggers": {"trigger": "time", "at": "20:00:00"},
+                        "actions": [
+                            {
+                                "action": "light.turn_on",
+                                "target": {"entity_id": "light.zone_group"},
+                            }
+                        ],
+                    },
+                    {
+                        "id": "group_select_auto",
+                        "alias": "Group Select Auto",
+                        "triggers": {"trigger": "time", "at": "20:05:00"},
+                        "actions": [
+                            {
+                                "action": "select.select_option",
+                                "target": {"entity_id": living_select_id},
+                                "data": {"option": "Relax"},
+                            }
+                        ],
+                    },
+                    {
+                        "id": "group_scene_auto",
+                        "alias": "Group Scene Auto",
+                        "triggers": {"trigger": "time", "at": "20:10:00"},
+                        "actions": [
+                            {
+                                "action": "scene.turn_on",
+                                "target": {"entity_id": living_scene_id},
+                            }
+                        ],
+                    },
+                    {
+                        "id": "group_switch_auto",
+                        "alias": "Group Switch Auto",
+                        "triggers": {"trigger": "time", "at": "20:15:00"},
+                        "actions": [
+                            {
+                                "action": "switch.turn_off",
+                                "target": {"entity_id": living_switch_id},
+                            }
+                        ],
+                    },
+                    {
+                        "id": "group_device_auto",
+                        "alias": "Group Device Auto",
+                        "triggers": {
+                            "trigger": "device",
+                            "domain": "zha",
+                            "device_id": group_device.id,
+                            "type": "turned_on",
+                        },
+                        "actions": [{"delay": "00:00:05"}],
+                    },
+                    # Single member lamp references stay on that lamp page only.
                     {
                         "id": "lamp1_entity",
                         "alias": "Lamp 1 Entity",
@@ -526,7 +636,6 @@ async def test_room_automations_individual_lights_precedence_and_bulb_refs(
                             }
                         ],
                     },
-                    # Device reference to lamp 2 (inside group).
                     {
                         "id": "lamp2_device",
                         "alias": "Lamp 2 Device",
@@ -538,7 +647,41 @@ async def test_room_automations_individual_lights_precedence_and_bulb_refs(
                         },
                         "actions": [{"delay": "00:00:05"}],
                     },
-                    # Template/raw_config reference to lamp 3 (ungrouped in living_room).
+                    # Multiple member lamps in one zone show on the zone only.
+                    {
+                        "id": "both_living_lamps",
+                        "alias": "Both Living Lamps",
+                        "triggers": {"trigger": "time", "at": "23:10:00"},
+                        "actions": [
+                            {
+                                "action": "light.turn_off",
+                                "target": {
+                                    "entity_id": [
+                                        lamp_entries[1].entity_id,
+                                        lamp_entries[2].entity_id,
+                                    ]
+                                },
+                            }
+                        ],
+                    },
+                    # Group light plus a member lamp shows on the zone only.
+                    {
+                        "id": "group_plus_lamp1",
+                        "alias": "Group Plus Lamp 1",
+                        "triggers": {"trigger": "time", "at": "23:15:00"},
+                        "actions": [
+                            {
+                                "action": "light.turn_on",
+                                "target": {
+                                    "entity_id": [
+                                        "light.zone_group",
+                                        lamp_entries[1].entity_id,
+                                    ]
+                                },
+                            }
+                        ],
+                    },
+                    # Template reference to single-light zone lamp 3.
                     {
                         "id": "lamp3_template",
                         "alias": "Lamp 3 Template",
@@ -549,6 +692,87 @@ async def test_room_automations_individual_lights_precedence_and_bulb_refs(
                             ),
                         },
                         "actions": [{"delay": "00:00:05"}],
+                    },
+                    # Exclusions: multi-zone, cross-zone bulbs, outside light/scene, umbrella.
+                    {
+                        "id": "two_zones",
+                        "alias": "Two Zones",
+                        "triggers": {"trigger": "time", "at": "23:20:00"},
+                        "actions": [
+                            {
+                                "action": "light.turn_off",
+                                "target": {
+                                    "entity_id": [
+                                        "light.zone_group",
+                                        lamp_entries[4].entity_id,
+                                    ]
+                                },
+                            }
+                        ],
+                    },
+                    {
+                        "id": "cross_zone_bulbs",
+                        "alias": "Cross Zone Bulbs",
+                        "triggers": {"trigger": "time", "at": "23:25:00"},
+                        "actions": [
+                            {
+                                "action": "light.turn_off",
+                                "target": {
+                                    "entity_id": [
+                                        lamp_entries[1].entity_id,
+                                        lamp_entries[4].entity_id,
+                                    ]
+                                },
+                            }
+                        ],
+                    },
+                    {
+                        "id": "group_plus_outside_light",
+                        "alias": "Group Plus Outside Light",
+                        "triggers": {"trigger": "time", "at": "23:30:00"},
+                        "actions": [
+                            {
+                                "action": "light.turn_off",
+                                "target": {"entity_id": ["light.zone_group", "light.unrelated"]},
+                            }
+                        ],
+                    },
+                    {
+                        "id": "group_plus_outside_scene",
+                        "alias": "Group Plus Outside Scene",
+                        "triggers": {"trigger": "time", "at": "23:35:00"},
+                        "actions": [
+                            {
+                                "action": "light.turn_on",
+                                "target": {"entity_id": "light.zone_group"},
+                            },
+                            {
+                                "action": "scene.turn_on",
+                                "target": {"entity_id": "scene.unrelated_scene"},
+                            },
+                        ],
+                    },
+                    {
+                        "id": "umbrella_only",
+                        "alias": "Umbrella Only",
+                        "triggers": {"trigger": "time", "at": "23:40:00"},
+                        "actions": [
+                            {
+                                "action": "light.turn_off",
+                                "target": {"entity_id": "light.whole_house"},
+                            }
+                        ],
+                    },
+                    {
+                        "id": "group_plus_umbrella",
+                        "alias": "Group Plus Umbrella",
+                        "triggers": {"trigger": "time", "at": "23:45:00"},
+                        "actions": [
+                            {
+                                "action": "light.turn_off",
+                                "target": {"entity_id": ["light.zone_group", "light.whole_house"]},
+                            }
+                        ],
                     },
                     # False-positive guard: lamp 1 only in description, action is light.turn_on.
                     {
@@ -574,17 +798,43 @@ async def test_room_automations_individual_lights_precedence_and_bulb_refs(
         with subscribed(hass) as sub:
             rows = {row["entity_id"]: row for row in ws_events(sub)[0]["room_automations"]}
 
-    assert rows["automation.living_blinds"]["zone_ids"] == [living_id]
-    assert rows["automation.living_blinds"]["light_entity_ids"] == []
-    assert rows["automation.office_fan"]["zone_ids"] == [lamp4_id]
-    assert rows["automation.office_fan"]["light_entity_ids"] == []
-    assert rows["automation.lamp_1_entity"]["light_entity_ids"] == [lamp_entries[1].entity_id]
-    assert rows["automation.lamp_1_entity"]["zone_ids"] == []
-    assert rows["automation.lamp_2_device"]["light_entity_ids"] == [lamp_entries[2].entity_id]
-    assert rows["automation.lamp_2_device"]["zone_ids"] == []
-    assert rows["automation.lamp_3_template"]["light_entity_ids"] == [lamp_entries[3].entity_id]
-    assert rows["automation.lamp_3_template"]["zone_ids"] == [lamp3_id]
-    assert "automation.false_positive" not in rows
+    for auto_id in (
+        "automation.group_light_auto",
+        "automation.group_select_auto",
+        "automation.group_scene_auto",
+        "automation.group_switch_auto",
+        "automation.group_device_auto",
+        "automation.both_living_lamps",
+        "automation.group_plus_lamp_1",
+    ):
+        assert rows[auto_id]["zone_ids"] == [living_id], auto_id
+        assert rows[auto_id]["light_entity_ids"] == [], auto_id
+
+    assert {
+        auto_id: (rows[auto_id]["zone_ids"], rows[auto_id]["light_entity_ids"])
+        for auto_id in (
+            "automation.lamp_1_entity",
+            "automation.lamp_2_device",
+            "automation.lamp_3_template",
+        )
+    } == {
+        "automation.lamp_1_entity": ([], [lamp_entries[1].entity_id]),
+        "automation.lamp_2_device": ([], [lamp_entries[2].entity_id]),
+        "automation.lamp_3_template": ([lamp3_id], [lamp_entries[3].entity_id]),
+    }
+
+    for excluded_id in (
+        "automation.living_blinds",
+        "automation.office_fan",
+        "automation.two_zones",
+        "automation.cross_zone_bulbs",
+        "automation.group_plus_outside_light",
+        "automation.group_plus_outside_scene",
+        "automation.umbrella_only",
+        "automation.group_plus_umbrella",
+        "automation.false_positive",
+    ):
+        assert excluded_id not in rows, excluded_id
 
 
 async def test_room_automations_registry_area_updates_and_unload(
@@ -628,8 +878,7 @@ async def test_room_automations_registry_area_updates_and_unload(
         # 4. Light device area update triggers push.
         device_registry.async_update_device(group_device.id, area_id="living_room")
         assert len(await ws_pushed(hass, sub)) == 4
-        assert ws_events(sub)[-1]["room_automations"][0]["entity_id"] == auto.entity_id
-        assert ws_events(sub)[-1]["room_automations"][0]["zone_ids"] == [ZONE_ID]
+        assert ws_events(sub)[-1]["room_automations"] == []
 
         # 5. Unload unsubscribes device registry listener cleanly.
         assert await hass.config_entries.async_unload(loaded.entry_id)

@@ -1965,34 +1965,40 @@ def _zone_payload(
 
 
 @callback
-def _resolved_zone_area_id(
-    info: _ResolvedZone, entities: er.EntityRegistry, devices: dr.DeviceRegistry
-) -> str | None:
-    """Return the resolved zone's area id, falling back to a single shared member-lamp area."""
-    if (area_id := entity_area_id(info.light_entity_id, entities, devices)) is not None:
-        return area_id
-    distinct = {area_id for area_id in info.lamp_areas.values() if area_id is not None}
-    return next(iter(distinct)) if len(distinct) == 1 else None
+def _zone_automation_entity_ids(
+    manager: ScenicZhaManager, info: _ResolvedZone, entities: er.EntityRegistry
+) -> tuple[str, ...]:
+    """Return all HA entity ids representing a zone for automation matching."""
+    uid = info.zone.unique_id
+    candidates = [
+        info.light_entity_id,
+        entities.async_get_entity_id("select", DOMAIN, uid),
+        entities.async_get_entity_id("switch", DOMAIN, f"{uid}_dynamic"),
+        *(
+            entities.async_get_entity_id("scene", DOMAIN, f"{uid}_{scene.key}")
+            for scene in manager.zone_ordered_scenes(info.zone)
+        ),
+    ]
+    return tuple(dict.fromkeys(eid for eid in candidates if eid is not None))
 
 
 @callback
 def _room_automations_payload(
     manager: ScenicZhaManager,
     entities: er.EntityRegistry,
-    devices: dr.DeviceRegistry,
     resolved: list[_ResolvedZone],
     *,
     umbrellas: AbstractSet[str],
     switch_ids: AbstractSet[str],
     is_admin: bool,
 ) -> list[dict[str, Any]]:
-    """Serialize area-matched and bulb-referenced room automations for subscribe."""
+    """Serialize single-zone light-group and bulb-referenced automations for subscribe."""
     targets = [
         RoomTarget(
             zone_id=info.zone.zone_id,
             is_group=info.zone.group_id is not None,
             umbrella=info.zone.zone_id in umbrellas,
-            area_id=_resolved_zone_area_id(info, entities, devices),
+            entity_ids=_zone_automation_entity_ids(manager, info, entities),
             lamp_entity_ids=tuple(
                 dict.fromkeys(
                     [*(lamp.entity_id for lamp in info.lamps)]
@@ -2105,7 +2111,6 @@ def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str
     room_automations = _room_automations_payload(
         manager,
         entities,
-        devices,
         resolved,
         umbrellas=umbrellas.keys(),
         switch_ids={sw["entity_id"] for sw in switches},

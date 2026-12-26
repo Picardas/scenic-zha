@@ -580,12 +580,13 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     `automations` (each row with `controls`, `helpers` and, for admins only, `config_id`), `switches` (Hue Dimmer and Tap Dial
     automations from `routines.collect_switches`: `entity_id`, `name`, `kind`, `zone_ids` (umbrella rooms
     added to every switch), `scenes` as `{zone_id, key, name}` or null, and `config_id` for admins only),
-    and `room_automations` (enabled, non-restored `automation.*` entries matched to room areas or individual
-    lamps by `routines.collect_room_automations`, excluding `switches`: `entity_id`, `zone_ids` (ZHA groups
-    take their area's automations, single-light zones take their area's only when no non-umbrella ZHA group
-    shares that area, umbrellas are excluded, and single-light zones also take automations referencing their
-    lamp), `light_entity_ids` (lamps directly referenced by entity, device, or raw config), `helpers`, and
-    `config_id` for admins only),
+    and `room_automations` (enabled, non-restored `automation.*` entries matched to a single non-umbrella
+    zone's light group or to one individual bulb by `routines.collect_room_automations`, excluding `switches`,
+    area-only, multi-room, umbrella, and outside-light/scene automations: `entity_id`, `zone_ids` (automations
+    referencing a zone's light, select, scene, dynamic switch, or device, with no other zone, umbrella,
+    outside `light.*`, or outside `scene.*`; multiple member bulbs in one zone, or the zone entity plus a
+    member bulb, promote to the zone only), `light_entity_ids` (single member bulb references only, or
+    single-light zones), `helpers`, and `config_id` for admins only),
     updating on layout changes, library/entry changes, automation reloads, light/automation/device area changes,
     `SIGNAL_SMART_SCENE_SLOT`, and a timer scheduled at the earliest inactive smart-scene boundary across zones.
   - `scenic_zha/set_room_order` (admin): stores the shared room order (`order: [zone_id]`); unknown ids give

@@ -7,8 +7,10 @@ from unittest.mock import patch
 
 from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.components import websocket_api
+from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.setup import async_setup_component
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser
 from pytest_homeassistant.typing import WebSocketGenerator
@@ -67,6 +69,7 @@ async def test_config_and_subscribe_allowed_for_all_authenticated_users(
         }
 
 
+@pytest.mark.usefixtures("cleanup_automations")
 async def test_room_automations_config_id_admin_only(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
@@ -76,14 +79,26 @@ async def test_room_automations_config_id_admin_only(
     group_device: dr.DeviceEntry,
 ) -> None:
     """Admins get room_automations config_id; non-admin and read-only users do not."""
-    device_registry.async_update_device(group_device.id, area_id="living_room")
-    auto = entity_registry.async_get_or_create(
-        "automation",
-        "automation",
-        "living_room_blinds_uid",
-        suggested_object_id="living_room_blinds",
+    del device_registry, entity_registry, group_device
+    assert await async_setup_component(
+        hass,
+        AUTOMATION_DOMAIN,
+        {
+            AUTOMATION_DOMAIN: [
+                {
+                    "id": "living_room_motion_uid",
+                    "alias": "Living Room Motion",
+                    "triggers": {"trigger": "state", "entity_id": "binary_sensor.motion"},
+                    "actions": [
+                        {
+                            "action": "light.turn_on",
+                            "target": {"entity_id": "light.zone_group"},
+                        }
+                    ],
+                }
+            ]
+        },
     )
-    entity_registry.async_update_entity(auto.entity_id, area_id="living_room")
     await hass.async_block_till_done()
 
     for role, client in ws_clients.items():
@@ -91,10 +106,11 @@ async def test_room_automations_config_id_admin_only(
         event = await client.receive_json()
         assert event["type"] == "event"
         (row,) = event["event"]["room_automations"]
-        assert row["entity_id"] == auto.entity_id
+        assert row["entity_id"] == "automation.living_room_motion"
         assert row["zone_ids"] == [ZONE_ID]
+        assert row["light_entity_ids"] == []
         if role == "admin":
-            assert row["config_id"] == "living_room_blinds_uid"
+            assert row["config_id"] == "living_room_motion_uid"
         else:
             assert "config_id" not in row
 
