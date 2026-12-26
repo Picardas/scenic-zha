@@ -67,6 +67,7 @@ from .const import (
 from .dashboard_store import (
     MAX_AUTOMATION_ORDER,
     MAX_LAYOUTS,
+    is_accessory_entity_id,
     is_routine_entity_id,
     sanitize_scene_layout,
 )
@@ -301,6 +302,8 @@ async def async_register(hass: HomeAssistant) -> None:
         websocket_set_scenes,
         websocket_set_room_order,
         websocket_set_automation_order,
+        websocket_set_zone_accessory_order,
+        websocket_set_zone_automation_order,
         websocket_set_zone_scenes,
         websocket_start_lamp_scene,
         websocket_set_playing,
@@ -733,6 +736,13 @@ def _valid_routine_entity_id(value: Any) -> str:  # noqa: ANN401
     raise vol.Invalid("Expected an automation or script entity_id")
 
 
+def _valid_accessory_entity_id(value: Any) -> str:  # noqa: ANN401
+    """Validate an accessory (automation or switch) entity id."""
+    if is_accessory_entity_id(value):
+        return value
+    raise vol.Invalid("Expected an automation or switch entity_id")
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/set_automation_order",
@@ -757,6 +767,66 @@ def websocket_set_automation_order(
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown automation")
         return
     manager.set_automation_order(msg["order"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_zone_accessory_order",
+        vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+        vol.Required("order"): vol.All(
+            list,
+            vol.Length(max=MAX_AUTOMATION_ORDER),
+            [_valid_accessory_entity_id],
+        ),
+    }
+)
+@websocket_api.require_admin
+@_with_manager
+def websocket_set_zone_accessory_order(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ScenicZhaManager,
+) -> None:
+    """Save a room's accessory order."""
+    if (zone := _zone_or_error(connection, manager, msg)) is None:
+        return
+    entities = er.async_get(hass)
+    if any(entities.async_get(eid) is None for eid in msg["order"]):
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown accessory")
+        return
+    manager.set_zone_accessory_order(zone.zone_id, msg["order"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_zone_automation_order",
+        vol.Required("zone_id"): vol.All(str, vol.Length(1, _MAX_ZONE_ID_LENGTH)),
+        vol.Required("order"): vol.All(
+            list,
+            vol.Length(max=MAX_AUTOMATION_ORDER),
+            [_valid_routine_entity_id],
+        ),
+    }
+)
+@websocket_api.require_admin
+@_with_manager
+def websocket_set_zone_automation_order(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ScenicZhaManager,
+) -> None:
+    """Save a room's automation order."""
+    if (zone := _zone_or_error(connection, manager, msg)) is None:
+        return
+    entities = er.async_get(hass)
+    if any(entities.async_get(eid) is None for eid in msg["order"]):
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown automation")
+        return
+    manager.set_zone_automation_order(zone.zone_id, msg["order"])
     connection.send_result(msg["id"])
 
 
@@ -2149,6 +2219,16 @@ def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str
         "automations": automations,
         "switches": switches,
         "room_automations": room_automations,
+        "zone_accessory_orders": {
+            zone_id: list(order)
+            for zone_id, order in manager.zone_accessory_orders.items()
+            if zone_id in zone_scenes
+        },
+        "zone_automation_orders": {
+            zone_id: list(order)
+            for zone_id, order in manager.zone_automation_orders.items()
+            if zone_id in zone_scenes
+        },
     }
 
 

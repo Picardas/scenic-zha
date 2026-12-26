@@ -57,6 +57,8 @@ async def test_config_and_subscribe_allowed_for_all_authenticated_users(
             "automations": [],
             "switches": [],
             "room_automations": [],
+            "zone_accessory_orders": {},
+            "zone_automation_orders": {},
         }
 
         await _ok(client, "ui_options")
@@ -174,6 +176,8 @@ async def test_claim_dashboard_requires_admin(
     [
         {"type": f"{DOMAIN}/set_room_order", "order": []},
         {"type": f"{DOMAIN}/set_automation_order", "order": []},
+        {"type": f"{DOMAIN}/set_zone_accessory_order", "zone_id": ZONE_ID, "order": []},
+        {"type": f"{DOMAIN}/set_zone_automation_order", "zone_id": ZONE_ID, "order": []},
         {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": {"order": []}},
         {"type": f"{DOMAIN}/set_zone_scenes", "zone_id": ZONE_ID, "scenes": ["relax"]},
         {
@@ -358,6 +362,70 @@ async def test_set_automation_order_validation(
     assert loaded.runtime_data.automation_order == (script.entity_id, auto.entity_id)
 
 
+async def test_set_zone_item_orders_validation(
+    loaded: MockConfigEntry,
+    ws_clients: dict[str, Any],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Per-zone accessory and automation order commands enforce schema, zone, and registry."""
+    admin = ws_clients["admin"]
+    plug = entity_registry.async_get_or_create(
+        "switch", "zha", "ord_plug_uid", suggested_object_id="lamp_plug"
+    )
+    sw = entity_registry.async_get_or_create(
+        "automation", "automation", "ord_sw_uid", suggested_object_id="dimmer_sw"
+    )
+    script = entity_registry.async_get_or_create(
+        "script", "script", "ord_sc_uid", suggested_object_id="room_sc"
+    )
+    assert (
+        await _code(admin, "set_zone_accessory_order", zone_id="999999", order=[])
+        == websocket_api.ERR_NOT_FOUND
+    )
+    assert (
+        await _code(admin, "set_zone_automation_order", zone_id="999999", order=[])
+        == websocket_api.ERR_NOT_FOUND
+    )
+    assert (
+        await _code(admin, "set_zone_accessory_order", zone_id=ZONE_ID, order=[script.entity_id])
+        == websocket_api.ERR_INVALID_FORMAT
+    )
+    assert (
+        await _code(admin, "set_zone_automation_order", zone_id=ZONE_ID, order=[plug.entity_id])
+        == websocket_api.ERR_INVALID_FORMAT
+    )
+    assert (
+        await _code(admin, "set_zone_accessory_order", zone_id=ZONE_ID, order=["switch.missing"])
+        == websocket_api.ERR_NOT_FOUND
+    )
+    assert (
+        await _code(
+            admin, "set_zone_automation_order", zone_id=ZONE_ID, order=["automation.missing"]
+        )
+        == websocket_api.ERR_NOT_FOUND
+    )
+    assert (
+        await _ok(
+            admin,
+            "set_zone_accessory_order",
+            zone_id=ZONE_ID,
+            order=[plug.entity_id, sw.entity_id],
+        )
+        is None
+    )
+    assert (
+        await _ok(
+            admin,
+            "set_zone_automation_order",
+            zone_id=ZONE_ID,
+            order=[script.entity_id, sw.entity_id],
+        )
+        is None
+    )
+    assert loaded.runtime_data.zone_accessory_orders[ZONE_ID] == (plug.entity_id, sw.entity_id)
+    assert loaded.runtime_data.zone_automation_orders[ZONE_ID] == (script.entity_id, sw.entity_id)
+
+
 async def test_commands_return_not_loaded_when_entry_unloaded(
     hass: HomeAssistant, loaded: MockConfigEntry, ws_clients: dict[str, Any]
 ) -> None:
@@ -375,6 +443,8 @@ async def test_commands_return_not_loaded_when_entry_unloaded(
         {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": {"order": []}},
         {"type": f"{DOMAIN}/set_room_order", "order": []},
         {"type": f"{DOMAIN}/set_automation_order", "order": []},
+        {"type": f"{DOMAIN}/set_zone_accessory_order", "zone_id": ZONE_ID, "order": []},
+        {"type": f"{DOMAIN}/set_zone_automation_order", "zone_id": ZONE_ID, "order": []},
         {"type": f"{DOMAIN}/set_zone_scenes", "zone_id": ZONE_ID, "scenes": ["relax"]},
         {
             "type": f"{DOMAIN}/start_lamp_scene",

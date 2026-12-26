@@ -537,13 +537,15 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     copy takes the original's place in the room. A saved scene has Update To Current Lights
     (`save_captured_scene` with `replace`).
 - **Shared state:** one `scenic_zha/subscribe` stream feeds every element. The frontend reads `layouts`,
-  `smart_slots`, `zone_scenes`, `automations`, `room_automations`, `room_order`, `lamp_scenes` (`{entity_id: {zone_id, key,
+  `smart_slots`, `zone_scenes`, `automations`, `room_automations`, `zone_accessory_orders`,
+  `zone_automation_orders`, `room_order`, `lamp_scenes` (`{entity_id: {zone_id, key,
   paused}}`) and `switches` (`[{entity_id, name, kind, config_id?, zone_ids, scenes}]`), each with a safe
   default when missing. `scenic_zha/config` gives the zones, including `plugs`, `dynamic_switch_entity_id` and
   `umbrella`. Changes go through `changeShared`, which updates the shared data at once and undoes it with the
   backend's message in a toast if the command fails.
 - **Commands the frontend sends:** `config`, `subscribe`, `library`, `claim_dashboard`, `set_scenes`,
-  `set_zone_scenes`, `set_room_order`, `set_automation_order`, `set_playing`, `start_lamp_scene`, `save_palette`,
+  `set_zone_scenes`, `set_room_order`, `set_automation_order`, `set_zone_accessory_order`,
+  `set_zone_automation_order`, `set_playing`, `start_lamp_scene`, `save_palette`,
   `save_smart_scene`, `save_custom_effect`, `save_effect_settings`, `save_captured_scene`,
   `delete_captured_scene` and the preview commands above. Deleting palettes, 24hr scenes and custom effects
   uses `delete_palette`, `delete_smart_scene` and `delete_custom_effect`.
@@ -555,7 +557,8 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
 - **Harness:** open [`tests/harness/index.html`](tests/harness/index.html) (see Tests and checks) to run the dashboard
   against a mock `hass` without Home Assistant.
 - **Storage & options:** `.storage/scenic_zha` gains the additive `dashboard` key (`{"added": bool,
-  "layouts": {zone_id: {"order": [...]}}, "room_order"?: [zone_id], "automation_order"?: [entity_id]}`),
+  "layouts": {zone_id: {"order": [...]}}, "room_order"?: [zone_id], "automation_order"?: [entity_id],
+  "zone_accessory_orders"?: {zone_id: [entity_id]}, "zone_automation_orders"?: {zone_id: [entity_id]}}`),
   pruned to live zones on load and omitted when empty, `smart_scenes` storing up to 50 shared custom 24-hour smart scene schedules
   (`key`, `name`, `transition`, `slots`), and `custom_effects` storing up to 50 shared custom Hue effects
   (`EffectScene` records with `key`, `base`, `xy`/`mireds`, `brightness`, `speed`, `name`). Configure's **Add Lights Dashboard** is shown only when `added`
@@ -601,6 +604,11 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     entity ids give `not_found`. Membership stays strictly controlled by `CONF_AUTOMATIONS_LABEL`.
     Entity registry renames update stored entries in-place (deduplicating on collision) and removals prune
     them automatically.
+  - `scenic_zha/set_zone_accessory_order` / `scenic_zha/set_zone_automation_order` (admin): store per-room
+    drag order under **Manage room** for **Accessories** (`automation.*`/`switch.*`) and **Automations**
+    (`automation.*`/`script.*`), hiding status text while managing so titles sit cleanly above the
+    bottom-left 6-dot drag grip (matching **Scenes**). Unknown zones or entity ids give `not_found`;
+    registry renames and removals keep stored lists in sync and prune empty zones.
   - `scenic_zha/claim_dashboard` (admin): atomically claims one-time dashboard creation (supports
     `release=True` rollback).
   - Every Manage command below is admin only (`@websocket_api.require_admin`); there is no per-zone

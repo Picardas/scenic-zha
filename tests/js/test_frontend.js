@@ -103,6 +103,13 @@ test("controlWidgetKind supports only the five routine helper domains", () => {
   equal(T.controlWidgetKind("select.mode", { state: "Auto", attributes: { options: ["Auto"] } }), "missing", "select ignored");
 });
 
+test("applyEntityOrder puts stored ids first, appends unseen items, and ignores unknown ids", () => {
+  const items = [{ entity_id: "switch.a" }, { entity_id: "switch.b" }, { entity_id: "automation.c" }];
+  equal(T.applyEntityOrder(items, ["automation.c", "missing.x", "switch.b"]).map((i) => i.entity_id), ["automation.c", "switch.b", "switch.a"], "ordered");
+  equal(T.applyEntityOrder(items, []).map((i) => i.entity_id), ["switch.a", "switch.b", "automation.c"], "empty order");
+  equal(T.applyEntityOrder(items, null).map((i) => i.entity_id), ["switch.a", "switch.b", "automation.c"], "missing order");
+});
+
 // ---- Scene editor ----------------------------------------------------------------
 
 test("changing a scene's colour or brightness clears its white point", () => {

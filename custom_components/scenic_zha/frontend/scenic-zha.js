@@ -1230,17 +1230,22 @@
           .lt.on .state { color: color-mix(in srgb, rgb(var(--light-rgb)) 30%, var(--primary-text-color)); }
           .lt { container-type: inline-size; }
           @container (max-width: 104px) { .name { font-size: 12px; } .state { font-size: 11.5px; } }
+          :host([editing]) .lt { cursor: grab; padding-bottom: 30px; box-shadow: var(--tt-rim); -webkit-touch-callout: none; }
+          :host([editing]) .lt:active { translate: none; box-shadow: var(--tt-rim); }
+          :host([editing]) .state { display: none; }
+          :host(.dragging) .lt { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
         </style>
         <div class="lt" role="button" tabindex="0">
           <span class="lv"></span>
           <div class="circle light"><ha-icon></ha-icon></div>
           <div><div class="name"></div><div class="state"></div></div>
+          <slot></slot>
         </div>`;
       const $ = (sel) => this._root.querySelector(sel);
       this._el = { card: $(".lt"), light: $(".light"), icon: $(".light ha-icon"), name: $(".name"), state: $(".state") };
       const { card, light } = this._el;
       if (plug) {
-        onActivate(card, () => this._toggle());
+        onActivate(card, () => { if (!this.hasAttribute("editing")) this._toggle(); });
         return;
       }
       onActivate(light, () => this._toggle());
@@ -1680,8 +1685,10 @@
   //   layouts:     { "<zone_id>": { order: [...] } }
   //   smart_slots: { "<zone_id>": { "<smart_key>": { slot_key, slot_label, rgb_colors } } }
   //   zone_scenes: { "<zone_id>": [ { key, kind, name, icon, ... }, ... ] }
-  //   automations:      [ { entity_id, helpers: [...], config_id? }, ... ]
-  //   room_automations: [ { entity_id, zone_ids: [...], light_entity_ids: [...], helpers: [...], config_id? }, ... ]
+  //   automations:            [ { entity_id, helpers: [...], config_id? }, ... ]
+  //   room_automations:       [ { entity_id, zone_ids: [...], light_entity_ids: [...], helpers: [...], config_id? }, ... ]
+  //   zone_accessory_orders:  { "<zone_id>": [entity_id, ...] }
+  //   zone_automation_orders: { "<zone_id>": [entity_id, ...] }
   const shared = { data: null, cards: new Set(), listeners: new Set(), connection: null, onReady: null, unsub: null, generation: 0, retry: null };
 
   function notifySharedCards() {
@@ -1948,6 +1955,21 @@
     return { nav, prev, next, sync: scheduleSync };
   }
 
+  function applyEntityOrder(items, order, getId = (item) => item.entity_id) {
+    if (!Array.isArray(items) || !Array.isArray(order) || !order.length) return items ? [...items] : [];
+    const at = new Map(order.map((id, i) => [String(id), i]));
+    return [...items].sort((a, b) => (at.get(String(getId(a))) ?? order.length) - (at.get(String(getId(b))) ?? order.length));
+  }
+
+  function makeGripHandle() {
+    const handle = document.createElement("span");
+    handle.className = "handle";
+    handle.title = "Hold and drag to move";
+    handle.setAttribute("aria-hidden", "true");
+    handle.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg>`;
+    return handle;
+  }
+
   // One room's (or one lamp's) scenes as tiles in a free-scrolling strip.
   // `holder` makes the tile cards (`_card`) and lets go of them (`_forget`).
   class SceneStrip {
@@ -1991,11 +2013,7 @@
         onActivate(el, fn);
         return el;
       };
-      const handle = document.createElement("span");
-      handle.className = "handle";
-      handle.title = "Hold and drag to move";
-      handle.setAttribute("aria-hidden", "true");
-      handle.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg>`;
+      const handle = makeGripHandle();
       const saved = scene.kind === "saved";
       return [
         control("pen", "pencil-outline", editSceneLabel(scene), () => openSceneEditor(hass, { zone_id: this.zoneId, name: this.roomName }, { scene })),
@@ -3640,13 +3658,17 @@
           .sw .swn { font-size: 13px; font-weight: 500; line-height: 16px; padding-bottom: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
           .sw { container-type: inline-size; }
           @container (max-width: 104px) { .sw .swn { font-size: 12px; } }
+          .sw[editing] { cursor: grab; padding-bottom: 30px; box-shadow: var(--tt-rim); -webkit-touch-callout: none; }
+          .sw[editing]:active { translate: none; box-shadow: var(--tt-rim); }
+          .sw[editing] .swn { padding-bottom: 0; }
+          .sw.dragging { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
           .au { position: relative; box-sizing: border-box; height: 100%; min-width: 0; padding: 10px;
                 display: flex; flex-direction: column; justify-content: space-between; cursor: pointer;
                 border-radius: var(--ha-card-border-radius, 12px); background: var(--tt-card);
                 box-shadow: var(--tt-rim), var(--tt-raise); color: var(--primary-text-color);
                 user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
                 transition: translate 80ms, box-shadow 120ms, background-color 180ms; container-type: inline-size; }
-          .au:active:not(.unavailable):not(:has(.ai:not(.inert):active)) { translate: 0 1px; box-shadow: var(--tt-rim), var(--tt-sink); }
+          .au:active:not(.unavailable):not([editing]):not(:has(.ai:not(.inert):active)) { translate: 0 1px; box-shadow: var(--tt-rim), var(--tt-sink); }
           .au.unavailable { opacity: 0.5; filter: grayscale(1); box-shadow: var(--tt-rim); }
           .au.on { background: color-mix(in srgb, var(--primary-color) 9%, var(--tt-card)); }
           .au .ai { width: 36px; height: 36px; --mdc-icon-size: 20px; cursor: pointer; }
@@ -3656,6 +3678,10 @@
           .au .aus { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
           .au.on .aus { color: color-mix(in srgb, var(--primary-color) 60%, var(--primary-text-color)); }
           @container (max-width: 104px) { .au .aun { font-size: 12px; } .au .aus { font-size: 11.5px; } }
+          .au[editing] { cursor: grab; padding-bottom: 30px; box-shadow: var(--tt-rim); -webkit-touch-callout: none; }
+          .au[editing] .aus { display: none; }
+          .au[editing] .ai { cursor: grab; }
+          .au.dragging { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
         </style>
         <div class="body"></div>`;
       this._body = this._root.querySelector(".body");
@@ -3739,9 +3765,8 @@
         // An admin's Manage pencil, on a room's page only, on a small line above the heading.
         if (strip.admin && target.kind === "room") {
           if (this._managing) strip.setEditing(true);
-          this._scenes.prepend(penRow("Manage scenes", strip.editing, () => {
-            this._managing = !strip.editing;
-            strip.setEditing(this._managing);
+          this._scenes.prepend(penRow("Manage room", strip.editing, () => {
+            this._setManaging(!strip.editing);
             return strip.editing;
           }));
         } else {
@@ -3783,28 +3808,76 @@
           this._body.append(this._section("Lights", row));
         }
         const row = this._row();
-        this._acc = { section: this._section("Accessories", row), row, key: null, cards: [] };
+        const accSorter = sortable(
+          row,
+          () => [...row.children],
+          () => Boolean(this._managing && !this._light),
+          (order) => {
+            changeShared(this._hass, { type: "set_zone_accessory_order", zone_id: zid, order }, (data) => {
+              data.zone_accessory_orders = { ...(data.zone_accessory_orders || {}), [zid]: order };
+            });
+          },
+          { autoScroll: true },
+        );
+        this._acc = { section: this._section("Accessories", row), row, key: null, cards: [], sorter: accSorter };
+        if (this._managing) {
+          row.toggleAttribute("managing", true);
+          accSorter.sync();
+        }
         this._body.append(this._acc.section);
       }
       const autoRow = this._row();
+      const autoSorter = sortable(
+        autoRow,
+        () => [...autoRow.children],
+        () => Boolean(this._managing && !this._light),
+        (order) => {
+          changeShared(this._hass, { type: "set_zone_automation_order", zone_id: zid, order }, (data) => {
+            data.zone_automation_orders = { ...(data.zone_automation_orders || {}), [zid]: order };
+          });
+        },
+        { autoScroll: true },
+      );
       this._autos = {
         section: this._section("Automations", autoRow),
         row: autoRow,
         sourceRef: null,
+        orderRef: null,
         items: null,
         seen: null,
         sig: null,
+        sorter: autoSorter,
       };
+      if (this._managing && !this._light) {
+        autoRow.toggleAttribute("managing", true);
+        autoSorter.sync();
+      }
       this._body.append(this._autos.section);
       this._sharedChanged();
       this._size();
     }
 
-    // A one-row strip for lights and accessories.
+    _setManaging(on) {
+      this._managing = Boolean(on);
+      this._strips[0]?.setEditing(this._managing);
+      if (this._acc) {
+        this._acc.row.toggleAttribute("managing", this._managing);
+        this._acc.sorter.sync();
+        this._syncAccessories();
+      }
+      if (this._autos) {
+        const active = this._managing && !this._light;
+        this._autos.row.toggleAttribute("managing", active);
+        this._autos.sorter.sync();
+        this._syncAutomations();
+      }
+    }
+
+    // A one-row strip for lights, accessories and automations.
     _row() {
       const row = document.createElement("div");
       row.className = "strip";
-      freeScroll(row);
+      freeScroll(row, { skip: () => Boolean(this._managing && !this._light) });
       this._rows.push(row);
       return row;
     }
@@ -3830,27 +3903,39 @@
 
     _syncAutomations() {
       const autos = this._autos;
-      if (!autos || !this._zone) return;
+      if (!autos || !this._zone || autos.sorter?.isDragging()) return;
+      const zid = String(this._zone.zone_id);
       const raw = shared.data?.room_automations;
-      if (raw !== autos.sourceRef || !autos.items) {
+      const orderRef = this._light ? null : shared.data?.zone_automation_orders?.[zid] ?? null;
+      if (raw !== autos.sourceRef || orderRef !== autos.orderRef || !autos.items) {
         autos.sourceRef = raw;
-        autos.items = roomAutomationsFor(raw, String(this._zone.zone_id), this._light);
+        autos.orderRef = orderRef;
+        const found = roomAutomationsFor(raw, zid, this._light);
+        autos.items = this._light ? found : applyEntityOrder(found, orderRef);
         autos.seen = null;
       }
       const items = autos.items;
+      const managing = Boolean(this._managing && !this._light);
       const states = this._hass?.states ?? {};
+      const orderKey = JSON.stringify(items.map((a) => a.entity_id));
       if (
         autos.seen
-        && autos.seen.length === items.length
-        && autos.seen.every((prev, i) => {
+        && autos.seen.managing === managing
+        && autos.seen.orderKey === orderKey
+        && autos.seen.entries.length === items.length
+        && autos.seen.entries.every((prev, i) => {
           const id = items[i].entity_id;
           return states[id] === prev.st && routinePending.get(id)?.value === prev.pending;
         })
       ) return;
-      autos.seen = items.map((a) => ({
-        st: states[a.entity_id],
-        pending: routinePending.get(a.entity_id)?.value,
-      }));
+      autos.seen = {
+        managing,
+        orderKey,
+        entries: items.map((a) => ({
+          st: states[a.entity_id],
+          pending: routinePending.get(a.entity_id)?.value,
+        })),
+      };
       const list = items.map((item) => {
         const st = states[item.entity_id];
         const unavailable = !st || st.state === "unavailable";
@@ -3867,25 +3952,34 @@
           stateText: unavailable ? "Unavailable" : script ? (on ? "Running" : "Idle") : (on ? "On" : "Off"),
         };
       });
-      const sig = JSON.stringify(list.map(({ id, name, icon, on, unavailable, stateText }) => [id, name, icon, on, unavailable, stateText]));
+      const sig = JSON.stringify([managing, list.map(({ id, name, icon, on, unavailable, stateText }) => [id, name, icon, on, unavailable, stateText])]);
       if (sig === autos.sig) return;
       autos.sig = sig;
+      const focused = managing && this.shadowRoot?.activeElement?.closest?.(".strip > [data-id]")?.dataset.id;
+      const focusedInRow = focused && autos.row.contains(this.shadowRoot.activeElement);
       autos.row.replaceChildren(...list.map((r) => {
         const tile = document.createElement("div");
         tile.className = `au${r.on ? " on" : ""}${r.unavailable ? " unavailable" : ""}`;
+        tile.dataset.id = r.id;
+        tile.toggleAttribute("editing", managing);
         tile.setAttribute("role", "button");
         tile.tabIndex = 0;
-        const discHtml = r.script
+        const discHtml = r.script || managing
           ? `<div class="circle ai inert"><ha-icon></ha-icon></div>`
           : `<div class="circle ai" role="button" tabindex="0"><ha-icon></ha-icon></div>`;
         tile.innerHTML = `${discHtml}<div><div class="aun"></div><div class="aus"></div></div>`;
         tile.querySelector("ha-icon").setAttribute("icon", r.icon);
         tile.querySelector(".aun").textContent = r.name;
         tile.querySelector(".aus").textContent = r.stateText;
-        if (!r.script) onActivate(tile.querySelector(".ai"), () => toggleRoutine(this._hass, r.id));
-        onActivate(tile, () => this._openAutomation(r.item));
+        if (managing) {
+          tile.append(makeGripHandle());
+        } else {
+          if (!r.script) onActivate(tile.querySelector(".ai"), () => toggleRoutine(this._hass, r.id));
+          onActivate(tile, () => this._openAutomation(r.item));
+        }
         return tile;
       }));
+      if (focusedInRow) [...autos.row.children].find((el) => el.dataset.id === focused)?.focus();
       autos.section.hidden = !autos.row.children.length;
       autos.row._syncScrollNav?.();
     }
@@ -3925,31 +4019,56 @@
     _syncAccessories() {
       const zone = this._zone;
       const zid = String(zone.zone_id);
+      const acc = this._acc;
+      if (acc.sorter?.isDragging()) return;
+      const managing = Boolean(this._managing && !this._light);
       const switches = (shared.data?.switches ?? []).filter((sw) => (sw.zone_ids ?? []).map(String).includes(zid));
       const plugs = zone.plugs ?? [];
-      const acc = this._acc;
-      const key = JSON.stringify([switches, plugs]);
+      const combined = applyEntityOrder(
+        [
+          ...switches.map((sw) => ({ kind: "switch", id: sw.entity_id, sw })),
+          ...plugs.map((plug) => ({ kind: "plug", id: plug.entity_id, plug })),
+        ],
+        shared.data?.zone_accessory_orders?.[zid],
+        (item) => item.id,
+      );
+      const key = JSON.stringify([managing, switches, plugs, combined.map((item) => item.id)]);
       if (key === acc.key) return;
       acc.key = key;
+      const focused = managing && this.shadowRoot?.activeElement?.closest?.(".strip > [data-id]")?.dataset.id;
+      const focusedInRow = focused && acc.row.contains(this.shadowRoot.activeElement);
       for (const card of acc.cards) this._forget(card);
-      acc.cards = plugs.map((plug) => this._card({
-        type: "custom:scenic-zha-light-tile",
-        entity: plug.entity_id,
-        ...(plug.name ? { name: plug.name } : {}),
-        plug: true,
-      }));
-      acc.row.replaceChildren(
-        ...switches.map((sw) => {
+      acc.cards = [];
+      const children = combined.map((item) => {
+        if (item.kind === "switch") {
+          const sw = item.sw;
           const tile = document.createElement("button");
           tile.className = "sw";
+          tile.dataset.id = sw.entity_id;
+          tile.toggleAttribute("editing", managing);
           tile.innerHTML = `<span class="si"><ha-icon></ha-icon></span><span class="swn"></span>`;
           tile.querySelector("ha-icon").setAttribute("icon", sw.kind === "tap_dial" ? "mdi:knob" : "mdi:light-switch");
           tile.querySelector(".swn").textContent = sw.name;
-          tile.addEventListener("click", () => this._openSwitch(sw));
+          if (managing) tile.append(makeGripHandle());
+          tile.addEventListener("click", () => { if (!tile.hasAttribute("editing")) this._openSwitch(sw); });
           return tile;
-        }),
-        ...acc.cards,
-      );
+        }
+        const plug = item.plug;
+        const card = this._card({
+          type: "custom:scenic-zha-light-tile",
+          entity: plug.entity_id,
+          ...(plug.name ? { name: plug.name } : {}),
+          plug: true,
+        });
+        card.dataset.id = plug.entity_id;
+        card.toggleAttribute("editing", managing);
+        card.tabIndex = managing ? 0 : -1;
+        card.replaceChildren(...(managing ? [makeGripHandle()] : []));
+        acc.cards.push(card);
+        return card;
+      });
+      acc.row.replaceChildren(...children);
+      if (focusedInRow) [...acc.row.children].find((el) => el.dataset.id === focused)?.focus();
       acc.section.hidden = !acc.row.children.length;
       acc.row._syncScrollNav?.();
     }
@@ -5041,7 +5160,7 @@
   if (globalThis.__scenicZhaTest) {
     Object.assign(globalThis.__scenicZhaTest, {
       rgbToHsv, hsvToRgb, shownColour, sceneLook, effectStops, controlWidgetKind, SceneEditor, ScenicZhaStrategy, createSceneAdder,
-      createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, roomForLight, roomAutomationsFor, sceneOrder, sortable, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
+      createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, roomForLight, roomAutomationsFor, applyEntityOrder, sceneOrder, sortable, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
     });
   }
 })();

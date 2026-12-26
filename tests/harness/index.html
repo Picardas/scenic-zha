@@ -662,6 +662,8 @@
     window.sharedData = {
       layouts: {},
       room_order: [],
+      zone_accessory_orders: {},
+      zone_automation_orders: {},
       lamp_scenes: { "light.living_room_floor": { zone_id: "1001", key: "relax", paused: false } },
       switches: [
         {
@@ -815,6 +817,8 @@
       "scenic_zha/set_playing",
       "scenic_zha/set_room_order",
       "scenic_zha/set_automation_order",
+      "scenic_zha/set_zone_accessory_order",
+      "scenic_zha/set_zone_automation_order",
     ]);
 
     window.hass = {
@@ -1316,6 +1320,24 @@
           window.sharedData.automations = [...window.sharedData.automations].sort(
             (a, b) => (at.get(a.entity_id) ?? at.size) - (at.get(b.entity_id) ?? at.size),
           );
+          setTimeout(window.publishShared, 0);
+          return null;
+        }
+        if (msg.type === "scenic_zha/set_zone_accessory_order") {
+          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
+          window.sharedData.zone_accessory_orders = {
+            ...(window.sharedData.zone_accessory_orders || {}),
+            [String(msg.zone_id)]: msg.order,
+          };
+          setTimeout(window.publishShared, 0);
+          return null;
+        }
+        if (msg.type === "scenic_zha/set_zone_automation_order") {
+          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
+          window.sharedData.zone_automation_orders = {
+            ...(window.sharedData.zone_automation_orders || {}),
+            [String(msg.zone_id)]: msg.order,
+          };
           setTimeout(window.publishShared, 0);
           return null;
         }

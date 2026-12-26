@@ -17,7 +17,11 @@ from custom_components.scenic_zha import dashboard
 from custom_components.scenic_zha.const import CONF_AUTOMATIONS_LABEL, DOMAIN
 from custom_components.scenic_zha.dashboard_store import (
     MAX_AUTOMATION_ORDER,
+    is_accessory_entity_id,
     parse_automation_order,
+    parse_zone_accessory_orders,
+    parse_zone_automation_orders,
+    sanitize_accessory_order,
     sanitize_automation_order,
 )
 from custom_components.scenic_zha.manager import STORE_KEY_DASHBOARD
@@ -713,5 +717,102 @@ async def test_automation_order_subscribe_storage_and_registry_sync(
     manager = loaded.runtime_data
     assert manager.automation_order == (script_c.entity_id, auto_d.entity_id)
     manager.set_automation_order([])
+    await manager.async_save()
+    assert STORE_KEY_DASHBOARD not in hass_storage[DOMAIN]["data"]
+
+
+def test_zone_order_sanitizers_and_parsers() -> None:
+    """Per-zone accessory and automation order helpers validate, prune, and deduplicate."""
+    assert is_accessory_entity_id("switch.plug_1") is True
+    assert is_accessory_entity_id("automation.dimmer") is True
+    assert is_accessory_entity_id("script.not_accessory") is False
+    assert is_accessory_entity_id("switch.two__underscores") is False
+    assert sanitize_accessory_order(
+        ["script.skip", "switch.a", "automation.b", "switch.a", "light.c"]
+    ) == ["switch.a", "automation.b"]
+    raw = {
+        "zone_accessory_orders": {
+            ZONE_ID: ["switch.a", "script.bad", "switch.a"],
+            "deleted": ["switch.z"],
+            "empty": [],
+        },
+        "zone_automation_orders": {
+            ZONE_ID: ["script.s", "switch.bad", "automation.a"],
+            "deleted": ["automation.z"],
+        },
+    }
+    assert parse_zone_accessory_orders(raw, {ZONE_ID}) == {ZONE_ID: ["switch.a"]}
+    assert parse_zone_automation_orders(raw, {ZONE_ID}) == {ZONE_ID: ["script.s", "automation.a"]}
+    assert parse_zone_accessory_orders("bad", {ZONE_ID}) == {}
+    assert parse_zone_automation_orders({"zone_automation_orders": []}, {ZONE_ID}) == {}
+
+
+async def test_zone_item_orders_subscribe_storage_and_registry_sync(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Per-zone accessory and automation orders publish, persist, and sync on registry events."""
+    plug_a = entity_registry.async_get_or_create(
+        "switch", "zha", "zp_a", suggested_object_id="plug_a"
+    )
+    plug_b = entity_registry.async_get_or_create(
+        "switch", "zha", "zp_b", suggested_object_id="plug_b"
+    )
+    auto_a = entity_registry.async_get_or_create(
+        "automation", "automation", "za_a", suggested_object_id="auto_a"
+    )
+    script_b = entity_registry.async_get_or_create(
+        "script", "script", "zs_b", suggested_object_id="script_b"
+    )
+    with subscribed(hass) as sub:
+        call_ws(
+            hass,
+            dashboard.websocket_set_zone_accessory_order,
+            {"zone_id": ZONE_ID, "order": [plug_b.entity_id, plug_a.entity_id]},
+        )
+        assert (await ws_pushed(hass, sub))[-1]["zone_accessory_orders"] == {
+            ZONE_ID: [plug_b.entity_id, plug_a.entity_id]
+        }
+        call_ws(
+            hass,
+            dashboard.websocket_set_zone_automation_order,
+            {"zone_id": ZONE_ID, "order": [script_b.entity_id, auto_a.entity_id]},
+        )
+        assert (await ws_pushed(hass, sub))[-1]["zone_automation_orders"] == {
+            ZONE_ID: [script_b.entity_id, auto_a.entity_id]
+        }
+        # Rename updates in-place and collision deduplicates.
+        entity_registry.async_update_entity(plug_b.entity_id, new_entity_id="switch.plug_z")
+        assert loaded.runtime_data.zone_accessory_orders == {
+            ZONE_ID: ("switch.plug_z", plug_a.entity_id)
+        }
+        hass.bus.async_fire(
+            er.EVENT_ENTITY_REGISTRY_UPDATED,
+            {
+                "action": "update",
+                "entity_id": "switch.plug_z",
+                "old_entity_id": plug_a.entity_id,
+                "changes": {"entity_id": plug_a.entity_id},
+            },
+        )
+        await hass.async_block_till_done()
+        assert loaded.runtime_data.zone_accessory_orders == {ZONE_ID: ("switch.plug_z",)}
+        # Removal prunes and drops empty zone key.
+        entity_registry.async_remove("switch.plug_z")
+        await hass.async_block_till_done()
+        assert dict(loaded.runtime_data.zone_accessory_orders) == {}
+
+    manager = loaded.runtime_data
+    await manager.async_save()
+    assert hass_storage[DOMAIN]["data"][STORE_KEY_DASHBOARD]["zone_automation_orders"] == {
+        ZONE_ID: [script_b.entity_id, auto_a.entity_id]
+    }
+    assert await hass.config_entries.async_reload(loaded.entry_id)
+    await hass.async_block_till_done()
+    manager = loaded.runtime_data
+    assert manager.zone_automation_orders == {ZONE_ID: (script_b.entity_id, auto_a.entity_id)}
+    manager.set_zone_automation_order(ZONE_ID, [])
     await manager.async_save()
     assert STORE_KEY_DASHBOARD not in hass_storage[DOMAIN]["data"]
