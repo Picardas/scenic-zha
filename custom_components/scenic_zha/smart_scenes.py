@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from datetime import date, datetime, timedelta, tzinfo
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import (
     ATTR_RESTORED,
@@ -84,6 +84,7 @@ class SmartSceneRunner:
         self._unsub_announces: dict[str, CALLBACK_TYPE] = {}
         self._unsub_recovery_states: dict[str, CALLBACK_TYPE] = {}
         self._recovery_tasks: dict[tuple[str, str], asyncio.Task[None]] = {}
+        self._tick_tasks: set[asyncio.Task[None]] = set()
         self._recovery_debounce: dict[tuple[str, str], datetime] = {}
         self._generations: dict[str, int] = {}
         self._recovery_generations: dict[str, int] = {}
@@ -92,7 +93,19 @@ class SmartSceneRunner:
     @property
     def _closed(self) -> bool:
         """Return whether the manager closed: then nothing is armed any more."""
-        return self._manager._closed  # noqa: SLF001
+        return self._manager.is_closed
+
+    @callback
+    def _spawn_tick_task(self, coro: Coroutine[Any, Any, None]) -> None:
+        """Track a spawned boundary or lamp tick task so `async_stop` cancels it."""
+        task = self._hass.async_create_task(coro)
+        self._tick_tasks.add(task)
+        task.add_done_callback(self._tick_tasks.discard)
+
+    @callback
+    def _recovery_zones(self, zone_id: str, smart_key: str, entity_id: str) -> tuple[str, ...]:
+        """Return `zone_id` plus any mirrored child zones showing `smart_key` with `entity_id`."""
+        return (zone_id, *self._manager.mirrored_smart_zones(zone_id, smart_key, entity_id))
 
     @callback
     def is_scheduled(self, zone_id: str) -> bool:
@@ -226,6 +239,8 @@ class SmartSceneRunner:
             )
             return
         self._schedule_boundary(zone.zone_id, smart_key, window)
+        if zone.zone_id not in self._unsub_recovery_states:
+            self._attach_recovery(zone, smart_key)
         if window.current_slot.scene_key != record.smart_slot_scene:
             if record.smart_slot_scene is None and self._clear_if_zone_off(zone):
                 return
@@ -282,6 +297,10 @@ class SmartSceneRunner:
         for zone_id in zone_ids:
             self._cancel_zone_callbacks(zone_id)
             self._stop_recovery(zone_id)
+        for task in list(self._tick_tasks):
+            if not task.done():
+                task.cancel()
+        self._tick_tasks.clear()
         self._recovery_debounce.clear()
         self._generations.clear()
         self._recovery_generations.clear()
@@ -419,7 +438,8 @@ class SmartSceneRunner:
             return
         # Arm per-lamp drift suppression synchronously before any await or lock so immediate
         # hardware power-on reports cannot trip manual-change clearing.
-        self._manager.suppress_lamp(zone_id, lamp.entity_id, CATCHUP_SUPPRESS_SECONDS)
+        for target_zone_id in self._recovery_zones(zone_id, smart_key, lamp.entity_id):
+            self._manager.suppress_lamp(target_zone_id, lamp.entity_id, CATCHUP_SUPPRESS_SECONDS)
         key = (zone_id, lamp.ieee)
         now = dt_util.utcnow()
         last = self._recovery_debounce.get(key)
@@ -472,7 +492,8 @@ class SmartSceneRunner:
         await asyncio.sleep(CATCHUP_RETRY_DELAY)
         if not self._is_recovery_active(zone_id, smart_key, epoch, recovery_gen):
             return
-        self._manager.suppress_lamp(zone_id, entity_id, CATCHUP_SUPPRESS_SECONDS)
+        for target_zone_id in self._recovery_zones(zone_id, smart_key, entity_id):
+            self._manager.suppress_lamp(target_zone_id, entity_id, CATCHUP_SUPPRESS_SECONDS)
         succeeded = await self._async_attempt_catchup(
             zone_id,
             smart_key,
@@ -489,7 +510,8 @@ class SmartSceneRunner:
             entity_id,
             ieee,
         )
-        self._manager.clear_lamp_expectation(zone_id, entity_id)
+        for target_zone_id in self._recovery_zones(zone_id, smart_key, entity_id):
+            self._manager.clear_lamp_expectation(target_zone_id, entity_id)
 
     async def _async_attempt_catchup(
         self,
@@ -533,7 +555,10 @@ class SmartSceneRunner:
             lamp = next((candidate for candidate in all_lamps if candidate.ieee == ieee), None)
             if lamp is None:
                 return True
-            self._manager.suppress_lamp(zone_id, lamp.entity_id, CATCHUP_SUPPRESS_SECONDS)
+            for target_zone_id in self._recovery_zones(zone_id, smart_key, lamp.entity_id):
+                self._manager.suppress_lamp(
+                    target_zone_id, lamp.entity_id, CATCHUP_SUPPRESS_SECONDS
+                )
             try:
                 await self._manager.async_catchup_lamp_locked(
                     zone,
@@ -575,7 +600,7 @@ class SmartSceneRunner:
             self._unsub_timers.pop(zone_id, None)
             if self._stop_epoch != epoch or self._generations.get(zone_id) != generation:
                 return
-            self._hass.async_create_task(
+            self._spawn_tick_task(
                 self._async_handle_tick(
                     zone_id,
                     smart_key,
@@ -609,13 +634,16 @@ class SmartSceneRunner:
         if (fire_utc := window.next_fire_utc) is None:
             return
         epoch = self._stop_epoch
+        transition = window.transition
 
         @callback
         def _on_lamp_boundary(_now: datetime) -> None:
             self._unsub_lamp_timers.pop(ieee, None)
             if self._stop_epoch == epoch:
-                self._hass.async_create_task(
-                    self._async_handle_lamp_tick(zone.zone_id, smart_key, ieee, fire_utc)
+                self._spawn_tick_task(
+                    self._async_handle_lamp_tick(
+                        zone.zone_id, smart_key, ieee, fire_utc, transition=transition, epoch=epoch
+                    )
                 )
 
         self._unsub_lamp_timers[ieee] = async_track_point_in_utc_time(
@@ -629,12 +657,21 @@ class SmartSceneRunner:
             unsub()
 
     async def _async_handle_lamp_tick(
-        self, zone_id: str, smart_key: str, ieee: str, fire_utc: datetime
+        self,
+        zone_id: str,
+        smart_key: str,
+        ieee: str,
+        fire_utc: datetime,
+        *,
+        transition: float = CATCHUP_TRANSITION_SECONDS,
+        epoch: int | None = None,
     ) -> None:
         """Move one lamp to its new slot under the zone lock and arm the following boundary."""
         manager = self._manager
-        epoch = self._stop_epoch
+        tick_epoch = self._stop_epoch if epoch is None else epoch
         async with manager._locks[zone_id]:  # noqa: SLF001
+            if self._stop_epoch != tick_epoch or manager.is_closed:
+                return
             own = manager.lamp_scenes.get(ieee)
             if (
                 own is None
@@ -644,20 +681,28 @@ class SmartSceneRunner:
                 return
             try:
                 slot = self.current_window(zone, smart_key, max(dt_util.utcnow(), fire_utc))
-                all_lamps = manager.zone_lamps(zone)
+                all_lamps = manager.zone_lamps(zone, include_unavailable=True)
                 lamp = next((item for item in all_lamps if item.ieee == ieee), None)
                 # a lamp that is off stays off; the next boundary is armed below
                 state = self._hass.states.get(lamp.entity_id) if lamp else None
                 if lamp and (state is None or state.state not in (STATE_OFF, STATE_UNAVAILABLE)):
                     await manager.async_catchup_lamp_locked(
-                        zone, slot.current_slot.scene_key, lamp, all_lamps
+                        zone,
+                        slot.current_slot.scene_key,
+                        lamp,
+                        all_lamps,
+                        transition=transition,
                     )
             except (KeyError, ValueError, HomeAssistantError) as err:
                 _LOGGER.warning(
                     "Own Scene %s on lamp %s could not change slot: %s", smart_key, ieee, err
                 )
             finally:
-                if self._stop_epoch == epoch and manager.lamp_scenes.get(ieee) == own:
+                if (
+                    self._stop_epoch == tick_epoch
+                    and not manager.is_closed
+                    and manager.lamp_scenes.get(ieee) == own
+                ):
                     # a timer that fired early must not arm the same boundary again
                     self.start_lamp(zone, smart_key, ieee, max(dt_util.utcnow(), fire_utc))
 
@@ -675,7 +720,7 @@ class SmartSceneRunner:
             self._unsub_catchups.pop(zone_id, None)
             if self._stop_epoch != epoch or self._generations.get(zone_id) != generation:
                 return
-            self._hass.async_create_task(
+            self._spawn_tick_task(
                 self._async_handle_catchup(zone_id, smart_key, epoch=epoch, generation=generation)
             )
 

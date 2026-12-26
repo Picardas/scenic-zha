@@ -101,7 +101,10 @@ class ZhaSceneTransport:
 
     def _endpoint(self, lamp: Lamp) -> tuple[Any, Any]:
         """Return the ZHA device and zigpy endpoint of a lamp."""
-        devices = _gateway_proxy(self._hass).gateway.devices
+        try:
+            devices = _gateway_proxy(self._hass).gateway.devices
+        except HomeAssistantError as err:
+            raise TransportError(str(err)) from err
         try:
             device = devices[EUI64.convert(lamp.ieee)]
         except KeyError as err:
@@ -124,7 +127,10 @@ class ZhaSceneTransport:
 
     def _zigpy_group(self, group_id: int) -> ZigpyGroup:
         """Return the zigpy group of a ZHA group."""
-        groups = _gateway_proxy(self._hass).gateway.groups
+        try:
+            groups = _gateway_proxy(self._hass).gateway.groups
+        except HomeAssistantError as err:
+            raise TransportError(str(err)) from err
         try:
             return groups[group_id].zigpy_group
         except KeyError as err:
@@ -300,7 +306,11 @@ class ZhaSceneTransport:
         :param xy: Colour as CIE xy when the scene sets a colour.
         :param mireds: Colour temperature in mired when the scene sets a white shade.
         """
-        proxy = _gateway_proxy(self._hass)
+        try:
+            proxy = _gateway_proxy(self._hass)
+        except HomeAssistantError as err:
+            _LOGGER.debug("Skipping assumed state for %s: %s", lamp.entity_id, err)
+            return
         ref = proxy.get_entity_reference(lamp.entity_id)
         raw_light = ref.entity_data.entity if ref is not None else None
         light = raw_light if isinstance(raw_light, Light) else None

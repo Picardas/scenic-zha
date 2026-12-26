@@ -300,6 +300,7 @@ actions:
   - variables:
       active: "{{ eligible }}"
   - action: scenic_zha.activate_scene
+    continue_on_error: true
     target:
       entity_id: "{{ active }}"
     data:
@@ -354,6 +355,7 @@ actions:
                       reason: cancelled
             - stop: Wake-up cancelled
         - action: scenic_zha.activate_scene
+          continue_on_error: true
           target:
             entity_id: "{{ active }}"
           data:
@@ -428,8 +430,8 @@ actions:
       - delay:
           minutes: >-
             {%- set helper = off_after_helper | default('', true) | string | trim -%}
-            {%- set helper_minutes = states(helper) | float(-1) if (helper and '.' in helper) else -1 -%}
-            {{ (helper_minutes | int) if helper_minutes >= 0 else (off_after_minutes | int(60)) }}
+            {%- set has_helper = helper != '' and '.' in helper and is_number(states(helper)) -%}
+            {{ ([states(helper) | float(0), 0] | max | int) if has_helper else (off_after_minutes | int(60)) }}
       - variables:
           auto_off_lights: >-
             {%- set ns = namespace(items=[]) -%}
@@ -446,6 +448,7 @@ actions:
             value_template: "{{ auto_off_lights | length > 0 }}"
         then:
           - action: light.turn_off
+            continue_on_error: true
             target:
               entity_id: "{{ auto_off_lights }}"
             data:

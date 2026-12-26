@@ -318,9 +318,11 @@ async def test_delete_removes_the_scene_from_the_lamps(
         for dimmable in DIMMABLE
     ]
 
-    # the id is free again; a lamp that missed the removal and is not in the new scene gets
-    # the removal at its first recall, so the groupcast cannot recall the old scene on it
+    # the id is free again; a lamp that missed the removal and is not in the new scene stays
+    # untouched because recall unicasts to the scene's dimmable lamps instead of groupcasting
     transport.requests.clear()
+    transport.group_commands.clear()
+    transport.commands.clear()
     hass.states.async_set(HUE_WHITE.entity_id, "unavailable")
     await _capture(hass, loaded, "Morning")
     hass.states.async_set(HUE_WHITE.entity_id, *STATES[HUE_WHITE])
@@ -331,11 +333,9 @@ async def test_delete_removes_the_scene_from_the_lamps(
     assert {
         ieee for ieee, command, _ in transport.requests if command == CMD_ENHANCED_ADD_SCENE
     } == {dimmable.ieee for dimmable in DIMMABLE if dimmable != HUE_WHITE}
-    assert (
-        HUE_WHITE.ieee,
-        CMD_REMOVE_SCENE,
-        remove_scene_payload(GROUP, 0x20),
-    ) in transport.requests
+    assert transport.group_commands == []
+    assert HUE_WHITE.ieee not in {ieee for ieee, _, _ in transport.requests}
+    assert HUE_WHITE.ieee not in {ieee for ieee, _, _, _ in transport.commands}
 
 
 async def test_saved_scenes_get_the_lowest_free_id(

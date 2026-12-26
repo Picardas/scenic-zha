@@ -109,6 +109,7 @@ actions:
         value_template: "{{ on_lights | length > 0 }}"
     then:
       - action: light.turn_off
+        continue_on_error: true
         target:
           entity_id: "{{ on_lights }}"
         data:

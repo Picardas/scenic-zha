@@ -23,7 +23,7 @@ blueprint:
       default: Natural light
       selector:
         state:
-          entity_id: sensor.scenic_zha_scenes
+          entity_id: sensor.scenic_zha_library
           hide_states:
             - unavailable
             - unknown
@@ -57,7 +57,7 @@ blueprint:
       default: Dimmed
       selector:
         state:
-          entity_id: sensor.scenic_zha_scenes
+          entity_id: sensor.scenic_zha_library
           hide_states:
             - unavailable
             - unknown
@@ -159,8 +159,7 @@ blueprint:
                 - label: Auto
                   value: auto
 
-mode: single
-max_exceeded: silent
+mode: restart
 
 triggers:
   - trigger: numeric_state
@@ -184,9 +183,9 @@ variables:
   transition: !input transition
   offset_sec: >-
     {%- set helper = sunset_minutes_helper | default('', true) | string | trim -%}
-    {%- set helper_minutes = (states(helper) | float(-1)) if (helper and '.' in helper) else -1 -%}
-    {%- if helper_minutes >= 0 -%}
-      {{ 0 - helper_minutes * 60 }}
+    {%- set has_helper = helper != '' and '.' in helper and is_number(states(helper)) -%}
+    {%- if has_helper -%}
+      {{ 0 - ([states(helper) | float(0), 0] | max) * 60 }}
     {%- elif sunset_offset is mapping -%}
       {{ (sunset_offset.get('days', 0) | float(0)) * 86400
         + (sunset_offset.get('hours', 0) | float(0)) * 3600
@@ -224,7 +223,7 @@ variables:
     {%- set raw = helper_val if helper_val not in ['', 'unknown', 'unavailable', 'none'] else (late_start_typed | default('', true) | string | trim) -%}
     {%- set time_part = raw.split(' ')[-1] -%}
     {%- set parts = time_part.split(':') -%}
-    {%- if raw in ['unknown', 'unavailable', 'none', ''] or parts | length < 2 or not (parts[0].isdigit() and parts[1].isdigit()) -%}
+    {%- if not (sun_below | bool(false)) or raw in ['unknown', 'unavailable', 'none', ''] or parts | length < 2 or not (parts[0].isdigit() and parts[1].isdigit()) -%}
       false
     {%- else -%}
       {%- set hh = parts[0] | int -%}
@@ -244,8 +243,8 @@ variables:
     {%- endif -%}
   fade_sec: >-
     {%- set helper = fade_in_helper | default('', true) | string | trim -%}
-    {%- set helper_min = (states(helper) | float(-1)) if (helper and '.' in helper) else -1 -%}
-    {%- set eff_min = helper_min if helper_min >= 0 else (fade_in_minutes_typed | float(0)) -%}
+    {%- set has_helper = helper != '' and '.' in helper and is_number(states(helper)) -%}
+    {%- set eff_min = ([states(helper) | float(0), 0] | max) if has_helper else (fade_in_minutes_typed | float(0)) -%}
     {{ ([eff_min * 60, 6553] | min) if eff_min > 0 else 0 }}
   auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'scenic_zha' }}"
   start_event_raw: !input start_event
@@ -305,6 +304,7 @@ actions:
         {%- endfor -%}
         {{ ns.items }}
       off_switches: "{{ switches_list | select('is_state', 'off') | list }}"
+      started_keys: {}
   - if:
       - condition: template
         value_template: "{{ target_zones | length > 0 }}"
@@ -329,6 +329,14 @@ actions:
             data:
               scene: "{{ active_scene }}"
               transition: "{{ transition_sec | float(5) }}"
+      - variables:
+          started_keys: >-
+            {%- set ns = namespace(map={}) -%}
+            {%- for z in target_zones -%}
+              {%- set sk = state_attr(z, 'scene_key') | default('', true) | string -%}
+              {%- set ns.map = dict(ns.map, **{z: sk}) -%}
+            {%- endfor -%}
+            {{ ns.map }}
   - if:
       - condition: template
         value_template: "{{ off_switches | length > 0 }}"
@@ -370,12 +378,17 @@ actions:
       - variables:
           still_fading_zones: >-
             {%- set ns = namespace(items=[]) -%}
+            {%- set keys = started_keys if started_keys is mapping else {} -%}
             {%- set want = active_scene | lower -%}
             {%- for z in target_zones -%}
               {%- set light_id = state_attr(z, 'light_entity_id') -%}
-              {%- set matches = (state_attr(z, 'scene_key') | default('', true) | string | lower) == want
+              {%- set sk = keys.get(z, '') | default('', true) | string -%}
+              {%- set cur_key = state_attr(z, 'scene_key') | default('', true) | string -%}
+              {%- set matches = (cur_key == sk) if sk != '' else (
+                (cur_key | lower) == want
                 or (state_attr(z, 'active_scene') | default('', true) | string | lower) == want
-                or (states(z) | default('', true) | string | lower) == want -%}
+                or (states(z) | default('', true) | string | lower) == want
+              ) -%}
               {%- if light_id is not none and is_state(light_id, 'on') and matches -%}
                 {%- set ns.items = ns.items + [z] -%}
               {%- endif -%}

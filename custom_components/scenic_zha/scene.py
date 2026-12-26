@@ -266,6 +266,8 @@ class ZoneScene(BaseScene):
     @callback
     def _sync_builtin_name(self, zone: ZoneConfig) -> None:
         """Apply or clear a built-in scene's room-local custom name."""
+        if not hasattr(self, "_attr_translation_key"):
+            return
         custom_name = self._manager.zone_custom_name(zone, self._key)
         if custom_name is not None:
             if not hasattr(self, "_attr_name") or self._attr_name != custom_name:

@@ -3760,7 +3760,7 @@ async def test_coming_home_late_start_helper_fallback_and_beats_fade(
     """late_start_helper overrides cutoff, falls back when unavailable, and beats fade-join."""
     activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
     freezer.move_to(datetime(2026, 12, 15, 22, 15, 0, tzinfo=UTC))
-    hass.states.async_set("sun.sun", "above_horizon", {"next_setting": "2026-12-15T22:45:00+00:00"})
+    hass.states.async_set("sun.sun", "below_horizon", {"next_setting": "2026-12-16T21:45:00+00:00"})
     hass.states.async_set("input_datetime.late", "22:00:00")
     hass.states.async_set("zone.home", "0")
     _set_zone(hass, "select.living_scene", "light.living", "living", light_state=STATE_OFF)
@@ -3771,7 +3771,7 @@ async def test_coming_home_late_start_helper_fallback_and_beats_fade(
         {
             "zones": ["select.living_scene"],
             "scene": "relax",
-            "sunset_offset": {"hours": -1, "minutes": 0, "seconds": 0},
+            "sunset_offset": {"hours": 0, "minutes": 0, "seconds": 0},
             "fade_in_minutes": 60,
             "late_night_mode": "scene",
             "late_scene": "dimmed",

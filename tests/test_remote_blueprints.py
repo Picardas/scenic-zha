@@ -92,9 +92,13 @@ async def test_automation_config_is_valid(hass: HomeAssistant, tap_dial: str) ->
     config = await async_validate_config_item(hass, "tap_dial", _tap_dial_automation(tap_dial))
 
     assert config is not None
-    short, double = "remote_button_short_press", "remote_button_double_press"
+    short, double, triple = (
+        "remote_button_short_press",
+        "remote_button_double_press",
+        "remote_button_triple_press",
+    )
     assert [(trigger["type"], trigger["subtype"]) for trigger in config["triggers"]] == [
-        (press, f"button_{n}") for n in (1, 2, 3, 4) for press in (short, double)
+        (press, f"button_{n}") for n in (1, 2, 3, 4) for press in (short, double, triple)
     ]
 
 
@@ -160,6 +164,11 @@ async def test_button_press(
             "remote_button_double_press",
             "button_4",
             [("activate", {"entity_id": [TAP_DIAL_SCENES["button_4"]], "brightness": 64})],
+        ),
+        (
+            "remote_button_triple_press",
+            "button_2",
+            [("activate", {"entity_id": [TAP_DIAL_SCENES["button_2"]]})],
         ),
     ],
 )
@@ -568,3 +577,29 @@ async def test_hue_dimmer_blueprint_skips_off_option_when_cycling(hass: HomeAssi
     await _fire_dimmer(hass, "on_short_release")
     assert calls["activate_scene"][-1].data[ATTR_SCENE] == DIMMER_OPTIONS[0]
     assert all(c.data[ATTR_SCENE] != STATE_OFF for c in calls["activate_scene"])
+
+
+async def test_hue_dimmer_blueprint_cycle_button_turn_off(hass: HomeAssistant) -> None:
+    """cycle_button=turn_off cycles on Off / Hue presses and ignores On presses."""
+    calls = await _setup_dimmer_automation(hass, {"cycle_button": "turn_off"})
+    hass.states.async_set(DIMMER_LIGHT, STATE_ON, {ATTR_BRIGHTNESS: 120})
+    hass.states.async_set(
+        DIMMER_SELECT,
+        "Natural light",
+        {"options": DIMMER_OPTIONS, "light_entity_id": DIMMER_LIGHT},
+    )
+
+    await _fire_dimmer(hass, "on_short_release")
+    assert calls["activate_scene"] == []
+
+    await _fire_dimmer(hass, "off_short_release")
+    assert calls["activate_scene"][-1].data == {
+        ATTR_ENTITY_ID: [DIMMER_SELECT],
+        ATTR_SCENE: "Nature's colours",
+    }
+
+    await _fire_dimmer(hass, "off_long_release")
+    assert calls["activate_scene"][-1].data == {
+        ATTR_ENTITY_ID: [DIMMER_SELECT],
+        ATTR_SCENE: "Natural light",
+    }

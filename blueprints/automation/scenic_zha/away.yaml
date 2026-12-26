@@ -28,7 +28,7 @@ blueprint:
           default: Natural light
           selector:
             state:
-              entity_id: sensor.scenic_zha_scenes
+              entity_id: sensor.scenic_zha_library
               hide_states:
                 - unavailable
                 - unknown
@@ -353,17 +353,19 @@ actions:
                     - variables:
                         prev_lights: "{{ currently_on | map('state_attr', 'light_entity_id') | list }}"
                     - action: light.turn_off
+                      continue_on_error: true
                       target:
                         entity_id: "{{ prev_lights }}"
                       data:
                         transition: 2
             - conditions:
                 - condition: template
-                  value_template: "{{ currently_on | length > 0 }}"
+                  value_template: "{{ currently_on | length > 0 and not (away_zones_list | length == 1 and currently_on | length == 1) }}"
               sequence:
                 - variables:
                     prev_lights: "{{ currently_on | map('state_attr', 'light_entity_id') | list }}"
                 - action: light.turn_off
+                  continue_on_error: true
                   target:
                     entity_id: "{{ prev_lights }}"
                   data:
@@ -384,24 +386,49 @@ actions:
                       id: returned
                       entity_id: !input presence_entity
                       above: 0
+                    # Negated form of &evening_window so moving stop_time_helper past now() stops immediately.
                     - trigger: template
                       id: stop_time
                       value_template: >-
+                        {%- set now_dt = now() -%}
+                        {%- set next_set = state_attr('sun.sun', 'next_setting') -%}
                         {%- set helper = stop_time_helper | default('', true) | string | trim -%}
                         {%- set helper_val = (states(helper) | string | trim) if (helper and '.' in helper) else '' -%}
-                        {%- set raw = helper_val if helper_val not in ['', 'unknown', 'unavailable', 'none'] else (stop_time | default('', true) | string | trim) -%}
-                        {%- set time_part = raw.split(' ')[-1] -%}
-                        {%- set parts = time_part.split(':') -%}
-                        {%- if raw in ['unknown', 'unavailable', 'none', ''] or parts | length < 2 or not (parts[0].isdigit() and parts[1].isdigit()) -%}
-                          false
+                        {%- set bed_raw = helper_val if helper_val not in ['', 'unknown', 'unavailable', 'none'] else (stop_time | default('', true) | string | trim) -%}
+                        {%- set bed_time_part = bed_raw.split(' ')[-1] -%}
+                        {%- set bed_parts = bed_time_part.split(':') -%}
+                        {%- if next_set is none or bed_raw in ['unknown', 'unavailable', 'none', ''] or bed_parts | length < 2 or not (bed_parts[0].isdigit() and bed_parts[1].isdigit()) -%}
+                          true
                         {%- else -%}
-                          {%- set hh = parts[0] | int -%}
-                          {%- set mm = parts[1] | int -%}
-                          {%- if hh < 0 or hh > 23 or mm < 0 or mm > 59 -%}
-                            false
+                          {%- set bhh = bed_parts[0] | int -%}
+                          {%- set bmm = bed_parts[1] | int -%}
+                          {%- if bhh < 0 or bhh > 23 or bmm < 0 or bmm > 59 -%}
+                            true
                           {%- else -%}
-                            {{ (as_timestamp(now().replace(second=0, microsecond=0)) | int)
-                               == (as_timestamp(today_at('%02d:%02d' | format(hh, mm))) | int) }}
+                            {%- set bed_hhmm = '%02d:%02d' | format(bhh, bmm) -%}
+                            {%- set next_set_dt = as_datetime(next_set) -%}
+                            {%- set set_local = next_set_dt | as_local -%}
+                            {%- set today_sunset_ts = as_timestamp(next_set_dt)
+                              if set_local.date() == now_dt.date()
+                              else (as_timestamp(next_set_dt) - 86400) -%}
+                            {%- if sunset_offset is mapping -%}
+                              {%- set offset_sec = (sunset_offset.get('days', 0) | float(0)) * 86400
+                                + (sunset_offset.get('hours', 0) | float(0)) * 3600
+                                + (sunset_offset.get('minutes', 0) | float(0)) * 60
+                                + (sunset_offset.get('seconds', 0) | float(0))
+                                + (sunset_offset.get('milliseconds', 0) | float(0)) / 1000 -%}
+                            {%- else -%}
+                              {%- set offset_td = as_timedelta(sunset_offset | string) or timedelta(0) -%}
+                              {%- set offset_sec = offset_td.days * 86400 + offset_td.seconds + offset_td.microseconds / 1000000 -%}
+                            {%- endif -%}
+                            {%- set start_ts = today_sunset_ts + offset_sec - (5 if set_local.date() == now_dt.date() else 300) -%}
+                            {%- set bed_ts = as_timestamp(today_at(bed_hhmm)) -%}
+                            {%- set now_ts = as_timestamp(now_dt) -%}
+                            {%- if bhh < 5 -%}
+                              {{ not (now_ts >= start_ts or now_ts < bed_ts) }}
+                            {%- else -%}
+                              {{ not (now_ts >= start_ts and now_ts < bed_ts) }}
+                            {%- endif -%}
                           {%- endif -%}
                         {%- endif -%}
                   timeout:
@@ -438,6 +465,7 @@ actions:
             value_template: "{{ on_away_lights | length > 0 }}"
         then:
           - action: light.turn_off
+            continue_on_error: true
             target:
               entity_id: "{{ on_away_lights }}"
             data:

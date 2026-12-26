@@ -70,7 +70,7 @@ blueprint:
       default: Nightlight
       selector:
         state:
-          entity_id: sensor.scenic_zha_scenes
+          entity_id: sensor.scenic_zha_library
           hide_states:
             - unavailable
             - unknown
@@ -319,6 +319,7 @@ actions:
           {%- endfor -%}
         {%- endif -%}
         {{ ns.items }}
+      started_keys: {}
   - event: scenic_zha_routine
     event_data:
       routine: bedtime
@@ -344,6 +345,7 @@ actions:
         value_template: "{{ on_lights | length > 0 }}"
     then:
       - action: light.turn_off
+        continue_on_error: true
         target:
           entity_id: "{{ on_lights }}"
         data:
@@ -361,6 +363,14 @@ actions:
         data:
           scene: "{{ req_nl_scene }}"
           transition: 5
+      - variables:
+          started_keys: >-
+            {%- set ns = namespace(map={}) -%}
+            {%- for z in active_nl -%}
+              {%- set sk = state_attr(z, 'scene_key') | default('', true) | string -%}
+              {%- set ns.map = dict(ns.map, **{z: sk}) -%}
+            {%- endfor -%}
+            {{ ns.map }}
   - if:
       - condition: template
         value_template: "{{ fade_minutes | int(15) > 0 }}"
@@ -395,8 +405,8 @@ actions:
       - variables:
           nightlight_wait_minutes: >-
             {%- set helper = nightlight_minutes_helper | default('', true) | string | trim -%}
-            {%- set helper_val = (states(helper) | float(-1)) if (helper and '.' in helper) else -1 -%}
-            {{ (helper_val | int) if helper_val >= 0 else (nightlight_minutes_typed | int(30)) }}
+            {%- set has_helper = helper != '' and '.' in helper and is_number(states(helper)) -%}
+            {{ ([states(helper) | float(0), 0] | max | int) if has_helper else (nightlight_minutes_typed | int(30)) }}
       - if:
           - condition: template
             value_template: "{{ nightlight_wait_minutes | int(30) > 0 }}"
@@ -406,11 +416,16 @@ actions:
       - variables:
           still_nl_lights: >-
             {%- set ns = namespace(items=[]) -%}
+            {%- set keys = started_keys if started_keys is mapping else {} -%}
+            {%- set want = req_nl_scene | lower -%}
             {%- for z in active_nl -%}
               {%- set light_id = state_attr(z, 'light_entity_id') -%}
-              {%- set want = req_nl_scene | lower -%}
-              {%- set nl_match = (state_attr(z, 'scene_key') | default('', true) | string | lower) == want
-                or (state_attr(z, 'active_scene') | default('', true) | string | lower) == want -%}
+              {%- set sk = keys.get(z, '') | default('', true) | string -%}
+              {%- set cur_key = state_attr(z, 'scene_key') | default('', true) | string -%}
+              {%- set nl_match = (cur_key == sk) if sk != '' else (
+                (cur_key | lower) == want
+                or (state_attr(z, 'active_scene') | default('', true) | string | lower) == want
+              ) -%}
               {%- if light_id is not none and is_state(light_id, 'on') and nl_match -%}
                 {%- set ns.items = ns.items + [light_id] -%}
               {%- endif -%}
@@ -421,6 +436,7 @@ actions:
             value_template: "{{ still_nl_lights | length > 0 }}"
         then:
           - action: light.turn_off
+            continue_on_error: true
             target:
               entity_id: "{{ still_nl_lights }}"
             data:

@@ -96,10 +96,8 @@ blueprint:
           unit_of_measurement: seconds
           mode: box
 
-# a press waits for the previous start, so the last press decides the scene
-mode: queued
-max: 10
-max_exceeded: silent
+# a new press cancels any previous pending start, so the last press decides the scene
+mode: restart
 
 triggers:
   # the quirk reports quick repeated taps as one multi-press event instead of short presses
@@ -124,6 +122,15 @@ triggers:
   - trigger: device
     domain: zha
     device_id: !input tap_dial
+    type: remote_button_triple_press
+    subtype: button_1
+    id: button_1
+    variables:
+      scene: !input button_1_scene
+      brightness: !input button_1_brightness
+  - trigger: device
+    domain: zha
+    device_id: !input tap_dial
     type: remote_button_short_press
     subtype: button_2
     id: button_2
@@ -134,6 +141,15 @@ triggers:
     domain: zha
     device_id: !input tap_dial
     type: remote_button_double_press
+    subtype: button_2
+    id: button_2
+    variables:
+      scene: !input button_2_scene
+      brightness: !input button_2_brightness
+  - trigger: device
+    domain: zha
+    device_id: !input tap_dial
+    type: remote_button_triple_press
     subtype: button_2
     id: button_2
     variables:
@@ -152,6 +168,15 @@ triggers:
     domain: zha
     device_id: !input tap_dial
     type: remote_button_double_press
+    subtype: button_3
+    id: button_3
+    variables:
+      scene: !input button_3_scene
+      brightness: !input button_3_brightness
+  - trigger: device
+    domain: zha
+    device_id: !input tap_dial
+    type: remote_button_triple_press
     subtype: button_3
     id: button_3
     variables:
@@ -170,6 +195,15 @@ triggers:
     domain: zha
     device_id: !input tap_dial
     type: remote_button_double_press
+    subtype: button_4
+    id: button_4
+    variables:
+      scene: !input button_4_scene
+      brightness: !input button_4_brightness
+  - trigger: device
+    domain: zha
+    device_id: !input tap_dial
+    type: remote_button_triple_press
     subtype: button_4
     id: button_4
     variables:
@@ -185,6 +219,7 @@ conditions:
 
 actions:
   - action: scenic_zha.activate
+    continue_on_error: true
     target:
       entity_id: "{{ scene }}"
     data: >-

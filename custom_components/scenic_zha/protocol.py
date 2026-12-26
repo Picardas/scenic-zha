@@ -375,8 +375,10 @@ def hue_recall_payload(
 
 def pack_palette_xy(x: float, y: float) -> bytes:
     """Return a palette colour in the 3-byte, 12 bits per axis encoding."""
-    qx = min(0xFFF, int(x * 0xFFF / _PALETTE_MAX_X))
-    qy = min(0xFFF, int(y * 0xFFF / _PALETTE_MAX_Y))
+    cx = max(0.0, min(1.0, x))
+    cy = max(0.0, min(1.0, y))
+    qx = min(0xFFF, int(cx * 0xFFF / _PALETTE_MAX_X))
+    qy = min(0xFFF, int(cy * 0xFFF / _PALETTE_MAX_Y))
     return bytes([qx & 0xFF, ((qx >> 8) & 0x0F) | ((qy & 0x0F) << 4), (qy >> 4) & 0xFF])
 
 
@@ -555,12 +557,16 @@ def _scene_ref(group_id: int, scene_id: int) -> bytes:
 
 def _effect_xy(xy: tuple[float, float]) -> tuple[int, int]:
     """Return CIE xy scaled to 0xFFFF as captured on the Hue effects cluster (`0xFC03`)."""
-    return min(0xFFFF, round(xy[0] * 0xFFFF)), min(0xFFFF, round(xy[1] * 0xFFFF))
+    return min(0xFFFF, round(max(0.0, min(1.0, xy[0])) * 0xFFFF)), min(
+        0xFFFF, round(max(0.0, min(1.0, xy[1])) * 0xFFFF)
+    )
 
 
 def _zcl_xy(xy: tuple[float, float]) -> tuple[int, int]:
     """Return CIE xy as ZCL CurrentX and CurrentY."""
-    return min(_ZCL_MAX_XY, round(xy[0] * 65536)), min(_ZCL_MAX_XY, round(xy[1] * 65536))
+    return min(_ZCL_MAX_XY, round(max(0.0, min(1.0, xy[0])) * 65536)), min(
+        _ZCL_MAX_XY, round(max(0.0, min(1.0, xy[1])) * 65536)
+    )
 
 
 def _color_block(colors: Sequence[tuple[float, float]], *, style: int) -> bytes:

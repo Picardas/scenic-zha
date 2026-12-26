@@ -399,3 +399,11 @@ def test_hue_stop_effect_payload_and_frame() -> None:
         disable_default_response=True,
     )
     assert frame == bytes.fromhex("150b101200200000")
+
+
+def test_xy_packing_clamps_out_of_range_floats() -> None:
+    assert pack_palette_xy(-0.5, 1.5) == pack_palette_xy(0.0, 1.0)
+    assert SceneContent.from_xy((-0.2, 1.4), 100) == SceneContent.from_xy((0.0, 1.0), 100)
+    assert hue_effect_payload(EFFECT_CANDLE, xy=(-0.1, 1.2)) == hue_effect_payload(
+        EFFECT_CANDLE, xy=(0.0, 1.0)
+    )

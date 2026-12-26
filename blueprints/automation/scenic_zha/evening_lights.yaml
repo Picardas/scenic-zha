@@ -22,7 +22,7 @@ blueprint:
       default: Natural light
       selector:
         state:
-          entity_id: sensor.scenic_zha_scenes
+          entity_id: sensor.scenic_zha_library
           hide_states:
             - unavailable
             - unknown
@@ -134,7 +134,8 @@ triggers:
     id: sunset_helper
     value_template: >-
       {%- set helper = sunset_minutes_helper | default('', true) | string | trim -%}
-      {%- set minutes = (states(helper) | float(-1)) if (helper and '.' in helper) else -1 -%}
+      {%- set has_helper = helper != '' and '.' in helper and is_number(states(helper)) -%}
+      {%- set minutes = ([states(helper) | float(0), 0] | max) if has_helper else -1 -%}
       {%- set next_set = state_attr('sun.sun', 'next_setting') -%}
       {%- if minutes <= 0 or next_set is none -%}
         false
@@ -150,15 +151,16 @@ variables:
   sunset_minutes_helper: !input sunset_minutes_helper
   helper_minutes: >-
     {%- set helper = sunset_minutes_helper | default('', true) | string | trim -%}
-    {{ (states(helper) | float(-1)) if (helper and '.' in helper) else -1 }}
+    {%- set has_helper = helper != '' and '.' in helper and is_number(states(helper)) -%}
+    {{ ([states(helper) | float(0), 0] | max) if has_helper else -1 }}
   only_when_home: !input only_when_home
   presence_entity: !input presence_entity
   transition_typed: !input transition
   fade_in_helper: !input fade_in_helper
   transition: >-
     {%- set helper = fade_in_helper | default('', true) | string | trim -%}
-    {%- set minutes = (states(helper) | float(-1)) if (helper and '.' in helper) else -1 -%}
-    {{ ([minutes * 60, 6553] | min) if minutes >= 0 else transition_typed }}
+    {%- set has_helper = helper != '' and '.' in helper and is_number(states(helper)) -%}
+    {{ ([[states(helper) | float(0), 0] | max * 60, 6553] | min) if has_helper else transition_typed }}
   auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'scenic_zha' }}"
   start_event_raw: !input start_event
   start_event_name: >-
@@ -169,10 +171,9 @@ conditions:
   - condition: template
     value_template: >-
       {%- set trig = trigger.id if trigger is defined and trigger.id is defined else 'manual' -%}
-      {%- set last = this.attributes.last_triggered -%}
       {{ (helper_minutes < 0) if trig == 'sunset'
          else (helper_minutes == 0) if trig == 'sunset_zero'
-         else (helper_minutes > 0 and (last is none or (now() - last).total_seconds() > 120)) if trig == 'sunset_helper'
+         else (helper_minutes > 0) if trig == 'sunset_helper'
          else true }}
   - condition: template
     value_template: >-

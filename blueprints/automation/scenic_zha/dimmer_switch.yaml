@@ -29,6 +29,20 @@ blueprint:
           filter:
             - integration: scenic_zha
               domain: select
+    cycle_button:
+      name: Scene cycle button
+      description: >-
+        On (default) for RWL020/RWL021 or an unbound RWL022. Choose the Off / Hue button when an
+        RWL022 is bound to a ZHA group and its On button toggles the group.
+      default: turn_on
+      selector:
+        select:
+          mode: dropdown
+          options:
+            - label: On button
+              value: turn_on
+            - label: Off / Hue button (bound RWL022)
+              value: turn_off
     scene_1:
       name: 1st press (optional)
       description: >-
@@ -162,6 +176,7 @@ triggers:
     subtype: turn_on
     id: cycle
     variables:
+      button: turn_on
       step_count: 1
   - trigger: device
     domain: zha
@@ -170,6 +185,7 @@ triggers:
     subtype: turn_on
     id: cycle
     variables:
+      button: turn_on
       step_count: 2
   - trigger: device
     domain: zha
@@ -178,6 +194,7 @@ triggers:
     subtype: turn_on
     id: cycle
     variables:
+      button: turn_on
       step_count: 3
   - trigger: device
     domain: zha
@@ -186,6 +203,7 @@ triggers:
     subtype: turn_on
     id: cycle
     variables:
+      button: turn_on
       step_count: 4
   - trigger: device
     domain: zha
@@ -194,6 +212,7 @@ triggers:
     subtype: turn_on
     id: cycle
     variables:
+      button: turn_on
       step_count: 5
   - trigger: device
     domain: zha
@@ -201,9 +220,65 @@ triggers:
     type: remote_button_long_release
     subtype: turn_on
     id: first_scene
+    variables:
+      button: turn_on
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_short_release
+    subtype: turn_off
+    id: cycle
+    variables:
+      button: turn_off
+      step_count: 1
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_double_press
+    subtype: turn_off
+    id: cycle
+    variables:
+      button: turn_off
+      step_count: 2
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_triple_press
+    subtype: turn_off
+    id: cycle
+    variables:
+      button: turn_off
+      step_count: 3
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_quadruple_press
+    subtype: turn_off
+    id: cycle
+    variables:
+      button: turn_off
+      step_count: 4
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_quintuple_press
+    subtype: turn_off
+    id: cycle
+    variables:
+      button: turn_off
+      step_count: 5
+  - trigger: device
+    domain: zha
+    device_id: !input dimmer
+    type: remote_button_long_release
+    subtype: turn_off
+    id: first_scene
+    variables:
+      button: turn_off
 
 variables:
   scene_select: !input scene_select
+  cycle_button: !input cycle_button
   scene_1: !input scene_1
   scene_2: !input scene_2
   scene_3: !input scene_3
@@ -214,6 +289,10 @@ variables:
   scene_8: !input scene_8
   scene_9: !input scene_9
   scene_10: !input scene_10
+
+conditions:
+  - condition: template
+    value_template: "{{ (button | default('turn_on', true)) == (cycle_button | default('turn_on', true)) }}"
 
 actions:
   - variables:
@@ -245,6 +324,7 @@ actions:
             value_template: "{{ chosen_scenes | length > 0 }}"
         sequence:
           - action: scenic_zha.activate_scene
+            continue_on_error: true
             target:
               entity_id: "{{ scene_select }}"
             data:
@@ -279,6 +359,7 @@ actions:
             value_template: "{{ chosen_scenes | length > 0 }}"
         sequence:
           - action: scenic_zha.activate_scene
+            continue_on_error: true
             target:
               entity_id: "{{ scene_select }}"
             data:

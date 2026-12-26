@@ -1047,7 +1047,9 @@ def _resolve_zone_scene_name(
     if (
         scene_key in zone.offered_keys
         and name != current_label
-        and _refuse_in_use(connection, msg, manager, scene_key, zone.zone_id, check_routines=True)
+        and _refuse_in_use(
+            connection, msg, manager, scene_key, zone.zone_id, check_routines=True, for_rename=True
+        )
     ):
         return False, None
     if (
@@ -2109,9 +2111,13 @@ async def websocket_delete_captured_scene(
         return
     if _refuse_in_use(connection, msg, manager, scene_key):
         return
-    await manager.async_delete_captured_scene(
-        zone.zone_id, scene_key, context=connection.context(msg)
-    )
+    try:
+        await manager.async_delete_captured_scene(
+            zone.zone_id, scene_key, context=connection.context(msg)
+        )
+    except KeyError:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
+        return
     connection.send_result(msg["id"])
 
 
@@ -2142,7 +2148,7 @@ def _refuse_save(
         existing is not None
         and existing.name != name
         and key is not None
-        and _refuse_in_use(connection, msg, manager, key)
+        and _refuse_in_use(connection, msg, manager, key, for_rename=True)
     )
 
 
@@ -2156,6 +2162,7 @@ def _refuse_in_use(
     *,
     check_routines: bool = False,
     custom_name_only: bool = False,
+    for_rename: bool = False,
 ) -> bool:
     """Reply that a switch or routine uses scene `key` and return True, or return False."""
     if not (
@@ -2166,6 +2173,7 @@ def _refuse_in_use(
             zone_id=zone_id,
             check_routines=check_routines,
             custom_name_only=custom_name_only,
+            for_rename=for_rename,
         )
     ):
         return False

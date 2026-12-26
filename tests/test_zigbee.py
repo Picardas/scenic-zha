@@ -531,6 +531,15 @@ async def test_listen_device_announces_noop_when_zha_not_ready(hass: HomeAssista
     assert announced == []
 
 
+async def test_transport_translates_zha_not_ready_to_transport_error(hass: HomeAssistant) -> None:
+    transport = ZhaSceneTransport(hass)
+    with patch(f"{INTEGRATION}.zigbee.get_zha_gateway_proxy", side_effect=ValueError("not ready")):
+        with pytest.raises(TransportError):
+            await transport.async_read_features(lamp(1))
+        with pytest.raises(TransportError):
+            await transport.async_start_dynamic(GROUP, b"\x00")
+
+
 async def test_find_rooms(hass: HomeAssistant, entity_registry: er.EntityRegistry) -> None:
     # lamps 1 to 4 are A to D; the plug is a member of Living without a light
     devices = {

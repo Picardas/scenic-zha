@@ -72,7 +72,7 @@ from homeassistant.util.color import color_temperature_kelvin_to_mired
 
 from .engine import SCENE_TRANSITION, ActivationOutcome, LampTarget, TransportError
 from .models import Lamp, LampKind, ZoneConfig
-from .protocol import MAX_LEVEL, StaticSceneContent, nearest_planckian_mireds
+from .protocol import MAX_LEVEL, StaticSceneContent, nearest_planckian_mireds, planckian_xy
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -270,19 +270,37 @@ class ZoneStateTracker:
         :param nested: Zones inside the zone that show the start too; the start is ignored on
             those not in flight for a start of their own.
         """
+        if prev := self._nested_flights.pop(zone_id, None):
+            prev_context, prev_marked = prev
+            for other in prev_marked:
+                if self._in_flight.get(other) == prev_context:
+                    self._in_flight.pop(other, None)
         self._in_flight[zone_id] = context_id
         marked = [other for other in nested if other not in self._in_flight]
         self._in_flight.update(dict.fromkeys(marked, context_id))
         self._nested_flights[zone_id] = (context_id, marked)
 
     @callback
-    def end_activation(self, zone_id: str) -> None:
-        """End a start on a zone, whether or not it worked."""
-        self._in_flight.pop(zone_id, None)
-        context_id, marked = self._nested_flights.pop(zone_id, ("", []))
-        for other in marked:
-            if self._in_flight.get(other) == context_id:
-                del self._in_flight[other]
+    def end_activation(self, zone_id: str, context_id: str | None = None) -> list[str]:
+        """
+        End a start on a zone, whether or not it worked.
+
+        Returns the zone ids (including `zone_id` and any nested zones) whose in-flight
+        marker was cleared.
+        """
+        unmarked: list[str] = []
+        if (
+            context_id is None or self._in_flight.get(zone_id) == context_id
+        ) and self._in_flight.pop(zone_id, None) is not None:
+            unmarked.append(zone_id)
+        nested = self._nested_flights.get(zone_id)
+        if nested is not None and (context_id is None or nested[0] == context_id):
+            nested_ctx, marked = self._nested_flights.pop(zone_id)
+            for other in marked:
+                if self._in_flight.get(other) == nested_ctx:
+                    del self._in_flight[other]
+                    unmarked.append(other)
+        return unmarked
 
     @callback
     def check_zone_off(self, zone_id: str) -> None:
@@ -349,7 +367,8 @@ class ZoneStateTracker:
             if other_id != zone_id and other_id not in keep and other.tracked_entities & tracked:
                 self._invalidate(other_id, context)
         self.clear_zone(zone_id)
-        self._in_flight.pop(zone_id, None)
+        if self._in_flight.get(zone_id) == context.id:
+            self._in_flight.pop(zone_id, None)
         expected = expected_lamps(lamps, outcome)
         seconds = (
             transition if transition is not None else SCENE_TRANSITION / 10
@@ -546,8 +565,11 @@ def _static_color(lamp: Lamp, content: StaticSceneContent) -> ExpectedColor | No
                 mireds=nearest_planckian_mireds(content.xy, lamp.min_mireds, lamp.max_mireds)
             )
         return ExpectedColor(xy=content.xy)
-    if content.mireds is not None and lamp.max_mireds is not None:
-        return ExpectedColor(mireds=_clamped_mireds(lamp, content.mireds))
+    if content.mireds is not None:
+        if lamp.max_mireds is not None:
+            return ExpectedColor(mireds=_clamped_mireds(lamp, content.mireds))
+        if lamp.kind in (LampKind.DYNAMIC, LampKind.COLOR):
+            return ExpectedColor(xy=planckian_xy(content.mireds))
     return None
 
 
@@ -600,12 +622,15 @@ def _fade_poll_interval(transition: float) -> float:
 
 def _update_lamp_stall(lamp_state: _FadeLampState, level: int, total_intervals: float) -> bool:
     """Update stall tracking for one reading; return True when the lamp should be dropped."""
+    if lamp_state.initial_level is None:
+        lamp_state.initial_level = level
     if lamp_state.last_level is not None and level == lamp_state.last_level:
         if level == lamp_state.target_level:
             return True
         lamp_state.stall_count += 1
         return (
-            lamp_state.target_level / total_intervals >= FADE_POLL_MIN_STALL_STEP
+            abs(lamp_state.target_level - lamp_state.initial_level) / total_intervals
+            >= FADE_POLL_MIN_STALL_STEP
             and lamp_state.stall_count >= FADE_POLL_MAX_STALLS
         )
     lamp_state.last_level = level
@@ -619,6 +644,7 @@ class _FadeLampState:
 
     lamp: Lamp
     target_level: int
+    initial_level: int | None = None
     last_level: int | None = None
     stall_count: int = 0
 
@@ -765,15 +791,19 @@ class FadePoller:
     async def _async_poll_session(self, session: _FadeSession) -> None:
         """Read each remaining lamp in `session` sequentially, then advance or finish."""
         is_final = session.step_index == len(session.offsets) - 1
-        for lamp_state in list(session.lamps.values()):
-            await self._async_poll_lamp(session, lamp_state, is_final=is_final)
-        if self._sessions.get(session.zone_id) is session:
-            session.poll_task = None
-            if not session.lamps or is_final:
-                self.stop_zone(session.zone_id)
-            else:
-                session.step_index += 1
-                self._schedule_next(session)
+        completed = False
+        try:
+            for lamp_state in list(session.lamps.values()):
+                await self._async_poll_lamp(session, lamp_state, is_final=is_final)
+            completed = True
+        finally:
+            if self._sessions.get(session.zone_id) is session:
+                session.poll_task = None
+                if not completed or not session.lamps or is_final:
+                    self.stop_zone(session.zone_id)
+                else:
+                    session.step_index += 1
+                    self._schedule_next(session)
 
     async def _async_poll_lamp(
         self, session: _FadeSession, lamp_state: _FadeLampState, *, is_final: bool

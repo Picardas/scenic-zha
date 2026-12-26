@@ -1086,3 +1086,46 @@ async def test_single_lamp_engine_recall_on_off_non_signify_and_brightness() -> 
     ]
     assert transport.assumed[OTHER.ieee] == 90
     assert transport.assumed_colors[OTHER.ieee] == (None, content.mireds)
+
+
+async def test_eviction_loops_and_release_preserves_unremoved_lamps() -> None:
+    transport, cache, engine = make_engine()
+    # lamp(1) stores palette a (0x80), lamp(2) stores palette b (0x81), lamp(3) also holds b
+    await engine.async_start(OTHER_ZONE, palette("custom:a"), [(lamp(1), CONTENT_A)], speed=0.5)
+    await engine.async_start(
+        OTHER_ZONE, palette("custom:b"), [(lamp(2), CONTENT_A), (lamp(3), CONTENT_A)], speed=0.5
+    )
+    transport.requests.clear()
+
+    # both lamps report full until their own victim is evicted (CMD_REMOVE_SCENE consumes an answer)
+    transport.answers[lamp(1).ieee] = [
+        STATUS_INSUFFICIENT_SPACE,
+        STATUS_SUCCESS,  # CMD_REMOVE_SCENE for custom:a
+        STATUS_SUCCESS,  # retry ADD succeeds
+    ]
+    transport.answers[lamp(2).ieee] = [
+        STATUS_INSUFFICIENT_SPACE,
+        STATUS_SUCCESS,  # CMD_REMOVE_SCENE for custom:a
+        STATUS_INSUFFICIENT_SPACE,  # retry ADD still full until custom:b is evicted
+        STATUS_SUCCESS,  # CMD_REMOVE_SCENE for custom:b
+        STATUS_SUCCESS,  # second retry ADD succeeds
+    ]
+    failed = await engine.async_start(
+        ZONE, palette("custom:c"), [(lamp(1), CONTENT_B), (lamp(2), CONTENT_B)], speed=0.5
+    )
+    assert failed == []
+    assert cache.slot(OTHER_ZONE.zone_id, "custom:a") is None
+    assert cache.slot(OTHER_ZONE.zone_id, "custom:b") is None
+    # lamp(3) was not in ZONE, so its cached scene entry for 0x81 was not dropped
+    assert cache.stored(lamp(1).ieee, 0, 0x80) is None
+    assert cache.stored(lamp(2).ieee, 0, 0x81) is None
+    assert cache.stored(lamp(3).ieee, 0, 0x81) == CONTENT_A
+
+    # empty lamps list sends nothing to the group
+    transport.group_commands.clear()
+    transport.groupcasts.clear()
+    await engine._async_send(
+        ZONE, [], recall_scene_payload(GROUP, 1), command=(CLUSTER_SCENES, CMD_RECALL_SCENE)
+    )
+    assert transport.group_commands == []
+    assert transport.groupcasts == []

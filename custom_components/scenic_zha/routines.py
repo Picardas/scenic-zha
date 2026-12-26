@@ -76,7 +76,7 @@ _TEMPLATE_HELPER_ID: Final = re.compile(
 _ZONE_REF_ENTITY_ID: Final = re.compile(r"(?<![a-z0-9_.])(?:light|scene|select|switch)\.[a-z0-9_]+")
 
 
-@functools.cache
+@functools.lru_cache(maxsize=8)
 def _warn_automations_changed(error: str) -> None:
     """Log once per error that Home Assistant's automations changed under Scenic-ZHA."""
     _LOGGER.warning(
@@ -100,7 +100,7 @@ def _automation_configs(hass: HomeAssistant) -> Iterator[tuple[Entity, Any, Mapp
             blueprint, raw_config = entity.referenced_blueprint, entity.raw_config
         except AttributeError as err:
             _warn_automations_changed(str(err))
-            return
+            continue
         if isinstance(raw_config, Mapping):
             yield entity, blueprint, raw_config
 
@@ -431,6 +431,8 @@ def collect_switches(hass: HomeAssistant, manager: ScenicZhaManager) -> list[Swi
                 scene = variables.get("scene") if isinstance(variables, Mapping) else None
                 buttons[button] = _scene_of_entity(entities, manager, scene)
         zone_ids = tuple(dict.fromkeys(ref[0] for ref in buttons.values() if ref is not None))
+        if not zone_ids:
+            continue
         switches.append(Switch(entity_id, name, kind, zone_ids, tuple(buttons.values())))
     return switches
 
@@ -442,6 +444,7 @@ def _scene_of_entity(
     if (
         not isinstance(scene_entity_id, str)
         or (entry := entities.async_get(scene_entity_id)) is None
+        or entry.domain != "scene"
         or entry.platform != DOMAIN
     ):
         return None
@@ -741,7 +744,7 @@ def _iter_routine_scenes(
             for select_id in _extract_zone_selects(variables, (spec[0],))
             if (zone := select_to_zone.get(select_id)) is not None
         ]
-        if scene_names := _routine_scene_names(blueprint, variables):
+        if zones and (scene_names := _routine_scene_names(blueprint, variables)):
             yield display_name(hass, entity_id), zones, scene_names
 
 
@@ -755,14 +758,13 @@ def _routine_matches_key(
     custom_name_only: bool,
 ) -> bool:
     """Return whether a routine's scene names match `key` for the given zone filter."""
+    if not zones:
+        return False
     if zone_id is None:
-        candidate_zones: list[ZoneConfig | None] = list(zones) if zones else [None]
         return any(
-            manager.resolve_scene_key(zone, scene) == key
-            for scene in scene_names
-            for zone in candidate_zones
+            manager.resolve_scene_key(zone, scene) == key for scene in scene_names for zone in zones
         )
-    if zones and not any(zone.zone_id == zone_id for zone in zones):
+    if not any(zone.zone_id == zone_id for zone in zones):
         return False
     target_zone = manager.zones.get(zone_id)
     if custom_name_only:
@@ -782,6 +784,7 @@ def scene_users(
     zone_id: str | None = None,
     check_routines: bool = False,
     custom_name_only: bool = False,
+    for_rename: bool = False,
 ) -> list[str]:
     """
     Return the names of the automations that use scene `key`.
@@ -789,12 +792,14 @@ def scene_users(
     With `zone_id` only switches that start it in that room count unless `check_routines` is
     set, in which case routines targeting that room (or all rooms when untargeted) are also
     checked. When `custom_name_only` is set alongside `check_routines`, only routines that
-    resolve to `key` on `zone_id` solely via that room's custom name match.
+    resolve to `key` on `zone_id` solely via that room's custom name match. When `for_rename`
+    is set, Tap Dial switches are skipped because they bind scene entities by entity ID.
     """
     users = [
         switch.name
         for switch in collect_switches(hass, manager)
         if switch.explicit
+        and not (for_rename and switch.kind == "tap_dial")
         and any(
             ref is not None and ref[1] == key and zone_id in (None, ref[0]) for ref in switch.scenes
         )

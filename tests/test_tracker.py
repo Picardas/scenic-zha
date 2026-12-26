@@ -54,6 +54,8 @@ from custom_components.scenic_zha.protocol import StaticSceneContent, nearest_pl
 from custom_components.scenic_zha.tracker import (
     FadePoller,
     ZoneStateTracker,
+    _FadeLampState,
+    _update_lamp_stall,
     fade_poll_offsets,
 )
 
@@ -964,3 +966,17 @@ async def test_fade_poll_serializes_concurrent_rooms_and_cancels_on_shutdown(
     assert poller._sessions == {}
     assert in_flight == 0
     assert hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0) == 0
+
+
+def test_update_lamp_stall_uses_initial_level_delta() -> None:
+    # downward fade from 200 -> 100 over 10 intervals (delta/interval = 10 >= 1.5) stalls
+    down = _FadeLampState(lamp=lamp(1), target_level=100)
+    assert not _update_lamp_stall(down, 200, 10.0)
+    assert not _update_lamp_stall(down, 200, 10.0)
+    assert _update_lamp_stall(down, 200, 10.0)
+
+    # tiny upward nudge 250 -> 254 over 10 intervals (delta/interval = 0.4 < 1.5) does not stall
+    up = _FadeLampState(lamp=lamp(2), target_level=254)
+    assert not _update_lamp_stall(up, 250, 10.0)
+    assert not _update_lamp_stall(up, 250, 10.0)
+    assert not _update_lamp_stall(up, 250, 10.0)

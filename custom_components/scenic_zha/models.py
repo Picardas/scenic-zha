@@ -247,18 +247,33 @@ class Palette:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Palette:
         """Create from the stored dict."""
-        color_temperature = data.get("color_temperature")
+        palette_id = data["palette_id"]
+        if not isinstance(palette_id, str) or not palette_id:
+            raise ValueError("Invalid palette id")
+        name_ok, name = _parse_optional_name(data["name"])
+        if not name_ok or name is None:
+            raise ValueError("Invalid palette name")
+        colors_ok, colors = _parse_palette_colors(data["colors"])
+        if not colors_ok or colors is None:
+            raise ValueError("Invalid palette colors")
+        speed_ok, speed = _parse_optional_unit_float(data["speed"])
+        if not speed_ok or speed is None:
+            raise ValueError("Invalid palette speed")
+        raw_ct = data.get("color_temperature")
+        ct_ok, color_temperature = (
+            _parse_color_temperature(raw_ct) if raw_ct is not None else (True, None)
+        )
+        if not ct_ok:
+            raise ValueError("Invalid palette color_temperature")
         raw_categories = data.get("categories")
         categories = tuple(raw_categories) if isinstance(raw_categories, list | tuple) else ()
         return cls(
-            palette_id=data["palette_id"],
-            name=data["name"],
+            palette_id=palette_id,
+            name=name,
             source=PaletteSource(data["source"]),
-            colors=[PaletteColor(**color) for color in data["colors"]],
-            speed=data["speed"],
-            color_temperature=(
-                ColorTemperature(**color_temperature) if color_temperature else None
-            ),
+            colors=list(colors),
+            speed=speed,
+            color_temperature=color_temperature,
             categories=categories,
         )
 
@@ -368,66 +383,45 @@ class EffectScene:
         """Create a custom `EffectScene` from the stored dict."""
         key = data["key"]
         base = data["base"]
-        name = data["name"]
-        raw_brightness = data["brightness"]
-        raw_speed = data["speed"]
-        raw_xy = data.get("xy")
-        raw_mireds = data.get("mireds")
         if (
             not isinstance(key, str)
             or not key.startswith("effect:")
             or len(key) <= len("effect:")
             or not isinstance(base, str)
             or base not in EFFECT_KEYS
-            or not isinstance(name, str)
-            or not name.strip()
-            or len(name) > MAX_NAME_LENGTH
         ):
             raise ValueError("Invalid custom effect metadata")
-        if (
-            isinstance(raw_brightness, bool)
-            or not isinstance(raw_brightness, int | float)
-            or not math.isfinite(float(raw_brightness))
-            or not _MIN_EFFECT_BRIGHTNESS_PCT <= float(raw_brightness) <= _MAX_EFFECT_BRIGHTNESS_PCT
-        ):
+        name_ok, name = _parse_optional_name(data["name"])
+        if not name_ok or name is None:
+            raise ValueError("Invalid custom effect metadata")
+        bri_ok, brightness = _parse_optional_brightness(data["brightness"])
+        if not bri_ok or brightness is None:
             raise ValueError("Invalid custom effect brightness")
-        if (
-            isinstance(raw_speed, bool)
-            or not isinstance(raw_speed, int | float)
-            or not math.isfinite(float(raw_speed))
-            or not 0.0 <= float(raw_speed) <= 1.0
-        ):
+        speed_ok, speed = _parse_optional_unit_float(data["speed"])
+        if not speed_ok or speed is None:
             raise ValueError("Invalid custom effect speed")
+        raw_xy = data.get("xy")
+        raw_mireds = data.get("mireds")
         if (raw_xy is None) == (raw_mireds is None):
             raise ValueError("Custom effect needs either xy or mireds")
         xy: tuple[float, float] | None = None
         mireds: int | None = None
         if raw_xy is not None:
-            if (
-                not isinstance(raw_xy, list | tuple)
-                or len(raw_xy) != _XY_PAIR_LEN
-                or any(
-                    isinstance(c, bool)
-                    or not isinstance(c, int | float)
-                    or not math.isfinite(float(c))
-                    or not 0.0 <= float(c) <= 1.0
-                    for c in raw_xy
-                )
-            ):
+            xy_ok, xy = _parse_optional_xy(raw_xy)
+            if not xy_ok or xy is None:
                 raise ValueError("Invalid custom effect xy")
-            xy = (float(raw_xy[0]), float(raw_xy[1]))
         else:
-            if isinstance(raw_mireds, bool) or not isinstance(raw_mireds, int) or raw_mireds <= 0:
+            mireds_ok, mireds = _parse_optional_mireds(raw_mireds)
+            if not mireds_ok or mireds is None:
                 raise ValueError("Invalid custom effect mireds")
-            mireds = raw_mireds
         return cls(
             key=key,
             base=base,
             xy=xy,
             mireds=mireds,
-            brightness=float(raw_brightness),
-            speed=float(raw_speed),
-            name=name.strip(),
+            brightness=brightness,
+            speed=speed,
+            name=name,
             preset=1,
             source=PaletteSource.CUSTOM,
         )
