@@ -75,7 +75,7 @@ custom_components/scenic_zha/
   routines.py         reads the Scenic-ZHA blueprint automations (names, zone selects, entities)
   services.py         `activate` on scene entities, `activate_scene` and `rewrite_scenes` on select
                       entities, `fire_routine_event`
-  dashboard_store.py  store key `dashboard` layout and linked automation parsing and normalization
+  dashboard_store.py  store key `dashboard` layout and room-order parsing and normalization
   dashboard.py        static frontend assets, umbrella detection, WS API
   icons.json          entity and service icon mappings
   brand/              integration icon assets
@@ -86,7 +86,7 @@ blueprints/automation/scenic_zha/
 ```
 
 Dependencies point inwards: `protocol` and `models` are stdlib-only (no Home Assistant or zigpy imports),
-`schedule` imports only `models`, `dashboard_store` holds layout and automation store parsing outside the
+`schedule` imports only `models`, `dashboard_store` holds layout and room-order store parsing outside the
 WebSocket layer, `engine` only knows `protocol` and `models`, `zigbee` is the only module that touches ZHA
 and zigpy, and `manager` wires them together.
 
@@ -504,7 +504,7 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
 - **Elements:**
   - `scenic-zha-app` (`ScenicZhaApp`): the dashboard. Overview of room tiles and the Automations section beside
     the open room or routine (one pane at a time on a phone, with a back arrow). Holds the admin-only Edit pencil above Rooms
-    (room order with drag, and the link sheet for automations, scripts and helpers).
+    (drag-and-drop room order).
   - `scenic-zha-room-tile`: a room's tile in the overview, tinted by its running scene.
   - `scenic-zha-room` (`ScenicZhaRoom`): a room page, and its light page. Header bar, Scenes (a `SceneStrip`),
     Lights row and Accessories row (switch panels read from `subscribe.switches`, plug tiles from
@@ -523,13 +523,13 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     and the Add tile. Section headers show desktop-only
     (`@media (hover: hover) and (pointer: fine)`) left/right scroll buttons for overflowing strips (`Scenes`,
     `Lights`, `Accessories`).
-  - `scenic-zha-routine`: one linked automation or script. Enable or disable, its found helpers and
-    hand-linked controls with native HA widgets, Last Ran, and an admin-only pencil to the HA editor.
+  - `scenic-zha-routine`: one labelled automation or script. Enable or disable (automations only), its found helpers
+    with native HA widgets, Last Ran, and an admin-only pencil to the HA editor.
   - `scenic-zha-light-card` (`ScenicZhaLightCard` + `ScenicZhaLightCardEditor`): one room for any dashboard.
   - `scenic-zha-sheet`: the dialog (a bottom sheet on a phone) behind `openSheet`, `confirmAction`
-    (question, the action and Cancel), `addSceneSheet` (Add To \<Room\>: search, type chips, library list that
-    stays open for adding multiple scenes with serialized `set_zone_scenes` updates and a **Done** button,
-    New Scene buttons) and `linkSheet` (link automations, scripts and helpers).
+    (question, the action and Cancel), and `addSceneSheet` (Add To \<Room\>: search, type chips, library list that
+    stays open for adding multiple scenes with serialized `set_zone_scenes` updates and a **Done** button, and
+    New Scene buttons).
   - `SceneEditor`: one editor class, kind `static`, `dynamic`, `smart` (24hr), `effect`, `saved`, or `speed`
     (a built-in effect's per-room speed). It keeps the live preview (`preview_palette`, `preview_effect`,
     `end_preview`) and a Delete for your own scenes. A built-in scene opens as a copy ("Copy Of ...") and
@@ -537,17 +537,17 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     copy takes the original's place in the room. A saved scene has Update To Current Lights
     (`save_captured_scene` with `replace`).
 - **Shared state:** one `scenic_zha/subscribe` stream feeds every element. The frontend reads `layouts`,
-  `smart_slots`, `zone_scenes`, `automations`, `room_order`, `lamp_scenes` (`{entity_id: {zone_id, key,
+  `smart_slots`, `zone_scenes`, `automations`, `room_automations`, `room_order`, `lamp_scenes` (`{entity_id: {zone_id, key,
   paused}}`) and `switches` (`[{entity_id, name, kind, config_id?, zone_ids, scenes}]`), each with a safe
   default when missing. `scenic_zha/config` gives the zones, including `plugs`, `dynamic_switch_entity_id` and
   `umbrella`. Changes go through `changeShared`, which updates the shared data at once and undoes it with the
   backend's message in a toast if the command fails.
 - **Commands the frontend sends:** `config`, `subscribe`, `library`, `claim_dashboard`, `set_scenes`,
-  `set_zone_scenes`, `set_automations`, `set_room_order`, `set_playing`, `start_lamp_scene`, `save_palette`,
+  `set_zone_scenes`, `set_room_order`, `set_playing`, `start_lamp_scene`, `save_palette`,
   `save_smart_scene`, `save_custom_effect`, `save_effect_settings`, `save_captured_scene`,
   `delete_captured_scene` and the preview commands above. Deleting palettes, 24hr scenes and custom effects
   uses `delete_palette`, `delete_smart_scene` and `delete_custom_effect`.
-- **Admin gating:** Manage, Edit, linking, room order and the HA-editor pencils show only when
+- **Admin gating:** Manage, Edit, room order and the HA-editor pencils show only when
   `hass.user.is_admin`; the backend refuses the same commands from non-admins.
 - **Colour temperature of scenes:** the scene editor sends a scene's own `color_temperature` (for white-only lamps)
   until its colour or brightness changes, then `null`: Home Assistant then works out the nearest white for each
@@ -577,18 +577,21 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   - `scenic_zha/subscribe` (any authenticated user): pushes `layouts`, `room_order` (the shared stored order
     pruned to live zones, then the remaining rooms in default order: umbrellas, floor level ascending,
     name, rooms without a floor last), `smart_slots`, `zone_scenes`,
-    `automations` (each row with `controls`, `helpers` and, for admins only, `config_id`), `switches` (Hue Dimmer and Tap Dial
+    `automations` (labelled overview rows with `entity_id`, `helpers` and, for admins only, `config_id`), `switches` (Hue Dimmer and Tap Dial
     automations from `routines.collect_switches`: `entity_id`, `name`, `kind`, `zone_ids` (umbrella rooms
     added to every switch), `scenes` as `{zone_id, key, name}` or null, and `config_id` for admins only),
-    and `room_automations` (enabled, non-restored `automation.*` entries matched to a single non-umbrella
-    zone's light group or to one individual bulb by `routines.collect_room_automations`, excluding `switches`,
-    area-only, multi-room, umbrella, and outside-light/scene automations: `entity_id`, `zone_ids` (automations
-    referencing a zone's light, select, scene, dynamic switch, or device, with no other zone, umbrella,
-    outside `light.*`, or outside `scene.*`; multiple member bulbs in one zone, or the zone entity plus a
-    member bulb, promote to the zone only), `light_entity_ids` (single member bulb references only, or
-    single-light zones), `helpers`, and `config_id` for admins only),
-    updating on layout changes, library/entry changes, automation reloads, light/automation/device area changes,
-    `SIGNAL_SMART_SCENE_SLOT`, and a timer scheduled at the earliest inactive smart-scene boundary across zones.
+    and `room_automations` (labelled room/light rows with `entity_id`, `zone_ids`, `light_entity_ids`,
+    `helpers`, and `config_id` for admins only). Both `automations` and `room_automations` are produced by
+    `routines.collect_dashboard_automations` from enabled, non-restored `automation.*` and `script.*`
+    registry entries carrying `CONF_AUTOMATIONS_LABEL` (excluding `switches`), routed with zero duplication:
+    single non-umbrella zone light group -> Room; single member bulb in a multi-lamp group -> Light page;
+    multiple member bulbs in one zone or zone + member bulb -> Room only; labelled non-zone automation/script
+    with matching HA Area -> Room(s) (groups precede single-light zones; umbrellas excluded); fallback
+    (multi-room, umbrella, cross-zone bulbs, zone + outside light/scene, no matching Area) -> Overview.
+    Updating on layout changes, library/entry/options changes, automation reloads, script
+    add/remove/reload/`ATTR_RESTORED` state transitions, light/automation/script/device registry updates
+    (labels, area, name, unique_id, enable/disable, and `light.*` renames), `SIGNAL_SMART_SCENE_SLOT`, and a
+    timer scheduled at the earliest inactive smart-scene boundary across zones.
   - `scenic_zha/set_room_order` (admin): stores the shared room order (`order: [zone_id]`); unknown ids give
     `not_found`. A zone's `floor_level` is the floor of most of its lamps (ties go lowest). An umbrella
     (Whole House) is a group whose lamps strictly contain another room's lamps.
@@ -639,23 +642,23 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     `speed` overrides (or resets to default speed with `None`) for built-in effect presets in `CONF_ZONES`
     options under `self._locks[zone_id]` without reloading, pushes updated `zone_scenes`, and when `apply=True`
     starts or updates the effect on the zone's lights while preserving uniform manual dim levels.
-  - **Dashboard automations contract (`scenic_zha/set_automations` / `scenic_zha/subscribe` `automations`):**
-    admin-only `scenic_zha/set_automations` links up to 50 standard `automation.*` and `script.*` rows
-    (each with up to 8 inline `input_datetime`, `time`, `input_number`, `number`, `input_boolean`, `switch`,
-    `input_select` or `select` controls), persisted in `.storage/scenic_zha` under
-    `STORE_KEY_DASHBOARD["automations"]`. `manager.py` tracks the entity registry live: renames and
-    removals update the list and schedule a delayed save, while creates and `unique_id` updates dispatch
-    `SIGNAL_DASHBOARD_UPDATED` without saving. It resolves `config_id` for HA editor deep links
-    (sent to admins only; omitting restored or non-string-id entities). Each subscribe row also has
-    `helpers`: the `input_datetime`, `input_number`, `input_select` and `input_boolean` entity ids the routine uses, for every
-    user. `routines.routine_helpers` finds them from `automation.entities_in_automation` or
-    `script.entities_in_script` (HA's referenced entities) plus every string in the automation entity's
-    `raw_config` that is such a helper id (for a blueprint automation that config has its inputs filled in, so
-    this catches helpers a blueprint reads only in templates). They keep the automation's own order: a Scenic-ZHA blueprint's helper inputs first (the fixed table `_BLUEPRINT_HELPER_INPUTS`, as the input dict order is not reliable), then order of appearance in `raw_config`, then those found only by reference (domain, then id; scripts use this order only). A helper
-    used by several routines is listed on each; `dashboard._automations_payload` only drops the ones already
-    in that row's own `controls`. They are recomputed on every subscribe push,
-    including after automations reload. The Add picker leaves out the Hue Dimmer and Tap Dial automations
-    (the `switches` entity ids), and the overview Edit links them (shown in the Automations card of the Lights dashboard).
+  - **Label-driven dashboard automations contract (`CONF_AUTOMATIONS_LABEL` / `scenic_zha/subscribe`):**
+    a single optional `LabelSelector()` option under **Configure > Home Assistant** (`automations_label`)
+    selects every `automation.*` and `script.*` shown on Overview (`automations`), Room, and Light pages
+    (`room_automations`). Unset means both lists are empty. Legacy `"automations"` keys in `.storage/scenic_zha`
+    are ignored on load and omitted on save. `config_id` is resolved for HA editor deep links and sent to
+    admins only (omitting restored or non-string-id entities). Each row also has `helpers`: the
+    `input_datetime`, `time`, `input_number`, `input_select`, and `input_boolean` entity ids the routine uses,
+    for every user. `routines.routine_helpers` finds them from `automation.entities_in_automation` or
+    `script.entities_in_script` (HA's referenced entities) plus every helper id found directly or inside
+    Jinja2 templates in the automation or script entity's `raw_config` (for a blueprint automation that config
+    has its inputs filled in, so this catches helpers a blueprint reads only in templates). They keep the
+    routine's own order: a Scenic-ZHA blueprint's helper inputs first (the fixed table `_BLUEPRINT_HELPER_INPUTS`,
+    as the input dict order is not reliable), then order of appearance in `raw_config` (for both automations
+    and scripts), then those found only by reference (domain, then id). A helper used by several routines is
+    listed on each, and helpers are recomputed on every subscribe push, including after automations or
+    scripts reload. Hue Dimmer and Tap
+    Dial automations (`switches`) are always excluded from both lists and stay under their room's Accessories.
 
 ## Routine events
 

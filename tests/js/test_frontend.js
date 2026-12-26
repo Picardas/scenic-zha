@@ -92,13 +92,15 @@ test("an effect's stops show as they are (raw)", () => {
 
 // ---- Routine controls ------------------------------------------------------------
 
-test("a switch is a toggle control and is kept on save", () => {
-  equal(T.controlWidgetKind("switch.reading_plug", { state: "on" }), "toggle", "switch kind");
-  const sent = [];
-  T.setAutomations({ callWS: async (msg) => sent.push(msg) }, [
-    { entity_id: "script.goodnight", controls: ["switch.reading_plug", "input_boolean.wake_auto_off"] },
-  ]);
-  equal(sent[0].automations, [{ entity_id: "script.goodnight", controls: ["switch.reading_plug", "input_boolean.wake_auto_off"] }], "saved");
+test("controlWidgetKind supports only the five routine helper domains", () => {
+  equal(T.controlWidgetKind("input_datetime.wake", { state: "07:00:00", attributes: { has_time: true } }), "time", "input_datetime");
+  equal(T.controlWidgetKind("time.quiet", { state: "22:00:00" }), "time", "time");
+  equal(T.controlWidgetKind("input_number.fade", { state: "10", attributes: { mode: "box" } }), "box", "input_number");
+  equal(T.controlWidgetKind("input_select.mode", { state: "Auto", attributes: { options: ["Auto"] } }), "select", "input_select");
+  equal(T.controlWidgetKind("input_boolean.enabled", { state: "on" }), "toggle", "input_boolean");
+  equal(T.controlWidgetKind("switch.reading_plug", { state: "on" }), "missing", "switch ignored");
+  equal(T.controlWidgetKind("number.fade", { state: "10", attributes: { mode: "box" } }), "missing", "number ignored");
+  equal(T.controlWidgetKind("select.mode", { state: "Auto", attributes: { options: ["Auto"] } }), "missing", "select ignored");
 });
 
 // ---- Scene editor ----------------------------------------------------------------

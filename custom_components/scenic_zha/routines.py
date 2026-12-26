@@ -15,7 +15,8 @@ from homeassistant.components.automation.const import (
     DATA_COMPONENT as AUTOMATION_DATA_COMPONENT,
     DOMAIN as AUTOMATION_DOMAIN,
 )
-from homeassistant.components.script import entities_in_script
+from homeassistant.components.script import devices_in_script, entities_in_script
+from homeassistant.components.script.const import DOMAIN as SCRIPT_DOMAIN
 from homeassistant.const import ATTR_RESTORED
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -66,7 +67,12 @@ _BLUEPRINT_HELPER_INPUTS: Final = {
     "coming_home.yaml": ("sunset_minutes_helper", "fade_in_helper", "late_start_helper"),
     "away.yaml": ("stop_time_helper",),
 }
-_HELPER_ID: Final = re.compile(rf"(?:{'|'.join(_HELPER_DOMAINS)})\.[a-z0-9_]+")
+_HELPER_DOMAIN_PATTERN: Final = "|".join(_HELPER_DOMAINS)
+_HELPER_ID: Final = re.compile(rf"(?:{_HELPER_DOMAIN_PATTERN})\.[a-z0-9_]+")
+_TEMPLATE_HELPER_ID: Final = re.compile(
+    rf"""(?P<q>['"])(?P<quoted>(?:{_HELPER_DOMAIN_PATTERN})\.[a-z0-9_]+)(?P=q)"""
+    rf"""|(?<![a-z0-9_.])states\.(?P<attr>(?:{_HELPER_DOMAIN_PATTERN})\.[a-z0-9_]+)(?![a-z0-9_])"""
+)
 _ZONE_REF_ENTITY_ID: Final = re.compile(r"(?<![a-z0-9_.])(?:light|scene|select|switch)\.[a-z0-9_]+")
 
 
@@ -99,16 +105,33 @@ def _automation_configs(hass: HomeAssistant) -> Iterator[tuple[Entity, Any, Mapp
             yield entity, blueprint, raw_config
 
 
+def _script_raw_config(hass: HomeAssistant, entity_id: str) -> Mapping[str, Any] | None:
+    """Return a script entity's raw config when available."""
+    if (component := hass.data.get(SCRIPT_DOMAIN)) is None:
+        return None
+    if (entity := component.get_entity(entity_id)) is None:
+        return None
+    try:
+        raw_config = entity.raw_config
+    except AttributeError as err:
+        _warn_automations_changed(str(err))
+        return None
+    return raw_config if isinstance(raw_config, Mapping) else None
+
+
 def _helper_ids_in(node: object) -> Iterator[str]:
-    """Yield every string in a raw config that is a helper entity id."""
+    """Yield every helper entity id found directly or inside a template in a raw config."""
     if isinstance(node, str):
         if _HELPER_ID.fullmatch(node):
             yield node
+        elif ("{{" in node or "{%" in node) and "." in node:
+            for match in _TEMPLATE_HELPER_ID.finditer(node):
+                yield match.group("quoted") or match.group("attr")
     elif isinstance(node, Mapping):
         for key, value in node.items():
             # an action name such as "input_boolean.turn_on" is not a helper, but an old-style
             # "action:" key holds the whole list of steps
-            if key in ("action", "service") and isinstance(value, str):
+            if key in ("action", "service", "alias", "description") and isinstance(value, str):
                 continue
             yield from _helper_ids_in(value)
     elif isinstance(node, Sequence) and not isinstance(node, bytes):
@@ -133,11 +156,15 @@ def _config_helper_order(raw_config: object) -> list[str]:
     return list(dict.fromkeys([*first, *_helper_ids_in(raw_config)]))
 
 
-def _automation_helpers(
+def _routine_helpers_from_config(
     hass: HomeAssistant, entity_id: str, raw_config: Mapping[str, Any] | None
 ) -> list[str]:
-    """Return an automation's helpers given its already-resolved raw config, if any."""
-    found = set(entities_in_automation(hass, entity_id))
+    """Return an automation or script's helpers given its already-resolved raw config, if any."""
+    found = set(
+        entities_in_script(hass, entity_id)
+        if entity_id.startswith("script.")
+        else entities_in_automation(hass, entity_id)
+    )
     ordered = _config_helper_order(raw_config) if raw_config is not None else []
     found.update(ordered)
     helpers = (e for e in found if e.partition(".")[0] in _HELPER_DOMAINS)
@@ -206,24 +233,22 @@ def _collect_config_refs(
 @callback
 def routine_helpers(hass: HomeAssistant, entity_id: str) -> list[str]:
     """
-    Return the time, number, list and toggle helpers a linked automation or script uses.
+    Return the time, number, list and toggle helpers an automation or script uses.
 
-    These are the entities it references, plus, for an automation, any helper id in its
-    config. A blueprint automation's config has its inputs filled in, so this finds helpers
+    These are the entities it references, plus any helper id in its raw config (including inside
+    templates). A blueprint automation's config has its inputs filled in, so this finds helpers
     the blueprint only reads inside templates.
 
-    An automation's helpers come in its own order: a Scenic-ZHA blueprint's helper inputs
-    first, then the rest as they appear in its config, then any found only by reference.
+    Helpers come in the routine's own order: a Scenic-ZHA blueprint's helper inputs first, then
+    the rest as they appear in its raw config, then any found only by reference.
     """
     if entity_id.startswith("script."):
-        found = set(entities_in_script(hass, entity_id))
-        helpers = (e for e in found if e.partition(".")[0] in _HELPER_DOMAINS)
-        return sorted(helpers, key=lambda e: (_HELPER_DOMAINS.index(e.partition(".")[0]), e))
+        return _routine_helpers_from_config(hass, entity_id, _script_raw_config(hass, entity_id))
     raw_config = next(
         (raw for entity, _, raw in _automation_configs(hass) if entity.entity_id == entity_id),
         None,
     )
-    return _automation_helpers(hass, entity_id, raw_config)
+    return _routine_helpers_from_config(hass, entity_id, raw_config)
 
 
 def _config_references_scenic_zha(node: object) -> bool:
@@ -428,18 +453,27 @@ def _scene_of_entity(
 
 @dataclass(frozen=True, slots=True)
 class RoomTarget:
-    """Resolved room metadata used to match light-group and bulb automations."""
+    """Resolved room metadata used to match light-group, bulb, and area automations."""
 
     zone_id: str
     is_group: bool
     umbrella: bool
+    area_id: str | None
     entity_ids: tuple[str, ...]
     lamp_entity_ids: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
+class OverviewAutomation:
+    """A labelled automation or script routed to the Overview Automations section."""
+
+    entity_id: str
+    helpers: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class RoomAutomation:
-    """An automation matched to one room or one individual lamp."""
+    """A labelled automation or script matched to room(s) or one individual lamp."""
 
     entity_id: str
     zone_ids: tuple[str, ...]
@@ -447,10 +481,22 @@ class RoomAutomation:
     helpers: tuple[str, ...]
 
 
+def _entry_area_id(entry: er.RegistryEntry | None, devices: dr.DeviceRegistry) -> str | None:
+    """Return an entity's effective HA area id, falling back to its device's area."""
+    if entry is None:
+        return None
+    if entry.area_id is not None:
+        return entry.area_id
+    if entry.device_id is not None and (device := devices.async_get(entry.device_id)) is not None:
+        return device.area_id
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class _RoomLookup:
     non_umbrella_ids: set[str]
     single_light_zone_ids: set[str]
+    area_to_zones: dict[str, list[str]]
     entity_to_zones: dict[str, set[str]]
     device_to_zones: dict[str, set[str]]
     zone_entities: dict[str, set[str]]
@@ -464,13 +510,17 @@ class _RoomLookup:
 
 
 def _build_room_lookup(targets: Sequence[RoomTarget], entities: er.EntityRegistry) -> _RoomLookup:
-    """Build zone-entity, single-light, and device-to-light lookup tables for `targets`."""
+    """Build zone-entity, area, single-light, and device-to-light lookup tables for `targets`."""
     non_umbrella_ids = {t.zone_id for t in targets if not t.umbrella}
     single_light_zone_ids = {
         t.zone_id
         for t in targets
         if not t.umbrella and (not t.is_group or len(t.lamp_entity_ids) == 1)
     }
+    group_areas = {
+        t.area_id for t in targets if not t.umbrella and t.is_group and t.area_id is not None
+    }
+    area_to_zones: dict[str, list[str]] = {}
     entity_to_zones: dict[str, set[str]] = {}
     device_to_zones: dict[str, set[str]] = {}
     zone_entities: dict[str, set[str]] = {}
@@ -488,6 +538,10 @@ def _build_room_lookup(targets: Sequence[RoomTarget], entities: er.EntityRegistr
             if (entry := entities.async_get(eid)) is not None and entry.device_id is not None:
                 device_to_zones.setdefault(entry.device_id, set()).add(target.zone_id)
         if not target.umbrella:
+            if target.area_id is not None and (
+                target.is_group or target.area_id not in group_areas
+            ):
+                area_to_zones.setdefault(target.area_id, []).append(target.zone_id)
             for lamp_id in target.lamp_entity_ids:
                 lamp_to_zones.setdefault(lamp_id, set()).add(target.zone_id)
                 if target.zone_id in single_light_zone_ids:
@@ -502,6 +556,7 @@ def _build_room_lookup(targets: Sequence[RoomTarget], entities: er.EntityRegistr
     return _RoomLookup(
         non_umbrella_ids=non_umbrella_ids,
         single_light_zone_ids=single_light_zone_ids,
+        area_to_zones=area_to_zones,
         entity_to_zones=entity_to_zones,
         device_to_zones=device_to_zones,
         zone_entities=zone_entities,
@@ -515,20 +570,22 @@ def _build_room_lookup(targets: Sequence[RoomTarget], entities: er.EntityRegistr
     )
 
 
-def _automation_candidates(
-    hass: HomeAssistant, entities: er.EntityRegistry
-) -> tuple[set[str], dict[str, Mapping[str, Any]]]:
-    """Collect enabled automation entity ids and their raw configs where available."""
-    candidates: set[str] = set()
+def _labelled_candidates(
+    hass: HomeAssistant, entities: er.EntityRegistry, label_id: str
+) -> tuple[list[er.RegistryEntry], dict[str, Mapping[str, Any]]]:
+    """Collect enabled automation/script entries with `label_id` and automation raw configs."""
     raw_configs: dict[str, Mapping[str, Any]] = {}
     for entity, _, raw_config in _automation_configs(hass):
         if (entity_id := _resolve_automation_entity_id(entity, entities)) is not None:
-            candidates.add(entity_id)
             raw_configs[entity_id] = raw_config
-    for entry in entities.entities.values():
-        if entry.domain == AUTOMATION_DOMAIN and entry.disabled_by is None:
-            candidates.add(entry.entity_id)
-    return candidates, raw_configs
+    entries = [
+        entry
+        for entry in entities.entities.values()
+        if entry.domain in ("automation", "script")
+        and entry.disabled_by is None
+        and label_id in entry.labels
+    ]
+    return entries, raw_configs
 
 
 def _automation_refs(
@@ -538,12 +595,21 @@ def _automation_refs(
     lookup: _RoomLookup,
     entities: er.EntityRegistry,
 ) -> tuple[set[str], set[str], set[str], set[str]]:
-    """Return `(direct_zones, matched_lamps, ref_lights, ref_scenes)` for an automation."""
-    ref_entities = set(entities_in_automation(hass, entity_id))
-    ref_devices = set(devices_in_automation(hass, entity_id))
+    """Return `(direct_zones, matched_lamps, ref_lights, ref_scenes)` for a routine."""
+    if entity_id.startswith("script."):
+        ref_entities = set(entities_in_script(hass, entity_id))
+        ref_devices = set(devices_in_script(hass, entity_id))
+    else:
+        ref_entities = set(entities_in_automation(hass, entity_id))
+        ref_devices = set(devices_in_automation(hass, entity_id))
     if raw_config is not None:
         _collect_config_refs(
-            raw_config, lookup, entities, hass, ref_entities=ref_entities, ref_devices=ref_devices
+            raw_config,
+            lookup,
+            entities,
+            hass,
+            ref_entities=ref_entities,
+            ref_devices=ref_devices,
         )
     direct_zones: set[str] = set()
     for eid in ref_entities:
@@ -567,7 +633,7 @@ def _match_room_automation(
     ref_scenes: set[str],
     lookup: _RoomLookup,
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Match an automation to at most one non-umbrella zone or one member lamp."""
+    """Match an automation or script to at most one non-umbrella zone or one member lamp."""
     if direct_zones:
         if len(direct_zones) == 1:
             (zone_id,) = direct_zones
@@ -597,36 +663,56 @@ def _match_room_automation(
 
 
 @callback
-def collect_room_automations(
+def collect_dashboard_automations(
     hass: HomeAssistant,
     targets: Sequence[RoomTarget],
     *,
+    label_id: str | None,
     excluded_entity_ids: AbstractSet[str] = frozenset(),
-) -> list[RoomAutomation]:
-    """Return enabled, non-restored automations matching one light group or one bulb."""
+) -> tuple[list[OverviewAutomation], list[RoomAutomation]]:
+    """Route enabled, non-restored routines with `label_id` to Overview or Room/Light views."""
+    if not label_id:
+        return [], []
     entities = er.async_get(hass)
+    devices = dr.async_get(hass)
     lookup = _build_room_lookup(targets, entities)
-    candidates, raw_configs = _automation_candidates(hass, entities)
+    candidates, raw_configs = _labelled_candidates(hass, entities, label_id)
 
-    matched: list[RoomAutomation] = []
-    for entity_id in candidates:
+    overview: list[OverviewAutomation] = []
+    rooms: list[RoomAutomation] = []
+    for entry in candidates:
+        entity_id = entry.entity_id
         if entity_id in excluded_entity_ids:
             continue
         state = hass.states.get(entity_id)
         if state is not None and state.attributes.get(ATTR_RESTORED) is True:
             continue
-        raw_config = raw_configs.get(entity_id)
-        zone_ids, light_entity_ids = _match_room_automation(
-            *_automation_refs(hass, entity_id, raw_config, lookup, entities), lookup
+        raw_config = (
+            _script_raw_config(hass, entity_id)
+            if entry.domain == "script"
+            else raw_configs.get(entity_id)
         )
-        if not zone_ids and not light_entity_ids:
+        helpers = tuple(_routine_helpers_from_config(hass, entity_id, raw_config))
+        direct_zones, matched_lamps, ref_lights, ref_scenes = _automation_refs(
+            hass, entity_id, raw_config, lookup, entities
+        )
+        zone_ids, light_entity_ids = _match_room_automation(
+            direct_zones, matched_lamps, ref_lights, ref_scenes, lookup
+        )
+        if zone_ids or light_entity_ids:
+            rooms.append(RoomAutomation(entity_id, zone_ids, light_entity_ids, helpers))
             continue
-        helpers = tuple(_automation_helpers(hass, entity_id, raw_config))
-        matched.append(RoomAutomation(entity_id, zone_ids, light_entity_ids, helpers))
+        if not direct_zones and not matched_lamps and not ref_lights and not ref_scenes:
+            area_id = _entry_area_id(entry, devices)
+            if area_id is not None and (area_zones := lookup.area_to_zones.get(area_id)):
+                rooms.append(RoomAutomation(entity_id, tuple(area_zones), (), helpers))
+                continue
+        overview.append(OverviewAutomation(entity_id, helpers))
 
-    return sorted(
-        matched, key=lambda item: (display_name(hass, item.entity_id).casefold(), item.entity_id)
-    )
+    def sort_key(item: OverviewAutomation | RoomAutomation) -> tuple[str, str]:
+        return display_name(hass, item.entity_id).casefold(), item.entity_id
+
+    return sorted(overview, key=sort_key), sorted(rooms, key=sort_key)
 
 
 def _routine_scene_names(blueprint: str, variables: Mapping[str, Any]) -> list[str]:

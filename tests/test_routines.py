@@ -13,7 +13,7 @@ from homeassistant.setup import async_setup_component
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.scenic_zha.const import DOMAIN
+from custom_components.scenic_zha.const import CONF_AUTOMATIONS_LABEL, DOMAIN
 from custom_components.scenic_zha.routines import routine_helpers
 
 from .common import (
@@ -319,7 +319,10 @@ async def test_room_automations_light_group_exclusions_and_admin_gating(
     loaded: MockConfigEntry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Zone automations match light groups only and skip area-only/switches/disabled/scripts."""
+    """Labelled room automations and scripts match zone/area and skip switches/disabled."""
+    hass.config_entries.async_update_entry(
+        loaded, options={**loaded.options, CONF_AUTOMATIONS_LABEL: "scenic_zha"}
+    )
     for lamp_id in ("light.lamp_01", "light.lamp_02"):
         entry = entity_registry.async_get_or_create(
             "light", "zha", f"{lamp_id}_uid", suggested_object_id=lamp_id.split(".")[1]
@@ -369,6 +372,17 @@ async def test_room_automations_light_group_exclusions_and_admin_gating(
                     ],
                 },
                 {
+                    "id": "unlabelled_uid",
+                    "alias": "Unlabelled Auto",
+                    "triggers": {"trigger": "sun", "event": "sunset"},
+                    "actions": [
+                        {
+                            "action": "light.turn_on",
+                            "target": {"entity_id": "light.zone_group"},
+                        }
+                    ],
+                },
+                {
                     "id": "disabled_uid",
                     "alias": "Disabled Auto",
                     "triggers": {"trigger": "sun", "event": "sunset"},
@@ -394,7 +408,13 @@ async def test_room_automations_light_group_exclusions_and_admin_gating(
         },
     )
     await hass.async_block_till_done()
-    # Area-only blinds automation must not match; disable one, add restored orphan + script.
+    for eid in (
+        "automation.living_motion",
+        "automation.close_blinds",
+        "automation.disabled_auto",
+        "automation.living_room_dimmer",
+    ):
+        entity_registry.async_update_entity(eid, labels={"scenic_zha"})
     entity_registry.async_update_entity("automation.close_blinds", area_id="living_room")
     entity_registry.async_update_entity(
         "automation.disabled_auto",
@@ -404,12 +424,16 @@ async def test_room_automations_light_group_exclusions_and_admin_gating(
     orphan = entity_registry.async_get_or_create(
         "automation", "automation", "orphan_uid", suggested_object_id="orphan_auto"
     )
-    entity_registry.async_update_entity(orphan.entity_id, area_id="living_room")
+    entity_registry.async_update_entity(
+        orphan.entity_id, area_id="living_room", labels={"scenic_zha"}
+    )
     hass.states.async_set(orphan.entity_id, "unavailable", {ATTR_RESTORED: True})
     script = entity_registry.async_get_or_create(
         "script", "script", "living_script_uid", suggested_object_id="living_script"
     )
-    entity_registry.async_update_entity(script.entity_id, area_id="living_room")
+    entity_registry.async_update_entity(
+        script.entity_id, area_id="living_room", labels={"scenic_zha"}
+    )
 
     # Mark dimmer as a collected switch to verify exclusion even when targeting the group light.
     with (
@@ -430,20 +454,21 @@ async def test_room_automations_light_group_exclusions_and_admin_gating(
             ],
         ),
         subscribed(hass) as admin_sub,
-        subscribed(hass, admin=False) as user_sub,
     ):
         admin_rows = ws_events(admin_sub)[0]["room_automations"]
-        user_rows = ws_events(user_sub)[0]["room_automations"]
 
-    assert [r["entity_id"] for r in admin_rows] == ["automation.living_motion"]
-    assert admin_rows[0] == {
+    assert [r["entity_id"] for r in admin_rows] == [
+        "automation.close_blinds",
+        "automation.living_motion",
+        "script.living_script",
+    ]
+    assert admin_rows[1] == {
         "entity_id": "automation.living_motion",
         "zone_ids": [ZONE_ID],
         "light_entity_ids": [],
         "helpers": ["input_boolean.motion_enabled"],
         "config_id": "motion_uid",
     }
-    assert user_rows[0] == {k: v for k, v in admin_rows[0].items() if k != "config_id"}
 
 
 async def test_room_automations_individual_lights_precedence_and_bulb_refs(
@@ -488,10 +513,8 @@ async def test_room_automations_individual_lights_precedence_and_bulb_refs(
     ):
         device_registry.async_update_device(dev_id, area_id=area)
 
-    umbrella_id = ZONE_TWO_ID
-    living_id = str(GROUP)
-    lamp3_id = lamp_objs[2].ieee
-    lamp4_id = lamp_objs[3].ieee
+    umbrella_id, living_id = ZONE_TWO_ID, str(GROUP)
+    lamp3_id, lamp4_id = lamp_objs[2].ieee, lamp_objs[3].ieee
 
     def fake_lamps(_hass: HomeAssistant, zone: Any, *, include_unavailable: bool = False) -> list:
         if zone.zone_id == umbrella_id:
@@ -791,41 +814,68 @@ async def test_room_automations_individual_lights_precedence_and_bulb_refs(
             },
         )
         await hass.async_block_till_done()
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_AUTOMATIONS_LABEL: "scenic_zha"}
+        )
+        for auto_id in (
+            "automation.living_blinds",
+            "automation.office_fan",
+            "automation.group_light_auto",
+            "automation.group_select_auto",
+            "automation.group_scene_auto",
+            "automation.group_switch_auto",
+            "automation.group_device_auto",
+            "automation.lamp_1_entity",
+            "automation.lamp_2_device",
+            "automation.both_living_lamps",
+            "automation.group_plus_lamp_1",
+            "automation.lamp_3_template",
+            "automation.two_zones",
+            "automation.cross_zone_bulbs",
+            "automation.group_plus_outside_light",
+            "automation.group_plus_outside_scene",
+            "automation.umbrella_only",
+            "automation.group_plus_umbrella",
+            "automation.false_positive",
+        ):
+            entity_registry.async_update_entity(auto_id, labels={"scenic_zha"})
         entity_registry.async_update_entity("automation.living_blinds", area_id="living_room")
         entity_registry.async_update_entity("automation.office_fan", area_id="office")
         hass.states.async_set(lamp_entries[1].entity_id, STATE_ON)
 
         with subscribed(hass) as sub:
-            rows = {row["entity_id"]: row for row in ws_events(sub)[0]["room_automations"]}
+            event = ws_events(sub)[0]
+        rows = {row["entity_id"]: row for row in event["room_automations"]}
+        overview = {row["entity_id"] for row in event["automations"]}
 
-    for auto_id in (
-        "automation.group_light_auto",
-        "automation.group_select_auto",
-        "automation.group_scene_auto",
-        "automation.group_switch_auto",
-        "automation.group_device_auto",
-        "automation.both_living_lamps",
-        "automation.group_plus_lamp_1",
-    ):
-        assert rows[auto_id]["zone_ids"] == [living_id], auto_id
-        assert rows[auto_id]["light_entity_ids"] == [], auto_id
-
+    assert all(
+        rows[a]["zone_ids"] == [living_id] and rows[a]["light_entity_ids"] == []
+        for a in (
+            "automation.group_light_auto",
+            "automation.group_select_auto",
+            "automation.group_scene_auto",
+            "automation.group_switch_auto",
+            "automation.group_device_auto",
+            "automation.both_living_lamps",
+            "automation.group_plus_lamp_1",
+            "automation.living_blinds",
+        )
+    )
     assert {
         auto_id: (rows[auto_id]["zone_ids"], rows[auto_id]["light_entity_ids"])
         for auto_id in (
+            "automation.office_fan",
             "automation.lamp_1_entity",
             "automation.lamp_2_device",
             "automation.lamp_3_template",
         )
     } == {
+        "automation.office_fan": ([lamp4_id], []),
         "automation.lamp_1_entity": ([], [lamp_entries[1].entity_id]),
         "automation.lamp_2_device": ([], [lamp_entries[2].entity_id]),
         "automation.lamp_3_template": ([lamp3_id], [lamp_entries[3].entity_id]),
     }
-
-    for excluded_id in (
-        "automation.living_blinds",
-        "automation.office_fan",
+    overview_ids = {
         "automation.two_zones",
         "automation.cross_zone_bulbs",
         "automation.group_plus_outside_light",
@@ -833,8 +883,9 @@ async def test_room_automations_individual_lights_precedence_and_bulb_refs(
         "automation.umbrella_only",
         "automation.group_plus_umbrella",
         "automation.false_positive",
-    ):
-        assert excluded_id not in rows, excluded_id
+    }
+    assert overview_ids.isdisjoint(rows)
+    assert overview_ids <= overview
 
 
 async def test_room_automations_registry_area_updates_and_unload(

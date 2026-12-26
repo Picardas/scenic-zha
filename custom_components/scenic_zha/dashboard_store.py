@@ -1,33 +1,10 @@
-"""Dashboard store normalization and parsing for zone scene layouts and linked automations."""
+"""Dashboard store normalization and parsing for zone scene layouts and room order."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
-from typing import Any, TypeGuard
-
-from homeassistant.core import valid_entity_id
+from collections.abc import Collection
 
 MAX_LAYOUTS = 500
-MAX_AUTOMATIONS = 50
-MAX_AUTOMATION_CONTROLS = 8
-AUTOMATION_ENTITY_DOMAINS = frozenset({"automation", "script"})
-AUTOMATION_CONTROL_DOMAINS = frozenset(
-    {
-        "input_datetime",
-        "time",
-        "input_number",
-        "number",
-        "input_boolean",
-        "switch",
-        "input_select",
-        "select",
-    }
-)
-
-
-def is_domain_entity_id(value: object, domains: Collection[str]) -> TypeGuard[str]:
-    """Return whether `value` is a valid Home Assistant entity id in `domains`."""
-    return isinstance(value, str) and valid_entity_id(value) and value.partition(".")[0] in domains
 
 
 def sanitize_scene_layout(
@@ -102,53 +79,3 @@ def parse_dashboard_store(
         else []
     )
     return added, layouts, room_order
-
-
-def sanitize_dashboard_automations(value: object) -> list[dict[str, Any]] | None:
-    """
-    Validate and normalize linked dashboard automations and scripts.
-
-    Returns None when `value` is not a sequence. Drops malformed entries, keeps unique valid
-    `automation.*`/`script.*` entity IDs preserving first-seen order up to `MAX_AUTOMATIONS`,
-    and normalizes optional `controls` to unique valid control entity IDs up to
-    `MAX_AUTOMATION_CONTROLS`.
-    """
-    if not isinstance(value, Sequence) or isinstance(value, str | bytes):
-        return None
-    cleaned: list[dict[str, Any]] = []
-    seen_entities: set[str] = set()
-    for entry in value:
-        if len(cleaned) >= MAX_AUTOMATIONS:
-            break
-        if not isinstance(entry, Mapping):
-            continue
-        entity_id = entry.get("entity_id")
-        if (
-            not is_domain_entity_id(entity_id, AUTOMATION_ENTITY_DOMAINS)
-            or entity_id in seen_entities
-        ):
-            continue
-        raw_controls = entry.get("controls")
-        if isinstance(raw_controls, Sequence) and not isinstance(raw_controls, str | bytes):
-            controls = list(
-                dict.fromkeys(
-                    ctrl
-                    for ctrl in raw_controls
-                    if is_domain_entity_id(ctrl, AUTOMATION_CONTROL_DOMAINS)
-                )
-            )[:MAX_AUTOMATION_CONTROLS]
-        else:
-            controls = []
-        seen_entities.add(entity_id)
-        cleaned.append({"entity_id": entity_id, "controls": controls})
-    return cleaned
-
-
-def parse_dashboard_automations(raw: object) -> list[dict[str, Any]]:
-    """Parse stored linked dashboard automations, returning an empty list on malformed data."""
-    if (
-        isinstance(raw, dict)
-        and (cleaned := sanitize_dashboard_automations(raw.get("automations"))) is not None
-    ):
-        return cleaned
-    return []

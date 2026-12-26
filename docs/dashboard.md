@@ -6,20 +6,33 @@ Deleting the sidebar dashboard keeps it deleted; use **Configure > Add Lights Da
 
 ## Pages
 
-- **Overview:** **Whole House** comes first, then **Rooms** in one order shared by every user. Each room tile has a brightness slider (when the room has a dimmable light), an icon to switch the room on or off, and tints from its running scene. Below the rooms, **Automations** lists linked automations and scripts (tap an icon to enable or disable an automation, or tap the row to open it).
+- **Overview:** **Whole House** comes first, then **Rooms** in one order shared by every user. Each room tile has a brightness slider (when the room has a dimmable light), an icon to switch the room on or off, and tints from its running scene. Below the rooms, **Automations** lists labelled automations and scripts that do not route to a single room or light (tap an icon to enable or disable an automation, or tap the row to open it).
 - **Room page:** The header has the room icon (tap to toggle) and a brightness slider that scales lit dimmable lights proportionally (keeping differences between lamps, pinned between 1% and 100%, and leaving off lights, on/off lights and plugs alone). Below it:
   - **Scenes:** Ordered strip of the room's scenes. The running scene is ringed, and a 24hr scene shows its current step under its name. Starting a scene on Whole House (or any room containing other rooms) shows it as running in the rooms inside it that offer it. A running dynamic scene shows a pause/play button (backed by the room's **Dynamic playback** switch).
   - **Lights:** Shown for rooms with more than one light. Drag a tile up or down to dim, tap the icon to toggle, or tap the tile to open the light page.
   - **Accessories:** The room's Dimmer Switch and Tap Dial automations (tap one to see its scenes) and plugs (tap to toggle). A plug in the room's ZHA group follows the room and comes on with any room scene.
-- **Light page:** That light's brightness slider and scene strip. Picking a scene here sets the light's **Own Scene** (dynamic scenes keep moving with their own pause button) until the next room scene press, and clears the room's running scene.
-- **Automation page:** Displays the time, number, list and toggle helpers the automation uses (found automatically in the automation's own order), any helpers linked manually, and when it last ran. Anyone can adjust the helpers with their normal Home Assistant controls.
+  - **Automations:** Shown when enabled automations or scripts carrying the configured Home Assistant label match this room (see **Showing automations & scripts** below).
+- **Light page:** That light's brightness slider, scene strip, and any labelled automations or scripts referencing only this light. Picking a scene here sets the light's **Own Scene** (dynamic scenes keep moving with their own pause button) until the next room scene press, and clears the room's running scene.
+- **Automation page:** Displays the time, number, list and toggle helpers the automation or script uses (found automatically in the automation or script's own order, including helpers read in templates) and when it last ran. Anyone can adjust the helpers with their normal Home Assistant controls.
+
+## Showing automations & scripts
+
+By default, no automations or scripts appear on the **Overview**, **Room**, or **Light** pages. To show them, select a Home Assistant label under **Configure > Home Assistant > Automations label** and assign that label to each enabled automation or script you want included (leave it empty to hide them all).
+
+Labelled, enabled automations and scripts are routed automatically with no duplicates:
+
+- **Room page:** Targets a single non-umbrella room's light group or entities (or multiple bulbs within one room, or that room's group plus a member bulb).
+- **Light page:** Targets a single bulb in a multi-lamp room.
+- **Room(s) via Area:** Non-light/scene routines (no `light.*` or `scene.*` references) whose entity or device has a matching Home Assistant Area (room groups take precedence over single-light rooms; **Whole House** is excluded).
+- **Overview:** Multi-room routines, **Whole House** routines, cross-room bulbs, routines referencing outside `light.*` or `scene.*` entities, or routines with no matching Area.
+- **Remote blueprints:** **Dimmer Switch** and **Tap Dial** automations always appear under their room's **Accessories** without needing the label (and never duplicate into **Automations**).
 
 ## Admin editing
 
 Only administrators see the edit pencils; everyone else can use the dashboard normally.
 
 - **Manage scenes (room pencil):** Drag tiles to reorder (press and hold on touch screens), edit with the bottom-right pencil, or remove/delete with the top-right cross (a built-in scene opens as a copy replacing the original in that room; a built-in effect opens its per-room speed). Tap **+** to add library scenes or create **New Dynamic**, **New Static**, **New 24hr**, **New Effect**, or **Save Current Lights** with live preview. Saved scenes also support **Update To Current Lights**. Scenes used by a switch or routine cannot be removed, deleted or renamed.
-- **Edit overview (overview pencil):** Reorder rooms for everyone, and link automations or scripts (plus extra helpers) into the **Automations** section. Dimmer Switch and Tap Dial automations are excluded here because they appear under their room's **Accessories**.
+- **Edit room order (overview pencil):** Reorder rooms for everyone. Which automations and scripts appear on the dashboard is controlled solely by the Home Assistant label chosen in **Configure > Home Assistant**.
 
 ## Light card for any dashboard
 
@@ -32,7 +45,8 @@ Select **Configure** on Scenic-ZHA for integration-level settings (scenes themse
 - **Default Scenes:** Choose which 24hr, standard, effect and dynamic scenes new rooms start with (**Edit Default Scenes**), reset one room to those defaults (**Reset a Room**), or restore app defaults (**Reset to App Defaults**).
 - **Matched Lights:** Pick lights in a room that always share the same colour in dynamic scenes (for example, paired lamps beside a door).
 - **Light Correction:** Enter the warmest white a colour-temperature light actually shows if its warm white looks too cold.
-- **Home Assistant:** Two live toggles (both off by default):
+- **Home Assistant:** Two live toggles (both off by default) and an optional label selector:
   - **Recolour Home Assistant light cards:** Applies the dashboard's colours to Home Assistant's tile cards and light-dialog brightness sliders (whites tinted by colour temperature, oranges spread apart). Tiles with an explicit colour keep it, and if a Home Assistant update changes how it colours lights, cards fall back to Home Assistant's default colours automatically.
   - **Redirect Overview Lights to Scenic-ZHA:** Opens the Scenic-ZHA **Lights** dashboard when tapping the built-in **Lights** summary on Home Assistant's Overview (keeps the browser back stack clean using `replaceState`).
+  - **Automations label:** Show enabled automations and scripts carrying this Home Assistant label across Overview, Room, and Light pages (routed automatically with no duplicates; Dimmer Switch and Tap Dial automations stay under their room's **Accessories**). Leave empty to hide them.
 - **Add Lights Dashboard:** Shown only after the **Lights** dashboard has been deleted; queues it to be added again on the next page load.

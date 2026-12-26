@@ -20,6 +20,7 @@ from homeassistant.helpers.selector import (
     BooleanSelector,
     EntitySelector,
     EntitySelectorConfig,
+    LabelSelector,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -30,6 +31,7 @@ from homeassistant.helpers.selector import (
 import probatio
 
 from .const import (
+    CONF_AUTOMATIONS_LABEL,
     CONF_CORRECTIONS,
     CONF_DEFAULT_SCENES,
     CONF_RECOLOUR_LIGHT_CARDS,
@@ -369,8 +371,10 @@ class ScenicZhaOptionsFlow(OptionsFlow):
     async def async_step_home_assistant(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Toggle Home Assistant card recolouring and Overview Lights redirect."""
+        """Configure Home Assistant card recolouring, Overview redirect, and automations label."""
         if user_input is not None:
+            raw_label = user_input.get(CONF_AUTOMATIONS_LABEL)
+            label = raw_label.strip() if isinstance(raw_label, str) and raw_label.strip() else None
             self._update_options(
                 **{
                     CONF_RECOLOUR_LIGHT_CARDS: True
@@ -379,6 +383,7 @@ class ScenicZhaOptionsFlow(OptionsFlow):
                     CONF_REDIRECT_OVERVIEW_LIGHTS: True
                     if user_input[CONF_REDIRECT_OVERVIEW_LIGHTS]
                     else None,
+                    CONF_AUTOMATIONS_LABEL: label,
                 }
             )
             return await self.async_step_init()
@@ -386,21 +391,23 @@ class ScenicZhaOptionsFlow(OptionsFlow):
             {
                 probatio.Required(CONF_RECOLOUR_LIGHT_CARDS, default=False): BooleanSelector(),
                 probatio.Required(CONF_REDIRECT_OVERVIEW_LIGHTS, default=False): BooleanSelector(),
+                probatio.Optional(CONF_AUTOMATIONS_LABEL): LabelSelector(),
             }
         )
+        suggested: dict[str, Any] = {
+            CONF_RECOLOUR_LIGHT_CARDS: bool(
+                self.config_entry.options.get(CONF_RECOLOUR_LIGHT_CARDS, False)
+            ),
+            CONF_REDIRECT_OVERVIEW_LIGHTS: bool(
+                self.config_entry.options.get(CONF_REDIRECT_OVERVIEW_LIGHTS, False)
+            ),
+        }
+        current_label = self.config_entry.options.get(CONF_AUTOMATIONS_LABEL)
+        if isinstance(current_label, str) and current_label.strip():
+            suggested[CONF_AUTOMATIONS_LABEL] = current_label.strip()
         return self.async_show_form(
             step_id="home_assistant",
-            data_schema=self.add_suggested_values_to_schema(
-                schema,
-                {
-                    CONF_RECOLOUR_LIGHT_CARDS: bool(
-                        self.config_entry.options.get(CONF_RECOLOUR_LIGHT_CARDS, False)
-                    ),
-                    CONF_REDIRECT_OVERVIEW_LIGHTS: bool(
-                        self.config_entry.options.get(CONF_REDIRECT_OVERVIEW_LIGHTS, False)
-                    ),
-                },
-            ),
+            data_schema=self.add_suggested_values_to_schema(schema, suggested),
         )
 
     async def async_step_add_dashboard(

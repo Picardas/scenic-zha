@@ -87,11 +87,13 @@
         "title": "Home Assistant",
         "data": {
           "recolour_light_cards": "Home Assistant-lichtkaarten herkleuren",
-          "redirect_overview_lights": "Overzicht-verlichting doorsturen naar Scenic-ZHA"
+          "redirect_overview_lights": "Overzicht-verlichting doorsturen naar Scenic-ZHA",
+          "automations_label": "Label voor automatiseringen"
         },
         "data_description": {
           "recolour_light_cards": "Toon de kleuren van Scenic-ZHA op Home Assistant-tegelkaarten en helderheidsschuifregelaars.",
-          "redirect_overview_lights": "Open het Scenic-ZHA-verlichtingsdashboard wanneer je op het standaard Verlichting-overzicht tikt."
+          "redirect_overview_lights": "Open het Scenic-ZHA-verlichtingsdashboard wanneer je op het standaard Verlichting-overzicht tikt.",
+          "automations_label": "Toon automatiseringen en scripts met dit Home Assistant-label op het Verlichting-dashboard. Laat leeg om ze te verbergen."
         }
       },
       "add_dashboard": {

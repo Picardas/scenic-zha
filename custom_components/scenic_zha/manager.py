@@ -30,6 +30,7 @@ from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     ATTR_ENTITY_ID,
+    ATTR_RESTORED,
     EVENT_HOMEASSISTANT_STARTED,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
@@ -41,15 +42,16 @@ from homeassistant.core import (
     Context,
     CoreState,
     Event,
+    EventStateChangedData,
     HomeAssistant,
     State,
     callback,
-    valid_entity_id,
 )
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device import async_entity_id_to_device
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import TrackStates, async_track_state_change_filtered
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util.color import (
@@ -68,6 +70,7 @@ from .builtin import (
     async_scene_names,
 )
 from .const import (
+    CONF_AUTOMATIONS_LABEL,
     CONF_CORRECTIONS,
     CONF_DEFAULT_SCENES,
     CONF_ZONES,
@@ -85,13 +88,9 @@ from .const import (
     STORAGE_VERSION,
 )
 from .dashboard_store import (
-    AUTOMATION_CONTROL_DOMAINS,
-    AUTOMATION_ENTITY_DOMAINS,
     append_to_layout,
     drop_from_layout,
-    parse_dashboard_automations,
     parse_dashboard_store,
-    sanitize_dashboard_automations,
 )
 from .engine import (
     CAPTURED_SCENE_IDS,
@@ -390,12 +389,10 @@ class ScenicZhaManager:
         self._dashboard_added, self._dashboard_layouts, self._room_order = parse_dashboard_store(
             data.get(STORE_KEY_DASHBOARD), self.zones
         )
-        self._dashboard_automations: list[dict[str, Any]] = parse_dashboard_automations(
-            data.get(STORE_KEY_DASHBOARD)
-        )
         self._unsub_entity_registry: CALLBACK_TYPE | None = None
         self._unsub_device_registry: CALLBACK_TYPE | None = None
         self._unsub_automation_reloaded: CALLBACK_TYPE | None = None
+        self._unsub_script_states: CALLBACK_TYPE | None = None
         self._unsub_ha_started: CALLBACK_TYPE | None = None
         self._preview_snapshots: dict[str, _PreviewSnapshot] = {}
 
@@ -581,12 +578,10 @@ class ScenicZhaManager:
         return tuple(self._room_order)
 
     @property
-    def dashboard_automations(self) -> tuple[dict[str, Any], ...]:
-        """Return a defensive copy of linked dashboard automations and scripts."""
-        return tuple(
-            {"entity_id": item["entity_id"], "controls": list(item["controls"])}
-            for item in self._dashboard_automations
-        )
+    def automations_label(self) -> str | None:
+        """Return the configured Home Assistant label id for dashboard automations, if set."""
+        value = self._entry.options.get(CONF_AUTOMATIONS_LABEL)
+        return value.strip() if isinstance(value, str) and value.strip() else None
 
     @callback
     def claim_dashboard(self, *, release: bool = False) -> bool:
@@ -623,14 +618,6 @@ class ScenicZhaManager:
     def set_room_order(self, order: Sequence[str]) -> None:
         """Store the shared room order and notify subscribers."""
         self._room_order = list(dict.fromkeys(order))
-        self._schedule_save()
-        async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
-
-    @callback
-    def set_dashboard_automations(self, automations: Sequence[Mapping[str, Any]]) -> None:
-        """Store linked dashboard automations and scripts and notify subscribers."""
-        cleaned = sanitize_dashboard_automations(automations)
-        self._dashboard_automations = [] if cleaned is None else cleaned
         self._schedule_save()
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
@@ -2220,11 +2207,17 @@ class ScenicZhaManager:
 
     @callback
     def _start_routine_listeners(self) -> None:
-        """Refresh the dashboard when automations reload or Home Assistant finishes starting."""
+        """Refresh the dashboard when automations/scripts reload or Home Assistant starts."""
         if self._unsub_automation_reloaded is None:
             self._unsub_automation_reloaded = self.hass.bus.async_listen(
                 EVENT_AUTOMATION_RELOADED, self._handle_automations_changed
             )
+        if self._unsub_script_states is None:
+            self._unsub_script_states = async_track_state_change_filtered(
+                self.hass,
+                TrackStates(all_states=False, entities=set(), domains={"script"}),
+                self._handle_script_state_changed,
+            ).async_remove
         if self.hass.state is not CoreState.running and self._unsub_ha_started is None:
             self._unsub_ha_started = self.hass.bus.async_listen_once(
                 EVENT_HOMEASSISTANT_STARTED, self._handle_ha_started
@@ -2245,6 +2238,9 @@ class ScenicZhaManager:
         if self._unsub_automation_reloaded is not None:
             self._unsub_automation_reloaded()
             self._unsub_automation_reloaded = None
+        if self._unsub_script_states is not None:
+            self._unsub_script_states()
+            self._unsub_script_states = None
         if self._unsub_ha_started is not None:
             self._unsub_ha_started()
             self._unsub_ha_started = None
@@ -2253,6 +2249,21 @@ class ScenicZhaManager:
     def _handle_automations_changed(self, _event: Event) -> None:
         """Tell the dashboard that the automations changed."""
         async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+
+    @callback
+    def _handle_script_state_changed(self, event: Event[EventStateChangedData]) -> None:
+        """Refresh the dashboard on script reload/add/remove or restored transitions."""
+        if self.hass.state is not CoreState.running:
+            return
+        old_state = event.data["old_state"]
+        new_state = event.data["new_state"]
+        if (
+            old_state is None
+            or new_state is None
+            or bool(old_state.attributes.get(ATTR_RESTORED))
+            != bool(new_state.attributes.get(ATTR_RESTORED))
+        ):
+            async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
     def _handle_ha_started(self, event: Event) -> None:
@@ -2264,7 +2275,7 @@ class ScenicZhaManager:
     def _handle_device_registry_updated(
         self, event: Event[dr.EventDeviceRegistryUpdatedData]
     ) -> None:
-        """Refresh the dashboard when a light or automation device changes area."""
+        """Refresh the dashboard when a light, automation, or script device changes area."""
         if self.hass.state is not CoreState.running:
             return
         data = event.data
@@ -2272,7 +2283,7 @@ class ScenicZhaManager:
             return
         entities = er.async_get(self.hass)
         if any(
-            entry.domain in ("light", "automation")
+            entry.domain in ("light", "automation", "script")
             for entry in er.async_entries_for_device(
                 entities, data["device_id"], include_disabled_entities=True
             )
@@ -2283,50 +2294,9 @@ class ScenicZhaManager:
     def _handle_entity_registry_updated(
         self, event: Event[er.EventEntityRegistryUpdatedData]
     ) -> None:
-        """Refresh the dashboard when registry updates affect routines or linked automations."""
-        data = event.data
-        changed = self.hass.state is CoreState.running and _affects_routines(self.hass, data)
-        if self._dashboard_automations and self._sync_dashboard_automations_from_registry(data):
-            changed = True
-        if changed:
+        """Refresh the dashboard when registry updates affect routines or scripts."""
+        if self.hass.state is CoreState.running and _affects_routines(self.hass, event.data):
             async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
-
-    @callback
-    def _sync_dashboard_automations_from_registry(
-        self, data: er.EventEntityRegistryUpdatedData
-    ) -> bool:
-        """Apply an entity registry event to linked dashboard automations; return if changed."""
-        action = data["action"]
-        entity_id = data["entity_id"]
-        if action == "remove":
-            updated = _remove_dashboard_automation_entity(self._dashboard_automations, entity_id)
-            if updated is not None:
-                self._dashboard_automations = updated
-                self._schedule_save()
-                return True
-            return False
-        if action == "create":
-            return any(item["entity_id"] == entity_id for item in self._dashboard_automations)
-        old_entity_id = data.get("old_entity_id")
-        if (
-            isinstance(old_entity_id, str)
-            and old_entity_id != entity_id
-            and (
-                updated := _rename_dashboard_automation_entity(
-                    self._dashboard_automations, old_entity_id, entity_id
-                )
-            )
-            is not None
-        ):
-            self._dashboard_automations = updated
-            self._schedule_save()
-            return True
-        changes = data.get("changes")
-        return (
-            isinstance(changes, Mapping)
-            and "unique_id" in changes
-            and any(item["entity_id"] == entity_id for item in self._dashboard_automations)
-        )
 
     async def async_shutdown(self) -> None:
         """
@@ -2583,12 +2553,7 @@ class ScenicZhaManager:
             data[STORE_KEY_LAMP_SCENES] = {
                 ieee: own.to_dict() for ieee, own in self._lamp_scenes.items()
             }
-        if (
-            self._dashboard_added
-            or self._dashboard_layouts
-            or self._dashboard_automations
-            or self._room_order
-        ):
+        if self._dashboard_added or self._dashboard_layouts or self._room_order:
             dashboard_data: dict[str, Any] = {
                 "added": self._dashboard_added,
                 "layouts": {
@@ -2598,11 +2563,6 @@ class ScenicZhaManager:
             }
             if self._room_order:
                 dashboard_data["room_order"] = list(self._room_order)
-            if self._dashboard_automations:
-                dashboard_data["automations"] = [
-                    {"entity_id": item["entity_id"], "controls": list(item["controls"])}
-                    for item in self._dashboard_automations
-                ]
             data[STORE_KEY_DASHBOARD] = dashboard_data
         return data
 
@@ -3845,15 +3805,15 @@ def _affects_routines(hass: HomeAssistant, data: er.EventEntityRegistryUpdatedDa
         return False  # the select's option list follows the library, which pushes on its own
     entity_id = data["entity_id"]
     old_entity_id = data.get("old_entity_id")
-    is_auto = entity_id.startswith("automation.") or (
-        isinstance(old_entity_id, str) and old_entity_id.startswith("automation.")
+    is_routine = entity_id.startswith(("automation.", "script.")) or (
+        isinstance(old_entity_id, str) and old_entity_id.startswith(("automation.", "script."))
     )
     is_light_area = (
         data["action"] == "update"
         and entity_id.startswith("light.")
-        and bool(set(data["changes"]) & {"area_id", "device_id"})
+        and bool(set(data["changes"]) & {"area_id", "device_id", "entity_id"})
     )
-    if is_auto or is_light_area:
+    if is_routine or is_light_area:
         return True
     if entity_id.startswith("select.") or (
         isinstance(old_entity_id, str) and old_entity_id.startswith("select.")
@@ -3863,63 +3823,6 @@ def _affects_routines(hass: HomeAssistant, data: er.EventEntityRegistryUpdatedDa
         entry = er.async_get(hass).async_get(entity_id)
         return entry is not None and entry.platform == DOMAIN
     return False
-
-
-def _rename_dashboard_automation_entity(
-    automations: Sequence[dict[str, Any]], old_entity_id: str, new_entity_id: str
-) -> list[dict[str, Any]] | None:
-    """Return updated automations if `old_entity_id` was renamed within the same domain."""
-    if not valid_entity_id(new_entity_id):
-        return None
-    old_domain = old_entity_id.partition(".")[0]
-    new_domain = new_entity_id.partition(".")[0]
-    if new_domain != old_domain:
-        return None
-    rename_row = new_domain in AUTOMATION_ENTITY_DOMAINS
-    rename_control = new_domain in AUTOMATION_CONTROL_DOMAINS
-    if not rename_row and not rename_control:
-        return None
-    updated: list[dict[str, Any]] = []
-    seen_rows: set[str] = set()
-    changed = False
-    for item in automations:
-        row_id: str = item["entity_id"]
-        if rename_row and row_id == old_entity_id:
-            row_id = new_entity_id
-            changed = True
-        raw_controls: list[str] = item["controls"]
-        if rename_control and old_entity_id in raw_controls:
-            controls = list(
-                dict.fromkeys(
-                    new_entity_id if ctrl == old_entity_id else ctrl for ctrl in raw_controls
-                )
-            )
-            changed = True
-        else:
-            controls = list(raw_controls)
-        if row_id in seen_rows:
-            changed = True
-            continue
-        seen_rows.add(row_id)
-        updated.append({"entity_id": row_id, "controls": controls})
-    return updated if changed else None
-
-
-def _remove_dashboard_automation_entity(
-    automations: Sequence[dict[str, Any]], removed_id: str
-) -> list[dict[str, Any]] | None:
-    """Return updated automations with `removed_id` dropped from rows and controls, or None."""
-    updated: list[dict[str, Any]] = []
-    changed = False
-    for item in automations:
-        if item["entity_id"] == removed_id:
-            changed = True
-            continue
-        controls = [ctrl for ctrl in item["controls"] if ctrl != removed_id]
-        if len(controls) != len(item["controls"]):
-            changed = True
-        updated.append({"entity_id": item["entity_id"], "controls": controls})
-    return updated if changed else None
 
 
 def _unique_labels(scenes: list[OfferedScene]) -> list[OfferedScene]:

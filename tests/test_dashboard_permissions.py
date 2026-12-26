@@ -15,13 +15,12 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from custom_components.scenic_zha.const import DOMAIN
+from custom_components.scenic_zha.const import CONF_AUTOMATIONS_LABEL, DOMAIN
 from custom_components.scenic_zha.dashboard import (
     ERR_NOT_LOADED,
     ERR_TOO_MANY,
     ERR_UNKNOWN_SCENE,
 )
-from custom_components.scenic_zha.dashboard_store import MAX_AUTOMATION_CONTROLS, MAX_AUTOMATIONS
 
 from .common import (
     ws_code as _code,
@@ -78,8 +77,11 @@ async def test_room_automations_config_id_admin_only(
     entity_registry: er.EntityRegistry,
     group_device: dr.DeviceEntry,
 ) -> None:
-    """Admins get room_automations config_id; non-admin and read-only users do not."""
-    del device_registry, entity_registry, group_device
+    """Admins get config_id on both automations and room_automations; others do not."""
+    del device_registry, group_device
+    hass.config_entries.async_update_entry(
+        loaded, options={**loaded.options, CONF_AUTOMATIONS_LABEL: "scenic_zha"}
+    )
     assert await async_setup_component(
         hass,
         AUTOMATION_DOMAIN,
@@ -95,24 +97,60 @@ async def test_room_automations_config_id_admin_only(
                             "target": {"entity_id": "light.zone_group"},
                         }
                     ],
-                }
+                },
+                {
+                    "id": "overview_routine_uid",
+                    "alias": "Overview Routine",
+                    "triggers": {"trigger": "sun", "event": "sunset"},
+                    "actions": [{"delay": "00:00:05"}],
+                },
             ]
         },
     )
+    assert await async_setup_component(
+        hass,
+        "script",
+        {
+            "script": {
+                "living_room_script": {
+                    "sequence": {
+                        "action": "light.turn_on",
+                        "target": {"entity_id": "light.zone_group"},
+                    }
+                }
+            }
+        },
+    )
     await hass.async_block_till_done()
+    for entity_id in (
+        "automation.living_room_motion",
+        "automation.overview_routine",
+        "script.living_room_script",
+    ):
+        entity_registry.async_update_entity(entity_id, labels={"scenic_zha"})
 
     for role, client in ws_clients.items():
         await _ok(client, "subscribe")
         event = await client.receive_json()
         assert event["type"] == "event"
-        (row,) = event["event"]["room_automations"]
-        assert row["entity_id"] == "automation.living_room_motion"
-        assert row["zone_ids"] == [ZONE_ID]
-        assert row["light_entity_ids"] == []
+        (overview_row,) = event["event"]["automations"]
+        assert overview_row["entity_id"] == "automation.overview_routine"
+        room_rows = {row["entity_id"]: row for row in event["event"]["room_automations"]}
+        assert set(room_rows) == {"automation.living_room_motion", "script.living_room_script"}
+        assert room_rows["automation.living_room_motion"]["zone_ids"] == [ZONE_ID]
+        assert room_rows["automation.living_room_motion"]["light_entity_ids"] == []
+        assert room_rows["script.living_room_script"]["zone_ids"] == [ZONE_ID]
+        assert room_rows["script.living_room_script"]["light_entity_ids"] == []
         if role == "admin":
-            assert row["config_id"] == "living_room_motion_uid"
+            assert overview_row["config_id"] == "overview_routine_uid"
+            assert room_rows["automation.living_room_motion"]["config_id"] == (
+                "living_room_motion_uid"
+            )
+            assert room_rows["script.living_room_script"]["config_id"] == "living_room_script"
         else:
-            assert "config_id" not in row
+            assert "config_id" not in overview_row
+            assert "config_id" not in room_rows["automation.living_room_motion"]
+            assert "config_id" not in room_rows["script.living_room_script"]
 
 
 async def test_claim_dashboard_requires_admin(
@@ -277,61 +315,6 @@ async def test_set_scenes_error_codes(loaded: MockConfigEntry, ws_clients: dict[
         await _ok(admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": ["relax"]})
 
 
-async def test_set_automations_requires_admin_and_validates_schema(
-    loaded: MockConfigEntry, ws_clients: dict[str, Any]
-) -> None:
-    """set_automations requires admin and enforces strict entity_id, domain and size schemas."""
-    valid_payload = [
-        {"entity_id": "automation.morning", "controls": ["input_datetime.wake_time"]},
-        {"entity_id": "script.bedtime"},
-    ]
-    for role in ("user", "reader"):
-        assert (
-            await _code(ws_clients[role], "set_automations", automations=valid_payload)
-            == websocket_api.ERR_UNAUTHORIZED
-        )
-    assert loaded.runtime_data.dashboard_automations == ()
-
-    admin = ws_clients["admin"]
-    bad_payloads: list[Any] = [
-        "not-a-list",
-        [{"entity_id": "light.foo"}],
-        [{"entity_id": "not_an_entity"}],
-        [{"entity_id": "automation.BAD_CASE"}],
-        [{"entity_id": 123}],
-        [{"entity_id": True}],
-        [{"controls": []}],
-        [{"entity_id": "automation.ok", "config_id": "x"}],
-        [{"entity_id": "automation.ok", "controls": ["automation.foo"]}],
-        [{"entity_id": "automation.ok", "controls": ["light.foo"]}],
-        [{"entity_id": "automation.ok", "controls": ["script.foo"]}],
-        [{"entity_id": "automation.ok", "controls": ["not_an_entity"]}],
-        [{"entity_id": "automation.ok", "controls": [True]}],
-        [{"entity_id": "automation.ok", "controls": "input_boolean.x"}],
-        [{"entity_id": f"automation.a_{idx}"} for idx in range(MAX_AUTOMATIONS + 1)],
-        [
-            {
-                "entity_id": "automation.too_many_controls",
-                "controls": [
-                    f"input_boolean.ctrl_{idx}" for idx in range(MAX_AUTOMATION_CONTROLS + 1)
-                ],
-            }
-        ],
-    ]
-    for bad in bad_payloads:
-        assert (
-            await _code(admin, "set_automations", automations=bad)
-            == websocket_api.ERR_INVALID_FORMAT
-        ), bad
-    assert loaded.runtime_data.dashboard_automations == ()
-
-    assert await _ok(admin, "set_automations", automations=valid_payload) is None
-    assert loaded.runtime_data.dashboard_automations == (
-        {"entity_id": "automation.morning", "controls": ["input_datetime.wake_time"]},
-        {"entity_id": "script.bedtime", "controls": []},
-    )
-
-
 async def test_commands_return_not_loaded_when_entry_unloaded(
     hass: HomeAssistant, loaded: MockConfigEntry, ws_clients: dict[str, Any]
 ) -> None:
@@ -347,7 +330,6 @@ async def test_commands_return_not_loaded_when_entry_unloaded(
         {"type": f"{DOMAIN}/ui_options"},
         {"type": f"{DOMAIN}/claim_dashboard"},
         {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": {"order": []}},
-        {"type": f"{DOMAIN}/set_automations", "automations": []},
         {"type": f"{DOMAIN}/set_room_order", "order": []},
         {"type": f"{DOMAIN}/set_zone_scenes", "zone_id": ZONE_ID, "scenes": ["relax"]},
         {

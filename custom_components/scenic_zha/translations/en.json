@@ -87,11 +87,13 @@
         "title": "Home Assistant",
         "data": {
           "recolour_light_cards": "Recolour Home Assistant light cards",
-          "redirect_overview_lights": "Redirect Overview Lights to Scenic-ZHA"
+          "redirect_overview_lights": "Redirect Overview Lights to Scenic-ZHA",
+          "automations_label": "Automations label"
         },
         "data_description": {
           "recolour_light_cards": "Show Scenic-ZHA's colours on Home Assistant tile cards and light-dialog brightness sliders.",
-          "redirect_overview_lights": "Open the Scenic-ZHA Lights dashboard when tapping the built-in Lights summary on Overview."
+          "redirect_overview_lights": "Open the Scenic-ZHA Lights dashboard when tapping the built-in Lights summary on Overview.",
+          "automations_label": "Show automations and scripts with this Home Assistant label on the Lights dashboard. Leave empty to hide them."
         }
       },
       "add_dashboard": {

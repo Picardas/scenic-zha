@@ -9,6 +9,8 @@ Eight Home Assistant automation blueprints are included for remotes and lighting
 
 ## Remote blueprints
 
+Dimmer Switch and Tap Dial automations appear automatically under their room's **Accessories** on the **Lights** dashboard (no Home Assistant label required).
+
 ### Scenic-ZHA: Dimmer Switch (`dimmer_switch.yaml`)
 
 - Supports Philips Hue Dimmer switches (`RWL020`, `RWL021`, `RWL022`) on ZHA.
@@ -35,6 +37,7 @@ All six routines share the same conventions:
 - Optional dashboard helpers live under **Advanced** and override the typed value while set.
 - Optional **Switches / plugs** live under **Advanced** on **Evening Lights**, **Coming Home**, **Leaving Home**, and **Bedtime**.
 - Optional **Start event** (and **End event** on Wake Up, Bedtime, and Away) live under **Advanced**.
+- To show a routine automation (and its helpers) on the **Lights** dashboard, set **Automations label** under **Configure > Home Assistant** and assign that Home Assistant label to the automation.
 
 ### Scenic-ZHA: Wake Up (`wake_up.yaml`)
 

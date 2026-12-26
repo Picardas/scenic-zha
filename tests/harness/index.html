@@ -659,26 +659,6 @@
     window.dashboards = [{ url_path: "dashboard-home", title: "Home", mode: "storage", config: { views: [] } }];
     window.dashboardClaimed = false;
 
-    const AUTOMATION_ROW_DOMAINS = new Set(["automation", "script"]);
-    const AUTOMATION_CONTROL_DOMAINS = new Set([
-      "input_datetime",
-      "time",
-      "input_number",
-      "number",
-      "input_select",
-      "select",
-      "input_boolean",
-      "switch",
-    ]);
-    const resolveConfigId = (entityId) => {
-      if (entityId.startsWith("script.")) return entityId.slice("script.".length);
-      if (entityId.startsWith("automation.")) {
-        const id = states[entityId]?.attributes?.id;
-        return id != null && id !== "" ? String(id) : null;
-      }
-      return null;
-    };
-
     window.sharedData = {
       layouts: {},
       room_order: [],
@@ -701,18 +681,16 @@
       automations: [
         {
           entity_id: "automation.wake_up",
-          controls: [],
           helpers: ["input_datetime.wake_up_time", "input_boolean.wake_auto_off"],
           config_id: "1797200000001",
         },
         {
           entity_id: "automation.evening_lights",
-          controls: ["time.quiet_hours_start", "select.away_mode", "number.fade_seconds", "input_number.unavailable_slider"],
-          helpers: ["input_number.sunset_minutes"],
+          helpers: ["input_number.sunset_minutes", "time.quiet_hours_start", "input_select.evening_scene", "input_number.unavailable_slider"],
           config_id: "1797200000002",
         },
-        { entity_id: "script.goodnight", controls: ["input_number.nightlight_minutes", "switch.reading_plug"], helpers: ["input_datetime.bedtime"], config_id: "goodnight" },
-        { entity_id: "automation.away", controls: [], helpers: [], config_id: "1797200000005" },
+        { entity_id: "script.goodnight", helpers: ["input_datetime.bedtime", "input_number.nightlight_minutes"], config_id: "goodnight" },
+        { entity_id: "automation.away", helpers: [], config_id: "1797200000005" },
       ],
       room_automations: [
         {
@@ -833,7 +811,6 @@
       "scenic_zha/end_preview",
       "scenic_zha/save_captured_scene",
       "scenic_zha/delete_captured_scene",
-      "scenic_zha/set_automations",
       "scenic_zha/start_lamp_scene",
       "scenic_zha/set_playing",
       "scenic_zha/set_room_order",
@@ -1316,50 +1293,6 @@
           zone.scenes.splice(idx, 1);
           forgetFromLayout(zone.zone_id, msg.scene_key);
           syncZoneScenes(zone);
-          setTimeout(window.publishShared, 0);
-          return null;
-        }
-        if (msg.type === "scenic_zha/set_automations") {
-          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
-          if (!Array.isArray(msg.automations) || msg.automations.length > 50) {
-            throw { code: "invalid_format", message: "automations must be a list of at most 50 entries" };
-          }
-              const next = [];
-          const seenRows = new Set();
-          const ALLOWED_ROW_KEYS = new Set(["entity_id", "controls"]);
-          for (const raw of msg.automations) {
-            if (!raw || typeof raw !== "object" || Object.keys(raw).some((k) => !ALLOWED_ROW_KEYS.has(k))) {
-              throw { code: "invalid_format", message: "Unexpected keys on automation item" };
-            }
-            const entityId = typeof raw?.entity_id === "string" ? raw.entity_id : "";
-            const domain = entityId.split(".")[0];
-            if (!entityId || !AUTOMATION_ROW_DOMAINS.has(domain)) {
-              throw { code: "invalid_format", message: `Invalid automation/script entity: ${entityId}` };
-            }
-            if (seenRows.has(entityId)) continue;
-            seenRows.add(entityId);
-            const rawControls = Array.isArray(raw.controls) ? raw.controls : [];
-            if (rawControls.length > 8) {
-              throw { code: "invalid_format", message: "At most 8 controls per row" };
-            }
-            const controls = [];
-            const seenControls = new Set();
-            for (const c of rawControls) {
-              const ctrlId = typeof c === "string" ? c : "";
-              const ctrlDomain = ctrlId.split(".")[0];
-              if (!ctrlId || !AUTOMATION_CONTROL_DOMAINS.has(ctrlDomain)) {
-                throw { code: "invalid_format", message: `Invalid control entity: ${ctrlId}` };
-              }
-              if (seenControls.has(ctrlId)) continue;
-              seenControls.add(ctrlId);
-              controls.push(ctrlId);
-            }
-            const configId = resolveConfigId(entityId);
-            const helpers = window.sharedData.automations.find((a) => a.entity_id === entityId)?.helpers ?? [];
-            const entry = { entity_id: entityId, controls, helpers, ...(configId ? { config_id: configId } : {}) };
-            next.push(entry);
-          }
-          window.sharedData.automations = next;
           setTimeout(window.publishShared, 0);
           return null;
         }

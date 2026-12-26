@@ -65,12 +65,7 @@ from .const import (
     SIGNAL_ZONE_CLEARED,
 )
 from .dashboard_store import (
-    AUTOMATION_CONTROL_DOMAINS,
-    AUTOMATION_ENTITY_DOMAINS,
-    MAX_AUTOMATION_CONTROLS,
-    MAX_AUTOMATIONS,
     MAX_LAYOUTS,
-    is_domain_entity_id,
     sanitize_scene_layout,
 )
 from .models import (
@@ -100,10 +95,9 @@ from .models import (
 from .protocol import MAX_PALETTE_COLORS
 from .routines import (
     RoomTarget,
-    collect_room_automations,
+    collect_dashboard_automations,
     collect_switches,
     display_name,
-    routine_helpers,
     scene_users,
 )
 from .smart_scenes import ALLOWED_SMART_SLOT_KINDS
@@ -227,20 +221,6 @@ def _validate_speed(value: Any) -> float:  # noqa: ANN401
     return speed
 
 
-def _valid_automation_row_entity_id(value: Any) -> str:  # noqa: ANN401
-    """Validate an automation or script entity id."""
-    if is_domain_entity_id(value, AUTOMATION_ENTITY_DOMAINS):
-        return value
-    raise vol.Invalid("Expected an automation or script entity_id")
-
-
-def _valid_automation_control_entity_id(value: Any) -> str:  # noqa: ANN401
-    """Validate a supported automation control entity id."""
-    if is_domain_entity_id(value, AUTOMATION_CONTROL_DOMAINS):
-        return value
-    raise vol.Invalid("Expected a supported control entity_id")
-
-
 _RGB_SCHEMA = vol.All(
     list,
     vol.Length(_RGB_LEN, _RGB_LEN),
@@ -317,7 +297,6 @@ async def async_register(hass: HomeAssistant) -> None:
         websocket_ui_options,
         websocket_claim_dashboard,
         websocket_set_scenes,
-        websocket_set_automations,
         websocket_set_room_order,
         websocket_set_zone_scenes,
         websocket_start_lamp_scene,
@@ -719,38 +698,6 @@ def websocket_set_scenes(
         return
     normalized = sanitize_scene_layout(raw_scenes, valid_keys)
     manager.set_dashboard_layout(zone_id, normalized)
-    connection.send_result(msg["id"])
-
-
-@websocket_api.websocket_command(
-    {
-        vol.Required("type"): f"{DOMAIN}/set_automations",
-        vol.Required("automations"): vol.All(
-            list,
-            vol.Length(max=MAX_AUTOMATIONS),
-            [
-                {
-                    vol.Required("entity_id"): _valid_automation_row_entity_id,
-                    vol.Optional("controls", default=list): vol.All(
-                        list,
-                        vol.Length(max=MAX_AUTOMATION_CONTROLS),
-                        [_valid_automation_control_entity_id],
-                    ),
-                }
-            ],
-        ),
-    }
-)
-@websocket_api.require_admin
-@_with_manager
-def websocket_set_automations(
-    hass: HomeAssistant,
-    connection: websocket_api.ActiveConnection,
-    msg: dict[str, Any],
-    manager: ScenicZhaManager,
-) -> None:
-    """Save the list of dashboard-linked automations and scripts."""
-    manager.set_dashboard_automations(msg["automations"])
     connection.send_result(msg["id"])
 
 
@@ -1983,21 +1930,34 @@ def _zone_automation_entity_ids(
 
 
 @callback
-def _room_automations_payload(
+def _resolved_zone_area_id(
+    info: _ResolvedZone, entities: er.EntityRegistry, devices: dr.DeviceRegistry
+) -> str | None:
+    """Return the resolved zone's area id, falling back to a single shared member-lamp area."""
+    if (area_id := entity_area_id(info.light_entity_id, entities, devices)) is not None:
+        return area_id
+    distinct = {area_id for area_id in info.lamp_areas.values() if area_id is not None}
+    return next(iter(distinct)) if len(distinct) == 1 else None
+
+
+@callback
+def _dashboard_automations_payload(
     manager: ScenicZhaManager,
     entities: er.EntityRegistry,
+    devices: dr.DeviceRegistry,
     resolved: list[_ResolvedZone],
     *,
     umbrellas: AbstractSet[str],
     switch_ids: AbstractSet[str],
     is_admin: bool,
-) -> list[dict[str, Any]]:
-    """Serialize single-zone light-group and bulb-referenced automations for subscribe."""
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Serialize labelled Overview and Room/Light automations and scripts for subscribe."""
     targets = [
         RoomTarget(
             zone_id=info.zone.zone_id,
             is_group=info.zone.group_id is not None,
             umbrella=info.zone.zone_id in umbrellas,
+            area_id=_resolved_zone_area_id(info, entities, devices),
             entity_ids=_zone_automation_entity_ids(manager, info, entities),
             lamp_entity_ids=tuple(
                 dict.fromkeys(
@@ -2008,18 +1968,38 @@ def _room_automations_payload(
         )
         for info in resolved
     ]
-    room_automations = []
-    for item in collect_room_automations(manager.hass, targets, excluded_entity_ids=switch_ids):
-        auto_entry: dict[str, Any] = {
-            "entity_id": item.entity_id,
-            "zone_ids": list(item.zone_ids),
-            "light_entity_ids": list(item.light_entity_ids),
-            "helpers": list(item.helpers),
+    overview_items, room_items = collect_dashboard_automations(
+        manager.hass,
+        targets,
+        label_id=manager.automations_label,
+        excluded_entity_ids=switch_ids,
+    )
+    automations: list[dict[str, Any]] = []
+    for overview_item in overview_items:
+        overview_entry: dict[str, Any] = {
+            "entity_id": overview_item.entity_id,
+            "helpers": list(overview_item.helpers),
         }
         if is_admin:
-            auto_entry["config_id"] = _automation_config_id(manager.hass, entities, item.entity_id)
-        room_automations.append(auto_entry)
-    return room_automations
+            overview_entry["config_id"] = _automation_config_id(
+                manager.hass, entities, overview_item.entity_id
+            )
+        automations.append(overview_entry)
+
+    room_automations: list[dict[str, Any]] = []
+    for room_item in room_items:
+        room_entry: dict[str, Any] = {
+            "entity_id": room_item.entity_id,
+            "zone_ids": list(room_item.zone_ids),
+            "light_entity_ids": list(room_item.light_entity_ids),
+            "helpers": list(room_item.helpers),
+        }
+        if is_admin:
+            room_entry["config_id"] = _automation_config_id(
+                manager.hass, entities, room_item.entity_id
+            )
+        room_automations.append(room_entry)
+    return automations, room_automations
 
 
 @callback
@@ -2060,7 +2040,6 @@ def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str
         ]
         for info in resolved
     }
-    automations = _automations_payload(manager, entities, is_admin=is_admin)
 
     umbrellas = _umbrella_zones(resolved)
     stored_order = [zone_id for zone_id in manager.room_order if zone_id in zone_scenes]
@@ -2108,9 +2087,10 @@ def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str
             entry["config_id"] = _automation_config_id(manager.hass, entities, switch.entity_id)
         switches.append(entry)
 
-    room_automations = _room_automations_payload(
+    automations, room_automations = _dashboard_automations_payload(
         manager,
         entities,
+        devices,
         resolved,
         umbrellas=umbrellas.keys(),
         switch_ids={sw["entity_id"] for sw in switches},
@@ -2146,44 +2126,10 @@ def _lamp_scenes_payload(manager: ScenicZhaManager) -> dict[str, dict[str, Any]]
     return payload
 
 
-def _automations_payload(
-    manager: ScenicZhaManager, entities: er.EntityRegistry, *, is_admin: bool
-) -> list[dict[str, Any]]:
-    """Return the linked routines, each with the helpers it uses besides its own controls."""
-    automations = []
-    for item in manager.dashboard_automations:
-        helpers = [
-            h for h in routine_helpers(manager.hass, item["entity_id"]) if h not in item["controls"]
-        ]
-        automations.append(
-            _automation_subscribe_entry(manager, entities, item, helpers, is_admin=is_admin)
-        )
-    return automations
-
-
-def _automation_subscribe_entry(
-    manager: ScenicZhaManager,
-    entities: er.EntityRegistry,
-    item: dict[str, Any],
-    helpers: list[str],
-    *,
-    is_admin: bool,
-) -> dict[str, Any]:
-    """Build one serialized automation entry for the live dashboard subscribe payload."""
-    entry: dict[str, Any] = {
-        "entity_id": item["entity_id"],
-        "controls": list(item["controls"]),
-        "helpers": helpers,
-    }
-    if is_admin:
-        entry["config_id"] = _automation_config_id(manager.hass, entities, item["entity_id"])
-    return entry
-
-
 def _automation_config_id(
     hass: HomeAssistant, entities: er.EntityRegistry, entity_id: str
 ) -> str | None:
-    """Return the UI editor config id for a linked automation or script, or None."""
+    """Return the UI editor config id for an automation or script, or None."""
     state = hass.states.get(entity_id)
     if state is not None and state.attributes.get(ATTR_RESTORED) is True:
         return None

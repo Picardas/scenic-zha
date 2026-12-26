@@ -35,6 +35,7 @@ Manual install: copy `custom_components/scenic_zha` into `<config>/custom_compon
 1. Go to **Settings > Devices & services > Add integration** and add **Scenic-ZHA**.
 2. Rooms are detected automatically from ZHA (groups with two or more lights, plus single lights not in any room group; groups containing other rooms stay as **Whole House**).
 3. Open the **Lights** dashboard, or use each room's **Scene** select and `scene.*` entities.
+4. *(Optional)* To show automations or scripts on the **Lights** dashboard, choose a Home Assistant label under **Configure > Home Assistant > Automations label** and assign that label to the automations and scripts you want shown (leave empty to hide them).
 
 When ZHA groups or lights change, Scenic-ZHA reloads after 5 seconds and keeps existing scenes for rooms that remain.
 
@@ -42,7 +43,9 @@ When ZHA groups or lights change, Scenic-ZHA reloads after 5 seconds and keeps e
 
 A **Lights** dashboard is added automatically to the sidebar for all users (`/lights`, or `/scenic-zha-lights` if `lights` is already taken). Only the room and overview edit controls are admin-only.
 
-See [docs/dashboard.md](https://github.com/Picardas/scenic-zha/blob/main/docs/dashboard.md) for pages, editing, the `custom:scenic-zha-light-card` card, card recolouring, and **Configure** options.
+Automations and scripts appear on Overview, Room, and Light pages only when they carry the Home Assistant label chosen in **Configure > Home Assistant > Automations label** (routed automatically with no duplicates; **Dimmer Switch** and **Tap Dial** automations appear under their room's **Accessories** without needing the label).
+
+See [docs/dashboard.md](https://github.com/Picardas/scenic-zha/blob/main/docs/dashboard.md) for pages, editing, the `custom:scenic-zha-light-card` card, card recolouring, the automations label, and **Configure** options.
 
 ## Blueprints
 
