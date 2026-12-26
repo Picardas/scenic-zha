@@ -11,7 +11,8 @@
       {"x": 0.4801999, "y": 0.3111999, "brightness": 65.0}
     ],
     "speed": 0.6031746,
-    "color_temperature": {"mirek": 373, "brightness": 65.0}
+    "color_temperature": {"mirek": 373, "brightness": 65.0},
+    "image_source": "https://www.pexels.com/photo/blue-and-white-boat-on-body-of-water-33545/"
   },
   {
     "palette_id": "amber_bloom",
@@ -39,7 +40,8 @@
       {"x": 0.5954369, "y": 0.3804531, "brightness": 75.1}
     ],
     "speed": 0.5396825,
-    "color_temperature": {"mirek": 370, "brightness": 75.1}
+    "color_temperature": {"mirek": 370, "brightness": 75.1},
+    "image_source": "https://unsplash.com/photos/gray-and-yellow-bird-standing-on-tree-branch-8V-5Y_Mdbn4"
   },
   {
     "palette_id": "amethyst_valley",
@@ -53,7 +55,8 @@
       {"x": 0.2278, "y": 0.1424, "brightness": 94.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 206, "brightness": 94.0}
+    "color_temperature": {"mirek": 206, "brightness": 94.0},
+    "image_source": "https://unsplash.com/photos/mountains-covered-with-fogs-gdE-5Oui1Y0"
   },
   {
     "palette_id": "among_the_pines",
@@ -67,7 +70,8 @@
       {"x": 0.4599327, "y": 0.3885157, "brightness": 50.42}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 365, "brightness": 50.42}
+    "color_temperature": {"mirek": 365, "brightness": 50.42},
+    "image_source": "https://unsplash.com/photos/silhouette-of-trees-during-night-time-_Q-ps0neMNI"
   },
   {
     "palette_id": "arctic_aurora",
@@ -81,7 +85,8 @@
       {"x": 0.1541476, "y": 0.0843987, "brightness": 26.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 286, "brightness": 26.0}
+    "color_temperature": {"mirek": 286, "brightness": 26.0},
+    "image_source": "https://www.flickr.com/photos/deivis/1381943367/"
   },
   {
     "palette_id": "arise",
@@ -109,7 +114,8 @@
       {"x": 0.4569999, "y": 0.4406, "brightness": 80.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 367, "brightness": 80.0}
+    "color_temperature": {"mirek": 367, "brightness": 80.0},
+    "image_source": "https://www.flickr.com/photos/dana_moos/4878934840/"
   },
   {
     "palette_id": "babys_breath",
@@ -123,7 +129,8 @@
       {"x": 0.3456131, "y": 0.3928372, "brightness": 100.0}
     ],
     "speed": 0.7301587,
-    "color_temperature": {"mirek": 156, "brightness": 100.0}
+    "color_temperature": {"mirek": 156, "brightness": 100.0},
+    "image_source": "https://unsplash.com/photos/pink-and-white-flowers-in-tilt-shift-lens-TtDNu-Heh3Y"
   },
   {
     "palette_id": "bahrain",
@@ -151,7 +158,8 @@
       {"x": 0.3536999, "y": 0.2545999, "brightness": 20.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 455, "brightness": 20.0}
+    "color_temperature": {"mirek": 455, "brightness": 20.0},
+    "image_source": "https://unsplash.com/photos/silhouette-of-man-standing-near-bare-tree-during-sunset-VrDN9CRM4F0"
   },
   {
     "palette_id": "blood_moon",
@@ -179,7 +187,8 @@
       {"x": 0.5118999, "y": 0.4249, "brightness": 80.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 335, "brightness": 80.0}
+    "color_temperature": {"mirek": 335, "brightness": 80.0},
+    "image_source": "https://unsplash.com/photos/white-cherry-blossom-in-close-up-photography-yRXuXvy4sQ4"
   },
   {
     "palette_id": "blue_lagoon",
@@ -221,7 +230,8 @@
       {"x": 0.5120999, "y": 0.4371, "brightness": 80.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 455, "brightness": 80.0}
+    "color_temperature": {"mirek": 455, "brightness": 80.0},
+    "image_source": "https://unsplash.com/photos/three-pint-glasses-with-beverages-in-table-zJ1I3SVxRS0"
   },
   {
     "palette_id": "chinatown",
@@ -262,7 +272,8 @@
       {"x": 0.21667, "y": 0.1343419, "brightness": 65.33}
     ],
     "speed": 0.6031746,
-    "color_temperature": {"mirek": 266, "brightness": 65.33}
+    "color_temperature": {"mirek": 266, "brightness": 65.33},
+    "image_source": "https://unsplash.com/photos/people-sitting-near-seashore-viewing-sea-under-orange-and-blue-skies-EmVKKf3wUZQ"
   },
   {
     "palette_id": "color_burst",
@@ -290,7 +301,8 @@
       {"x": 0.2194, "y": 0.1332, "brightness": 80.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 310, "brightness": 80.0}
+    "color_temperature": {"mirek": 310, "brightness": 80.0},
+    "image_source": "https://unsplash.com/photos/close-up-photo-of-purple-petaled-flower-hB_xgEXucQs"
   },
   {
     "palette_id": "crystalline",
@@ -332,7 +344,8 @@
       {"x": 0.4251395, "y": 0.4111163, "brightness": 29.5}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 319, "brightness": 29.5}
+    "color_temperature": {"mirek": 319, "brightness": 29.5},
+    "image_source": "https://unsplash.com/photos/people-walking-holding-umbrella-at-night-00yDgACVeMA"
   },
   {
     "palette_id": "dreamy_dusk",
@@ -360,7 +373,8 @@
       {"x": 0.319, "y": 0.3995999, "brightness": 40.0}
     ],
     "speed": 0.0515873,
-    "color_temperature": {"mirek": 379, "brightness": 40.0}
+    "color_temperature": {"mirek": 379, "brightness": 40.0},
+    "image_source": "https://unsplash.com/photos/blue-and-black-butterfly-in-close-up-photography-IBhsB71R97k"
   },
   {
     "palette_id": "emerald_isle",
@@ -402,7 +416,8 @@
       {"x": 0.3359294, "y": 0.4329481, "brightness": 59.51}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 370, "brightness": 59.51}
+    "color_temperature": {"mirek": 370, "brightness": 59.51},
+    "image_source": "https://unsplash.com/photos/selective-focus-photography-of-pumpkins-yDErldm0VcU"
   },
   {
     "palette_id": "festive_fun",
@@ -430,7 +445,8 @@
       {"x": 0.5373, "y": 0.4003, "brightness": 30.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 455, "brightness": 30.0}
+    "color_temperature": {"mirek": 455, "brightness": 30.0},
+    "image_source": "https://unsplash.com/photos/body-of-water-during-sunset-mowl8OWbJmo"
   },
   {
     "palette_id": "forest_adventure",
@@ -472,7 +488,8 @@
       {"x": 0.5555009, "y": 0.32189, "brightness": 79.76}
     ],
     "speed": 0.563492,
-    "color_temperature": {"mirek": 243, "brightness": 79.76}
+    "color_temperature": {"mirek": 243, "brightness": 79.76},
+    "image_source": "https://unsplash.com/photos/three-assorted-popsicle-sticks-tAEAxbnj6yk"
   },
   {
     "palette_id": "fuchsia_frost",
@@ -486,7 +503,8 @@
       {"x": 0.2188055, "y": 0.1327727, "brightness": 30.4}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 346, "brightness": 30.4}
+    "color_temperature": {"mirek": 346, "brightness": 30.4},
+    "image_source": "https://unsplash.com/photos/a-purple-and-red-sunset-over-a-river-LKS4Yoxaxcw"
   },
   {
     "palette_id": "galaxy",
@@ -528,7 +546,8 @@
       {"x": 0.3133811, "y": 0.592306, "brightness": 47.0}
     ],
     "speed": 0.7301587,
-    "color_temperature": {"mirek": 454, "brightness": 47.0}
+    "color_temperature": {"mirek": 454, "brightness": 47.0},
+    "image_source": "https://unsplash.com/photos/jack-olantern-MYRG0ptGh50"
   },
   {
     "palette_id": "golden_pond",
@@ -583,7 +602,8 @@
       {"x": 0.4227999, "y": 0.4112, "brightness": 87.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 443, "brightness": 87.0}
+    "color_temperature": {"mirek": 443, "brightness": 87.0},
+    "image_source": "https://unsplash.com/photos/a-sandy-beach-with-a-rock-formation-in-the-background-5wdlel6FmN4"
   },
   {
     "palette_id": "hocus_pocus",
@@ -597,7 +617,8 @@
       {"x": 0.1663809, "y": 0.5594603, "brightness": 45.0}
     ],
     "speed": 0.7301587,
-    "color_temperature": {"mirek": 416, "brightness": 45.0}
+    "color_temperature": {"mirek": 416, "brightness": 45.0},
+    "image_source": "https://unsplash.com/photos/yellow-green-and-blue-lights-on-building-during-night-time-9UNOFe8LuDw"
   },
   {
     "palette_id": "honolulu",
@@ -625,7 +646,8 @@
       {"x": 0.5182, "y": 0.4136, "brightness": 50.0}
     ],
     "speed": 0.6031746,
-    "color_temperature": {"mirek": 455, "brightness": 50.0}
+    "color_temperature": {"mirek": 455, "brightness": 50.0},
+    "image_source": "https://www.pexels.com/photo/rocks-on-water-2261500/"
   },
   {
     "palette_id": "ibiza",
@@ -653,7 +675,8 @@
       {"x": 0.3680349, "y": 0.3739024, "brightness": 59.56}
     ],
     "speed": 0.5396825,
-    "color_temperature": {"mirek": 331, "brightness": 59.56}
+    "color_temperature": {"mirek": 331, "brightness": 59.56},
+    "image_source": "https://unsplash.com/photos/snow-covered-trees-during-daytime-xf4gf9fn-RU"
   },
   {
     "palette_id": "island_warmth",
@@ -667,7 +690,8 @@
       {"x": 0.5490655, "y": 0.3875683, "brightness": 60.67}
     ],
     "speed": 0.7539682,
-    "color_temperature": {"mirek": 332, "brightness": 60.67}
+    "color_temperature": {"mirek": 332, "brightness": 60.67},
+    "image_source": "https://unsplash.com/photos/palm-tree-under-cloudy-sky-during-sunset-v0Yle4uDl5M"
   },
   {
     "palette_id": "jolly",
@@ -681,7 +705,8 @@
       {"x": 0.1889618, "y": 0.5027631, "brightness": 40.0}
     ],
     "speed": 0.7539682,
-    "color_temperature": {"mirek": 384, "brightness": 40.0}
+    "color_temperature": {"mirek": 384, "brightness": 40.0},
+    "image_source": "https://unsplash.com/photos/bokeh-photography-of-red-and-white-lights-PFVUDmoW9S0"
   },
   {
     "palette_id": "juicy_watermelon",
@@ -695,7 +720,8 @@
       {"x": 0.4726309, "y": 0.3382097, "brightness": 100.0}
     ],
     "speed": 0.7301587,
-    "color_temperature": {"mirek": 237, "brightness": 100.0}
+    "color_temperature": {"mirek": 237, "brightness": 100.0},
+    "image_source": "https://unsplash.com/photos/watermelon-and-lime-infused-water-XoN3v3Ge7EE"
   },
   {
     "palette_id": "lake_mist",
@@ -779,7 +805,8 @@
       {"x": 0.1878586, "y": 0.0643852, "brightness": 57.0}
     ],
     "speed": 0.6031746,
-    "color_temperature": {"mirek": 324, "brightness": 57.0}
+    "color_temperature": {"mirek": 324, "brightness": 57.0},
+    "image_source": "https://unsplash.com/photos/aerial-photo-of-foggy-trees-and-mountains-dbu1zrkZZuo"
   },
   {
     "palette_id": "malibu_pink",
@@ -793,7 +820,8 @@
       {"x": 0.1540317, "y": 0.0798991, "brightness": 80.0}
     ],
     "speed": 0.6904761,
-    "color_temperature": {"mirek": 455, "brightness": 80.0}
+    "color_temperature": {"mirek": 455, "brightness": 80.0},
+    "image_source": "https://unsplash.com/photos/pink-flamingo-swim-ring-on-body-of-water-in-summer-m82uh_vamhg"
   },
   {
     "palette_id": "memento",
@@ -807,7 +835,8 @@
       {"x": 0.4964, "y": 0.4542, "brightness": 40.0}
     ],
     "speed": 0.0515873,
-    "color_temperature": {"mirek": 486, "brightness": 40.0}
+    "color_temperature": {"mirek": 486, "brightness": 40.0},
+    "image_source": "https://www.pexels.com/photo/close-up-shot-of-alpine-forget-me-not-flowers-in-bloom-7765896/"
   },
   {
     "palette_id": "meriete",
@@ -821,7 +850,8 @@
       {"x": 0.4635999, "y": 0.4138, "brightness": 80.0}
     ],
     "speed": 0.6031746,
-    "color_temperature": {"mirek": 369, "brightness": 80.0}
+    "color_temperature": {"mirek": 369, "brightness": 80.0},
+    "image_source": "https://unsplash.com/photos/selective-focus-shot-of-purple-hydrangeas-H_4YZp8wqmc"
   },
   {
     "palette_id": "miami",
@@ -848,7 +878,8 @@
       {"x": 0.5246999, "y": 0.4185, "brightness": 99.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 345, "brightness": 99.0}
+    "color_temperature": {"mirek": 345, "brightness": 99.0},
+    "image_source": "https://www.flickr.com/photos/infomastern/22592134618/"
   },
   {
     "palette_id": "midwinter",
@@ -874,7 +905,8 @@
       {"x": 0.3440999, "y": 0.3135, "brightness": 80.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 320, "brightness": 80.0}
+    "color_temperature": {"mirek": 320, "brightness": 80.0},
+    "image_source": "https://www.pexels.com/photo/silhouette-of-mountain-2088210/"
   },
   {
     "palette_id": "moonlight",
@@ -930,7 +962,8 @@
       {"x": 0.5915999, "y": 0.3833, "brightness": 90.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 416, "brightness": 90.0}
+    "color_temperature": {"mirek": 416, "brightness": 90.0},
+    "image_source": "https://unsplash.com/photos/white-and-red-flower-in-tilt-shift-lens-_paxiCPtHV0"
   },
   {
     "palette_id": "nebula",
@@ -958,7 +991,8 @@
       {"x": 0.5374619, "y": 0.4040466, "brightness": 6.35}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 500, "brightness": 10.0}
+    "color_temperature": {"mirek": 500, "brightness": 10.0},
+    "image_source": "https://unsplash.com/photos/full-moon-and-clouds-LluELtL5mK4"
   },
   {
     "palette_id": "november_haze",
@@ -972,7 +1006,8 @@
       {"x": 0.2420426, "y": 0.1754837, "brightness": 54.94}
     ],
     "speed": 0.563492,
-    "color_temperature": {"mirek": 370, "brightness": 54.94}
+    "color_temperature": {"mirek": 370, "brightness": 54.94},
+    "image_source": "https://www.pexels.com/photo/two-bare-trees-beside-each-other-during-sunset-1103972/"
   },
   {
     "palette_id": "nutcracker",
@@ -986,7 +1021,8 @@
       {"x": 0.1553402, "y": 0.0903356, "brightness": 40.0}
     ],
     "speed": 0.7301587,
-    "color_temperature": {"mirek": 400, "brightness": 40.0}
+    "color_temperature": {"mirek": 400, "brightness": 40.0},
+    "image_source": "https://unsplash.com/photos/nut-cracker-ornament-rdXSpVhuFXw"
   },
   {
     "palette_id": "ocean_dawn",
@@ -1014,7 +1050,8 @@
       {"x": 0.415454, "y": 0.379029, "brightness": 100.0}
     ],
     "speed": 0.6031746,
-    "color_temperature": {"mirek": 200, "brightness": 100.0}
+    "color_temperature": {"mirek": 200, "brightness": 100.0},
+    "image_source": "https://unsplash.com/photos/plane-parked-beside-the-trees-on-seashore-qtbV_8P_Ksk"
   },
   {
     "palette_id": "orange_fields",
@@ -1084,7 +1121,8 @@
       {"x": 0.2773433, "y": 0.1867583, "brightness": 50.0}
     ],
     "speed": 0.7539682,
-    "color_temperature": {"mirek": 222, "brightness": 50.0}
+    "color_temperature": {"mirek": 222, "brightness": 50.0},
+    "image_source": "https://unsplash.com/photos/silhouette-of-trees-and-purple-lightning-jh2KTqHLMjE"
   },
   {
     "palette_id": "pensive",
@@ -1098,7 +1136,8 @@
       {"x": 0.2329, "y": 0.1661999, "brightness": 56.0}
     ],
     "speed": 0.6031746,
-    "color_temperature": {"mirek": 448, "brightness": 56.0}
+    "color_temperature": {"mirek": 448, "brightness": 56.0},
+    "image_source": "https://unsplash.com/photos/people-on-dock-during-golden-hour-5wFcCUT9THY"
   },
   {
     "palette_id": "phantom",
@@ -1112,7 +1151,8 @@
       {"x": 0.5216722, "y": 0.359156, "brightness": 40.0}
     ],
     "speed": 0.7301587,
-    "color_temperature": {"mirek": 250, "brightness": 40.0}
+    "color_temperature": {"mirek": 250, "brightness": 40.0},
+    "image_source": "https://unsplash.com/photos/person-walking-towards-house-z9hvkSDWMIM"
   },
   {
     "palette_id": "precious",
@@ -1126,7 +1166,8 @@
       {"x": 0.3493, "y": 0.209, "brightness": 80.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 324, "brightness": 80.0}
+    "color_temperature": {"mirek": 324, "brightness": 80.0},
+    "image_source": "https://www.pexels.com/photo/blooming-flowers-with-gentle-petals-5743768/"
   },
   {
     "palette_id": "promise",
@@ -1154,7 +1195,8 @@
       {"x": 0.5374444, "y": 0.3712808, "brightness": 44.83}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 370, "brightness": 44.83}
+    "color_temperature": {"mirek": 370, "brightness": 44.83},
+    "image_source": "https://unsplash.com/photos/green-single-cab-pickup-truck-carrying-squash-svIdk6Ai94w"
   },
   {
     "palette_id": "pumpkin_spice",
@@ -1168,7 +1210,8 @@
       {"x": 0.3877926, "y": 0.3746914, "brightness": 70.17}
     ],
     "speed": 0.7301587,
-    "color_temperature": {"mirek": 370, "brightness": 70.17}
+    "color_temperature": {"mirek": 370, "brightness": 70.17},
+    "image_source": "https://unsplash.com/photos/cup-of-coffee-JjxAasj1_uA"
   },
   {
     "palette_id": "resplendent",
@@ -1182,7 +1225,8 @@
       {"x": 0.2392, "y": 0.125, "brightness": 30.0}
     ],
     "speed": 0.0515873,
-    "color_temperature": {"mirek": 454, "brightness": 30.0}
+    "color_temperature": {"mirek": 454, "brightness": 30.0},
+    "image_source": "https://unsplash.com/photos/selective-focus-photo-of-pink-petaled-flower-iGrsa9rL11o"
   },
   {
     "palette_id": "rio",
@@ -1210,7 +1254,8 @@
       {"x": 0.5786999, "y": 0.3787, "brightness": 45.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 415, "brightness": 45.0}
+    "color_temperature": {"mirek": 415, "brightness": 45.0},
+    "image_source": "https://unsplash.com/photos/rolling-hills-under-warm-orange-sky-aHetdmuNoO4"
   },
   {
     "palette_id": "rome",
@@ -1224,7 +1269,8 @@
       {"x": 0.4739295, "y": 0.4484397, "brightness": 89.51}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 331, "brightness": 89.51}
+    "color_temperature": {"mirek": 331, "brightness": 89.51},
+    "image_source": "https://unsplash.com/photos/scooters-on-cobblestone-street-in-rome-LLRENtzIo34"
   },
   {
     "palette_id": "rosy_sparkle",
@@ -1279,7 +1325,8 @@
       {"x": 0.2895672, "y": 0.3114334, "brightness": 83.0}
     ],
     "speed": 0.5396825,
-    "color_temperature": {"mirek": 220, "brightness": 83.0}
+    "color_temperature": {"mirek": 220, "brightness": 83.0},
+    "image_source": "https://unsplash.com/photos/white-sailboat-at-middle-of-sea-ZFMJ5xECg2I"
   },
   {
     "palette_id": "santorini",
@@ -1293,7 +1340,8 @@
       {"x": 0.4651933, "y": 0.2941599, "brightness": 79.61}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 269, "brightness": 79.61}
+    "color_temperature": {"mirek": 269, "brightness": 79.61},
+    "image_source": "https://unsplash.com/photos/pink-petaled-flowers-xwOZHNfXfDI"
   },
   {
     "palette_id": "sao_paulo",
@@ -1321,7 +1369,8 @@
       {"x": 0.4161999, "y": 0.4340999, "brightness": 58.0}
     ],
     "speed": 0.6031746,
-    "color_temperature": {"mirek": 455, "brightness": 58.0}
+    "color_temperature": {"mirek": 455, "brightness": 58.0},
+    "image_source": "https://www.flickr.com/photos/ladydragonflyherworld/6293722846/"
   },
   {
     "palette_id": "scarlet_dream",
@@ -1404,7 +1453,8 @@
       {"x": 0.5267463, "y": 0.4090526, "brightness": 25.29}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 500, "brightness": 25.29}
+    "color_temperature": {"mirek": 500, "brightness": 25.29},
+    "image_source": "https://unsplash.com/photos/silhouette-of-mountain-covered-by-fog-ogu90mRlTV8"
   },
   {
     "palette_id": "smitten",
@@ -1432,7 +1482,8 @@
       {"x": 0.5247556, "y": 0.4083241, "brightness": 54.97}
     ],
     "speed": 0.6031746,
-    "color_temperature": {"mirek": 492, "brightness": 54.97}
+    "color_temperature": {"mirek": 492, "brightness": 54.97},
+    "image_source": "https://unsplash.com/photos/tree-coated-with-snow-XOA3-WglG8A"
   },
   {
     "palette_id": "snow_sparkle",
@@ -1446,7 +1497,8 @@
       {"x": 0.637348, "y": 0.3446528, "brightness": 39.54}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 370, "brightness": 39.54}
+    "color_temperature": {"mirek": 370, "brightness": 39.54},
+    "image_source": "https://unsplash.com/photos/closeup-photo-of-lantern-lamp-Mu_9w7l1koI"
   },
   {
     "palette_id": "soho",
@@ -1474,7 +1526,8 @@
       {"x": 0.544656, "y": 0.4185614, "brightness": 49.75}
     ],
     "speed": 0.7301587,
-    "color_temperature": {"mirek": 499, "brightness": 49.75}
+    "color_temperature": {"mirek": 499, "brightness": 49.75},
+    "image_source": "https://unsplash.com/photos/woman-in-black-long-sleeve-shirt-and-black-hat-standing-on-black-smoke-iaFbJKzz9Xk"
   },
   {
     "palette_id": "spring_blossom",
@@ -1488,7 +1541,8 @@
       {"x": 0.5139999, "y": 0.3338, "brightness": 60.0}
     ],
     "speed": 0.6031746,
-    "color_temperature": {"mirek": 370, "brightness": 60.0}
+    "color_temperature": {"mirek": 370, "brightness": 60.0},
+    "image_source": "https://www.flickr.com/photos/oimax/6924451586/"
   },
   {
     "palette_id": "spring_lake",
@@ -1502,7 +1556,8 @@
       {"x": 0.3351, "y": 0.425, "brightness": 95.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 250, "brightness": 95.0}
+    "color_temperature": {"mirek": 250, "brightness": 95.0},
+    "image_source": "https://www.flickr.com/photos/9s9/21456677026/"
   },
   {
     "palette_id": "stadium",
@@ -1516,7 +1571,8 @@
       {"x": 0.1979454, "y": 0.1898936, "brightness": 73.0}
     ],
     "speed": 0.7301587,
-    "color_temperature": {"mirek": 370, "brightness": 73.0}
+    "color_temperature": {"mirek": 370, "brightness": 73.0},
+    "image_source": "https://unsplash.com/photos/man-playing-soccer-game-on-field-AWdCgDDedH0"
   },
   {
     "palette_id": "starlight",
@@ -1544,7 +1600,8 @@
       {"x": 0.2481, "y": 0.1608, "brightness": 68.0}
     ],
     "speed": 0.6031746,
-    "color_temperature": {"mirek": 294, "brightness": 68.0}
+    "color_temperature": {"mirek": 294, "brightness": 68.0},
+    "image_source": "https://www.pexels.com/photo/black-withered-tree-surounded-by-body-of-water-2138922/"
   },
   {
     "palette_id": "storybook",
@@ -1558,7 +1615,8 @@
       {"x": 0.539574, "y": 0.4117552, "brightness": 69.58}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 370, "brightness": 69.58}
+    "color_temperature": {"mirek": 370, "brightness": 69.58},
+    "image_source": "https://unsplash.com/photos/aerial-view-of-forest-WAaKD8hZuBw"
   },
   {
     "palette_id": "summer_splash",
@@ -1572,7 +1630,8 @@
       {"x": 0.4516339, "y": 0.2303409, "brightness": 75.38}
     ],
     "speed": 0.7301587,
-    "color_temperature": {"mirek": 284, "brightness": 75.38}
+    "color_temperature": {"mirek": 284, "brightness": 75.38},
+    "image_source": "https://unsplash.com/photos/a-pink-donut-floating-on-top-of-a-body-of-water-_uugmKLFqtg"
   },
   {
     "palette_id": "sunday_morning",
@@ -1614,7 +1673,8 @@
       {"x": 0.2031, "y": 0.2342, "brightness": 80.0}
     ],
     "speed": 0.6031746,
-    "color_temperature": {"mirek": 455, "brightness": 80.0}
+    "color_temperature": {"mirek": 455, "brightness": 80.0},
+    "image_source": "https://unsplash.com/photos/clouds-and-sun-during-sunset-WzazSaQF1F8"
   },
   {
     "palette_id": "sunset_allure",
@@ -1628,7 +1688,8 @@
       {"x": 0.2393968, "y": 0.1595596, "brightness": 42.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 454, "brightness": 42.0}
+    "color_temperature": {"mirek": 454, "brightness": 42.0},
+    "image_source": "https://www.pexels.com/photo/white-concrete-lighthouse-during-sunset-3865993/"
   },
   {
     "palette_id": "suzuka",
@@ -1698,7 +1759,8 @@
       {"x": 0.5812999, "y": 0.3636, "brightness": 44.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 455, "brightness": 44.0}
+    "color_temperature": {"mirek": 455, "brightness": 44.0},
+    "image_source": "https://www.flickr.com/photos/130079987@N02/16342014082/"
   },
   {
     "palette_id": "tyrell",
@@ -1740,7 +1802,8 @@
       {"x": 0.484856, "y": 0.418856, "brightness": 44.75}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 500, "brightness": 44.75}
+    "color_temperature": {"mirek": 500, "brightness": 44.75},
+    "image_source": "https://unsplash.com/photos/flying-bird-above-sea-MEcR55ol3jM"
   },
   {
     "palette_id": "valley_dawn",
@@ -1754,7 +1817,8 @@
       {"x": 0.1862, "y": 0.216, "brightness": 70.0}
     ],
     "speed": 0.6031746,
-    "color_temperature": {"mirek": 455, "brightness": 70.0}
+    "color_temperature": {"mirek": 455, "brightness": 70.0},
+    "image_source": "https://unsplash.com/photos/silhouette-of-mountain-u-jh6blYQmQ"
   },
   {
     "palette_id": "vapor_wave",
@@ -1782,7 +1846,8 @@
       {"x": 0.5258, "y": 0.3976, "brightness": 40.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 455, "brightness": 40.0}
+    "color_temperature": {"mirek": 455, "brightness": 40.0},
+    "image_source": "https://unsplash.com/photos/silhouette-of-trees-near-body-of-water-during-sunset-lsoogGC_5dg"
   },
   {
     "palette_id": "winter_beauty",
@@ -1808,7 +1873,8 @@
       {"x": 0.2929999, "y": 0.3236, "brightness": 88.0}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 167, "brightness": 88.0}
+    "color_temperature": {"mirek": 167, "brightness": 88.0},
+    "image_source": "https://www.flickr.com/photos/image-catalog/20643496588/"
   },
   {
     "palette_id": "witching_hour",
@@ -1822,7 +1888,8 @@
       {"x": 0.1532, "y": 0.0476, "brightness": 45.0}
     ],
     "speed": 0.7301587,
-    "color_temperature": {"mirek": 400, "brightness": 45.0}
+    "color_temperature": {"mirek": 400, "brightness": 45.0},
+    "image_source": "https://unsplash.com/photos/full-moon-Y_ihtQ4q9-E"
   },
   {
     "palette_id": "woodland_toadstool",
@@ -1836,7 +1903,8 @@
       {"x": 0.6357845, "y": 0.3129882, "brightness": 80.33}
     ],
     "speed": 0.6269841,
-    "color_temperature": {"mirek": 308, "brightness": 80.33}
+    "color_temperature": {"mirek": 308, "brightness": 80.33},
+    "image_source": "https://unsplash.com/photos/red-and-white-mushroom-in-close-up-photography-u8ffJD8KRmo"
   },
   {
     "palette_id": "zandvoort",

@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 import logging
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final, Literal
 
@@ -72,6 +73,7 @@ from .const import (
     CONF_AUTOMATIONS_LABEL,
     CONF_CORRECTIONS,
     CONF_DEFAULT_SCENES,
+    CONF_SCENE_IMAGES_PATH,
     CONF_ZONES,
     DEFAULT_SPEED,
     DOMAIN,
@@ -91,12 +93,14 @@ from .dashboard_store import (
     drop_from_layout,
     is_accessory_entity_id,
     is_routine_entity_id,
+    normalize_scene_images_path,
     parse_automation_order,
     parse_dashboard_store,
     parse_zone_accessory_orders,
     parse_zone_automation_orders,
     sanitize_accessory_order,
     sanitize_automation_order,
+    scan_scene_images,
 )
 from .engine import (
     CAPTURED_SCENE_IDS,
@@ -412,6 +416,9 @@ class ScenicZhaManager:
         self._unsub_script_states: CALLBACK_TYPE | None = None
         self._unsub_ha_started: CALLBACK_TYPE | None = None
         self._preview_snapshots: dict[str, _PreviewSnapshot] = {}
+        self._scene_images: dict[str, str] = {}
+        self._scene_images_rescan = False
+        self._scene_images_task: asyncio.Task[None] | None = None
 
     @classmethod
     async def async_load(cls, hass: HomeAssistant, entry: ConfigEntry) -> ScenicZhaManager:
@@ -419,7 +426,7 @@ class ScenicZhaManager:
         store = Store[dict[str, Any]](
             hass, STORAGE_VERSION, DOMAIN, minor_version=STORAGE_MINOR_VERSION
         )
-        return cls(
+        manager = cls(
             hass,
             entry,
             store,
@@ -427,6 +434,8 @@ class ScenicZhaManager:
             builtin=await async_builtin_palettes(hass),
             names=await async_scene_names(hass, hass.config.language),
         )
+        await manager.async_refresh_scene_images(notify=False)
+        return manager
 
     @callback
     def _sync_rooms(self, scan: tuple[dict[str, ZoneConfig], frozenset[str]] | None) -> None:
@@ -752,6 +761,61 @@ class ScenicZhaManager:
         """Return the configured Home Assistant label id for dashboard automations, if set."""
         value = self._entry.options.get(CONF_AUTOMATIONS_LABEL)
         return value.strip() if isinstance(value, str) and value.strip() else None
+
+    @property
+    def scene_images_path(self) -> str | None:
+        """Return the normalized relative `www` folder for custom scene images, if configured."""
+        try:
+            return normalize_scene_images_path(self._entry.options.get(CONF_SCENE_IMAGES_PATH))
+        except ValueError, TypeError:
+            return None
+
+    @property
+    def scene_images(self) -> Mapping[str, str]:
+        """Return a read-only map of `<scene_key>` to its cache-busted `/local/...` image URL."""
+        return MappingProxyType(self._scene_images)
+
+    async def async_refresh_scene_images(self, *, notify: bool = False) -> None:
+        """Rescan the configured `www` scene images folder in the executor when changed."""
+        rel = self.scene_images_path
+        if rel is None:
+            changed = bool(self._scene_images)
+            self._scene_images = {}
+            if changed and notify and not self._closed:
+                async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+            return
+
+        www_root = Path(self.hass.config.path("www"))
+        _, images = await self.hass.async_add_executor_job(scan_scene_images, www_root, rel)
+        if self._closed or self.scene_images_path != rel:
+            return
+        changed = images != self._scene_images
+        self._scene_images = images
+        if changed and notify and not self._closed:
+            async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+
+    @callback
+    def schedule_scene_images_refresh(self) -> None:
+        """Coalesce a background refresh of the scene images folder when enabled or clearing."""
+        if self._closed:
+            return
+        if self._scene_images_task is not None and not self._scene_images_task.done():
+            self._scene_images_rescan = True
+            return
+        if self.scene_images_path is None and not self._scene_images:
+            return
+        self._scene_images_rescan = False
+        task = self.hass.async_create_task(self.async_refresh_scene_images(notify=True))
+        self._scene_images_task = task
+
+        def _clear(done_task: asyncio.Task[None]) -> None:
+            if self._scene_images_task is done_task:
+                self._scene_images_task = None
+                if self._scene_images_rescan and not self._closed:
+                    self._scene_images_rescan = False
+                    self.schedule_scene_images_refresh()
+
+        task.add_done_callback(_clear)
 
     @callback
     def claim_dashboard(self, *, release: bool = False) -> bool:
@@ -2614,6 +2678,10 @@ class ScenicZhaManager:
         if self._unsub_ha_started is not None:
             self._unsub_ha_started()
             self._unsub_ha_started = None
+        self._scene_images_rescan = False
+        if self._scene_images_task is not None and not self._scene_images_task.done():
+            self._scene_images_task.cancel()
+        self._scene_images_task = None
 
     @callback
     def _handle_automations_changed(self, _event: Event) -> None:

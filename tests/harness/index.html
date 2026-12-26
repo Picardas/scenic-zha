@@ -44,7 +44,14 @@
       width: var(--mdc-icon-size, 24px); height: var(--mdc-icon-size, 24px); overflow: hidden; font-size: 6px;
       line-height: 1; text-align: center; word-break: break-all;`) {
       static get observedAttributes() { return ["icon"]; }
-      attributeChangedCallback() { this.textContent = (this.getAttribute("icon") || "").replace("mdi:", ""); }
+      attributeChangedCallback() {
+        let lbl = this.shadowRoot.querySelector("span");
+        if (!lbl) {
+          lbl = document.createElement("span");
+          this.shadowRoot.append(lbl);
+        }
+        lbl.textContent = (this.getAttribute("icon") || "").replace("mdi:", "");
+      }
     });
     customElements.define("ha-form", class extends HTMLElement {
       set schema(schema) {
@@ -868,10 +875,20 @@
             zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
             if (!zone) throw { code: "not_found", message: "Room not found" };
           }
+          const ctOnly = Boolean(zone && !zone.has_color);
+          const CT_SUPPORTED_EFFECTS = new Set(["candle", "sparkle", "glisten"]);
+          const scenes = makeLibrary(zone).filter((s) => (
+            !ctOnly || s.kind !== "effect" || s.source === "custom" || CT_SUPPORTED_EFFECTS.has(s.base || s.key)
+          ));
+          const effect_categories = ctOnly
+            ? EFFECT_CATEGORIES
+                .map((c) => ({ ...c, effects: c.effects.filter((e) => CT_SUPPORTED_EFFECTS.has(e)) }))
+                .filter((c) => c.effects.length)
+            : EFFECT_CATEGORIES;
           return {
-            scenes: makeLibrary(zone),
+            scenes,
             palette_categories: PALETTE_CATEGORIES,
-            effect_categories: EFFECT_CATEGORIES,
+            effect_categories,
           };
         }
         if (msg.type === "scenic_zha/set_zone_scenes") {

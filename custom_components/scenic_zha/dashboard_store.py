@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+import os
+from pathlib import Path
 import re
-from typing import TypeGuard
+from typing import Final, TypeGuard
+from urllib.parse import quote
 
 MAX_LAYOUTS = 500
 MAX_AUTOMATION_ORDER = 500
+SCENE_IMAGE_EXTENSIONS: Final[tuple[str, ...]] = (".webp", ".avif", ".jpg", ".jpeg", ".png")
 _ROUTINE_ENTITY_ID = re.compile(r"^(?:automation|script)\.(?!_)(?!.*__)[a-z0-9_]+(?<!_)$")
 _ACCESSORY_ENTITY_ID = re.compile(r"^(?:automation|switch)\.(?!_)(?!.*__)[a-z0-9_]+(?<!_)$")
+_IMAGE_PATH_SEGMENT = re.compile(r"^[A-Za-z0-9._-]+$")
+_IMAGE_STEM = re.compile(r"^[A-Za-z0-9_-]+$")
+_URL_PREFIXES: Final[tuple[str, ...]] = ("/local/", "local/", "/www/", "www/")
 
 
 def is_routine_entity_id(value: object) -> TypeGuard[str]:
@@ -158,3 +165,93 @@ def parse_dashboard_store(
         else []
     )
     return added, layouts, room_order
+
+
+def normalize_scene_images_path(value: object) -> str | None:
+    """
+    Validate and normalize a relative folder under Home Assistant's `www` directory.
+
+    Returns None when blank or None. Strips optional `/local/` or `/www/` prefixes and
+    outer slashes. Raises ValueError for traversal segments, schemes, or unsafe characters.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError("Scene images folder must be a string")
+    raw = value.strip()
+    if not raw:
+        return None
+    if (
+        "\\" in raw
+        or "\x00" in raw
+        or ":" in raw
+        or raw.startswith("~")
+        or raw.strip("/").lower() in ("local", "www")
+    ):
+        raise ValueError("Scene images folder must name a valid subfolder under /config/www")
+    raw = next((raw.removeprefix(p) for p in _URL_PREFIXES if raw.startswith(p)), raw).strip("/")
+    if not raw:
+        raise ValueError("Scene images folder must name a subfolder under /config/www")
+    segments = raw.split("/")
+    for seg in segments:
+        if not seg or seg.startswith(".") or not _IMAGE_PATH_SEGMENT.fullmatch(seg):
+            raise ValueError(f"Invalid scene images folder segment: {seg!r}")
+    return "/".join(segments)
+
+
+def _resolve_scene_images_dir(www_root: Path, rel_path: str) -> Path | None:
+    """Resolve `www_root / rel_path`, returning None when missing or outside `www_root`."""
+    try:
+        root = www_root.resolve()
+        target = (www_root / rel_path).resolve()
+    except OSError:
+        return None
+    if not target.is_relative_to(root) or not target.is_dir():
+        return None
+    return target
+
+
+def scan_scene_images(www_root: Path, rel_path: str) -> tuple[int | None, dict[str, str]]:
+    """
+    Scan `www_root / rel_path` for `<scene_key>.<ext>` images (executor thread only).
+
+    Prefers `.webp` > `.avif` > `.jpg` > `.jpeg` > `.png`, then exact lowercase names,
+    ignores `*_original.*` and hidden files, and rejects symlinks escaping `www_root`.
+    """
+    if (target := _resolve_scene_images_dir(www_root, rel_path)) is None:
+        return None, {}
+    try:
+        root = www_root.resolve()
+        dir_mtime = target.stat().st_mtime_ns
+        best: dict[str, tuple[tuple[int, bool, str], str]] = {}
+        url_dir = quote(rel_path, safe="/")
+        with os.scandir(target) as entries:
+            for entry in entries:
+                if entry.name.startswith("."):
+                    continue
+                name_path = Path(entry.name)
+                stem, ext_low = name_path.stem, name_path.suffix.lower()
+                stem_key = stem.lower()
+                if (
+                    ext_low not in SCENE_IMAGE_EXTENSIONS
+                    or stem_key.endswith("_original")
+                    or not _IMAGE_STEM.fullmatch(stem)
+                ):
+                    continue
+                try:
+                    resolved = Path(entry.path).resolve()
+                    if not resolved.is_relative_to(root) or not resolved.is_file():
+                        continue
+                    mtime_ns = entry.stat().st_mtime_ns
+                except OSError:
+                    continue
+                rank = SCENE_IMAGE_EXTENSIONS.index(ext_low)
+                priority = (rank, entry.name != entry.name.lower(), entry.name)
+                if stem_key not in best or priority < best[stem_key][0]:
+                    best[stem_key] = (
+                        priority,
+                        f"/local/{url_dir}/{quote(entry.name)}?v={mtime_ns:x}",
+                    )
+    except OSError:
+        return None, {}
+    return dir_mtime, {stem: url for stem, (_, url) in best.items()}

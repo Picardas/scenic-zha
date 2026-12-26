@@ -270,13 +270,14 @@
     const shown = raw ? colours : sceneContrast(colours, bri);
     colours.splice(0, colours.length, ...shown);
     if (colours.length === 1) colours.push(colours[0]);
+    const lower = colours.slice(Math.floor(colours.length / 2));
     return {
       "--tint": `linear-gradient(115deg, ${gradientStops(colours, (f) => 0.32 - 0.28 * f, 85)})`,
-      "--wash": `linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 45%, rgba(0, 0, 0, 0.1)), linear-gradient(135deg, ${gradientStops(colours, (f) => 0.9 - 0.22 * f, 100)})`,
+      "--wash": `linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 45%, rgba(0, 0, 0, 0.1)), linear-gradient(135deg, ${gradientStops(colours, (f) => 0.94 - 0.08 * f, 100)})`,
       "--c0": `rgb(${colours.reduce((a, c) => (rgbToHsv(c)[1] > rgbToHsv(a)[1] ? c : a))})`,
       "--swatch": `radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.55), transparent 60%),
         conic-gradient(from 200deg, ${[...colours, colours[0]].map((c) => `rgb(${c})`).join(", ")})`,
-      "--ink": inkFor(average(colours)),
+      "--ink": inkFor(average(lower)),
     };
   }
 
@@ -525,12 +526,29 @@
     .circle[role="button"]::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
     .circle[role="button"]:active { translate: 0 1px; --disc-drop: inset 0 2px 4px rgba(0, 0, 0, 0.26); }
     /* A glassy lip: light along the top edge, a soft drop below. */
-    .circle { background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0) 55%); }`;
+    .circle { background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0) 55%); }
+    @media (prefers-reduced-motion: reduce) { .circle { transition: none !important; } }`;
 
   // A lit disc, for a light (in its own colour) or an automation (in the theme's).
   const litDisc = (rgb) => `--disc-bg: color-mix(in srgb, ${rgb} 24%, var(--tt-card));
     --disc-ink: color-mix(in srgb, ${rgb} 78%, var(--primary-text-color));
     --disc-rim: color-mix(in srgb, ${rgb} 45%, transparent);`;
+
+  // Hue-style pill toggle switch shared by room headers and light tiles.
+  const SW_PILL_CSS = `
+    .sw-pill { position: relative; flex: none; box-sizing: border-box; width: var(--pw, 46px); height: var(--ph, 26px);
+               border-radius: calc(var(--ph, 26px) / 2); border: 0; padding: 0; cursor: pointer;
+               background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.24);
+               box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22), inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+               transition: background-color 180ms, box-shadow 180ms; -webkit-tap-highlight-color: transparent; }
+    .sw-pill::after { content: ""; position: absolute; inset: -9px -4px; border-radius: 999px; }
+    .sw-pill .knob { position: absolute; top: 3px; left: 3px; width: calc(var(--ph, 26px) - 6px); height: calc(var(--ph, 26px) - 6px);
+                     border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+                     transition: translate 160ms ease; }
+    .on .sw-pill { background: color-mix(in srgb, rgb(var(--light-rgb)) 74%, rgba(0, 0, 0, 0.22));
+                   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); }
+    .on .sw-pill .knob { translate: calc(var(--pw, 46px) - var(--ph, 26px)) 0; }
+    @media (prefers-reduced-motion: reduce) { .sw-pill, .sw-pill .knob { transition: none; } }`;
 
   const FOCUS_CSS = `
     [tabindex]:focus { outline: none; }
@@ -655,7 +673,9 @@
   function refreshBars(zoneId) {
     const want = zoneId != null ? String(zoneId) : "";
     for (const bar of lightBars) {
-      if (!want || String(bar._config?.zone_id ?? "") === want) bar.refreshShared();
+      if (!want || String(bar._config?.zone_id ?? "") === want || String(bar._config?.entity ?? "") === want) {
+        bar.refreshShared();
+      }
     }
   }
 
@@ -784,8 +804,11 @@
       this._update();
     }
 
-    // The scene whose colours the light shows: the room's running scene.
+    // The scene whose colours the light shows: the room's running scene or the lamp's Own Scene.
     _activeScene() {
+      if (!this._config.zone_id && !this._config.select_entity_id) {
+        return pickedTiles.get(this._config.entity)?.scene || lampScene(this._config.entity);
+      }
       return activeZoneScene(this._hass, this._config.zone_id, this._config.select_entity_id, this._config.scenes);
     }
 
@@ -795,36 +818,50 @@
       this._root.innerHTML = `
         <style>
           ${CIRCLE_CSS}
+          ${SW_PILL_CSS}
           ${FOCUS_CSS}
           ${SLIDER_CSS}
-          :host { display: block; --light-rgb: ${AMBER}; --bar-h: 40px; --bar-r: 10px; }
-          .hd { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+          :host { display: block; --light-rgb: ${AMBER}; --bar-h: 34px; --bar-r: 4px; }
+          .hd { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+                border-radius: 18px; padding: 10px 14px 12px; margin-top: 8px;
+                background: var(--tt-card); box-shadow: var(--tt-rim), var(--tt-raise); transition: background 220ms; }
+          .hd.on { background: var(--tint, linear-gradient(115deg, color-mix(in srgb, rgb(var(--light-rgb)) 24%, transparent), transparent 85%)), var(--tt-card); }
           .hd.unavailable { opacity: 0.5; }
-          .top { display: flex; align-items: center; gap: 12px; height: 56px; }
-          .back { flex: none; width: 44px; height: 44px; margin: 0 -4px 0 -10px; border: 0; border-radius: 50%; background: none; cursor: pointer;
-                  display: grid; place-items: center; color: var(--primary-text-color); --mdc-icon-size: 24px;
+          .top { display: flex; align-items: center; gap: 10px; height: 46px; }
+          .back { flex: none; width: 36px; height: 36px; margin: 0 2px 0 0; border: 0; border-radius: 50%; cursor: pointer;
+                  background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08);
+                  display: grid; place-items: center; color: var(--primary-text-color); --mdc-icon-size: 20px;
                   -webkit-tap-highlight-color: transparent; transition: background-color 150ms; }
-          .back:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
-          .back:active { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12); }
-          .light { width: 40px; height: 40px; cursor: pointer; }
-          .hd.on .light { ${litDisc("rgb(var(--light-rgb))")} }
-          .name { flex: 1; min-width: 0; font-size: 22px; font-weight: 500; line-height: 28px; letter-spacing: -0.01em;
+          .back:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.14); }
+          .back:active { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.2); }
+          .room-ic { flex: none; --mdc-icon-size: 22px; color: var(--secondary-text-color); transition: color 180ms; }
+          .hd.on .room-ic { color: color-mix(in srgb, rgb(var(--light-rgb)) 45%, var(--primary-text-color)); }
+          .name { flex: 1; min-width: 0; font-size: 20px; font-weight: 600; line-height: 26px; letter-spacing: -0.01em;
                   color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .light { --pw: 52px; --ph: 30px; }
           .hd:not(.on) input[type="range"] { --fill: 150, 150, 150; --thumb: transparent; --thumb-shadow: none; }
-          input[type="range"] { display: block; width: 100%; margin-top: 4px; }
+          input[type="range"] { display: block; width: 100%; margin-top: 6px; }
+          input[type="range"]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; }
+          input[type="range"]::-moz-range-track { height: 8px; border-radius: 4px; }
+          input[type="range"]::-moz-range-progress { height: 8px; border-radius: 4px; }
+          input[type="range"]::-webkit-slider-thumb { width: 22px; height: 22px; margin-top: -7px; border-radius: 50%;
+            background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, 0 1px 5px rgba(0, 0, 0, 0.35)); }
+          input[type="range"]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%;
+            background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, 0 1px 5px rgba(0, 0, 0, 0.35)); }
           [hidden] { display: none !important; }
         </style>
         <div class="hd">
           <div class="top">
             ${this._config.back ? `<button class="back" aria-label="Back"><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : ""}
-            <div class="circle light" role="button" tabindex="0"><ha-icon></ha-icon></div>
+            <ha-icon class="room-ic"></ha-icon>
             <div class="name"></div>
+            <div class="sw-pill light" role="button" tabindex="0"><span class="knob"></span></div>
           </div>
           <input type="range" min="1" max="100" step="1">
         </div>`;
 
       const $ = (sel) => this._root.querySelector(sel);
-      this._el = { card: $(".hd"), light: $(".light"), icon: $(".light ha-icon"), name: $(".name"), slider: $("input") };
+      this._el = { card: $(".hd"), light: $(".light"), icon: $(".room-ic"), name: $(".name"), slider: $("input") };
       const { light, slider } = this._el;
       $(".back")?.addEventListener("click", () => {
         this.dispatchEvent(new CustomEvent("scenic-zha-back", { bubbles: true, composed: true }));
@@ -1168,10 +1205,20 @@
           || (this._config.plug ? "mdi:power-socket-eu" : actualOn ? "mdi:lightbulb" : "mdi:lightbulb-outline"));
     }
 
-    // The header: icon, name, and the brightness slider (none without a dimmable light).
+    // The header: icon, name, toggle pill, and the brightness slider (none without a dimmable light).
     _paint(s) {
-      this._el.icon.setAttribute("icon", this._icon(s));
-      this._el.name.textContent = this._name();
+      const { card, light, icon, name } = this._el;
+      icon.setAttribute("icon", this._icon(s));
+      name.textContent = this._name();
+      light.setAttribute("aria-pressed", String(s.shownOn));
+      light.setAttribute("aria-label", `Toggle ${name.textContent}`);
+      const scene = this._activeScene();
+      const colours = scene && sceneColours(scene, this._config.zone_id);
+      const look = colours?.length
+        ? sceneLook(colours, { raw: scene.kind === "effect" })
+        : sceneLook([card.style.getPropertyValue("--light-rgb").split(",").map(Number)], { raw: true });
+      if (s.shownOn) card.style.setProperty("--tint", look["--tint"]);
+      else card.style.removeProperty("--tint");
       this._paintSlider(s);
     }
 
@@ -1212,50 +1259,61 @@
       this._root.innerHTML = `
         <style>
           ${CIRCLE_CSS}
+          ${SW_PILL_CSS}
           ${FOCUS_CSS}
           :host { display: block; height: 100%; --light-rgb: ${AMBER}; }
-          /* A dimmer: the plate fills from the bottom to the level, and the
-             fill's top edge is the bit you push up or down. A plug is a switch
-             plate: the whole plate goes in on a tap and lights when on. */
-          .lt { position: relative; box-sizing: border-box; height: 100%; min-width: 0; padding: 10px; overflow: hidden; isolation: isolate;
-                display: flex; flex-direction: column; justify-content: space-between; cursor: pointer; border-radius: var(--ha-card-border-radius, 12px);
+          /* A Hue-style lamp card: centered icon/name above a pill toggle tray,
+             filling from the bottom to the dim level with drag-to-dim. */
+          .lt { position: relative; box-sizing: border-box; height: 100%; min-width: 0; padding: 0; overflow: hidden; isolation: isolate;
+                display: flex; flex-direction: column; align-items: stretch; cursor: pointer; border-radius: 16px;
                 background: var(--tt-card); box-shadow: var(--tt-rim), var(--tt-raise);
                 user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
                 touch-action: ${plug ? "auto" : "pan-x"}; transition: translate 80ms, box-shadow 120ms; }
           .lt:active:not(.adj):not(.unavailable):not(:has(.light:active)) { translate: 0 1px; box-shadow: var(--tt-rim), var(--tt-sink); }
           .lt.unavailable { opacity: 0.5; filter: grayscale(1); cursor: default; box-shadow: var(--tt-rim); }
           .lv { position: absolute; left: 0; right: 0; bottom: 0; height: 0; z-index: -1; transition: height 350ms;
-                background: linear-gradient(0deg, color-mix(in srgb, rgb(var(--light-rgb)) 70%, transparent), color-mix(in srgb, rgb(var(--light-rgb)) 38%, transparent)); }
-          .lt.dim .lv { background: linear-gradient(color-mix(in srgb, rgb(var(--light-rgb)) 95%, #fff) 0 2px, transparent 2px),
-                  linear-gradient(0deg, color-mix(in srgb, rgb(var(--light-rgb)) 70%, transparent), color-mix(in srgb, rgb(var(--light-rgb)) 38%, transparent)); }
+                background: linear-gradient(0deg, color-mix(in srgb, rgb(var(--light-rgb)) 56%, transparent), color-mix(in srgb, rgb(var(--light-rgb)) 24%, transparent)); }
+          .lt.dim .lv { background: linear-gradient(color-mix(in srgb, rgb(var(--light-rgb)) 92%, #fff) 0 2px, transparent 2px),
+                  linear-gradient(0deg, color-mix(in srgb, rgb(var(--light-rgb)) 56%, transparent), color-mix(in srgb, rgb(var(--light-rgb)) 24%, transparent)); }
           .lt.on .lv { height: var(--lvl, 100%); }
           .lt.on { box-shadow: var(--tt-rim), var(--tt-raise), 0 8px 18px -10px rgb(var(--light-rgb)); }
           .lt.on:active:not(.adj):not(.unavailable):not(:has(.light:active)) { box-shadow: var(--tt-rim), var(--tt-sink); }
           .lt.adj .lv { transition: none; background: linear-gradient(rgb(var(--light-rgb)) 0 3px,
-                  color-mix(in srgb, rgb(var(--light-rgb)) 48%, transparent) 3px); }
-          .light { width: 36px; height: 36px; --mdc-icon-size: 20px; cursor: ${plug ? "inherit" : "pointer"}; position: relative; }
-          ${plug ? `.lt:active .light { --disc-drop: none; }` : `.light::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
-          .light:active { translate: 0 1px; --disc-drop: inset 0 1px 2px rgba(0, 0, 0, 0.2); }`}
-          .lt.on .light { ${litDisc("rgb(var(--light-rgb))")} }
-          .name { font-size: 13px; font-weight: 500; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+                  color-mix(in srgb, rgb(var(--light-rgb)) 40%, transparent) 3px); }
+          .top { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+                 padding: 9px 8px 6px; text-align: center; }
+          .lamp-ic { flex: none; --mdc-icon-size: 24px; color: var(--secondary-text-color); transition: color 180ms; }
+          .lt.on .lamp-ic { color: color-mix(in srgb, rgb(var(--light-rgb)) 45%, var(--primary-text-color)); }
+          .name { max-width: 100%; font-size: 13px; font-weight: 500; line-height: 16px;
+                  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word;
                   color: var(--primary-text-color); }
-          .state { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+          .state { font-size: 11.5px; line-height: 14px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
           .lt.on .state { color: color-mix(in srgb, rgb(var(--light-rgb)) 30%, var(--primary-text-color)); }
+          .tray { flex: none; display: grid; place-items: center; padding: 6px 0 8px;
+                  border-top: 1px solid color-mix(in srgb, var(--primary-text-color) 10%, transparent);
+                  background: rgba(0, 0, 0, 0.04); }
+          .light { --pw: 46px; --ph: 26px; cursor: ${plug ? "inherit" : "pointer"}; }
           .lt { container-type: inline-size; }
-          @container (max-width: 104px) { .name { font-size: 12px; } .state { font-size: 11.5px; } }
-          :host([editing]) .lt { cursor: grab; padding-bottom: 30px; box-shadow: var(--tt-rim); -webkit-touch-callout: none; }
+          @container (max-width: 104px) { .name { font-size: 12px; line-height: 15px; } .state { font-size: 11px; } .light { --pw: 42px; --ph: 24px; } }
+          @media (prefers-reduced-motion: reduce) { .lt, .lv, .lamp-ic { transition: none !important; } }
+          :host([editing]) .lt { cursor: grab; box-shadow: var(--tt-rim); -webkit-touch-callout: none; }
           :host([editing]) .lt:active { translate: none; box-shadow: var(--tt-rim); }
-          :host([editing]) .state { display: none; }
+          :host([editing]) .top { padding-bottom: 30px; }
+          :host([editing]) .state, :host([editing]) .tray { display: none; }
           :host(.dragging) .lt { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
         </style>
         <div class="lt" role="button" tabindex="0">
           <span class="lv"></span>
-          <div class="circle light"><ha-icon></ha-icon></div>
-          <div><div class="name"></div><div class="state"></div></div>
+          <div class="top">
+            <ha-icon class="lamp-ic"></ha-icon>
+            <div class="name"></div>
+            <div class="state"></div>
+          </div>
+          <div class="tray"><div class="sw-pill light"${plug ? ` aria-hidden="true"` : ` role="button" tabindex="0"`}><span class="knob"></span></div></div>
           <slot></slot>
         </div>`;
       const $ = (sel) => this._root.querySelector(sel);
-      this._el = { card: $(".lt"), light: $(".light"), icon: $(".light ha-icon"), name: $(".name"), state: $(".state") };
+      this._el = { card: $(".lt"), light: $(".light"), icon: $(".lamp-ic"), name: $(".name"), state: $(".state") };
       const { card, light } = this._el;
       if (plug) {
         onActivate(card, () => { if (!this.hasAttribute("editing")) this._toggle(); });
@@ -1315,13 +1373,17 @@
     }
 
     _paint(s) {
-      const { card, icon, name, state } = this._el;
+      const { card, light, icon, name, state } = this._el;
       const { entityState, unavailable, actualOn, dragged, pct, shownOn } = s;
       const dimmable = !this._config.plug && this._memberDimmable(this._config.entity, entityState);
       const level = dimmable ? dragged ?? pct : 0;
       card.classList.toggle("dim", dimmable);
       icon.setAttribute("icon", this._icon(s));
       name.textContent = this._name();
+      if (!this._config.plug) {
+        light.setAttribute("aria-pressed", String(shownOn));
+        light.setAttribute("aria-label", `Toggle ${name.textContent}`);
+      }
       state.textContent = unavailable ? "Unavailable" : !shownOn ? "Off" : level ? `${level}%` : "On";
       card.style.setProperty("--lvl", `${level ? Math.max(4, level) : 100}%`);
       this._pct = actualOn ? pct : 0;
@@ -1350,6 +1412,12 @@
     if (clampedPct === speedToSliderPct(range.def, range)) return range.def;
     const raw = range.min + (clampedPct / 100) * (range.max - range.min);
     return Math.round(raw * 10000) / 10000;
+  }
+
+  function sceneImageUrl(scene) {
+    return typeof scene?.image === "string" && scene.image.startsWith("/") && !scene.image.startsWith("//")
+      ? scene.image
+      : null;
   }
 
   // ---- Scene tile ----------------------------------------------------------
@@ -1409,72 +1477,104 @@
           ${TACTILE_CSS}
           :host { display: block; height: 100%; --card-bg: var(--tt-card);
                   --page-bg: var(--primary-background-color, #fafafa); }
-          /* A lit push button: the scene's colours are its face, a soft lip
-             along the bottom edge shows it stands up, and a press takes it in. */
-          .t { position: relative; box-sizing: border-box; height: 100%; border-radius: var(--ha-card-border-radius, 12px); cursor: pointer;
+          /* Hue-style scene tile: calm elevated card with centered circular medallion;
+             when running, the whole tile illuminates in the scene's light colour. */
+          .t { position: relative; box-sizing: border-box; height: 100%; border-radius: 16px; cursor: pointer;
+               padding: 12px 8px 10px; display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+               gap: 8px; text-align: center; container-type: inline-size;
                user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
-               background: var(--wash, none), var(--card-bg);
-               --face: inset 0 0 0 1px rgba(255, 255, 255, 0.14), inset 0 0 0 2px rgba(0, 0, 0, 0.04), inset 0 -3px 0 rgba(0, 0, 0, 0.08), inset 0 2px 0 rgba(255, 255, 255, 0.3);
-               box-shadow: var(--face), var(--tt-raise), 0 8px 18px -10px var(--c0);
-               transition: translate 120ms, scale 120ms, box-shadow 160ms; }
+               background: var(--card-bg); box-shadow: var(--tt-rim), var(--tt-raise);
+               transition: translate 120ms, scale 120ms, box-shadow 160ms, background 180ms; }
           :host(:not([editing])) .t:active:not(:has(.pp:active)) { translate: 0 2px; scale: 0.985;
-               box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08), var(--tt-sink), inset 0 8px 14px -8px var(--c0); }
-          /* Running: a bright ring, a soft halo of the scene's own colour, and a slow glow. */
-          .t { --ring: color-mix(in srgb, var(--c0) 50%, var(--primary-text-color)); }
-          .t.run { box-shadow: 0 0 0 2px var(--page-bg), 0 0 0 4px var(--ring), 0 0 22px 4px color-mix(in srgb, var(--c0) 55%, transparent), var(--face), 0 10px 20px -8px var(--c0);
+               box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08), var(--tt-sink); }
+          .t.run { background: var(--wash, none), var(--card-bg);
+                   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--c0) 55%, rgba(255, 255, 255, 0.4)),
+                               0 10px 24px -8px color-mix(in srgb, var(--c0) 58%, transparent),
+                               inset 0 1px 0 rgba(255, 255, 255, 0.35);
                    animation: breathe 5s ease-in-out infinite; }
           @keyframes breathe { 50% { filter: brightness(1.06) saturate(1.08); } }
-          @media (prefers-reduced-motion: reduce) { .t.run { animation: none; } .t, .pp, .lt, .circle { transition: none !important; } }
+          @media (prefers-reduced-motion: reduce) { .t.run { animation: none; } .t, .pp, .med { transition: none !important; } }
           :host(:not([editing])) .t.run:active:not(:has(.pp:active)) {
-               box-shadow: 0 0 0 2px var(--page-bg), 0 0 0 4px var(--ring), inset 0 0 0 1px rgba(0, 0, 0, 0.08), var(--tt-sink); }
-          /* The icon sits in a small raised glass chip. */
-          .gw { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
-          .ghost { position: absolute; right: -22px; bottom: -28px; --mdc-icon-size: 112px; color: var(--ink); opacity: 0.13;
-                   rotate: -12deg; }
-          .icon { position: absolute; left: 8px; top: 9px; --mdc-icon-size: 26px; width: 26px; height: 26px;
-                  display: flex; align-items: center; justify-content: center; color: var(--ink); opacity: 0.85; }
-          .name { position: absolute; left: 10px; right: 8px; bottom: 20px; font-size: 13px; font-weight: 500; line-height: 16px;
+               box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--c0) 55%, rgba(255, 255, 255, 0.4)), var(--tt-sink); }
+          .med { position: relative; width: 56px; height: 56px; border-radius: 50%; flex: none; overflow: hidden;
+                 display: grid; place-items: center;
+                 background: var(--swatch, var(--wash, none)), var(--card-bg);
+                 box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+                 transition: width 140ms, height 140ms, box-shadow 160ms; }
+          .t.run .med { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.26), 0 0 0 2px rgba(255, 255, 255, 0.5); }
+          .photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+          .icon { --mdc-icon-size: 26px; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center;
+                  color: var(--ink); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2)); }
+          .t.img .icon { display: none; }
+          .meta { width: 100%; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+          .name { width: 100%; font-size: 13px; font-weight: 500; line-height: 16px;
                   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word;
                   color: var(--primary-text-color); }
+          .t.run .name { color: var(--ink); }
+          .now { display: none; width: 100%; font-size: 11px; line-height: 13px; font-variant-numeric: tabular-nums;
+                 white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--secondary-text-color); }
+          .t.step .now { display: block; }
+          .t.step .name { -webkit-line-clamp: 1; }
+          .t.run .now { color: color-mix(in srgb, var(--ink) 78%, transparent); }
           .chk { display: none; position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 50%; background: #fff;
                  color: #111; place-items: center; --mdc-icon-size: 14px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12); }
-          /* Pause and play: a small round button set into the face. */
-          .pp { display: none; right: 7px; top: 7px; width: 30px; height: 30px; --mdc-icon-size: 18px; cursor: pointer;
+          /* Pause and play: a small round button set into the top-right corner. */
+          .pp { display: none; z-index: 3; right: 6px; top: 6px; width: 28px; height: 28px; --mdc-icon-size: 17px; cursor: pointer;
                 background: var(--card-bg); color: var(--primary-text-color);
                 box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.14);
                 -webkit-tap-highlight-color: transparent; transition: translate 80ms, box-shadow 120ms; }
           .pp::before { content: ""; position: absolute; inset: -7px; border-radius: 50%; }
           .pp:active { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 1px 2px rgba(0, 0, 0, 0.2); }
           .run.dyn .pp { display: grid; }
-          :host([editing]) .t { cursor: grab; box-shadow: var(--face); -webkit-touch-callout: none; }
-          :host(.dragging) .t { cursor: grabbing; scale: 1.04; box-shadow: var(--face), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
-          :host([editing]) .name { bottom: var(--edit-name-bottom, 38px); right: 8px; display: block; white-space: nowrap; text-overflow: ellipsis; }
-          .now { display: none; position: absolute; left: 10px; right: 8px; bottom: 6px; font-size: 11px;
-                 line-height: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-                 color: color-mix(in srgb, var(--primary-text-color) 80%, transparent); }
-          .t.step .now { display: block; }
-          .t.step .name { -webkit-line-clamp: 1; }
+          :host([editing]) .t { cursor: grab; gap: 6px; padding-top: 10px; box-shadow: var(--tt-rim), var(--tt-raise); -webkit-touch-callout: none; }
+          :host([editing]) .med { width: 42px; height: 42px; margin-top: -2px; }
+          :host([editing]) .name { display: block; white-space: nowrap; text-overflow: ellipsis; }
           :host([editing]) .chk, :host([editing]) .pp, :host([editing]) .now { display: none !important; }
-          .t { container-type: inline-size; }
-          @container (max-width: 104px) { .name { font-size: 12px; line-height: 15px; --edit-name-bottom: 35px; } .now { font-size: 11px; } }
+          :host(.dragging) .t { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
+          @container (max-width: 108px) {
+            .med { width: 50px; height: 50px; }
+            :host([editing]) .med { width: 38px; height: 38px; }
+            .name { font-size: 12px; line-height: 15px; }
+            .now { font-size: 10.5px; }
+          }
         </style>
         <div class="t" role="button" tabindex="0">
-          <span class="gw"><ha-icon class="ghost"></ha-icon></span>
-          <ha-icon class="icon"></ha-icon>
-          <span class="name"></span>
-          <span class="now"></span>
+          <div class="med"><img class="photo" alt="" loading="lazy" decoding="async" hidden><ha-icon class="icon"></ha-icon></div>
+          <div class="meta"><span class="name"></span><span class="now"></span></div>
           <span class="chk pp" role="button" tabindex="0"><ha-icon></ha-icon></span>
           <slot></slot>
         </div>`;
       // Scene names and icons are user-supplied text: never HTML.
       this._root.querySelector(".icon").setAttribute("icon", this._scene.icon);
-      this._root.querySelector(".ghost").setAttribute("icon", this._scene.icon);
       this._root.querySelector(".name").textContent = this._scene.name;
       this._card = this._root.querySelector(".t");
+      this._photo = this._root.querySelector(".photo");
+      this._photo.addEventListener("error", () => {
+        this._photo.hidden = true;
+        this._card?.classList.remove("img");
+      });
+      this._imgUrl = undefined;
       this._colours = null;
+      this._syncImage();
       onActivate(this._card, () => this._press());
       this._pp = this._root.querySelector(".pp");
       onActivate(this._pp, () => this._pause());
+    }
+
+    _syncImage() {
+      if (!this._photo || !this._card) return;
+      const url = sceneImageUrl(this._scene);
+      if (url === this._imgUrl) return;
+      this._imgUrl = url;
+      if (url) {
+        this._photo.src = url;
+        this._photo.hidden = false;
+        this._card.classList.add("img");
+      } else {
+        this._photo.hidden = true;
+        this._photo.removeAttribute("src");
+        this._card.classList.remove("img");
+      }
     }
 
     // Pause or play: the zone's dynamic switch for a room, the lamp's own scene on the light page.
@@ -1548,6 +1648,7 @@
 
     _update() {
       if (!this._card) return;
+      this._syncImage();
       const rgbs = sceneColours(this._scene, this._config.zone_id);
       const colourKey = JSON.stringify(rgbs || null);
       if (colourKey !== this._colours) {
@@ -1861,15 +1962,24 @@
 
   // ---- Scene strip ---------------------------------------------------------
 
-  // Three full columns and part of a fourth fill the width, so it is clear the strip scrolls.
+  // Hue-style scene strip: strictly at most 2 rows, scrolling horizontally past 3 columns.
+  function stripRows(count) {
+    return count <= 3 ? 1 : 2;
+  }
+
   function stripSizes(width) {
-    const cw = (width - 3 * 8) / 3.4;
-    return { cw, rh: Math.round(Math.max(86, Math.min(106, cw * 0.9))) };
+    const cw = Math.max(96, Math.min(132, (width - 3 * 10) / 3.35));
+    return {
+      cw,
+      rh: Math.round(Math.max(116, Math.min(138, cw * 1.14))),
+      lightRh: Math.round(Math.max(134, Math.min(156, cw * 1.24))),
+      compactRh: Math.round(Math.max(104, Math.min(120, cw * 0.96))),
+    };
   }
 
   const STRIP_CSS = `
-    .strip { position: relative; display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--rows, 1), var(--rh, 90px));
-             grid-auto-columns: var(--cw, 100px); gap: 8px; overflow-x: auto; overflow-y: hidden; margin: 0 calc(-1 * var(--pad));
+    .strip { position: relative; display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--rows, 1), var(--rh, 120px));
+             grid-auto-columns: var(--cw, 108px); gap: 10px; overflow-x: auto; overflow-y: hidden; margin: 0 calc(-1 * var(--pad));
              padding: 6px var(--pad) 10px; scrollbar-width: none; overscroll-behavior-x: contain; user-select: none; -webkit-user-select: none; }
     .strip::-webkit-scrollbar { display: none; }
     .strip.scrolls { cursor: grab; }
@@ -1892,7 +2002,7 @@
     .strip { -webkit-tap-highlight-color: transparent; }
     /* Add: an empty slot, set into the page where a new button would go. */
     .add { display: grid; place-items: center; align-content: center; gap: 4px; padding: 0; font: inherit; font-size: 13px; font-weight: 500;
-           --mdc-icon-size: 28px; cursor: pointer; border-radius: var(--ha-card-border-radius, 12px); color: var(--secondary-text-color);
+           --mdc-icon-size: 28px; cursor: pointer; border-radius: 16px; color: var(--secondary-text-color);
            background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.03);
            border: 1.5px dashed color-mix(in srgb, var(--primary-text-color) 26%, transparent);
            box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.08); transition: translate 80ms, box-shadow 120ms; }
@@ -2090,12 +2200,12 @@
       this.size();
     }
 
-    // Tile size from the width the strip shows; rows from the number of tiles.
+    // Tile size from the width the strip shows; rows capped at 2 (Hue-style).
     size(width = this._width) {
       if (!(width > 0)) return;
       this._width = width;
       const n = this.count;
-      const rows = n <= 3 ? 1 : n <= 6 ? 2 : 3;
+      const rows = stripRows(n);
       const { cw, rh } = stripSizes(width);
       this.grid.style.setProperty("--rows", rows);
       this.grid.style.setProperty("--cw", `${cw}px`);
@@ -3132,6 +3242,82 @@
     return kindSynonyms.some((term) => matchesLibraryPrefix(term, q));
   }
 
+  // Hue gallery carousels use 1 row for up to 4 cards (e.g. All-Day Scenes, Luxurious)
+  // and 2 rows for 5+ cards (e.g. Daylight, Pure, Lush).
+  function gallerySectionRows(count) {
+    return count <= 4 ? 1 : 2;
+  }
+
+  const GALLERY_DEFAULT_ORDER = [
+    "energize", "read", "rest", "relax", "concentrate",
+    "nightlight", "cool_bright", "bright", "dimmed", "daylight_bright",
+  ];
+
+  function sortGalleryDefaults(scenes) {
+    const rank = (s) => {
+      const idx = GALLERY_DEFAULT_ORDER.indexOf(s.key);
+      return idx < 0 ? GALLERY_DEFAULT_ORDER.length : idx;
+    };
+    return [...scenes].sort((a, b) => rank(a) - rank(b));
+  }
+
+  function buildGallerySections(availableScenes, paletteCategories = [], { chip = "all" } = {}) {
+    const pool = (Array.isArray(availableScenes) ? availableScenes : [])
+      .filter((s) => s && s.kind !== "effect" && s.kind !== "saved");
+    const cats = Array.isArray(paletteCategories) ? paletteCategories : [];
+    const sections = [];
+    const push = (key, title, scenes, carousel) => {
+      if (scenes.length) sections.push({ key, title, scenes, carousel });
+    };
+
+    if (chip === "smart") {
+      push("smart", "All-Day Scenes", pool.filter((s) => s.kind === "smart" && s.source !== "custom"), false);
+      push("custom_smart", "Custom 24hr", pool.filter((s) => s.kind === "smart" && s.source === "custom"), false);
+      return sections;
+    }
+    if (chip === "static") {
+      push("defaults", "Defaults", sortGalleryDefaults(pool.filter((s) => s.kind === "standard")), false);
+      push("custom_static", "Custom Static", pool.filter((s) => isStaticCustomScene(s)), false);
+      return sections;
+    }
+    if (chip === "dynamic") {
+      const dyn = pool.filter((s) => librarySceneSplit(s) === "dynamic");
+      for (const cat of cats) {
+        push(cat, cat, dyn.filter((s) => Array.isArray(s.categories) && s.categories.includes(cat)), true);
+      }
+      push("custom_dynamic", "Custom", dyn.filter((s) => isCustomLibraryScene(s)), true);
+      return sections;
+    }
+
+    push("all_day", "All-Day Scenes", pool.filter((s) => s.kind === "smart"), true);
+    push("defaults", "Defaults", sortGalleryDefaults(pool.filter((s) => s.kind === "standard")), true);
+    const dyn = pool.filter((s) => librarySceneSplit(s) === "dynamic");
+    for (const cat of cats) {
+      if (cat === "All-Day Scenes") continue;
+      push(cat, cat, dyn.filter((s) => Array.isArray(s.categories) && s.categories.includes(cat)), true);
+    }
+    push("custom", "Custom", pool.filter((s) => isCustomLibraryScene(s)), true);
+    return sections;
+  }
+
+  function buildEffectSections(availableScenes, effectCategories = []) {
+    const eff = (Array.isArray(availableScenes) ? availableScenes : [])
+      .filter((s) => s?.kind === "effect");
+    const cats = Array.isArray(effectCategories) ? effectCategories : [];
+    const matched = new Set();
+    const sections = [];
+    for (const cat of cats) {
+      const list = eff.filter((s) => s.source !== "custom" && Array.isArray(cat?.effects) && cat.effects.includes(s.base || s.key));
+      for (const s of list) matched.add(s.key);
+      if (list.length) sections.push({ key: cat.key, title: cat.name, scenes: list });
+    }
+    const other = eff.filter((s) => s.source !== "custom" && !matched.has(s.key));
+    if (other.length) sections.push({ key: "__other__", title: "Effects", scenes: other });
+    const custom = eff.filter((s) => s.source === "custom");
+    if (custom.length) sections.push({ key: "__custom__", title: "Custom", scenes: custom });
+    return sections;
+  }
+
   // ---- Sheets & confirmations ----------------------------------------------
 
   // One native <dialog>: a bottom sheet at 600px wide or less, a dialog above.
@@ -3147,10 +3333,12 @@
                    overflow: hidden; box-sizing: border-box; border-radius: var(--ha-dialog-border-radius, 24px);
                    background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color);
                    font-family: var(--paper-font-body1_-_font-family, inherit); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3); }
+          dialog.wide { width: 560px; max-height: 88vh; }
           dialog[open] { display: flex; }
           dialog::backdrop { background: rgba(0, 0, 0, 0.42); }
           @media (max-width: 600px) {
             dialog { width: 100%; max-width: none; max-height: 86vh; margin: auto 0 0; border-radius: 24px 24px 0 0; }
+            dialog.wide { max-height: 92vh; }
             dialog .foot { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
             .body:has(+ .foot:empty) { padding-bottom: env(safe-area-inset-bottom, 0px); }
           }
@@ -3170,9 +3358,21 @@
       });
     }
 
-    open({ title = "", body = null, footer = null }) {
+    setWide(on) {
+      this._dialog.classList.toggle("wide", Boolean(on));
+    }
+
+    open({ title = "", label = "", body = null, footer = null, wide = false }) {
       const root = this.shadowRoot;
+      this.setWide(wide);
       root.querySelector("h2").textContent = title;
+      if (!title && label) {
+        this._dialog.removeAttribute("aria-labelledby");
+        this._dialog.setAttribute("aria-label", label);
+      } else {
+        this._dialog.removeAttribute("aria-label");
+        this._dialog.setAttribute("aria-labelledby", "title");
+      }
       if (body) root.querySelector(".body").append(body);
       if (footer) root.querySelector(".foot").append(footer);
       this._dialog.showModal();
@@ -3184,10 +3384,10 @@
     }
   }
 
-  function openSheet({ title, body, footer }) {
+  function openSheet({ title = "", label = "", body = null, footer = null, wide = false }) {
     const sheet = document.createElement("scenic-zha-sheet");
     document.body.appendChild(sheet);
-    sheet.open({ title, body, footer });
+    sheet.open({ title, label, body, footer, wide });
     return sheet;
   }
 
@@ -3222,132 +3422,520 @@
   // The library scenes a room offers now (saved scenes belong to the room and aren't part of the list sent).
   const roomSceneKeys = (zoneId) => (shared.data?.zone_scenes?.[zoneId] ?? []).filter((s) => s.kind !== "saved").map((s) => s.key);
 
-  // Adds library scenes to a room (via pre-add configuration), or starts a new scene.
+  // Three-view Hue-style Add Scene flow: "hub" ("Add a scene"), "gallery" ("Scene gallery"
+  // with categorized 1-or-2-row horizontal carousels), and "effects" (dedicated Effects picker).
   function addSceneSheet(hass, room, initialState = {}) {
     const zid = String(room.zone_id);
     const initial = new Set((shared.data?.zone_scenes?.[zid] ?? []).map((s) => s.key));
-    let { chip = "all", subChip = "all", query = "" } = initialState;
+    let { view = "hub", chip = "all", subChip = "all", effectChip = "all", query = "", searchOpen = false } = initialState;
+    if (String(query).trim()) searchOpen = true;
+
     const body = document.createElement("div");
     body.innerHTML = `
       <style>
-        .q { padding: 4px 24px 8px; }
-        input { width: 100%; box-sizing: border-box; font: inherit; padding: 10px 12px; border-radius: 8px; color: var(--primary-text-color);
-                background: transparent; border: 1px solid var(--divider-color); }
-        @media (pointer: coarse) { input { font-size: 16px; } }
-        .chips { display: flex; gap: 8px; padding: 0 24px 8px; overflow-x: auto; scrollbar-width: none; }
+        ${FOCUS_CSS}
+        [hidden] { display: none !important; }
+        .sheet-wrap { --hub-bg: color-mix(in srgb, var(--primary-text-color) 6%, var(--ha-card-background, var(--card-background-color, #fff))); }
+        .topbar { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; gap: 8px; padding: 14px 20px 8px;
+                  background: color-mix(in srgb, var(--ha-card-background, var(--card-background-color, #fff)) 94%, transparent);
+                  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+        .spacer { flex: 1; }
+        .ic-btn { flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+                  display: grid; place-items: center; --mdc-icon-size: 20px; color: var(--primary-text-color);
+                  background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08);
+                  -webkit-tap-highlight-color: transparent; transition: background-color 140ms; }
+        .ic-btn:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.14); }
+        .ic-btn:active { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.22); }
+        .ic-btn[aria-pressed="true"] { color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 16%, transparent); }
+        .hero { padding: 4px 24px 12px; }
+        .hero-title { margin: 0; font-size: 26px; font-weight: 700; line-height: 32px; letter-spacing: -0.02em; color: var(--primary-text-color); }
+        .hero-sub { margin: 6px 0 0; font-size: 14px; line-height: 20px; color: var(--secondary-text-color); }
+        .hub-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 6px 24px 24px; }
+        .hub-card { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; gap: 14px;
+                    min-height: 112px; padding: 16px; border-radius: 16px; text-align: left; cursor: pointer;
+                    font: inherit; font-size: 14px; font-weight: 600; line-height: 18px; color: var(--primary-text-color);
+                    background: var(--hub-bg); border: 1px solid color-mix(in srgb, var(--divider-color) 80%, transparent);
+                    --mdc-icon-size: 24px; -webkit-tap-highlight-color: transparent;
+                    transition: scale 100ms, background-color 140ms, border-color 140ms; }
+        .hub-card:hover { background: color-mix(in srgb, var(--primary-text-color) 10%, var(--ha-card-background, var(--card-background-color, #fff)));
+                          border-color: color-mix(in srgb, var(--primary-color) 42%, var(--divider-color)); }
+        .hub-card:active { scale: 0.98; }
+        .hub-card ha-icon { color: var(--primary-text-color); }
+        .trio { display: flex; align-items: center; }
+        .trio .disc { position: relative; width: 36px; height: 36px; border-radius: 50%; overflow: hidden; flex: none;
+                      box-shadow: 0 0 0 2px var(--hub-bg), 0 3px 8px rgba(0, 0, 0, 0.24); }
+        .trio .disc + .disc { margin-left: -10px; }
+        .trio .disc img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+        .fx-badge { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; --mdc-icon-size: 20px;
+                    background: radial-gradient(circle at 30% 25%, #ffd275, #ff70a6 52%, #6d5bff 100%);
+                    box-shadow: 0 3px 10px rgba(109, 91, 255, 0.36); color: #fff; }
+        .fx-badge ha-icon { color: #fff; }
+        .q { padding: 0 24px 10px; }
+        .q input { width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; padding: 10px 14px; border-radius: 999px;
+                   color: var(--primary-text-color); background: var(--hub-bg); border: 1px solid var(--divider-color); }
+        @media (pointer: coarse) { .q input { font-size: 16px; } }
+        .q input:focus { outline: none; border-color: var(--primary-color); }
+        .chips { display: flex; gap: 8px; padding: 0 24px 10px; overflow-x: auto; scrollbar-width: none; }
         .chips::-webkit-scrollbar { display: none; }
         .subchips { padding-top: 0; }
         .subchips .chip { min-height: 30px; padding: 4px 12px; font-size: 13px; }
-        button { font: inherit; font-size: 14px; color: var(--primary-text-color); cursor: pointer; }
-        .chip { flex: none; min-height: 36px; padding: 6px 14px; border-radius: 18px; background: none; border: 1px solid var(--divider-color); }
-        .chip[aria-pressed="true"] { color: var(--primary-color); border-color: var(--primary-color); }
-        .row { display: flex; align-items: center; gap: 14px; width: 100%; padding: 8px 24px; border: 0; background: none; text-align: left;
-               transition: background-color 120ms; }
-        .row:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.04); }
-        .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .sw { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; --mdc-icon-size: 20px;
-              background: var(--wash, none), var(--card-background-color); box-shadow: inset 0 0 0 1px var(--divider-color);
-              color: color-mix(in srgb, var(--c0) 50%, var(--primary-text-color)); }
-        .empty { padding: 12px 24px; color: var(--secondary-text-color); }
-        h3 { margin: 12px 24px 4px; font-size: 14px; font-weight: 500; color: var(--secondary-text-color); }
-        .new { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 4px 24px 20px; }
-        .new button { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; text-align: left;
-                      background: none; border: 1px solid var(--divider-color); --mdc-icon-size: 20px; }
+        .chip { flex: none; min-height: 34px; padding: 5px 14px; border-radius: 17px; font: inherit; font-size: 13px; font-weight: 500;
+                color: var(--primary-text-color); background: none; border: 1px solid var(--divider-color); cursor: pointer; }
+        .chip[aria-pressed="true"] { color: var(--primary-color); border-color: var(--primary-color);
+                                     background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
+        .gal { padding: 2px 24px 24px; }
+        .sec { margin-top: 16px; }
+        .sec:first-child { margin-top: 4px; }
+        .sec-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; min-height: 26px; }
+        .sec-head h3 { flex: 1; margin: 0; font-size: 12px; font-weight: 600; line-height: 18px; letter-spacing: 0.08em;
+                       text-transform: uppercase; color: var(--secondary-text-color); }
+        .gstrip { display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--grows, 1), auto);
+                  grid-auto-columns: clamp(148px, 41%, 192px); gap: 10px; overflow-x: auto; overflow-y: hidden;
+                  padding: 2px 24px 8px; margin: 0 -24px; scrollbar-width: none; overscroll-behavior-x: contain; }
+        .gstrip::-webkit-scrollbar { display: none; }
+        .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+        .row { position: relative; display: block; width: 100%; aspect-ratio: 16 / 10; padding: 0; border: 0; border-radius: 14px;
+               overflow: hidden; text-align: left; cursor: pointer; font: inherit;
+               background: var(--wash, none), var(--ha-card-background, var(--card-background-color, #fff));
+               box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 2px 8px rgba(0, 0, 0, 0.16);
+               transition: scale 100ms, box-shadow 140ms; -webkit-tap-highlight-color: transparent; }
+        .row:hover { box-shadow: inset 0 0 0 1.5px var(--primary-color), 0 4px 12px rgba(0, 0, 0, 0.22); }
+        .row:active { scale: 0.98; }
+        .sw-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+        .card-scrim { display: none; position: absolute; inset: 0; pointer-events: none;
+                      background: linear-gradient(180deg, rgba(0, 0, 0, 0.04) 0%, rgba(0, 0, 0, 0.18) 52%, rgba(0, 0, 0, 0.72) 100%); }
+        .row.has-photo .card-scrim { display: block; }
+        .card-ic { position: absolute; right: -10px; bottom: -14px; --mdc-icon-size: 72px; color: var(--ink); opacity: 0.18;
+                   rotate: -12deg; pointer-events: none; }
+        .row.has-photo .card-ic { display: none; }
+        .badge-24h { position: absolute; top: 8px; left: 8px; padding: 2px 7px; border-radius: 999px;
+                     font-size: 10px; font-weight: 700; letter-spacing: 0.04em; line-height: 14px;
+                     color: #fff; background: rgba(0, 0, 0, 0.45); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+                     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22); pointer-events: none; }
+        .fx-dots { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; pointer-events: none; }
+        .fx-dot { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55), 0 1px 2px rgba(0, 0, 0, 0.35); }
+        .lbl { position: absolute; left: 10px; right: 10px; bottom: 8px; font-size: 13px; font-weight: 500; line-height: 16px;
+               overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+        .row.has-photo .lbl { color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.72); }
+        .empty { padding: 18px 0; font-size: 14px; color: var(--secondary-text-color); }
+        .fx-new { margin-top: 18px; }
+        .hub-card.wide-btn { width: 100%; min-height: 60px; flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; padding: 14px 16px; }
+        /* Desktop-only scroll arrows in gallery carousel headers. */
+        .snav { display: none; align-items: center; gap: 4px; }
+        @media (hover: hover) and (pointer: fine) { .snav:not([hidden]) { display: inline-flex; } }
+        .sbtn { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center;
+                --mdc-icon-size: 18px; cursor: pointer; color: var(--secondary-text-color);
+                background: var(--hub-bg); box-shadow: 0 0 0 1px var(--divider-color);
+                -webkit-tap-highlight-color: transparent; transition: color 120ms, opacity 120ms; }
+        .sbtn:hover:not(:disabled) { color: var(--primary-color); box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, var(--divider-color)); }
+        .sbtn:disabled { opacity: 0.32; cursor: default; }
+        @media (prefers-reduced-motion: reduce) { .hub-card, .row, .ic-btn, .sbtn { transition: none !important; } }
       </style>
-      <div class="q"><input type="search" placeholder="Search" aria-label="Search" autocomplete="off"></div>
-      <div class="chips"></div><div class="chips subchips" hidden></div><div class="list"></div><h3>New Scene</h3><div class="new"></div>`;
-    const [input, chips, subchips, list, make] = ["input", ".chips", ".subchips", ".list", ".new"].map((sel) => body.querySelector(sel));
+      <div class="sheet-wrap">
+        <div class="topbar">
+          <button type="button" class="ic-btn back-btn" aria-label="Back"><ha-icon icon="mdi:arrow-left"></ha-icon></button>
+          <span class="spacer"></span>
+          <button type="button" class="ic-btn search-btn" aria-label="Search"><ha-icon icon="mdi:magnify"></ha-icon></button>
+          <button type="button" class="ic-btn close-btn" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button>
+        </div>
+        <div class="view-hub">
+          <div class="hero">
+            <h2 class="hero-title">Add a scene</h2>
+            <p class="hero-sub"></p>
+          </div>
+          <div class="hub-grid"></div>
+        </div>
+        <div class="view-gallery">
+          <div class="hero"><h2 class="hero-title">Scene gallery</h2></div>
+          <div class="q"><input type="search" placeholder="Search scenes, categories…" aria-label="Search" autocomplete="off"></div>
+          <div class="chips gal-chips"></div>
+          <div class="chips subchips gal-subchips" hidden></div>
+          <div class="gal gal-content"></div>
+        </div>
+        <div class="view-effects">
+          <div class="hero">
+            <h2 class="hero-title">Effects</h2>
+            <p class="hero-sub">Dynamic light animations powered directly by your bulbs</p>
+          </div>
+          <div class="chips fx-chips" hidden></div>
+          <div class="gal fx-content"></div>
+        </div>
+      </div>`;
+
+    const $ = (sel) => body.querySelector(sel);
+    const backBtn = $(".back-btn");
+    const searchBtn = $(".search-btn");
+    const closeBtn = $(".close-btn");
+    const hubView = $(".view-hub");
+    const hubSub = $(".view-hub .hero-sub");
+    const hubGrid = $(".hub-grid");
+    const galView = $(".view-gallery");
+    const qWrap = $(".q");
+    const input = $(".q input");
+    const galChips = $(".gal-chips");
+    const galSubChips = $(".gal-subchips");
+    const galContent = $(".gal-content");
+    const fxView = $(".view-effects");
+    const fxChips = $(".fx-chips");
+    const fxContent = $(".fx-content");
+
+    hubSub.textContent = `Browse, customise or create scenes to save to ${room.name}`;
     input.value = query;
-    freeScroll(chips);
-    freeScroll(subchips);
-    const footer = document.createDocumentFragment();
-    footer.append(textButton("Close", () => sheet.close()));
-    const sheet = openSheet({ title: `Add To ${room.name}`, body, footer });
+    freeScroll(galChips);
+    freeScroll(galSubChips);
+    freeScroll(fxChips);
+
+    const viewTitle = () => (view === "gallery" ? "Scene gallery" : view === "effects" ? "Effects" : "Add a scene");
+    const sheet = openSheet({ title: "", label: viewTitle(), body, footer: null, wide: view !== "hub" });
+
     let libRes = null;
     let scenes = null;
     let paletteCategories = [];
     let effectCategories = [];
-    const fill = () => {
-      const q = input.value.trim().toLowerCase();
+    let closed = false;
+    let lastHubKey = "gallery";
+    let galleryCarousels = [];
+    const galRo = typeof ResizeObserver === "function"
+      ? new ResizeObserver(() => galleryCarousels.forEach((s) => s._syncScrollNav?.()))
+      : null;
+    galRo?.observe(galContent);
+    sheet.addEventListener("close", () => {
+      closed = true;
+      galRo?.disconnect();
+    });
+
+    const FALLBACK_TRIO = [
+      "linear-gradient(135deg, #c9b6f0, #7a6bc4)",
+      "linear-gradient(135deg, #f3c4b2, #a86c6d)",
+      "linear-gradient(135deg, #f5e29f, #4c9da8)",
+    ];
+
+    const openNewEditor = (kind, backState) => {
+      sheet.close();
+      openSceneEditor(hass, room, {
+        kind,
+        mode: "new",
+        library: libRes,
+        back: () => addSceneSheet(hass, room, backState),
+      });
+    };
+
+    const makeHubCard = (label, visual, onClick) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "hub-card";
+      const text = document.createElement("span");
+      text.textContent = label;
+      btn.append(visual, text);
+      btn.addEventListener("click", onClick);
+      return btn;
+    };
+
+    const renderHub = () => {
       const available = scenes ? groupLibraryScenes(scenes, initial) : [];
+      const trio = document.createElement("div");
+      trio.className = "trio";
+      const photoScenes = available.filter((s) => s.kind === "palette" && sceneImageUrl(s)).slice(0, 3);
+      for (let i = 0; i < 3; i++) {
+        const disc = document.createElement("span");
+        disc.className = "disc";
+        disc.style.background = FALLBACK_TRIO[i];
+        const url = photoScenes[i] ? sceneImageUrl(photoScenes[i]) : null;
+        if (url) {
+          const img = document.createElement("img");
+          img.alt = "";
+          img.decoding = "async";
+          img.src = url;
+          img.addEventListener("error", () => img.remove());
+          disc.append(img);
+        }
+        trio.append(disc);
+      }
+
+      const fxBadge = document.createElement("span");
+      fxBadge.className = "fx-badge";
+      const fxIc = document.createElement("ha-icon");
+      fxIc.setAttribute("icon", "mdi:shimmer");
+      fxBadge.append(fxIc);
+
+      const iconEl = (name) => {
+        const ic = document.createElement("ha-icon");
+        ic.setAttribute("icon", `mdi:${name}`);
+        return ic;
+      };
+
+      const galleryCard = makeHubCard("Scene gallery", trio, () => setView("gallery", { moveFocus: true }));
+      galleryCard.dataset.hub = "gallery";
+      const effectsCard = makeHubCard("Effects", fxBadge, () => setView("effects", { moveFocus: true }));
+      effectsCard.dataset.hub = "effects";
+
+      hubGrid.replaceChildren(
+        galleryCard,
+        effectsCard,
+        makeHubCard("New Dynamic", iconEl("animation-outline"), () => openNewEditor("dynamic", { view: "hub" })),
+        makeHubCard("New Static", iconEl("pencil"), () => openNewEditor("static", { view: "hub" })),
+        makeHubCard("New 24hr", iconEl("sun-clock"), () => openNewEditor("smart", { view: "hub" })),
+        makeHubCard("Save Current Lights", iconEl("check"), () => openNewEditor("saved", { view: "hub" })),
+      );
+    };
+
+    const makeSceneCard = (scene, { backState, showPresets = false } = {}) => {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "row";
+      row.dataset.key = scene.key;
+      row.innerHTML = `<span class="card-scrim"></span><ha-icon class="card-ic"></ha-icon><span class="lbl"></span>`;
+      row.querySelector(".card-ic").setAttribute("icon", scene.icon || "mdi:palette");
+      const imgUrl = sceneImageUrl(scene);
+      if (imgUrl) {
+        const img = document.createElement("img");
+        img.className = "sw-img";
+        img.alt = "";
+        img.loading = "lazy";
+        img.decoding = "async";
+        img.src = imgUrl;
+        row.classList.add("has-photo");
+        img.addEventListener("error", () => { img.remove(); row.classList.remove("has-photo"); });
+        row.prepend(img);
+      }
+      if (scene.kind === "smart") {
+        const badge = document.createElement("span");
+        badge.className = "badge-24h";
+        badge.textContent = "24H";
+        row.append(badge);
+      }
+      if (showPresets && Array.isArray(scene.presets) && scene.presets.length > 1) {
+        const dots = document.createElement("span");
+        dots.className = "fx-dots";
+        for (const p of scene.presets.slice(0, 4)) {
+          const dot = document.createElement("span");
+          dot.className = "fx-dot";
+          const rgb = rawEffectChip(p);
+          dot.style.background = `rgb(${rgb.join(", ")})`;
+          dots.append(dot);
+        }
+        row.append(dots);
+      }
+      row.querySelector(".lbl").textContent = scene.name || scene.key;
+      for (const [name, value] of Object.entries(sceneLook(sceneColours(scene, zid), { raw: scene.kind === "effect", bri: sceneBri(scene) }))) {
+        row.style.setProperty(name, value);
+      }
+      row.addEventListener("click", () => {
+        sheet.close();
+        openSceneEditor(hass, room, {
+          scene,
+          mode: "add",
+          library: libRes,
+          back: () => addSceneSheet(hass, room, backState()),
+        });
+      });
+      return row;
+    };
+
+    const renderGallery = () => {
+      const q = input.value.trim().toLowerCase();
+      qWrap.hidden = !(searchOpen || q);
+      searchBtn.setAttribute("aria-pressed", String(!qWrap.hidden));
+      const available = scenes ? groupLibraryScenes(scenes, initial).filter((s) => s.kind !== "effect") : [];
       const subItems = subCategoriesForSplit(chip, available, paletteCategories, effectCategories);
       if (subChip !== "all" && !subItems.some(([k]) => k === subChip)) subChip = "all";
-      subchips.hidden = subItems.length <= 1;
-      subchips.replaceChildren(...subItems.map(([key, label]) => {
+      galSubChips.hidden = chip !== "dynamic" || subItems.length <= 1;
+      galSubChips.replaceChildren(...subItems.map(([key, label]) => {
         const el = document.createElement("button");
         el.type = "button";
         el.className = "chip";
         el.dataset.subchip = key;
         el.textContent = label;
         el.setAttribute("aria-pressed", String(key === subChip));
-        el.addEventListener("click", () => { subChip = key; fill(); });
+        el.addEventListener("click", () => { subChip = key; renderGallery(); });
         return el;
       }));
-      const found = available.filter((s) =>
-        (chip === "all" || librarySceneSplit(s) === chip)
-        && matchesSubCategory(s, chip, subChip, effectCategories)
-        && matchesLibrarySearch(s, q, effectCategories));
-      chips.querySelectorAll(".chip").forEach((el) => el.setAttribute("aria-pressed", String(el.dataset.chip === chip)));
-      list.replaceChildren(...found.map((scene) => {
-        const row = document.createElement("button");
-        row.type = "button";
-        row.className = "row";
-        row.dataset.key = scene.key;
-        row.innerHTML = `<span class="sw"><ha-icon></ha-icon></span><span class="lbl"></span>`;
-        row.querySelector("ha-icon").setAttribute("icon", scene.icon || "mdi:palette");
-        row.querySelector(".lbl").textContent = scene.name || scene.key;
-        for (const [name, value] of Object.entries(sceneLook(sceneColours(scene, zid), { raw: scene.kind === "effect", bri: sceneBri(scene) }))) {
-          row.firstChild.style.setProperty(name, value);
+      galChips.querySelectorAll(".chip").forEach((el) => el.setAttribute("aria-pressed", String(el.dataset.chip === chip)));
+
+      const backState = () => ({ view: "gallery", chip, subChip, query: input.value, searchOpen });
+      const flatMode = Boolean(q) || (chip === "dynamic" && subChip !== "all");
+      if (flatMode) {
+        galleryCarousels = [];
+        const found = available.filter((s) =>
+          (chip === "all" || librarySceneSplit(s) === chip)
+          && matchesSubCategory(s, chip, subChip, effectCategories)
+          && matchesLibrarySearch(s, q, effectCategories));
+        if (!scenes) {
+          galContent.replaceChildren();
+          return;
         }
-        row.addEventListener("click", () => {
-          sheet.close();
-          openSceneEditor(hass, room, {
-            scene,
-            mode: "add",
-            library: libRes,
-            back: () => addSceneSheet(hass, room, { chip, subChip, query: input.value }),
-          });
-        });
-        return row;
+        if (!found.length) {
+          galContent.innerHTML = `<div class="empty">No Matching Scenes</div>`;
+          return;
+        }
+        const grid = document.createElement("div");
+        grid.className = "grid-2";
+        grid.append(...found.map((s) => makeSceneCard(s, { backState })));
+        galContent.replaceChildren(grid);
+        return;
+      }
+
+      const sections = buildGallerySections(available, paletteCategories, { chip });
+      if (!scenes) {
+        galleryCarousels = [];
+        galContent.replaceChildren();
+        return;
+      }
+      if (!sections.length) {
+        galleryCarousels = [];
+        galContent.innerHTML = `<div class="empty">No Matching Scenes</div>`;
+        return;
+      }
+      const carousels = [];
+      galContent.replaceChildren(...sections.map((section) => {
+        const wrap = document.createElement("section");
+        wrap.className = "sec";
+        const head = document.createElement("div");
+        head.className = "sec-head";
+        const h3 = document.createElement("h3");
+        h3.textContent = section.title;
+        const slot = document.createElement("span");
+        head.append(h3, slot);
+        wrap.append(head);
+        const cards = section.scenes.map((s) => makeSceneCard(s, { backState }));
+        if (section.carousel) {
+          const strip = document.createElement("div");
+          strip.className = "gstrip";
+          strip.style.setProperty("--grows", gallerySectionRows(cards.length));
+          strip.append(...cards);
+          freeScroll(strip);
+          attachScrollButtons(strip, slot, section.title);
+          carousels.push(strip);
+          wrap.append(strip);
+        } else {
+          const grid = document.createElement("div");
+          grid.className = "grid-2";
+          grid.append(...cards);
+          wrap.append(grid);
+        }
+        return wrap;
       }));
-      if (scenes && !found.length) list.innerHTML = `<div class="empty">No Matching Scenes</div>`;
+      galleryCarousels = carousels;
+      if (carousels.length && typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => carousels.forEach((s) => s._syncScrollNav?.()));
+      }
     };
-    for (const [key, label] of [["all", "All"], ["smart", "24hr"], ["static", "Static"], ["dynamic", "Dynamic"], ["effect", "Effects"]]) {
+
+    const renderEffects = () => {
+      const available = scenes ? groupLibraryScenes(scenes, initial).filter((s) => s.kind === "effect") : [];
+      const subItems = subCategoriesForSplit("effect", available, paletteCategories, effectCategories);
+      if (effectChip !== "all" && !subItems.some(([k]) => k === effectChip)) effectChip = "all";
+      fxChips.hidden = subItems.length <= 1;
+      fxChips.replaceChildren(...subItems.map(([key, label]) => {
+        const el = document.createElement("button");
+        el.type = "button";
+        el.className = "chip";
+        el.dataset.fxchip = key;
+        el.textContent = label;
+        el.setAttribute("aria-pressed", String(key === effectChip));
+        el.addEventListener("click", () => { effectChip = key; renderEffects(); });
+        return el;
+      }));
+
+      const allSections = buildEffectSections(available, effectCategories);
+      const filtered = effectChip === "all"
+        ? allSections
+        : allSections.filter((sec) => sec.key === effectChip);
+      const backState = () => ({ view: "effects", effectChip });
+      const nodes = [];
+      if (scenes && !filtered.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = available.length ? "No Matching Effects" : "All available effects are already in this room";
+        nodes.push(empty);
+      } else {
+        for (const section of filtered) {
+          const wrap = document.createElement("section");
+          wrap.className = "sec";
+          const head = document.createElement("div");
+          head.className = "sec-head";
+          const h3 = document.createElement("h3");
+          h3.textContent = section.title;
+          head.append(h3);
+          const grid = document.createElement("div");
+          grid.className = "grid-2";
+          grid.append(...section.scenes.map((s) => makeSceneCard(s, { backState, showPresets: true })));
+          wrap.append(head, grid);
+          nodes.push(wrap);
+        }
+      }
+      const newFxWrap = document.createElement("div");
+      newFxWrap.className = "fx-new";
+      const newFxIcon = document.createElement("ha-icon");
+      newFxIcon.setAttribute("icon", "mdi:auto-fix");
+      const newFxBtn = makeHubCard("New Effect", newFxIcon, () => openNewEditor("effect", { view: "effects", effectChip }));
+      newFxBtn.classList.add("wide-btn");
+      newFxWrap.append(newFxBtn);
+      nodes.push(newFxWrap);
+      fxContent.replaceChildren(...nodes);
+    };
+
+    const setView = (next, { moveFocus = false } = {}) => {
+      view = next;
+      if (view === "gallery" || view === "effects") lastHubKey = view;
+      sheet.setWide(view !== "hub");
+      sheet._dialog?.setAttribute("aria-label", viewTitle());
+      backBtn.hidden = view === "hub";
+      searchBtn.hidden = view !== "gallery";
+      hubView.hidden = view !== "hub";
+      galView.hidden = view !== "gallery";
+      fxView.hidden = view !== "effects";
+      if (body.parentElement) body.parentElement.scrollTop = 0;
+      if (view === "hub") renderHub();
+      else if (view === "gallery") renderGallery();
+      else renderEffects();
+      if (moveFocus) {
+        if (view === "hub") {
+          (hubGrid.querySelector(`[data-hub="${lastHubKey}"]`) || closeBtn).focus();
+        } else {
+          backBtn.focus();
+        }
+      }
+    };
+
+    for (const [key, label] of [["all", "All"], ["smart", "24hr"], ["static", "Static"], ["dynamic", "Dynamic"]]) {
       const el = document.createElement("button");
       el.type = "button";
       el.className = "chip";
       el.dataset.chip = key;
       el.textContent = label;
-      el.addEventListener("click", () => { chip = key; subChip = "all"; fill(); });
-      chips.append(el);
+      el.addEventListener("click", () => { chip = key; subChip = "all"; renderGallery(); });
+      galChips.append(el);
     }
-    for (const [kind, label, icon] of [
-      ["dynamic", "New Dynamic", "animation-outline"], ["static", "New Static", "palette-outline"], ["smart", "New 24hr", "sun-clock"],
-      ["effect", "New Effect", "auto-fix"], ["saved", "Save Current Lights", "content-save-outline"],
-    ]) {
-      const el = document.createElement("button");
-      el.type = "button";
-      el.innerHTML = `<ha-icon icon="mdi:${icon}"></ha-icon><span>${label}</span>`;
-      el.addEventListener("click", () => {
-        sheet.close();
-        openSceneEditor(hass, room, {
-          kind,
-          mode: "new",
-          library: libRes,
-          back: () => addSceneSheet(hass, room, { chip, subChip, query: input.value }),
-        });
-      });
-      make.append(el);
-    }
-    input.addEventListener("input", fill);
-    fill();
+
+    backBtn.addEventListener("click", () => setView("hub", { moveFocus: true }));
+    closeBtn.addEventListener("click", () => sheet.close());
+    searchBtn.addEventListener("click", () => {
+      if (qWrap.hidden) {
+        searchOpen = true;
+        renderGallery();
+        input.focus();
+      } else {
+        searchOpen = false;
+        input.value = "";
+        renderGallery();
+      }
+    });
+    input.addEventListener("input", renderGallery);
+
+    setView(view);
     hass.callWS({ type: `${DOMAIN}/library`, zone_id: zid }).then((res) => {
+      if (closed) return;
       libRes = res;
       scenes = Array.isArray(res?.scenes) ? res.scenes : [];
       paletteCategories = Array.isArray(res?.palette_categories) ? res.palette_categories : [];
       effectCategories = Array.isArray(res?.effect_categories) ? res.effect_categories : [];
-      fill();
-    }, (err) => toast(errText(err)));
+      if (view === "hub") renderHub();
+      else if (view === "gallery") renderGallery();
+      else renderEffects();
+    }, (err) => {
+      if (!closed) toast(errText(err));
+    });
   }
 
   // Unified scene editor for new scenes ("new"), pre-add configuration ("add"), and room edits ("edit").
@@ -3929,15 +4517,22 @@
           :host { display: block; --pad: var(--scenic-zha-pad, 16px); }
           .body { padding: 0 var(--pad) 32px; }
           [hidden] { display: none !important; }
-          .head { display: flex; align-items: center; gap: 2px; margin: 18px 0 4px; min-height: 24px; }
-          .head h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 500; line-height: 24px; color: var(--primary-text-color); }
+          .head { display: flex; align-items: center; gap: 6px; margin: 20px 0 6px; min-height: 28px; }
+          .head h2 { flex: 1; margin: 0; font-size: 12px; font-weight: 600; line-height: 18px; letter-spacing: 0.08em;
+                     text-transform: uppercase; color: var(--secondary-text-color); }
+          .slot { display: inline-flex; align-items: center; gap: 8px; }
           ${PEN_CSS}
-          .penrow { margin-top: 12px; }
-          .penrow + .head { margin-top: 0; }
+          .head .add-hdr, .head .pen { position: relative; border: 0; background: none; padding: 0; width: 28px; height: 28px;
+                                        border-radius: 50%; cursor: pointer; display: grid; place-items: center;
+                                        color: var(--primary-color); --mdc-icon-size: 19px;
+                                        -webkit-tap-highlight-color: transparent; transition: background-color 150ms; }
+          .head .add-hdr::before, .head .pen::before { content: ""; position: absolute; inset: -6px -4px; border-radius: 50%; }
+          .head .add-hdr:hover, .head .pen:hover { background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
+          .head .add-hdr:active, .head .pen:active { background: color-mix(in srgb, var(--primary-color) 18%, transparent); }
           ${CIRCLE_CSS}
           /* A switch or remote: a plain plate like a light's, with its icon on a disc. */
           .sw { position: relative; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;
-                padding: 10px; border-radius: var(--ha-card-border-radius, 12px); border: 0; text-align: left; cursor: pointer;
+                padding: 10px; border-radius: 16px; border: 0; text-align: left; cursor: pointer;
                 background: var(--tt-card); box-shadow: var(--tt-rim), var(--tt-raise); color: var(--primary-text-color); font: inherit;
                 -webkit-tap-highlight-color: transparent; transition: translate 80ms, box-shadow 120ms; }
           .sw:active { translate: 0 1px; box-shadow: var(--tt-rim), var(--tt-sink); }
@@ -3954,7 +4549,7 @@
           .sw.dragging { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
           .au { position: relative; box-sizing: border-box; height: 100%; min-width: 0; padding: 10px;
                 display: flex; flex-direction: column; justify-content: space-between; cursor: pointer;
-                border-radius: var(--ha-card-border-radius, 12px); background: var(--tt-card);
+                border-radius: 16px; background: var(--tt-card);
                 box-shadow: var(--tt-rim), var(--tt-raise); color: var(--primary-text-color);
                 user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
                 transition: translate 80ms, box-shadow 120ms, background-color 180ms; container-type: inline-size; }
@@ -4024,11 +4619,13 @@
 
     _size() {
       if (!(this._width > 0)) return;
-      const { cw, rh } = stripSizes(this._width);
+      const { cw, lightRh, compactRh } = stripSizes(this._width);
       for (const strip of this._strips) strip.size(this._width);
+      const hasPlugs = Boolean(this._acc?.cards?.length);
       for (const row of this._rows) {
+        const rh = row === this._lightsRow || (row === this._acc?.row && hasPlugs) ? lightRh : compactRh;
         row.style.setProperty("--cw", `${cw}px`);
-        row.style.setProperty("--rh", `${rh + 6}px`);
+        row.style.setProperty("--rh", `${rh}px`);
         row._syncScrollNav?.();
       }
     }
@@ -4039,6 +4636,7 @@
       this._children = [];
       this._strips = [];
       this._rows = [];
+      this._lightsRow = null;
       this._acc = null;
       this._autos = null;
       this._body.replaceChildren();
@@ -4052,13 +4650,33 @@
         strip.restoreScroll(this._scroll, key);
         this._strips.push(strip);
         this._scenes = this._section("Scenes", strip.grid);
-        // An admin's Manage pencil, on a room's page only, on a small line above the heading.
+        // Admin Add Scene (+) and Manage room (pencil) controls sit inline in the Scenes header.
         if (strip.admin && target.kind === "room") {
           if (this._managing) strip.setEditing(true);
-          this._scenes.prepend(penRow("Manage room", strip.editing, () => {
+          const slot = this._scenes.querySelector(".slot");
+          const addBtn = document.createElement("button");
+          addBtn.type = "button";
+          addBtn.className = "add-hdr";
+          addBtn.title = "Add Scene";
+          addBtn.setAttribute("aria-label", "Add Scene");
+          addBtn.innerHTML = `<ha-icon icon="mdi:plus"></ha-icon>`;
+          addBtn.addEventListener("click", () => addSceneSheet(this._hass, { zone_id: zid, name: this._display.name }));
+          const penBtn = document.createElement("button");
+          penBtn.type = "button";
+          penBtn.className = "pen";
+          const penIcon = document.createElement("ha-icon");
+          const syncPen = (on) => {
+            penIcon.setAttribute("icon", on ? "mdi:check" : "mdi:pencil");
+            penBtn.title = on ? "Done" : "Manage room";
+            penBtn.setAttribute("aria-label", penBtn.title);
+          };
+          syncPen(strip.editing);
+          penBtn.append(penIcon);
+          penBtn.addEventListener("click", () => {
             this._setManaging(!strip.editing);
-            return strip.editing;
-          }));
+            syncPen(strip.editing);
+          });
+          slot.append(addBtn, penBtn);
         } else {
           this._managing = false;
         }
@@ -4086,6 +4704,7 @@
         );
         if (lamps.length > 1) {
           const row = this._row();
+          this._lightsRow = row;
           for (const l of lamps) {
             row.append(this._card({
               type: "custom:scenic-zha-light-tile",
@@ -4327,6 +4946,7 @@
       acc.key = key;
       const focused = managing && this.shadowRoot?.activeElement?.closest?.(".strip > [data-id]")?.dataset.id;
       const focusedInRow = focused && acc.row.contains(this.shadowRoot.activeElement);
+      const hadPlugs = acc.cards.length > 0;
       for (const card of acc.cards) this._forget(card);
       acc.cards = [];
       const children = combined.map((item) => {
@@ -4360,6 +4980,7 @@
       acc.row.replaceChildren(...children);
       if (focusedInRow) [...acc.row.children].find((el) => el.dataset.id === focused)?.focus();
       acc.section.hidden = !acc.row.children.length;
+      if (hadPlugs !== (acc.cards.length > 0)) this._size();
       acc.row._syncScrollNav?.();
     }
 
@@ -4376,8 +4997,19 @@
         const li = document.createElement("li");
         li.style.cssText = "display: flex; align-items: center; gap: 12px; font-size: 14px;";
         li.innerHTML = `<span style="width: 20px; color: var(--secondary-text-color);">${i + 1}</span>
-          <span style="width: 28px; height: 28px; border-radius: 8px; flex: none; box-shadow: inset 0 0 0 1px var(--divider-color);
+          <span style="width: 28px; height: 28px; border-radius: 8px; flex: none; overflow: hidden; outline: 1px solid var(--divider-color); outline-offset: -1px;
             background: ${wash}, var(--card-background-color);"></span><span></span>`;
+        const swImgUrl = full ? sceneImageUrl(full) : null;
+        if (swImgUrl) {
+          const img = document.createElement("img");
+          img.alt = "";
+          img.loading = "lazy";
+          img.decoding = "async";
+          img.src = swImgUrl;
+          img.style.cssText = "width: 100%; height: 100%; object-fit: cover; display: block;";
+          img.addEventListener("error", () => img.remove());
+          li.children[1].append(img);
+        }
         li.lastElementChild.textContent = item?.name || "Empty";
         body.lastElementChild.append(li);
       });
@@ -4405,7 +5037,7 @@
   // groove set into it. A tap on the plate takes it in.
   const TILE_CSS = `
     .tl { display: flex; align-items: center; gap: 12px; box-sizing: border-box; height: 64px; padding: 0 14px 0 13px; min-width: 0;
-          border-radius: var(--ha-card-border-radius, 12px); cursor: pointer;
+          border-radius: 16px; cursor: pointer;
           background: var(--tt-card); box-shadow: var(--tt-ring, var(--tt-rim)), var(--tt-raise);
           user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; transition: translate 80ms, box-shadow 120ms; }
     .tl[role="button"]:active:not(:has(input:active, .light:not(.inert):active, .handle:active)) { translate: 0 1px;
@@ -4511,7 +5143,8 @@
           .head { display: flex; align-items: center; gap: 2px; margin: 28px 0 10px; min-height: 24px; }
           .left > .head:first-child, .penrow + .head { margin-top: 0; }
           .house + .penrow { margin-top: 6px; }
-          h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 500; line-height: 24px; color: var(--primary-text-color); }
+          h2 { flex: 1; margin: 0; font-size: 12px; font-weight: 600; line-height: 18px; letter-spacing: 0.08em;
+               text-transform: uppercase; color: var(--secondary-text-color); }
           ${PEN_CSS}
           .autos { margin-top: 0; }
           .tl.on { background: color-mix(in srgb, var(--primary-color) 9%, var(--tt-card)); }
@@ -5452,7 +6085,8 @@
       rgbToHsv, hsvToRgb, shownColour, sceneLook, effectStops, controlWidgetKind, SceneEditor, ScenicZhaStrategy,
       DYNAMIC_SPEED_STEPS, DEFAULT_SPEED, nearestDynamicSpeedStep, dynamicSpeedFromStep,
       groupLibraryScenes, subCategoriesForSplit, matchesSubCategory, isBuiltinScene, editSceneLabel,
-      librarySceneSubtitle, matchesLibrarySearch,
+      librarySceneSubtitle, matchesLibrarySearch, sceneImageUrl, stripRows, stripSizes,
+      gallerySectionRows, buildGallerySections, buildEffectSections,
       createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, roomForLight, roomAutomationsFor, applyEntityOrder, sceneOrder, sortable, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
     });
   }

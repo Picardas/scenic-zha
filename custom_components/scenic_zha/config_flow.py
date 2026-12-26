@@ -27,6 +27,8 @@ from homeassistant.helpers.selector import (
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
+    TextSelector,
+    TextSelectorConfig,
 )
 import probatio
 
@@ -36,10 +38,12 @@ from .const import (
     CONF_DEFAULT_SCENES,
     CONF_RECOLOUR_LIGHT_CARDS,
     CONF_REDIRECT_OVERVIEW_LIGHTS,
+    CONF_SCENE_IMAGES_PATH,
     CONF_ZONES,
     DOMAIN,
     LEGACY_DOMAIN,
 )
+from .dashboard_store import normalize_scene_images_path
 from .engine import CORRECTION_PIVOT
 from .models import DEFAULT_ZONE_SCENES, Lamp, ZoneConfig
 from .protocol import DEFAULT_MAX_MIREDS
@@ -373,43 +377,61 @@ class ScenicZhaOptionsFlow(OptionsFlow):
     async def async_step_home_assistant(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Configure Home Assistant card recolouring, Overview redirect, and automations label."""
+        """Configure Home Assistant card recolouring, Overview redirect, label and scene images."""
+        errors: dict[str, str] = {}
         if user_input is not None:
             raw_label = user_input.get(CONF_AUTOMATIONS_LABEL)
             label = raw_label.strip() if isinstance(raw_label, str) and raw_label.strip() else None
-            self._update_options(
-                **{
-                    CONF_RECOLOUR_LIGHT_CARDS: True
-                    if user_input[CONF_RECOLOUR_LIGHT_CARDS]
-                    else None,
-                    CONF_REDIRECT_OVERVIEW_LIGHTS: True
-                    if user_input[CONF_REDIRECT_OVERVIEW_LIGHTS]
-                    else None,
-                    CONF_AUTOMATIONS_LABEL: label,
-                }
-            )
-            return await self.async_step_init()
+            raw_images = user_input.get(CONF_SCENE_IMAGES_PATH)
+            try:
+                images_path = normalize_scene_images_path(raw_images)
+            except ValueError, TypeError:
+                errors[CONF_SCENE_IMAGES_PATH] = "invalid_scene_images_path"
+                images_path = None
+            if not errors:
+                self._update_options(
+                    **{
+                        CONF_RECOLOUR_LIGHT_CARDS: True
+                        if user_input[CONF_RECOLOUR_LIGHT_CARDS]
+                        else None,
+                        CONF_REDIRECT_OVERVIEW_LIGHTS: True
+                        if user_input[CONF_REDIRECT_OVERVIEW_LIGHTS]
+                        else None,
+                        CONF_AUTOMATIONS_LABEL: label,
+                        CONF_SCENE_IMAGES_PATH: images_path,
+                    }
+                )
+                await self._manager.async_refresh_scene_images(notify=True)
+                return await self.async_step_init()
         schema = probatio.Schema(
             {
                 probatio.Required(CONF_RECOLOUR_LIGHT_CARDS, default=False): BooleanSelector(),
                 probatio.Required(CONF_REDIRECT_OVERVIEW_LIGHTS, default=False): BooleanSelector(),
                 probatio.Optional(CONF_AUTOMATIONS_LABEL): LabelSelector(),
+                probatio.Optional(CONF_SCENE_IMAGES_PATH): TextSelector(TextSelectorConfig()),
             }
         )
-        suggested: dict[str, Any] = {
-            CONF_RECOLOUR_LIGHT_CARDS: bool(
-                self.config_entry.options.get(CONF_RECOLOUR_LIGHT_CARDS, False)
-            ),
-            CONF_REDIRECT_OVERVIEW_LIGHTS: bool(
-                self.config_entry.options.get(CONF_REDIRECT_OVERVIEW_LIGHTS, False)
-            ),
-        }
-        current_label = self.config_entry.options.get(CONF_AUTOMATIONS_LABEL)
-        if isinstance(current_label, str) and current_label.strip():
-            suggested[CONF_AUTOMATIONS_LABEL] = current_label.strip()
+        if user_input is not None:
+            suggested: dict[str, Any] = dict(user_input)
+        else:
+            suggested = {
+                CONF_RECOLOUR_LIGHT_CARDS: bool(
+                    self.config_entry.options.get(CONF_RECOLOUR_LIGHT_CARDS, False)
+                ),
+                CONF_REDIRECT_OVERVIEW_LIGHTS: bool(
+                    self.config_entry.options.get(CONF_REDIRECT_OVERVIEW_LIGHTS, False)
+                ),
+            }
+            current_label = self.config_entry.options.get(CONF_AUTOMATIONS_LABEL)
+            if isinstance(current_label, str) and current_label.strip():
+                suggested[CONF_AUTOMATIONS_LABEL] = current_label.strip()
+            current_images = self.config_entry.options.get(CONF_SCENE_IMAGES_PATH)
+            if isinstance(current_images, str) and current_images.strip():
+                suggested[CONF_SCENE_IMAGES_PATH] = current_images.strip()
         return self.async_show_form(
             step_id="home_assistant",
             data_schema=self.add_suggested_values_to_schema(schema, suggested),
+            errors=errors,
         )
 
     async def async_step_add_dashboard(

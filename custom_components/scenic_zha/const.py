@@ -15,6 +15,7 @@ CONF_CORRECTIONS: Final = "corrections"
 CONF_RECOLOUR_LIGHT_CARDS: Final = "recolour_light_cards"
 CONF_REDIRECT_OVERVIEW_LIGHTS: Final = "redirect_overview_lights"
 CONF_AUTOMATIONS_LABEL: Final = "automations_label"
+CONF_SCENE_IMAGES_PATH: Final = "scene_images_path"
 
 ATTR_BRIGHTNESS_SCALE: Final = "brightness_scale"
 ATTR_COLOR_PRESET: Final = "color_preset"

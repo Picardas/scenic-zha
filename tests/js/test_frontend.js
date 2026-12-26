@@ -943,6 +943,84 @@ test("SceneEditor handles CT-only rooms, Nightlight dual-mode, built-in effect p
   }
 });
 
+// ---- Scene images & strip layout ---------------------------------------------
+
+test("sceneImageUrl accepts local root-relative paths and rejects unsafe or missing values", () => {
+  equal(T.sceneImageUrl({ image: "/local/scenic_zha/scenes/relax.webp?v=1a" }), "/local/scenic_zha/scenes/relax.webp?v=1a", "valid URL");
+  for (const bad of ["", null, "https://evil.example/a.webp", "//evil.example/a.webp", "javascript:alert(1)", "relative/a.webp"]) {
+    equal(T.sceneImageUrl({ image: bad }), null, `rejects ${JSON.stringify(bad)}`);
+  }
+  equal(T.sceneImageUrl({}), null, "missing key");
+  equal(T.sceneImageUrl(null), null, "null scene");
+});
+
+test("sceneLook picks --ink from lower-half stops so bottom labels stay legible", () => {
+  const darkBottom = T.sceneLook([[240, 240, 255], [240, 240, 255], [30, 20, 120], [20, 15, 90]], { raw: true });
+  equal(darkBottom["--ink"], "#fff", "bright top / dark bottom uses white ink");
+  const brightBottom = T.sceneLook([[40, 10, 60], [50, 15, 75], [240, 190, 90], [250, 210, 120]], { raw: true });
+  equal(brightBottom["--ink"], "rgba(0, 0, 0, 0.87)", "dark top / bright bottom uses dark ink");
+});
+
+test("stripRows strictly caps scene strips at 2 rows", () => {
+  for (const n of [0, 1, 2, 3]) equal(T.stripRows(n), 1, `${n} tiles use 1 row`);
+  for (const n of [4, 6, 7, 12, 30]) equal(T.stripRows(n), 2, `${n} tiles cap at 2 rows`);
+});
+
+test("stripSizes returns Hue-style portrait card dimensions for phone and desktop widths", () => {
+  for (const width of [358, 600]) {
+    const s = T.stripSizes(width);
+    for (const k of ["cw", "rh", "lightRh", "compactRh"]) {
+      check(typeof s[k] === "number" && Number.isFinite(s[k]) && s[k] > 0, `${width}px ${k} positive`);
+    }
+    check(s.rh > s.cw, `${width}px scene card is portrait (rh=${s.rh} > cw=${s.cw})`);
+    check(s.lightRh > s.rh, `${width}px light card is taller than scene card (lightRh=${s.lightRh} > rh=${s.rh})`);
+  }
+});
+
+test("gallerySectionRows, buildGallerySections, and buildEffectSections organize Hue picker views", () => {
+  for (const n of [1, 2, 3, 4]) equal(T.gallerySectionRows(n), 1, `${n} cards use 1 row`);
+  for (const n of [5, 6, 10, 20]) equal(T.gallerySectionRows(n), 2, `${n} cards use 2 rows`);
+
+  const paletteCats = ["All-Day Scenes", "Pure", "Lush", "Unused"];
+  const effectCats = [
+    { key: "flames", name: "Flames", effects: ["candle", "fire"] },
+    { key: "loops", name: "Loops", effects: ["prism"] },
+  ];
+  const scenes = [
+    { key: "saved_1", kind: "saved", name: "Saved" },
+    { key: "natural_light", kind: "smart", source: "builtin", name: "Natural light" },
+    { key: "my_24h", kind: "smart", source: "custom", name: "My 24hr" },
+    { key: "dimmed", kind: "standard", name: "Dimmed" },
+    { key: "energize", kind: "standard", name: "Energize" },
+    { key: "custom_stat", kind: "palette", source: "custom", name: "Warm White", rgb_colors: [[255, 200, 140]] },
+    { key: "custom_dyn", kind: "palette", source: "custom", name: "My Dyn", rgb_colors: [[255, 0, 0], [0, 0, 255]] },
+    { key: "hazy_days", kind: "palette", source: "builtin", name: "Hazy days", categories: ["All-Day Scenes", "Pure"], rgb_colors: [[200, 200, 200], [180, 180, 190]] },
+    { key: "lily", kind: "palette", source: "builtin", name: "Lily", categories: ["Lush"], rgb_colors: [[220, 120, 160], [140, 200, 120]] },
+    { key: "candle", kind: "effect", source: "builtin", base: "candle", name: "Candle" },
+    { key: "effect:c1", kind: "effect", source: "custom", base: "candle", name: "My Flame" },
+  ];
+
+  const all = T.buildGallerySections(scenes, paletteCats, { chip: "all" });
+  equal(all.map((s) => s.key), ["all_day", "defaults", "Pure", "Lush", "custom"], "all tab order skips duplicate All-Day dynamic section and excludes effects");
+  equal(all[0].scenes.map((s) => s.key), ["natural_light", "my_24h"], "All-Day Scenes holds 24hr only");
+  equal(all[1].scenes.map((s) => s.key), ["energize", "dimmed"], "Defaults ordered Hue-style");
+  equal(all[4].scenes.map((s) => s.key), ["custom_stat", "custom_dyn"], "Custom holds custom palettes");
+  check(all.every((s) => s.carousel === true), "all tab sections are carousels");
+
+  const smart = T.buildGallerySections(scenes, paletteCats, { chip: "smart" });
+  equal(smart.map((s) => [s.key, s.carousel]), [["smart", false], ["custom_smart", false]], "smart tab uses grids");
+
+  const stat = T.buildGallerySections(scenes, paletteCats, { chip: "static" });
+  equal(stat.map((s) => [s.key, s.carousel]), [["defaults", false], ["custom_static", false]], "static tab uses grids");
+
+  const dyn = T.buildGallerySections(scenes, paletteCats, { chip: "dynamic" });
+  equal(dyn.map((s) => s.key), ["All-Day Scenes", "Pure", "Lush", "custom_dynamic"], "dynamic tab includes All-Day dynamic category");
+  check(dyn.every((s) => s.carousel === true), "dynamic tab sections are carousels");
+
+  const eff = T.buildEffectSections(scenes, effectCats);
+  equal(eff.map((s) => [s.key, s.scenes.map((x) => x.key)]), [["flames", ["candle"]], ["__custom__", ["effect:c1"]]], "effects grouped by category + Custom, omitting empty categories");
+});
+
 // ---- Run ---------------------------------------------------------------------
 
 let failed = 0;

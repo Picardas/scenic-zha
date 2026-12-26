@@ -122,6 +122,12 @@ async def test_builtin_palette_categories(hass: HomeAssistant) -> None:
     assert palettes["stadium"].categories == ("Sports Live",)
     assert palettes["scarlet_dream"].categories == ("Winding Down", "Luxurious")
 
+    raw_palettes = json.loads(PALETTES_FILE.read_text(encoding="utf-8"))
+    image_sources = [item["image_source"] for item in raw_palettes if "image_source" in item]
+    assert len(image_sources) == 68
+    assert len(set(image_sources)) == 68
+    assert all(isinstance(url, str) and url.startswith("https://") for url in image_sources)
+
 
 def test_builtin_palette_category_validation_and_model_roundtrip() -> None:
     base = {

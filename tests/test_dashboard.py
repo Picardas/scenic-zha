@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+import os
+from pathlib import Path
+import threading
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -25,6 +28,7 @@ from custom_components.scenic_zha.builtin import HUE_EFFECTS, STANDARD_SCENES
 from custom_components.scenic_zha.const import (
     CONF_RECOLOUR_LIGHT_CARDS,
     CONF_REDIRECT_OVERVIEW_LIGHTS,
+    CONF_SCENE_IMAGES_PATH,
     CONF_ZONES,
     DOMAIN,
     SIGNAL_PLAYBACK_UPDATED,
@@ -1135,3 +1139,157 @@ def test_parse_dashboard_store_malformed_inputs() -> None:
     assert dashboard_store.sanitize_scene_layout({"order": ["relax"], "hidden": ["read"]}) == {
         "order": ["relax"]
     }
+
+
+def test_scene_images_path_and_scanner(tmp_path: Path) -> None:
+    """Path normalization blocks traversal; scanner prefers .webp and skips unsafe entries."""
+    assert dashboard_store.normalize_scene_images_path(None) is None
+    assert dashboard_store.normalize_scene_images_path("   ") is None
+    assert dashboard_store.normalize_scene_images_path("/local/scenic_zha/scenes/") == (
+        "scenic_zha/scenes"
+    )
+    assert dashboard_store.normalize_scene_images_path("www/tiles") == "tiles"
+    for bad in (
+        "../etc",
+        "/local/../etc",
+        "https://example.com/a",
+        "a\\b",
+        "/",
+        "/local",
+        "local",
+        "/www",
+        "www",
+        ".hidden",
+        "a/.secret",
+        "a b",
+        "~home",
+    ):
+        with pytest.raises(ValueError, match=r"invalid|Invalid|subfolder"):
+            dashboard_store.normalize_scene_images_path(bad)
+
+    www = tmp_path / "www"
+    folder = www / "scenic_zha" / "scenes"
+    folder.mkdir(parents=True)
+    outside = tmp_path / "secret.jpg"
+    outside.write_bytes(b"secret")
+    (folder / "relax.jpg").write_bytes(b"jpg")
+    (folder / "Relax.webp").write_bytes(b"mixed")
+    (folder / "relax.webp").write_bytes(b"webp")
+    (folder / "Read.PNG").write_bytes(b"png")
+    (folder / "relax_original.jpg").write_bytes(b"orig")
+    (folder / ".hidden.webp").write_bytes(b"hidden")
+    (folder / "bad.txt").write_bytes(b"txt")
+    (folder / "escape.webp").symlink_to(outside)
+
+    mtime, images = dashboard_store.scan_scene_images(www, "scenic_zha/scenes")
+    assert mtime is not None
+    assert set(images) == {"relax", "read"}
+    assert images["relax"].startswith("/local/scenic_zha/scenes/relax.webp?v=")
+    assert images["read"].startswith("/local/scenic_zha/scenes/Read.PNG?v=")
+    assert dashboard_store.scan_scene_images(www, "missing") == (None, {})
+
+
+async def test_scene_images_in_dashboard_payloads(
+    hass: HomeAssistant, loaded: MockConfigEntry, tmp_path: Path
+) -> None:
+    """Configured scene images attach to config, library, and subscribe payloads."""
+    www = tmp_path / "www"
+    folder = www / "scenic_zha" / "scenes"
+    folder.mkdir(parents=True)
+    (folder / "relax.webp").write_bytes(b"webp")
+    (folder / "adrift.jpg").write_bytes(b"jpg")
+
+    with patch.object(hass.config, "path", return_value=str(www)):
+        hass.config_entries.async_update_entry(
+            loaded, options={**loaded.options, CONF_SCENE_IMAGES_PATH: "scenic_zha/scenes"}
+        )
+        manager = loaded.runtime_data
+        await manager.async_refresh_scene_images(notify=True)
+        await hass.async_block_till_done()
+
+        cfg = call_ws(hass, dashboard.websocket_config).send_result.call_args.args[1]
+        cfg_scenes = {s["key"]: s for s in cfg["zones"][0]["scenes"]}
+        assert cfg_scenes["relax"]["image"].startswith("/local/scenic_zha/scenes/relax.webp?v=")
+        assert "image" not in cfg_scenes.get("read", {})
+
+        lib = call_ws(hass, dashboard.websocket_library).send_result.call_args.args[1]
+        lib_scenes = {s["key"]: s for s in lib["scenes"]}
+        assert lib_scenes["adrift"]["image"].startswith("/local/scenic_zha/scenes/adrift.jpg?v=")
+
+        with subscribed(hass) as conn:
+            events = await ws_pushed(hass, conn)
+            sub_scenes = {s["key"]: s for s in events[-1]["zone_scenes"][ZONE_ID]}
+            assert sub_scenes["relax"]["image"].startswith("/local/scenic_zha/scenes/relax.webp?v=")
+
+        # Clearing the option removes image URLs.
+        hass.config_entries.async_update_entry(
+            loaded,
+            options={k: v for k, v in loaded.options.items() if k != CONF_SCENE_IMAGES_PATH},
+        )
+        await manager.async_refresh_scene_images(notify=True)
+        await hass.async_block_till_done()
+        cfg2 = call_ws(hass, dashboard.websocket_config).send_result.call_args.args[1]
+        assert "image" not in {s["key"]: s for s in cfg2["zones"][0]["scenes"]}["relax"]
+
+
+async def test_scene_images_auto_refresh_overwrite_and_inflight_race(
+    hass: HomeAssistant, loaded: MockConfigEntry, tmp_path: Path
+) -> None:
+    """Subscription updates trigger rescans on edits, in-place overwrites, and in-flight races."""
+    www = tmp_path / "www"
+    folder_a = www / "folder_a"
+    folder_b = www / "folder_b"
+    folder_a.mkdir(parents=True)
+    folder_b.mkdir(parents=True)
+    relax_a = folder_a / "relax.webp"
+    relax_a.write_bytes(b"v1")
+    (folder_b / "read.webp").write_bytes(b"b1")
+
+    manager = loaded.runtime_data
+    with (
+        patch.object(hass.config, "path", return_value=str(www)),
+        subscribed(hass) as conn,
+    ):
+        # 1. Option change triggers automatic refresh via _handle_entry_changed (no manual call).
+        hass.config_entries.async_update_entry(
+            loaded, options={**loaded.options, CONF_SCENE_IMAGES_PATH: "folder_a"}
+        )
+        await hass.async_block_till_done()
+        events = await ws_pushed(hass, conn)
+        first_url = {s["key"]: s for s in events[-1]["zone_scenes"][ZONE_ID]}["relax"]["image"]
+        assert first_url.startswith("/local/folder_a/relax.webp?v=")
+
+        # 2. In-place file overwrite (directory mtime unchanged) still updates ?v=.
+        st = relax_a.stat()
+        os.utime(relax_a, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000))
+        manager.schedule_scene_images_refresh()
+        await hass.async_block_till_done()
+        events = await ws_pushed(hass, conn)
+        second_url = {s["key"]: s for s in events[-1]["zone_scenes"][ZONE_ID]}["relax"]["image"]
+        assert second_url != first_url
+        assert second_url.startswith("/local/folder_a/relax.webp?v=")
+
+        # 3. Changing folder while a scan is in flight queues a follow-up scan for folder_b.
+        entered = threading.Event()
+        release = threading.Event()
+        real_scan = dashboard_store.scan_scene_images
+
+        def _gated_scan(root: Path, rel: str) -> tuple[int | None, dict[str, str]]:
+            if rel == "folder_a":
+                entered.set()
+                release.wait(timeout=5)
+            return real_scan(root, rel)
+
+        with patch(
+            "custom_components.scenic_zha.manager.scan_scene_images", side_effect=_gated_scan
+        ):
+            manager.schedule_scene_images_refresh()
+            assert await hass.async_add_executor_job(entered.wait, 5)
+            hass.config_entries.async_update_entry(
+                loaded, options={**loaded.options, CONF_SCENE_IMAGES_PATH: "folder_b"}
+            )
+            release.set()
+            await hass.async_block_till_done()
+
+        assert set(manager.scene_images) == {"read"}
+        assert manager.scene_images["read"].startswith("/local/folder_b/read.webp?v=")

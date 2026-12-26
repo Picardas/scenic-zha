@@ -402,6 +402,7 @@ def websocket_config(
     manager: ScenicZhaManager,
 ) -> None:
     """Return dashboard configuration: auto-add flag, zones, lamps and scenes."""
+    manager.schedule_scene_images_refresh()
     connection.send_result(msg["id"], _build_config(hass, manager))
 
 
@@ -419,6 +420,7 @@ def websocket_library(
     manager: ScenicZhaManager,
 ) -> None:
     """Return the selectable scene library with swatches and kind-specific metadata."""
+    manager.schedule_scene_images_refresh()
     zone: ZoneConfig | None = None
     if (zone_id := msg.get("zone_id")) is not None and (zone := manager.zones.get(zone_id)) is None:
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown zone")
@@ -540,6 +542,8 @@ class _DashboardSubscription:
     @callback
     def _handle_entry_changed(self, _change: ConfigEntryChange, entry: ConfigEntry) -> None:
         if entry.domain == DOMAIN and entry.state is ConfigEntryState.LOADED:
+            if (current := _get_loaded_manager(self._hass)) is not None:
+                current.schedule_scene_images_refresh()
             self._rebind_and_send()
 
 
@@ -2942,6 +2946,8 @@ def _smart_scene_entry(
             payload["categories"] = list(schedule.categories)
     if zone_settings and manager.zone_has_scene_override(zone, key):
         payload["customized"] = True
+    if (image_url := manager.scene_images.get(key)) is not None:
+        payload["image"] = image_url
     return payload
 
 
@@ -2985,6 +2991,8 @@ def _scene_entry(
         _add_palette_metadata(payload, manager.zone_palette(eff_zone, raw_palette))
     if zone_settings and manager.zone_has_scene_override(zone, key):
         payload["customized"] = True
+    if (image_url := manager.scene_images.get(key)) is not None:
+        payload["image"] = image_url
     return payload
 
 

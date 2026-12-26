@@ -88,12 +88,14 @@
         "data": {
           "recolour_light_cards": "Home Assistant-lichtkaarten herkleuren",
           "redirect_overview_lights": "Overzicht-verlichting doorsturen naar Scenic-ZHA",
-          "automations_label": "Label voor automatiseringen"
+          "automations_label": "Label voor automatiseringen",
+          "scene_images_path": "Map met scèneafbeeldingen"
         },
         "data_description": {
           "recolour_light_cards": "Toon de kleuren van Scenic-ZHA op Home Assistant-tegelkaarten en helderheidsschuifregelaars.",
           "redirect_overview_lights": "Open het Scenic-ZHA-verlichtingsdashboard wanneer je op het standaard Verlichting-overzicht tikt.",
-          "automations_label": "Toon automatiseringen en scripts met dit Home Assistant-label op het Verlichting-dashboard. Laat leeg om ze te verbergen."
+          "automations_label": "Toon automatiseringen en scripts met dit Home Assistant-label op het Verlichting-dashboard. Laat leeg om ze te verbergen.",
+          "scene_images_path": "Submap onder /config/www met <scene_key>.webp/.jpg/.png-afbeeldingen (bijv. scenic_zha/scenes). Laat leeg voor gegenereerde kleurtegels."
         }
       },
       "add_dashboard": {
@@ -107,7 +109,8 @@
     "error": {
       "cluster_too_small": "Kies minstens twee lampen.",
       "invalid_warmest_white": "Geef een waarde uit het bereik hierboven.",
-      "invalid_light": "Kies een lamp uit de lijst."
+      "invalid_light": "Kies een lamp uit de lijst.",
+      "invalid_scene_images_path": "Geef een relatieve submap onder /config/www op (bijv. scenic_zha/scenes) zonder '..' of URL-schema's."
     },
     "abort": {
       "not_loaded": "De integratie draait niet.",

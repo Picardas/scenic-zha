@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -15,7 +16,11 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from custom_components.scenic_zha.const import CONF_AUTOMATIONS_LABEL, DOMAIN
+from custom_components.scenic_zha.const import (
+    CONF_AUTOMATIONS_LABEL,
+    CONF_SCENE_IMAGES_PATH,
+    DOMAIN,
+)
 from custom_components.scenic_zha.dashboard import (
     ERR_NOT_LOADED,
     ERR_TOO_MANY,
@@ -501,3 +506,29 @@ async def test_commands_return_not_loaded_when_entry_unloaded(
     ):
         reply = await _send(admin, **msg)
         assert _error(reply) == ERR_NOT_LOADED, msg["type"]
+
+
+async def test_non_admin_receives_configured_scene_images(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    ws_clients: dict[str, Any],
+    tmp_path: Path,
+) -> None:
+    """Ordinary authenticated users receive `/local/...` image URLs when configured."""
+    www = tmp_path / "www"
+    folder = www / "scenic_zha" / "scenes"
+    folder.mkdir(parents=True)
+    (folder / "relax.webp").write_bytes(b"webp")
+    with patch.object(hass.config, "path", return_value=str(www)):
+        hass.config_entries.async_update_entry(
+            loaded, options={**loaded.options, CONF_SCENE_IMAGES_PATH: "scenic_zha/scenes"}
+        )
+        await loaded.runtime_data.async_refresh_scene_images(notify=True)
+        await hass.async_block_till_done()
+
+        cfg = await _ok(ws_clients["user"], "config")
+        scenes = {s["key"]: s for s in cfg["zones"][0]["scenes"]}
+        assert scenes["relax"]["image"].startswith("/local/scenic_zha/scenes/relax.webp?v=")
+        lib = await _ok(ws_clients["user"], "library")
+        lib_scenes = {s["key"]: s for s in lib["scenes"]}
+        assert lib_scenes["relax"]["image"].startswith("/local/scenic_zha/scenes/relax.webp?v=")

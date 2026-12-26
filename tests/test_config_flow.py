@@ -24,6 +24,7 @@ from custom_components.scenic_zha.const import (
     CONF_DEFAULT_SCENES,
     CONF_RECOLOUR_LIGHT_CARDS,
     CONF_REDIRECT_OVERVIEW_LIGHTS,
+    CONF_SCENE_IMAGES_PATH,
     CONF_ZONES,
     DOMAIN,
     LEGACY_DOMAIN,
@@ -275,6 +276,20 @@ async def test_home_assistant_options(hass: HomeAssistant, loaded: MockConfigEnt
         is False
     )
     assert get_schema_suggested_value(result["data_schema"].schema, CONF_AUTOMATIONS_LABEL) is None
+    assert get_schema_suggested_value(result["data_schema"].schema, CONF_SCENE_IMAGES_PATH) is None
+
+    # Invalid traversal path is rejected and keeps the form open.
+    result = await _flow_steps(
+        result,
+        hass,
+        {
+            CONF_RECOLOUR_LIGHT_CARDS: False,
+            CONF_REDIRECT_OVERVIEW_LIGHTS: False,
+            CONF_SCENE_IMAGES_PATH: "../secrets",
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_SCENE_IMAGES_PATH: "invalid_scene_images_path"}
 
     result = await _flow_steps(
         result,
@@ -283,12 +298,14 @@ async def test_home_assistant_options(hass: HomeAssistant, loaded: MockConfigEnt
             CONF_RECOLOUR_LIGHT_CARDS: True,
             CONF_REDIRECT_OVERVIEW_LIGHTS: True,
             CONF_AUTOMATIONS_LABEL: "scenic_zha",
+            CONF_SCENE_IMAGES_PATH: "/local/scenic_zha/scenes/",
         },
     )
     assert result["step_id"] == "init"
     assert loaded.options[CONF_RECOLOUR_LIGHT_CARDS] is True
     assert loaded.options[CONF_REDIRECT_OVERVIEW_LIGHTS] is True
     assert loaded.options[CONF_AUTOMATIONS_LABEL] == "scenic_zha"
+    assert loaded.options[CONF_SCENE_IMAGES_PATH] == "scenic_zha/scenes"
 
     result = await _menu(hass, loaded, "home_assistant")
     assert (
@@ -302,6 +319,10 @@ async def test_home_assistant_options(hass: HomeAssistant, loaded: MockConfigEnt
         get_schema_suggested_value(result["data_schema"].schema, CONF_AUTOMATIONS_LABEL)
         == "scenic_zha"
     )
+    assert (
+        get_schema_suggested_value(result["data_schema"].schema, CONF_SCENE_IMAGES_PATH)
+        == "scenic_zha/scenes"
+    )
 
     result = await _flow_steps(
         result,
@@ -312,6 +333,7 @@ async def test_home_assistant_options(hass: HomeAssistant, loaded: MockConfigEnt
     assert CONF_RECOLOUR_LIGHT_CARDS not in loaded.options
     assert CONF_REDIRECT_OVERVIEW_LIGHTS not in loaded.options
     assert CONF_AUTOMATIONS_LABEL not in loaded.options
+    assert CONF_SCENE_IMAGES_PATH not in loaded.options
 
 
 async def _menu(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> dict:
