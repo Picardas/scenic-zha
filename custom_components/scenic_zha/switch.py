@@ -59,6 +59,7 @@ class ZoneDynamicSwitch(SwitchEntity):
 
     async def async_added_to_hass(self) -> None:
         """Write the state when the zone starts or stops a scene or is paused or resumed."""
+        await super().async_added_to_hass()
         zone_id = self._zone.zone_id
         for signal in (
             SIGNAL_ZONE_ACTIVATED.format(zone_id),
@@ -69,7 +70,7 @@ class ZoneDynamicSwitch(SwitchEntity):
 
     @callback
     def _handle_signal(self, *args: object) -> None:
-        """Write the state."""
+        """Refresh entity state when playback or zone state changes."""
         self.async_write_ha_state()
 
     async def async_turn_on(self, **kwargs: Any) -> None:  # noqa: ANN401

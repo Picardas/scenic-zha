@@ -98,7 +98,7 @@
       }
     });
   </script>
-  <script src="../../custom_components/scenic_zha/frontend/scenic-zha.js"></script>
+  <script type="module" src="../../custom_components/scenic_zha/frontend/scenic-zha-loader.js"></script>
 </head>
 <body>
   <div id="app"></div>
@@ -455,83 +455,30 @@
       })),
     ];
 
+    const ROOM_SCENE_KEYS = [
+      "energize", "concentrate", "read", "relax", "dimmed", "nightlight",
+      "candle", "fire",
+      "arise", "soho", "arctic_aurora", "savanna_sunset", "tropical_twilight",
+      "spring_blossom", "galaxy", "chinatown", "emerald_flutter", "nebula",
+      "golden_pond", "moonlight",
+    ];
+    const LIBRARY_BY_KEY = new Map(LIBRARY_CATALOG.map((s) => [s.key, s]));
+    const cloneCatalogScene = (key, prefix, entitySlug = key) => ({
+      ...JSON.parse(JSON.stringify(LIBRARY_BY_KEY.get(key))),
+      scene_entity_id: `scene.${prefix}_${entitySlug}`,
+    });
+
     function makeScenes(prefix, includeSmart = true) {
       const list = [];
-      if (includeSmart) {
-        list.push({
-          key: "natural_light",
-          kind: "smart",
-          source: "builtin",
-          name: "Natural light",
-          icon: "mdi:theme-light-dark",
-          scene_entity_id: `scene.${prefix}_natural_light`,
-          rgb_colors: [[255, 253, 248]],
-          brightness: [100],
-          slot_key: "energize",
-          slot_label: "Energize",
-          transition: 60,
-          slots: JSON.parse(JSON.stringify(BUILTIN_SMART_SLOTS.natural_light)),
-        });
-      }
-      const standard = [
-        ["energize", "Energize", "mdi:lightning-bolt", [[255, 253, 248]], [100], null, 156],
-        ["concentrate", "Concentrate", "mdi:white-balance-sunny", [[255, 213, 179]], [100], null, 233],
-        ["read", "Read", "mdi:book-open-variant", [[255, 173, 102]], [100], null, 346],
-        ["relax", "Relax", "mdi:sofa", [[255, 148, 43]], [56], null, 447],
-        ["dimmed", "Dimmed", "mdi:brightness-4", [[255, 167, 88]], [30], null, 370],
-        ["nightlight", "Nightlight", "mdi:weather-night", [[255, 161, 40]], [10], [[0.561, 0.4042]], 500],
-      ];
-      for (const [key, name, icon, rgb_colors, brightness, xy_colors, mirek] of standard) {
-        list.push({
-          key, kind: "standard", name, icon,
-          scene_entity_id: `scene.${prefix}_${key}`,
-          rgb_colors, brightness,
-          color_temperature: mockCt(mirek, brightness[0]),
-          ...(xy_colors ? { xy_colors } : {}),
-        });
-      }
-      list.push({
-        key: "saved_movie",
-        kind: "saved",
-        name: "Movie night",
-        icon: "mdi:movie-open-outline",
-        scene_entity_id: `scene.${prefix}_movie_night`,
-        rgb_colors: [[70, 50, 190], [210, 75, 120]],
-        brightness: [25, 30],
-      });
-      list.push(
-        {
-          ...JSON.parse(JSON.stringify(BUILTIN_EFFECT_CATALOG.find((e) => e.key === "candle"))),
-          scene_entity_id: `scene.${prefix}_candle`,
-        },
-        {
-          ...JSON.parse(JSON.stringify(BUILTIN_EFFECT_CATALOG.find((e) => e.key === "fire"))),
-          scene_entity_id: `scene.${prefix}_fireplace`,
-        },
-      );
-      const palettes = [
-        ["arise", "Arise", "mdi:weather-sunset-up", [[255, 245, 225], [255, 238, 204], [255, 231, 186], [255, 224, 167], [255, 220, 143]]],
-        ["soho", "Soho", "mdi:city-variant-outline", [[255, 43, 122], [255, 161, 113], [255, 113, 155], [135, 27, 255], [103, 255, 219]]],
-        ["arctic_aurora", "Arctic Aurora", "mdi:aurora", [[109, 250, 255], [65, 136, 255], [63, 83, 255], [110, 255, 185], [154, 255, 220]]],
-        ["savanna_sunset", "Savanna sunset", "mdi:weather-sunset-down", [[255, 94, 36], [255, 130, 68], [255, 167, 90], [255, 205, 90], [255, 239, 135]]],
-        ["tropical_twilight", "Tropical twilight", "mdi:palm-tree", [[255, 188, 239], [255, 183, 130], [255, 135, 66], [151, 80, 255], [204, 125, 255]]],
-        ["spring_blossom", "Spring blossom", "mdi:flower-outline", [[255, 223, 233], [255, 179, 231], [255, 204, 235], [255, 145, 125], [255, 127, 192]]],
-        ["galaxy", "Galaxy", "mdi:creation", [[255, 147, 185], [255, 125, 162], [239, 125, 255], [255, 111, 169], [255, 134, 116]]],
-        ["chinatown", "Chinatown", "mdi:lantern", [[255, 157, 35], [255, 43, 46], [255, 121, 101], [255, 51, 67], [255, 68, 76]]],
-        ["emerald_flutter", "Emerald flutter", "mdi:pine-tree", [[139, 255, 250], [79, 236, 255], [218, 255, 198], [61, 198, 255], [60, 161, 255]]],
-        ["nebula", "Nebula", "mdi:orbit", [[255, 181, 230], [222, 168, 255], [151, 162, 255], [179, 127, 255], [108, 21, 255]]],
-        ["golden_pond", "Golden pond", "mdi:weather-sunny", [[255, 164, 37], [255, 202, 66], [255, 156, 35], [255, 211, 73], [255, 200, 48]]],
-        ["moonlight", "Moonlight", "mdi:moon-waning-crescent", [[64, 0, 255], [62, 104, 255], [88, 135, 255], [131, 164, 255], [255, 231, 223]]],
-      ];
-      for (const [key, name, icon, rgb_colors] of palettes) {
-        list.push({
-          key, kind: "palette", source: "builtin", categories: PALETTE_CATEGORIES_BY_KEY[key] || [], name, icon,
-          scene_entity_id: `scene.${prefix}_${key}`,
-          rgb_colors,
-          xy_colors: rgb_colors.map(rgbToMockXy),
-          brightness: rgb_colors.map(() => PAL_BRI[key] ?? 65),
-          speed: DEFAULT_SPEED,
-        });
+      if (includeSmart) list.push(cloneCatalogScene("natural_light", prefix));
+      for (const key of ROOM_SCENE_KEYS) {
+        if (key === "candle") {
+          list.push({
+            key: "saved_movie", kind: "saved", name: "Movie night", icon: "mdi:movie-open-outline",
+            scene_entity_id: `scene.${prefix}_movie_night`, rgb_colors: [[70, 50, 190], [210, 75, 120]], brightness: [25, 30],
+          });
+        }
+        list.push(cloneCatalogScene(key, prefix, key === "fire" ? "fireplace" : key));
       }
       if (prefix === "living_room") {
         list.push({
@@ -694,7 +641,7 @@
       room_order: [],
       zone_accessory_orders: {},
       zone_automation_orders: {},
-      lamp_scenes: { "light.living_room_floor": { zone_id: "1001", key: "relax", paused: false } },
+      lamp_scenes: { "light.living_room_floor": { zone_id: "1001", key: "relax", paused: false, can_pause: false } },
       switches: [
         {
           entity_id: "automation.living_room_dimmer", name: "Living Room Dimmer", kind: "hue_dimmer", config_id: "1797200000006", zone_ids: ["1001", "56722"],
@@ -851,12 +798,27 @@
       "scenic_zha/set_zone_automation_order",
     ]);
 
+    const zoneFor = (msg, { write = false } = {}) => {
+      if (write && isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
+      const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
+      if (!zone) throw { code: "not_found", message: "Room not found" };
+      return zone;
+    };
+    const isDynamicScene = (zoneId, sceneKey) => {
+      const sc = zones.find((z) => String(z.zone_id) === String(zoneId))?.scenes?.find((s) => s.key === sceneKey);
+      return Boolean(sc && sc.kind === "palette" && (sc.rgb_colors?.length ?? 0) >= 2);
+    };
+
     window.hass = {
       config: { state: "RUNNING" },
       states,
       user: { is_admin: !isReadonly },
       connection: {
         async subscribeMessage(cb, msg) {
+          if (msg.type === "scenic_zha/ui_options") {
+            setTimeout(() => cb({ recolour_light_cards: false, redirect_overview_lights: false, dashboard_path: "/lights" }), 0);
+            return () => {};
+          }
           if (msg.type !== "scenic_zha/subscribe") throw new Error("unknown subscription");
           subscribers.add(cb);
           setTimeout(window.publishShared, 0);
@@ -870,11 +832,7 @@
           return setup;
         }
         if (msg.type === "scenic_zha/library") {
-          let zone = null;
-          if (msg.zone_id != null && msg.zone_id !== "") {
-            zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-            if (!zone) throw { code: "not_found", message: "Room not found" };
-          }
+          const zone = msg.zone_id != null && msg.zone_id !== "" ? zoneFor(msg) : null;
           const ctOnly = Boolean(zone && !zone.has_color);
           const CT_SUPPORTED_EFFECTS = new Set(["candle", "sparkle", "glisten"]);
           const scenes = makeLibrary(zone).filter((s) => (
@@ -892,9 +850,7 @@
           };
         }
         if (msg.type === "scenic_zha/set_zone_scenes") {
-          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
-          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Room not found" };
+          const zone = zoneFor(msg, { write: true });
           if (!Array.isArray(msg.scenes)) throw { code: "invalid_format", message: "scenes must be a list" };
           const catalog = makeLibrary(zone);
           const catalogByKey = new Map(catalog.map((s) => [s.key, s]));
@@ -946,9 +902,7 @@
           return null;
         }
         if (msg.type === "scenic_zha/save_zone_scene") {
-          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
-          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Room not found" };
+          const zone = zoneFor(msg, { write: true });
           const base = makeLibrary(zone).find((s) => s.key === msg.scene_key);
           if (!base || base.kind === "saved" || base.source === "custom") {
             throw { code: "not_found", message: "Built-in scene not found" };
@@ -1002,9 +956,7 @@
           return { scene_key: scene.key };
         }
         if (msg.type === "scenic_zha/save_custom_effect") {
-          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
-          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Room not found" };
+          const zone = zoneFor(msg, { write: true });
           const name = String(msg.name || "").trim();
           if (!name || name.length > 50) throw { code: "invalid", message: "Give it a name." };
           let effectKey = msg.effect_key;
@@ -1051,9 +1003,7 @@
           return { effect_key: effectKey };
         }
         if (msg.type === "scenic_zha/delete_custom_effect") {
-          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
-          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Room not found" };
+          zoneFor(msg, { write: true });
           if (!customEffects.has(msg.effect_key)) throw { code: "not_found", message: "Effect not found" };
           customEffects.delete(msg.effect_key);
           for (const z of zones) {
@@ -1073,9 +1023,7 @@
           return null;
         }
         if (msg.type === "scenic_zha/set_scenes") {
-          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
-          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Room not found" };
+          const zone = zoneFor(msg, { write: true });
           if (msg.scenes) {
             const valid = new Set(zone.scenes.map((s) => s.key));
             const keys = msg.scenes.order || [];
@@ -1088,9 +1036,7 @@
           return null;
         }
         if (msg.type === "scenic_zha/save_palette") {
-          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
-          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Room not found" };
+          const zone = zoneFor(msg, { write: true });
           const name = String(msg.name || "").trim();
           if (!name || name.length > 50 || !Array.isArray(msg.colors) || msg.colors.length < 1 || msg.colors.length > 9) {
             throw { code: "invalid", message: "Invalid palette payload" };
@@ -1158,9 +1104,7 @@
           return { palette_id: paletteId };
         }
         if (msg.type === "scenic_zha/save_smart_scene") {
-          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
-          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Room not found" };
+          const zone = zoneFor(msg, { write: true });
           const name = String(msg.name || "").trim();
           if (!name || name.length > 50) throw { code: "invalid", message: "Invalid 24hr scene name" };
           if (!Array.isArray(msg.slots) || msg.slots.length < 2 || msg.slots.length > 24) {
@@ -1270,9 +1214,7 @@
           return { scene_key: sceneKey };
         }
         if (msg.type === "scenic_zha/delete_smart_scene") {
-          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
-          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Room not found" };
+          zoneFor(msg, { write: true });
           const exists = customSmartScenes.has(msg.scene_key)
             || zones.some((z) => z.scenes.some((s) => s.key === msg.scene_key && s.kind === "smart" && s.source === "custom"));
           if (!exists) throw { code: "not_found", message: "Scene not found" };
@@ -1294,9 +1236,7 @@
           return null;
         }
         if (msg.type === "scenic_zha/delete_palette") {
-          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
-          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Room not found" };
+          const zone = zoneFor(msg, { write: true });
           const idx = zone.scenes.findIndex((s) => s.key === msg.palette_id && s.kind === "palette" && s.source === "custom");
           if (idx < 0) throw { code: "not_found", message: "Scene not found" };
           if (isSceneInUse(msg.palette_id)) throw { code: "scene_in_use", message: "This scene is used in a 24hr scene" };
@@ -1315,9 +1255,7 @@
           return null;
         }
         if (msg.type === "scenic_zha/preview_effect") {
-          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
-          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Room not found" };
+          zoneFor(msg, { write: true });
           if (!EFFECT_DEFS.some(([b]) => b === msg.base)) {
             throw { code: "invalid_format", message: "Invalid base effect" };
           }
@@ -1335,9 +1273,7 @@
           return null;
         }
         if (msg.type === "scenic_zha/save_captured_scene") {
-          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
-          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Room not found" };
+          const zone = zoneFor(msg, { write: true });
           const name = String(msg.name || "").trim();
           if (!name || name.length > 50) throw { code: "invalid", message: "Invalid scene name" };
           const dup = zone.scenes.find((s) => s.key !== msg.scene_key && s.name.toLowerCase() === name.toLowerCase());
@@ -1364,9 +1300,7 @@
           return { key };
         }
         if (msg.type === "scenic_zha/delete_captured_scene") {
-          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
-          const zone = zones.find((z) => String(z.zone_id) === String(msg.zone_id));
-          if (!zone) throw { code: "not_found", message: "Room not found" };
+          const zone = zoneFor(msg, { write: true });
           const idx = zone.scenes.findIndex((s) => s.key === msg.scene_key && s.kind === "saved");
           if (idx < 0) throw { code: "not_found", message: "Scene not found" };
           if (isSceneInUse(msg.scene_key)) throw { code: "scene_in_use", message: "This scene is used in a 24hr scene" };
@@ -1378,8 +1312,14 @@
         }
         if (msg.type === "scenic_zha/start_lamp_scene" || msg.type === "scenic_zha/set_playing") {
           const lamps = window.sharedData.lamp_scenes;
-          if (msg.type === "scenic_zha/start_lamp_scene") lamps[msg.entity_id] = { zone_id: msg.zone_id, key: msg.scene_key, paused: false };
-          else if (lamps[msg.entity_id]) lamps[msg.entity_id].paused = !msg.playing;
+          if (msg.type === "scenic_zha/start_lamp_scene") {
+            lamps[msg.entity_id] = {
+              zone_id: msg.zone_id,
+              key: msg.scene_key,
+              paused: false,
+              can_pause: isDynamicScene(msg.zone_id, msg.scene_key),
+            };
+          } else if (lamps[msg.entity_id]) lamps[msg.entity_id].paused = !msg.playing;
           setTimeout(window.publishShared, 0);
           return null;
         }
@@ -1559,6 +1499,15 @@
               stateMutated = true;
             }
           }
+        } else if (domain === "scene" && service === "turn_on") {
+          for (const id of targetIds) {
+            for (const z of zones) {
+              const sc = z.scenes.find((s) => s.scene_entity_id === id);
+              if (!sc || !z.select_entity_id || !states[z.select_entity_id]) continue;
+              states[z.select_entity_id] = { ...states[z.select_entity_id], state: sc.name };
+              stateMutated = true;
+            }
+          }
         } else if (domain === "input_boolean" && (service === "turn_on" || service === "turn_off")) {
           for (const id of targetIds) {
             const cur = states[id];
@@ -1586,7 +1535,9 @@
     }
 
     window.ready = (async () => {
-      window.dash = await customElements.get("ll-strategy-dashboard-scenic-zha").generate({}, window.hass);
+      await customElements.whenDefined("ll-strategy-dashboard-scenic-zha");
+      const Strategy = customElements.get("ll-strategy-dashboard-scenic-zha");
+      window.dash = await Strategy.generate({}, window.hass);
       document.getElementById("config").textContent = JSON.stringify(window.dash, null, 1);
       document.getElementById("app").appendChild(card(window.dash.views[0].cards[0]));
       const page = document.createElement("home-assistant");

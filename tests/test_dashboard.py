@@ -1007,7 +1007,10 @@ async def test_claim_and_add_lights_dashboard(hass: HomeAssistant, loaded: MockC
 
     # The options offer to add the dashboard only when it was added and is missing.
     for exists, offered in ((True, False), (False, True)):
-        with patch(f"{INTEGRATION}.config_flow._async_dashboard_exists", return_value=exists):
+        with patch(
+            f"{INTEGRATION}.config_flow.async_dashboard_path",
+            return_value="/lights" if exists else None,
+        ):
             flow = await hass.config_entries.options.async_init(loaded.entry_id)
         assert ("add_dashboard" in flow["menu_options"]) is offered
     flow = await hass.config_entries.options.async_configure(
@@ -1194,12 +1197,11 @@ def test_scene_images_path_and_scanner(tmp_path: Path) -> None:
     (folder / "bad.txt").write_bytes(b"txt")
     (folder / "escape.webp").symlink_to(outside)
 
-    mtime, images = dashboard_store.scan_scene_images(www, "scenic_zha/scenes")
-    assert mtime is not None
+    images = dashboard_store.scan_scene_images(www, "scenic_zha/scenes")
     assert set(images) == {"relax", "read"}
     assert images["relax"].startswith("/local/scenic_zha/scenes/relax.webp?v=")
     assert images["read"].startswith("/local/scenic_zha/scenes/Read.PNG?v=")
-    assert dashboard_store.scan_scene_images(www, "missing") == (None, {})
+    assert dashboard_store.scan_scene_images(www, "missing") == {}
 
 
 async def test_scene_images_in_dashboard_payloads(
@@ -1287,7 +1289,7 @@ async def test_scene_images_auto_refresh_overwrite_and_inflight_race(
         release = threading.Event()
         real_scan = dashboard_store.scan_scene_images
 
-        def _gated_scan(root: Path, rel: str) -> tuple[int | None, dict[str, str]]:
+        def _gated_scan(root: Path, rel: str) -> dict[str, str]:
             if rel == "folder_a":
                 entered.set()
                 release.wait(timeout=5)

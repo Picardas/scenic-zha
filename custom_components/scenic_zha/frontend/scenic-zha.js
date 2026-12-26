@@ -35,6 +35,17 @@
   const CARD_RETRY_S = 5;
   const CARD_TRIES = 36;
 
+  const mk = (tag, props = {}, ...kids) => {
+    const node = Object.assign(document.createElement(tag), props);
+    node.append(...kids);
+    return node;
+  };
+  const haIcon = (icon) => {
+    const el = document.createElement("ha-icon");
+    el.setAttribute("icon", icon);
+    return el;
+  };
+
   // ---- Colours -------------------------------------------------------------
 
   // How a light's colour shows on its icon, its slider, and its scene's tile:
@@ -484,7 +495,7 @@
   // ---- Dashboard strategy --------------------------------------------------
 
   // The Lights dashboard is one panel view holding the app; the app loads
-  // the setup itself and retries while Home Assistant starts (spec 13).
+  // the setup itself and retries while Home Assistant starts.
   class ScenicZhaStrategy extends HTMLElement {
     // generate() always returns the same static panel view and scenic-zha-app
     // handles live updates itself, so registry/entity changes must not reset it.
@@ -569,21 +580,41 @@
     .penrow .pen:active { background: color-mix(in srgb, var(--primary-color) 18%, transparent); }`;
 
   function penRow(label, editing, onClick) {
-    const row = document.createElement("div");
-    row.className = "penrow";
-    const btn = document.createElement("button");
-    btn.className = "pen";
     const icon = document.createElement("ha-icon");
+    const btn = mk("button", { type: "button", className: "pen" }, icon);
     const show = (on) => {
       icon.setAttribute("icon", on ? "mdi:check" : "mdi:pencil");
       btn.title = on ? "Done" : label;
       btn.setAttribute("aria-label", btn.title);
     };
     show(editing);
-    btn.append(icon);
     btn.addEventListener("click", () => show(onClick()));
-    row.append(btn);
-    return row;
+    return mk("div", { className: "penrow" }, btn);
+  }
+
+  function keepFocus(host, active, container, fn) {
+    const el = active && host?.shadowRoot?.activeElement;
+    const id = el && (typeof container === "string" ? el.closest?.(container) : container?.contains(el))
+      ? el.closest?.("[data-id]")?.dataset.id
+      : null;
+    const target = fn();
+    if (id && target) [...target.children].find((node) => node.dataset.id === id)?.focus();
+  }
+
+  async function retryLoad(el, onReady, onMiss) {
+    if (!el._hass || !el._config) return;
+    const token = (el._token = {});
+    const setup = await loadSetup(el._hass, el._tries > 0).catch(() => null);
+    if (token !== el._token) return;
+    if (onReady(setup)) return;
+    onMiss(setup);
+    if (++el._tries < CARD_TRIES) {
+      el._retryTimer = setTimeout(() => {
+        if (token !== el._token) return;
+        el._token = null;
+        retryLoad(el, onReady, onMiss);
+      }, CARD_RETRY_S * 1000);
+    }
   }
 
   function onActivate(el, fn) {
@@ -1232,13 +1263,8 @@
           || (this._config.plug ? "mdi:power-socket-eu" : actualOn ? "mdi:lightbulb" : "mdi:lightbulb-outline"));
     }
 
-    // The header: icon, name, toggle pill, and the brightness slider (none without a dimmable light).
-    _paint(s) {
-      const { card, light, icon, name } = this._el;
-      icon.setAttribute("icon", this._icon(s));
-      name.textContent = this._name();
-      light.setAttribute("aria-pressed", String(s.shownOn));
-      light.setAttribute("aria-label", `Toggle ${name.textContent}`);
+    _paintTint(s) {
+      const { card } = this._el;
       if (s.shownOn) {
         const colours = s.scene && sceneColours(s.scene, this._config.zone_id);
         const look = colours?.length
@@ -1248,6 +1274,16 @@
       } else {
         card.style.removeProperty("--tint");
       }
+    }
+
+    // The header: icon, name, toggle pill, and the brightness slider (none without a dimmable light).
+    _paint(s) {
+      const { light, icon, name } = this._el;
+      icon.setAttribute("icon", this._icon(s));
+      name.textContent = this._name();
+      light.setAttribute("aria-pressed", String(s.shownOn));
+      light.setAttribute("aria-label", `Toggle ${name.textContent}`);
+      this._paintTint(s);
       this._paintSlider(s);
     }
 
@@ -1612,10 +1648,9 @@
           .t.step .now { display: block; }
           .t.step .name { -webkit-line-clamp: 1; }
           .t.run .now { color: color-mix(in srgb, var(--ink) 78%, transparent); }
-          .chk { display: none; position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 50%; background: #fff;
-                 color: #111; place-items: center; --mdc-icon-size: 14px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12); }
           /* Pause and play: a small round button set into the top-right corner. */
-          .pp { display: none; z-index: 3; right: 6px; top: 6px; width: 28px; height: 28px; padding: 0; border: 0; --mdc-icon-size: 17px; cursor: pointer;
+          .pp { display: none; position: absolute; z-index: 3; right: 6px; top: 6px; width: 28px; height: 28px; padding: 0; border: 0;
+                border-radius: 50%; place-items: center; --mdc-icon-size: 17px; cursor: pointer;
                 background: var(--card-bg); color: var(--primary-text-color);
                 box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.14);
                 -webkit-tap-highlight-color: transparent; transition: translate 80ms, box-shadow 120ms; }
@@ -1626,7 +1661,7 @@
           :host([editing]) .t-main { gap: 6px; padding-top: 10px; }
           :host([editing]) .med { width: 42px; height: 42px; margin-top: -2px; }
           :host([editing]) .name { display: block; white-space: nowrap; text-overflow: ellipsis; }
-          :host([editing]) .chk, :host([editing]) .pp, :host([editing]) .now { display: none !important; }
+          :host([editing]) .pp, :host([editing]) .now { display: none !important; }
           :host(.dragging) .t { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
           @container (max-width: 108px) {
             .med { width: 50px; height: 50px; }
@@ -1640,7 +1675,7 @@
             <div class="med"><img class="photo" alt="" loading="lazy" decoding="async" hidden><ha-icon class="icon"></ha-icon></div>
             <div class="meta"><span class="name"></span><span class="now"></span></div>
           </button>
-          <button type="button" class="chk pp"><ha-icon></ha-icon></button>
+          <button type="button" class="pp"><ha-icon></ha-icon></button>
           <slot></slot>
         </div>`;
       // Scene names and icons are user-supplied text: never HTML.
@@ -1703,7 +1738,7 @@
       const done = lamp
         ? this._hass.callWS({ type: `${DOMAIN}/set_playing`, zone_id: this._config.zone_id, entity_id: lamp, playing: paused })
         : this._hass.callService("switch", paused ? "turn_on" : "turn_off", {}, { entity_id: this._config.dynamic_switch });
-      Promise.resolve(done).catch((err) => { this._update(); toast(errText(err)); });
+      Promise.resolve(done).catch((err) => { this._update(); toast(errorText(err)); });
     }
 
     _press() {
@@ -1989,7 +2024,7 @@
         shared.data = before.data;
         notifySharedCards();
       }
-      toast(`Couldn't save that: ${errText(err)}`);
+      toast(`Couldn't save that: ${errorText(err)}`);
     });
   }
 
@@ -2021,7 +2056,16 @@
     });
   }
 
-  const errText = (err) => err?.message || err?.code || String(err);
+  const ERROR_MESSAGES = {
+    name_taken: "A scene with that name already exists",
+    too_many: "Scene limit reached. Delete one first.",
+    scene_in_use: "This scene is in use",
+    unknown_scene: "One of those scenes is no longer available",
+    unauthorized: "You can't edit these scenes",
+    not_found: "Room or scene not found",
+    not_loaded: "Scenic-ZHA isn't loaded right now",
+  };
+  const errorText = (err) => err?.message || ERROR_MESSAGES[err?.code] || err?.code || String(err);
 
   function toast(message) {
     document.querySelector("home-assistant")?.dispatchEvent(
@@ -2086,6 +2130,29 @@
     };
   }
 
+  // Desktop-only scroll arrows in horizontal strip headers.
+  const SNAV_CSS = `
+    .snav { display: none; align-items: center; gap: 4px; }
+    @media (hover: hover) and (pointer: fine) {
+      .snav:not([hidden]) { display: inline-flex; }
+    }
+    .sbtn { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center;
+            --mdc-icon-size: 18px; cursor: pointer; color: var(--secondary-text-color);
+            background: var(--sbtn-bg, var(--tt-card)); box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.08);
+            -webkit-tap-highlight-color: transparent; transition: color 120ms, opacity 120ms, translate 80ms, box-shadow 120ms; }
+    .sbtn:hover:not(:disabled) { color: var(--primary-color); box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, var(--divider-color)), 0 1px 2px rgba(0, 0, 0, 0.12); }
+    .sbtn:active:not(:disabled) { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 1px 2px rgba(0, 0, 0, 0.2); }
+    .sbtn:disabled { opacity: 0.32; cursor: default; box-shadow: 0 0 0 1px var(--divider-color); }
+    .sbtn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) { .sbtn { transition: none; } }`;
+
+  const CHIP_CSS = `
+    .chip { flex: none; min-height: var(--chip-h, 34px); padding: var(--chip-pad, 5px 14px); border-radius: var(--chip-r, 17px);
+            font: inherit; font-size: 13px; font-weight: var(--chip-w, 500); color: var(--primary-text-color);
+            background: none; border: 1px solid var(--divider-color); cursor: pointer; }
+    .chip[aria-pressed="true"] { color: var(--primary-color); border-color: var(--primary-color);
+                                 background: var(--chip-on-bg, color-mix(in srgb, var(--primary-color) 10%, transparent)); }`;
+
   const STRIP_CSS = `
     .strip { position: relative; display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--rows, 1), var(--rh, 120px));
              grid-auto-columns: var(--cw, 108px); gap: 10px; overflow-x: auto; overflow-y: hidden; margin: 0 calc(-1 * var(--pad));
@@ -2117,32 +2184,13 @@
            box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.08); transition: translate 80ms, box-shadow 120ms; }
     .add:hover { color: var(--primary-color); border-color: var(--primary-color); }
     .add:active { translate: 0 1px; box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.16); }
-    /* Desktop-only scroll arrows in section headers. */
-    .snav { display: none; align-items: center; gap: 4px; }
-    @media (hover: hover) and (pointer: fine) {
-      .snav:not([hidden]) { display: inline-flex; }
-    }
-    .sbtn { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center;
-            --mdc-icon-size: 18px; cursor: pointer; color: var(--secondary-text-color);
-            background: var(--tt-card); box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.08);
-            -webkit-tap-highlight-color: transparent; transition: color 120ms, opacity 120ms, translate 80ms, box-shadow 120ms; }
-    .sbtn:hover:not(:disabled) { color: var(--primary-color); box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, var(--divider-color)), 0 1px 2px rgba(0, 0, 0, 0.12); }
-    .sbtn:active:not(:disabled) { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 1px 2px rgba(0, 0, 0, 0.2); }
-    .sbtn:disabled { opacity: 0.32; cursor: default; box-shadow: 0 0 0 1px var(--divider-color); }
-    .sbtn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-    @media (prefers-reduced-motion: reduce) { .sbtn { transition: none; } }`;
+    ${SNAV_CSS}`;
 
   // Desktop-only left/right arrows mounted in a section header slot for an overflowing strip.
   function attachScrollButtons(el, slot, label) {
-    const nav = document.createElement("div");
-    nav.className = "snav";
-    nav.hidden = true;
+    const nav = mk("div", { className: "snav", hidden: true });
     const makeBtn = (icon, dir, verb) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "sbtn";
-      btn.innerHTML = `<ha-icon icon="mdi:${icon}"></ha-icon>`;
-      btn.title = `Scroll ${verb}`;
+      const btn = mk("button", { type: "button", className: "sbtn", title: `Scroll ${verb}` }, haIcon(`mdi:${icon}`));
       btn.setAttribute("aria-label", `Scroll ${label} ${verb}`);
       btn.addEventListener("click", () => scrollByDir(dir));
       return btn;
@@ -2193,10 +2241,8 @@
     return [...items].sort((a, b) => (at.get(String(getId(a))) ?? order.length) - (at.get(String(getId(b))) ?? order.length));
   }
 
-  function makeGripHandle() {
-    const handle = document.createElement("span");
-    handle.className = "handle";
-    handle.title = "Hold and drag to move";
+  function makeGripHandle(title = "Hold and drag to move") {
+    const handle = mk("span", { className: "handle", title });
     handle.setAttribute("aria-hidden", "true");
     handle.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg>`;
     return handle;
@@ -2209,13 +2255,10 @@
       Object.assign(this, { holder, zoneId: String(zoneId), roomName, selectEntityId, roomLight, dynamicSwitch, target, admin });
       this.tiles = [];
       this.editing = false;
-      this.grid = document.createElement("div");
-      this.grid.className = "strip";
+      this.grid = mk("div", { className: "strip" });
       freeScroll(this.grid, { skip: () => this.editing });
       this.grid.addEventListener("scroll", () => this._memo?.map.set(this._memo.key, this.grid.scrollLeft));
-      this.add = document.createElement("button");
-      this.add.className = "add";
-      this.add.innerHTML = `<ha-icon icon="mdi:plus"></ha-icon><span>Add Scene</span>`;
+      this.add = mk("button", { type: "button", className: "add" }, haIcon("mdi:plus"), mk("span", { textContent: "Add Scene" }));
       onActivate(this.add, () => addSceneSheet(this.holder._hass, { zone_id: this.zoneId, name: this.roomName }));
       this.sorter = sortable(
         this.grid,
@@ -2236,15 +2279,11 @@
 
     _controls(scene) {
       const control = (cls, icon, label, fn) => {
-        const el = document.createElement("button");
-        el.className = `eb ${cls}`;
-        el.innerHTML = `<ha-icon icon="mdi:${icon}"></ha-icon>`;
-        el.title = label;
+        const el = mk("button", { type: "button", className: `eb ${cls}`, title: label }, haIcon(`mdi:${icon}`));
         el.setAttribute("aria-label", label);
         onActivate(el, fn);
         return el;
       };
-      const handle = makeGripHandle();
       const saved = scene.kind === "saved";
       return [
         control("pen", "pencil-outline", editSceneLabel(scene), () => {
@@ -2261,9 +2300,9 @@
           hass.callWS(saved
             ? { type: `${DOMAIN}/delete_captured_scene`, zone_id: this.zoneId, scene_key: scene.key }
             : { type: `${DOMAIN}/set_zone_scenes`, zone_id: this.zoneId, scenes: roomSceneKeys(this.zoneId).filter((key) => key !== scene.key) },
-          ).catch((err) => toast(errText(err)));
+          ).catch((err) => toast(errorText(err)));
         }),
-        handle,
+        makeGripHandle(),
       ];
     }
 
@@ -2618,10 +2657,7 @@
       let enabledToggle = null;
       if (sheet && isAutomation) {
         enabledRow = $(".enabled");
-        enabledToggle = customElements.get("ha-switch")
-          ? document.createElement("ha-switch")
-          : Object.assign(document.createElement("input"), { type: "checkbox" });
-        enabledToggle.className = "ctrl-toggle";
+        enabledToggle = this._makeSwitch();
         enabledToggle.setAttribute("aria-label", "Enabled");
         enabledToggle.addEventListener("change", () => {
           if (this._hass && Boolean(enabledToggle.checked) !== routineOn(id, this._hass?.states?.[id])) {
@@ -2698,26 +2734,13 @@
     }
 
     _createControlRow(ctrlId) {
-      const row = document.createElement("div");
-      row.className = "row";
-      const label = document.createElement("span");
-      label.className = "lb";
-      const widget = document.createElement("div");
-      widget.className = "ctrl-widget";
-      row.append(label, widget);
+      const label = mk("span", { className: "lb" });
+      const widget = mk("div", { className: "ctrl-widget" });
+      const row = mk("div", { className: "row" }, label, widget);
       return {
-        ctrlId,
-        row,
-        label,
-        widget,
-        kind: null,
-        input: null,
-        readout: null,
-        optionsKey: "",
-        dragging: false,
-        dragTimer: null,
-        pendingVal: null,
-        pendingTimer: null,
+        ctrlId, row, label, widget,
+        kind: null, input: null, readout: null, optionsKey: "",
+        dragging: false, dragTimer: null, pendingVal: null, pendingTimer: null,
       };
     }
 
@@ -2771,17 +2794,12 @@
       };
 
       if (kind === "missing") {
-        const span = document.createElement("span");
-        span.className = "ctrl-missing";
-        span.textContent = "Missing";
-        node.widget.appendChild(span);
+        node.widget.appendChild(mk("span", { className: "ctrl-missing", textContent: "Missing" }));
         return;
       }
 
       if (kind === "time" || kind === "datetime_time") {
-        const input = document.createElement("input");
-        input.type = "time";
-        input.className = "ctrl-time";
+        const input = mk("input", { type: "time", className: "ctrl-time" });
         input.addEventListener("change", () => {
           if (!this._hass) return;
           const val = String(input.value || "").trim();
@@ -2806,9 +2824,7 @@
       }
 
       if (kind === "date") {
-        const input = document.createElement("input");
-        input.type = "date";
-        input.className = "ctrl-date";
+        const input = mk("input", { type: "date", className: "ctrl-date" });
         input.addEventListener("change", () => {
           if (!this._hass) return;
           if (!input.value) return resync();
@@ -2821,8 +2837,7 @@
       }
 
       if (kind === "toggle") {
-        const input = customElements.get("ha-switch") ? document.createElement("ha-switch") : Object.assign(document.createElement("input"), { type: "checkbox" });
-        input.className = "ctrl-toggle";
+        const input = this._makeSwitch();
         input.addEventListener("change", () => {
           if (!this._hass) return;
           send(input.checked, () => this._hass.callService(entityDomain(ctrlId), input.checked ? "turn_on" : "turn_off", {}, { entity_id: ctrlId }));
@@ -2833,11 +2848,8 @@
       }
 
       if (kind === "range") {
-        const input = document.createElement("input");
-        input.type = "range";
-        input.className = "ctrl-range";
-        const valEl = document.createElement("span");
-        valEl.className = "ctrl-val";
+        const input = mk("input", { type: "range", className: "ctrl-range" });
+        const valEl = mk("span", { className: "ctrl-val" });
         const clearDragTimer = () => {
           if (node.dragTimer) {
             clearTimeout(node.dragTimer);
@@ -2882,11 +2894,8 @@
       }
 
       if (kind === "box") {
-        const input = document.createElement("input");
-        input.type = "number";
-        input.className = "ctrl-number";
-        const unitEl = document.createElement("span");
-        unitEl.className = "ctrl-unit";
+        const input = mk("input", { type: "number", className: "ctrl-number" });
+        const unitEl = mk("span", { className: "ctrl-unit" });
         input.addEventListener("change", () => {
           if (!this._hass) return;
           const raw = String(input.value ?? "").trim();
@@ -2912,8 +2921,7 @@
       }
 
       if (kind === "select") {
-        const select = document.createElement("select");
-        select.className = "ctrl-select";
+        const select = mk("select", { className: "ctrl-select" });
         select.addEventListener("change", () => {
           if (!this._hass) return;
           send(select.value, () => this._hass.callService(domain, "select_option", { option: select.value }, { entity_id: ctrlId }));
@@ -2921,6 +2929,12 @@
         node.input = select;
         node.widget.appendChild(select);
       }
+    }
+
+    _makeSwitch() {
+      return customElements.get("ha-switch")
+        ? mk("ha-switch", { className: "ctrl-toggle" })
+        : mk("input", { type: "checkbox", className: "ctrl-toggle" });
     }
 
     _syncControlValue(node, ctrlId, { force = false, ignoreFocus = false } = {}) {
@@ -3028,13 +3042,7 @@
         const optionsKey = JSON.stringify(options);
         if (node.optionsKey !== optionsKey) {
           node.optionsKey = optionsKey;
-          node.input.replaceChildren();
-          for (const opt of options) {
-            const optEl = document.createElement("option");
-            optEl.value = opt;
-            optEl.textContent = opt;
-            node.input.appendChild(optEl);
-          }
+          node.input.replaceChildren(...options.map((opt) => mk("option", { value: opt, textContent: opt })));
         }
       }
       this._syncControlValue(node, ctrlId);
@@ -3192,20 +3200,6 @@
     const wrap = 1440 - mins[mins.length - 1] + mins[0];
     if (wrap < minGap) minGap = wrap;
     return minGap * 60;
-  }
-
-  // The backend's own message when there is one; the code map is the fallback.
-  function errorText(err) {
-    const byCode = {
-      name_taken: "A scene with that name already exists",
-      too_many: "Scene limit reached. Delete one first.",
-      scene_in_use: "This scene is in use",
-      unknown_scene: "One of those scenes is no longer available",
-      unauthorized: "You can't edit these scenes",
-      not_found: "Room or scene not found",
-      not_loaded: "Scenic-ZHA isn't loaded right now",
-    };
-    return err?.message || byCode[err?.code] || errText(err);
   }
 
   const defaultStaticColour = () => ({ rgb: [255, 178, 94], brightness: 75 });
@@ -3581,29 +3575,67 @@
     return sheet;
   }
 
-  const mk = (tag, props = {}, ...kids) => {
-    const node = Object.assign(document.createElement(tag), props);
-    node.append(...kids);
-    return node;
-  };
   const textButton = (label, onclick, color = "var(--primary-color)") => mk("button", {
     type: "button", textContent: label, onclick,
     style: `border: 0; background: none; font: inherit; font-weight: 500; font-size: 14px; padding: 8px 12px; border-radius: 18px;
             cursor: pointer; color: ${color};`,
   });
 
+  function sheetFooter(buttons) {
+    const frag = document.createDocumentFragment();
+    frag.append(...buttons.filter(Boolean));
+    return frag;
+  }
+
+  function penButton(label, onClick) {
+    const btn = textButton("", onClick);
+    btn.style.cssText += "margin-right: auto; display: grid; place-items: center;";
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    btn.append(haIcon("mdi:pencil"));
+    return btn;
+  }
+
+  function chipButton(label, onClick, { pressed = null, data = null } = {}) {
+    const btn = mk("button", { type: "button", className: "chip", textContent: label, onclick: onClick });
+    if (data) Object.assign(btn.dataset, data);
+    if (pressed != null) btn.setAttribute("aria-pressed", String(Boolean(pressed)));
+    return btn;
+  }
+
+  function gallerySection(title, cards, { carousel = false } = {}) {
+    const head = mk("div", { className: "sec-head" }, mk("h3", { textContent: title }));
+    const wrap = mk("section", { className: "sec" }, head);
+    if (carousel) {
+      const slot = mk("span");
+      head.append(slot);
+      const strip = mk("div", { className: "gstrip" }, ...cards);
+      strip.style.setProperty("--grows", gallerySectionRows(cards.length));
+      freeScroll(strip);
+      attachScrollButtons(strip, slot, title);
+      wrap.append(strip);
+      return { wrap, strip };
+    }
+    wrap.append(mk("div", { className: "grid-2" }, ...cards));
+    return { wrap, strip: null };
+  }
+
   // Just the question, the action (in the destructive colour) and Cancel.
   function confirmAction(question, actionLabel) {
     return new Promise((resolve) => {
-      const q = document.createElement("p");
-      q.textContent = question;
-      q.style.cssText = "margin: 0; padding: 22px 24px 6px; font-size: 16px;";
-      const footer = document.createDocumentFragment();
+      const q = mk("p", {
+        textContent: question,
+        style: "margin: 0; padding: 22px 24px 6px; font-size: 16px;",
+      });
       let sheet = null;
-      for (const [label, answer] of [["Cancel", false], [actionLabel, true]]) {
-        const color = answer ? "var(--error-color, #db4437)" : undefined;
-        footer.append(textButton(label, () => { resolve(answer); sheet.close(); }, color));
-      }
+      const footer = sheetFooter([
+        ["Cancel", false],
+        [actionLabel, true],
+      ].map(([label, answer]) => textButton(
+        label,
+        () => { resolve(answer); sheet.close(); },
+        answer ? "var(--error-color, #db4437)" : undefined,
+      )));
       sheet = openSheet({ title: "", body: q, footer });
       sheet.addEventListener("close", () => resolve(false));
     });
@@ -3625,7 +3657,7 @@
       <style>
         ${FOCUS_CSS}
         [hidden] { display: none !important; }
-        .sheet-wrap { --hub-bg: color-mix(in srgb, var(--primary-text-color) 6%, var(--ha-card-background, var(--card-background-color, #fff))); }
+        .sheet-wrap { --hub-bg: color-mix(in srgb, var(--primary-text-color) 6%, var(--ha-card-background, var(--card-background-color, #fff))); --sbtn-bg: var(--hub-bg); }
         .topbar { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; gap: 8px; padding: 14px 20px 8px;
                   background: color-mix(in srgb, var(--ha-card-background, var(--card-background-color, #fff)) 94%, transparent); }
         .spacer { flex: 1; }
@@ -3669,10 +3701,7 @@
         .chips::-webkit-scrollbar { display: none; }
         .subchips { padding-top: 0; }
         .subchips .chip { min-height: 30px; padding: 4px 12px; font-size: 13px; }
-        .chip { flex: none; min-height: 34px; padding: 5px 14px; border-radius: 17px; font: inherit; font-size: 13px; font-weight: 500;
-                color: var(--primary-text-color); background: none; border: 1px solid var(--divider-color); cursor: pointer; }
-        .chip[aria-pressed="true"] { color: var(--primary-color); border-color: var(--primary-color);
-                                     background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
+        ${CHIP_CSS}
         .gal { padding: 2px 24px 24px; }
         .sec { margin-top: 16px; }
         .sec:first-child { margin-top: 4px; }
@@ -3711,14 +3740,7 @@
         .fx-new { margin-top: 18px; }
         .hub-card.wide-btn { width: 100%; min-height: 60px; flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; padding: 14px 16px; }
         /* Desktop-only scroll arrows in gallery carousel headers. */
-        .snav { display: none; align-items: center; gap: 4px; }
-        @media (hover: hover) and (pointer: fine) { .snav:not([hidden]) { display: inline-flex; } }
-        .sbtn { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center;
-                --mdc-icon-size: 18px; cursor: pointer; color: var(--secondary-text-color);
-                background: var(--hub-bg); box-shadow: 0 0 0 1px var(--divider-color);
-                -webkit-tap-highlight-color: transparent; transition: color 120ms, opacity 120ms; }
-        .sbtn:hover:not(:disabled) { color: var(--primary-color); box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, var(--divider-color)); }
-        .sbtn:disabled { opacity: 0.32; cursor: default; }
+        ${SNAV_CSS}
         @media (prefers-reduced-motion: reduce) { .hub-card, .row, .ic-btn, .sbtn { transition: none !important; } }
       </style>
       <div class="sheet-wrap">
@@ -3814,50 +3836,28 @@
     };
 
     const makeHubCard = (label, visual, onClick) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "hub-card";
-      const text = document.createElement("span");
-      text.textContent = label;
-      btn.append(visual, text);
+      const btn = mk("button", { type: "button", className: "hub-card" }, visual, mk("span", { textContent: label }));
       btn.addEventListener("click", onClick);
       return btn;
     };
 
     const renderHub = () => {
       const available = scenes ? groupLibraryScenes(scenes, initial) : [];
-      const trio = document.createElement("div");
-      trio.className = "trio";
+      const trio = mk("div", { className: "trio" });
       const photoScenes = available.filter((s) => s.kind === "palette" && sceneImageUrl(s)).slice(0, 3);
       for (let i = 0; i < 3; i++) {
-        const disc = document.createElement("span");
-        disc.className = "disc";
+        const disc = mk("span", { className: "disc" });
         disc.style.background = FALLBACK_TRIO[i];
         const url = photoScenes[i] ? sceneImageUrl(photoScenes[i]) : null;
         if (url) {
-          const img = document.createElement("img");
-          img.alt = "";
-          img.loading = "lazy";
-          img.decoding = "async";
-          img.src = url;
+          const img = mk("img", { alt: "", loading: "lazy", decoding: "async", src: url });
           img.addEventListener("error", () => img.remove());
           disc.append(img);
         }
         trio.append(disc);
       }
 
-      const fxBadge = document.createElement("span");
-      fxBadge.className = "fx-badge";
-      const fxIc = document.createElement("ha-icon");
-      fxIc.setAttribute("icon", "mdi:shimmer");
-      fxBadge.append(fxIc);
-
-      const iconEl = (name) => {
-        const ic = document.createElement("ha-icon");
-        ic.setAttribute("icon", `mdi:${name}`);
-        return ic;
-      };
-
+      const fxBadge = mk("span", { className: "fx-badge" }, haIcon("mdi:shimmer"));
       const galleryCard = makeHubCard("Scene gallery", trio, () => setView("gallery", { moveFocus: true }));
       galleryCard.dataset.hub = "gallery";
       const effectsCard = makeHubCard("Effects", fxBadge, () => setView("effects", { moveFocus: true }));
@@ -3866,50 +3866,33 @@
       hubGrid.replaceChildren(
         galleryCard,
         effectsCard,
-        makeHubCard("New Dynamic", iconEl("animation-outline"), () => openNewEditor("dynamic", { view: "hub", libRes })),
-        makeHubCard("New Static", iconEl("pencil"), () => openNewEditor("static", { view: "hub", libRes })),
-        makeHubCard("New Effect", iconEl("auto-fix"), () => openNewEditor("effect", { view: "hub", libRes })),
-        makeHubCard("New 24hr", iconEl("sun-clock"), () => openNewEditor("smart", { view: "hub", libRes })),
-        makeHubCard("Save Current Lights", iconEl("camera-outline"), () => openNewEditor("saved", { view: "hub", libRes })),
+        makeHubCard("New Dynamic", haIcon("mdi:animation-outline"), () => openNewEditor("dynamic", { view: "hub", libRes })),
+        makeHubCard("New Static", haIcon("mdi:pencil"), () => openNewEditor("static", { view: "hub", libRes })),
+        makeHubCard("New Effect", haIcon("mdi:auto-fix"), () => openNewEditor("effect", { view: "hub", libRes })),
+        makeHubCard("New 24hr", haIcon("mdi:sun-clock"), () => openNewEditor("smart", { view: "hub", libRes })),
+        makeHubCard("Save Current Lights", haIcon("mdi:camera-outline"), () => openNewEditor("saved", { view: "hub", libRes })),
       );
     };
 
     const makeSceneCard = (scene, { backState, showPresets = false } = {}) => {
-      const row = document.createElement("button");
-      row.type = "button";
-      row.className = "row";
+      const row = mk("button", { type: "button", className: "row" });
       row.dataset.key = scene.key;
       row.innerHTML = `<span class="card-scrim"></span><ha-icon class="card-ic"></ha-icon><span class="lbl"></span>`;
       row.querySelector(".card-ic").setAttribute("icon", scene.icon || "mdi:palette");
       const imgUrl = sceneImageUrl(scene);
       if (imgUrl) {
-        const img = document.createElement("img");
-        img.className = "sw-img";
-        img.alt = "";
-        img.loading = "lazy";
-        img.decoding = "async";
-        img.src = imgUrl;
+        const img = mk("img", { className: "sw-img", alt: "", loading: "lazy", decoding: "async", src: imgUrl });
         row.classList.add("has-photo");
         img.addEventListener("error", () => { img.remove(); row.classList.remove("has-photo"); });
         row.prepend(img);
       }
-      if (scene.kind === "smart") {
-        const badge = document.createElement("span");
-        badge.className = "badge-24h";
-        badge.textContent = "24H";
-        row.append(badge);
-      }
+      if (scene.kind === "smart") row.append(mk("span", { className: "badge-24h", textContent: "24H" }));
       if (showPresets && Array.isArray(scene.presets) && scene.presets.length > 1) {
-        const dots = document.createElement("span");
-        dots.className = "fx-dots";
-        for (const p of scene.presets.slice(0, 4)) {
-          const dot = document.createElement("span");
-          dot.className = "fx-dot";
-          const rgb = rawEffectChip(p);
-          dot.style.background = `rgb(${rgb.join(", ")})`;
-          dots.append(dot);
-        }
-        row.append(dots);
+        row.append(mk("span", { className: "fx-dots" }, ...scene.presets.slice(0, 4).map((p) => {
+          const dot = mk("span", { className: "fx-dot" });
+          dot.style.background = `rgb(${rawEffectChip(p).join(", ")})`;
+          return dot;
+        })));
       }
       row.querySelector(".lbl").textContent = scene.name || scene.key;
       for (const [name, value] of Object.entries(sceneLook(sceneColours(scene, zid), { raw: scene.kind === "effect", bri: sceneBri(scene) }))) {
@@ -3936,16 +3919,8 @@
       const subItems = subCategoriesForSplit(chip, available, paletteCategories, effectCategories);
       if (subChip !== "all" && !subItems.some(([k]) => k === subChip)) subChip = "all";
       galSubChips.hidden = chip !== "dynamic" || subItems.length <= 1;
-      galSubChips.replaceChildren(...subItems.map(([key, label]) => {
-        const el = document.createElement("button");
-        el.type = "button";
-        el.className = "chip";
-        el.dataset.subchip = key;
-        el.textContent = label;
-        el.setAttribute("aria-pressed", String(key === subChip));
-        el.addEventListener("click", () => { subChip = key; renderGallery(); });
-        return el;
-      }));
+      galSubChips.replaceChildren(...subItems.map(([key, label]) =>
+        chipButton(label, () => { subChip = key; renderGallery(); }, { pressed: key === subChip, data: { subchip: key } })));
       galChips.querySelectorAll(".chip").forEach((el) => el.setAttribute("aria-pressed", String(el.dataset.chip === chip)));
 
       const backState = () => ({
@@ -3967,10 +3942,7 @@
           galContent.innerHTML = `<div class="empty">No Matching Scenes</div>`;
           return;
         }
-        const grid = document.createElement("div");
-        grid.className = "grid-2";
-        grid.append(...found.map((s) => makeSceneCard(s, { backState })));
-        galContent.replaceChildren(grid);
+        galContent.replaceChildren(mk("div", { className: "grid-2" }, ...found.map((s) => makeSceneCard(s, { backState }))));
         return;
       }
 
@@ -3987,31 +3959,9 @@
       }
       const carousels = [];
       galContent.replaceChildren(...sections.map((section) => {
-        const wrap = document.createElement("section");
-        wrap.className = "sec";
-        const head = document.createElement("div");
-        head.className = "sec-head";
-        const h3 = document.createElement("h3");
-        h3.textContent = section.title;
-        const slot = document.createElement("span");
-        head.append(h3, slot);
-        wrap.append(head);
         const cards = section.scenes.map((s) => makeSceneCard(s, { backState }));
-        if (section.carousel) {
-          const strip = document.createElement("div");
-          strip.className = "gstrip";
-          strip.style.setProperty("--grows", gallerySectionRows(cards.length));
-          strip.append(...cards);
-          freeScroll(strip);
-          attachScrollButtons(strip, slot, section.title);
-          carousels.push(strip);
-          wrap.append(strip);
-        } else {
-          const grid = document.createElement("div");
-          grid.className = "grid-2";
-          grid.append(...cards);
-          wrap.append(grid);
-        }
+        const { wrap, strip } = gallerySection(section.title, cards, { carousel: section.carousel });
+        if (strip) carousels.push(strip);
         return wrap;
       }));
       galleryCarousels = carousels;
@@ -4025,16 +3975,8 @@
       const subItems = subCategoriesForSplit("effect", available, paletteCategories, effectCategories);
       if (effectChip !== "all" && !subItems.some(([k]) => k === effectChip)) effectChip = "all";
       fxChips.hidden = subItems.length <= 1;
-      fxChips.replaceChildren(...subItems.map(([key, label]) => {
-        const el = document.createElement("button");
-        el.type = "button";
-        el.className = "chip";
-        el.dataset.fxchip = key;
-        el.textContent = label;
-        el.setAttribute("aria-pressed", String(key === effectChip));
-        el.addEventListener("click", () => { effectChip = key; renderEffects(); });
-        return el;
-      }));
+      fxChips.replaceChildren(...subItems.map(([key, label]) =>
+        chipButton(label, () => { effectChip = key; renderEffects(); }, { pressed: key === effectChip, data: { fxchip: key } })));
 
       const allSections = buildEffectSections(available, effectCategories);
       const filtered = effectChip === "all"
@@ -4046,36 +3988,21 @@
       });
       const nodes = [];
       if (scenes && !filtered.length) {
-        const empty = document.createElement("div");
-        empty.className = "empty";
-        empty.textContent = available.length ? "No Matching Effects" : "All available effects are already in this room";
-        nodes.push(empty);
+        nodes.push(mk("div", {
+          className: "empty",
+          textContent: available.length ? "No Matching Effects" : "All available effects are already in this room",
+        }));
       } else {
         for (const section of filtered) {
-          const wrap = document.createElement("section");
-          wrap.className = "sec";
-          const head = document.createElement("div");
-          head.className = "sec-head";
-          const h3 = document.createElement("h3");
-          h3.textContent = section.title;
-          head.append(h3);
-          const grid = document.createElement("div");
-          grid.className = "grid-2";
-          grid.append(...section.scenes.map((s) => makeSceneCard(s, { backState, showPresets: true })));
-          wrap.append(head, grid);
-          nodes.push(wrap);
+          const cards = section.scenes.map((s) => makeSceneCard(s, { backState, showPresets: true }));
+          nodes.push(gallerySection(section.title, cards).wrap);
         }
       }
-      const newFxWrap = document.createElement("div");
-      newFxWrap.className = "fx-new";
-      const newFxIcon = document.createElement("ha-icon");
-      newFxIcon.setAttribute("icon", "mdi:auto-fix");
-      const newFxBtn = makeHubCard("New Effect", newFxIcon, () => openNewEditor("effect", {
+      const newFxBtn = makeHubCard("New Effect", haIcon("mdi:auto-fix"), () => openNewEditor("effect", {
         view: "effects", effectChip, libRes, scrollTop: body.parentElement?.scrollTop || 0,
       }));
       newFxBtn.classList.add("wide-btn");
-      newFxWrap.append(newFxBtn);
-      nodes.push(newFxWrap);
+      nodes.push(mk("div", { className: "fx-new" }, newFxBtn));
       fxContent.replaceChildren(...nodes);
     };
 
@@ -4103,13 +4030,7 @@
     };
 
     for (const [key, label] of [["all", "All"], ["smart", "24hr"], ["static", "Static"], ["dynamic", "Dynamic"]]) {
-      const el = document.createElement("button");
-      el.type = "button";
-      el.className = "chip";
-      el.dataset.chip = key;
-      el.textContent = label;
-      el.addEventListener("click", () => { chip = key; subChip = "all"; renderGallery(); });
-      galChips.append(el);
+      galChips.append(chipButton(label, () => { chip = key; subChip = "all"; renderGallery(); }, { data: { chip: key } }));
     }
 
     backBtn.addEventListener("click", () => setView("hub", { moveFocus: true }));
@@ -4150,7 +4071,7 @@
         else if (view === "gallery") renderGallery();
         else renderEffects();
       }, (err) => {
-        if (!closed) toast(errText(err));
+        if (!closed) toast(errorText(err));
       });
     }
   }
@@ -4166,10 +4087,9 @@
     .f { display: flex; flex-direction: column; gap: 12px; padding: 8px 24px 12px; }
     .r { display: flex; align-items: center; gap: 10px; min-height: 40px; font-size: 14px; }
     .r > span { flex: none; width: 84px; color: var(--secondary-text-color); }
-    .presets { flex: 1; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-    .chip { flex: none; min-height: 30px; padding: 4px 12px; border-radius: 15px; background: none; border: 1px solid var(--divider-color);
-            font: inherit; font-size: 13px; color: var(--primary-text-color); cursor: pointer; }
-    .chip[aria-pressed="true"] { color: var(--primary-color); border-color: var(--primary-color); }
+    .presets { flex: 1; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;
+               --chip-h: 30px; --chip-pad: 4px 12px; --chip-r: 15px; --chip-w: 400; --chip-on-bg: transparent; }
+    ${CHIP_CSS}
     input, select { font: inherit; font-size: 14px; color: var(--primary-text-color); background: transparent; box-sizing: border-box;
                     min-width: 0; padding: 8px 10px; border: 1px solid var(--divider-color); border-radius: 8px; }
     select option { background: var(--card-background-color); }
@@ -4290,8 +4210,7 @@
         this.sheet.close();
         this.back?.();
       }), this.saveBtn].filter(Boolean);
-      const footer = document.createDocumentFragment();
-      footer.append(...this.buttons);
+      const footer = sheetFooter(this.buttons);
       const beforeClose = async () => {
         if (this.busy) return false;
         if (this._isDirty()) return confirmAction("Discard unsaved changes?", "Discard");
@@ -4578,20 +4497,15 @@
           }, "grow")));
         }
         const presets = this._effectPresets(f.base);
-        const presetButtons = presets.map((p) => {
-          const btn = mk("button", {
-            type: "button",
-            className: "chip",
-            textContent: p.chip_name || p.name || "Default",
-            onclick: () => {
-              this._applyEffectSource(p, this.fx.rgb);
-              this.render();
-              this.queuePreview();
-            },
-          });
-          btn.setAttribute("aria-pressed", String(this._isPresetActive(p)));
-          return btn;
-        });
+        const presetButtons = presets.map((p) => chipButton(
+          p.chip_name || p.name || "Default",
+          () => {
+            this._applyEffectSource(p, this.fx.rgb);
+            this.render();
+            this.queuePreview();
+          },
+          { pressed: this._isPresetActive(p) },
+        ));
         if (presetButtons.length) {
           rows.push(mk("div", { className: "r" }, mk("span", { textContent: "Presets" }), mk("div", { className: "presets" }, ...presetButtons)));
         }
@@ -4816,8 +4730,6 @@
     }
   }
 
-  // ---- Light card, for any dashboard ---------------------------------------
-
   // ---- Room page -----------------------------------------------------------
 
   // One room: its header, scenes, lights and accessories. With `light` set it
@@ -4905,7 +4817,6 @@
           .head h2 { flex: 1; margin: 0; font-size: 12px; font-weight: 600; line-height: 18px; letter-spacing: 0.08em;
                      text-transform: uppercase; color: var(--secondary-text-color); }
           .slot { display: inline-flex; align-items: center; gap: 8px; }
-          ${PEN_CSS}
           .head .add-hdr, .head .pen { position: relative; border: 0; background: none; padding: 0; width: 28px; height: 28px;
                                         border-radius: 50%; cursor: pointer; display: grid; place-items: center;
                                         color: var(--primary-color); --mdc-icon-size: 19px;
@@ -4913,6 +4824,7 @@
           .head .add-hdr::before, .head .pen::before { content: ""; position: absolute; inset: -6px -4px; border-radius: 50%; }
           .head .add-hdr:hover, .head .pen:hover { background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
           .head .add-hdr:active, .head .pen:active { background: color-mix(in srgb, var(--primary-color) 18%, transparent); }
+          .head .add-hdr:focus-visible, .head .pen:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
           .head .pen.done { width: auto; min-width: 56px; padding: 0 12px; border-radius: 14px; font: inherit; font-size: 13px; font-weight: 600;
                             background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
           .head .pen.done::before { inset: -8px -4px; border-radius: 18px; }
@@ -5005,14 +4917,10 @@
     }
 
     _section(title, content) {
-      const section = document.createElement("section");
-      section.innerHTML = `<div class="head"><h2></h2><span class="slot"></span></div>`;
-      section.querySelector("h2").textContent = title;
-      if (content.classList?.contains("strip")) {
-        attachScrollButtons(content, section.querySelector(".slot"), title);
-      }
-      section.append(content);
-      return section;
+      const slot = mk("span", { className: "slot" });
+      const head = mk("div", { className: "head" }, mk("h2", { textContent: title }), slot);
+      if (content.classList?.contains("strip")) attachScrollButtons(content, slot, title);
+      return mk("section", {}, head, content);
     }
 
     _size() {
@@ -5038,9 +4946,7 @@
         penBtn.title = "Done";
         penBtn.setAttribute("aria-label", "Done managing room");
       } else {
-        const ic = document.createElement("ha-icon");
-        ic.setAttribute("icon", "mdi:pencil");
-        penBtn.replaceChildren(ic);
+        penBtn.replaceChildren(haIcon("mdi:pencil"));
         penBtn.title = "Manage room";
         penBtn.setAttribute("aria-label", "Manage room");
       }
@@ -5080,16 +4986,10 @@
         if (strip.admin && target.kind === "room") {
           if (this._managing) strip.setEditing(true);
           const slot = this._scenes.querySelector(".slot");
-          const addBtn = document.createElement("button");
-          addBtn.type = "button";
-          addBtn.className = "add-hdr";
-          addBtn.title = "Add Scene";
+          const addBtn = mk("button", { type: "button", className: "add-hdr", title: "Add Scene" }, haIcon("mdi:plus"));
           addBtn.setAttribute("aria-label", "Add Scene");
-          addBtn.innerHTML = `<ha-icon icon="mdi:plus"></ha-icon>`;
           addBtn.addEventListener("click", () => addSceneSheet(this._hass, { zone_id: zid, name: this._display.name }));
-          const penBtn = document.createElement("button");
-          penBtn.type = "button";
-          penBtn.className = "pen";
+          const penBtn = mk("button", { type: "button", className: "pen" });
           this._penBtn = penBtn;
           this._syncManageBtn();
           penBtn.addEventListener("click", () => {
@@ -5209,8 +5109,7 @@
 
     // A one-row strip for lights, accessories and automations.
     _row() {
-      const row = document.createElement("div");
-      row.className = "strip";
+      const row = mk("div", { className: "strip" });
       freeScroll(row, { skip: () => Boolean(this._managing && !this._light) });
       this._rows.push(row);
       return row;
@@ -5297,46 +5196,45 @@
       const sig = JSON.stringify([managing, list.map(({ id, name, icon, on, unavailable, stateText }) => [id, name, icon, on, unavailable, stateText])]);
       if (sig === autos.sig) return;
       autos.sig = sig;
-      const focused = managing && this.shadowRoot?.activeElement?.closest?.(".strip > [data-id]")?.dataset.id;
-      const focusedInRow = focused && autos.row.contains(this.shadowRoot.activeElement);
-      autos.row.replaceChildren(...list.map((r) => {
-        const tile = document.createElement("div");
-        tile.className = `au${r.on ? " on" : ""}${r.unavailable ? " unavailable" : ""}`;
-        tile.dataset.id = r.id;
-        tile.toggleAttribute("editing", managing);
-        if (managing) {
-          tile.tabIndex = 0;
-          tile.innerHTML = `<div class="circle ai inert"><ha-icon></ha-icon></div><div><div class="aun"></div><div class="aus"></div></div>`;
-          tile.querySelector("ha-icon").setAttribute("icon", r.icon);
-          tile.querySelector(".aun").textContent = r.name;
-          tile.querySelector(".aus").textContent = r.stateText;
-          tile.append(makeGripHandle());
-        } else {
-          tile.innerHTML = `<button type="button" class="circle ai"><ha-icon></ha-icon></button><button type="button" class="au-open"><div class="aun"></div><div class="aus"></div></button>`;
-          tile.querySelector("ha-icon").setAttribute("icon", r.icon);
-          tile.querySelector(".aun").textContent = r.name;
-          tile.querySelector(".aus").textContent = r.stateText;
-          const disc = tile.querySelector(".ai");
-          const openBtn = tile.querySelector(".au-open");
-          openBtn.setAttribute("aria-label", `Open ${r.name}`);
-          if (r.script) {
-            disc.setAttribute("aria-label", `Run ${r.name}`);
-            disc.addEventListener("click", (ev) => { ev.stopPropagation(); runRoutine(this._hass, r.id); });
+      keepFocus(this, managing, autos.row, () => {
+        autos.row.replaceChildren(...list.map((r) => {
+          const tile = mk("div", { className: `au${r.on ? " on" : ""}${r.unavailable ? " unavailable" : ""}` });
+          tile.dataset.id = r.id;
+          tile.toggleAttribute("editing", managing);
+          if (managing) {
+            tile.tabIndex = 0;
+            tile.innerHTML = `<div class="circle ai inert"><ha-icon></ha-icon></div><div><div class="aun"></div><div class="aus"></div></div>`;
+            tile.querySelector("ha-icon").setAttribute("icon", r.icon);
+            tile.querySelector(".aun").textContent = r.name;
+            tile.querySelector(".aus").textContent = r.stateText;
+            tile.append(makeGripHandle());
           } else {
-            disc.setAttribute("aria-label", `Toggle ${r.name}`);
-            disc.setAttribute("aria-pressed", String(r.on));
-            disc.addEventListener("click", (ev) => { ev.stopPropagation(); toggleRoutine(this._hass, r.id); });
+            tile.innerHTML = `<button type="button" class="circle ai"><ha-icon></ha-icon></button><button type="button" class="au-open"><div class="aun"></div><div class="aus"></div></button>`;
+            tile.querySelector("ha-icon").setAttribute("icon", r.icon);
+            tile.querySelector(".aun").textContent = r.name;
+            tile.querySelector(".aus").textContent = r.stateText;
+            const disc = tile.querySelector(".ai");
+            const openBtn = tile.querySelector(".au-open");
+            openBtn.setAttribute("aria-label", `Open ${r.name}`);
+            if (r.script) {
+              disc.setAttribute("aria-label", `Run ${r.name}`);
+              disc.addEventListener("click", (ev) => { ev.stopPropagation(); runRoutine(this._hass, r.id); });
+            } else {
+              disc.setAttribute("aria-label", `Toggle ${r.name}`);
+              disc.setAttribute("aria-pressed", String(r.on));
+              disc.addEventListener("click", (ev) => { ev.stopPropagation(); toggleRoutine(this._hass, r.id); });
+            }
+            openBtn.addEventListener("click", (ev) => { ev.stopPropagation(); this._openAutomation(r.item); });
+            tile.addEventListener("click", (ev) => {
+              if (ev.target.closest(".ai")) return;
+              ev.stopPropagation();
+              this._openAutomation(r.item);
+            });
           }
-          openBtn.addEventListener("click", (ev) => { ev.stopPropagation(); this._openAutomation(r.item); });
-          tile.addEventListener("click", (ev) => {
-            if (ev.target.closest(".ai")) return;
-            ev.stopPropagation();
-            this._openAutomation(r.item);
-          });
-        }
-        return tile;
-      }));
-      if (focusedInRow) [...autos.row.children].find((el) => el.dataset.id === focused)?.focus();
+          return tile;
+        }));
+        return autos.row;
+      });
       autos.section.hidden = !autos.row.children.length;
       autos.row._syncScrollNav?.();
     }
@@ -5347,24 +5245,17 @@
       routine.setConfig({ type: "custom:scenic-zha-routine", entity_id: item.entity_id, sheet: true });
       if (this._hass) routine.hass = this._hass;
       this._children.push(routine);
-      const footer = document.createDocumentFragment();
-      const button = (label, onClick, extra = "") => {
-        const btn = textButton(label, onClick);
-        btn.style.cssText += extra;
-        return btn;
-      };
       let sheet = null;
       const live = (shared.data?.room_automations ?? []).find((a) => a.entity_id === item.entity_id) ?? item;
       const configId = live.config_id ?? null;
-      if (this._hass?.user?.is_admin && configId) {
-        const pencil = button("", () => { sheet.close(); openHaEditor(entityDomain(item.entity_id), configId); }, "margin-right: auto; display: grid; place-items: center;");
-        pencil.innerHTML = `<ha-icon icon="mdi:pencil"></ha-icon>`;
-        pencil.title = "Edit In Home Assistant";
-        pencil.setAttribute("aria-label", pencil.title);
-        footer.append(pencil);
-      }
-      footer.append(button("Run now", () => runRoutine(this._hass, item.entity_id)));
-      footer.append(button("Close", () => sheet.close()));
+      const footer = sheetFooter([
+        this._hass?.user?.is_admin && configId && penButton("Edit In Home Assistant", () => {
+          sheet.close();
+          openHaEditor(entityDomain(item.entity_id), configId);
+        }),
+        textButton("Run now", () => runRoutine(this._hass, item.entity_id)),
+        textButton("Close", () => sheet.close()),
+      ]);
       const title = this._hass?.states?.[item.entity_id]?.attributes?.friendly_name || item.entity_id;
       sheet = openSheet({ title, body: routine, footer });
       this._sheet = sheet;
@@ -5399,21 +5290,20 @@
       const key = JSON.stringify([managing, switches, plugs, combined.map((item) => item.id)]);
       if (key === acc.key) return;
       acc.key = key;
-      const focused = managing && this.shadowRoot?.activeElement?.closest?.(".strip > [data-id]")?.dataset.id;
-      const focusedInRow = focused && acc.row.contains(this.shadowRoot.activeElement);
       const hadPlugs = acc.cards.length > 0;
       for (const card of acc.cards) this._forget(card);
       acc.cards = [];
       const children = combined.map((item) => {
         if (item.kind === "switch") {
           const sw = item.sw;
-          const tile = document.createElement("button");
-          tile.className = "sw";
+          const tile = mk(
+            "button",
+            { type: "button", className: "sw" },
+            mk("span", { className: "si" }, haIcon(sw.kind === "tap_dial" ? "mdi:knob" : "mdi:light-switch")),
+            mk("span", { className: "swn", textContent: sw.name }),
+          );
           tile.dataset.id = sw.entity_id;
           tile.toggleAttribute("editing", managing);
-          tile.innerHTML = `<span class="si"><ha-icon></ha-icon></span><span class="swn"></span>`;
-          tile.querySelector("ha-icon").setAttribute("icon", sw.kind === "tap_dial" ? "mdi:knob" : "mdi:light-switch");
-          tile.querySelector(".swn").textContent = sw.name;
           if (managing) tile.append(makeGripHandle());
           tile.addEventListener("click", () => { if (!tile.hasAttribute("editing")) this._openSwitch(sw); });
           return tile;
@@ -5432,8 +5322,10 @@
         acc.cards.push(card);
         return card;
       });
-      acc.row.replaceChildren(...children);
-      if (focusedInRow) [...acc.row.children].find((el) => el.dataset.id === focused)?.focus();
+      keepFocus(this, managing, acc.row, () => {
+        acc.row.replaceChildren(...children);
+        return acc.row;
+      });
       acc.section.hidden = !acc.row.children.length;
       if (hadPlugs !== (acc.cards.length > 0)) this._size();
       acc.row._syncScrollNav?.();
@@ -5441,48 +5333,46 @@
 
     // A read-only panel: the scenes a switch's buttons run.
     _openSwitch(sw) {
-      const body = document.createElement("div");
-      body.style.cssText = "padding: 8px 24px";
-      body.innerHTML = `<div style="font-size: 14px; font-weight: 500; color: var(--secondary-text-color);"></div>
-        <ol style="list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px;"></ol>`;
-      body.firstElementChild.textContent = sw.kind === "tap_dial" ? "Buttons" : "Steps Through";
+      const heading = mk("div", {
+        textContent: sw.kind === "tap_dial" ? "Buttons" : "Steps Through",
+        style: "font-size: 14px; font-weight: 500; color: var(--secondary-text-color);",
+      });
+      const listEl = mk("ol", {
+        style: "list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px;",
+      });
       (sw.scenes ?? []).forEach((item, i) => {
         const full = item && shared.data?.zone_scenes?.[item.zone_id]?.find((s) => s.key === item.key);
         const wash = full ? sceneLook(sceneColours(full, String(item.zone_id)), { raw: full.kind === "effect" })["--wash"] : "none";
-        const li = document.createElement("li");
-        li.style.cssText = "display: flex; align-items: center; gap: 12px; font-size: 14px;";
-        li.innerHTML = `<span style="width: 20px; color: var(--secondary-text-color);">${i + 1}</span>
-          <span style="width: 28px; height: 28px; border-radius: 8px; flex: none; overflow: hidden; outline: 1px solid var(--divider-color); outline-offset: -1px;
-            background: ${wash}, var(--card-background-color);"></span><span></span>`;
+        const swatch = mk("span", {
+          style: "width: 28px; height: 28px; border-radius: 8px; flex: none; overflow: hidden; outline: 1px solid var(--divider-color); outline-offset: -1px;",
+        });
+        swatch.style.background = `${wash}, var(--card-background-color)`;
         const swImgUrl = full ? sceneImageUrl(full) : null;
         if (swImgUrl) {
-          const img = document.createElement("img");
-          img.alt = "";
-          img.loading = "lazy";
-          img.decoding = "async";
-          img.src = swImgUrl;
-          img.style.cssText = "width: 100%; height: 100%; object-fit: cover; display: block;";
+          const img = mk("img", {
+            alt: "", loading: "lazy", decoding: "async", src: swImgUrl,
+            style: "width: 100%; height: 100%; object-fit: cover; display: block;",
+          });
           img.addEventListener("error", () => img.remove());
-          li.children[1].append(img);
+          swatch.append(img);
         }
-        li.lastElementChild.textContent = item?.name || "Empty";
-        body.lastElementChild.append(li);
+        listEl.append(mk(
+          "li",
+          { style: "display: flex; align-items: center; gap: 12px; font-size: 14px;" },
+          mk("span", { textContent: String(i + 1), style: "width: 20px; color: var(--secondary-text-color);" }),
+          swatch,
+          mk("span", { textContent: item?.name || "Empty" }),
+        ));
       });
-      const footer = document.createDocumentFragment();
-      const button = (label, onClick, extra = "") => {
-        const btn = textButton(label, onClick);
-        btn.style.cssText += extra;
-        return btn;
-      };
+      const body = mk("div", { style: "padding: 8px 24px" }, heading, listEl);
       let sheet = null;
-      if (this._hass?.user?.is_admin && sw.config_id) {
-        const pencil = button("", () => { sheet.close(); openHaEditor("automation", sw.config_id); }, "margin-right: auto; display: grid; place-items: center;");
-        pencil.innerHTML = `<ha-icon icon="mdi:pencil"></ha-icon>`;
-        pencil.title = "Edit In Home Assistant";
-        pencil.setAttribute("aria-label", pencil.title);
-        footer.append(pencil);
-      }
-      footer.append(button("Close", () => sheet.close()));
+      const footer = sheetFooter([
+        this._hass?.user?.is_admin && sw.config_id && penButton("Edit In Home Assistant", () => {
+          sheet.close();
+          openHaEditor("automation", sw.config_id);
+        }),
+        textButton("Close", () => sheet.close()),
+      ]);
       sheet = openSheet({ title: sw.name, body, footer });
     }
   }
@@ -5562,15 +5452,7 @@
       light.setAttribute("aria-label", `Toggle ${name.textContent}`);
       this._paintSlider(s);
       card.classList.toggle("plain", slider.hidden);
-      if (s.shownOn) {
-        const colours = s.scene && sceneColours(s.scene, this._config.zone_id);
-        const look = colours?.length
-          ? sceneLook(colours, { raw: s.scene.kind === "effect" })
-          : sceneLook([s.rgb], { raw: true });
-        card.style.setProperty("--tint", look["--tint"]);
-      } else {
-        card.style.removeProperty("--tint");
-      }
+      this._paintTint(s);
     }
   }
 
@@ -5655,6 +5537,7 @@
           .handle { margin: 0 -6px 0 auto; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0;
                     border-radius: 50%; background: none; color: var(--secondary-text-color); --mdc-icon-size: 22px;
                     cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent; transition: background-color 120ms; }
+          .handle svg { display: block; width: 20px; height: 20px; }
         </style>
         <div class="note" hidden></div>
         <div class="app" hidden><div class="left"></div><div class="right"><div class="col"></div></div></div>`;
@@ -5724,51 +5607,36 @@
 
     _note(text = "", links = []) {
       const nodes = [];
-      if (text) {
-        const msg = document.createElement("div");
-        msg.textContent = text;
-        nodes.push(msg);
-      }
+      if (text) nodes.push(mk("div", { textContent: text }));
       if (links.length) {
-        const row = document.createElement("div");
-        row.className = "note-links";
-        for (const [label, path] of links) {
-          const a = document.createElement("a");
-          a.href = path;
-          a.textContent = label;
-          a.addEventListener("click", (ev) => {
-            ev.preventDefault();
-            navigateHa(path);
-          });
-          row.append(a);
-        }
-        nodes.push(row);
+        nodes.push(mk("div", { className: "note-links" }, ...links.map(([label, path]) => {
+          const a = mk("a", { href: path, textContent: label });
+          a.addEventListener("click", (ev) => { ev.preventDefault(); navigateHa(path); });
+          return a;
+        })));
       }
       this._el.note.replaceChildren(...nodes);
       this._el.note.hidden = !text;
       this._el.app.hidden = Boolean(text);
     }
 
-    async _load() {
-      if (!this._hass || !this._config) return;
-      const token = (this._token = {});
-      const setup = await loadSetup(this._hass, this._tries > 0).catch(() => null);
-      if (token !== this._token) return;
-      if (!setup) {
+    _load() {
+      return retryLoad(this, (setup) => {
+        if (!setup) return false;
+        this._setup = setup;
+        this._built = null;
+        this._roomsWatchIds = null;
+        this._roomsStateTracker = { _seen: null };
+        watchShared(this._hass, this);
+        this._build();
+        return true;
+      }, () => {
         const starting = this._hass.config?.state !== "RUNNING";
         this._note(
           starting ? "Scenic-ZHA Is Starting…" : "Scenic-ZHA Isn't Set Up",
           starting ? [] : [["Open Scenic-ZHA integration", "/config/integrations/integration/scenic_zha"]],
         );
-        if (++this._tries < CARD_TRIES) this._retryTimer = setTimeout(() => this._load(), CARD_RETRY_S * 1000);
-        return;
-      }
-      this._setup = setup;
-      this._built = null;
-      this._roomsWatchIds = null;
-      this._roomsStateTracker = { _seen: null };
-      watchShared(this._hass, this);
-      this._build();
+      });
     }
 
     // Rooms are found automatically: when they change, checkRooms loads a fresh setup.
@@ -5830,54 +5698,47 @@
       this._houses = houseCount;
       const admin = this._isAdmin();
       const editing = admin && this._editing;
-      const el = (tag, cls, html = "") => {
-        const node = document.createElement(tag);
-        node.className = cls;
-        node.innerHTML = html;
-        return node;
-      };
-      const part = (cls, nodes) => {
-        const node = el("div", cls);
-        node.append(...nodes);
-        return node;
-      };
       let tiles = this._tiles;
       if (editing) {
         tiles = this._tiles.map((tile, i) => {
           const { icon, name } = tile._config;
-          const flat = el("div", "tl edit", `<span class="circle light"><ha-icon></ha-icon></span><span class="name"></span>`);
+          const flat = mk(
+            "div",
+            { className: "tl edit" },
+            mk("span", { className: "circle light" }, haIcon(icon)),
+            mk("span", { className: "name", textContent: name }),
+          );
           flat.dataset.id = String(this._order[i].zone_id);
-          flat.querySelector("ha-icon").setAttribute("icon", icon);
-          flat.querySelector(".name").textContent = name;
           if (i >= houseCount) {
             flat.tabIndex = 0; // the arrow keys move a focused room
-            flat.append(el("span", "handle", `<ha-icon icon="mdi:drag"></ha-icon>`));
+            flat.append(makeGripHandle("Drag to reorder"));
           }
           return flat;
         });
       }
-      const rooms = part("rooms", tiles.slice(houseCount));
+      const rooms = mk("div", { className: "rooms" }, ...tiles.slice(houseCount));
       if (editing) {
         sortable(rooms, () => [...rooms.children], () => this._editing, (ids) => {
           const order = [...this._order.slice(0, houseCount).map((z) => String(z.zone_id)), ...ids];
           changeShared(this._hass, { type: "set_room_order", order }, (data) => { data.room_order = order; });
         }, { handle: ".handle" }).sync();
       }
-      const head = el("div", "head", "<h2>Rooms</h2>");
-      this._autos = el("div", "autos");
+      const head = mk("div", { className: "head" }, mk("h2", { textContent: "Rooms" }));
+      this._autos = mk("div", { className: "autos" });
       this._autosSig = null;
       this._autosSort = null;
       // A room moved with the arrow keys re-renders the list: its new row keeps the focus.
-      const focused = editing && this.shadowRoot?.activeElement?.closest?.(".left > .rooms > [data-id]")?.dataset.id;
-      this._el.left.replaceChildren(
-        ...(houseCount ? [part("house", tiles.slice(0, houseCount))] : []),
-        // An admin's Edit pencil for reordering rooms and Overview automations.
-        ...(admin ? [penRow("Edit order", editing, () => { this._toggleEdit(); return this._editing; })] : []),
-        head,
-        rooms,
-        this._autos,
-      );
-      if (focused) [...rooms.children].find((row) => row.dataset.id === focused)?.focus();
+      keepFocus(this, editing, ".left > .rooms", () => {
+        this._el.left.replaceChildren(
+          ...(houseCount ? [mk("div", { className: "house" }, ...tiles.slice(0, houseCount))] : []),
+          // An admin's Edit pencil for reordering rooms and Overview automations.
+          ...(admin ? [penRow("Edit order", editing, () => { this._toggleEdit(); return this._editing; })] : []),
+          head,
+          rooms,
+          this._autos,
+        );
+        return rooms;
+      });
       this._syncRoutines(true);
     }
 
@@ -5918,19 +5779,18 @@
         this._cur = null;
         this._show();
       }
-      const focused = editing && this.shadowRoot?.activeElement?.closest?.(".autos .rooms > [data-id]")?.dataset.id;
       box.hidden = !list.length;
-      const grid = document.createElement("div");
-      grid.className = "rooms";
+      const grid = mk("div", { className: "rooms" });
       if (editing) {
         for (const r of list) {
-          const flat = document.createElement("div");
-          flat.className = "tl edit";
+          const flat = mk(
+            "div",
+            { className: "tl edit", tabIndex: 0 },
+            mk("span", { className: "circle light" }, haIcon(r.icon)),
+            mk("span", { className: "name", textContent: r.name }),
+            makeGripHandle("Drag to reorder"),
+          );
           flat.dataset.id = r.id;
-          flat.tabIndex = 0; // the arrow keys move a focused automation
-          flat.innerHTML = `<span class="circle light"><ha-icon></ha-icon></span><span class="name"></span><span class="handle"><ha-icon icon="mdi:drag"></ha-icon></span>`;
-          flat.querySelector("ha-icon").setAttribute("icon", r.icon);
-          flat.querySelector(".name").textContent = r.name;
           grid.append(flat);
         }
         this._autosSort = sortable(grid, () => [...grid.children], () => this._editing, (ids) => {
@@ -5946,16 +5806,12 @@
       } else {
         this._autosSort = null;
         for (const r of list) {
-          const tile = document.createElement("div");
-          tile.className = `tl${r.on ? " on" : ""}${r.off ? " unavailable" : ""}`;
-          tile.dataset.id = r.id;
-          tile.innerHTML = `<button type="button" class="circle light"><ha-icon></ha-icon></button><button type="button" class="name"></button>`;
-          tile.querySelector("ha-icon").setAttribute("icon", r.icon);
-          const disc = tile.querySelector(".light");
-          const openBtn = tile.querySelector(".name");
-          openBtn.textContent = r.name;
+          const disc = mk("button", { type: "button", className: "circle light" }, haIcon(r.icon));
+          const openBtn = mk("button", { type: "button", className: "name", textContent: r.name });
           openBtn.setAttribute("aria-label", `Open ${r.name}`);
           openBtn.addEventListener("click", (ev) => { ev.stopPropagation(); this._open("routine", r.id); });
+          const tile = mk("div", { className: `tl${r.on ? " on" : ""}${r.off ? " unavailable" : ""}` }, disc, openBtn);
+          tile.dataset.id = r.id;
           tile.addEventListener("click", (ev) => {
             if (ev.target.closest(".light")) return;
             ev.stopPropagation();
@@ -5973,11 +5829,11 @@
         }
       }
       // A heading like the Rooms one, with the tiles straight under it.
-      const head = document.createElement("div");
-      head.className = "head";
-      head.innerHTML = "<h2>Automations</h2>";
-      box.replaceChildren(head, grid);
-      if (focused) [...grid.children].find((row) => row.dataset.id === focused)?.focus();
+      const head = mk("div", { className: "head" }, mk("h2", { textContent: "Automations" }));
+      keepFocus(this, editing, ".autos .rooms", () => {
+        box.replaceChildren(head, grid);
+        return grid;
+      });
       this._mark();
     }
 
@@ -6125,6 +5981,8 @@
     };
   }
 
+  // ---- Light card, for any dashboard ---------------------------------------
+
   class ScenicZhaLightCard extends ScenicZhaCard {
     setConfig(config) {
       if (!config?.zone_id && !config?.entity) {
@@ -6155,30 +6013,21 @@
       return 6;
     }
 
-    async _build() {
-      if (!this._hass || !this._config) return;
-      const token = (this._token = {});
-      const setup = await loadSetup(this._hass, this._tries > 0).catch(() => null);
-      if (token !== this._token) return;
-      const zone = setup && findZone(setup, this._config);
-      if (!zone) {
-        const note = document.createElement("ha-card");
-        note.style.padding = "16px";
-        note.textContent = setup ? "Scenic-ZHA zone not found." : "Scenic-ZHA isn't set up.";
-        this.replaceChildren(note);
-        if (++this._tries < CARD_TRIES) {
-          this._retryTimer = setTimeout(() => {
-            if (token !== this._token) return;
-            this._token = null;
-            this._build();
-          }, CARD_RETRY_S * 1000);
-        }
-        return;
-      }
-      this._inner = document.createElement("scenic-zha-room");
-      this._inner.setConfig({ type: "custom:scenic-zha-room", zone_id: String(zone.zone_id) });
-      this._inner.hass = this._hass;
-      this.replaceChildren(this._inner);
+    _build() {
+      return retryLoad(this, (setup) => {
+        const zone = setup && findZone(setup, this._config);
+        if (!zone) return false;
+        this._inner = document.createElement("scenic-zha-room");
+        this._inner.setConfig({ type: "custom:scenic-zha-room", zone_id: String(zone.zone_id) });
+        this._inner.hass = this._hass;
+        this.replaceChildren(this._inner);
+        return true;
+      }, (setup) => {
+        this.replaceChildren(mk("ha-card", {
+          style: "padding: 16px;",
+          textContent: setup ? "Scenic-ZHA zone not found." : "Scenic-ZHA isn't set up.",
+        }));
+      });
     }
 
     static async getStubConfig(hass) {

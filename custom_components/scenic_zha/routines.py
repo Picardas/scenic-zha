@@ -30,6 +30,7 @@ from .const import (
     SERVICE_FIRE_ROUTINE_EVENT,
 )
 from .models import ZoneConfig
+from .zigbee import entity_area_id
 
 if TYPE_CHECKING:
     from .manager import ScenicZhaManager
@@ -119,24 +120,30 @@ def _script_raw_config(hass: HomeAssistant, entity_id: str) -> Mapping[str, Any]
     return raw_config if isinstance(raw_config, Mapping) else None
 
 
-def _helper_ids_in(node: object) -> Iterator[str]:
-    """Yield every helper entity id found directly or inside a template in a raw config."""
+def _iter_config_strings(node: object) -> Iterator[str]:
+    """Yield non-metadata string values from a nested automation or script config."""
     if isinstance(node, str):
-        if _HELPER_ID.fullmatch(node):
-            yield node
-        elif ("{{" in node or "{%" in node) and "." in node:
-            for match in _TEMPLATE_HELPER_ID.finditer(node):
-                yield match.group("quoted") or match.group("attr")
+        yield node
     elif isinstance(node, Mapping):
         for key, value in node.items():
-            # an action name such as "input_boolean.turn_on" is not a helper, but an old-style
-            # "action:" key holds the whole list of steps
+            # an action name such as "input_boolean.turn_on" is not a reference, but an
+            # old-style "action:" key holds the whole list of steps
             if key in ("action", "service", "alias", "description") and isinstance(value, str):
                 continue
-            yield from _helper_ids_in(value)
+            yield from _iter_config_strings(value)
     elif isinstance(node, Sequence) and not isinstance(node, bytes):
         for item in node:
-            yield from _helper_ids_in(item)
+            yield from _iter_config_strings(item)
+
+
+def _helper_ids_in(node: object) -> Iterator[str]:
+    """Yield every helper entity id found directly or inside a template in a raw config."""
+    for text in _iter_config_strings(node):
+        if _HELPER_ID.fullmatch(text):
+            yield text
+        elif ("{{" in text or "{%" in text) and "." in text:
+            for match in _TEMPLATE_HELPER_ID.finditer(text):
+                yield match.group("quoted") or match.group("attr")
 
 
 def _config_helper_order(raw_config: object) -> list[str]:
@@ -212,22 +219,10 @@ def _collect_config_refs(
     ref_devices: set[str],
 ) -> None:
     """Collect entity and device references from an automation's raw config."""
-    if isinstance(node, str):
+    for text in _iter_config_strings(node):
         _collect_str_refs(
-            node, lookup, entities, hass, ref_entities=ref_entities, ref_devices=ref_devices
+            text, lookup, entities, hass, ref_entities=ref_entities, ref_devices=ref_devices
         )
-    elif isinstance(node, Mapping):
-        for key, value in node.items():
-            if key in ("action", "service", "alias", "description") and isinstance(value, str):
-                continue
-            _collect_config_refs(
-                value, lookup, entities, hass, ref_entities=ref_entities, ref_devices=ref_devices
-            )
-    elif isinstance(node, Sequence) and not isinstance(node, bytes):
-        for item in node:
-            _collect_config_refs(
-                item, lookup, entities, hass, ref_entities=ref_entities, ref_devices=ref_devices
-            )
 
 
 @callback
@@ -332,20 +327,15 @@ def _resolve_automation_entity_id(entity: object, entities: er.EntityRegistry) -
     """Resolve current entity ID for an automation, returning None if removed or disabled."""
     unique_id = getattr(entity, "unique_id", None)
     if isinstance(unique_id, str) and unique_id:
-        current_id = entities.async_get_entity_id(AUTOMATION_DOMAIN, AUTOMATION_DOMAIN, unique_id)
-        if current_id is None:
-            return None
-        entry = entities.async_get(current_id)
-        if entry is not None and entry.disabled_by is not None:
-            return None
-        return current_id
-    entity_id = getattr(entity, "entity_id", None)
+        entity_id: object = entities.async_get_entity_id(
+            AUTOMATION_DOMAIN, AUTOMATION_DOMAIN, unique_id
+        )
+    else:
+        entity_id = getattr(entity, "entity_id", None)
     if not isinstance(entity_id, str) or not entity_id:
         return None
     entry = entities.async_get(entity_id)
-    if entry is not None and entry.disabled_by is not None:
-        return None
-    return entity_id
+    return None if entry is not None and entry.disabled_by is not None else entity_id
 
 
 def _select_to_zone_map(
@@ -482,17 +472,6 @@ class RoomAutomation:
     zone_ids: tuple[str, ...]
     light_entity_ids: tuple[str, ...]
     helpers: tuple[str, ...]
-
-
-def _entry_area_id(entry: er.RegistryEntry | None, devices: dr.DeviceRegistry) -> str | None:
-    """Return an entity's effective HA area id, falling back to its device's area."""
-    if entry is None:
-        return None
-    if entry.area_id is not None:
-        return entry.area_id
-    if entry.device_id is not None and (device := devices.async_get(entry.device_id)) is not None:
-        return device.area_id
-    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -706,7 +685,7 @@ def collect_dashboard_automations(
             rooms.append(RoomAutomation(entity_id, zone_ids, light_entity_ids, helpers))
             continue
         if not direct_zones and not matched_lamps and not ref_lights and not ref_scenes:
-            area_id = _entry_area_id(entry, devices)
+            area_id = entity_area_id(entry.entity_id, entities, devices)
             if area_id is not None and (area_zones := lookup.area_to_zones.get(area_id)):
                 rooms.append(RoomAutomation(entity_id, tuple(area_zones), (), helpers))
                 continue

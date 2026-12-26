@@ -13,20 +13,6 @@ from typing import Any, Protocol
 # or when a Remove All Scenes is sent to it
 SCENE_GROUP = 0x0000
 DEFAULT_EFFECT_SPEED = 0.5  # Hue Bridge midpoint speed (~0x80 on 0xFC03)
-DYNAMIC_SPEED_STEPS: tuple[float, ...] = (
-    0.3730158,  # step 1
-    0.4365079,  # step 2
-    0.4841269,  # step 3
-    0.5,  # step 4
-    0.5396825,  # step 5
-    0.563492,  # step 6
-    0.6031746,  # step 7
-    0.6269841,  # step 8 (Hue default)
-    0.7301587,  # step 9
-    0.7539682,  # step 10
-    0.8174603,  # step 11
-    0.8809523,  # step 12
-)
 _MIN_MIREDS = 50
 _MAX_MIREDS = 1000
 _MIN_PALETTE_STOPS = 1
@@ -427,6 +413,11 @@ class EffectScene:
         )
 
 
+def _sparse_dict(**items: object) -> dict[str, Any]:
+    """Return a dict containing only entries whose value is not None."""
+    return {key: value for key, value in items.items() if value is not None}
+
+
 @dataclass(frozen=True, slots=True)
 class EffectSettings:
     """
@@ -447,28 +438,17 @@ class EffectSettings:
 
     def is_default(self) -> bool:
         """Return whether every field matches the effect default."""
-        return (
-            self.speed is None
-            and self.brightness is None
-            and self.xy is None
-            and self.mireds is None
-            and self.name is None
-        )
+        return not self.to_dict()
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON serializable dict containing only non-default overrides."""
-        data: dict[str, Any] = {}
-        if self.speed is not None:
-            data["speed"] = self.speed
-        if self.brightness is not None:
-            data["brightness"] = self.brightness
-        if self.xy is not None:
-            data["xy"] = [self.xy[0], self.xy[1]]
-        if self.mireds is not None:
-            data["mireds"] = self.mireds
-        if self.name is not None:
-            data["name"] = self.name
-        return data
+        return _sparse_dict(
+            speed=self.speed,
+            brightness=self.brightness,
+            xy=None if self.xy is None else [self.xy[0], self.xy[1]],
+            mireds=self.mireds,
+            name=self.name,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -491,15 +471,14 @@ class PaletteSettings:
 
     def is_default(self) -> bool:
         """Return whether every field matches the palette default."""
-        return self.colors is None and self.speed is None and not self.has_ct and self.name is None
+        return not self.to_dict()
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON serializable dict containing only non-default overrides."""
-        data: dict[str, Any] = {}
-        if self.colors is not None:
-            data["colors"] = [asdict(color) for color in self.colors]
-        if self.speed is not None:
-            data["speed"] = self.speed
+        data = _sparse_dict(
+            colors=None if self.colors is None else [asdict(color) for color in self.colors],
+            speed=self.speed,
+        )
         if self.has_ct:
             data["color_temperature"] = (
                 None if self.color_temperature is None else asdict(self.color_temperature)
@@ -529,28 +508,17 @@ class StandardSceneSettings:
 
     def is_default(self) -> bool:
         """Return whether every field matches the standard scene default."""
-        return (
-            self.brightness is None
-            and self.mireds is None
-            and self.xy is None
-            and not self.clear_xy
-            and self.name is None
-        )
+        return not self.to_dict()
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON serializable dict containing only non-default overrides."""
-        data: dict[str, Any] = {}
-        if self.brightness is not None:
-            data["brightness"] = self.brightness
-        if self.mireds is not None:
-            data["mireds"] = self.mireds
-        if self.xy is not None:
-            data["xy"] = [self.xy[0], self.xy[1]]
-        if self.clear_xy:
-            data["clear_xy"] = True
-        if self.name is not None:
-            data["name"] = self.name
-        return data
+        return _sparse_dict(
+            brightness=self.brightness,
+            mireds=self.mireds,
+            xy=None if self.xy is None else [self.xy[0], self.xy[1]],
+            clear_xy=True if self.clear_xy else None,
+            name=self.name,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -569,18 +537,15 @@ class SmartSceneSettings:
 
     def is_default(self) -> bool:
         """Return whether every field matches the smart scene default."""
-        return self.slots is None and self.transition is None and self.name is None
+        return not self.to_dict()
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON serializable dict containing only non-default overrides."""
-        data: dict[str, Any] = {}
-        if self.slots is not None:
-            data["slots"] = [slot.to_dict() for slot in self.slots]
-        if self.transition is not None:
-            data["transition"] = self.transition
-        if self.name is not None:
-            data["name"] = self.name
-        return data
+        return _sparse_dict(
+            slots=None if self.slots is None else [slot.to_dict() for slot in self.slots],
+            transition=self.transition,
+            name=self.name,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1232,6 +1197,14 @@ class Lamp:
     min_mireds: int | None = None
     zll: bool = False
     wide_gamut: bool = False
+
+    def clamp_mireds(self, mireds: int) -> int:
+        """Return `mireds` clamped to this lamp's reported colour temperature bounds."""
+        if self.max_mireds is not None:
+            mireds = min(mireds, self.max_mireds)
+        if self.min_mireds is not None:
+            mireds = max(mireds, self.min_mireds)
+        return mireds
 
 
 @dataclass(slots=True)

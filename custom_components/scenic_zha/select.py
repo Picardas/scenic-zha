@@ -40,17 +40,12 @@ from .models import SceneKind, ZoneConfig
 
 PARALLEL_UPDATES = 0
 
-# the option the zone showed before it was cleared or another scene started
 ATTR_PREVIOUS_OPTION = "previous_option"
-# display name of the active scene even when it is not offered in the select's options
+# set even when the active scene is not offered in the select's options
 ATTR_ACTIVE_SCENE = "active_scene"
-# the current schedule scene when a smart scene is active on the zone
 ATTR_SMART_SCENE_SLOT = "smart_scene_slot"
-# the zone's group or single light entity id
 ATTR_LIGHT_ENTITY_ID = "light_entity_id"
-# mapping of scene key to Home Assistant scene entity id for the zone
 ATTR_SCENE_ENTITIES = "scene_entities"
-# mapping of scene display name to Home Assistant scene entity id for the zone
 ATTR_SCENE_ENTITIES_BY_NAME = "scene_entities_by_name"
 
 

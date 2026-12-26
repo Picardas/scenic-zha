@@ -350,9 +350,11 @@ actions:
                     - condition: template
                       value_template: "{{ currently_on | length > 0 }}"
                   then:
-                    - variables:
+                    - &capture_prev_lights
+                      variables:
                         prev_lights: "{{ currently_on | map('state_attr', 'light_entity_id') | list }}"
-                    - action: light.turn_off
+                    - &fade_prev_lights
+                      action: light.turn_off
                       continue_on_error: true
                       target:
                         entity_id: "{{ prev_lights }}"
@@ -362,14 +364,8 @@ actions:
                 - condition: template
                   value_template: "{{ currently_on | length > 0 and not (away_zones_list | length == 1 and currently_on | length == 1) }}"
               sequence:
-                - variables:
-                    prev_lights: "{{ currently_on | map('state_attr', 'light_entity_id') | list }}"
-                - action: light.turn_off
-                  continue_on_error: true
-                  target:
-                    entity_id: "{{ prev_lights }}"
-                  data:
-                    transition: 2
+                - *capture_prev_lights
+                - *fade_prev_lights
         - if:
             - condition: template
               value_template: "{{ states(presence_entity) | int(1) >= 1 }}"

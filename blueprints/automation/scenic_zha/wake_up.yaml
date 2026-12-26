@@ -333,14 +333,16 @@ actions:
             - condition: template
               value_template: "{{ active | length == 0 }}"
           then:
-            - event: scenic_zha_routine
+            - &wake_up_cancelled_event
+              event: scenic_zha_routine
               event_data:
                 routine: wake_up
                 phase: cancelled
                 reason: "{{ reason }}"
                 source: "{{ this.entity_id }}"
                 zones: "{{ eligible }}"
-            - if:
+            - &fire_end_cancelled
+              if:
                 - condition: template
                   value_template: "{{ end_event_name != '' }}"
               then:
@@ -379,26 +381,8 @@ actions:
       - condition: template
         value_template: "{{ active | length == 0 }}"
     then:
-      - event: scenic_zha_routine
-        event_data:
-          routine: wake_up
-          phase: cancelled
-          reason: "{{ reason }}"
-          source: "{{ this.entity_id }}"
-          zones: "{{ eligible }}"
-      - if:
-          - condition: template
-            value_template: "{{ end_event_name != '' }}"
-        then:
-          - action: scenic_zha.fire_routine_event
-            continue_on_error: true
-            data:
-              event_type: "{{ end_event_name }}"
-              event_data:
-                source: "{{ this.entity_id }}"
-                automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
-                phase: ended
-                reason: cancelled
+      - *wake_up_cancelled_event
+      - *fire_end_cancelled
       - stop: Wake-up cancelled during finish step
   - event: scenic_zha_routine
     event_data:

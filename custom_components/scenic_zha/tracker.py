@@ -567,7 +567,7 @@ def _static_color(lamp: Lamp, content: StaticSceneContent) -> ExpectedColor | No
         return ExpectedColor(xy=content.xy)
     if content.mireds is not None:
         if lamp.max_mireds is not None:
-            return ExpectedColor(mireds=_clamped_mireds(lamp, content.mireds))
+            return ExpectedColor(mireds=lamp.clamp_mireds(content.mireds))
         if lamp.kind in (LampKind.DYNAMIC, LampKind.COLOR):
             return ExpectedColor(xy=planckian_xy(content.mireds))
     return None
@@ -579,22 +579,13 @@ def _target_color(lamp: Lamp, target: LampTarget) -> ExpectedColor | None:
         return ExpectedColor(xy=target.xy)
     if lamp.kind is LampKind.COLOR_TEMP:
         mireds = (
-            _clamped_mireds(lamp, target.mirek)
+            lamp.clamp_mireds(target.mirek)
             if target.mirek
             else nearest_planckian_mireds(target.xy, lamp.min_mireds, lamp.max_mireds)
         )
         return ExpectedColor(mireds=mireds)
     # plain and on/off lamps report no colour
     return None
-
-
-def _clamped_mireds(lamp: Lamp, mireds: int) -> int:
-    """Return the colour temperature a lamp shows when set to one, within its range."""
-    if lamp.max_mireds is not None:
-        mireds = min(mireds, lamp.max_mireds)
-    if lamp.min_mireds is not None:
-        mireds = max(mireds, lamp.min_mireds)
-    return mireds
 
 
 def fade_poll_offsets(transition: float) -> list[float]:

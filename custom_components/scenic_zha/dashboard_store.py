@@ -211,7 +211,7 @@ def _resolve_scene_images_dir(www_root: Path, rel_path: str) -> Path | None:
     return target
 
 
-def scan_scene_images(www_root: Path, rel_path: str) -> tuple[int | None, dict[str, str]]:
+def scan_scene_images(www_root: Path, rel_path: str) -> dict[str, str]:
     """
     Scan `www_root / rel_path` for `<scene_key>.<ext>` images (executor thread only).
 
@@ -219,10 +219,9 @@ def scan_scene_images(www_root: Path, rel_path: str) -> tuple[int | None, dict[s
     ignores `*_original.*` and hidden files, and rejects symlinks escaping `www_root`.
     """
     if (target := _resolve_scene_images_dir(www_root, rel_path)) is None:
-        return None, {}
+        return {}
     try:
         root = www_root.resolve()
-        dir_mtime = target.stat().st_mtime_ns
         best: dict[str, tuple[tuple[int, bool, str], str]] = {}
         url_dir = quote(rel_path, safe="/")
         with os.scandir(target) as entries:
@@ -253,5 +252,5 @@ def scan_scene_images(www_root: Path, rel_path: str) -> tuple[int | None, dict[s
                         f"/local/{url_dir}/{quote(entry.name)}?v={mtime_ns:x}",
                     )
     except OSError:
-        return None, {}
-    return dir_mtime, {stem: url for stem, (_, url) in best.items()}
+        return {}
+    return {stem: url for stem, (_, url) in best.items()}

@@ -6,7 +6,6 @@ from collections.abc import Iterable
 import math
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.components.lovelace.const import LOVELACE_DATA
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigEntryState,
@@ -14,7 +13,7 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlow,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import (
     BooleanSelector,
@@ -43,6 +42,7 @@ from .const import (
     DOMAIN,
     LEGACY_DOMAIN,
 )
+from .dashboard import async_dashboard_path
 from .dashboard_store import normalize_scene_images_path
 from .engine import CORRECTION_PIVOT
 from .models import DEFAULT_ZONE_SCENES, Lamp, ZoneConfig
@@ -60,21 +60,6 @@ CONF_SCENES = "scenes"
 CONF_WARMEST_WHITE = "warmest_white"
 
 MIN_CLUSTER_LIGHTS = 2
-DASHBOARD_STRATEGY = "custom:scenic-zha"
-
-
-async def _async_dashboard_exists(hass: HomeAssistant) -> bool:
-    """Return whether a storage dashboard uses the Scenic-ZHA strategy."""
-    if (lovelace := hass.data.get(LOVELACE_DATA)) is None:
-        return False
-    for dashboard in lovelace.dashboards.values():
-        try:
-            config = await dashboard.async_load(force=False)
-        except HomeAssistantError:  # no config yet, or a broken YAML dashboard
-            continue
-        if config.get("strategy", {}).get("type") == DASHBOARD_STRATEGY:
-            return True
-    return False
 
 
 class ScenicZhaConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -198,7 +183,7 @@ class ScenicZhaOptionsFlow(OptionsFlow):
         if (manager := self._loaded_manager()) is None:
             return self.async_abort(reason="not_loaded")
         menu = ["default_scenes", "matched_lights", "light_correction", "home_assistant"]
-        if manager.dashboard_added and not await _async_dashboard_exists(self.hass):
+        if manager.dashboard_added and await async_dashboard_path(self.hass) is None:
             menu.append("add_dashboard")
         return self.async_show_menu(step_id="init", menu_options=menu)
 
