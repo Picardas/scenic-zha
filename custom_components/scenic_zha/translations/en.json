@@ -30,6 +30,7 @@
           "edit_default_scenes": "Edit Default Scenes",
           "reset_room": "Reset a Room",
           "reset_default_scenes": "Reset to App Defaults",
+          "reset_builtin_overrides": "Reset Built-in Scene Overrides",
           "init": "Back"
         }
       },
@@ -59,6 +60,13 @@
         "menu_options": {
           "confirm_reset_default_scenes": "Reset",
           "default_scenes": "Cancel"
+        }
+      },
+      "reset_builtin_overrides": {
+        "title": "Reset Built-in Scene Overrides",
+        "description": "Select the global built-in scene overrides to restore to their built-in defaults. Rooms with their own custom override keep it.",
+        "data": {
+          "scenes": "Built-in Scene Overrides"
         }
       },
       "matched_lights": {

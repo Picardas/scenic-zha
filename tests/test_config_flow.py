@@ -32,6 +32,8 @@ from custom_components.scenic_zha.models import (
     DEFAULT_ZONE_SCENES,
     Lamp,
     LampKind,
+    SmartSceneSettings,
+    StandardSceneSettings,
     ZoneConfig,
 )
 
@@ -385,6 +387,55 @@ async def test_home_assistant_options(hass: HomeAssistant, loaded: MockConfigEnt
     assert CONF_REDIRECT_OVERVIEW_LIGHTS not in loaded.options
     assert CONF_AUTOMATIONS_LABEL not in loaded.options
     assert CONF_SCENE_IMAGES_PATH not in loaded.options
+
+
+async def test_default_scenes_reset_builtin_overrides(
+    hass: HomeAssistant, loaded: MockConfigEntry
+) -> None:
+    """Reset Built-in Scene Overrides appears only when global overrides exist and resets chosen."""
+    manager = loaded.runtime_data
+    # Hidden when no global overrides exist.
+    result = await _menu(hass, loaded, "default_scenes")
+    assert "reset_builtin_overrides" not in result["menu_options"]
+
+    await manager.async_save_builtin_scene("relax", StandardSceneSettings(brightness=42.0))
+    await manager.async_save_builtin_scene("natural_light", SmartSceneSettings(transition=120))
+    assert manager.global_builtin_override_keys() == ["natural_light", "relax"]
+
+    result = await _menu(hass, loaded, "default_scenes")
+    assert result["menu_options"] == [
+        "edit_default_scenes",
+        "reset_room",
+        "reset_default_scenes",
+        "reset_builtin_overrides",
+        "init",
+    ]
+    result = await _flow_steps(result, hass, {"next_step_id": "reset_builtin_overrides"})
+    assert result["step_id"] == "reset_builtin_overrides"
+    assert get_schema_suggested_value(result["data_schema"].schema, "scenes") == [
+        "natural_light",
+        "relax",
+    ]
+
+    # Reset only natural_light; relax stays overridden and the menu item stays visible.
+    result = await _flow_steps(result, hass, {"scenes": ["natural_light"]})
+    assert result["step_id"] == "default_scenes"
+    assert "reset_builtin_overrides" in result["menu_options"]
+    assert manager.global_builtin_override_keys() == ["relax"]
+    assert manager.resolve_smart_schedule("natural_light", None).transition == 60
+    assert manager.zone_standard_scene(None, STANDARD_SCENES["relax"])[0].brightness == 42.0
+
+    # Reset the remaining override; menu item disappears again.
+    result = await _flow_steps(
+        result, hass, {"next_step_id": "reset_builtin_overrides"}, {"scenes": ["relax"]}
+    )
+    assert result["step_id"] == "default_scenes"
+    assert "reset_builtin_overrides" not in result["menu_options"]
+    assert manager.global_builtin_override_keys() == []
+    assert (
+        manager.zone_standard_scene(None, STANDARD_SCENES["relax"])[0].brightness
+        == STANDARD_SCENES["relax"].brightness
+    )
 
 
 async def _menu(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> dict:

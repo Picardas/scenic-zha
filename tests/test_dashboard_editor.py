@@ -39,13 +39,15 @@ from pytest_homeassistant.typing import WebSocketGenerator
 
 from custom_components.scenic_zha.builtin import (
     BUILTIN_EFFECT_KEYS,
+    BUILTIN_EFFECT_SCENES,
     CT_SUPPORTED_EFFECTS,
     EFFECT_CATEGORIES,
     HUE_EFFECTS,
     PALETTE_CATEGORIES,
+    SMART_SCENES,
     STANDARD_SCENES,
 )
-from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN
+from custom_components.scenic_zha.const import CONF_DEFAULT_SCENES, CONF_ZONES, DOMAIN
 from custom_components.scenic_zha.dashboard import (
     ERR_INVALID,
     ERR_NAME_TAKEN,
@@ -57,9 +59,13 @@ from custom_components.scenic_zha.dashboard import (
     _zone_ct_bounds,
 )
 from custom_components.scenic_zha.engine import CAPTURED_SCENE_IDS, TransportError
+from custom_components.scenic_zha.library import zone_stored_scene_ids
+from custom_components.scenic_zha.manager import STORE_KEY_BUILTIN_OVERRIDES
 from custom_components.scenic_zha.models import (
     DEFAULT_EFFECT_SPEED,
+    DEFAULT_ZONE_SCENES,
     SMART_SCENE_KEYS,
+    BuiltinSceneOverrides,
     CapturedScene,
     ColorTemperature,
     Lamp,
@@ -2071,3 +2077,272 @@ async def test_palette_color_temperature_and_wide_kelvin_bounds(
     effect_scenes = [sc for sc in filtered["scenes"] if sc["kind"] == "effect"]
     assert effect_scenes
     assert all(sc["base"] in CT_SUPPORTED_EFFECTS for sc in effect_scenes)
+
+
+async def test_reset_and_first_add_follow_default_scenes_order(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    ws_clients: dict[str, Any],
+) -> None:
+    """First add and reset rebuild dashboard layout from default_zone_scenes() order."""
+    admin = ws_clients["admin"]
+    manager = loaded.runtime_data
+    zone = manager.zones[ZONE_ID]
+
+    # Seed the room with default scenes and no layout, then append resplendent.
+    await _ok(admin, "set_zone_scenes", zone_id=ZONE_ID, scenes=list(DEFAULT_ZONE_SCENES))
+    manager.set_dashboard_layout(ZONE_ID, None)
+    await _ok(
+        admin,
+        "set_zone_scenes",
+        zone_id=ZONE_ID,
+        scenes=[*DEFAULT_ZONE_SCENES, "resplendent"],
+    )
+    order = manager.dashboard_layouts[ZONE_ID]["order"]
+    assert order == [*DEFAULT_ZONE_SCENES, "resplendent"]
+    assert order.index("cool_bright") == 1
+
+    # Custom default order with a kept saved scene appended after defaults.
+    custom_defaults = ["energize", "cool_bright", "natural_light", "relax"]
+    hass.config_entries.async_update_entry(
+        loaded, options={**loaded.options, CONF_DEFAULT_SCENES: custom_defaults}
+    )
+    zone.captured_scenes.append(
+        CapturedScene(key="captured:keep", name="Keep Me", scene_id=1, lamps={})
+    )
+    await manager.async_reset_zone_scenes(ZONE_ID)
+    assert manager.dashboard_layouts[ZONE_ID] == {
+        "order": [*custom_defaults, "captured:keep"],
+    }
+
+    # Empty defaults with no saved scenes clears the stored layout.
+    zone.captured_scenes.clear()
+    hass.config_entries.async_update_entry(
+        loaded, options={**loaded.options, CONF_DEFAULT_SCENES: []}
+    )
+    await manager.async_reset_zone_scenes(ZONE_ID)
+    assert ZONE_ID not in manager.dashboard_layouts
+
+
+async def test_global_builtin_overrides_standard_three_tier_inheritance(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    ws_clients: dict[str, Any],
+) -> None:
+    """Global standard overrides apply across rooms, support 3-tier diffing, and reset cleanly."""
+    admin = ws_clients["admin"]
+    manager = loaded.runtime_data
+    zone1 = manager.zones[ZONE_ID]
+    zone2 = ZoneConfig(
+        group_id=GROUP + 1,
+        entity_id="light.second_group",
+        standard_scenes=["relax"],
+    )
+    manager.zones[zone2.zone_id] = zone2
+
+    # Global rename is rejected.
+    assert (
+        await _code(
+            admin,
+            "save_zone_scene",
+            zone_id=ZONE_ID,
+            scene_key="relax",
+            scope="global",
+            name="My Relax",
+            brightness=40,
+        )
+        == ERR_INVALID
+    )
+
+    # Global save for standard scene invalidates cache across rooms and marks library + rooms.
+    manager._cache.set_stored(
+        lamp(1).ieee, zone1.scene_group, STANDARD_SCENES["relax"].scene_id, None
+    )
+    await _ok(
+        admin,
+        "save_zone_scene",
+        zone_id=ZONE_ID,
+        scene_key="relax",
+        scope="global",
+        brightness=40,
+        kelvin=2400,
+    )
+    raw_relax = STANDARD_SCENES["relax"]
+    assert manager.zone_standard_scene(zone1, raw_relax)[0].brightness == 40.0
+    assert manager.zone_standard_scene(zone2, raw_relax)[0].brightness == 40.0
+    assert manager.has_global_scene_override("relax")
+    lib = {s["key"]: s for s in (await _ok(admin, "library"))["scenes"]}
+    assert lib["relax"]["global_customized"] is True
+    assert "customized" not in lib["relax"]
+
+    # Room override wins; reverting to raw built-in brightness stores an explicit room override.
+    await _ok(
+        admin,
+        "save_zone_scene",
+        zone_id=ZONE_ID,
+        scene_key="relax",
+        scope="zone",
+        brightness=round(raw_relax.brightness),
+        name="Sofa Relax",
+    )
+    assert zone1.standard_settings["relax"].brightness == float(round(raw_relax.brightness))
+    assert manager.zone_standard_scene(zone1, raw_relax)[0].brightness == float(
+        round(raw_relax.brightness)
+    )
+    assert manager.zone_standard_scene(zone2, raw_relax)[0].brightness == 40.0
+
+    # Room 2 gets its own exception too.
+    await _ok(
+        admin,
+        "save_zone_scene",
+        zone_id=zone2.zone_id,
+        scene_key="relax",
+        scope="zone",
+        brightness=80,
+    )
+
+    # Saving global from zone1 strips its non-name override (keeping name) while keeping zone2's.
+    await _ok(
+        admin,
+        "save_zone_scene",
+        zone_id=ZONE_ID,
+        scene_key="relax",
+        scope="global",
+        brightness=33,
+    )
+    assert zone1.standard_settings["relax"].name == "Sofa Relax"
+    assert zone1.standard_settings["relax"].brightness is None
+    assert manager.zone_standard_scene(zone1, raw_relax)[0].brightness == 33.0
+    assert manager.zone_standard_scene(zone2, raw_relax)[0].brightness == 80.0
+
+    # Resetting zone2 falls back to global (33), not raw built-in.
+    await _ok(
+        admin,
+        "save_zone_scene",
+        zone_id=zone2.zone_id,
+        scene_key="relax",
+        scope="zone",
+        reset=True,
+    )
+    assert "relax" not in zone2.standard_settings
+    assert manager.zone_standard_scene(zone2, raw_relax)[0].brightness == 33.0
+
+    # Resetting global restores raw built-in (keeping zone1's name-only override).
+    await _ok(
+        admin, "save_zone_scene", zone_id=ZONE_ID, scene_key="relax", scope="global", reset=True
+    )
+    assert not manager.has_global_scene_override("relax")
+    assert manager.zone_standard_scene(zone2, raw_relax)[0].brightness == raw_relax.brightness
+    assert zone1.standard_settings["relax"].name == "Sofa Relax"
+
+
+async def test_global_builtin_overrides_smart_effect_palette_and_storage(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    ws_clients: dict[str, Any],
+) -> None:
+    """Global smart, effect, and palette overrides refresh live, persist, and strip names."""
+    admin = ws_clients["admin"]
+    manager = loaded.runtime_data
+    zone2 = ZoneConfig(
+        group_id=GROUP + 1,
+        entity_id="light.second_group",
+        smart_scenes=["natural_light"],
+        effects=["candle"],
+        palettes=["savanna_sunset"],
+    )
+    manager.zones[zone2.zone_id] = zone2
+
+    await _ok(
+        admin,
+        "save_zone_scene",
+        zone_id=ZONE_ID,
+        scene_key="natural_light",
+        scope="global",
+        transition=180,
+    )
+    assert manager.resolve_smart_schedule("natural_light", None).transition == 180
+    assert manager.resolve_smart_schedule("natural_light", zone2).transition == 180
+    assert (
+        manager.resolve_smart_schedule("natural_light", None).slots
+        == SMART_SCENES["natural_light"].slots
+    )
+
+    await _ok(
+        admin,
+        "save_zone_scene",
+        zone_id=ZONE_ID,
+        scene_key="savanna_sunset",
+        scope="global",
+        speed=0.75,
+    )
+    assert manager.zone_palette(zone2, manager.palettes["savanna_sunset"]).speed == 0.75
+
+    manager._ensure_record(zone2.zone_id).active_key = "candle"
+    manager._ensure_record(zone2.zone_id).active_kind = SceneKind.EFFECT
+    with patch.object(manager, "_async_apply_updated_effect_locked") as reapply:
+        await _ok(
+            admin,
+            "save_zone_scene",
+            zone_id=ZONE_ID,
+            scene_key="candle",
+            scope="global",
+            speed=0.25,
+            apply=False,
+        )
+    reapply.assert_awaited()
+    assert manager.zone_effect(zone2, BUILTIN_EFFECT_SCENES["candle"]).speed == 0.25
+
+    # Round-trip serialization strips any name and skips malformed entries.
+    saved = manager._data_to_save()
+    assert set(saved[STORE_KEY_BUILTIN_OVERRIDES]) == {"smart_scenes", "effects", "palettes"}
+    raw_store = {
+        **saved[STORE_KEY_BUILTIN_OVERRIDES],
+        "standard_scenes": {
+            "relax": {"name": "Forbidden Global Name"},
+            "bogus": {"brightness": 10},
+        },
+    }
+    parsed = BuiltinSceneOverrides.from_dict(raw_store)
+    assert "relax" not in parsed.standard_scenes
+    assert "bogus" not in parsed.standard_scenes
+    assert parsed.smart_scenes["natural_light"].transition == 180
+    assert parsed.effects["candle"].speed == 0.25
+    assert parsed.palettes["savanna_sunset"].speed == 0.75
+
+    # Reset all three remaining global overrides.
+    await manager.async_reset_builtin_scenes(["natural_light", "savanna_sunset", "candle"])
+    assert STORE_KEY_BUILTIN_OVERRIDES not in manager._data_to_save()
+    assert manager.global_builtin_override_keys() == []
+
+
+async def test_global_smart_override_protects_palette_and_stored_ids(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    ws_clients: dict[str, Any],
+) -> None:
+    """Global smart scene overrides protect referenced custom palettes and keep ZCL scene ids."""
+    admin = ws_clients["admin"]
+    manager = loaded.runtime_data
+    zone = manager.zones[ZONE_ID]
+    zone.standard_scenes = []
+    zone.smart_scenes = ["natural_light"]
+    await _ok(
+        admin,
+        "save_zone_scene",
+        zone_id=ZONE_ID,
+        scene_key="natural_light",
+        scope="global",
+        slots=[
+            {"kind": "time", "scene_key": "custom:a", "hour": 8, "minute": 0},
+            {"kind": "sunset", "scene_key": "cool_bright", "offset_minutes": 0},
+        ],
+    )
+    assert manager.is_scene_in_smart_schedules("custom:a") is True
+    assert STANDARD_SCENES["cool_bright"].scene_id in zone_stored_scene_ids(
+        zone, manager.custom_smart_scenes, manager.global_smart_settings
+    )
+    assert (
+        await _code(admin, "delete_palette", zone_id=ZONE_ID, palette_id="custom:a")
+        == "scene_in_use"
+    )

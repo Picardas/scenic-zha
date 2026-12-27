@@ -19,6 +19,7 @@ from .models import (
     DEFAULT_SMART_TRANSITION,
     MAX_NAME_LENGTH,
     SMART_SCENE_KEYS,
+    BuiltinSceneOverrides,
     EffectScene,
     EffectSettings,
     LampScene,
@@ -92,6 +93,23 @@ def builtin_settings_map(
     return None
 
 
+def builtin_override_map(
+    overrides: BuiltinSceneOverrides,
+    key: str,
+    palettes: Mapping[str, Palette],
+) -> tuple[SceneAttr, dict[str, Any]] | None:
+    """Return `(attr, settings_map)` for a built-in scene key in `overrides`, else None."""
+    if key in SMART_SCENES:
+        return "smart_scenes", overrides.smart_scenes
+    if key in STANDARD_SCENES:
+        return "standard_scenes", overrides.standard_scenes
+    if key in BUILTIN_EFFECT_SCENES:
+        return "effects", overrides.effects
+    if (palette := palettes.get(key)) is not None and palette.source is PaletteSource.BUILTIN:
+        return "palettes", overrides.palettes
+    return None
+
+
 def drop_zone_attr_key(zone: ZoneConfig, key: str, attr: SceneAttr | None) -> bool:
     """Remove `key` from `zone.<attr>` and any matching per-zone settings; return if changed."""
     if attr is None:
@@ -110,18 +128,22 @@ def drop_zone_attr_key(zone: ZoneConfig, key: str, attr: SceneAttr | None) -> bo
 def zone_stored_scene_ids(
     zone: ZoneConfig,
     custom_smart_scenes: Mapping[str, SmartSceneSchedule] | None = None,
+    global_smart_settings: Mapping[str, SmartSceneSettings] | None = None,
 ) -> set[int]:
     """Return the ZCL scene ids of the standard and saved scenes a zone stores in its lamps."""
     custom = custom_smart_scenes or {}
+    global_smart = global_smart_settings or {}
     smart_standard_ids: set[int] = set()
     for smart_key in zone.smart_scenes:
         override = zone.smart_scene_settings.get(smart_key)
+        global_override = global_smart.get(smart_key)
         schedule = custom.get(smart_key, SMART_SCENES.get(smart_key))
-        slots = (
-            override.slots
-            if override is not None and override.slots is not None
-            else (schedule.slots if schedule is not None else ())
-        )
+        if override is not None and override.slots is not None:
+            slots = override.slots
+        elif global_override is not None and global_override.slots is not None:
+            slots = global_override.slots
+        else:
+            slots = schedule.slots if schedule is not None else ()
         smart_standard_ids.update(
             STANDARD_SCENES[slot.scene_key].scene_id
             for slot in slots

@@ -67,13 +67,37 @@ def _parse_zone_entity_orders(
     return parsed
 
 
-def parse_zone_automation_orders(
-    raw: object, valid_zone_ids: Collection[str]
-) -> dict[str, list[str]]:
-    """Parse stored per-zone automation orders, pruning deleted zones and empty lists."""
-    return _parse_zone_entity_orders(
-        raw, "zone_automation_orders", valid_zone_ids, sanitize_automation_order
-    )
+def parse_automation_order(raw: object) -> list[str]:
+    """Parse stored shared automation order, migrating legacy `zone_automation_orders`."""
+    if not isinstance(raw, dict):
+        return []
+    if cleaned := sanitize_automation_order(raw.get("automation_order")):
+        return cleaned
+    legacy = raw.get("zone_automation_orders")
+    if isinstance(legacy, dict):
+        flattened: list[object] = []
+        for value in legacy.values():
+            if isinstance(value, list):
+                flattened.extend(value)
+        return sanitize_automation_order(flattened)
+    return []
+
+
+def merge_automation_order(
+    current: Collection[str],
+    subset: Collection[str],
+    baseline: Collection[str] = (),
+) -> list[str]:
+    """Merge a reordered room slice into the shared order without demoting unseen items."""
+    cleaned = sanitize_automation_order(list(subset))
+    if not cleaned:
+        return []
+    seeded = list(dict.fromkeys([*current, *baseline, *cleaned]))
+    subset_set = set(cleaned)
+    replacement = iter(cleaned)
+    return [next(replacement) if eid in subset_set else eid for eid in seeded][
+        :MAX_AUTOMATION_ORDER
+    ]
 
 
 def parse_zone_accessory_orders(

@@ -27,11 +27,11 @@ from .dashboard_store import (
     drop_from_layout,
     is_accessory_entity_id,
     is_routine_entity_id,
+    merge_automation_order,
+    parse_automation_order,
     parse_dashboard_store,
     parse_zone_accessory_orders,
-    parse_zone_automation_orders,
     sanitize_accessory_order,
-    sanitize_automation_order,
     scan_scene_images,
 )
 from .models import ZoneConfig
@@ -70,9 +70,7 @@ class DashboardState:
         self.added, self.layouts, self.room_order = parse_dashboard_store(
             raw_dashboard, valid_zone_ids
         )
-        self.zone_automation_orders: dict[str, list[str]] = parse_zone_automation_orders(
-            raw_dashboard, valid_zone_ids
-        )
+        self.automation_order: list[str] = parse_automation_order(raw_dashboard)
         self.zone_accessory_orders: dict[str, list[str]] = parse_zone_accessory_orders(
             raw_dashboard, valid_zone_ids
         )
@@ -106,14 +104,17 @@ class DashboardState:
         return True
 
     @callback
-    def set_layout(self, zone_id: str, layout: dict[str, list[str]] | None) -> None:
+    def set_layout(
+        self, zone_id: str, layout: dict[str, list[str]] | None, *, notify: bool = True
+    ) -> None:
         """Store a zone's dashboard scene layout, or reset it to defaults with None."""
         if layout is None:
             self.layouts.pop(zone_id, None)
         else:
             self.layouts[zone_id] = layout
         self._schedule_save()
-        self.notify()
+        if notify:
+            self.notify()
 
     @callback
     def append_layout_key(self, zone_id: str, key: str, default_order: Sequence[str]) -> None:
@@ -137,12 +138,6 @@ class DashboardState:
         return True
 
     @callback
-    def pop_layout(self, zone_id: str) -> None:
-        """Delete a zone's stored layout if present and schedule a save."""
-        if self.layouts.pop(zone_id, None) is not None:
-            self._schedule_save()
-
-    @callback
     def set_room_order(self, order: Sequence[str]) -> None:
         """Store the shared room order and notify subscribers."""
         self.room_order = list(dict.fromkeys(order))
@@ -150,13 +145,9 @@ class DashboardState:
         self.notify()
 
     @callback
-    def set_zone_automation_order(self, zone_id: str, order: Sequence[str]) -> None:
-        """Store a room's automation order, or clear it when empty."""
-        cleaned = sanitize_automation_order(list(order))
-        if cleaned:
-            self.zone_automation_orders[zone_id] = cleaned
-        else:
-            self.zone_automation_orders.pop(zone_id, None)
+    def set_automation_order(self, order: Sequence[str], *, baseline: Sequence[str] = ()) -> None:
+        """Merge a reordered routine slice into the shared automation order, or clear when empty."""
+        self.automation_order = merge_automation_order(self.automation_order, order, baseline)
         self._schedule_save()
         self.notify()
 
@@ -178,7 +169,7 @@ class DashboardState:
             self.added
             or self.layouts
             or self.room_order
-            or self.zone_automation_orders
+            or self.automation_order
             or self.zone_accessory_orders
         ):
             return None
@@ -191,10 +182,8 @@ class DashboardState:
         }
         if self.room_order:
             data["room_order"] = list(self.room_order)
-        if self.zone_automation_orders:
-            data["zone_automation_orders"] = {
-                zone_id: list(ids) for zone_id, ids in self.zone_automation_orders.items()
-            }
+        if self.automation_order:
+            data["automation_order"] = list(self.automation_order)
         if self.zone_accessory_orders:
             data["zone_accessory_orders"] = {
                 zone_id: list(ids) for zone_id, ids in self.zone_accessory_orders.items()
@@ -363,21 +352,22 @@ class DashboardState:
     @callback
     def _sync_entity_orders_from_registry(self, data: er.EventEntityRegistryUpdatedData) -> bool:
         """Keep stored entity orders aligned with entity registry renames and removals."""
-        if not (self.zone_automation_orders or self.zone_accessory_orders):
+        if not (self.automation_order or self.zone_accessory_orders):
             return False
         changed = False
-        for orders, is_valid in (
-            (self.zone_automation_orders, is_routine_entity_id),
-            (self.zone_accessory_orders, is_accessory_entity_id),
-        ):
-            for zone_id, order in list(orders.items()):
-                if (updated := _sync_entity_order_list(order, data, is_valid)) is None:
-                    continue
-                if updated:
-                    orders[zone_id] = updated
-                else:
-                    orders.pop(zone_id, None)
-                changed = True
+        if (
+            updated := _sync_entity_order_list(self.automation_order, data, is_routine_entity_id)
+        ) is not None:
+            self.automation_order = updated
+            changed = True
+        for zone_id, order in list(self.zone_accessory_orders.items()):
+            if (updated := _sync_entity_order_list(order, data, is_accessory_entity_id)) is None:
+                continue
+            if updated:
+                self.zone_accessory_orders[zone_id] = updated
+            else:
+                self.zone_accessory_orders.pop(zone_id, None)
+            changed = True
         if changed:
             self._schedule_save()
         return changed

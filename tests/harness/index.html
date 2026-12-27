@@ -221,8 +221,6 @@
             :host(:focus-visible) .track { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 2px; }
           </style>
           <span class="track"><span class="thumb"></span></span>`;
-        this.setAttribute("role", "switch");
-        this.tabIndex = 0;
         const flip = (ev) => {
           ev.stopPropagation();
           if (this._disabled) return;
@@ -236,12 +234,15 @@
             flip(ev);
           }
         });
+      }
+      connectedCallback() {
+        if (!this.hasAttribute("role")) this.setAttribute("role", "switch");
         this._sync();
       }
       get checked() { return this._checked; }
-      set checked(v) { this._checked = Boolean(v); this._sync(); }
+      set checked(v) { this._checked = Boolean(v); if (this.isConnected) this._sync(); }
       get disabled() { return this._disabled; }
-      set disabled(v) { this._disabled = Boolean(v); this._sync(); }
+      set disabled(v) { this._disabled = Boolean(v); if (this.isConnected) this._sync(); }
       _sync() {
         this.toggleAttribute("checked", this._checked);
         this.toggleAttribute("disabled", this._disabled);
@@ -807,7 +808,7 @@
       layouts: {},
       room_order: [],
       zone_accessory_orders: {},
-      zone_automation_orders: {},
+      automation_order: [],
       lamp_scenes: { "light.living_room_floor": { zone_id: "1001", key: "relax", paused: false, can_pause: false } },
       lamp_effects: {},
       switches: [
@@ -830,31 +831,53 @@
           entity_id: "automation.wake_up",
           zone_ids: ["1001"],
           helpers: ["input_datetime.wake_up_time", "input_boolean.wake_auto_off"],
+          summary: {
+            kind: "wake_up",
+            time: { value: "07:00", helper: "input_datetime.wake_up_time" },
+            weekdays: ["mon", "tue", "wed", "thu", "fri"],
+          },
           config_id: "1797200000001",
-        },
-        {
-          entity_id: "automation.bedroom_plug_timer",
-          zone_ids: ["1003"],
-          helpers: ["input_datetime.bedtime", "input_number.nightlight_minutes"],
-          config_id: "1797200000007",
         },
         {
           entity_id: "automation.evening_lights",
           zone_ids: ["56722", "1001", "1002"],
           helpers: ["input_number.sunset_minutes", "time.quiet_hours_start", "input_select.evening_scene", "input_number.unavailable_slider"],
+          summary: {
+            kind: "evening_lights",
+            offset_sec: { value: -3600, helper: "input_number.sunset_minutes" },
+          },
           config_id: "1797200000002",
+        },
+        {
+          entity_id: "automation.bedroom_plug_timer",
+          zone_ids: ["1003"],
+          helpers: ["input_datetime.bedtime", "input_number.nightlight_minutes"],
+          summary: {
+            kind: "bedtime",
+            time: { value: "23:00", helper: "input_datetime.bedtime" },
+            weekdays: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+            nightlight_zone_ids: ["1003"],
+            use_nightlights: { value: true },
+            nightlight_scene: { label: "Nightlight" },
+          },
+          config_id: "1797200000007",
+        },
+        {
+          entity_id: "automation.away",
+          zone_ids: ["56722", "1001", "1002", "1003", "1004"],
+          helpers: [],
+          summary: {
+            kind: "away",
+            offset_sec: 0,
+            stop_time: { value: "23:00" },
+          },
+          config_id: "1797200000005",
         },
         {
           entity_id: "script.goodnight",
           zone_ids: ["56722", "1001", "1003"],
           helpers: ["input_datetime.bedtime", "input_number.nightlight_minutes"],
           config_id: "goodnight",
-        },
-        {
-          entity_id: "automation.away",
-          zone_ids: ["56722", "1001", "1002", "1003", "1004"],
-          helpers: [],
-          config_id: "1797200000005",
         },
       ],
     };
@@ -898,11 +921,30 @@
     );
     const customSmartScenes = new Map();
     const customEffects = new Map();
+    const globalBuiltinOverrides = new Map();
+    const applyMockOverride = (target, patch) => {
+      if ("slots" in patch) target.slots = JSON.parse(JSON.stringify(patch.slots));
+      if ("transition" in patch) target.transition = patch.transition;
+      if ("rgb_colors" in patch) target.rgb_colors = JSON.parse(JSON.stringify(patch.rgb_colors));
+      if ("xy_colors" in patch) target.xy_colors = JSON.parse(JSON.stringify(patch.xy_colors));
+      else if (patch._clear_xy) delete target.xy_colors;
+      if ("brightness" in patch) target.brightness = [...patch.brightness];
+      if ("speed" in patch) target.speed = patch.speed;
+      if ("color_temperature" in patch) {
+        if (patch.color_temperature) target.color_temperature = { ...patch.color_temperature };
+        else delete target.color_temperature;
+      }
+    };
     const makeLibrary = (zone = null) => {
       const zoneId = zone ? String(zone.zone_id) : null;
       const smartSlots = zoneId ? window.sharedData.smart_slots?.[zoneId] : null;
       const items = LIBRARY_CATALOG.map((entry) => {
         const copy = JSON.parse(JSON.stringify(entry));
+        const globalPatch = globalBuiltinOverrides.get(copy.key);
+        if (globalPatch) {
+          applyMockOverride(copy, globalPatch);
+          copy.global_customized = true;
+        }
         const liveSlot = copy.kind === "smart" ? smartSlots?.[copy.key] : null;
         if (liveSlot) {
           copy.slot_key = liveSlot.slot_key;
@@ -957,7 +999,7 @@
       "scenic_zha/set_lamp_effect",
       "scenic_zha/set_playing",
       "scenic_zha/set_room_order",
-      "scenic_zha/set_zone_automation_order",
+      "scenic_zha/set_automation_order",
       "scenic_zha/set_zone_accessory_order",
     ]);
 
@@ -1066,49 +1108,125 @@
         }
         if (msg.type === "scenic_zha/save_zone_scene") {
           const zone = zoneFor(msg, { write: true });
-          const base = makeLibrary(zone).find((s) => s.key === msg.scene_key);
-          if (!base || base.kind === "saved" || base.source === "custom") {
+          const rawBase = LIBRARY_CATALOG.find((s) => s.key === msg.scene_key);
+          if (!rawBase || rawBase.kind === "saved" || rawBase.source === "custom") {
             throw { code: "not_found", message: "Built-in scene not found" };
+          }
+          const isGlobal = msg.scope === "global";
+          const restoreBase = (target) => {
+            const restored = JSON.parse(JSON.stringify(rawBase));
+            const globalPatch = globalBuiltinOverrides.get(msg.scene_key);
+            if (!isGlobal && globalPatch) {
+              applyMockOverride(restored, globalPatch);
+              restored.global_customized = true;
+            }
+            return restored;
+          };
+          if (msg.reset) {
+            if (isGlobal) {
+              globalBuiltinOverrides.delete(msg.scene_key);
+              for (const z of zones) {
+                const idx = z.scenes.findIndex((s) => s.key === msg.scene_key);
+                if (idx >= 0) {
+                  delete z.scenes[idx].global_customized;
+                  if (!z.scenes[idx].customized) {
+                    const fresh = JSON.parse(JSON.stringify(rawBase));
+                    fresh.scene_entity_id = `scene.${slugify(z.name)}_${slugify(fresh.name)}`;
+                    z.scenes[idx] = fresh;
+                  }
+                  syncZoneScenes(z);
+                }
+              }
+            } else {
+              const idx = zone.scenes.findIndex((s) => s.key === msg.scene_key);
+              if (idx >= 0) {
+                const fresh = restoreBase(zone.scenes[idx]);
+                fresh.scene_entity_id = `scene.${slugify(zone.name)}_${slugify(fresh.name)}`;
+                zone.scenes[idx] = fresh;
+                syncZoneScenes(zone);
+              }
+            }
+            setTimeout(window.publishShared, 0);
+            return { scene_key: msg.scene_key };
+          }
+          if (isGlobal && typeof msg.name === "string" && msg.name.trim() !== rawBase.name) {
+            throw { code: "invalid", message: "Built-in scenes cannot be renamed for all rooms." };
+          }
+          const buildPatch = (kind) => {
+            const patch = {};
+            if (kind === "effect") {
+              if (typeof msg.speed === "number") patch.speed = msg.speed;
+              if (typeof msg.brightness === "number") patch.brightness = [msg.brightness];
+              if (msg.xy) {
+                patch.xy_colors = [[...msg.xy]];
+                patch.rgb_colors = [mockXyToRgb(msg.xy)];
+                patch.color_temperature = null;
+              } else if (msg.rgb) {
+                patch.rgb_colors = [[...msg.rgb]];
+                patch.xy_colors = [rgbToMockXy(msg.rgb)];
+                patch.color_temperature = null;
+              } else if (typeof msg.kelvin === "number") {
+                patch.color_temperature = mockCt(Math.round(1_000_000 / msg.kelvin), (patch.brightness?.[0] ?? rawBase.brightness[0]));
+                patch.rgb_colors = [mockKelvinToRgb(msg.kelvin)];
+                patch._clear_xy = true;
+              }
+            } else if (kind === "smart") {
+              if (Array.isArray(msg.slots)) patch.slots = JSON.parse(JSON.stringify(msg.slots));
+              if (typeof msg.transition === "number") patch.transition = msg.transition;
+            } else {
+              if (Array.isArray(msg.colors)) {
+                patch.rgb_colors = msg.colors.map((c) => [...c.rgb]);
+                patch.xy_colors = msg.colors.map((c) => (Array.isArray(c.xy) && c.xy.length === 2 ? [...c.xy] : rgbToMockXy(c.rgb)));
+                patch.brightness = msg.colors.map((c) => Math.min(100, Math.max(1, Math.round(Number(c.brightness) || 70))));
+              }
+              if ("color_temperature" in msg) {
+                patch.color_temperature = parseMockCt(msg.color_temperature);
+              }
+              if (typeof msg.speed === "number") patch.speed = msg.speed;
+            }
+            return patch;
+          };
+          const patch = buildPatch(rawBase.kind);
+          if (isGlobal) {
+            const merged = { ...(globalBuiltinOverrides.get(msg.scene_key) || {}), ...patch };
+            globalBuiltinOverrides.set(msg.scene_key, merged);
+            if (!zone.scenes.some((s) => s.key === msg.scene_key)) {
+              const added = JSON.parse(JSON.stringify(rawBase));
+              added.scene_entity_id = `scene.${slugify(zone.name)}_${slugify(added.name)}`;
+              zone.scenes.push(added);
+            }
+            for (const z of zones) {
+              const zScene = z.scenes.find((s) => s.key === msg.scene_key);
+              if (!zScene) continue;
+              if (z === zone || !zScene.customized) {
+                const keptName = zScene.default_name ? zScene.name : null;
+                applyMockOverride(zScene, merged);
+                if (z === zone) {
+                  delete zScene.customized;
+                  if (keptName) zScene.name = keptName;
+                  else delete zScene.default_name;
+                }
+              }
+              zScene.global_customized = true;
+              syncZoneScenes(z);
+            }
+            if (msg.apply && zone.select_entity_id && states[zone.select_entity_id]) {
+              const active = zone.scenes.find((s) => s.key === msg.scene_key);
+              if (active) states[zone.select_entity_id] = { ...states[zone.select_entity_id], state: active.name };
+            }
+            setTimeout(window.publishShared, 0);
+            return { scene_key: msg.scene_key };
           }
           let scene = zone.scenes.find((s) => s.key === msg.scene_key);
           if (!scene) {
-            scene = { ...JSON.parse(JSON.stringify(base)), scene_entity_id: `scene.${slugify(zone.name)}_${slugify(base.name)}` };
+            scene = { ...restoreBase(), scene_entity_id: `scene.${slugify(zone.name)}_${slugify(rawBase.name)}` };
             zone.scenes.push(scene);
           }
           const name = typeof msg.name === "string" && msg.name.trim() ? msg.name.trim() : scene.name;
+          if (name !== rawBase.name) scene.default_name = rawBase.name;
+          else delete scene.default_name;
           scene.name = name;
-          if (scene.kind === "effect") {
-            if (typeof msg.speed === "number") scene.speed = msg.speed;
-            if (typeof msg.brightness === "number") scene.brightness = [msg.brightness];
-            if (msg.xy) {
-              scene.xy_colors = [[...msg.xy]];
-              scene.rgb_colors = [mockXyToRgb(msg.xy)];
-              delete scene.color_temperature;
-            } else if (msg.rgb) {
-              scene.rgb_colors = [[...msg.rgb]];
-              scene.xy_colors = [rgbToMockXy(msg.rgb)];
-              delete scene.color_temperature;
-            } else if (typeof msg.kelvin === "number") {
-              scene.color_temperature = mockCt(Math.round(1_000_000 / msg.kelvin), scene.brightness[0]);
-              scene.rgb_colors = [mockKelvinToRgb(msg.kelvin)];
-              delete scene.xy_colors;
-            }
-          } else if (scene.kind === "smart") {
-            if (Array.isArray(msg.slots)) scene.slots = JSON.parse(JSON.stringify(msg.slots));
-            if (typeof msg.transition === "number") scene.transition = msg.transition;
-          } else {
-            if (Array.isArray(msg.colors)) {
-              scene.rgb_colors = msg.colors.map((c) => [...c.rgb]);
-              scene.xy_colors = msg.colors.map((c) => (Array.isArray(c.xy) && c.xy.length === 2 ? [...c.xy] : rgbToMockXy(c.rgb)));
-              scene.brightness = msg.colors.map((c) => Math.min(100, Math.max(1, Math.round(Number(c.brightness) || 70))));
-            }
-            if ("color_temperature" in msg) {
-              const ct = parseMockCt(msg.color_temperature);
-              if (ct) scene.color_temperature = ct;
-              else delete scene.color_temperature;
-            }
-            if (typeof msg.speed === "number") scene.speed = msg.speed;
-          }
+          applyMockOverride(scene, patch);
           scene.customized = true;
           scene.scene_entity_id = `scene.${slugify(zone.name)}_${slugify(name)}`;
           syncZoneScenes(zone);
@@ -1544,12 +1662,18 @@
           setTimeout(window.publishShared, 0);
           return null;
         }
-        if (msg.type === "scenic_zha/set_zone_automation_order") {
+        if (msg.type === "scenic_zha/set_automation_order") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
-          window.sharedData.zone_automation_orders = {
-            ...(window.sharedData.zone_automation_orders || {}),
-            [String(msg.zone_id)]: msg.order,
-          };
+          const cleaned = [...new Set((msg.order || []).filter((id) => typeof id === "string" && id))];
+          if (!cleaned.length) {
+            window.sharedData.automation_order = [];
+          } else {
+            const baseline = (window.sharedData.room_automations || []).map((a) => a.entity_id);
+            const seeded = [...new Set([...(window.sharedData.automation_order || []), ...baseline, ...cleaned])];
+            const set = new Set(cleaned);
+            let idx = 0;
+            window.sharedData.automation_order = seeded.map((id) => (set.has(id) ? cleaned[idx++] : id));
+          }
           setTimeout(window.publishShared, 0);
           return null;
         }

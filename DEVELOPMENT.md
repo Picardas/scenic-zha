@@ -542,7 +542,9 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     outside the bubble opens `LightPickerSheet` via `openLightPicker`.
   - `scenic-zha-scene-tile` (`ScenicZhaSceneTile`): Hue-style elevated card with a centered circular medallion
     (scene images from `image` fill the medallion while the active wash stays generated via `sceneLook`,
-    `shownColour`, `effectStops`; `natural_light` uses `mdi:sun-clock`). A running dynamic scene shows pause and play.
+    `shownColour`, `effectStops`; `natural_light` uses `mdi:sun-clock`). A running dynamic scene overlays a
+    centered semi-opaque pause/play button directly over the medallion (`56px`, `50px` under `108px`, hiding the
+    underlying `.icon` outside Manage mode so photos and gradients stay visible underneath).
     A room's button switches `config.zones[].dynamic_switch_entity_id` (`switch.turn_on` / `turn_off`, state read
     from HA); for a single lamp inside `LightPickerSheet` it sends `set_playing` for that lamp, and tapping a scene
     sends `start_lamp_scene`.
@@ -576,12 +578,18 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     presets on CT-only rooms while keeping `Candle` default), capability-clamped wide-Kelvin (`1000–20000 K`)
     **White** sliders, activation on save/add, and a Delete button whenever `mode !== "new"` for custom/saved
     scenes (`this.own`, allowing custom scene deletion directly from **Scene gallery** and **Effects** as well as room
-    edit). Built-in scenes in pre-add (`"add"`) or room edit (`"edit"`) save per room via
-    `scenic_zha/save_zone_scene` (`ZoneConfig.*_settings`), while shared custom scenes in `"add"` mode link
-    via `set_zone_scenes` when unmodified or save with `add_to_zone: true` when modified. A saved scene has
-    Update to current lights (`save_captured_scene` with `replace`).
+    edit). Built-in scenes in pre-add (`"add"`) or room edit (`"edit"`) show an **Applies to: This room /
+    All rooms** segmented toggle and save via `scenic_zha/save_zone_scene` (`scope: "zone"` writes
+    `ZoneConfig.*_settings` diffed against the effective global base; `scope: "global"` writes
+    `Store["builtin_overrides"]` diffed against raw built-in defaults and keeps canonical names so routine
+    blueprints stay valid). A **Reset** / **Reset to built-in** button clears the active scope's override
+    (`reset: true`). Shared custom scenes in `"add"` mode link via `set_zone_scenes` when unmodified or save
+    with `add_to_zone: true` when modified. A saved scene has Update to current lights (`save_captured_scene`
+    with `replace`).
 - **Shared state:** one `scenic_zha/subscribe` stream feeds every element. The frontend reads `config_revision`,
-  `layouts`, `smart_slots`, `zone_scenes`, `room_automations`, `zone_automation_orders`, `zone_accessory_orders`,
+  `layouts`, `smart_slots`, `zone_scenes`, `room_automations` (including optional non-admin-safe `summary`
+  descriptors for Scenic-ZHA routine blueprints and pure `time`/`sun` automations), `automation_order`,
+  `zone_accessory_orders`,
   `room_order`, `lamp_scenes` (`{entity_id: {zone_id, key, paused, can_pause}}`), `lamp_effects` (`{entity_id: base}`)
   and `switches` (`[{entity_id, name, kind, config_id?, zone_ids, scenes}]`), each with a safe default when missing.
   When `config_revision` increments, clients re-fetch `scenic_zha/config` live without needing a config entry reload.
@@ -602,11 +610,13 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
 - **Harness:** open [`tests/harness/index.html`](tests/harness/index.html) (see Tests and checks) to run the dashboard
   against a mock `hass` without Home Assistant.
 - **Storage & options:** `.storage/scenic_zha` gains the additive `dashboard` key (`{"added": bool,
-  "layouts": {zone_id: {"order": [...]}}, "room_order"?: [zone_id], "zone_automation_orders"?: {zone_id: [entity_id]},
+  "layouts": {zone_id: {"order": [...]}}, "room_order"?: [zone_id], "automation_order"?: [entity_id],
   "zone_accessory_orders"?: {zone_id: [entity_id]}}`),
   pruned to live zones on load and omitted when empty, `smart_scenes` storing up to 50 shared custom 24-hour smart scene schedules
   (`key`, `name`, `transition`, `slots`), and `custom_effects` storing up to 50 shared custom Hue effects
-  (`EffectScene` records with `key`, `base`, `xy`/`mireds`, `brightness`, `speed`, `name`), and optional `effect_bases`
+  (`EffectScene` records with `key`, `base`, `xy`/`mireds`, `brightness`, `speed`, `name`), `builtin_overrides`
+  (`{"smart_scenes", "standard_scenes", "effects", "palettes"}` global overlays layered beneath `ZoneConfig.*_settings`,
+  with custom names stripped and omitted when empty), and optional `effect_bases`
   (`lamp IEEE -> Hue effect base`) paired with `effect_lamps` so active single-lamp effects survive reloads. Configure's **Add Lights Dashboard** is shown only when `added`
   is set and the dashboard is gone; it calls `reset_dashboard_added()`, and the frontend loader then adds
   the dashboard on the next page load.
@@ -619,18 +629,18 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
 |---|---|---|---|
 | `scenic_zha/config` | Any user | Return `add_dashboard`, zones, lamps, and scenes | Includes `lamps[].hue_effects`, `ct_min_kelvin`/`ct_max_kelvin`/`has_color`, `plugs`, `dynamic_switch_entity_id`, `umbrella`, and scene `image` URLs |
 | `scenic_zha/library` | Any user | Return selectable scene catalog | Optional `zone_id`; returns 26 `palette_categories`, 5 `effect_categories` (CT-filtered if needed), and `smart`→`standard`→`effect`→`palette` entries |
-| `scenic_zha/subscribe` | Any user | Stream shared dashboard state | Pushes `config_revision`, `layouts`, `room_order`, `smart_slots`, `zone_scenes`, `lamp_scenes`, `lamp_effects`, `switches`, `room_automations`, `zone_automation_orders`, `zone_accessory_orders` |
+| `scenic_zha/subscribe` | Any user | Stream shared dashboard state | Pushes `config_revision`, `layouts`, `room_order`, `smart_slots`, `zone_scenes`, `lamp_scenes`, `lamp_effects`, `switches`, `room_automations`, `automation_order`, `zone_accessory_orders` |
 | `scenic_zha/ui_options` | Any user | Stream global HA UI options | Pushes `recolour_light_cards`, `redirect_overview_lights`, `dashboard_path` |
 | `scenic_zha/claim_dashboard` | Admin | Claim/release one-time dashboard creation | Supports `release=True` rollback |
 | `scenic_zha/set_scenes` | Admin | Save per-zone tile layout | Normalized `{"order": [...]}` capped at `MAX_LAYOUTS` |
 | `scenic_zha/set_room_order` | Admin | Save shared room order | `order: [zone_id]`; unknown ids return `not_found` |
-| `scenic_zha/set_zone_automation_order` | Admin | Save room **Automations** order | `zone_id` + `order: [entity_id]` (`automation.*`/`script.*`, capped at `MAX_AUTOMATION_ORDER` / `MAX_LAYOUTS`); registry renames/removals sync automatically |
+| `scenic_zha/set_automation_order` | Admin | Merge a reordered slice into the shared **Automations** order | `order: [entity_id]` (`automation.*`/`script.*`, capped at `MAX_AUTOMATION_ORDER`); preserves unseen rooms' items via default usefulness baseline; empty clears back to default; registry renames/removals sync automatically |
 | `scenic_zha/set_zone_accessory_order` | Admin | Save room **Accessories** order | `automation.*`/`switch.*`; registry renames/removals sync automatically |
 | `scenic_zha/set_zone_scenes` | Admin | Replace a zone's offered library scenes | Preserves saved scenes, enforces `scene_in_use`, propagates additions one hop via `zones_sharing_lamps`, appends new scenes to layout |
 | `scenic_zha/start_lamp_scene` | Room + light control | Start a lamp's **Own Scene** | Unicast-only; checks `_may_control_zone` and `POLICY_CONTROL` on `entity_id`; stored in `lamp_scenes` |
 | `scenic_zha/set_playing` | Room + light control | Pause/play a lamp's moving **Own Scene** | Checks `_may_control_zone` (and owning zone if different) plus `POLICY_CONTROL` on `entity_id` |
 | `scenic_zha/set_lamp_effect` | Room + light control | Start or stop a native Hue effect on one lamp | Unicast-only (`base` or `None`); optional `xy`/`rgb`/`kelvin`, `brightness`, `speed`; checks `_may_control_zone` and `POLICY_CONTROL` on `entity_id` |
-| `scenic_zha/save_zone_scene` | Admin | Save per-room overrides for a built-in scene | Stores in `ZoneConfig.*_settings` under zone lock; adds scene if absent; returns `{ scene_key }` |
+| `scenic_zha/save_zone_scene` | Admin | Save or reset per-room or global overrides for a built-in scene | Optional `scope: "zone" | "global"` (default `"zone"`) and `reset: bool` (default `false`); global overrides live in `Store["builtin_overrides"]` and forbid custom `name`; adds scene on save if absent; returns `{ scene_key }` |
 | `scenic_zha/save_palette` | Admin | Create or edit a custom dynamic palette | Stored in `.storage/scenic_zha`; optional `add_to_zone: bool`; max `MAX_CUSTOM_PALETTES` (50) |
 | `scenic_zha/delete_palette` | Admin | Delete a custom dynamic palette | Enforces smart-schedule `scene_in_use` guard |
 | `scenic_zha/save_custom_effect` | Admin | Create or edit a custom Hue effect | Stored in `.storage/scenic_zha`; `brightness` optional; optional `add_to_zone: bool`; max `MAX_CUSTOM_EFFECTS` (50) |
@@ -651,9 +661,12 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     to all inner rooms, `>= 2` inner-room matches propagate to the umbrella, single-room/lamp/plug matches stay in
     that room only, and unlinked routines are omitted). `config_id` is sent to admins only. `helpers` are recomputed
     on every push via `routines.routine_helpers` (blueprint table `_BLUEPRINT_HELPER_INPUTS`, then `raw_config`
-    appearance order, then remaining references). Per-room ordering is published via `zone_automation_orders`.
-    Legacy `"automations"` and `"automation_order"` keys in `.storage/scenic_zha` are ignored on load and omitted on
-    save.
+    appearance order, then remaining references). Each automation may also include a non-admin-safe `summary`
+    descriptor (`wake_up`, `evening_lights`, `bedtime`, `coming_home`, `leaving_home`, `away`, or pure `time`/`sun`
+    `schedule`) with `{value, helper?}` bindings resolved live from `hass.states` on the frontend. Default ordering
+    sorts by daily usefulness tier; shared cross-room drag order is published via `automation_order` (migrating
+    legacy `zone_automation_orders` on load).
+    Legacy `"automations"` and `"zone_automation_orders"` keys in `.storage/scenic_zha` are omitted on save.
   - **Subscription triggers:** layout changes, library/entry/options changes, ZHA member changes (`config_revision`),
     automation reloads, script add/remove/reload/`ATTR_RESTORED` transitions, light/switch/automation/script entity
     registry updates and light/switch device area updates (sensor/script-only device area updates are ignored),

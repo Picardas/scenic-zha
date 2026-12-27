@@ -191,11 +191,42 @@ class ScenicZhaOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Show the default scenes menu."""
-        if self._loaded_manager() is None:
+        if (manager := self._loaded_manager()) is None:
             return self.async_abort(reason="not_loaded")
-        return self.async_show_menu(
-            step_id="default_scenes",
-            menu_options=["edit_default_scenes", "reset_room", "reset_default_scenes", "init"],
+        menu = ["edit_default_scenes", "reset_room", "reset_default_scenes"]
+        if manager.global_builtin_override_keys():
+            menu.append("reset_builtin_overrides")
+        menu.append("init")
+        return self.async_show_menu(step_id="default_scenes", menu_options=menu)
+
+    async def async_step_reset_builtin_overrides(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose global built-in scene overrides to reset back to built-in defaults."""
+        if (manager := self._loaded_manager()) is None:
+            return self.async_abort(reason="not_loaded")
+        override_keys = manager.global_builtin_override_keys()
+        if not override_keys:
+            return await self.async_step_default_scenes()
+        if user_input is not None:
+            selected = [key for key in user_input[CONF_SCENES] if key in override_keys]
+            if selected:
+                await manager.async_reset_builtin_scenes(selected)
+            return await self.async_step_default_scenes()
+        options = [
+            SelectOptionDict(value=key, label=manager.scene_label(None, key) or key)
+            for key in override_keys
+        ]
+        schema = probatio.Schema(
+            {
+                probatio.Optional(CONF_SCENES, default=list): SelectSelector(
+                    SelectSelectorConfig(options=options, multiple=True)
+                )
+            }
+        )
+        return self.async_show_form(
+            step_id="reset_builtin_overrides",
+            data_schema=self.add_suggested_values_to_schema(schema, {CONF_SCENES: override_keys}),
         )
 
     async def async_step_edit_default_scenes(

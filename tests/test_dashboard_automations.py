@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -17,10 +18,10 @@ from custom_components.scenic_zha import dashboard
 from custom_components.scenic_zha.const import CONF_AUTOMATIONS_LABEL, DOMAIN
 from custom_components.scenic_zha.dashboard_store import (
     MAX_AUTOMATION_ORDER,
-    MAX_LAYOUTS,
     is_accessory_entity_id,
+    merge_automation_order,
+    parse_automation_order,
     parse_zone_accessory_orders,
-    parse_zone_automation_orders,
     sanitize_accessory_order,
     sanitize_automation_order,
 )
@@ -62,7 +63,7 @@ async def test_unset_label_hides_all_and_ignores_legacy_storage(
     entity_registry: er.EntityRegistry,
     hass_storage: dict[str, Any],
 ) -> None:
-    """Unset label yields empty room_automations; legacy keys are ignored and dropped on save."""
+    """Unset label yields empty room_automations; legacy zone orders migrate into shared order."""
     del zha, group_device
     hass_storage[DOMAIN] = stored_data(
         {
@@ -75,7 +76,7 @@ async def test_unset_label_hides_all_and_ignores_legacy_storage(
                 "automations": [
                     {"entity_id": "automation.legacy", "controls": ["input_boolean.x"]}
                 ],
-                "automation_order": ["script.legacy"],
+                "zone_automation_orders": {ZONE_ID: ["script.legacy"]},
             },
         }
     )
@@ -95,16 +96,20 @@ async def test_unset_label_hides_all_and_ignores_legacy_storage(
         event = ws_events(sub)[0]
         assert "automations" not in event
         assert event["room_automations"] == []
-        assert event["zone_automation_orders"] == {}
+        assert event["automation_order"] == ["script.legacy"]
 
     manager = entry.runtime_data
     assert manager.automations_label is None
-    assert dict(manager.zone_automation_orders) == {}
+    assert manager.automation_order == ("script.legacy",)
     await manager.async_save()
     saved_dash = hass_storage[DOMAIN]["data"][STORE_KEY_DASHBOARD]
-    assert saved_dash == {"added": False, "layouts": {ZONE_ID: {"order": ["relax"]}}}
+    assert saved_dash == {
+        "added": False,
+        "layouts": {ZONE_ID: {"order": ["relax"]}},
+        "automation_order": ["script.legacy"],
+    }
     assert "automations" not in saved_dash
-    assert "automation_order" not in saved_dash
+    assert "zone_automation_orders" not in saved_dash
 
 
 def _setup_routing_devices(
@@ -746,8 +751,8 @@ async def test_subscribe_finds_helpers_for_blueprints_and_scripts(
     ]
 
 
-def test_sanitize_and_parse_zone_automation_orders() -> None:
-    """Per-zone automation order helpers validate, prune, deduplicate, and cap length."""
+def test_sanitize_parse_and_merge_automation_order() -> None:
+    """Shared automation order validates, migrates legacy dicts, and merges subsets in place."""
     assert sanitize_automation_order(None) == []
     assert sanitize_automation_order("bad") == []
     assert sanitize_automation_order(
@@ -769,35 +774,42 @@ def test_sanitize_and_parse_zone_automation_orders() -> None:
     assert capped[0] == "automation.a_0"
     assert capped[-1] == f"automation.a_{MAX_AUTOMATION_ORDER - 1}"
 
-    raw = {
-        "automation_order": ["automation.legacy_ignored"],
-        "zone_automation_orders": {
-            ZONE_ID: ["script.beta", "light.bad", "automation.alpha", "script.beta"],
-            "deleted": ["automation.gone"],
-            "empty": [],
-        },
-    }
-    assert parse_zone_automation_orders(raw, {ZONE_ID}) == {
-        ZONE_ID: ["script.beta", "automation.alpha"]
-    }
-    assert parse_zone_automation_orders(None, {ZONE_ID}) == {}
-    assert parse_zone_automation_orders({"zone_automation_orders": "bad"}, {ZONE_ID}) == {}
-    assert parse_zone_automation_orders({"automation_order": ["automation.a"]}, {ZONE_ID}) == {}
+    assert parse_automation_order({"automation_order": ["script.b", "light.bad", "script.b"]}) == [
+        "script.b"
+    ]
+    assert parse_automation_order(
+        {
+            "zone_automation_orders": {
+                ZONE_ID: ["script.beta", "light.bad", "automation.alpha"],
+                "other": ["automation.alpha", "automation.gamma"],
+                "bad": "nope",
+            }
+        }
+    ) == ["script.beta", "automation.alpha", "automation.gamma"]
+    assert parse_automation_order(None) == []
+    assert parse_automation_order({"automation_order": "bad"}) == []
 
-    many_zones = {f"z{idx}": ["automation.a"] for idx in range(MAX_LAYOUTS + 5)}
-    parsed_many = parse_zone_automation_orders(
-        {"zone_automation_orders": many_zones}, set(many_zones)
-    )
-    assert len(parsed_many) == MAX_LAYOUTS
+    # Subset merge preserves unseen automations in their existing slots.
+    assert merge_automation_order(
+        [],
+        ["automation.c", "automation.a"],
+        ["automation.a", "automation.b", "automation.c"],
+    ) == ["automation.c", "automation.b", "automation.a"]
+    assert merge_automation_order(
+        ["automation.c", "automation.b", "automation.a"],
+        ["automation.a", "automation.b"],
+        ["automation.a", "automation.b", "automation.c"],
+    ) == ["automation.c", "automation.a", "automation.b"]
+    assert merge_automation_order(["automation.a"], [], ["automation.a"]) == []
 
 
-async def test_zone_automation_orders_subscribe_storage_and_registry_sync(
+async def test_automation_order_subscribe_storage_and_registry_sync(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     entity_registry: er.EntityRegistry,
     hass_storage: dict[str, Any],
 ) -> None:
-    """Per-zone automation orders publish, persist, and follow renames/removals."""
+    """Shared automation order publishes, persists, merges, and follows renames/removals."""
     auto_a = entity_registry.async_get_or_create(
         "automation", "automation", "ord_a", suggested_object_id="alpha"
     )
@@ -810,24 +822,24 @@ async def test_zone_automation_orders_subscribe_storage_and_registry_sync(
     await hass.async_block_till_done()
 
     with subscribed(hass) as sub:
-        assert ws_events(sub)[0]["zone_automation_orders"] == {}
+        assert ws_events(sub)[0]["automation_order"] == []
         call_ws(
             hass,
-            dashboard.websocket_set_zone_automation_order,
-            {"zone_id": ZONE_ID, "order": [script_c.entity_id, auto_b.entity_id]},
+            dashboard.websocket_set_automation_order,
+            {"order": [script_c.entity_id, auto_b.entity_id]},
         )
-        assert (await ws_pushed(hass, sub))[-1]["zone_automation_orders"] == {
-            ZONE_ID: [script_c.entity_id, auto_b.entity_id]
-        }
+        assert (await ws_pushed(hass, sub))[-1]["automation_order"] == [
+            script_c.entity_id,
+            auto_b.entity_id,
+        ]
 
         # Rename updates stored order in-place without losing slot.
         entity_registry.async_update_entity(auto_b.entity_id, new_entity_id="automation.zeta")
-        assert loaded.runtime_data.zone_automation_orders == {
-            ZONE_ID: (script_c.entity_id, "automation.zeta")
-        }
-        assert (await ws_pushed(hass, sub))[-1]["zone_automation_orders"] == {
-            ZONE_ID: [script_c.entity_id, "automation.zeta"]
-        }
+        assert loaded.runtime_data.automation_order == (script_c.entity_id, "automation.zeta")
+        assert (await ws_pushed(hass, sub))[-1]["automation_order"] == [
+            script_c.entity_id,
+            "automation.zeta",
+        ]
 
         # Cross-domain collision must be ignored; same-domain collision deduplicates.
         hass.bus.async_fire(
@@ -840,12 +852,9 @@ async def test_zone_automation_orders_subscribe_storage_and_registry_sync(
             },
         )
         await hass.async_block_till_done()
-        assert loaded.runtime_data.zone_automation_orders == {
-            ZONE_ID: (script_c.entity_id, "automation.zeta")
-        }
-        loaded.runtime_data.set_zone_automation_order(
-            ZONE_ID, ["automation.zeta", auto_a.entity_id]
-        )
+        assert loaded.runtime_data.automation_order == (script_c.entity_id, "automation.zeta")
+        loaded.runtime_data.set_automation_order([])
+        loaded.runtime_data.set_automation_order(["automation.zeta", auto_a.entity_id])
         hass.bus.async_fire(
             er.EVENT_ENTITY_REGISTRY_UPDATED,
             {
@@ -856,27 +865,271 @@ async def test_zone_automation_orders_subscribe_storage_and_registry_sync(
             },
         )
         await hass.async_block_till_done()
-        assert loaded.runtime_data.zone_automation_orders == {ZONE_ID: ("automation.zeta",)}
+        assert loaded.runtime_data.automation_order == ("automation.zeta",)
 
-        # Removal prunes stored order and drops empty zone key.
+        # Removal prunes stored order cleanly.
         entity_registry.async_remove("automation.zeta")
         await hass.async_block_till_done()
-        assert dict(loaded.runtime_data.zone_automation_orders) == {}
+        assert loaded.runtime_data.automation_order == ()
 
     # Save & reload round-trip, then omit STORE_KEY_DASHBOARD when cleared.
     manager = loaded.runtime_data
-    manager.set_zone_automation_order(ZONE_ID, [script_c.entity_id, auto_a.entity_id])
+    manager.set_automation_order([script_c.entity_id, auto_a.entity_id])
     await manager.async_save()
-    assert hass_storage[DOMAIN]["data"][STORE_KEY_DASHBOARD]["zone_automation_orders"] == {
-        ZONE_ID: [script_c.entity_id, auto_a.entity_id]
-    }
+    assert hass_storage[DOMAIN]["data"][STORE_KEY_DASHBOARD]["automation_order"] == [
+        script_c.entity_id,
+        auto_a.entity_id,
+    ]
     assert await hass.config_entries.async_reload(loaded.entry_id)
     await hass.async_block_till_done()
     manager = loaded.runtime_data
-    assert manager.zone_automation_orders == {ZONE_ID: (script_c.entity_id, auto_a.entity_id)}
-    manager.set_zone_automation_order(ZONE_ID, [])
+    assert manager.automation_order == (script_c.entity_id, auto_a.entity_id)
+    manager.set_automation_order([])
     await manager.async_save()
     assert STORE_KEY_DASHBOARD not in hass_storage[DOMAIN]["data"]
+
+
+@pytest.mark.usefixtures("cleanup_automations")
+async def test_room_automation_summaries_and_default_order(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Room automations extract blueprint/generic summaries and sort by usefulness tier."""
+    manager = loaded.runtime_data
+    zone = manager.zones[ZONE_ID]
+    select_id = entity_registry.async_get_entity_id("select", DOMAIN, zone.unique_id)
+    assert select_id is not None
+    _set_label_option(hass, loaded, LABEL)
+    entity_registry.async_get_or_create(
+        "binary_sensor", "workday", "workday_uid", suggested_object_id="workday_sensor"
+    )
+    zone_light = manager.zone_light_entity_id(zone)
+    assert zone_light is not None
+    hass.states.async_set(zone_light, "on", {"friendly_name": "Living Room"})
+    hass.states.async_set("light.lamp_01", "on", {"friendly_name": "Lamp 1"})
+    hass.states.async_set("light.lamp_02", "on", {"friendly_name": "Lamp 2"})
+    hass.states.async_set("light.lamp_03", "on", {"friendly_name": "Lamp 3"})
+
+    raw_autos: list[tuple[str, str | None, dict[str, Any]]] = [
+        (
+            "automation.bp_wake",
+            "scenic_zha/wake_up.yaml",
+            {
+                "trigger_variables": {
+                    "wake_time": "07:00:00",
+                    "wake_time_helper": "input_datetime.wake_time",
+                    "weekdays": ["mon", "tue", "wed", "thu", "fri"],
+                },
+                "actions": [{"event": "scenic_zha_routine", "event_data": {}}],
+            },
+        ),
+        (
+            "automation.bp_evening",
+            "custom/evening_lights.yaml",
+            {
+                "triggers": [
+                    {"id": "sunset", "trigger": "sun.sunset", "options": {"offset": "-01:00:00"}}
+                ],
+                "variables": {
+                    "zones_input": [select_id],
+                    "sunset_minutes_helper": "input_number.sunset_min",
+                },
+                "actions": [{"event": "scenic_zha_routine", "event_data": {}}],
+            },
+        ),
+        (
+            "automation.bp_bedtime",
+            "scenic_zha/bedtime.yaml",
+            {
+                "trigger_variables": {
+                    "bedtime": "23:00:00",
+                    "bedtime_helper": "input_datetime.bedtime",
+                    "weekdays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+                },
+                "variables": {
+                    "nightlight_zones_input": [select_id],
+                    "nightlight_scene": "Nightlight",
+                    "use_nightlights_helper": "input_boolean.use_nl",
+                },
+                "actions": [{"event": "scenic_zha_routine", "event_data": {}}],
+            },
+        ),
+        (
+            "automation.generic_sched",
+            None,
+            {
+                "triggers": [
+                    {"trigger": "time", "at": "21:30:00"},
+                    {"trigger": "sun", "event": "sunrise", "offset": {"minutes": 15}},
+                ],
+                "conditions": [
+                    {
+                        "condition": "state",
+                        "entity_id": "binary_sensor.workday_sensor",
+                        "state": "on",
+                    }
+                ],
+                "actions": [{"action": "light.turn_off", "target": {"entity_id": zone_light}}],
+            },
+        ),
+        (
+            "automation.generic_mixed",
+            None,
+            {
+                "triggers": [
+                    {"trigger": "time", "at": "22:00:00"},
+                    {"trigger": "state", "entity_id": "binary_sensor.motion"},
+                ],
+                "actions": [{"action": "light.turn_on", "target": {"entity_id": zone_light}}],
+            },
+        ),
+        (
+            "automation.bp_coming",
+            "scenic_zha/coming_home.yaml",
+            {
+                "variables": {
+                    "zones_input": [select_id],
+                    "sunset_offset": {"hours": -1, "minutes": -30},
+                    "sunset_minutes_helper": "input_number.sunset_min",
+                },
+                "actions": [{"event": "scenic_zha_routine", "event_data": {}}],
+            },
+        ),
+        (
+            "automation.bp_leaving_one",
+            "scenic_zha/leaving_home.yaml",
+            {
+                "variables": {"turn_off_lights_input": [zone_light], "switches_input": []},
+                "actions": [{"event": "scenic_zha_routine", "event_data": {}}],
+            },
+        ),
+        (
+            "automation.bp_leaving_two",
+            "scenic_zha/leaving_home.yaml",
+            {
+                "variables": {"turn_off_lights_input": ["light.lamp_01", "light.lamp_02"]},
+                "actions": [{"event": "scenic_zha_routine", "event_data": {}}],
+            },
+        ),
+        (
+            "automation.bp_leaving_three",
+            "scenic_zha/leaving_home.yaml",
+            {
+                "variables": {
+                    "turn_off_lights_input": ["light.lamp_01", "light.lamp_02", "light.lamp_03"]
+                },
+                "actions": [{"event": "scenic_zha_routine", "event_data": {}}],
+            },
+        ),
+        (
+            "automation.bp_away",
+            "scenic_zha/away.yaml",
+            {
+                "variables": {
+                    "away_zones_input": [select_id],
+                    "sunset_offset": {"minutes": -30},
+                    "stop_time": "23:15:00",
+                    "stop_time_helper": "input_datetime.away_stop",
+                },
+                "actions": [{"event": "scenic_zha_routine", "event_data": {}}],
+            },
+        ),
+    ]
+    for eid, _bp, _cfg in raw_autos:
+        entry = entity_registry.async_get_or_create(
+            "automation", "automation", f"sum_{eid}", suggested_object_id=eid.partition(".")[2]
+        )
+        entity_registry.async_update_entity(entry.entity_id, labels={LABEL}, area_id=None)
+    script_entry = entity_registry.async_get_or_create(
+        "script", "script", "sum_script", suggested_object_id="plain_script"
+    )
+    entity_registry.async_update_entity(script_entry.entity_id, labels={LABEL})
+
+    fake_configs = [
+        (SimpleNamespace(entity_id=eid, unique_id=f"sum_{eid}"), bp, cfg)
+        for eid, bp, cfg in raw_autos
+    ]
+    with (
+        patch(
+            "custom_components.scenic_zha.routines._automation_configs",
+            side_effect=lambda _hass: iter(fake_configs),
+        ),
+        patch(
+            "custom_components.scenic_zha.routines.entities_in_automation",
+            return_value={zone_light},
+        ),
+        patch(
+            "custom_components.scenic_zha.routines.entities_in_script",
+            return_value={zone_light},
+        ),
+        subscribed(hass) as sub,
+    ):
+        rows = ws_events(sub)[0]["room_automations"]
+
+    ordered_ids = [r["entity_id"] for r in rows]
+    assert ordered_ids == [
+        "automation.bp_wake",
+        "automation.bp_evening",
+        "automation.bp_bedtime",
+        "automation.generic_sched",
+        "automation.bp_coming",
+        "automation.bp_leaving_one",
+        "automation.bp_leaving_three",
+        "automation.bp_leaving_two",
+        "automation.bp_away",
+        "automation.generic_mixed",
+        "script.plain_script",
+    ]
+    by_id = {r["entity_id"]: r for r in rows}
+    assert by_id["automation.bp_wake"]["summary"] == {
+        "kind": "wake_up",
+        "time": {"value": "07:00", "helper": "input_datetime.wake_time"},
+        "weekdays": ["mon", "tue", "wed", "thu", "fri"],
+    }
+    assert by_id["automation.bp_evening"]["summary"] == {
+        "kind": "evening_lights",
+        "offset_sec": {"value": -3600, "helper": "input_number.sunset_min"},
+    }
+    assert by_id["automation.bp_bedtime"]["summary"] == {
+        "kind": "bedtime",
+        "time": {"value": "23:00", "helper": "input_datetime.bedtime"},
+        "weekdays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+        "nightlight_zone_ids": [ZONE_ID],
+        "use_nightlights": {"value": True, "helper": "input_boolean.use_nl"},
+        "nightlight_scene": {"label": "Nightlight"},
+    }
+    assert by_id["automation.generic_sched"]["summary"] == {
+        "kind": "schedule",
+        "triggers": [
+            {"kind": "time", "value": "21:30"},
+            {"kind": "sun", "event": "sunrise", "offset_sec": 900},
+        ],
+        "workday": "on",
+    }
+    assert by_id["automation.bp_coming"]["summary"] == {
+        "kind": "coming_home",
+        "offset_sec": {"value": -5400, "helper": "input_number.sunset_min"},
+    }
+    assert by_id["automation.bp_leaving_one"]["summary"] == {
+        "kind": "leaving_home",
+        "target_label": "Living Room",
+    }
+    assert by_id["automation.bp_leaving_two"]["summary"] == {
+        "kind": "leaving_home",
+        "target_label": "Lamp 1, Lamp 2",
+    }
+    assert by_id["automation.bp_leaving_three"]["summary"] == {
+        "kind": "leaving_home",
+        "target_label": "Lamp 1 +2 more",
+    }
+    assert by_id["automation.bp_away"]["summary"] == {
+        "kind": "away",
+        "offset_sec": -1800,
+        "stop_time": {"value": "23:15", "helper": "input_datetime.away_stop"},
+    }
+    assert "summary" not in by_id["automation.generic_mixed"]
+    assert "summary" not in by_id["script.plain_script"]
 
 
 def test_zone_accessory_order_sanitizer_and_parser() -> None:

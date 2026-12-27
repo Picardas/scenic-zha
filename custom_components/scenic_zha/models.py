@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
 from itertools import pairwise
 import math
@@ -548,6 +548,102 @@ class SmartSceneSettings:
         )
 
 
+@dataclass(slots=True)
+class BuiltinSceneOverrides:
+    """
+    Global (all-room) overrides for built-in scenes, layered beneath per-zone overrides.
+
+    Custom display names are never stored globally so routine blueprints keep canonical names.
+    """
+
+    smart_scenes: dict[str, SmartSceneSettings] = field(default_factory=dict)
+    standard_scenes: dict[str, StandardSceneSettings] = field(default_factory=dict)
+    effects: dict[str, EffectSettings] = field(default_factory=dict)
+    palettes: dict[str, PaletteSettings] = field(default_factory=dict)
+
+    def is_empty(self) -> bool:
+        """Return whether no global built-in scene overrides are set."""
+        return not (self.smart_scenes or self.standard_scenes or self.effects or self.palettes)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a sparse JSON serializable dict omitting empty categories and defaults."""
+        data: dict[str, Any] = {}
+        for field_name, settings_map in (
+            ("smart_scenes", self.smart_scenes),
+            ("standard_scenes", self.standard_scenes),
+            ("effects", self.effects),
+            ("palettes", self.palettes),
+        ):
+            if serialized := {
+                key: settings.to_dict()
+                for key, settings in settings_map.items()
+                if not settings.is_default()
+            }:
+                data[field_name] = serialized
+        return data
+
+    @classmethod
+    def from_dict(cls, raw: object) -> BuiltinSceneOverrides:
+        """Create global built-in scene overrides from a stored dict, stripping custom names."""
+        if not isinstance(raw, dict):
+            return cls()
+
+        def _no_name_smart(value: object) -> SmartSceneSettings | None:
+            parsed = _parse_one_smart_settings(value)
+            return (
+                replace(parsed, name=None)
+                if parsed is not None and parsed.name is not None
+                else parsed
+            )
+
+        def _no_name_standard(value: object) -> StandardSceneSettings | None:
+            parsed = _parse_one_standard_settings(value)
+            return (
+                replace(parsed, name=None)
+                if parsed is not None and parsed.name is not None
+                else parsed
+            )
+
+        def _no_name_effect(value: object) -> EffectSettings | None:
+            parsed = _parse_one_effect_settings(value)
+            return (
+                replace(parsed, name=None)
+                if parsed is not None and parsed.name is not None
+                else parsed
+            )
+
+        def _no_name_palette(value: object) -> PaletteSettings | None:
+            parsed = _parse_one_palette_settings(value)
+            return (
+                replace(parsed, name=None)
+                if parsed is not None and parsed.name is not None
+                else parsed
+            )
+
+        return cls(
+            smart_scenes=_parse_settings_map(
+                raw.get("smart_scenes"),
+                lambda key: key in SMART_SCENE_KEYS,
+                _no_name_smart,
+            ),
+            standard_scenes=_parse_settings_map(
+                raw.get("standard_scenes"),
+                lambda key: key in STANDARD_SCENE_KEYS,
+                _no_name_standard,
+            ),
+            effects=_parse_settings_map(
+                raw.get("effects"),
+                lambda key: parse_builtin_effect_key(key) is not None,
+                _no_name_effect,
+            ),
+            palettes=_parse_settings_map(
+                raw.get("palettes"),
+                lambda key: bool(key) and not key.startswith("custom:"),
+                _no_name_palette,
+            ),
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class SmartSceneSlot:
     """
@@ -861,9 +957,9 @@ def resolve_effect_speed(
     if scene.source is PaletteSource.CUSTOM:
         return base_effect.default_speed if scene.speed is None else scene.speed
     saved = zone.effect_settings.get(scene.key) if zone is not None else None
-    return (
-        saved.speed if saved is not None and saved.speed is not None else base_effect.default_speed
-    )
+    if saved is not None and saved.speed is not None:
+        return saved.speed
+    return base_effect.default_speed if scene.speed is None else scene.speed
 
 
 def _parse_optional_unit_float(value: object) -> tuple[bool, float | None]:

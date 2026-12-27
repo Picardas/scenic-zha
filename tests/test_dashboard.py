@@ -666,7 +666,7 @@ async def test_subscribe_initial_and_live_updates(
             assert initial["layouts"] == {}
             assert initial["switches"] == []
             assert initial["room_automations"] == []
-            assert initial["zone_automation_orders"] == {}
+            assert initial["automation_order"] == []
             assert "automations" not in initial
             assert initial["lamp_scenes"] == {}
             assert initial["lamp_effects"] == {}

@@ -1712,14 +1712,23 @@
           .t.step .now { display: block; }
           .t.step .name { -webkit-line-clamp: 1; }
           .t.run .now { color: color-mix(in srgb, var(--ink) 78%, transparent); }
-          /* Pause and play: a small round button set into the top-right corner. */
-          .pp { display: none; position: absolute; z-index: 3; right: 6px; top: 6px; width: 28px; height: 28px; padding: 0; border: 0;
-                border-radius: 50%; place-items: center; --mdc-icon-size: 17px; cursor: pointer;
-                background: var(--card-bg); color: var(--primary-text-color);
-                box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.14);
-                -webkit-tap-highlight-color: transparent; transition: translate 80ms, box-shadow 120ms; }
-          .pp::before { content: ""; position: absolute; inset: -8px; border-radius: 50%; }
-          .pp:active { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 1px 2px rgba(0, 0, 0, 0.2); }
+          /* Hue-style pause/play overlay centered directly over the circular medallion,
+             semi-opaque so the scene photo or gradient remains visible underneath. */
+          :host(:not([editing])) .t.run.dyn .icon { opacity: 0; }
+          .pp { display: none; position: absolute; z-index: 3; top: 12px; left: 50%; translate: -50% 0;
+                width: 56px; height: 56px; padding: 0; border: 0; border-radius: 50%;
+                place-items: center; --mdc-icon-size: 28px; cursor: pointer;
+                background: rgba(0, 0, 0, 0.24); color: rgba(255, 255, 255, 0.88);
+                -webkit-backdrop-filter: blur(1px); backdrop-filter: blur(1px);
+                box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
+                -webkit-tap-highlight-color: transparent;
+                transition: width 140ms, height 140ms, background-color 140ms, color 140ms, scale 80ms, translate 80ms, box-shadow 120ms; }
+          .pp ha-icon { filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.45)); }
+          .pp:hover { background: rgba(0, 0, 0, 0.34); color: rgba(255, 255, 255, 0.96); }
+          .pp:active { translate: -50% 1px; scale: 0.95; background: rgba(0, 0, 0, 0.42);
+                       box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.32); }
+          .pp:focus { outline: none; }
+          .pp:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
           .run.dyn .pp { display: grid; }
           :host([editing]) .t { cursor: grab; box-shadow: var(--tt-rim), var(--tt-raise); -webkit-touch-callout: none; }
           :host([editing]) .t-main { gap: 6px; padding-top: 10px; }
@@ -1728,6 +1737,7 @@
           :host(.dragging) .t { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
           @container (max-width: 108px) {
             .med { width: 50px; height: 50px; }
+            .pp { width: 50px; height: 50px; --mdc-icon-size: 26px; }
             .name { font-size: 12px; line-height: 15px; }
             .now { font-size: 10.5px; }
           }
@@ -2010,7 +2020,7 @@
   //   lamp_effects:           { "<entity_id>": string | { base, ... } }
   //   switches:               [ { entity_id, name, kind, zone_ids: [...], scenes: [...], config_id? }, ... ]
   //   room_automations:       [ { entity_id, helpers: [...], zone_ids: [...], config_id? }, ... ]
-  //   zone_automation_orders: { "<zone_id>": [entity_id, ...] }
+  //   automation_order: [entity_id, ...]
   //   zone_accessory_orders:  { "<zone_id>": [entity_id, ...] }
   //   config_revision:        number
   const shared = { data: null, cards: new Set(), listeners: new Set(), connection: null, onReady: null, unsub: null, generation: 0, retry: null };
@@ -2473,9 +2483,22 @@
     return dot > 0 ? entityId.slice(0, dot) : "";
   }
 
-  function automationIcon(entityId, state) {
+  const BLUEPRINT_ICONS = {
+    wake_up: "mdi:weather-sunset-up",
+    evening_lights: "mdi:weather-sunset",
+    bedtime: "mdi:weather-night",
+    coming_home: "mdi:home-import-outline",
+    leaving_home: "mdi:home-export-outline",
+    away: "mdi:shield-home-outline",
+  };
+  const WEEKDAY_ORDER = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+  const WEEKDAY_LABELS = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
+  const _clockFmtCache = new Map();
+
+  function automationIcon(entityId, state, summary = null) {
     const custom = state?.attributes?.icon;
     if (typeof custom === "string" && custom.trim()) return custom.trim();
+    if (summary?.kind && BLUEPRINT_ICONS[summary.kind]) return BLUEPRINT_ICONS[summary.kind];
     const haystack = `${entityId || ""} ${state?.attributes?.friendly_name || ""}`.toLowerCase();
     if (haystack.includes("wake")) return "mdi:weather-sunset-up";
     if (haystack.includes("evening") || haystack.includes("sunset")) return "mdi:weather-sunset";
@@ -2486,6 +2509,182 @@
     if (haystack.includes("dial")) return "mdi:knob";
     if (haystack.includes("dimmer") || haystack.includes("switch")) return "mdi:light-switch";
     return entityDomain(entityId) === "script" ? "mdi:script-text-outline" : "mdi:robot-outline";
+  }
+
+  function mergeAutomationOrder(current, subset, baseline = []) {
+    const cleaned = [...new Set((Array.isArray(subset) ? subset : []).filter((id) => typeof id === "string" && id))];
+    if (!cleaned.length) return [];
+    const seeded = [...new Set([...(Array.isArray(current) ? current : []), ...(Array.isArray(baseline) ? baseline : []), ...cleaned])];
+    const subsetSet = new Set(cleaned);
+    let idx = 0;
+    return seeded.map((id) => (subsetSet.has(id) ? cleaned[idx++] : id));
+  }
+
+  function formatClockTime(hhmm, hass = null) {
+    const m = typeof hhmm === "string" ? hhmm.match(/^(\d{2}):(\d{2})$/) : null;
+    if (!m) return "";
+    const hour = Number(m[1]);
+    const minute = Number(m[2]);
+    if (hour > 23 || minute > 59) return "";
+    const lang = hass?.locale?.language || undefined;
+    const tf = hass?.locale?.time_format || "";
+    const hour12 = tf === "12" ? true : tf === "24" ? false : undefined;
+    const cacheKey = `${lang || ""}|${tf}`;
+    try {
+      let fmt = _clockFmtCache.get(cacheKey);
+      if (!fmt) {
+        const opts = { hour: hour12 === false ? "2-digit" : "numeric", minute: "2-digit", timeZone: "UTC" };
+        if (hour12 !== undefined) opts.hour12 = hour12;
+        fmt = new Intl.DateTimeFormat(lang, opts);
+        _clockFmtCache.set(cacheKey, fmt);
+      }
+      return fmt.format(new Date(Date.UTC(2026, 0, 1, hour, minute, 0)));
+    } catch {
+      return `${m[1]}:${m[2]}`;
+    }
+  }
+
+  function formatSolarOffset(event, offsetSec) {
+    const base = event === "sunrise" ? "Sunrise" : "Sunset";
+    const totalMin = Math.round((Number(offsetSec) || 0) / 60);
+    if (!totalMin) return base;
+    const sign = totalMin < 0 ? "\u2212" : "+";
+    const abs = Math.abs(totalMin);
+    const h = Math.floor(abs / 60);
+    const m = abs % 60;
+    const dur = h && m ? `${h}h ${m}m` : h ? `${h}h` : `${m}m`;
+    return `${base} ${sign}${dur}`;
+  }
+
+  function formatWeekdays(days) {
+    const set = new Set((Array.isArray(days) ? days : []).filter((d) => WEEKDAY_LABELS[d]));
+    const idxs = WEEKDAY_ORDER.map((d, i) => (set.has(d) ? i : -1)).filter((i) => i >= 0);
+    if (!idxs.length) return "No days";
+    if (idxs.length === 7) return "Every day";
+    if (idxs.length === 5 && idxs.every((i, n) => i === n)) return "Weekdays";
+    if (idxs.length === 2 && idxs[0] === 5 && idxs[1] === 6) return "Weekends";
+    if (idxs.length >= 3) {
+      const missing = [];
+      for (let i = 0; i < 7; i++) if (!set.has(WEEKDAY_ORDER[i])) missing.push(i);
+      // Single contiguous missing arc mod 7 means the selected days form one cyclic run (e.g. Sun–Thu).
+      let gapStart = -1;
+      let contiguous = true;
+      for (let k = 0; k < missing.length; k++) {
+        if ((missing[(k + 1) % missing.length] - missing[k] + 7) % 7 !== 1) {
+          if (gapStart !== -1) contiguous = false;
+          gapStart = k;
+        }
+      }
+      if (missing.length === 1 || contiguous) {
+        const lastGap = missing.length === 1 ? missing[0] : missing[gapStart];
+        const start = (lastGap + 1) % 7;
+        const end = (start + idxs.length - 1) % 7;
+        return `${WEEKDAY_LABELS[WEEKDAY_ORDER[start]]}–${WEEKDAY_LABELS[WEEKDAY_ORDER[end]]}`;
+      }
+    }
+    const parts = [];
+    for (let i = 0; i < idxs.length; ) {
+      let j = i;
+      while (j + 1 < idxs.length && idxs[j + 1] === idxs[j] + 1) j++;
+      if (j - i >= 2) {
+        parts.push(`${WEEKDAY_LABELS[WEEKDAY_ORDER[idxs[i]]]}–${WEEKDAY_LABELS[WEEKDAY_ORDER[idxs[j]]]}`);
+      } else {
+        for (let k = i; k <= j; k++) parts.push(WEEKDAY_LABELS[WEEKDAY_ORDER[idxs[k]]]);
+      }
+      i = j + 1;
+    }
+    return parts.join(", ");
+  }
+
+  function summaryHelperIds(summary) {
+    if (!summary || typeof summary !== "object") return [];
+    const ids = [];
+    for (const key of ["time", "offset_sec", "stop_time", "use_nightlights"]) {
+      if (summary[key]?.helper) ids.push(summary[key].helper);
+    }
+    if (Array.isArray(summary.triggers)) {
+      for (const trig of summary.triggers) {
+        if (trig?.helper) ids.push(trig.helper);
+      }
+    }
+    return [...new Set(ids)];
+  }
+
+  function _resolveSummaryTime(spec, states) {
+    if (!spec) return "";
+    if (spec.helper) {
+      const live = extractTimeHHMM(states[spec.helper]?.state);
+      if (live) return live;
+    }
+    return spec.value || "";
+  }
+
+  function _resolveSummaryBool(spec, states) {
+    if (spec?.helper) {
+      const st = states[spec.helper]?.state;
+      if (st === "on") return true;
+      if (st === "off") return false;
+    }
+    return Boolean(spec?.value);
+  }
+
+  function _resolveSummarySunsetOffset(spec, states) {
+    if (typeof spec === "number") return spec;
+    if (spec?.helper) {
+      const num = parseNumState(states[spec.helper]);
+      if (num != null) return -Math.max(0, num) * 60;
+    }
+    return Number(spec?.value) || 0;
+  }
+
+  function formatRoutineSummary(item, { hass = null, zoneId = null } = {}) {
+    const s = item?.summary;
+    if (!s || typeof s !== "object") return "";
+    const states = hass?.states ?? {};
+    const zid = zoneId == null ? null : String(zoneId);
+    if (s.kind === "wake_up") {
+      const t = formatClockTime(_resolveSummaryTime(s.time, states), hass);
+      return t ? `${t} · ${formatWeekdays(s.weekdays)}` : formatWeekdays(s.weekdays);
+    }
+    if (s.kind === "bedtime") {
+      const t = formatClockTime(_resolveSummaryTime(s.time, states), hass);
+      const days = formatWeekdays(s.weekdays);
+      const isNl = zid != null
+        && Array.isArray(s.nightlight_zone_ids)
+        && s.nightlight_zone_ids.map(String).includes(zid)
+        && _resolveSummaryBool(s.use_nightlights, states);
+      const nlLabel = isNl && s.nightlight_scene?.label
+        ? (s.nightlight_scene.by_zone?.[zid] || s.nightlight_scene.label)
+        : "";
+      return [t, nlLabel, days].filter(Boolean).join(" · ");
+    }
+    if (s.kind === "evening_lights") {
+      return `${formatSolarOffset("sunset", _resolveSummarySunsetOffset(s.offset_sec, states))} · Every day`;
+    }
+    if (s.kind === "coming_home") {
+      return `After ${formatSolarOffset("sunset", _resolveSummarySunsetOffset(s.offset_sec, states)).toLowerCase()}`;
+    }
+    if (s.kind === "leaving_home") {
+      return s.target_label ? `Turn off ${s.target_label}` : "Turn off lights";
+    }
+    if (s.kind === "away") {
+      const start = formatSolarOffset("sunset", s.offset_sec);
+      const stop = formatClockTime(_resolveSummaryTime(s.stop_time, states), hass);
+      return stop ? `${start}–${stop}` : start;
+    }
+    if (s.kind === "schedule") {
+      const parts = (Array.isArray(s.triggers) ? s.triggers : []).map((trig) => (
+        trig.kind === "sun"
+          ? formatSolarOffset(trig.event, trig.offset_sec)
+          : formatClockTime(_resolveSummaryTime(trig, states), hass)
+      )).filter(Boolean);
+      if (!parts.length) return "";
+      const dayLabel = Array.isArray(s.weekdays)
+        ? formatWeekdays(s.weekdays)
+        : s.workday === "on" ? "Workdays" : s.workday === "off" ? "Days off" : "Every day";
+      return `${parts.join(", ")} · ${dayLabel}`;
+    }
+    return "";
   }
 
   function extractTimeHHMM(raw) {
@@ -2556,7 +2755,7 @@
     const zid = String(zoneId);
     const all = Array.isArray(shared.data?.room_automations) ? shared.data.room_automations : [];
     const matched = all.filter((a) => (a.zone_ids ?? []).map(String).includes(zid));
-    return applyEntityOrder(matched, shared.data?.zone_automation_orders?.[zid], (a) => a.entity_id);
+    return applyEntityOrder(matched, shared.data?.automation_order, (a) => a.entity_id);
   }
 
   const openRoutineSheets = new Set();
@@ -2648,7 +2847,7 @@
     }
 
     _watching() {
-      return [this._config.entity_id, ...this._rowIds()];
+      return [...new Set([this._config.entity_id, ...this._rowIds(), ...summaryHelperIds(this._item()?.summary)])];
     }
 
     _sharedChanged() {
@@ -2688,6 +2887,8 @@
           .close { margin-right: -10px; }
           .name { flex: 1; min-width: 0; font-size: 22px; font-weight: 500; line-height: 28px; letter-spacing: -0.01em; color: var(--primary-text-color);
                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .summary { margin-top: 2px; font-size: 13px; color: var(--secondary-text-color);
+                     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
           .rows { margin-top: 16px; border-radius: var(--ha-card-border-radius, 12px); border: 1px solid var(--divider-color);
                   background: var(--ha-card-background, var(--card-background-color, #fff)); }
           .row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 16px; font-size: 14px;
@@ -2721,6 +2922,7 @@
           <button type="button" class="ib pen" title="Edit in Home Assistant" aria-label="Edit in Home Assistant"><ha-icon icon="mdi:pencil"></ha-icon></button>
           ${inSheet ? `<button type="button" class="ib close" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}
         </div>
+        <div class="summary" hidden></div>
         <div class="rows">
           <div class="row last"><span class="lb">Last ran</span><span class="val"></span></div>
         </div>`;
@@ -2744,7 +2946,7 @@
       }
       pen.before(ctrl);
       this._el = {
-        badge: $(".badge"), icon: $(".badge ha-icon"), name: $(".name"), ctrl, pen, rows: $(".rows"),
+        badge: $(".badge"), icon: $(".badge ha-icon"), name: $(".name"), summary: $(".summary"), ctrl, pen, rows: $(".rows"),
         last: $(".last"),
       };
       $(".close")?.addEventListener("click", () => {
@@ -2767,11 +2969,16 @@
       const item = this._item();
       const admin = Boolean(this._hass?.user?.is_admin);
       const unavailable = !st || st.state === "unavailable";
-      const { badge, icon, name, ctrl, pen, rows, last } = this._el;
+      const { badge, icon, name, summary, ctrl, pen, rows, last } = this._el;
       const label = st?.attributes?.friendly_name || id;
       const on = routineOn(id, st);
-      icon.setAttribute("icon", automationIcon(id, st));
+      icon.setAttribute("icon", automationIcon(id, st, item?.summary));
       name.textContent = label;
+      const summaryText = formatRoutineSummary(item, { hass: this._hass, zoneId: this._config?.zone_id });
+      if (summary) {
+        summary.textContent = summaryText;
+        summary.hidden = !summaryText;
+      }
       badge.classList.toggle("on", on);
       ctrl.disabled = unavailable;
       if (entityDomain(id) === "script") {
@@ -3712,40 +3919,20 @@
   // The library scenes a room offers now (saved scenes belong to the room and aren't part of the list sent).
   const roomSceneKeys = (zoneId) => (shared.data?.zone_scenes?.[zoneId] ?? []).filter((s) => s.kind !== "saved").map((s) => s.key);
 
-  const FALLBACK_TRIO = [
+  const TRIO_GRADIENTS = [
     "linear-gradient(135deg, #c9b6f0, #7a6bc4)",
     "linear-gradient(135deg, #f3c4b2, #a86c6d)",
     "linear-gradient(135deg, #f5e29f, #4c9da8)",
   ];
 
-  function syncTrioDiscs(trioEl, scenes) {
-    if (!trioEl) return;
-    const urls = [];
-    for (const s of scenes || []) {
-      if (s?.kind !== "palette") continue;
-      const url = sceneImageUrl(s);
-      if (url && !urls.includes(url)) {
-        urls.push(url);
-        if (urls.length >= 3) break;
-      }
-    }
-    while (trioEl.children.length < 3) {
+  function makeTrioDiscs(tag = "span") {
+    const trio = mk(tag, { className: "trio" });
+    for (const bg of TRIO_GRADIENTS) {
       const disc = mk("span", { className: "disc" });
-      disc.style.background = FALLBACK_TRIO[trioEl.children.length];
-      trioEl.append(disc);
+      disc.style.background = bg;
+      trio.append(disc);
     }
-    for (let i = 0; i < 3; i++) {
-      const disc = trioEl.children[i];
-      const url = urls[i] || "";
-      if (disc._url === url) continue;
-      disc._url = url;
-      disc.replaceChildren();
-      if (url) {
-        const img = mk("img", { alt: "", loading: "lazy", decoding: "async", src: url });
-        img.addEventListener("error", () => img.remove());
-        disc.append(img);
-      }
-    }
+    return trio;
   }
 
   function smartCardSlotStops(scene, sceneByKey) {
@@ -3827,7 +4014,6 @@
         .trio .disc { position: relative; width: 36px; height: 36px; border-radius: 50%; overflow: hidden; flex: none;
                       box-shadow: 0 0 0 2px var(--hub-bg), 0 3px 8px rgba(0, 0, 0, 0.24); }
         .trio .disc + .disc { margin-left: -10px; }
-        .trio .disc img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
         .fx-badge { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; --mdc-icon-size: 20px;
                     background: radial-gradient(circle at 30% 25%, #ffd275, #ff70a6 52%, #6d5bff 100%);
                     box-shadow: 0 3px 10px rgba(109, 91, 255, 0.36); color: #fff; }
@@ -4001,9 +4187,7 @@
     };
 
     const renderHub = () => {
-      const available = scenes ? groupLibraryScenes(scenes, initial) : [];
-      const trio = mk("div", { className: "trio" });
-      syncTrioDiscs(trio, available);
+      const trio = makeTrioDiscs("div");
 
       const fxBadge = mk("span", { className: "fx-badge" }, haIcon("mdi:shimmer"));
       const galleryCard = makeHubCard("Scene gallery", trio, () => setView("gallery", { moveFocus: true }));
@@ -4336,7 +4520,14 @@
     .slot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
     .slot .sc { flex: 1 1 130px; }
     .slot input[type="number"] { width: 72px; }
-    .slot button { border: 0; background: none; padding: 4px; cursor: pointer; color: var(--secondary-text-color); }`;
+    .slot button { border: 0; background: none; padding: 4px; cursor: pointer; color: var(--secondary-text-color); }
+    .seg { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px;
+           border-radius: 10px; background: var(--secondary-background-color); border: 1px solid var(--divider-color); }
+    .seg-btn { border: 0; border-radius: 7px; padding: 6px 10px; font: inherit; font-size: 13px; font-weight: 500;
+               background: transparent; color: var(--secondary-text-color); cursor: pointer; }
+    .seg-btn[aria-checked="true"] { background: var(--card-background-color); color: var(--primary-text-color);
+                                    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16); }
+    input:disabled { opacity: 0.6; cursor: default; }`;
 
   class SceneEditor {
     constructor(hass, room, scene, kind, back, opts = {}) {
@@ -4344,10 +4535,15 @@
       const zone = findZone(lastSetup, { zone_id: zid });
       const own = Boolean(scene && (scene.source === "custom" || scene.kind === "saved"));
       const mode = opts.mode || (scene ? "edit" : "new");
+      const isBuiltinEdit = Boolean(isBuiltinScene(scene) && (mode === "add" || mode === "edit"));
+      const defaultName = scene?.default_name || scene?.name || scene?.key || "";
+      const zoneName = scene?.name || scene?.key || "";
+      const scope = isBuiltinEdit && !scene.customized && scene.global_customized ? "global" : "zone";
+      const hasAnyOverride = Boolean(isBuiltinEdit && (scene.customized || scene.global_customized));
       const rawLib = opts.library;
       const initialLib = Array.isArray(rawLib) ? rawLib : (Array.isArray(rawLib?.scenes) ? rawLib.scenes : []);
       Object.assign(this, {
-        hass, zid, scene, back, own, mode,
+        hass, zid, scene, back, own, mode, isBuiltinEdit, defaultName, _zoneName: zoneName, scope, _hasAnyOverride: hasAnyOverride,
         hasLights: Boolean(zone?.lamps?.length || zone?.light_entity_id),
         selectEntityId: zone?.select_entity_id || null,
         hasColor: zone ? Boolean(zone.has_color) : true,
@@ -4357,6 +4553,7 @@
         lib: initialLib, _initialLib: initialLib, _initialSig: null,
         onSheet: opts.onSheet || null,
         busy: false, previewed: false, previewPromise: null, tried: null, timer: null, buttons: [],
+        resetBtn: null,
         selectedStop: 0, _savedOrDeleted: false, _cancelledViaBtn: false,
       });
       const stops = scene ? paletteStopsFromScene(scene) : [];
@@ -4431,8 +4628,12 @@
       this.body = mk("div");
       const del = this.mode !== "new" && this.own && textButton("Delete", () => this.remove(), "var(--error-color, #db4437)");
       if (del) del.style.marginRight = "auto";
+      this.resetBtn = this._hasAnyOverride
+        ? textButton("", () => this.resetOverride(), "var(--error-color, #db4437)")
+        : null;
+      if (this.resetBtn) this.resetBtn.style.marginRight = "auto";
       this.saveBtn = textButton(this.saveLabel, () => this.save());
-      this.buttons = [del, textButton("Cancel", async () => {
+      this.buttons = [del, this.resetBtn, textButton("Cancel", async () => {
         if (this.busy) return;
         if (this._isDirty() && !(await confirmAction("Discard unsaved changes?", "Discard"))) return;
         this._cancelledViaBtn = true;
@@ -4555,7 +4756,14 @@
 
     sync() {
       for (const b of this.buttons) b.disabled = this.busy;
-      if (!this.f.name.trim()) this.saveBtn.disabled = true;
+      this.saveBtn.disabled = this.busy || (this.scope !== "global" && !this.f.name.trim());
+      if (this.resetBtn) {
+        const canReset = this.scope === "global"
+          ? Boolean(this.scene?.global_customized)
+          : Boolean(this.scene?.customized);
+        this.resetBtn.hidden = !canReset;
+        this.resetBtn.textContent = this.scope === "global" ? "Reset to built-in" : "Reset";
+      }
     }
 
     render() {
@@ -4564,10 +4772,49 @@
       const slider = (value, oninput, min = 0) => mk("input", { type: "range", min, max: 100, step: 1, value, oninput: (e) => oninput(Number(e.target.value)) });
       const select = (items, value, onchange, className = "") => mk("select", { className, onchange: (e) => onchange(e.target.value) },
         ...items.map(([v, label]) => mk("option", { value: v, textContent: label, selected: v === value })));
+      const isGlobal = this.isBuiltinEdit && this.scope === "global";
       const rows = [
-        row("Name", mk("input", { className: "grow", value: f.name, maxLength: 50, autocomplete: "off",
-          oninput: (e) => { f.name = e.target.value; this.saveBtn.disabled = this.busy || !f.name.trim(); } })),
+        row("Name", mk("input", {
+          className: "grow",
+          value: isGlobal ? this.defaultName : f.name,
+          maxLength: 50,
+          autocomplete: "off",
+          disabled: isGlobal,
+          title: isGlobal ? "Built-in scenes keep their standard name across all rooms" : "",
+          oninput: (e) => {
+            f.name = e.target.value;
+            this.saveBtn.disabled = this.busy || (this.scope !== "global" && !f.name.trim());
+          },
+        })),
       ];
+      if (this.isBuiltinEdit) {
+        const seg = mk(
+          "div",
+          { className: "seg", role: "radiogroup", ariaLabel: "Applies to" },
+          ...[["zone", "This room"], ["global", "All rooms"]].map(([val, label]) => {
+            const btn = mk("button", {
+              type: "button",
+              className: "seg-btn",
+              role: "radio",
+              textContent: label,
+              onclick: () => {
+                if (this.scope === val) return;
+                if (val === "global") {
+                  this._zoneName = this.f.name;
+                  this.f.name = this.defaultName;
+                } else {
+                  this.f.name = this._zoneName;
+                }
+                this.scope = val;
+                this.render();
+              },
+            });
+            btn.setAttribute("aria-checked", String(this.scope === val));
+            return btn;
+          }),
+        );
+        rows.unshift(mk("div", { className: "r" }, mk("span", { textContent: "Applies to" }), seg));
+      }
       if (kind === "static" || kind === "dynamic") {
         const showColor = kind === "dynamic" || this.hasColor;
         if (kind === "dynamic") {
@@ -4847,7 +5094,13 @@
       const name = f.name.trim();
       const common = { zone_id: zid, name };
       if (isBuiltinScene(s) && (mode === "add" || mode === "edit")) {
-        const msg = { type: `${DOMAIN}/save_zone_scene`, zone_id: zid, scene_key: s.key, name };
+        const msg = {
+          type: `${DOMAIN}/save_zone_scene`,
+          zone_id: zid,
+          scene_key: s.key,
+          scope: this.scope,
+          ...(this.scope === "global" ? {} : { name }),
+        };
         if (kind === "static" || kind === "dynamic") {
           msg.colors = f.colours.map(cloneColourStop);
           msg.color_temperature = cloneColorTemp(this.ct);
@@ -4895,6 +5148,29 @@
         type: `${DOMAIN}/save_custom_effect`, ...common, ...(s ? { effect_key: s.key } : {}), base: f.base, brightness: f.bri, speed: f.speed,
         ...this.colourPayload(), ...addFlag,
       }, !liveCustomEdit);
+    }
+
+    async resetOverride() {
+      const s = this.scene;
+      const isGlobal = this.scope === "global";
+      const name = isGlobal ? this.defaultName : (s.name || s.key);
+      const question = isGlobal
+        ? `Reset ${name} to the built-in default for all rooms?`
+        : s.global_customized
+          ? `Reset ${name} in this room to the All rooms setting?`
+          : `Reset ${name} in this room to the built-in default?`;
+      if (!(await confirmAction(question, "Reset"))) return;
+      const live = activeZoneScene(this.hass, this.zid, this.selectEntityId)?.key === s.key;
+      if (this.previewed) await this.endPreview(!live);
+      const msg = {
+        type: `${DOMAIN}/save_zone_scene`,
+        zone_id: this.zid,
+        scene_key: s.key,
+        scope: this.scope,
+        reset: true,
+        ...(this.kind === "effect" ? { apply: this.hasLights && live } : {}),
+      };
+      this.send(msg, false);
     }
 
     async remove() {
@@ -6197,7 +6473,6 @@
           .sc-gal .disc { position: relative; width: 22px; height: 22px; border-radius: 50%; overflow: hidden; flex: none;
                           box-shadow: 0 0 0 1.5px var(--tt-card), 0 1px 3px rgba(0, 0, 0, 0.22); }
           .sc-gal .disc + .disc { margin-left: -6px; }
-          .sc-gal .disc img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
           .sc-add { position: relative; width: 36px; height: 36px; padding: 0; border-radius: 50%; display: grid; place-items: center;
                     --mdc-icon-size: 20px; }
           .sc-add::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
@@ -6235,6 +6510,7 @@
           .auto-list .tl { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 8px 14px; }
           .auto-list .tl.on { background: color-mix(in srgb, var(--primary-color) 9%, var(--tt-card)); }
           .auto-list .tl.on .sub { color: color-mix(in srgb, var(--primary-color) 60%, var(--primary-text-color)); }
+          .auto-list .tl:not(.on) .sub { opacity: 0.78; }
           .auto-list .tl.unavailable :is(.run-btn, .ha-sw) { pointer-events: none; }
           .auto-list .tl.edit { height: 56px; min-height: 56px; padding: 0 14px; cursor: default; }
           .auto-list .tl.edit .name { flex: 1; }
@@ -6311,7 +6587,6 @@
       this._autos = null;
       this._penBtn = null;
       this._sceneActions = null;
-      this._galTrio = null;
       this._body.replaceChildren();
       const strip = new SceneStrip(this, {
         zoneId: zid,
@@ -6336,8 +6611,7 @@
         });
         slot.append(penBtn);
 
-        const trio = mk("span", { className: "trio" });
-        syncTrioDiscs(trio, shared.data?.zone_scenes?.[zid] ?? zone.scenes);
+        const trio = makeTrioDiscs("span");
         const onSheet = (sheet) => this._trackSheet(sheet);
         const galBtn = mk("button", { type: "button", className: "sc-gal" }, trio, mk("span", { textContent: "Scene gallery" }));
         galBtn.addEventListener("click", () => this._trackSheet(addSceneSheet(
@@ -6355,7 +6629,6 @@
         const actions = mk("div", { className: "scene-actions" }, galBtn, addBtn);
         actions.hidden = Boolean(this._config?.embedded) && !this._managing;
         this._sceneActions = actions;
-        this._galTrio = trio;
         this._scenes.append(actions);
       } else {
         this._managing = false;
@@ -6403,8 +6676,9 @@
         () => [...autoList.children],
         () => Boolean(this._managing),
         (order) => {
-          changeShared(this._hass, { type: "set_zone_automation_order", zone_id: zid, order }, (data) => {
-            data.zone_automation_orders = { ...(data.zone_automation_orders || {}), [zid]: order };
+          changeShared(this._hass, { type: "set_automation_order", order }, (data) => {
+            const baseline = (data.room_automations ?? []).map((a) => a.entity_id);
+            data.automation_order = mergeAutomationOrder(data.automation_order ?? [], order, baseline);
           });
         },
         { handle: ".handle", autoScroll: true, onDrop: () => this._syncAutomations(true) },
@@ -6415,6 +6689,7 @@
         sig: null,
         sorter: autoSorter,
         pendingKey: null,
+        localeKey: null,
         tracker: { _seen: null },
       };
       if (this._managing) {
@@ -6466,7 +6741,6 @@
       const zoneScenes = shared.data?.zone_scenes?.[zid] ?? zone.scenes;
       const [strip] = this._strips;
       strip.sync(zoneScenes, shared.data?.layouts?.[zid]);
-      if (this._galTrio) syncTrioDiscs(this._galTrio, zoneScenes);
       // An admin keeps the section (and its Manage button) even with no scenes showing.
       this._scenes.hidden = !strip.count && !strip.admin;
       if (this._acc) this._syncAccessories();
@@ -6597,19 +6871,39 @@
       const states = this._hass?.states ?? {};
       const items = roomAutomationsFor(zid);
       const ids = items.map((a) => a.entity_id);
+      const watchIds = [...new Set([...ids, ...items.flatMap((a) => summaryHelperIds(a.summary))])];
       const pendingKey = ids.map((id) => `${id}:${routinePending.get(id)?.value ?? ""}`).join(",");
-      const changed = !this._hass || statesChanged(box.tracker, this._hass, ids);
-      if (!force && box.pendingKey === pendingKey && !changed) return;
+      const localeKey = `${this._hass?.locale?.language || ""}|${this._hass?.locale?.time_format || ""}`;
+      const changed = !this._hass || statesChanged(box.tracker, this._hass, watchIds);
+      if (!force && box.pendingKey === pendingKey && box.localeKey === localeKey && !changed) return;
       box.pendingKey = pendingKey;
+      box.localeKey = localeKey;
       const managing = Boolean(this._managing);
-      const list = items.map(({ entity_id: id }) => ({
-        id,
-        name: states[id]?.attributes?.friendly_name || id,
-        icon: automationIcon(id, states[id]),
-        on: routineOn(id, states[id]),
-        off: !states[id] || states[id].state === "unavailable",
-        script: entityDomain(id) === "script",
-      }));
+      const list = items.map((item) => {
+        const id = item.entity_id;
+        const st = states[id];
+        const off = !st || st.state === "unavailable";
+        const on = routineOn(id, st);
+        const script = entityDomain(id) === "script";
+        const running = !off && !script && on && Number(st?.attributes?.current) > 0;
+        const summaryText = formatRoutineSummary(item, { hass: this._hass, zoneId: zid });
+        const subText = off
+          ? "Unavailable"
+          : script
+            ? (on ? "Running" : "Script")
+            : summaryText
+              ? (running ? `Running · ${summaryText}` : summaryText)
+              : (running ? "Running" : (on ? "On" : "Off"));
+        return {
+          id,
+          name: st?.attributes?.friendly_name || id,
+          icon: automationIcon(id, st, item.summary),
+          on,
+          off,
+          script,
+          subText,
+        };
+      });
       const sig = JSON.stringify(
         managing ? [true, list.map(({ id, name, icon }) => [id, name, icon])] : [false, list],
       );
@@ -6635,12 +6929,11 @@
           const ic = haIcon(r.icon);
           ic.classList.add("room-ic");
           const badge = mk("span", { className: "badge auto-ic" }, ic);
-          const subText = r.off ? "Unavailable" : r.script ? (r.on ? "Running" : "Script") : (r.on ? "On" : "Off");
           const meta = mk(
             "span",
             { className: "meta" },
             mk("span", { className: "name", textContent: r.name }),
-            mk("span", { className: "sub", textContent: subText }),
+            mk("span", { className: "sub", textContent: r.subText }),
           );
           const openBtn = mk("button", { type: "button", className: "open" }, badge, meta);
           openBtn.setAttribute("aria-label", `Open ${r.name}`);
@@ -6682,7 +6975,7 @@
 
     _openRoutine(entityId) {
       const routine = document.createElement("scenic-zha-routine");
-      routine.setConfig({ type: "custom:scenic-zha-routine", entity_id: entityId, sheet: true });
+      routine.setConfig({ type: "custom:scenic-zha-routine", entity_id: entityId, zone_id: String(this._zone.zone_id), sheet: true });
       if (this._hass) routine.hass = this._hass;
       const label = this._hass?.states?.[entityId]?.attributes?.friendly_name || entityId;
       const sheet = openSheet({ title: "", label, body: routine });
@@ -7815,14 +8108,14 @@
     groupLibraryScenes, subCategoriesForSplit, matchesSubCategory, isBuiltinScene, editSceneLabel,
     librarySceneSubtitle, matchesLibrarySearch, sceneImageUrl, stripRows, stripSizes,
     gallerySectionRows, buildGallerySections, buildEffectSections,
-    createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, applyEntityOrder, roomAutomationsFor, sceneOrder, sortable, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
+    createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, applyEntityOrder, roomAutomationsFor, mergeAutomationOrder, formatClockTime, formatSolarOffset, formatWeekdays, formatRoutineSummary, summaryHelperIds, automationIcon, sceneOrder, sortable, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
     pctToBri, scaleBrightnessProportional, ScenicZhaLightBar, changeShared, waitForZoneScene, normalizeSmartSlot, parseSlotTime, smartFixedMinGapSeconds,
     roomTileSubtitle, smartCardSlotStops,
     CT_ONLY_EFFECTS, ALL_EFFECT_KEYS, wheelPointToHs, hsToWheelPct,
     ctSliderFractionToKelvin, kelvinToCtSliderFraction, lampCapabilities, initialPickerTab, kelvinQuickChips,
     zoneHead, indexLibraryEffects, filterEffectPresets, isEffectPresetActive,
     LightPickerSheet, openLightPicker, ScenicZhaRoutine, ScenicZhaSheet,
-    ScenicZhaRoomTile, ScenicZhaLightTile,
+    ScenicZhaRoomTile, ScenicZhaLightTile, ScenicZhaSceneTile,
   };
   if (globalThis.__scenicZhaTest) Object.assign(globalThis.__scenicZhaTest, testExports);
 })();

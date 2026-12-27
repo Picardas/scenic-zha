@@ -314,7 +314,7 @@ async def async_register(hass: HomeAssistant) -> None:
         websocket_claim_dashboard,
         websocket_set_scenes,
         websocket_set_room_order,
-        websocket_set_zone_automation_order,
+        websocket_set_automation_order,
         websocket_set_zone_accessory_order,
         websocket_set_zone_scenes,
         websocket_start_lamp_scene,
@@ -880,32 +880,23 @@ def _verify_entities_exist(
 
 @websocket_api.websocket_command(
     {
-        probatio.Required("type"): f"{DOMAIN}/set_zone_automation_order",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
+        probatio.Required("type"): f"{DOMAIN}/set_automation_order",
         probatio.Required("order"): _order_list_schema(_valid_routine_entity_id),
     }
 )
 @websocket_api.require_admin
 @_with_manager
-def websocket_set_zone_automation_order(
+def websocket_set_automation_order(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
     manager: ScenicZhaManager,
 ) -> None:
-    """Save a room's automation order."""
-    if (zone := _zone_or_error(connection, manager, msg)) is None:
-        return
+    """Merge a reordered routine slice into the shared automation order."""
     if not _verify_entities_exist(hass, connection, msg, msg["order"], "Unknown automation"):
         return
-    if (
-        msg["order"]
-        and zone.zone_id not in manager.zone_automation_orders
-        and len(manager.zone_automation_orders) >= MAX_LAYOUTS
-    ):
-        connection.send_error(msg["id"], ERR_TOO_MANY, "Too many saved layouts")
-        return
-    manager.set_zone_automation_order(zone.zone_id, msg["order"])
+    baseline = _current_room_automation_ids(manager)
+    manager.set_automation_order(msg["order"], baseline=baseline)
     connection.send_result(msg["id"])
 
 
@@ -1288,21 +1279,28 @@ def _build_zone_palette_settings(
     scene_key: str,
     msg: dict[str, Any],
     name_override: str | None,
+    *,
+    is_global: bool = False,
 ) -> PaletteSettings | None:
     """Build `PaletteSettings` from a `save_zone_scene` payload."""
-    default = manager.palettes[scene_key]
-    resolved = manager.zone_palette(zone, default)
-    existing = zone.palette_settings.get(scene_key)
+    raw = manager.palettes[scene_key]
+    base = raw if is_global else manager.zone_palette(None, raw)
+    resolved = manager.zone_palette(None if is_global else zone, raw)
+    existing = (
+        manager.global_palette_settings.get(scene_key)
+        if is_global
+        else zone.palette_settings.get(scene_key)
+    )
     colors = (
-        _build_zone_palette_colors(msg["colors"], default, resolved)
+        _build_zone_palette_colors(msg["colors"], base, resolved)
         if "colors" in msg
         else (existing.colors if existing is not None else None)
     )
     if "speed" in msg:
-        speed = _speed_override(msg["speed"], default.speed)
+        speed = _speed_override(msg["speed"], base.speed)
     else:
         speed = existing.speed if existing is not None else None
-    has_ct, ct = _build_zone_palette_ct(msg, default, resolved, existing)
+    has_ct, ct = _build_zone_palette_ct(msg, base, resolved, existing)
     return PaletteSettings(
         colors=colors,
         speed=speed,
@@ -1382,20 +1380,27 @@ def _build_zone_standard_settings(
     scene_key: str,
     msg: dict[str, Any],
     name_override: str | None,
+    *,
+    is_global: bool = False,
 ) -> tuple[StandardSceneSettings | None, str | None]:
     """Build `StandardSceneSettings` from a `save_zone_scene` payload."""
-    default = STANDARD_SCENES[scene_key]
-    resolved, _ = manager.zone_standard_scene(zone, default)
-    existing = zone.standard_settings.get(scene_key)
+    raw = STANDARD_SCENES[scene_key]
+    base = raw if is_global else manager.zone_standard_scene(None, raw)[0]
+    resolved, _ = manager.zone_standard_scene(None if is_global else zone, raw)
+    existing = (
+        manager.global_standard_settings.get(scene_key)
+        if is_global
+        else zone.standard_settings.get(scene_key)
+    )
     if "colors" in msg:
         stops: list[dict[str, Any]] = msg["colors"]
         if len(stops) != 1:
             return None, "Standard scenes take a single colour."
         stop = stops[0]
         raw_bri: int = stop["brightness"]
-        bri = None if raw_bri == _clamp_brightness(default.brightness) else float(raw_bri)
+        bri = None if raw_bri == _clamp_brightness(base.brightness) else float(raw_bri)
         mireds, xy, clear_xy = _standard_stop_color_overrides(
-            stop, msg.get("color_temperature"), default, resolved
+            stop, msg.get("color_temperature"), base, resolved
         )
         return (
             StandardSceneSettings(
@@ -1406,13 +1411,13 @@ def _build_zone_standard_settings(
     bri = (
         (
             None
-            if msg["brightness"] == _clamp_brightness(default.brightness)
+            if msg["brightness"] == _clamp_brightness(base.brightness)
             else float(msg["brightness"])
         )
         if "brightness" in msg
         else (existing.brightness if existing is not None else None)
     )
-    color_overrides, err = _standard_simple_color_overrides(msg, default, resolved, existing)
+    color_overrides, err = _standard_simple_color_overrides(msg, base, resolved, existing)
     if err is not None or color_overrides is None:
         return None, err
     mireds, xy, clear_xy = color_overrides
@@ -1458,27 +1463,35 @@ def _build_zone_effect_settings(
     scene_key: str,
     msg: dict[str, Any],
     name_override: str | None,
+    *,
+    is_global: bool = False,
 ) -> tuple[EffectSettings | None, str | None]:
     """Build `EffectSettings` from a `save_zone_scene` payload."""
-    default = BUILTIN_EFFECT_SCENES[scene_key]
-    resolved = manager.zone_effect(zone, default)
-    base_effect = HUE_EFFECTS[default.base]
-    existing = zone.effect_settings.get(scene_key)
+    raw = BUILTIN_EFFECT_SCENES[scene_key]
+    base = raw if is_global else manager.zone_effect(None, raw)
+    resolved = manager.zone_effect(None if is_global else zone, raw)
+    base_effect = HUE_EFFECTS[raw.base]
+    base_speed = base_effect.default_speed if base.speed is None else base.speed
+    existing = (
+        manager.global_effect_settings.get(scene_key)
+        if is_global
+        else zone.effect_settings.get(scene_key)
+    )
     speed = (
-        _speed_override(msg["speed"], base_effect.default_speed)
+        _speed_override(msg["speed"], base_speed)
         if "speed" in msg
         else (existing.speed if existing is not None else None)
     )
     brightness = (
         (
             None
-            if msg["brightness"] == _clamp_brightness(default.brightness)
+            if msg["brightness"] == _clamp_brightness(base.brightness)
             else float(msg["brightness"])
         )
         if "brightness" in msg
         else (existing.brightness if existing is not None else None)
     )
-    color_overrides, err = _effect_color_overrides(msg, default, resolved, existing)
+    color_overrides, err = _effect_color_overrides(msg, base, resolved, existing)
     if err is not None or color_overrides is None:
         return None, err
     xy, mireds = color_overrides
@@ -1500,17 +1513,24 @@ def _build_zone_smart_settings(
     scene_key: str,
     msg: dict[str, Any],
     name_override: str | None,
+    *,
+    is_global: bool = False,
 ) -> tuple[SmartSceneSettings | None, str | None]:
     """Build `SmartSceneSettings` from a `save_zone_scene` payload."""
-    default = SMART_SCENES[scene_key]
-    existing = zone.smart_scene_settings.get(scene_key)
+    raw = SMART_SCENES[scene_key]
+    base = raw if is_global else (manager.resolve_smart_schedule(scene_key, None) or raw)
+    existing = (
+        manager.global_smart_settings.get(scene_key)
+        if is_global
+        else zone.smart_scene_settings.get(scene_key)
+    )
     if "transition" in msg:
         transition: int = msg["transition"]
     else:
         transition = (
             existing.transition
             if existing is not None and existing.transition is not None
-            else default.transition
+            else base.transition
         )
     if "slots" in msg:
         slots, err = _parse_ws_smart_slots(manager, msg["slots"], transition)
@@ -1518,14 +1538,14 @@ def _build_zone_smart_settings(
             return None, err or "One of the slots isn't valid."
     else:
         slots = (
-            existing.slots if existing is not None and existing.slots is not None else default.slots
+            existing.slots if existing is not None and existing.slots is not None else base.slots
         )
         if (err := _validate_smart_slots_rules(slots, transition)) is not None:
             return None, err
     return (
         SmartSceneSettings(
-            slots=None if slots == default.slots else slots,
-            transition=None if transition == default.transition else transition,
+            slots=None if slots == base.slots else slots,
+            transition=None if transition == base.transition else transition,
             name=name_override,
         ),
         None,
@@ -1538,19 +1558,29 @@ def _build_zone_scene_settings(
     scene_key: str,
     msg: dict[str, Any],
     name_override: str | None,
+    *,
+    is_global: bool = False,
 ) -> tuple[BuiltinSceneSettings | None, str | None, str | None]:
     """Dispatch per-kind settings builder; return `(settings, error_code, error_msg)`."""
     settings: BuiltinSceneSettings | None
     if scene_key in SMART_SCENES:
-        settings, err = _build_zone_smart_settings(manager, zone, scene_key, msg, name_override)
+        settings, err = _build_zone_smart_settings(
+            manager, zone, scene_key, msg, name_override, is_global=is_global
+        )
     elif scene_key in STANDARD_SCENES:
-        settings, err = _build_zone_standard_settings(manager, zone, scene_key, msg, name_override)
+        settings, err = _build_zone_standard_settings(
+            manager, zone, scene_key, msg, name_override, is_global=is_global
+        )
     elif scene_key in BUILTIN_EFFECT_SCENES:
-        settings, err = _build_zone_effect_settings(manager, zone, scene_key, msg, name_override)
+        settings, err = _build_zone_effect_settings(
+            manager, zone, scene_key, msg, name_override, is_global=is_global
+        )
     elif (
         palette := manager.palettes.get(scene_key)
     ) is not None and palette.source is PaletteSource.BUILTIN:
-        settings = _build_zone_palette_settings(manager, zone, scene_key, msg, name_override)
+        settings = _build_zone_palette_settings(
+            manager, zone, scene_key, msg, name_override, is_global=is_global
+        )
         err = None
     else:
         return None, websocket_api.ERR_NOT_FOUND, "Scene not found"
@@ -1559,11 +1589,118 @@ def _build_zone_scene_settings(
     return settings, None, None
 
 
+def _resolve_global_scene_name(
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ScenicZhaManager,
+    scene_key: str,
+) -> bool:
+    """Reject custom display names when saving a global built-in scene override."""
+    if "name" not in msg:
+        return True
+    name: str = msg["name"].strip()
+    if not name or name != manager.scene_label(None, scene_key):
+        connection.send_error(
+            msg["id"],
+            ERR_INVALID,
+            "Built-in scenes cannot be renamed for all rooms.",
+        )
+        return False
+    return True
+
+
+async def _async_reset_builtin_target(
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ScenicZhaManager,
+    zone: ZoneConfig,
+    scene_key: str,
+    *,
+    is_global: bool,
+) -> None:
+    """Reset a global or per-room built-in scene override from `save_zone_scene`."""
+    if (
+        not is_global
+        and manager.zone_custom_name(zone, scene_key) is not None
+        and _refuse_in_use(
+            connection, msg, manager, scene_key, zone.zone_id, check_routines=True, for_rename=True
+        )
+    ):
+        return
+    try:
+        if is_global:
+            await manager.async_reset_builtin_scene(scene_key, context=connection.context(msg))
+        else:
+            await manager.async_reset_zone_scene(
+                zone.zone_id,
+                scene_key,
+                apply=msg["apply"],
+                context=connection.context(msg),
+            )
+    except KeyError:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
+    except HomeAssistantError as ha_err:
+        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(ha_err))
+    else:
+        connection.send_result(msg["id"], {"scene_key": scene_key})
+
+
+async def _async_persist_builtin_save(
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ScenicZhaManager,
+    zone: ZoneConfig,
+    scene_key: str,
+    *,
+    is_global: bool,
+) -> None:
+    """Validate name/settings and persist a global or per-room built-in scene save."""
+    if is_global:
+        if not _resolve_global_scene_name(connection, msg, manager, scene_key):
+            return
+        name_override: str | None = None
+    else:
+        name_ok, name_override = _resolve_zone_scene_name(connection, msg, manager, zone, scene_key)
+        if not name_ok:
+            return
+    settings, err_code, err_msg = _build_zone_scene_settings(
+        manager, zone, scene_key, msg, name_override, is_global=is_global
+    )
+    if err_code is not None or settings is None:
+        connection.send_error(msg["id"], err_code or ERR_INVALID, err_msg or "Invalid settings")
+        return
+    try:
+        if is_global:
+            await manager.async_save_builtin_scene(
+                scene_key,
+                settings,
+                zone_id=zone.zone_id,
+                apply=msg["apply"],
+                context=connection.context(msg),
+            )
+        else:
+            await manager.async_save_zone_scene(
+                zone.zone_id,
+                scene_key,
+                settings,
+                apply=msg["apply"],
+                context=connection.context(msg),
+            )
+    except KeyError:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
+    except HomeAssistantError as ha_err:
+        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(ha_err))
+    else:
+        connection.send_result(msg["id"], {"scene_key": scene_key})
+
+
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/save_zone_scene",
         probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
         probatio.Required("scene_key"): probatio.All(str, probatio.Length(1, _MAX_SCENE_ID_LENGTH)),
+        probatio.Optional("scope", default="zone"): probatio.In(["zone", "global"]),
+        probatio.Optional("reset", default=False): bool,
         probatio.Optional("name"): probatio.All(str, probatio.Length(1, MAX_NAME_LENGTH)),
         probatio.Optional("colors"): _PALETTE_COLORS_SCHEMA,
         probatio.Optional("color_temperature"): _COLOR_TEMPERATURE_SCHEMA,
@@ -1592,36 +1729,22 @@ async def websocket_save_zone_scene(
     msg: dict[str, Any],
     manager: ScenicZhaManager,
 ) -> None:
-    """Save per-zone overrides for a built-in scene, adding it to the zone when absent."""
+    """Save or reset per-zone or global overrides for a built-in scene."""
     if (zone := _zone_or_error(connection, manager, msg)) is None:
         return
     scene_key: str = msg["scene_key"]
     if not _is_builtin_scene_key(manager, scene_key):
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
         return
-    name_ok, name_override = _resolve_zone_scene_name(connection, msg, manager, zone, scene_key)
-    if not name_ok:
-        return
-    settings, err_code, err_msg = _build_zone_scene_settings(
-        manager, zone, scene_key, msg, name_override
-    )
-    if err_code is not None or settings is None:
-        connection.send_error(msg["id"], err_code or ERR_INVALID, err_msg or "Invalid settings")
-        return
-    try:
-        await manager.async_save_zone_scene(
-            zone.zone_id,
-            scene_key,
-            settings,
-            apply=msg["apply"],
-            context=connection.context(msg),
+    is_global: bool = msg["scope"] == "global"
+    if msg["reset"]:
+        await _async_reset_builtin_target(
+            connection, msg, manager, zone, scene_key, is_global=is_global
         )
-    except KeyError:
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
-    except HomeAssistantError as ha_err:
-        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(ha_err))
-    else:
-        connection.send_result(msg["id"], {"scene_key": scene_key})
+        return
+    await _async_persist_builtin_save(
+        connection, msg, manager, zone, scene_key, is_global=is_global
+    )
 
 
 def _is_builtin_scene_key(manager: ScenicZhaManager, scene_key: str) -> bool:
@@ -2738,6 +2861,27 @@ def _room_targets(
 
 
 @callback
+def _current_room_automation_ids(manager: ScenicZhaManager) -> list[str]:
+    """Return all currently matched room automations in default usefulness order."""
+    entities = er.async_get(manager.hass)
+    devices = dr.async_get(manager.hass)
+    resolved = _resolve_zones(manager, entities, devices)
+    umbrellas = _umbrella_zones(resolved)
+    targets = _room_targets(manager, resolved, umbrellas, entities, devices)
+    switch_ids = {sw.entity_id for sw in collect_switches(manager.hass, manager)}
+    return [
+        item.entity_id
+        for item in collect_room_automations(
+            manager.hass,
+            label_id=manager.automations_label,
+            targets=targets,
+            excluded_entity_ids=switch_ids,
+            manager=manager,
+        )
+    ]
+
+
+@callback
 def _room_automations_payload(
     manager: ScenicZhaManager,
     entities: er.EntityRegistry,
@@ -2752,6 +2896,7 @@ def _room_automations_payload(
         label_id=manager.automations_label,
         targets=targets,
         excluded_entity_ids=switch_ids,
+        manager=manager,
     )
     automations: list[dict[str, Any]] = []
     for item in items:
@@ -2760,6 +2905,8 @@ def _room_automations_payload(
             "zone_ids": list(item.zone_ids),
             "helpers": list(item.helpers),
         }
+        if item.summary is not None:
+            entry["summary"] = item.summary
         if is_admin:
             entry["config_id"] = _automation_config_id(manager.hass, entities, item.entity_id)
         automations.append(entry)
@@ -2868,11 +3015,7 @@ def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str
         "lamp_effects": _lamp_effects_payload(manager),
         "room_automations": room_automations,
         "switches": switches,
-        "zone_automation_orders": {
-            zone_id: list(order)
-            for zone_id, order in manager.zone_automation_orders.items()
-            if zone_id in zone_scenes
-        },
+        "automation_order": list(manager.automation_order),
         "zone_accessory_orders": {
             zone_id: list(order)
             for zone_id, order in manager.zone_accessory_orders.items()
@@ -3196,6 +3339,27 @@ def _smart_scene_entry(
             payload["categories"] = list(schedule.categories)
 
 
+def _attach_override_flags(
+    manager: ScenicZhaManager,
+    zone: ZoneConfig | None,
+    key: str,
+    payload: dict[str, Any],
+    *,
+    zone_settings: bool,
+) -> None:
+    """Attach customization flags and canonical `default_name` for overridden built-ins."""
+    if zone_settings and manager.zone_has_scene_override(zone, key):
+        payload["customized"] = True
+    if manager.has_global_scene_override(key):
+        payload["global_customized"] = True
+    if (
+        zone_settings
+        and manager.zone_custom_name(zone, key) is not None
+        and (default_label := manager.scene_label(None, key)) is not None
+    ):
+        payload["default_name"] = default_label
+
+
 def _scene_entry(
     manager: ScenicZhaManager,
     zone: ZoneConfig | None,
@@ -3236,8 +3400,7 @@ def _scene_entry(
             _add_effect_metadata(payload, eff_zone, manager.zone_effect(eff_zone, raw_effect))
         elif kind is SceneKind.PALETTE and (raw_palette := manager.palettes.get(key)) is not None:
             _add_palette_metadata(payload, manager.zone_palette(eff_zone, raw_palette))
-    if zone_settings and manager.zone_has_scene_override(zone, key):
-        payload["customized"] = True
+    _attach_override_flags(manager, zone, key, payload, zone_settings=zone_settings)
     if (image_url := manager.scene_images.get(key.replace(":", "_").lower())) is not None:
         payload["image"] = image_url
     return payload

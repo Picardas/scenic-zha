@@ -30,6 +30,7 @@
           "edit_default_scenes": "Standaardscènes bewerken",
           "reset_room": "Een kamer herstellen",
           "reset_default_scenes": "Herstellen naar app-standaarden",
+          "reset_builtin_overrides": "Overschrijvingen van standaardscènes herstellen",
           "init": "Terug"
         }
       },
@@ -59,6 +60,13 @@
         "menu_options": {
           "confirm_reset_default_scenes": "Herstellen",
           "default_scenes": "Annuleren"
+        }
+      },
+      "reset_builtin_overrides": {
+        "title": "Overschrijvingen van standaardscènes herstellen",
+        "description": "Selecteer de algemene overschrijvingen van standaardscènes die je wilt terugzetten naar de ingebouwde waarden. Kamers met een eigen overschrijving behouden deze.",
+        "data": {
+          "scenes": "Overschrijvingen van standaardscènes"
         }
       },
       "matched_lights": {

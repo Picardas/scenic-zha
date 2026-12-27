@@ -101,6 +101,7 @@ from .library import (
     _parse_lamp_scenes,
     _parse_zone_records,
     available_scene_options,
+    builtin_override_map,
     builtin_settings_map,
     by_name,
     drop_zone_attr_key,
@@ -117,10 +118,12 @@ from .models import (
     DEFAULT_ZONE_SCENES,
     SMART_SCENE_KEYS,
     ActivationSource,
+    BuiltinSceneOverrides,
     CapturedScene,
     ColorTemperature,
     EffectColorChip,
     EffectScene,
+    EffectSettings,
     HueEffect,
     Lamp,
     LampKind,
@@ -128,10 +131,13 @@ from .models import (
     LampState,
     Palette,
     PaletteColor,
+    PaletteSettings,
     PaletteSource,
     SceneKind,
     SmartSceneSchedule,
+    SmartSceneSettings,
     StandardScene,
+    StandardSceneSettings,
     ZoneConfig,
     ZoneStateRecord,
     effect_translation_key,
@@ -202,6 +208,8 @@ STORE_KEY_CUSTOM_SMART_SCENES = "smart_scenes"
 STORE_KEY_CUSTOM_EFFECTS = "custom_effects"
 # lamp IEEE -> the Own Scene started on that lamp alone; optional and additive
 STORE_KEY_LAMP_SCENES = "lamp_scenes"
+# global (all-room) overrides for built-in scenes; optional and additive
+STORE_KEY_BUILTIN_OVERRIDES = "builtin_overrides"
 # palettes with fewer than two colours recall statically instead of animating
 _MIN_ANIMATED_COLORS = 2
 # empty zone used to evaluate built-in smart scene schedules without zone overrides
@@ -306,6 +314,14 @@ class ScenicZhaManager:
             **BUILTIN_EFFECT_SCENES,
             **_parse_custom_effects(data.get(STORE_KEY_CUSTOM_EFFECTS)),
         }
+        self._global_overrides = BuiltinSceneOverrides.from_dict(
+            data.get(STORE_KEY_BUILTIN_OVERRIDES)
+        )
+        for palette_id in list(self._global_overrides.palettes):
+            if (pal := self.palettes.get(palette_id)) is None or (
+                pal.source is not PaletteSource.BUILTIN
+            ):
+                self._global_overrides.palettes.pop(palette_id, None)
         raw_zones = entry.options.get(CONF_ZONES, [])
         self.zones: dict[str, ZoneConfig] = {
             zone.zone_id: zone for zone in map(ZoneConfig.from_dict, raw_zones)
@@ -413,7 +429,12 @@ class ScenicZhaManager:
                 self._entry.async_create_background_task(
                     self.hass,
                     self.async_remove_scenes_best_effort(
-                        zone, zone_stored_scene_ids(zone, self.custom_smart_scenes)
+                        zone,
+                        zone_stored_scene_ids(
+                            zone,
+                            self.custom_smart_scenes,
+                            self._global_overrides.smart_scenes,
+                        ),
                     ),
                     f"{DOMAIN} remove scenes of {zone.zone_id}",
                 )
@@ -498,88 +519,96 @@ class ScenicZhaManager:
 
     @callback
     def zone_palette(self, zone: ZoneConfig | None, palette: Palette) -> Palette:
-        """Apply per-zone overrides to a built-in palette, leaving custom palettes intact."""
-        if zone is None or palette.source is not PaletteSource.BUILTIN:
+        """Apply global and per-zone overrides to a built-in palette."""
+        if palette.source is not PaletteSource.BUILTIN:
             return palette
-        if (settings := zone.palette_settings.get(palette.palette_id)) is None:
-            return palette
-        return replace(
-            palette,
-            colors=list(settings.colors) if settings.colors is not None else list(palette.colors),
-            speed=settings.speed if settings.speed is not None else palette.speed,
-            color_temperature=(
-                settings.color_temperature if settings.has_ct else palette.color_temperature
-            ),
-            name=settings.name if settings.name is not None else palette.name,
-        )
+        resolved = palette
+        if (global_set := self._global_overrides.palettes.get(palette.palette_id)) is not None:
+            resolved = _apply_palette_settings(resolved, global_set)
+        if (
+            zone is not None
+            and (zone_set := zone.palette_settings.get(palette.palette_id)) is not None
+        ):
+            resolved = _apply_palette_settings(resolved, zone_set)
+        return resolved
 
     @callback
     def zone_effect(self, zone: ZoneConfig | None, effect: EffectScene) -> EffectScene:
-        """Apply per-zone overrides to a built-in Hue effect, enforcing `xy` XOR `mireds`."""
-        if zone is None or effect.source is not PaletteSource.BUILTIN:
+        """Apply global and per-zone overrides to a built-in Hue effect (`xy` XOR `mireds`)."""
+        if effect.source is not PaletteSource.BUILTIN:
             return effect
-        if (settings := zone.effect_settings.get(effect.key)) is None:
-            return effect
-        if settings.mireds is not None:
-            xy: tuple[float, float] | None = None
-            mireds: int | None = settings.mireds
-        elif settings.xy is not None:
-            xy = settings.xy
-            mireds = None
-        else:
-            xy, mireds = effect.xy, effect.mireds
-        return replace(
-            effect,
-            xy=xy,
-            mireds=mireds,
-            brightness=(
-                settings.brightness if settings.brightness is not None else effect.brightness
-            ),
-            speed=settings.speed if settings.speed is not None else effect.speed,
-            name=settings.name if settings.name is not None else effect.name,
-        )
+        resolved = effect
+        if (global_set := self._global_overrides.effects.get(effect.key)) is not None:
+            resolved = _apply_effect_settings(resolved, global_set)
+        if zone is not None and (zone_set := zone.effect_settings.get(effect.key)) is not None:
+            resolved = _apply_effect_settings(resolved, zone_set)
+        return resolved
 
     @callback
     def zone_standard_scene(
         self, zone: ZoneConfig | None, scene: StandardScene
     ) -> tuple[StandardScene, bool]:
-        """Apply per-zone overrides to a built-in standard scene and return if CT changed."""
-        if zone is None or (settings := zone.standard_settings.get(scene.key)) is None:
-            return scene, False
-        ct_overridden = settings.mireds is not None or settings.xy is not None or settings.clear_xy
-        if settings.clear_xy:
-            xy: tuple[float, float] | None = None
-        elif settings.xy is not None:
-            xy = settings.xy
-        else:
-            xy = scene.xy
-        resolved = replace(
-            scene,
-            brightness=settings.brightness if settings.brightness is not None else scene.brightness,
-            mireds=settings.mireds if settings.mireds is not None else scene.mireds,
-            xy=xy,
-        )
+        """Apply global and per-zone overrides to a standard scene and return if CT changed."""
+        resolved = scene
+        ct_overridden = False
+        if (global_set := self._global_overrides.standard_scenes.get(scene.key)) is not None:
+            resolved, ct_overridden = _apply_standard_settings(resolved, global_set)
+        if zone is not None and (zone_set := zone.standard_settings.get(scene.key)) is not None:
+            resolved, zone_ct = _apply_standard_settings(resolved, zone_set)
+            ct_overridden |= zone_ct
         return resolved, ct_overridden
 
     @callback
     def resolve_smart_schedule(
         self, key: str, zone: ZoneConfig | None = None
     ) -> SmartSceneSchedule | None:
-        """Return the custom or (optionally zone-resolved) built-in smart scene schedule."""
+        """Return the custom or globally/zone-resolved built-in smart scene schedule."""
         if (custom := self.custom_smart_scenes.get(key)) is not None:
             return custom
         if (builtin := SMART_SCENES.get(key)) is None:
             return None
-        if zone is None or (settings := zone.smart_scene_settings.get(key)) is None:
-            return builtin
-        return replace(
-            builtin,
-            slots=settings.slots if settings.slots is not None else builtin.slots,
-            transition=(
-                settings.transition if settings.transition is not None else builtin.transition
-            ),
-            name=settings.name if settings.name is not None else builtin.name,
-        )
+        resolved = builtin
+        if (global_set := self._global_overrides.smart_scenes.get(key)) is not None:
+            resolved = _apply_smart_settings(resolved, global_set)
+        if zone is not None and (zone_set := zone.smart_scene_settings.get(key)) is not None:
+            resolved = _apply_smart_settings(resolved, zone_set)
+        return resolved
+
+    @property
+    def global_smart_settings(self) -> Mapping[str, SmartSceneSettings]:
+        """Return a read-only view of global built-in smart scene overrides."""
+        return MappingProxyType(self._global_overrides.smart_scenes)
+
+    @property
+    def global_standard_settings(self) -> Mapping[str, StandardSceneSettings]:
+        """Return a read-only view of global built-in standard scene overrides."""
+        return MappingProxyType(self._global_overrides.standard_scenes)
+
+    @property
+    def global_effect_settings(self) -> Mapping[str, EffectSettings]:
+        """Return a read-only view of global built-in Hue effect overrides."""
+        return MappingProxyType(self._global_overrides.effects)
+
+    @property
+    def global_palette_settings(self) -> Mapping[str, PaletteSettings]:
+        """Return a read-only view of global built-in palette overrides."""
+        return MappingProxyType(self._global_overrides.palettes)
+
+    @callback
+    def has_global_scene_override(self, key: str) -> bool:
+        """Return whether a built-in scene has an active global override."""
+        return (
+            target := builtin_override_map(self._global_overrides, key, self.palettes)
+        ) is not None and key in target[1]
+
+    @callback
+    def global_builtin_override_keys(self) -> list[str]:
+        """Return keys of globally overridden built-in scenes in library order."""
+        return [
+            key
+            for _, key, _ in self.available_scene_options()
+            if self.has_global_scene_override(key)
+        ]
 
     @callback
     def zone_custom_name(self, zone: ZoneConfig | None, key: str) -> str | None:
@@ -732,11 +761,9 @@ class ScenicZhaManager:
         return tuple(self._dashboard.room_order)
 
     @property
-    def zone_automation_orders(self) -> Mapping[str, tuple[str, ...]]:
-        """Return a read-only view of stored per-zone automation orders."""
-        return MappingProxyType(
-            {z: tuple(ids) for z, ids in self._dashboard.zone_automation_orders.items()}
-        )
+    def automation_order(self) -> tuple[str, ...]:
+        """Return the shared stored automation order; empty means default usefulness order."""
+        return tuple(self._dashboard.automation_order)
 
     @property
     def zone_accessory_orders(self) -> Mapping[str, tuple[str, ...]]:
@@ -814,9 +841,9 @@ class ScenicZhaManager:
         self._dashboard.set_room_order(order)
 
     @callback
-    def set_zone_automation_order(self, zone_id: str, order: Sequence[str]) -> None:
-        """Store a room's automation order, or clear it when empty."""
-        self._dashboard.set_zone_automation_order(zone_id, order)
+    def set_automation_order(self, order: Sequence[str], *, baseline: Sequence[str] = ()) -> None:
+        """Merge a reordered routine slice into the shared automation order, or clear when empty."""
+        self._dashboard.set_automation_order(order, baseline=baseline)
 
     @callback
     def set_zone_accessory_order(self, zone_id: str, order: Sequence[str]) -> None:
@@ -874,17 +901,26 @@ class ScenicZhaManager:
 
     @callback
     def is_scene_in_smart_schedules(self, scene_key: str) -> bool:
-        """Return whether `scene_key` is a slot of a custom or room-customized smart scene."""
-        return any(
-            slot.scene_key == scene_key
-            for schedule in self.custom_smart_scenes.values()
-            for slot in schedule.slots
-        ) or any(
-            slot.scene_key == scene_key
-            for zone in self.zones.values()
-            for settings in zone.smart_scene_settings.values()
-            if settings.slots is not None
-            for slot in settings.slots
+        """Return whether `scene_key` is a slot of a custom, global, or room smart scene."""
+        return (
+            any(
+                slot.scene_key == scene_key
+                for schedule in self.custom_smart_scenes.values()
+                for slot in schedule.slots
+            )
+            or any(
+                slot.scene_key == scene_key
+                for settings in self._global_overrides.smart_scenes.values()
+                if settings.slots is not None
+                for slot in settings.slots
+            )
+            or any(
+                slot.scene_key == scene_key
+                for zone in self.zones.values()
+                for settings in zone.smart_scene_settings.values()
+                if settings.slots is not None
+                for slot in settings.slots
+            )
         )
 
     @callback
@@ -907,13 +943,19 @@ class ScenicZhaManager:
             return set()
 
     @callback
-    def _append_to_layout(self, zone: ZoneConfig, key: str) -> None:
-        """Append `key` to a zone's layout, first creating one from the zone's order."""
-        self._dashboard.append_layout_key(
-            zone.zone_id,
-            key,
-            [item.key for item in self.zone_ordered_scenes(zone)],
+    def _default_layout_order(self, zone: ZoneConfig) -> list[str]:
+        """Return `zone`'s scenes in `default_zone_scenes()` order, with any extras after."""
+        ordered = [item.key for item in self.zone_ordered_scenes(zone)]
+        offered = set(ordered)
+        return list(
+            dict.fromkeys(
+                [*(key for key in self.default_zone_scenes() if key in offered), *ordered]
+            )
         )
+
+    def _append_to_layout(self, zone: ZoneConfig, key: str) -> None:
+        """Append `key` to a zone's layout, first creating one from the default scene order."""
+        self._dashboard.append_layout_key(zone.zone_id, key, self._default_layout_order(zone))
 
     @callback
     def _offer_on_zones(
@@ -1164,7 +1206,9 @@ class ScenicZhaManager:
             if self.is_closed or (zone := self.zones.get(zone_id)) is None:
                 return
             deduped = self.ordered_library_keys(chosen)
-            old_stored_ids = zone_stored_scene_ids(zone, self.custom_smart_scenes)
+            old_stored_ids = zone_stored_scene_ids(
+                zone, self.custom_smart_scenes, self._global_overrides.smart_scenes
+            )
             old_keys = zone.offered_keys
             self.partition_zone_scenes(zone, deduped)
             new_keys = zone.offered_keys
@@ -1196,7 +1240,9 @@ class ScenicZhaManager:
             self.bump_subscribe_cache()
             async_dispatcher_send(self.hass, SIGNAL_LIBRARY_UPDATED)
             async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
-            removed_ids = old_stored_ids - zone_stored_scene_ids(zone, self.custom_smart_scenes)
+            removed_ids = old_stored_ids - zone_stored_scene_ids(
+                zone, self.custom_smart_scenes, self._global_overrides.smart_scenes
+            )
         if not self.is_closed:
             await self.async_remove_scenes_best_effort(zone, removed_ids)
 
@@ -1210,7 +1256,9 @@ class ScenicZhaManager:
         async with self._locks[zone_id]:
             if self.is_closed or (zone := self.zones.get(zone_id)) is None:
                 return
-            old_stored_ids = zone_stored_scene_ids(zone, self.custom_smart_scenes)
+            old_stored_ids = zone_stored_scene_ids(
+                zone, self.custom_smart_scenes, self._global_overrides.smart_scenes
+            )
             old_keys = zone.offered_keys
             chosen = list(self.default_zone_scenes())
             self.partition_zone_scenes(zone, chosen)
@@ -1223,7 +1271,8 @@ class ScenicZhaManager:
             zone.smart_scene_settings = {}
             if self.zone_record(zone_id).active_key in removed_keys:
                 self.async_clear_zone(zone_id, context)
-            self._dashboard.pop_layout(zone_id)
+            order = self._default_layout_order(zone)
+            self._dashboard.set_layout(zone_id, {"order": order} if order else None, notify=False)
             self._persist_zones()
             self._drop_stale_lamp_scenes()
             self.bump_subscribe_cache()
@@ -1231,7 +1280,9 @@ class ScenicZhaManager:
             await self._async_refresh_reset_smart_scenes_locked(zone, reset_smart_keys)
             self.bump_subscribe_cache()
             async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
-            removed_ids = old_stored_ids - zone_stored_scene_ids(zone, self.custom_smart_scenes)
+            removed_ids = old_stored_ids - zone_stored_scene_ids(
+                zone, self.custom_smart_scenes, self._global_overrides.smart_scenes
+            )
         if not self.is_closed:
             await self.async_remove_scenes_best_effort(zone, removed_ids)
 
@@ -1408,6 +1459,251 @@ class ScenicZhaManager:
                 await self._async_apply_updated_effect_locked(
                     zone, resolved, only_if_active=False, context=context
                 )
+
+    @callback
+    def _global_settings_target(
+        self,
+        scene_key: str,
+        settings: BuiltinSceneSettings,
+    ) -> tuple[SceneAttr, dict[str, Any]]:
+        """Validate global `(scene_key, settings)` pair and return `(attr, settings_map)`."""
+        target = builtin_override_map(self._global_overrides, scene_key, self.palettes)
+        if target is None or not isinstance(settings, SETTINGS_TYPE_BY_ATTR[target[0]]):
+            raise KeyError(scene_key)
+        return target
+
+    @callback
+    def _snapshot_builtins(
+        self, attr: SceneAttr, scene_key: str
+    ) -> tuple[dict[str, StandardScene], dict[str, EffectScene]]:
+        """Snapshot per-zone resolved standard or effect definitions before a global mutation."""
+        before_standards = (
+            {
+                zid: self.zone_standard_scene(zone, STANDARD_SCENES[scene_key])[0]
+                for zid, zone in self.zones.items()
+            }
+            if attr == "standard_scenes"
+            else {}
+        )
+        before_effects = (
+            {
+                zid: self.zone_effect(zone, BUILTIN_EFFECT_SCENES[scene_key])
+                for zid, zone in self.zones.items()
+            }
+            if attr == "effects"
+            else {}
+        )
+        return before_standards, before_effects
+
+    @callback
+    def _forget_changed_standards(
+        self, scene_key: str, before: Mapping[str, StandardScene]
+    ) -> None:
+        """Invalidate cached standard scenes for zones whose resolved state changed."""
+        raw = STANDARD_SCENES[scene_key]
+        for zid, prev in before.items():
+            if (zone := self.zones.get(zid)) is None:
+                continue
+            after, _ = self.zone_standard_scene(zone, raw)
+            if (prev.brightness, prev.mireds, prev.xy) != (
+                after.brightness,
+                after.mireds,
+                after.xy,
+            ):
+                self._cache.forget_scenes(zone.scene_group, [prev.scene_id], zone.ieee)
+
+    async def _async_refresh_changed_effects(
+        self,
+        scene_key: str,
+        before: Mapping[str, EffectScene],
+        *,
+        apply_zone_id: str | None = None,
+        context: Context | None = None,
+    ) -> None:
+        """Refresh active rooms whose resolved built-in effect changed, outermost-first."""
+        raw = BUILTIN_EFFECT_SCENES[scene_key]
+        running = {
+            zone.zone_id: self._zone_ieees(zone)
+            for zone in self.zones.values()
+            if self.zone_record(zone.zone_id).active_key == scene_key
+            and (prev := before.get(zone.zone_id)) is not None
+            and _effect_signature(self.zone_effect(zone, raw)) != _effect_signature(prev)
+        }
+        refreshed: list[set[str]] = []
+        refreshed_zones: set[str] = set()
+        for target_zone_id in sorted(running, key=lambda zid: len(running[zid]), reverse=True):
+            if any(running[target_zone_id] <= ieees for ieees in refreshed):
+                refreshed_zones.add(target_zone_id)
+                continue
+            async with self._locks[target_zone_id]:
+                if not self.is_closed and (zone := self.zones.get(target_zone_id)) is not None:
+                    await self._async_apply_updated_effect_locked(
+                        zone,
+                        self.zone_effect(zone, raw),
+                        only_if_active=True,
+                        context=context,
+                    )
+            refreshed.append(running[target_zone_id])
+            refreshed_zones.add(target_zone_id)
+        if apply_zone_id is not None and apply_zone_id not in refreshed_zones:
+            async with self._locks[apply_zone_id]:
+                if not self.is_closed and (zone := self.zones.get(apply_zone_id)) is not None:
+                    await self._async_apply_updated_effect_locked(
+                        zone,
+                        self.zone_effect(zone, raw),
+                        only_if_active=False,
+                        context=context,
+                    )
+
+    async def _async_finish_builtin_change(
+        self,
+        attr: SceneAttr,
+        scene_key: str,
+        before_standards: Mapping[str, StandardScene],
+        before_effects: Mapping[str, EffectScene],
+        *,
+        apply_zone_id: str | None = None,
+        context: Context | None = None,
+    ) -> None:
+        """Invalidate caches, notify listeners, and live-refresh rooms after a global edit."""
+        if attr == "standard_scenes":
+            self._forget_changed_standards(scene_key, before_standards)
+        self._library_updated()
+        if attr == "smart_scenes":
+            self._restart_lamp_timers()
+            await self._async_refresh_custom_smart_scene(scene_key)
+            self._sync_smart_timers()
+        elif attr in ("standard_scenes", "palettes"):
+            self._sync_smart_timers()
+        if not self.is_closed:
+            self.bump_subscribe_cache()
+            async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+        if attr == "effects" and not self.is_closed:
+            await self._async_refresh_changed_effects(
+                scene_key,
+                before_effects,
+                apply_zone_id=apply_zone_id,
+                context=context,
+            )
+
+    async def async_reset_zone_scene(
+        self,
+        zone_id: str,
+        scene_key: str,
+        *,
+        apply: bool = False,
+        context: Context | None = None,
+    ) -> None:
+        """Clear per-room overrides for one built-in scene without adding it when absent."""
+        async with self._locks[zone_id]:
+            if self.is_closed:
+                return
+            zone = self.zones.get(zone_id)
+            if zone is None:
+                raise KeyError(zone_id)
+            target = builtin_settings_map(zone, scene_key, self.palettes)
+            if target is None:
+                raise KeyError(scene_key)
+            attr, settings_map = target
+            before_standard = (
+                self.zone_standard_scene(zone, STANDARD_SCENES[scene_key])[0]
+                if attr == "standard_scenes"
+                else None
+            )
+            if settings_map.pop(scene_key, None) is None:
+                return
+            if before_standard is not None:
+                self._forget_changed_standards(scene_key, {zone_id: before_standard})
+            self._persist_zones()
+            self._library_updated()
+            if attr == "smart_scenes":
+                self._restart_lamp_timers()
+                await self._smart_scenes.async_refresh_zone_locked(zone, scene_key)
+                self._sync_smart_timers()
+            elif attr in ("standard_scenes", "palettes"):
+                self._sync_smart_timers()
+            if not self.is_closed:
+                self.bump_subscribe_cache()
+                async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
+            if apply and attr == "effects" and not self.is_closed:
+                resolved = self.zone_effect(zone, BUILTIN_EFFECT_SCENES[scene_key])
+                await self._async_apply_updated_effect_locked(
+                    zone, resolved, only_if_active=True, context=context
+                )
+
+    async def async_save_builtin_scene(
+        self,
+        scene_key: str,
+        settings: BuiltinSceneSettings,
+        *,
+        zone_id: str | None = None,
+        apply: bool = False,
+        context: Context | None = None,
+    ) -> None:
+        """Save global (all-room) overrides for a built-in scene and refresh affected rooms."""
+        if self.is_closed:
+            return
+        attr, settings_map = self._global_settings_target(scene_key, settings)
+        zone: ZoneConfig | None = None
+        if zone_id is not None and (zone := self.zones.get(zone_id)) is None:
+            raise KeyError(zone_id)
+        cleaned: BuiltinSceneSettings = (
+            replace(settings, name=None) if settings.name is not None else settings
+        )
+        before_standards, before_effects = self._snapshot_builtins(attr, scene_key)
+        if cleaned.is_default():
+            settings_map.pop(scene_key, None)
+        else:
+            settings_map[scene_key] = cleaned
+        if zone is not None:
+            offered_changed = self._ensure_builtin_offered(zone, scene_key, attr)
+            stripped_changed = _strip_zone_non_name_override(zone, scene_key, attr)
+            if offered_changed or stripped_changed:
+                self._persist_zones()
+        await self._async_finish_builtin_change(
+            attr,
+            scene_key,
+            before_standards,
+            before_effects,
+            apply_zone_id=zone_id if apply else None,
+            context=context,
+        )
+
+    async def async_reset_builtin_scene(
+        self,
+        scene_key: str,
+        *,
+        context: Context | None = None,
+    ) -> None:
+        """Clear global overrides for one built-in scene and refresh affected rooms."""
+        if self.is_closed:
+            return
+        target = builtin_override_map(self._global_overrides, scene_key, self.palettes)
+        if target is None:
+            raise KeyError(scene_key)
+        attr, settings_map = target
+        if scene_key not in settings_map:
+            return
+        before_standards, before_effects = self._snapshot_builtins(attr, scene_key)
+        settings_map.pop(scene_key, None)
+        await self._async_finish_builtin_change(
+            attr,
+            scene_key,
+            before_standards,
+            before_effects,
+            context=context,
+        )
+
+    async def async_reset_builtin_scenes(
+        self,
+        scene_keys: Sequence[str],
+        *,
+        context: Context | None = None,
+    ) -> None:
+        """Reset each specified built-in scene that currently has a global override."""
+        for key in dict.fromkeys(scene_keys):
+            if self.has_global_scene_override(key):
+                await self.async_reset_builtin_scene(key, context=context)
 
     async def async_save_custom_effect(
         self,
@@ -2832,6 +3128,8 @@ class ScenicZhaManager:
             }
         if (dashboard_data := self._dashboard.serialize()) is not None:
             data[STORE_KEY_DASHBOARD] = dashboard_data
+        if not self._global_overrides.is_empty():
+            data[STORE_KEY_BUILTIN_OVERRIDES] = self._global_overrides.to_dict()
         return data
 
     async def _async_activate_locked(
@@ -3802,6 +4100,101 @@ class ScenicZhaManager:
                 mireds = corrected_mireds(mireds, lamp.max_mireds, 1_000_000 / kelvin)
             mireds = lamp.clamp_mireds(mireds)
         return StaticSceneContent(level, mireds)
+
+
+def _apply_palette_settings(palette: Palette, settings: PaletteSettings) -> Palette:
+    """Return `palette` with `settings` layered on top."""
+    return replace(
+        palette,
+        colors=list(settings.colors) if settings.colors is not None else list(palette.colors),
+        speed=settings.speed if settings.speed is not None else palette.speed,
+        color_temperature=(
+            settings.color_temperature if settings.has_ct else palette.color_temperature
+        ),
+        name=settings.name if settings.name is not None else palette.name,
+    )
+
+
+def _apply_effect_settings(effect: EffectScene, settings: EffectSettings) -> EffectScene:
+    """Return `effect` with `settings` layered on top (`xy` XOR `mireds`)."""
+    if settings.mireds is not None:
+        xy: tuple[float, float] | None = None
+        mireds: int | None = settings.mireds
+    elif settings.xy is not None:
+        xy = settings.xy
+        mireds = None
+    else:
+        xy, mireds = effect.xy, effect.mireds
+    return replace(
+        effect,
+        xy=xy,
+        mireds=mireds,
+        brightness=(settings.brightness if settings.brightness is not None else effect.brightness),
+        speed=settings.speed if settings.speed is not None else effect.speed,
+        name=settings.name if settings.name is not None else effect.name,
+    )
+
+
+def _apply_standard_settings(
+    scene: StandardScene, settings: StandardSceneSettings
+) -> tuple[StandardScene, bool]:
+    """Return `(resolved, ct_overridden)` with `settings` layered on top of `scene`."""
+    ct_overridden = settings.mireds is not None or settings.xy is not None or settings.clear_xy
+    if settings.clear_xy:
+        xy: tuple[float, float] | None = None
+    elif settings.xy is not None:
+        xy = settings.xy
+    else:
+        xy = scene.xy
+    resolved = replace(
+        scene,
+        brightness=settings.brightness if settings.brightness is not None else scene.brightness,
+        mireds=settings.mireds if settings.mireds is not None else scene.mireds,
+        xy=xy,
+    )
+    return resolved, ct_overridden
+
+
+def _apply_smart_settings(
+    schedule: SmartSceneSchedule, settings: SmartSceneSettings
+) -> SmartSceneSchedule:
+    """Return `schedule` with `settings` layered on top."""
+    return replace(
+        schedule,
+        slots=settings.slots if settings.slots is not None else schedule.slots,
+        transition=(
+            settings.transition if settings.transition is not None else schedule.transition
+        ),
+        name=settings.name if settings.name is not None else schedule.name,
+    )
+
+
+def _effect_signature(
+    effect: EffectScene,
+) -> tuple[tuple[float, float] | None, int | None, float, float | None]:
+    """Return the comparable lamp-output signature of an `EffectScene`."""
+    return (effect.xy, effect.mireds, effect.brightness, effect.speed)
+
+
+def _strip_zone_non_name_override(zone: ZoneConfig, scene_key: str, attr: SceneAttr) -> bool:
+    """Clear non-name per-room overrides for `scene_key`, preserving any room-local name."""
+    by_attr: dict[SceneAttr, dict[str, Any]] = {
+        "smart_scenes": zone.smart_scene_settings,
+        "standard_scenes": zone.standard_settings,
+        "effects": zone.effect_settings,
+        "palettes": zone.palette_settings,
+    }
+    settings_map = by_attr[attr]
+    if (existing := settings_map.get(scene_key)) is None:
+        return False
+    if existing.name is None:
+        settings_map.pop(scene_key, None)
+        return True
+    name_only = SETTINGS_TYPE_BY_ATTR[attr](name=existing.name)
+    if existing == name_only:
+        return False
+    settings_map[scene_key] = name_only
+    return True
 
 
 def _scale_level(level: int, scale: float) -> int:

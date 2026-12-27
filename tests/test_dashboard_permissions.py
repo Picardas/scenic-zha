@@ -18,6 +18,7 @@ from pytest_homeassistant.common import MockConfigEntry, MockUser
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from custom_components.scenic_zha import dashboard
+from custom_components.scenic_zha.builtin import STANDARD_SCENES
 from custom_components.scenic_zha.const import (
     CONF_AUTOMATIONS_LABEL,
     CONF_SCENE_IMAGES_PATH,
@@ -78,7 +79,7 @@ async def test_config_and_subscribe_allowed_for_all_authenticated_users(
             "lamp_effects": {},
             "room_automations": [],
             "switches": [],
-            "zone_automation_orders": {},
+            "automation_order": [],
             "zone_accessory_orders": {},
         }
 
@@ -170,6 +171,57 @@ async def test_automations_config_id_admin_only(
                 assert "config_id" not in row
 
 
+@pytest.mark.usefixtures("cleanup_automations")
+async def test_room_automation_summaries_exposed_to_non_admins(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    ws_clients: dict[str, Any],
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Non-admin users receive automation summaries without leaking admin config_id."""
+    hass.config_entries.async_update_entry(
+        loaded, options={**loaded.options, CONF_AUTOMATIONS_LABEL: "scenic_zha"}
+    )
+    assert await async_setup_component(
+        hass,
+        AUTOMATION_DOMAIN,
+        {
+            AUTOMATION_DOMAIN: [
+                {
+                    "id": "bedtime_summary_uid",
+                    "alias": "Evening Shutdown",
+                    "triggers": {"trigger": "time", "at": "22:30:00"},
+                    "conditions": [
+                        {"condition": "time", "weekday": ["mon", "tue", "wed", "thu", "fri"]}
+                    ],
+                    "actions": [
+                        {
+                            "action": "light.turn_off",
+                            "target": {"entity_id": "light.zone_group"},
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+    entity_registry.async_update_entity("automation.evening_shutdown", labels={"scenic_zha"})
+
+    for role, client in ws_clients.items():
+        await _ok(client, "subscribe")
+        event = await client.receive_json()
+        row = event["event"]["room_automations"][0]
+        assert row["summary"] == {
+            "kind": "schedule",
+            "triggers": [{"kind": "time", "value": "22:30"}],
+            "weekdays": ["mon", "tue", "wed", "thu", "fri"],
+        }
+        if role == "admin":
+            assert row["config_id"] == "bedtime_summary_uid"
+        else:
+            assert "config_id" not in row
+
+
 async def test_claim_dashboard_requires_admin(
     loaded: MockConfigEntry, ws_clients: dict[str, Any]
 ) -> None:
@@ -189,7 +241,7 @@ async def test_claim_dashboard_requires_admin(
     "msg",
     [
         {"type": f"{DOMAIN}/set_room_order", "order": []},
-        {"type": f"{DOMAIN}/set_zone_automation_order", "zone_id": ZONE_ID, "order": []},
+        {"type": f"{DOMAIN}/set_automation_order", "order": []},
         {"type": f"{DOMAIN}/set_zone_accessory_order", "zone_id": ZONE_ID, "order": []},
         {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": {"order": []}},
         {"type": f"{DOMAIN}/set_zone_scenes", "zone_id": ZONE_ID, "scenes": ["relax"]},
@@ -332,22 +384,18 @@ async def test_set_scenes_error_codes(loaded: MockConfigEntry, ws_clients: dict[
         await _ok(admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": ["relax"]})
 
 
-async def test_set_zone_automation_order_validation(
+async def test_set_automation_order_validation(
     loaded: MockConfigEntry,
     ws_clients: dict[str, Any],
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """set_zone_automation_order enforces schema, zone, registry existence, and MAX_LAYOUTS."""
+    """set_automation_order enforces schema, registry existence, merge, and empty clear."""
     admin = ws_clients["admin"]
     auto = entity_registry.async_get_or_create(
         "automation", "automation", "ord_auto_uid", suggested_object_id="ordered_auto"
     )
     script = entity_registry.async_get_or_create(
         "script", "script", "ord_script_uid", suggested_object_id="ordered_script"
-    )
-    assert (
-        await _code(admin, "set_zone_automation_order", zone_id="999999", order=[])
-        == websocket_api.ERR_NOT_FOUND
     )
     bad_orders: list[Any] = [
         "not-a-list",
@@ -362,44 +410,27 @@ async def test_set_zone_automation_order_validation(
     ]
     for bad in bad_orders:
         assert (
-            await _code(admin, "set_zone_automation_order", zone_id=ZONE_ID, order=bad)
+            await _code(admin, "set_automation_order", order=bad)
             == websocket_api.ERR_INVALID_FORMAT
         ), bad
     assert (
-        await _code(
-            admin, "set_zone_automation_order", zone_id=ZONE_ID, order=["automation.missing"]
-        )
+        await _code(admin, "set_automation_order", order=["automation.missing"])
         == websocket_api.ERR_NOT_FOUND
     )
-    assert dict(loaded.runtime_data.zone_automation_orders) == {}
+    assert loaded.runtime_data.automation_order == ()
 
     assert (
         await _ok(
             admin,
-            "set_zone_automation_order",
-            zone_id=ZONE_ID,
+            "set_automation_order",
             order=[script.entity_id, auto.entity_id],
         )
         is None
     )
-    assert loaded.runtime_data.zone_automation_orders[ZONE_ID] == (
-        script.entity_id,
-        auto.entity_id,
-    )
+    assert loaded.runtime_data.automation_order == (script.entity_id, auto.entity_id)
 
-    manager = loaded.runtime_data
-    manager.set_zone_automation_order(ZONE_ID, [])
-    manager.set_zone_automation_order("other_zone", [auto.entity_id])
-    with patch("custom_components.scenic_zha.dashboard.MAX_LAYOUTS", 1):
-        assert (
-            await _code(
-                admin,
-                "set_zone_automation_order",
-                zone_id=ZONE_ID,
-                order=[auto.entity_id],
-            )
-            == ERR_TOO_MANY
-        )
+    assert await _ok(admin, "set_automation_order", order=[]) is None
+    assert loaded.runtime_data.automation_order == ()
 
 
 async def test_set_zone_accessory_order_validation(
@@ -478,7 +509,7 @@ async def test_commands_return_not_loaded_when_entry_unloaded(
         {"type": f"{DOMAIN}/claim_dashboard"},
         {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": {"order": []}},
         {"type": f"{DOMAIN}/set_room_order", "order": []},
-        {"type": f"{DOMAIN}/set_zone_automation_order", "zone_id": ZONE_ID, "order": []},
+        {"type": f"{DOMAIN}/set_automation_order", "order": []},
         {"type": f"{DOMAIN}/set_zone_accessory_order", "zone_id": ZONE_ID, "order": []},
         {"type": f"{DOMAIN}/set_zone_scenes", "zone_id": ZONE_ID, "scenes": ["relax"]},
         {
@@ -795,3 +826,55 @@ async def test_set_lamp_effect_authorized_roundtrip(
     assert reply is None
     assert manager.lamp_effects == {}
     assert lamp_ieee not in manager._active_effect_lamps
+
+
+async def test_save_zone_scene_global_and_reset_permissions_and_roundtrip(
+    loaded: MockConfigEntry, ws_clients: dict[str, Any]
+) -> None:
+    """Only admins may save or reset global built-in scene overrides."""
+    for role in ("user", "reader"):
+        client = ws_clients[role]
+        assert (
+            await _code(
+                client,
+                "save_zone_scene",
+                zone_id=ZONE_ID,
+                scene_key="relax",
+                scope="global",
+                brightness=45,
+            )
+            == websocket_api.ERR_UNAUTHORIZED
+        )
+        assert (
+            await _code(
+                client,
+                "save_zone_scene",
+                zone_id=ZONE_ID,
+                scene_key="relax",
+                scope="global",
+                reset=True,
+            )
+            == websocket_api.ERR_UNAUTHORIZED
+        )
+
+    admin = ws_clients["admin"]
+    manager = loaded.runtime_data
+    assert await _ok(
+        admin,
+        "save_zone_scene",
+        zone_id=ZONE_ID,
+        scene_key="relax",
+        scope="global",
+        brightness=45,
+    ) == {"scene_key": "relax"}
+    assert manager.has_global_scene_override("relax")
+    assert manager.zone_standard_scene(None, STANDARD_SCENES["relax"])[0].brightness == 45.0
+    assert await _ok(
+        admin,
+        "save_zone_scene",
+        zone_id=ZONE_ID,
+        scene_key="relax",
+        scope="global",
+        reset=True,
+    ) == {"scene_key": "relax"}
+    assert not manager.has_global_scene_override("relax")

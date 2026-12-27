@@ -106,7 +106,7 @@ test("applyEntityOrder puts stored ids first, appends unseen items, and ignores 
   equal(T.applyEntityOrder(items, null).map((i) => i.entity_id), ["switch.a", "switch.b", "automation.c"], "missing order");
 });
 
-test("roomAutomationsFor filters by zone_id (string/number), applies zone_automation_orders, and omits non-matching zones", () => {
+test("roomAutomationsFor filters by zone_id (string/number), applies shared automation_order, and omits non-matching zones", () => {
   const prevData = T.shared.data;
   try {
     T.shared.data = null;
@@ -119,24 +119,22 @@ test("roomAutomationsFor filters by zone_id (string/number), applies zone_automa
         { entity_id: "script.c", zone_ids: ["1001", "1003"] },
         { entity_id: "automation.other", zone_ids: ["1002"] },
       ],
-      zone_automation_orders: {
-        1001: ["script.c", "automation.missing", "automation.b"],
-      },
+      automation_order: ["script.c", "automation.missing", "automation.b"],
     };
     equal(
       T.roomAutomationsFor("1001").map((a) => a.entity_id),
       ["script.c", "automation.b", "automation.a"],
-      "string zone_id filters and applies custom order",
+      "string zone_id filters and applies shared order",
     );
     equal(
       T.roomAutomationsFor(1001).map((a) => a.entity_id),
       ["script.c", "automation.b", "automation.a"],
-      "numeric zone_id matches string/number zone_ids and custom order",
+      "numeric zone_id matches string/number zone_ids and shared order",
     );
     equal(
       T.roomAutomationsFor("1003").map((a) => a.entity_id),
       ["script.c"],
-      "unordered zone keeps discovery order",
+      "single-item zone keeps order",
     );
     equal(T.roomAutomationsFor("9999"), [], "non-matching zone returns []");
   } finally {
@@ -1745,6 +1743,7 @@ function makeDomNode(tag) {
     },
     setAttribute: (k, v) => attrs.set(k, String(v)),
     getAttribute: (k) => attrs.get(k) ?? null,
+    removeAttribute: (k) => attrs.delete(k),
     toggleAttribute: (k, force) => {
       const on = force === undefined ? !attrs.has(k) : Boolean(force);
       if (on) attrs.set(k, ""); else attrs.delete(k);
@@ -2019,6 +2018,320 @@ test("ScenicZhaRoutine uses .ha-sw (no .disc) for automations and .run-btn for s
     document.createElement = prevCreate;
     globalThis.customElements = prevRegistry;
   }
+});
+
+test("ScenicZhaSceneTile centers semi-opaque .pp overlay over medallion and toggles playback only", () => {
+  const icon = makeDomNode("ha-icon");
+  const name = makeDomNode("span");
+  const card = makeDomNode("div");
+  const main = makeDomNode("button");
+  const photo = makeDomNode("img");
+  const now = makeDomNode("span");
+  const ppIcon = makeDomNode("ha-icon");
+  const pp = makeDomNode("button");
+  pp.querySelector = (sel) => (sel === "ha-icon" ? ppIcon : null);
+  const els = { ".icon": icon, ".name": name, ".t": card, ".t-main": main, ".photo": photo, ".now": now, ".pp": pp };
+  let html = "";
+  const tile = Object.create(T.ScenicZhaSceneTile.prototype);
+  tile._scene = {
+    key: "savanna_sunset", name: "Savanna sunset", icon: "mdi:weather-sunset",
+    kind: "palette", rgb_colors: [[255, 100, 50], [200, 50, 120]],
+  };
+  tile._config = {
+    zone_id: "1001", select_entity_id: "select.living_scene",
+    room_light: "light.living", dynamic_switch: "switch.living_dynamic",
+  };
+  tile.hasAttribute = () => false;
+  tile._root = {
+    set innerHTML(v) { html = v; },
+    get innerHTML() { return html; },
+    querySelector: (sel) => els[sel] || null,
+  };
+  const calls = [];
+  tile._hass = {
+    states: {
+      "select.living_scene": { state: "Savanna sunset" },
+      "light.living": { state: "on" },
+      "switch.living_dynamic": { state: "on" },
+    },
+    callService: async (d, s, data, target) => calls.push([d, s, data, target]),
+  };
+
+  tile._render();
+  tile._update();
+  check(/\.pp\s*\{[^}]*top:\s*12px;[^}]*left:\s*50%;[^}]*translate:\s*-50%\s*0;[^}]*width:\s*56px;[^}]*height:\s*56px;/.test(html), ".pp centers 56px overlay over .med");
+  check(/rgba\(0,\s*0,\s*0,\s*0\.24\)/.test(html) && /rgba\(255,\s*255,\s*255,\s*0\.88\)/.test(html), ".pp uses semi-opaque background and icon");
+  check(/:host\(:not\(\[editing\]\)\)\s*\.t\.run\.dyn\s*\.icon\s*\{\s*opacity:\s*0;\s*\}/.test(html), "hides .icon while .t.run.dyn is active");
+  check(/\.pp:active\s*\{[^}]*translate:\s*-50%\s*1px;/.test(html), ".pp:active preserves -50% horizontal centering");
+  check(/@container\s*\(max-width:\s*108px\)\s*\{[\s\S]*?\.pp\s*\{\s*width:\s*50px;\s*height:\s*50px;/.test(html), ".pp shrinks to 50px under 108px container");
+  equal([card.classList.contains("run"), card.classList.contains("dyn")], [true, true], "marks active dynamic tile");
+  equal(ppIcon.getAttribute("icon"), "mdi:pause", "shows pause icon when playing");
+
+  pp.click();
+  equal(calls, [["switch", "turn_off", {}, { entity_id: "switch.living_dynamic" }]], "clicking .pp pauses playback without re-activating scene");
+
+  calls.length = 0;
+  tile._hass = {
+    ...tile._hass,
+    states: { ...tile._hass.states, "switch.living_dynamic": { state: "off" } },
+  };
+  tile._update();
+  equal(ppIcon.getAttribute("icon"), "mdi:play", "shows play icon when paused");
+  pp.click();
+  equal(calls, [["switch", "turn_on", {}, { entity_id: "switch.living_dynamic" }]], "clicking .pp resumes playback without re-activating scene");
+});
+
+test("SceneEditor supports This room / All rooms scope, disabled global name, and Reset", async () => {
+  const prevCreate = document.createElement;
+  const prevFrag = document.createDocumentFragment;
+  const prevBody = document.body;
+  const prevConfirm = globalThis.confirm;
+  document.createDocumentFragment = () => fakeElement("#fragment");
+  document.body = { appendChild() {} };
+  document.createElement = (tag) => {
+    const attrs = {};
+    const styleObj = {};
+    const el = {
+      ...fakeElement(tag),
+      attrs,
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return attrs[k]; },
+      removeAttribute(k) { delete attrs[k]; },
+      showModal() {},
+    };
+    Object.defineProperty(el, "style", {
+      get: () => styleObj,
+      set: (css) => { styleObj.cssText = css; },
+    });
+    return tag === "scenic-zha-sheet" ? Object.assign(el, { open() {}, close() {} }) : el;
+  };
+  try {
+    // Default scope is "global" when global_customized && !customized.
+    const globalScene = {
+      key: "natural_light", source: "builtin", kind: "smart", name: "Natural light",
+      global_customized: true, transition: 120,
+      slots: [
+        { kind: "time", scene_key: "energize", hour: 7, minute: 0 },
+        { kind: "sunset", scene_key: "relax", offset_minutes: 0 },
+      ],
+    };
+    const edGlobal = new T.SceneEditor({}, { zone_id: "9" }, globalScene, null, null, { mode: "edit", library: [] });
+    equal(edGlobal.scope, "global", "defaults to global when globally overridden without room override");
+    Object.assign(edGlobal, { body: fakeElement("div"), options: [["energize", "Energize"], ["relax", "Relax"]], saveBtn: {}, buttons: [], resetBtn: { hidden: false, textContent: "" } });
+    edGlobal.render();
+    equal(edGlobal.resetBtn.hidden, false, "Reset visible on global scope when global_customized");
+    equal(edGlobal.resetBtn.textContent, "Reset to built-in", "global reset label");
+    const nameInput = findAll(edGlobal.body, (n) => n.localName === "input" && n.className === "grow")[0];
+    equal(nameInput.disabled, true, "Name input disabled on global scope");
+    let saved = null;
+    edGlobal.send = (msg, startScene) => (saved = { msg, startScene });
+    edGlobal.save();
+    equal(saved.msg.scope, "global", "saves with scope global");
+    equal("name" in saved.msg, false, "omits name on global save");
+
+    // Switching to This room enables Name input and hides Reset (since !customized).
+    const radios = findAll(edGlobal.body, (n) => n.className === "seg-btn");
+    equal(radios.map((r) => [r.textContent, r.getAttribute("aria-checked")]), [["This room", "false"], ["All rooms", "true"]], "segmented radios reflect global scope");
+    radios[0].onclick();
+    equal(edGlobal.scope, "zone", "switches to zone scope");
+    equal(edGlobal.resetBtn.hidden, true, "Reset hidden on zone scope without room override");
+    const zoneNameInput = findAll(edGlobal.body, (n) => n.localName === "input" && n.className === "grow")[0];
+    equal(zoneNameInput.disabled, false, "Name input enabled on zone scope");
+    edGlobal.save();
+    equal(saved.msg.scope, "zone", "saves with scope zone");
+    equal(saved.msg.name, "Natural light", "includes name on zone save");
+
+    // Room-customized scene defaults to "zone", preserves canonical name on global switch, and resets cleanly.
+    const roomScene = {
+      key: "relax", source: "builtin", kind: "standard", name: "Cozy Sofa", default_name: "Relax",
+      customized: true, global_customized: true, rgb_colors: [[255, 180, 100]], brightness: [50],
+      color_temperature: { kelvin: 2200, brightness: 50 },
+    };
+    const edRoom = new T.SceneEditor({}, { zone_id: "9" }, roomScene, null, null, { mode: "edit" });
+    equal(edRoom.scope, "zone", "defaults to zone when room override exists");
+    Object.assign(edRoom, { body: fakeElement("div"), saveBtn: {}, buttons: [], resetBtn: { hidden: false, textContent: "" } });
+    edRoom.render();
+    equal(edRoom.resetBtn.hidden, false, "Reset visible on zone scope when customized");
+    equal(edRoom.resetBtn.textContent, "Reset", "room reset label");
+    const roomRadios = findAll(edRoom.body, (n) => n.className === "seg-btn");
+    roomRadios[1].onclick();
+    const globalNameInput = findAll(edRoom.body, (n) => n.localName === "input" && n.className === "grow")[0];
+    equal(globalNameInput.value, "Relax", "global scope displays canonical default_name");
+    equal(globalNameInput.disabled, true, "global scope disables name");
+    equal(edRoom.resetBtn.textContent, "Reset to built-in", "switching to global updates reset label");
+
+    // Confirm sheet accepts immediately in fake DOM by stubbing confirmAction via shadow query; invoke reset path directly.
+    let sentReset = null;
+    edRoom.send = (msg, startScene) => (sentReset = { msg, startScene });
+    edRoom.open = async () => {};
+    // Build a minimal confirm mock: trigger Reset button click on any created scenic-zha-sheet.
+    const origCreate = document.createElement;
+    document.createElement = (tag) => {
+      const el = origCreate(tag);
+      if (tag === "scenic-zha-sheet") {
+        el.open = (opts) => {
+          const footerBtns = findAll(opts?.footer || el, (n) => n.textContent === "Reset");
+          if (footerBtns[0]) footerBtns[0].onclick();
+        };
+      }
+      return el;
+    };
+    await edRoom.resetOverride();
+    equal(sentReset, {
+      msg: { type: "scenic_zha/save_zone_scene", zone_id: "9", scene_key: "relax", scope: "global", reset: true },
+      startScene: false,
+    }, "global reset sends scope global + reset true without starting lights");
+
+    roomRadios[0].onclick();
+    edRoom.render();
+    const backZoneInput = findAll(edRoom.body, (n) => n.localName === "input" && n.className === "grow")[0];
+    equal(backZoneInput.value, "Cozy Sofa", "switching back to zone restores custom room name");
+  } finally {
+    document.createElement = prevCreate;
+    document.createDocumentFragment = prevFrag;
+    document.body = prevBody;
+    globalThis.confirm = prevConfirm;
+  }
+});
+
+test("mergeAutomationOrder, formatClockTime, formatSolarOffset, formatWeekdays, formatRoutineSummary, and automationIcon", () => {
+  // Slot-preserving merge across rooms.
+  equal(
+    T.mergeAutomationOrder([], ["automation.c", "automation.a"], ["automation.a", "automation.b", "automation.c"]),
+    ["automation.c", "automation.b", "automation.a"],
+    "first drag preserves unseen automation.b in slot",
+  );
+  equal(
+    T.mergeAutomationOrder(["automation.c", "automation.b", "automation.a"], ["automation.a", "automation.b"], ["automation.a", "automation.b", "automation.c"]),
+    ["automation.c", "automation.a", "automation.b"],
+    "subsequent drag swaps only subset slots",
+  );
+  equal(T.mergeAutomationOrder(["automation.a"], [], ["automation.a"]), [], "empty clears order");
+
+  // Locale clock formatting.
+  equal(T.formatClockTime("07:05", { locale: { language: "en-GB", time_format: "24" } }), "07:05", "24h leading zero");
+  const t12 = T.formatClockTime("07:05", { locale: { language: "en-US", time_format: "12" } });
+  check(/7:05/.test(t12) && /am/i.test(t12), `12h format (${t12})`);
+  const m12 = T.formatClockTime("23:00", { locale: { language: "en-US", time_format: "12" } });
+  check(/11:00/.test(m12) && /pm/i.test(m12), `12h pm format (${m12})`);
+
+  // Solar offsets.
+  equal(T.formatSolarOffset("sunset", 0), "Sunset", "zero offset");
+  equal(T.formatSolarOffset("sunset", -3600), "Sunset \u22121h", "-1h");
+  equal(T.formatSolarOffset("sunset", -5400), "Sunset \u22121h 30m", "-1h 30m");
+  equal(T.formatSolarOffset("sunrise", 900), "Sunrise +15m", "+15m");
+
+  // Weekday compression.
+  equal(T.formatWeekdays([]), "No days", "empty");
+  equal(T.formatWeekdays(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]), "Every day", "all 7");
+  equal(T.formatWeekdays(["mon", "tue", "wed", "thu", "fri"]), "Weekdays", "weekdays");
+  equal(T.formatWeekdays(["sat", "sun"]), "Weekends", "weekends");
+  equal(T.formatWeekdays(["sun", "mon", "tue", "wed", "thu"]), "Sun\u2013Thu", "cyclic Sun-Thu");
+  equal(T.formatWeekdays(["mon", "tue", "wed", "fri"]), "Mon\u2013Wed, Fri", "run + single");
+  equal(T.formatWeekdays(["tue", "thu"]), "Tue, Thu", "pairs");
+
+  const hass24 = {
+    locale: { language: "en-GB", time_format: "24" },
+    states: {
+      "input_datetime.wake": { state: "2026-12-27 06:45:00" },
+      "input_number.sunset_min": { state: "30" },
+      "input_boolean.use_nl": { state: "off" },
+      "input_datetime.bad": { state: "unavailable" },
+    },
+  };
+
+  // All 7 summary kinds + live helper overrides + unavailable fallback.
+  equal(
+    T.formatRoutineSummary({ summary: { kind: "wake_up", time: { value: "07:00", helper: "input_datetime.wake" }, weekdays: ["mon", "tue", "wed", "thu", "fri"] } }, { hass: hass24 }),
+    "06:45 \u00b7 Weekdays",
+    "wake_up uses live input_datetime helper",
+  );
+  equal(
+    T.formatRoutineSummary({ summary: { kind: "wake_up", time: { value: "07:00", helper: "input_datetime.bad" }, weekdays: ["sat", "sun"] } }, { hass: hass24 }),
+    "07:00 \u00b7 Weekends",
+    "wake_up falls back when helper unavailable",
+  );
+  equal(
+    T.formatRoutineSummary({
+      summary: {
+        kind: "bedtime",
+        time: { value: "23:00" },
+        weekdays: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+        nightlight_zone_ids: ["1003"],
+        use_nightlights: { value: true },
+        nightlight_scene: { label: "Nightlight", by_zone: { 1003: "Soft Glow" } },
+      },
+    }, { hass: hass24, zoneId: "1003" }),
+    "23:00 \u00b7 Soft Glow \u00b7 Every day",
+    "bedtime nightlight room shows per-zone renamed scene",
+  );
+  equal(
+    T.formatRoutineSummary({
+      summary: {
+        kind: "bedtime",
+        time: { value: "23:00" },
+        weekdays: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+        nightlight_zone_ids: ["1003"],
+        use_nightlights: { value: true, helper: "input_boolean.use_nl" },
+        nightlight_scene: { label: "Nightlight" },
+      },
+    }, { hass: hass24, zoneId: "1003" }),
+    "23:00 \u00b7 Every day",
+    "bedtime switches off nightlight label live when helper is off",
+  );
+  equal(
+    T.formatRoutineSummary({ summary: { kind: "evening_lights", offset_sec: { value: -3600, helper: "input_number.sunset_min" } } }, { hass: hass24 }),
+    "Sunset \u221230m \u00b7 Every day",
+    "evening_lights helper is minutes before sunset",
+  );
+  equal(
+    T.formatRoutineSummary({ summary: { kind: "coming_home", offset_sec: { value: -3600 } } }, { hass: hass24 }),
+    "After sunset \u22121h",
+    "coming_home static offset",
+  );
+  equal(
+    T.formatRoutineSummary({ summary: { kind: "coming_home", offset_sec: { value: 0 } } }, { hass: hass24 }),
+    "After sunset",
+    "coming_home zero offset",
+  );
+  equal(
+    T.formatRoutineSummary({ summary: { kind: "leaving_home", target_label: "Whole House" } }, { hass: hass24 }),
+    "Turn off Whole House",
+    "leaving_home target label",
+  );
+  equal(
+    T.formatRoutineSummary({ summary: { kind: "leaving_home" } }, { hass: hass24 }),
+    "Turn off lights",
+    "leaving_home default label",
+  );
+  equal(
+    T.formatRoutineSummary({ summary: { kind: "away", offset_sec: 0, stop_time: { value: "23:00" } } }, { hass: hass24 }),
+    "Sunset\u201323:00",
+    "away range",
+  );
+  equal(
+    T.formatRoutineSummary({ summary: { kind: "schedule", triggers: [{ kind: "time", value: "22:30" }], workday: "on" } }, { hass: hass24 }),
+    "22:30 \u00b7 Workdays",
+    "generic schedule with workday",
+  );
+  equal(
+    T.formatRoutineSummary({ summary: { kind: "schedule", triggers: [{ kind: "time", helper: "input_datetime.bad" }] } }, { hass: hass24 }),
+    "",
+    "unavailable helper-only generic trigger returns empty string",
+  );
+
+  // summaryHelperIds & blueprint-aware icon lookup.
+  equal(
+    T.summaryHelperIds({
+      kind: "bedtime",
+      time: { value: "23:00", helper: "input_datetime.bed" },
+      use_nightlights: { value: true, helper: "input_boolean.nl" },
+    }),
+    ["input_datetime.bed", "input_boolean.nl"],
+    "summaryHelperIds collects referenced helpers",
+  );
+  equal(T.automationIcon("automation.custom_nl_name", { attributes: {} }, { kind: "wake_up" }), "mdi:weather-sunset-up", "summary kind drives icon regardless of name");
+  equal(T.automationIcon("automation.wake_up", { attributes: { icon: "mdi:alarm" } }, { kind: "wake_up" }), "mdi:alarm", "explicit icon wins over summary kind");
 });
 
 // ---- Run ---------------------------------------------------------------------
