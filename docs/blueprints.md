@@ -23,7 +23,8 @@ Dimmer Switch and Tap Dial automations appear under their room's **Accessories**
 ### Scenic-ZHA: Tap Dial (`tap_dial.yaml`)
 
 - Supports Philips Hue Tap Dial (`RDM002`) on ZHA.
-- Assigns a scene and optional brightness to each of the four buttons.
+- Assigns a scene, optional brightness, and optional **Turn off** targets (`light.*` and `switch.*`, multi-select) to each of the four buttons — a button can start a scene, turn off selected lights/groups/plugs, or do both.
+- Selecting individual rooms, bulbs, or plugs in **Turn off** lets you leave excluded lights on (for example, turning off every other room plus the bedroom ceiling light while leaving a bedside lamp on).
 - Bind the dial to the room's ZHA group in ZHA for hardware dimming and **Off**.
 
 [![Import Scenic-ZHA: Tap Dial](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/tap_dial.yaml)

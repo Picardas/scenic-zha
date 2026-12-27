@@ -238,6 +238,120 @@ async def test_tap_dial_empty_button_and_blank_transition(
     ]
 
 
+@pytest.mark.parametrize(
+    ("transition", "expected_off"),
+    [
+        (None, {"entity_id": ["light.bedroom_ceiling"]}),
+        (1.5, {"entity_id": ["light.bedroom_ceiling"], "transition": 1.5}),
+    ],
+)
+async def test_tap_dial_turn_off_only(
+    hass: HomeAssistant,
+    tap_dial: str,
+    transition: float | None,
+    expected_off: dict[str, Any],
+) -> None:
+    """A turn-off-only button calls light.turn_off (with optional transition) and no scene."""
+    activate = async_mock_service(hass, "scenic_zha", "activate")
+    light_off = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+    inputs: dict[str, Any] = {
+        "tap_dial": tap_dial,
+        "button_1_turn_off": ["light.bedroom_ceiling"],
+    }
+    if transition is not None:
+        inputs["transition"] = transition
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {"automation": {"use_blueprint": {"path": TAP_DIAL_PATH, "input": inputs}}},
+    )
+
+    hass.bus.async_fire(
+        "zha_event",
+        {
+            "device_ieee": TAP_DIAL_IEEE,
+            **TAP_DIAL_TRIGGERS[("remote_button_short_press", "button_1")],
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert activate == []
+    assert [c.data for c in light_off] == [expected_off]
+
+
+async def test_tap_dial_turn_off_mixed_lights_and_switches(
+    hass: HomeAssistant, tap_dial: str
+) -> None:
+    """Mixed turn-off targets split cleanly into light.turn_off and switch.turn_off."""
+    activate = async_mock_service(hass, "scenic_zha", "activate")
+    light_off = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+    switch_off = async_mock_service(hass, "switch", SERVICE_TURN_OFF)
+    config = {
+        "use_blueprint": {
+            "path": TAP_DIAL_PATH,
+            "input": {
+                "tap_dial": tap_dial,
+                "button_2_turn_off": [
+                    "light.kitchen",
+                    "light.bedroom_ceiling",
+                    "switch.hall_plug",
+                ],
+                "transition": 2.0,
+            },
+        }
+    }
+    assert await async_setup_component(hass, "automation", {"automation": config})
+
+    hass.bus.async_fire(
+        "zha_event",
+        {
+            "device_ieee": TAP_DIAL_IEEE,
+            **TAP_DIAL_TRIGGERS[("remote_button_short_press", "button_2")],
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert activate == []
+    assert [c.data for c in light_off] == [
+        {"entity_id": ["light.kitchen", "light.bedroom_ceiling"], "transition": 2.0}
+    ]
+    assert [c.data for c in switch_off] == [{"entity_id": ["switch.hall_plug"]}]
+
+
+async def test_tap_dial_scene_and_turn_off_same_button(hass: HomeAssistant, tap_dial: str) -> None:
+    """A button with both a scene and turn-off targets runs both actions."""
+    activate = async_mock_service(hass, "scenic_zha", "activate")
+    light_off = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+    switch_off = async_mock_service(hass, "switch", SERVICE_TURN_OFF)
+    config = {
+        "use_blueprint": {
+            "path": TAP_DIAL_PATH,
+            "input": {
+                "tap_dial": tap_dial,
+                "button_3_scene": TAP_DIAL_SCENES["button_3"],
+                "button_3_brightness": 100,
+                "button_3_turn_off": ["light.bedroom_ceiling", "switch.hall_plug"],
+            },
+        }
+    }
+    assert await async_setup_component(hass, "automation", {"automation": config})
+
+    hass.bus.async_fire(
+        "zha_event",
+        {
+            "device_ieee": TAP_DIAL_IEEE,
+            **TAP_DIAL_TRIGGERS[("remote_button_short_press", "button_3")],
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert [(c.service, c.data) for c in activate] == [
+        ("activate", {"entity_id": [TAP_DIAL_SCENES["button_3"]], "brightness": 100})
+    ]
+    assert [c.data for c in light_off] == [{"entity_id": ["light.bedroom_ceiling"]}]
+    assert [c.data for c in switch_off] == [{"entity_id": ["switch.hall_plug"]}]
+
+
 # ---------------------------------------------------------------------------
 # 2. Dimmer Switch blueprint (dimmer_switch.yaml)
 # ---------------------------------------------------------------------------

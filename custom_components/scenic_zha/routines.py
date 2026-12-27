@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence, Set as AbstractSet
+from collections.abc import Iterable, Iterator, Mapping, Sequence, Set as AbstractSet
 from dataclasses import dataclass
 import functools
 import logging
@@ -27,6 +27,7 @@ from homeassistant.components.script import (
 from homeassistant.components.script.const import DOMAIN as SCRIPT_DOMAIN
 from homeassistant.const import ATTR_RESTORED
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity import Entity
 
@@ -89,6 +90,7 @@ _TEMPLATE_ZONE_REF_ID: Final = re.compile(
     rf"""|(?<![a-z0-9_.])states\.(?P<attr>(?:{_ZONE_REF_DOMAINS})\.[a-z0-9_]+)(?![a-z0-9_])"""
 )
 _MIN_UMBRELLA_MATCHES: Final = 2
+_MIN_UMBRELLA_LAMPS: Final = 2
 
 
 @functools.lru_cache(maxsize=8)
@@ -331,6 +333,8 @@ class Switch:
     scenes: tuple[tuple[str, str] | None, ...]
     # False for a dimmer without a list: it cycles the room's scenes and so uses none in particular
     explicit: bool = True
+    # Deduplicated light/switch entity IDs turned off by each Tap Dial button
+    button_off: tuple[tuple[str, ...], ...] = ()
 
 
 def _dimmer_scenes(
@@ -360,6 +364,83 @@ def _dimmer_scenes(
     )
 
 
+def _normalize_entity_ids(value: object) -> tuple[str, ...]:
+    """Return deduplicated non-empty stripped entity IDs from a string or sequence."""
+    if isinstance(value, str):
+        stripped = value.strip()
+        return (stripped,) if stripped else ()
+    if isinstance(value, Sequence) and not isinstance(value, bytes):
+        return tuple(
+            dict.fromkeys(
+                stripped for item in value if isinstance(item, str) and (stripped := item.strip())
+            )
+        )
+    return ()
+
+
+def _zone_owned_entities(
+    manager: ScenicZhaManager, zone: ZoneConfig
+) -> tuple[str | None, set[str], set[str], set[str]]:
+    """Return `(light_id, lamp_ids, lamp_ieees, plug_ids)` for a zone safely."""
+    light_id = manager.zone_light_entity_id(zone)
+    try:
+        lamps = manager.zone_lamps(zone, include_unavailable=True)
+    except HomeAssistantError:
+        lamps = []
+    try:
+        plugs = manager.zone_plugs(zone)
+    except HomeAssistantError:
+        plugs = []
+    return (
+        light_id,
+        {lamp.entity_id for lamp in lamps},
+        {lamp.ieee for lamp in lamps},
+        set(plugs),
+    )
+
+
+def _umbrella_zone_ids(
+    zones: Sequence[ZoneConfig], ieees_by_zone: Mapping[str, AbstractSet[str]]
+) -> set[str]:
+    """Return group zone IDs whose lamps strictly contain another zone's lamps."""
+    return {
+        zone.zone_id
+        for zone in zones
+        if zone.group_id is not None
+        and len(own := ieees_by_zone[zone.zone_id]) >= _MIN_UMBRELLA_LAMPS
+        and any((other := ieees_by_zone[o.zone_id]) and other < own for o in zones)
+    }
+
+
+def _off_entity_zones(manager: ScenicZhaManager, off_ids: Iterable[str]) -> tuple[str, ...]:
+    """Resolve zone IDs owning any of `off_ids` (non-umbrella rooms take precedence)."""
+    wanted = set(off_ids)
+    if not wanted:
+        return ()
+    zones = tuple(manager.zones.values())
+    info = {zone.zone_id: _zone_owned_entities(manager, zone) for zone in zones}
+    umbrellas = _umbrella_zone_ids(zones, {zid: data[2] for zid, data in info.items()})
+    matched: list[str] = []
+    non_umbrella_entities: set[str] = set()
+    for zone_id, (light_id, lamps, _ieees, plugs) in info.items():
+        if zone_id in umbrellas:
+            continue
+        owned = lamps | plugs
+        if light_id is not None:
+            owned.add(light_id)
+        non_umbrella_entities.update(owned)
+        if wanted & owned:
+            matched.append(zone_id)
+    for zone_id in umbrellas:
+        light_id, lamps, _ieees, plugs = info[zone_id]
+        fallback = (lamps | plugs) - non_umbrella_entities
+        if light_id is not None:
+            fallback.add(light_id)
+        if wanted & fallback:
+            matched.append(zone_id)
+    return tuple(dict.fromkeys(matched))
+
+
 def collect_switches(hass: HomeAssistant, manager: ScenicZhaManager) -> list[Switch]:
     """Return the Hue Dimmer and Tap Dial automations that control one of our rooms."""
     entities = er.async_get(hass)
@@ -381,17 +462,33 @@ def collect_switches(hass: HomeAssistant, manager: ScenicZhaManager) -> list[Swi
             switches.append(Switch(entity_id, name, kind, (zone.zone_id,), scenes, explicit))
             continue
         buttons: dict[str, tuple[str, str] | None] = {}
+        button_offs: dict[str, tuple[str, ...]] = {}
         for trigger in raw_config.get("triggers") or ():
             if not isinstance(trigger, Mapping):
                 continue
             button, variables = trigger.get("id"), trigger.get("variables")
             if isinstance(button, str) and button.startswith("button_") and button not in buttons:
                 scene = variables.get("scene") if isinstance(variables, Mapping) else None
+                turn_off = variables.get("turn_off") if isinstance(variables, Mapping) else None
                 buttons[button] = _scene_of_entity(entities, manager, scene)
+                button_offs[button] = _normalize_entity_ids(turn_off)
         zone_ids = tuple(dict.fromkeys(ref[0] for ref in buttons.values() if ref is not None))
         if not zone_ids:
+            zone_ids = _off_entity_zones(
+                manager, (eid for off in button_offs.values() for eid in off)
+            )
+        if not zone_ids:
             continue
-        switches.append(Switch(entity_id, name, kind, zone_ids, tuple(buttons.values())))
+        switches.append(
+            Switch(
+                entity_id,
+                name,
+                kind,
+                zone_ids,
+                tuple(buttons.values()),
+                button_off=tuple(button_offs.values()),
+            )
+        )
     return switches
 
 

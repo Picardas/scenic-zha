@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import patch
 
 from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.core import HomeAssistant
@@ -17,6 +18,7 @@ from custom_components.scenic_zha.routines import routine_helpers
 
 from .common import (
     COLORS_TWO,
+    INTEGRATION,
     SELECT,
     ZONE_TWO_ID,
     FakeTransport,
@@ -271,6 +273,110 @@ async def test_switches_in_subscribe(
         scene["name"] == manager.scene_label(manager.zones[ZONE_ID], scene["key"])
         for scene in scenes
     )
+
+
+async def test_tap_dial_turn_off_subscribe_and_scoping(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    tap_dial: str,  # noqa: F811
+) -> None:
+    """Turn-off buttons format labels, keep scene-dial scoping, and discover off-only dials."""
+    entry, zone1_lamps, zone2_lamps = await setup_two_zones(
+        hass, device_registry, entity_registry, FakeTransport()
+    )
+    manager = entry.runtime_data
+    scene_id = entity_registry.async_get_entity_id(
+        "scene", DOMAIN, f"{manager.zones[ZONE_ID].unique_id}_relax"
+    )
+    assert scene_id is not None
+    lamp2 = zone2_lamps[0].entity_id
+    hass.states.async_set(lamp2, "on", {"friendly_name": "Kitchen Ceiling"})
+    hass.states.async_set("light.hall", "on", {"friendly_name": "Hall"})
+    hass.states.async_set("switch.hall_plug", "on", {"friendly_name": "Hall Plug"})
+
+    assert await async_setup_component(
+        hass,
+        AUTOMATION_DOMAIN,
+        {
+            AUTOMATION_DOMAIN: [
+                {
+                    "id": "dial_mixed",
+                    "alias": "Bedroom Dial",
+                    "use_blueprint": {
+                        "path": TAP_DIAL_PATH,
+                        "input": {
+                            "tap_dial": tap_dial,
+                            "button_1_scene": scene_id,
+                            "button_1_turn_off": [lamp2],
+                            "button_2_turn_off": [lamp2, "switch.hall_plug"],
+                            "button_3_turn_off": [lamp2, "light.hall", "switch.hall_plug"],
+                        },
+                    },
+                },
+                {
+                    "id": "dial_off_only",
+                    "alias": "Off Dial",
+                    "use_blueprint": {
+                        "path": TAP_DIAL_PATH,
+                        "input": {
+                            "tap_dial": tap_dial,
+                            "button_1_turn_off": [lamp2],
+                        },
+                    },
+                },
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+
+    lamps_by_zone = {ZONE_ID: zone1_lamps, ZONE_TWO_ID: zone2_lamps}
+    with (
+        patch(
+            f"{INTEGRATION}.manager.async_zone_lamps",
+            side_effect=lambda _hass, zone, **_kw: lamps_by_zone.get(zone.zone_id, []),
+        ),
+        subscribed(hass) as sub,
+    ):
+        by_name = {sw["name"]: sw for sw in ws_events(sub)[0]["switches"]}
+
+    mixed = by_name["Bedroom Dial"]
+    assert mixed["zone_ids"] == [ZONE_ID]
+    assert mixed["scenes"] == [
+        {
+            "zone_id": ZONE_ID,
+            "key": "relax",
+            "name": manager.scene_label(manager.zones[ZONE_ID], "relax"),
+            "off": "Kitchen Ceiling",
+        },
+        {
+            "zone_id": None,
+            "key": None,
+            "kind": "off",
+            "name": "Off · Kitchen Ceiling, Hall Plug",
+        },
+        {
+            "zone_id": None,
+            "key": None,
+            "kind": "off",
+            "name": "Off · Kitchen Ceiling +2 more",
+        },
+        None,
+    ]
+
+    off_only = by_name["Off Dial"]
+    assert off_only["zone_ids"] == [ZONE_TWO_ID]
+    assert off_only["scenes"] == [
+        {
+            "zone_id": None,
+            "key": None,
+            "kind": "off",
+            "name": "Off · Kitchen Ceiling",
+        },
+        None,
+        None,
+        None,
+    ]
 
 
 @pytest.mark.parametrize(

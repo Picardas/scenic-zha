@@ -1690,6 +1690,27 @@ test("ScenicZhaRoutine._sharedChanged dispatches scenic-zha-close when sheet ite
   }
 });
 
+test("ScenicZhaSheet resets dialog.wide width on mobile and clamps .body horizontally", () => {
+  let css = "";
+  const prevAttachShadow = T.ScenicZhaSheet.prototype.attachShadow;
+  T.ScenicZhaSheet.prototype.attachShadow = function () {
+    return {
+      set innerHTML(html) { css = html; },
+      querySelector: () => fakeElement("dialog"),
+    };
+  };
+  try {
+    new T.ScenicZhaSheet();
+  } finally {
+    if (prevAttachShadow === undefined) delete T.ScenicZhaSheet.prototype.attachShadow;
+    else T.ScenicZhaSheet.prototype.attachShadow = prevAttachShadow;
+  }
+  const mobile = css.match(/@media\s*\(max-width:\s*600px\)\s*\{([\s\S]*?)\n\s{10}\}/);
+  check(Boolean(mobile), "has max-width: 600px media block");
+  check(/dialog,\s*dialog\.wide\s*\{\s*width:\s*100%;\s*max-width:\s*100%;/.test(mobile[1]), "dialog.wide resets width and max-width to 100% on mobile");
+  check(/\.body\s*\{[^}]*min-width:\s*0;[^}]*overflow-x:\s*hidden;/.test(css), ".body sets min-width: 0 and overflow-x: hidden");
+});
+
 // ---- Run ---------------------------------------------------------------------
 
 let failed = 0;

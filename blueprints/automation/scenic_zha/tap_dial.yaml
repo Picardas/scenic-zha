@@ -1,8 +1,8 @@
 blueprint:
   name: "Scenic-ZHA: Tap Dial"
   description: >-
-    Each button starts a scene. Bind the dial to the room's ZHA group so dimming and off work even
-    without Home Assistant.
+    Each button can start a scene, turn off selected lights, groups, or plugs, or both. Bind the
+    dial to the room's ZHA group so dimming and off work even without Home Assistant.
   domain: automation
   source_url: https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/tap_dial.yaml
   homeassistant:
@@ -33,6 +33,16 @@ blueprint:
           min: 0
           max: 255
           mode: slider
+    button_1_turn_off:
+      name: Button 1 turn off
+      description: Lights, groups, or plugs to turn off.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
+            - domain: switch
     button_2_scene:
       name: Button 2 scene
       default: ""
@@ -50,6 +60,16 @@ blueprint:
           min: 0
           max: 255
           mode: slider
+    button_2_turn_off:
+      name: Button 2 turn off
+      description: Lights, groups, or plugs to turn off.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
+            - domain: switch
     button_3_scene:
       name: Button 3 scene
       default: ""
@@ -67,6 +87,16 @@ blueprint:
           min: 0
           max: 255
           mode: slider
+    button_3_turn_off:
+      name: Button 3 turn off
+      description: Lights, groups, or plugs to turn off.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
+            - domain: switch
     button_4_scene:
       name: Button 4 scene
       default: ""
@@ -84,6 +114,16 @@ blueprint:
           min: 0
           max: 255
           mode: slider
+    button_4_turn_off:
+      name: Button 4 turn off
+      description: Lights, groups, or plugs to turn off.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
+            - domain: switch
     transition:
       name: Transition
       description: Fade time in seconds; leave empty for the default.
@@ -110,6 +150,7 @@ triggers:
     variables:
       scene: !input button_1_scene
       brightness: !input button_1_brightness
+      turn_off: !input button_1_turn_off
   - trigger: device
     domain: zha
     device_id: !input tap_dial
@@ -119,6 +160,7 @@ triggers:
     variables:
       scene: !input button_1_scene
       brightness: !input button_1_brightness
+      turn_off: !input button_1_turn_off
   - trigger: device
     domain: zha
     device_id: !input tap_dial
@@ -128,6 +170,7 @@ triggers:
     variables:
       scene: !input button_1_scene
       brightness: !input button_1_brightness
+      turn_off: !input button_1_turn_off
   - trigger: device
     domain: zha
     device_id: !input tap_dial
@@ -137,6 +180,7 @@ triggers:
     variables:
       scene: !input button_2_scene
       brightness: !input button_2_brightness
+      turn_off: !input button_2_turn_off
   - trigger: device
     domain: zha
     device_id: !input tap_dial
@@ -146,6 +190,7 @@ triggers:
     variables:
       scene: !input button_2_scene
       brightness: !input button_2_brightness
+      turn_off: !input button_2_turn_off
   - trigger: device
     domain: zha
     device_id: !input tap_dial
@@ -155,6 +200,7 @@ triggers:
     variables:
       scene: !input button_2_scene
       brightness: !input button_2_brightness
+      turn_off: !input button_2_turn_off
   - trigger: device
     domain: zha
     device_id: !input tap_dial
@@ -164,6 +210,7 @@ triggers:
     variables:
       scene: !input button_3_scene
       brightness: !input button_3_brightness
+      turn_off: !input button_3_turn_off
   - trigger: device
     domain: zha
     device_id: !input tap_dial
@@ -173,6 +220,7 @@ triggers:
     variables:
       scene: !input button_3_scene
       brightness: !input button_3_brightness
+      turn_off: !input button_3_turn_off
   - trigger: device
     domain: zha
     device_id: !input tap_dial
@@ -182,6 +230,7 @@ triggers:
     variables:
       scene: !input button_3_scene
       brightness: !input button_3_brightness
+      turn_off: !input button_3_turn_off
   - trigger: device
     domain: zha
     device_id: !input tap_dial
@@ -191,6 +240,7 @@ triggers:
     variables:
       scene: !input button_4_scene
       brightness: !input button_4_brightness
+      turn_off: !input button_4_turn_off
   - trigger: device
     domain: zha
     device_id: !input tap_dial
@@ -200,6 +250,7 @@ triggers:
     variables:
       scene: !input button_4_scene
       brightness: !input button_4_brightness
+      turn_off: !input button_4_turn_off
   - trigger: device
     domain: zha
     device_id: !input tap_dial
@@ -209,21 +260,53 @@ triggers:
     variables:
       scene: !input button_4_scene
       brightness: !input button_4_brightness
+      turn_off: !input button_4_turn_off
 
 variables:
   transition: !input transition
 
 conditions:
   - condition: template
-    value_template: "{{ (scene | default('', true) | string | trim) != '' }}"
+    value_template: >-
+      {%- set off = turn_off | default([], true) -%}
+      {%- set off_list = ([off] if off is string else off | list) | map('string') | map('trim') | reject('eq', '') | list -%}
+      {{ (scene | default('', true) | string | trim) != '' or (off_list | length) > 0 }}
 
 actions:
-  - action: scenic_zha.activate
-    continue_on_error: true
-    target:
-      entity_id: "{{ scene }}"
-    data: >-
-      {%- set bri = brightness | int(0) -%}
-      {%- set data = {'brightness': bri} if bri > 0 else {} -%}
-      {%- set tr = transition | float(-1) if transition is not none and (transition | string | trim) != '' else -1 -%}
-      {{ dict(data, transition=tr) if tr >= 0 else data }}
+  - variables:
+      scene_id: "{{ scene | default('', true) | string | trim }}"
+      off_list: >-
+        {%- set off = turn_off | default([], true) -%}
+        {{ ([off] if off is string else off | list) | map('string') | map('trim') | reject('eq', '') | list }}
+      off_lights: "{{ off_list | select('match', '^light\\.') | list }}"
+      off_switches: "{{ off_list | select('match', '^switch\\.') | list }}"
+      tr_val: "{{ transition | float(-1) if transition is not none and (transition | string | trim) != '' else -1 }}"
+  - if:
+      - condition: template
+        value_template: "{{ scene_id != '' }}"
+    then:
+      - action: scenic_zha.activate
+        continue_on_error: true
+        target:
+          entity_id: "{{ scene_id }}"
+        data: >-
+          {%- set bri = brightness | int(0) -%}
+          {%- set data = {'brightness': bri} if bri > 0 else {} -%}
+          {{ dict(data, transition=tr_val) if tr_val >= 0 else data }}
+  - if:
+      - condition: template
+        value_template: "{{ off_lights | length > 0 }}"
+    then:
+      - action: light.turn_off
+        continue_on_error: true
+        target:
+          entity_id: "{{ off_lights }}"
+        data: "{{ {'transition': tr_val} if tr_val >= 0 else {} }}"
+  - if:
+      - condition: template
+        value_template: "{{ off_switches | length > 0 }}"
+    then:
+      - action: switch.turn_off
+        continue_on_error: true
+        target:
+          entity_id: "{{ off_switches }}"

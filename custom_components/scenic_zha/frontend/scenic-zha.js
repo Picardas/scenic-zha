@@ -3521,7 +3521,7 @@
           dialog[open] { display: flex; }
           dialog::backdrop { background: rgba(0, 0, 0, 0.42); }
           @media (max-width: 600px) {
-            dialog { width: 100%; max-width: none;
+            dialog, dialog.wide { width: 100%; max-width: 100%;
                      max-height: 86vh; max-height: calc(86dvh - var(--safe-area-inset-top, 0px));
                      margin: auto 0 0; border-radius: 24px 24px 0 0; }
             dialog.wide { max-height: 92vh; max-height: calc(92dvh - var(--safe-area-inset-top, 0px)); }
@@ -3530,7 +3530,7 @@
           }
           h2 { margin: 0; padding: 22px 24px 10px; font-size: 22px; font-weight: 500; line-height: 28px; letter-spacing: -0.01em; }
           h2:empty { display: none; }
-          .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+          .body { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; }
           .foot { display: flex; justify-content: flex-end; align-items: center; gap: 4px; padding: 12px 16px 16px; }
           .foot:empty { display: none; }
           .foot > button { min-height: 40px; -webkit-tap-highlight-color: transparent; }
@@ -6542,7 +6542,7 @@
       acc.row._syncScrollNav?.();
     }
 
-    // A read-only panel: the scenes a switch's buttons run.
+    // A read-only panel: the scenes (and turn-off targets) a switch's buttons run.
     _openSwitch(sw) {
       const heading = mk("div", {
         textContent: sw.kind === "tap_dial" ? "Buttons" : "Steps through",
@@ -6552,27 +6552,38 @@
         style: "list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px;",
       });
       (sw.scenes ?? []).forEach((item, i) => {
-        const full = item && shared.data?.zone_scenes?.[item.zone_id]?.find((s) => s.key === item.key);
-        const wash = full ? sceneLook(sceneColours(full, String(item.zone_id)), { raw: full.kind === "effect" })["--wash"] : "none";
         const swatch = mk("span", {
           style: "width: 28px; height: 28px; border-radius: 8px; flex: none; overflow: hidden; outline: 1px solid var(--divider-color); outline-offset: -1px;",
         });
-        swatch.style.background = `${wash}, var(--card-background-color)`;
-        const swImgUrl = full ? sceneImageUrl(full) : null;
-        if (swImgUrl) {
-          const img = mk("img", {
-            alt: "", loading: "lazy", decoding: "async", src: swImgUrl,
-            style: "width: 100%; height: 100%; object-fit: cover; display: block;",
-          });
-          img.addEventListener("error", () => img.remove());
-          swatch.append(img);
+        let label = "Empty";
+        if (item?.kind === "off") {
+          swatch.style.cssText += " display: flex; align-items: center; justify-content: center; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08);";
+          const ic = haIcon("mdi:power");
+          ic.style.cssText = "color: var(--secondary-text-color); --mdc-icon-size: 16px;";
+          swatch.append(ic);
+          label = item.name;
+        } else {
+          const full = item && shared.data?.zone_scenes?.[item.zone_id]?.find((s) => s.key === item.key);
+          const wash = full ? sceneLook(sceneColours(full, String(item.zone_id)), { raw: full.kind === "effect" })["--wash"] : "none";
+          swatch.style.background = `${wash}, var(--card-background-color)`;
+          const swImgUrl = full ? sceneImageUrl(full) : null;
+          if (swImgUrl) {
+            const img = mk("img", {
+              alt: "", loading: "lazy", decoding: "async", src: swImgUrl,
+              style: "width: 100%; height: 100%; object-fit: cover; display: block;",
+            });
+            img.addEventListener("error", () => img.remove());
+            swatch.append(img);
+          }
+          if (item?.off) label = `${item.name} · Off ${item.off}`;
+          else label = item?.name || "Empty";
         }
         listEl.append(mk(
           "li",
           { style: "display: flex; align-items: center; gap: 12px; font-size: 14px;" },
           mk("span", { textContent: String(i + 1), style: "width: 20px; color: var(--secondary-text-color);" }),
           swatch,
-          mk("span", { textContent: item?.name || "Empty" }),
+          mk("span", { textContent: label }),
         ));
       });
       const body = mk("div", { style: "padding: 8px 24px" }, heading, listEl);
@@ -7813,7 +7824,7 @@
     CT_ONLY_EFFECTS, ALL_EFFECT_KEYS, wheelPointToHs, hsToWheelPct,
     ctSliderFractionToKelvin, kelvinToCtSliderFraction, lampCapabilities, initialPickerTab, kelvinQuickChips,
     zoneHead, indexLibraryEffects, filterEffectPresets, isEffectPresetActive,
-    LightPickerSheet, openLightPicker, ScenicZhaRoutine,
+    LightPickerSheet, openLightPicker, ScenicZhaRoutine, ScenicZhaSheet,
   };
   if (globalThis.__scenicZhaTest) Object.assign(globalThis.__scenicZhaTest, testExports);
 })();

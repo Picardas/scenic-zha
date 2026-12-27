@@ -2837,14 +2837,12 @@ def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str
                 ),
             ],
             "scenes": [
-                None
-                if scene is None
-                else {
-                    "zone_id": scene[0],
-                    "key": scene[1],
-                    "name": manager.scene_label(manager.zones.get(scene[0]), scene[1]),
-                }
-                for scene in switch.scenes
+                _switch_scene_entry(
+                    manager,
+                    scene,
+                    switch.button_off[i] if i < len(switch.button_off) else (),
+                )
+                for i, scene in enumerate(switch.scenes)
             ],
         }
         if is_admin:
@@ -2881,6 +2879,42 @@ def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str
             if zone_id in zone_scenes
         },
     }
+
+
+def _format_off_label(hass: HomeAssistant, entity_ids: Sequence[str]) -> str:
+    """Format one or more turn-off target entity IDs for the switch panel."""
+    names = [display_name(hass, eid, include_device=True) for eid in entity_ids[:2]]
+    if (extra := len(entity_ids) - 1) <= 0:
+        return names[0]
+    if extra == 1:
+        return f"{names[0]}, {names[1]}"
+    return f"{names[0]} +{extra} more"
+
+
+def _switch_scene_entry(
+    manager: ScenicZhaManager,
+    scene: tuple[str, str] | None,
+    off_ids: tuple[str, ...],
+) -> dict[str, Any] | None:
+    """Build one button entry for a switch in `scenic_zha/subscribe`."""
+    off_label = _format_off_label(manager.hass, off_ids) if off_ids else None
+    if scene is not None:
+        entry: dict[str, Any] = {
+            "zone_id": scene[0],
+            "key": scene[1],
+            "name": manager.scene_label(manager.zones.get(scene[0]), scene[1]),
+        }
+        if off_label is not None:
+            entry["off"] = off_label
+        return entry
+    if off_label is not None:
+        return {
+            "zone_id": None,
+            "key": None,
+            "kind": "off",
+            "name": f"Off · {off_label}",
+        }
+    return None
 
 
 def _lamp_scenes_payload(manager: ScenicZhaManager) -> dict[str, dict[str, Any]]:
