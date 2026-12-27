@@ -522,22 +522,22 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     (one pane at a time on a phone, with a back arrow, and an adaptive selected rim on the open row). Holds the
     admin-only inline Edit pencil on the `ROOMS` heading for drag-and-drop room ordering (without a separate top
     `penRow` / `PEN_CSS`).
-  - `scenic-zha-room-tile` (`ScenicZhaRoomTile`): extends `ScenicZhaLightBar` as a compact two-row Hue room card in
-    the overview, tinted by its running scene (left opens the room, right-aligned pill switches it, bottom full-width
-    slider dims it proportionally).
+  - `scenic-zha-room-tile` (`ScenicZhaRoomTile`): extends `ScenicZhaLightBar` as a compact two-row HA-native room card in
+    the overview, tinted by its running scene (left clickable circular `ICON_BADGE_CSS` icon toggles it, tapping the
+    title/card opens the room, bottom full-width slider dims it proportionally).
   - `scenic-zha-room` (`ScenicZhaRoom`): a room page (no separate light page). Header bar, Scenes (a `SceneStrip`
     plus offset `.scene-actions` below the strip holding the **Scene gallery** pill and **+** button), Lights row
     (shown whenever `lamps.length > 0`, including single-light rooms), Accessories row (remote `.sw` cards read from
     `subscribe.switches` and plug tiles from `config.zones[].plugs`; `stripSizes()` returns `{ cw, rh }` only, and
     Lights, Scenes, remote `.sw` cards, and plugs share the same `rh` medallion card height), and room Automations
-    (full-width rows with pill toggles/play buttons, Manage drag-reorder persisted per room via
-    `set_zone_automation_order`, and tapping a row opens the routine's modal sheet).
-  - `scenic-zha-light-bar`: tinted rounded room header card with room name, pill toggle, and 8 px brightness
-    slider. Multi-lamp rooms scale lit dimmable lamps with `scaleBrightnessProportional` (active-set
-    water-filling with a 255 cap, per-lamp floors, baseline preservation across clips, and a single-groupcast
+    (full-width rows with native `<ha-switch>` toggles / shared `.run-btn` play buttons, Manage drag-reorder persisted
+    per room via `set_zone_automation_order`, and tapping a row opens the routine's modal sheet).
+  - `scenic-zha-light-bar`: tinted rounded room header card with clickable circular `ICON_BADGE_CSS` icon toggle,
+    room name, and 8 px brightness slider. Multi-lamp rooms scale lit dimmable lamps with `scaleBrightnessProportional`
+    (active-set water-filling with a 255 cap, per-lamp floors, baseline preservation across clips, and a single-groupcast
     fast path when all available members are on and share a brightness).
   - `scenic-zha-light-tile` (`ScenicZhaLightTile`): centered lamp card (or, with `plug: true`, a plug tile) with a
-    central circular bulb bubble toggle matching Scene and Accessory cards (no bottom `.tray` or `SW_PILL_CSS`).
+    central circular `ICON_BADGE_CSS` bulb bubble toggle matching Scene and Accessory cards (no bottom `.tray`).
     Tapping the bubble switches on/off, dragging up or down sets brightness with live fill, and tapping the card
     outside the bubble opens `LightPickerSheet` via `openLightPicker`.
   - `scenic-zha-scene-tile` (`ScenicZhaSceneTile`): Hue-style elevated card with a centered circular medallion
@@ -552,8 +552,9 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     bottom-right pencil, and top-right cross. Section headers show desktop-only (`@media (hover: hover) and
     (pointer: fine)`) left/right scroll buttons for overflowing strips (`Scenes`, `Lights`, `Accessories`).
   - `scenic-zha-routine`: one labelled room automation or script opened in a modal sheet from a room's Automations
-    section. Enable or disable (automations only) or run (scripts), its found helpers with native HA widgets, Last
-    ran, and an admin-only pencil to the HA editor.
+    section. Decorative circular `ICON_BADGE_CSS` status badge on the left, native `<ha-switch>` (automations) or
+    shared `.run-btn` play button (scripts) on the right, its found helpers with native HA widgets, Last ran, and an
+    admin-only pencil to the HA editor.
   - `scenic-zha-light-card` (`ScenicZhaLightCard` + `ScenicZhaLightCardEditor`): one room for any dashboard (mounts
     `scenic-zha-room` with `embedded: true`, hiding `.scene-actions` unless Manage is active on the card).
   - `scenic-zha-sheet`: the dialog (a bottom sheet on a phone) behind `openSheet`, `confirmAction`
@@ -563,11 +564,11 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
     scrollable **Dynamic** sub-category pills, `effects`: **Effects** grouped by category with preset colour dots and
     **New effect**), plus quick-create cards (**New dynamic**, **New static**, **New effect**, **New 24hr**,
     **Save current lights**).
-  - `LightPickerSheet` (`openLightPicker`): modal sheet opened from a light tile with power/brightness controls,
-    Colour wheel, perceptually scaled wide-Kelvin (`1000–20000 K`) Temperature slider, native Hue Effects for
-    `lamps[].hue_effects` bulbs (calling `scenic_zha/set_lamp_effect` and reading live active bases from
-    `subscribe.lamp_effects`), Own Scenes tab (room scenes on single-light rooms), and an Entity settings gear
-    opening HA `more-info`.
+  - `LightPickerSheet` (`openLightPicker`): modal sheet opened from a light tile with clickable circular
+    `ICON_BADGE_CSS` header icon toggle, brightness bar (hidden for non-dimmable lights), Colour wheel, perceptually
+    scaled wide-Kelvin (`1000–20000 K`) Temperature slider, native Hue Effects for `lamps[].hue_effects` bulbs
+    (calling `scenic_zha/set_lamp_effect` and reading live active bases from `subscribe.lamp_effects`), Own Scenes tab
+    (room scenes on single-light rooms), and an Entity settings gear opening HA `more-info`.
   - `SceneEditor`: one unified editor class supporting `mode: "new" | "add" | "edit"` across `static`,
     `dynamic`, `smart` (24hr), `effect`, and `saved` scenes. Includes live preview (`preview_palette`,
     `preview_effect`, `end_preview`), a Hue 12-step dynamic speed slider (`DYNAMIC_SPEED_STEPS` in

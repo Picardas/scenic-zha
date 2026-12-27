@@ -532,41 +532,68 @@
             --tt-sink: inset 0 2px 5px rgba(0, 0, 0, 0.28), inset 0 0 0 1px rgba(0, 0, 0, 0.04);
             --tt-groove: inset 0 1px 2px rgba(0, 0, 0, 0.14); }`;
 
-  // The disc: a small round push button. Unlit it is the card's colour with a
-  // rim; lit it takes the accent colour. Pressed, it goes in.
-  const CIRCLE_CSS = `
-    ${TACTILE_CSS}
-    .circle { --mdc-icon-size: 22px; width: 36px; height: 36px; border-radius: 50%; flex: none; box-sizing: border-box;
-              display: flex; align-items: center; justify-content: center;
-              transition: background-color 180ms, color 180ms, box-shadow 120ms, translate 80ms;
-              background: var(--tt-card); color: var(--state-inactive-color, var(--secondary-text-color));
-              box-shadow: 0 0 0 1px var(--divider-color), var(--disc-drop, 0 1px 2px rgba(0, 0, 0, 0.1));
-              -webkit-tap-highlight-color: transparent; }
-    /* A tappable circle reaches a finger-sized 44 px or more, past its drawn edge. */
-    button.circle { position: relative; border: 0; padding: 0; font: inherit; cursor: pointer; }
-    button.circle::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
-    button.circle:active { translate: 0 1px; --disc-drop: inset 0 2px 4px rgba(0, 0, 0, 0.26); }
-    /* A glassy lip: light along the top edge, a soft drop below. */
-    .circle { background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0) 55%); }
-    @media (prefers-reduced-motion: reduce) { .circle { transition: none !important; } }`;
+  // Shared circular icon badge: tactile toggle for lights, rooms, plugs, and Light Picker,
+  // or decorative status badge for automation rows and routine sheets.
+  const ICON_BADGE_CSS = `
+    .badge { position: relative; width: var(--badge, 40px); height: var(--badge, 40px); border-radius: 50%; flex: none;
+             display: grid; place-items: center; --mdc-icon-size: var(--badge-ic, 22px);
+             border: 0; padding: 0; margin: 0; font: inherit;
+             background: color-mix(in srgb, var(--primary-text-color) 7%, var(--tt-card));
+             color: var(--secondary-text-color);
+             box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14), inset 0 0 0 1px color-mix(in srgb, var(--primary-text-color) 12%, transparent);
+             -webkit-tap-highlight-color: transparent;
+             transition: translate 80ms, scale 80ms, box-shadow 140ms, background 180ms, color 180ms; }
+    /* Ensures a >= 44 px tap target even on 40 px icon buttons. */
+    button.badge { cursor: pointer; }
+    button.badge::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+    button.badge:disabled { cursor: default; }
+    button.badge:focus { outline: none; }
+    button.badge:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    button.badge:active:not(:disabled) { translate: 0 1px; scale: 0.96; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.28); }
+    .on .badge.light, .badge.light.on {
+      background: radial-gradient(circle at 35% 30%, color-mix(in srgb, rgb(var(--light-rgb)) 42%, #fff), rgb(var(--light-rgb)) 72%);
+      color: var(--bulb-ink, #fff);
+      box-shadow: 0 4px 14px -2px color-mix(in srgb, rgb(var(--light-rgb)) 65%, transparent), inset 0 0 0 1px rgba(255, 255, 255, 0.32);
+    }
+    .on .badge.auto-ic, .badge.auto-ic.on {
+      background: color-mix(in srgb, var(--primary-color) 18%, var(--tt-card));
+      color: var(--primary-color);
+      box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--primary-color) 35%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--primary-color) 32%, transparent);
+    }
+    @media (prefers-reduced-motion: reduce) { .badge { transition: none !important; } }`;
 
-  // Hue-style pill toggle switch shared by room headers, overview room tiles, and room automation rows.
-  const SW_PILL_CSS = `
-    .sw-pill { position: relative; flex: none; box-sizing: border-box; width: var(--pw, 46px); height: var(--ph, 26px);
-               border-radius: calc(var(--ph, 26px) / 2); border: 0; padding: 0; cursor: pointer;
-               background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.24);
-               box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22), inset 0 0 0 1px rgba(0, 0, 0, 0.06);
-               transition: background-color 180ms, box-shadow 180ms; -webkit-tap-highlight-color: transparent; }
-    .sw-pill:focus { outline: none; }
-    .sw-pill:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-    .sw-pill::after { content: ""; position: absolute; inset: -9px -4px; border-radius: 999px; }
-    .sw-pill .knob { position: absolute; top: 3px; left: 3px; width: calc(var(--ph, 26px) - 6px); height: calc(var(--ph, 26px) - 6px);
-                     border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-                     transition: translate 160ms ease; }
-    .on .sw-pill { background: color-mix(in srgb, rgb(var(--light-rgb)) 74%, rgba(0, 0, 0, 0.22));
-                   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); }
-    .on .sw-pill .knob { translate: calc(var(--pw, 46px) - var(--ph, 26px)) 0; }
-    @media (prefers-reduced-motion: reduce) { .sw-pill, .sw-pill .knob { transition: none; } }`;
+  // Shared circular play button for script rows and the routine sheet header.
+  const RUN_BTN_CSS = `
+    .run-btn { position: relative; flex: none; box-sizing: border-box; width: 34px; height: 34px;
+               border-radius: 50%; border: 0; padding: 0; cursor: pointer;
+               display: grid; place-items: center; --mdc-icon-size: 18px;
+               background: var(--tt-card); color: var(--primary-color);
+               background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0) 55%);
+               box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.1);
+               -webkit-tap-highlight-color: transparent;
+               transition: background-color 150ms, box-shadow 120ms, translate 80ms; }
+    .run-btn::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; }
+    .run-btn:not(:disabled):hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, var(--divider-color)), 0 1px 3px rgba(0, 0, 0, 0.14); }
+    .run-btn:not(:disabled):active { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 2px 4px rgba(0, 0, 0, 0.24); }
+    .run-btn:disabled { cursor: default; opacity: 0.45; }
+    .run-btn:focus { outline: none; }
+    .run-btn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    .on .run-btn, .run-btn.on { background-color: color-mix(in srgb, var(--primary-color) 20%, var(--tt-card));
+                                box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, transparent); }
+    @media (prefers-reduced-motion: reduce) { .run-btn { transition: none !important; } }`;
+
+  // Native HA switch (with checkbox fallback) for automation rows and routine sheets.
+  const HA_SW_CSS = `
+    ha-switch.ha-sw { flex: none; cursor: pointer; }
+    ha-switch.ha-sw[disabled] { cursor: default; }
+    input.ha-sw { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--primary-color); cursor: pointer; }
+    input.ha-sw:disabled { cursor: default; }`;
+
+  function makeHaSwitch(className = "ha-sw") {
+    return customElements.get("ha-switch")
+      ? mk("ha-switch", { className })
+      : mk("input", { type: "checkbox", className });
+  }
 
   const FOCUS_CSS = `
     [tabindex]:focus { outline: none; }
@@ -866,16 +893,17 @@
       this._root.innerHTML = `
         <style>
           ${TACTILE_CSS}
-          ${SW_PILL_CSS}
+          ${ICON_BADGE_CSS}
           ${FOCUS_CSS}
           ${SLIDER_CSS}
           :host { display: block; --light-rgb: ${AMBER}; --bar-h: 34px; --bar-r: 4px; }
           .hd { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
-                border-radius: 18px; padding: 10px 14px 12px; margin-top: 8px;
+                border-radius: 16px; padding: 10px 14px 12px; margin-top: 8px;
                 background: var(--tt-card); box-shadow: var(--tt-rim), var(--tt-raise); transition: background 220ms; }
+          .hd.plain { padding: 10px 14px; }
           .hd.on { background: var(--tint, linear-gradient(115deg, color-mix(in srgb, rgb(var(--light-rgb)) 24%, transparent), transparent 85%)), var(--tt-card); }
           .hd.unavailable { opacity: 0.5; }
-          .top { display: flex; align-items: center; gap: 10px; height: 46px; }
+          .top { display: flex; align-items: center; gap: 10px; min-height: 44px; }
           .back { position: relative; flex: none; width: 36px; height: 36px; margin: 0 2px 0 0; border: 0; border-radius: 50%; cursor: pointer;
                   background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08);
                   display: grid; place-items: center; color: var(--primary-text-color); --mdc-icon-size: 20px;
@@ -883,11 +911,9 @@
           .back::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
           .back:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.14); }
           .back:active { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.2); }
-          .room-ic { flex: none; --mdc-icon-size: 22px; color: var(--secondary-text-color); transition: color 180ms; }
-          .hd.on .room-ic { color: color-mix(in srgb, rgb(var(--light-rgb)) 45%, var(--primary-text-color)); }
+          .room-ic { flex: none; --mdc-icon-size: 22px; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; }
           .name { flex: 1; min-width: 0; font-size: 20px; font-weight: 600; line-height: 26px; letter-spacing: -0.01em;
                   color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-          .light { --pw: 52px; --ph: 30px; }
           .hd:not(.on) input[type="range"] { --fill: 150, 150, 150; --thumb: transparent; --thumb-shadow: none; }
           input[type="range"] { display: block; width: 100%; margin-top: 6px; }
           input[type="range"]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; }
@@ -902,20 +928,22 @@
         <div class="hd">
           <div class="top">
             ${this._config.back ? `<button type="button" class="back" aria-label="Back"><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : ""}
-            <ha-icon class="room-ic"></ha-icon>
+            <button type="button" class="badge light"><ha-icon class="room-ic"></ha-icon></button>
             <div class="name"></div>
-            <button type="button" class="sw-pill light"><span class="knob"></span></button>
           </div>
           <input type="range" min="1" max="100" step="1">
         </div>`;
 
       const $ = (sel) => this._root.querySelector(sel);
       this._el = { card: $(".hd"), light: $(".light"), icon: $(".room-ic"), name: $(".name"), slider: $("input") };
-      const { light, slider } = this._el;
+      const { card, light, slider } = this._el;
       $(".back")?.addEventListener("click", () => {
         this.dispatchEvent(new CustomEvent("scenic-zha-back", { bubbles: true, composed: true }));
       });
-      light.addEventListener("click", (ev) => { ev.stopPropagation(); this._toggle(); });
+      light.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (!card.classList.contains("unavailable")) this._toggle();
+      });
       this._wireSlider(slider);
     }
 
@@ -1256,6 +1284,7 @@
         ? { rgb: AMBER, gradient: [] }
         : barColourState(scene, this._config.zone_id, entityState, onMembers);
       card.style.setProperty("--light-rgb", rgb.join(", "));
+      card.style.setProperty("--bulb-ink", inkFor(rgb));
       if (shownOn && gradient.length >= 2) {
         card.style.setProperty("--slider-fill", `linear-gradient(90deg, ${gradient.map((c) => `rgb(${c})`).join(", ")})`);
       } else {
@@ -1302,15 +1331,17 @@
       }
     }
 
-    // The header: icon, name, toggle pill, and the brightness slider (none without a dimmable light).
+    // The header: clickable circular icon badge, name, and brightness slider (none without a dimmable light).
     _paint(s) {
-      const { light, icon, name } = this._el;
+      const { card, light, icon, name, slider } = this._el;
       icon.setAttribute("icon", this._icon(s));
       name.textContent = this._name();
+      light.disabled = s.unavailable;
       light.setAttribute("aria-pressed", String(s.shownOn));
       light.setAttribute("aria-label", `Toggle ${name.textContent}`);
       this._paintTint(s);
       this._paintSlider(s);
+      card.classList.toggle("plain", slider.hidden);
     }
 
     _paintSlider({ unavailable, actualOn, pending, dragged, pct }) {
@@ -1352,18 +1383,19 @@
       this._root.innerHTML = `
         <style>
           ${TACTILE_CSS}
+          ${ICON_BADGE_CSS}
           ${FOCUS_CSS}
           :host { display: block; height: 100%; --light-rgb: ${AMBER}; }
           /* Matches scene and remote cards: centered circular light bubble toggle above
              single-line name & state, with unbroken full-card brightness fill. */
-          .lt { position: relative; box-sizing: border-box; height: 100%; min-width: 0; padding: 10px 8px 8px;
+          .lt { position: relative; box-sizing: border-box; height: 100%; min-width: 0; padding: 12px 8px 10px;
                 overflow: hidden; isolation: isolate; container-type: inline-size;
-                display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 6px;
+                display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px;
                 text-align: center; cursor: pointer; border-radius: 16px;
                 background: var(--tt-card); box-shadow: var(--tt-rim), var(--tt-raise);
                 user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
                 touch-action: ${plug ? "auto" : "pan-x pan-y"}; transition: translate 80ms, box-shadow 120ms; }
-          .lt:active:not(.adj):not(.unavailable):not(:has(.light:active)) { translate: 0 1px; box-shadow: var(--tt-rim), var(--tt-sink); }
+          .lt:active:not(.adj):not(.unavailable):not(:has(button.light:active)) { translate: 0 1px; box-shadow: var(--tt-rim), var(--tt-sink); }
           .lt.unavailable { opacity: 0.5; filter: grayscale(1); cursor: default; box-shadow: var(--tt-rim); }
           .lv { position: absolute; left: 0; right: 0; top: 0; bottom: 0; z-index: -1; transform-origin: bottom;
                 transform: scaleY(0); transition: transform 350ms;
@@ -1372,27 +1404,10 @@
                   linear-gradient(0deg, color-mix(in srgb, rgb(var(--light-rgb)) 56%, transparent), color-mix(in srgb, rgb(var(--light-rgb)) 24%, transparent)); }
           .lt.on .lv { transform: scaleY(var(--lvl-f, 1)); }
           .lt.on { box-shadow: var(--tt-rim), var(--tt-raise), 0 8px 18px -10px rgb(var(--light-rgb)); }
-          .lt.on:active:not(.adj):not(.unavailable):not(:has(.light:active)) { box-shadow: var(--tt-rim), var(--tt-sink); }
+          .lt.on:active:not(.adj):not(.unavailable):not(:has(button.light:active)) { box-shadow: var(--tt-rim), var(--tt-sink); }
           .lt.adj .lv { transition: none; background: linear-gradient(rgb(var(--light-rgb)) 0 3px,
                   color-mix(in srgb, rgb(var(--light-rgb)) 40%, transparent) 3px); }
-          .bulb { position: relative; width: 56px; height: 56px; border-radius: 50%; flex: none;
-                  display: grid; place-items: center; --mdc-icon-size: 26px;
-                  border: 0; padding: 0; margin: 0; font: inherit;
-                  background: color-mix(in srgb, var(--primary-text-color) 7%, var(--tt-card));
-                  color: var(--secondary-text-color);
-                  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16), inset 0 0 0 1px color-mix(in srgb, var(--primary-text-color) 12%, transparent);
-                  -webkit-tap-highlight-color: transparent;
-                  transition: translate 80ms, scale 80ms, box-shadow 140ms, background 180ms, color 180ms; }
-          button.bulb { cursor: pointer; }
-          button.bulb:disabled { cursor: default; }
-          button.bulb:focus { outline: none; }
-          button.bulb:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-          button.bulb:active:not(:disabled) { translate: 0 1px; scale: 0.96; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.28); }
-          .lt.on .bulb {
-            background: radial-gradient(circle at 35% 30%, color-mix(in srgb, rgb(var(--light-rgb)) 42%, #fff), rgb(var(--light-rgb)) 72%);
-            color: var(--bulb-ink, #fff);
-            box-shadow: 0 4px 14px -2px color-mix(in srgb, rgb(var(--light-rgb)) 68%, transparent), inset 0 0 0 1px rgba(255, 255, 255, 0.32);
-          }
+          .bulb { --badge: 56px; --badge-ic: 26px; }
           .lamp-ic { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; color: inherit; }
           .meta { width: 100%; min-width: 0; border: 0; background: none; padding: 0; margin: 0;
                   font: inherit; color: inherit; cursor: inherit; border-radius: 8px;
@@ -1404,11 +1419,11 @@
           .state { font-size: 11.5px; line-height: 14px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
           .lt.on .state { color: color-mix(in srgb, rgb(var(--light-rgb)) 30%, var(--primary-text-color)); }
           @container (max-width: 108px) {
-            .bulb { width: 50px; height: 50px; }
+            .bulb { --badge: 50px; }
             .name { font-size: 12px; line-height: 15px; }
             .state { font-size: 10.5px; }
           }
-          @media (prefers-reduced-motion: reduce) { .lt, .lv, .bulb { transition: none !important; } }
+          @media (prefers-reduced-motion: reduce) { .lt, .lv { transition: none !important; } }
           :host([editing]) .lt { cursor: grab; box-shadow: var(--tt-rim); -webkit-touch-callout: none; padding-bottom: 30px; }
           :host([editing]) .lt:active { translate: none; box-shadow: var(--tt-rim); }
           :host([editing]) .state { display: none; }
@@ -1417,9 +1432,9 @@
         <div class="lt"${plug ? ` role="button" tabindex="0"` : ""}>
           <span class="lv"></span>
           ${plug
-            ? `<span class="bulb light" aria-hidden="true"><ha-icon class="lamp-ic"></ha-icon></span>
+            ? `<span class="badge bulb light" aria-hidden="true"><ha-icon class="lamp-ic"></ha-icon></span>
                <div class="meta"><span class="name"></span><span class="state"></span></div>`
-            : `<button type="button" class="bulb light"><ha-icon class="lamp-ic"></ha-icon></button>
+            : `<button type="button" class="badge bulb light"><ha-icon class="lamp-ic"></ha-icon></button>
                <button type="button" class="meta"><span class="name"></span><span class="state"></span></button>`}
           <slot></slot>
         </div>`;
@@ -1546,7 +1561,6 @@
       const dimmable = !this._config.plug && this._memberDimmable(this._config.entity, entityState);
       const level = dimmable ? dragged ?? pct : 0;
       card.classList.toggle("dim", dimmable);
-      card.style.setProperty("--bulb-ink", inkFor(s.rgb));
       icon.setAttribute("icon", this._icon(s));
       name.textContent = this._name();
       if (this._config.plug) {
@@ -2562,22 +2576,24 @@
     return actual;
   }
 
-  function toggleRoutine(hass, entityId) {
+  function toggleRoutine(hass, entityId, next = null) {
     const state = hass?.states?.[entityId];
-    if (!state || state.state === "unavailable" || state.state === "unknown") return;
+    if (!state || state.state === "unavailable" || state.state === "unknown") return false;
     const on = routineOn(entityId, state);
+    const want = typeof next === "boolean" ? next : !on;
     const settle = () => {
       clearTimeout(routinePending.get(entityId)?.timer);
       routinePending.delete(entityId);
       notifySharedCards();
     };
     clearTimeout(routinePending.get(entityId)?.timer);
-    routinePending.set(entityId, { value: !on, timer: setTimeout(settle, PENDING_MS) });
+    routinePending.set(entityId, { value: want, timer: setTimeout(settle, PENDING_MS) });
     notifySharedCards();
-    Promise.resolve(hass.callService("automation", on ? "turn_off" : "turn_on", {}, { entity_id: entityId })).catch((err) => {
+    Promise.resolve(hass.callService("automation", want ? "turn_on" : "turn_off", {}, { entity_id: entityId })).catch((err) => {
       settle();
       toast(errorText(err));
     });
+    return true;
   }
 
   function runRoutine(hass, entityId) {
@@ -2647,12 +2663,16 @@
 
     _render() {
       const id = this._config.entity_id;
+      const isScript = entityDomain(id) === "script";
       const inSheet = Boolean(this._config?.sheet);
       this.toggleAttribute("sheet", inSheet);
       this._nodes = new Map();
       this._root.innerHTML = `
         <style>
-          ${CIRCLE_CSS}
+          ${TACTILE_CSS}
+          ${ICON_BADGE_CSS}
+          ${RUN_BTN_CSS}
+          ${HA_SW_CSS}
           ${FOCUS_CSS}
           :host { display: block; padding: 0 var(--scenic-zha-pad, 16px) 32px; }
           :host([sheet]) { padding: 4px 20px calc(24px + var(--safe-area-inset-bottom, 0px)); }
@@ -2666,8 +2686,6 @@
           .pen { margin-right: -10px; color: var(--secondary-text-color); }
           :host([sheet]) .pen { margin-right: -4px; }
           .close { margin-right: -10px; }
-          .disc { width: 40px; height: 40px; cursor: pointer; }
-          .disc.on { background: color-mix(in srgb, var(--primary-color) 22%, transparent); color: var(--primary-color); }
           .name { flex: 1; min-width: 0; font-size: 22px; font-weight: 500; line-height: 28px; letter-spacing: -0.01em; color: var(--primary-text-color);
                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
           .rows { margin-top: 16px; border-radius: var(--ha-card-border-radius, 12px); border: 1px solid var(--divider-color);
@@ -2698,7 +2716,7 @@
           .ctrl-missing { font-size: 12px; color: var(--secondary-text-color); font-style: italic; }
         </style>
         <div class="top">
-          <button type="button" class="circle disc"><ha-icon></ha-icon></button>
+          <span class="badge auto-ic"><ha-icon></ha-icon></span>
           <div class="name"></div>
           <button type="button" class="ib pen" title="Edit in Home Assistant" aria-label="Edit in Home Assistant"><ha-icon icon="mdi:pencil"></ha-icon></button>
           ${inSheet ? `<button type="button" class="ib close" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}
@@ -2707,18 +2725,31 @@
           <div class="row last"><span class="lb">Last ran</span><span class="val"></span></div>
         </div>`;
       const $ = (sel) => this._root.querySelector(sel);
+      const pen = $(".pen");
+      let ctrl;
+      if (isScript) {
+        ctrl = mk("button", { type: "button", className: "run-btn", title: "Run" }, haIcon("mdi:play"));
+        ctrl.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (!ctrl.disabled) runRoutine(this._hass, id);
+        });
+      } else {
+        ctrl = makeHaSwitch("ha-sw");
+        ctrl.addEventListener("click", (ev) => ev.stopPropagation());
+        ctrl.addEventListener("change", () => {
+          if (ctrl.disabled || !toggleRoutine(this._hass, id, ctrl.checked)) {
+            ctrl.checked = routineOn(id, this._hass?.states?.[id]);
+          }
+        });
+      }
+      pen.before(ctrl);
       this._el = {
-        disc: $(".disc"), icon: $(".disc ha-icon"), name: $(".name"), pen: $(".pen"), rows: $(".rows"),
+        badge: $(".badge"), icon: $(".badge ha-icon"), name: $(".name"), ctrl, pen, rows: $(".rows"),
         last: $(".last"),
       };
       $(".close")?.addEventListener("click", () => {
         this.dispatchEvent(new CustomEvent("scenic-zha-close", { bubbles: true, composed: true }));
       });
-      if (entityDomain(id) === "script") {
-        this._el.disc.addEventListener("click", (ev) => { ev.stopPropagation(); runRoutine(this._hass, id); });
-      } else {
-        this._el.disc.addEventListener("click", (ev) => { ev.stopPropagation(); toggleRoutine(this._hass, id); });
-      }
       this._el.pen.addEventListener("click", () => {
         const configId = this._item()?.config_id;
         if (!configId) return;
@@ -2735,17 +2766,20 @@
       const st = this._hass?.states?.[id];
       const item = this._item();
       const admin = Boolean(this._hass?.user?.is_admin);
-      const { disc, icon, name, pen, rows, last } = this._el;
+      const unavailable = !st || st.state === "unavailable";
+      const { badge, icon, name, ctrl, pen, rows, last } = this._el;
       const label = st?.attributes?.friendly_name || id;
       const on = routineOn(id, st);
       icon.setAttribute("icon", automationIcon(id, st));
       name.textContent = label;
-      disc.classList.toggle("on", on);
+      badge.classList.toggle("on", on);
+      ctrl.disabled = unavailable;
       if (entityDomain(id) === "script") {
-        disc.setAttribute("aria-label", `Run ${label}`);
+        ctrl.classList.toggle("on", on);
+        ctrl.setAttribute("aria-label", `Run ${label}`);
       } else {
-        disc.setAttribute("aria-label", `Toggle ${label}`);
-        disc.setAttribute("aria-pressed", String(on));
+        ctrl.checked = on;
+        ctrl.setAttribute("aria-label", `Toggle ${label}`);
       }
       pen.hidden = !(admin && item?.config_id);
       last.querySelector(".val").textContent = formatLastTriggered(st?.attributes?.last_triggered);
@@ -2967,9 +3001,7 @@
     }
 
     _makeSwitch() {
-      return customElements.get("ha-switch")
-        ? mk("ha-switch", { className: "ctrl-toggle" })
-        : mk("input", { type: "checkbox", className: "ctrl-toggle" });
+      return makeHaSwitch("ctrl-toggle");
     }
 
     _syncControlValue(node, ctrlId, { force = false, ignoreFocus = false } = {}) {
@@ -5046,17 +5078,11 @@
           --light-rgb: ${AMBER};
           display: flex; flex-direction: column; color: var(--primary-text-color); padding-bottom: 16px; }
     .lp [hidden] { display: none !important; }
+    ${ICON_BADGE_CSS}
     .lp-head { display: flex; align-items: center; gap: 12px; padding: 16px 16px 14px 20px;
                border-bottom: 1px solid var(--divider-color); transition: background 200ms; }
     .lp.on .lp-head { background: linear-gradient(120deg, color-mix(in srgb, rgb(var(--light-rgb)) 22%, transparent), transparent 84%); }
-    .lp-ic { flex: none; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center;
-             --mdc-icon-size: 22px; color: var(--secondary-text-color);
-             background: color-mix(in srgb, var(--primary-text-color) 7%, var(--tt-card));
-             box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary-text-color) 10%, transparent);
-             transition: background 180ms, color 180ms, box-shadow 180ms; }
-    .lp.on .lp-ic { background: radial-gradient(circle at 35% 30%, color-mix(in srgb, rgb(var(--light-rgb)) 42%, #fff), rgb(var(--light-rgb)) 74%);
-                    color: var(--bulb-ink, #fff);
-                    box-shadow: 0 3px 10px -2px color-mix(in srgb, rgb(var(--light-rgb)) 60%, transparent), inset 0 0 0 1px rgba(255, 255, 255, 0.3); }
+    .lp-ic:disabled { opacity: 0.45; }
     .lp-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
     .lp-name { font-size: 18px; font-weight: 600; line-height: 22px; letter-spacing: -0.01em;
                white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -5071,23 +5097,9 @@
     .lp-act:focus { outline: none; }
     .lp-act:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
     .lp-bar { display: flex; align-items: center; gap: 12px; padding: 14px 20px 10px; }
-    .pwr { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 0; padding: 0; cursor: pointer;
-           display: grid; place-items: center; --mdc-icon-size: 20px;
-           background: color-mix(in srgb, var(--primary-text-color) 7%, var(--tt-card));
-           color: var(--secondary-text-color);
-           box-shadow: var(--tt-rim), 0 1px 3px rgba(0, 0, 0, 0.12);
-           -webkit-tap-highlight-color: transparent;
-           transition: background 180ms, color 180ms, box-shadow 140ms, translate 80ms; }
-    .pwr:active:not(:disabled) { translate: 0 1px; box-shadow: var(--tt-sink); }
-    .pwr:disabled { opacity: 0.45; cursor: default; }
-    .pwr:focus { outline: none; }
-    .pwr:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-    .lp.on .pwr { background: rgb(var(--light-rgb)); color: var(--bulb-ink, #fff);
-                  box-shadow: 0 3px 12px -2px color-mix(in srgb, rgb(var(--light-rgb)) 65%, transparent), inset 0 0 0 1px rgba(255, 255, 255, 0.28); }
     .lp-pct { flex: none; min-width: 38px; text-align: right; font-size: 13px; font-weight: 600;
               font-variant-numeric: tabular-nums; color: var(--secondary-text-color); }
     .lp.on .lp-pct { color: var(--primary-text-color); }
-    .lp-status { flex: 1; font-size: 14px; font-weight: 500; color: var(--secondary-text-color); }
     ${SLIDER_CSS}
     .lp-bri { --bar-h: 32px; --bar-r: 10px; }
     .lp:not(.on) .lp-bri { --fill: 150, 150, 150; --thumb: transparent; --thumb-shadow: none; }
@@ -5180,7 +5192,7 @@
     /* Scenes */
     .lp-scenes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
     .lp-scenes > scenic-zha-scene-tile { height: 118px; min-width: 0; }
-    @media (prefers-reduced-motion: reduce) { .lp-head, .lp-ic, .pwr, .lp-tab, .lp-sw { transition: none !important; } }
+    @media (prefers-reduced-motion: reduce) { .lp-head, .lp-tab, .lp-sw { transition: none !important; } }
   `;
 
   const openPickers = new Set();
@@ -5491,7 +5503,17 @@
     _buildDom() {
       const style = mk("style", { textContent: LIGHT_PICKER_CSS });
       const headIcon = haIcon("mdi:lightbulb-outline");
-      const iconBox = mk("div", { className: "lp-ic" }, headIcon);
+      const iconBtn = mk("button", { type: "button", className: "badge light lp-ic" }, headIcon);
+      iconBtn.addEventListener("click", () => {
+        const st = this._entityState();
+        if (!this.hass || st?.state === "unavailable") return;
+        ++this._cmdSeq;
+        this._cancelPendingTimers();
+        const nextSvc = st?.state === "on" ? "turn_off" : "turn_on";
+        Promise.resolve(
+          this.hass.callService("light", nextSvc, {}, { entity_id: this.entityId }),
+        ).catch((err) => toast(errorText(err)));
+      });
       const nameEl = mk("div", { className: "lp-name" });
       const subEl = mk("div", { className: "lp-sub" });
       const settingsBtn = mk("button", {
@@ -5513,27 +5535,15 @@
       closeBtn.addEventListener("click", () => this.sheet?.close());
       const head = mk(
         "div", { className: "lp-head" },
-        iconBox,
+        iconBtn,
         mk("div", { className: "lp-titles" }, nameEl, subEl),
         settingsBtn,
         closeBtn,
       );
 
-      // Power + brightness bar
-      const pwrBtn = mk("button", { type: "button", className: "pwr" }, haIcon("mdi:power"));
-      pwrBtn.addEventListener("click", () => {
-        const st = this._entityState();
-        if (!this.hass || st?.state === "unavailable") return;
-        ++this._cmdSeq;
-        this._cancelPendingTimers();
-        const nextSvc = st?.state === "on" ? "turn_off" : "turn_on";
-        Promise.resolve(
-          this.hass.callService("light", nextSvc, {}, { entity_id: this.entityId }),
-        ).catch((err) => toast(errorText(err)));
-      });
+      // Brightness bar (hidden for non-dimmable lights)
       const briSlider = mk("input", { type: "range", className: "lp-bri", min: 1, max: 100, step: 1 });
       const pctEl = mk("span", { className: "lp-pct" });
-      const statusEl = mk("span", { className: "lp-status", hidden: true });
       briSlider.addEventListener("input", () => {
         const val = Math.max(1, Math.min(100, Math.round(Number(briSlider.value) || 1)));
         this._briDragging = true;
@@ -5558,7 +5568,7 @@
         this._briHoldTimer = setTimeout(() => { this._briLocal = null; this._sync(); }, 1200);
         this._sync();
       });
-      const bar = mk("div", { className: "lp-bar" }, pwrBtn, briSlider, pctEl, statusEl);
+      const bar = mk("div", { className: "lp-bar" }, briSlider, pctEl);
 
       // Tabs
       const tabBar = mk("div", { className: "lp-tabs", role: "tablist" });
@@ -5719,7 +5729,7 @@
       );
       this._wrap = root;
       this._el = {
-        root, headIcon, nameEl, subEl, pwrBtn, briSlider, pctEl, statusEl,
+        root, iconBtn, headIcon, nameEl, subEl, bar, briSlider, pctEl,
         tabBar, tabBtns,
         panels: { color: colorPanel, temp: tempPanel, effects: effectsPanel, scenes: scenesPanel },
         wheel, wheelThumb, swatchBtns,
@@ -5747,7 +5757,7 @@
       const activeEffect = shownOn ? this._activeEffect() : null;
       const rgb = this._liveRgb(st, shownOn);
       const {
-        root, headIcon, nameEl, subEl, pwrBtn, briSlider, pctEl, statusEl,
+        root, iconBtn, headIcon, nameEl, subEl, bar, briSlider, pctEl,
         tabBar, tabBtns, panels, wheelThumb, swatchBtns, kelvinValEl, ctSlider, kChipsWrap,
         fxGrid, fxCtl, scenesGrid,
       } = this._el;
@@ -5789,13 +5799,11 @@
       }
       subEl.textContent = subtitle;
 
-      // Power & brightness bar
-      pwrBtn.disabled = unavailable;
-      pwrBtn.setAttribute("aria-pressed", String(shownOn));
-      pwrBtn.setAttribute("aria-label", `Toggle ${label}`);
-      briSlider.hidden = !caps.dimmable;
-      pctEl.hidden = !caps.dimmable;
-      statusEl.hidden = caps.dimmable;
+      // Header icon toggle & brightness bar
+      iconBtn.disabled = unavailable;
+      iconBtn.setAttribute("aria-pressed", String(shownOn));
+      iconBtn.setAttribute("aria-label", `Toggle ${label}`);
+      bar.hidden = !caps.dimmable;
       if (caps.dimmable) {
         briSlider.disabled = unavailable;
         briSlider.setAttribute("aria-label", `Brightness of ${label}`);
@@ -5803,8 +5811,6 @@
         if (!this._briDragging) briSlider.value = shownPct || 1;
         briSlider.style.setProperty("--pct", `${shownPct}%`);
         pctEl.textContent = unavailable ? "—" : shownOn ? `${shownPct}%` : "Off";
-      } else {
-        statusEl.textContent = unavailable ? "Unavailable" : shownOn ? "On" : "Off";
       }
 
       // Tabs
@@ -6162,7 +6168,9 @@
       this._root.innerHTML = `
         <style>
           ${TACTILE_CSS}
-          ${SW_PILL_CSS}
+          ${ICON_BADGE_CSS}
+          ${RUN_BTN_CSS}
+          ${HA_SW_CSS}
           ${FOCUS_CSS}
           ${STRIP_CSS}
           ${TILE_CSS}
@@ -6213,39 +6221,21 @@
           .sw .swn { width: 100%; font-size: 13px; font-weight: 500; line-height: 16px;
                      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
                      overflow-wrap: break-word; color: var(--primary-text-color); }
-          @container (max-width: 92px) {
+          @container (max-width: 108px) {
             .sw .si { width: 50px; height: 50px; }
             .sw .swn { font-size: 12px; line-height: 15px; }
           }
-          @media (prefers-reduced-motion: reduce) { .sw, .auto-list .run-btn { transition: none !important; } }
+          @media (prefers-reduced-motion: reduce) { .sw { transition: none !important; } }
           .sw[editing] { cursor: grab; gap: 6px; padding-top: 10px; box-shadow: var(--tt-rim), var(--tt-raise);
                          -webkit-touch-callout: none; }
           .sw[editing] .swn { display: block; white-space: nowrap; text-overflow: ellipsis; }
           .sw.dragging { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
           /* Full-width room automations rows; .handle is strictly scoped to .auto-list so .sw remote handles stay intact. */
           .auto-list { display: grid; grid-template-columns: 1fr; gap: 8px; }
-          .auto-list .tl { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 10px 14px; }
+          .auto-list .tl { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 8px 14px; }
           .auto-list .tl.on { background: color-mix(in srgb, var(--primary-color) 9%, var(--tt-card)); }
-          .auto-list .tl.on .room-ic { color: var(--primary-color); }
           .auto-list .tl.on .sub { color: color-mix(in srgb, var(--primary-color) 60%, var(--primary-text-color)); }
-          .auto-list .tl.on .sw-pill { background: var(--primary-color); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); }
-          .auto-list .light { --pw: 46px; --ph: 26px; }
-          .auto-list .run-btn { position: relative; flex: none; box-sizing: border-box; width: 32px; height: 32px;
-                               border-radius: 50%; border: 0; padding: 0; cursor: pointer;
-                               display: grid; place-items: center; --mdc-icon-size: 18px;
-                               background: var(--tt-card); color: var(--primary-color);
-                               background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0) 55%);
-                               box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.1);
-                               -webkit-tap-highlight-color: transparent;
-                               transition: background-color 150ms, box-shadow 120ms, translate 80ms; }
-          .auto-list .run-btn::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; }
-          .auto-list .run-btn:not(:disabled):hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, var(--divider-color)), 0 1px 3px rgba(0, 0, 0, 0.14); }
-          .auto-list .run-btn:not(:disabled):active { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 2px 4px rgba(0, 0, 0, 0.24); }
-          .auto-list .tl.unavailable :is(.run-btn, .sw-pill) { pointer-events: none; }
-          .auto-list .run-btn:focus { outline: none; }
-          .auto-list .run-btn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-          .auto-list .tl.on .run-btn { background-color: color-mix(in srgb, var(--primary-color) 20%, var(--tt-card));
-                                       box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, transparent); }
+          .auto-list .tl.unavailable :is(.run-btn, .ha-sw) { pointer-events: none; }
           .auto-list .tl.edit { height: 56px; min-height: 56px; padding: 0 14px; cursor: default; }
           .auto-list .tl.edit .name { flex: 1; }
           .auto-list .tl.dragging { position: relative; z-index: 2; cursor: grabbing; translate: 0 -2px;
@@ -6630,10 +6620,11 @@
         ? list.map((r) => {
           const ic = haIcon(r.icon);
           ic.classList.add("room-ic");
+          const badge = mk("span", { className: "badge auto-ic" }, ic);
           const flat = mk(
             "div",
             { className: "tl edit", tabIndex: 0 },
-            ic,
+            badge,
             mk("span", { className: "name", textContent: r.name }),
             makeGripHandle("Drag to reorder"),
           );
@@ -6643,6 +6634,7 @@
         : list.map((r) => {
           const ic = haIcon(r.icon);
           ic.classList.add("room-ic");
+          const badge = mk("span", { className: "badge auto-ic" }, ic);
           const subText = r.off ? "Unavailable" : r.script ? (r.on ? "Running" : "Script") : (r.on ? "On" : "Off");
           const meta = mk(
             "span",
@@ -6650,7 +6642,7 @@
             mk("span", { className: "name", textContent: r.name }),
             mk("span", { className: "sub", textContent: subText }),
           );
-          const openBtn = mk("button", { type: "button", className: "open" }, ic, meta);
+          const openBtn = mk("button", { type: "button", className: "open" }, badge, meta);
           openBtn.setAttribute("aria-label", `Open ${r.name}`);
           openBtn.addEventListener("click", (ev) => { ev.stopPropagation(); this._openRoutine(r.id); });
           let ctrl;
@@ -6662,19 +6654,21 @@
               if (!r.off) runRoutine(this._hass, r.id);
             });
           } else {
-            ctrl = mk("button", { type: "button", className: "sw-pill light" }, mk("span", { className: "knob" }));
+            ctrl = makeHaSwitch("ha-sw");
+            ctrl.checked = r.on;
             ctrl.setAttribute("aria-label", `Toggle ${r.name}`);
-            ctrl.setAttribute("aria-pressed", String(r.on));
-            ctrl.addEventListener("click", (ev) => {
-              ev.stopPropagation();
-              if (!r.off) toggleRoutine(this._hass, r.id);
+            ctrl.addEventListener("click", (ev) => ev.stopPropagation());
+            ctrl.addEventListener("change", () => {
+              if (r.off || !toggleRoutine(this._hass, r.id, ctrl.checked)) {
+                ctrl.checked = routineOn(r.id, this._hass?.states?.[r.id]);
+              }
             });
           }
           ctrl.disabled = r.off;
           const tile = mk("div", { className: `tl${r.on ? " on" : ""}${r.off ? " unavailable" : ""}` }, openBtn, ctrl);
           tile.dataset.id = r.id;
           tile.addEventListener("click", (ev) => {
-            if (ev.target.closest(".light, .run-btn")) return;
+            if (ev.target.closest(".ha-sw, .run-btn")) return;
             ev.stopPropagation();
             this._openRoutine(r.id);
           });
@@ -6715,7 +6709,7 @@
           background: var(--tt-card); box-shadow: var(--tt-ring, var(--tt-rim)), var(--tt-raise);
           user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
           transition: translate 80ms, box-shadow 120ms, background 180ms; }
-    .tl:not(.edit):not(.unavailable):active:not(:has(input:active, .light:active, .run-btn:active, .handle:active)) {
+    .tl:not(.edit):not(.unavailable):active:not(:has(input:active, .light:active, .ha-sw:active, .run-btn:active, .handle:active)) {
           translate: 0 1px; box-shadow: var(--tt-ring, var(--tt-rim)), var(--tt-sink); }
     .tl.unavailable { opacity: 0.5; cursor: default; }
     button.open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
@@ -6724,16 +6718,17 @@
     button.open:focus { outline: none; }
     button.open:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; border-radius: 8px; }
     .room-ic { flex: none; --mdc-icon-size: 22px; width: 22px; height: 22px;
-               color: var(--secondary-text-color); transition: color 180ms; }
+               display: flex; align-items: center; justify-content: center; }
     .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
     .name { min-width: 0; font-size: 15px; font-weight: 600; line-height: 19px; color: var(--primary-text-color);
             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .sub { min-width: 0; font-size: 12px; line-height: 14px; font-variant-numeric: tabular-nums;
            color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }`;
 
-  // A room's 2-row Hue card in the overview: left opens the room, right pill switches it,
-  // and the bottom brightness slider dims it directly. When on, it carries a faint tint
-  // of the running scene's colours (or of the lit lights). The app marks the open room with `sel`.
+  // A room's 2-row HA-native card in the overview: left circular icon badge toggles it,
+  // tapping the title/card opens the room, and the bottom slider dims it directly. When on,
+  // it carries a faint tint of the running scene's colours (or of the lit lights). The app
+  // marks the open room with `sel`.
   class ScenicZhaRoomTile extends ScenicZhaLightBar {
     _render() {
       this._clearDragged();
@@ -6741,7 +6736,7 @@
       this._root.innerHTML = `
         <style>
           ${TACTILE_CSS}
-          ${SW_PILL_CSS}
+          ${ICON_BADGE_CSS}
           ${FOCUS_CSS}
           ${SLIDER_CSS}
           ${TILE_CSS}
@@ -6749,17 +6744,14 @@
           .tl { display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 10px 14px 8px; }
           .tl.plain { padding: 10px 14px; }
           .tl.on { background: var(--tint), var(--tt-card); }
-          :host([house]) .tl { border-radius: 18px; }
           :host([house]) .name { font-size: 16px; }
           :host([sel]) .tl.on { --tt-ring: inset 0 0 0 1.5px color-mix(in srgb, rgb(var(--light-rgb)) 52%, var(--primary-text-color)); }
           :host([sel]) .tl:not(.on) {
             --tt-ring: inset 0 0 0 1.5px color-mix(in srgb, var(--primary-text-color) 38%, var(--divider-color));
             background: color-mix(in srgb, var(--primary-text-color) 5%, var(--tt-card));
           }
-          .top { display: flex; align-items: center; gap: 10px; min-height: 34px; }
-          .tl.on .room-ic { color: color-mix(in srgb, rgb(var(--light-rgb)) 45%, var(--primary-text-color)); }
+          .top { display: flex; align-items: center; gap: 10px; min-height: 40px; }
           .tl.on .sub { color: color-mix(in srgb, rgb(var(--light-rgb)) 30%, var(--primary-text-color)); }
-          .light { --pw: 46px; --ph: 26px; }
           .tl:not(.on) input[type="range"] { --fill: 150, 150, 150; --thumb: transparent; --thumb-shadow: none; }
           input[type="range"] { flex: none; display: block; width: 100%; --bar-h: 22px; margin-top: 6px; }
           input[type="range"]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; }
@@ -6773,11 +6765,10 @@
         </style>
         <div class="tl">
           <div class="top">
+            <button type="button" class="badge light"><ha-icon class="room-ic"></ha-icon></button>
             <button type="button" class="open">
-              <ha-icon class="room-ic"></ha-icon>
               <span class="meta"><span class="name"></span><span class="sub"></span></span>
             </button>
-            <button type="button" class="sw-pill light"><span class="knob"></span></button>
           </div>
           <input type="range" min="1" max="100" step="1">
         </div>`;
@@ -6791,7 +6782,10 @@
         sub: $(".sub"),
         slider: $("input"),
       };
-      this._el.light.addEventListener("click", (ev) => { ev.stopPropagation(); this._toggle(); });
+      this._el.light.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (!this._el.card.classList.contains("unavailable")) this._toggle();
+      });
       const openRoom = () => {
         this.dispatchEvent(new CustomEvent("scenic-zha-open", {
           bubbles: true, composed: true, detail: { kind: "room", id: this._config.zone_id },
@@ -6814,6 +6808,7 @@
       icon.setAttribute("icon", this._icon(s));
       name.textContent = label;
       open.setAttribute("aria-label", `Open ${label}`);
+      light.disabled = s.unavailable;
       light.setAttribute("aria-pressed", String(s.shownOn));
       light.setAttribute("aria-label", `Toggle ${label}`);
       this._paintSlider(s);
@@ -6884,6 +6879,7 @@
           .house { display: grid; gap: 8px; margin-bottom: 0; }
           .rooms { display: grid; grid-template-columns: 1fr; gap: 8px; }
           ${TACTILE_CSS}
+          ${ICON_BADGE_CSS}
           ${FOCUS_CSS}
           ${TILE_CSS}
           ${HEAD_PEN_CSS}
@@ -7083,10 +7079,11 @@
           const { icon, name } = tile._config;
           const ic = haIcon(icon);
           ic.classList.add("room-ic");
+          const badge = mk("span", { className: "badge" }, ic);
           const flat = mk(
             "div",
             { className: "tl edit" },
-            ic,
+            badge,
             mk("span", { className: "name", textContent: name }),
           );
           flat.dataset.id = String(this._order[i].zone_id);
@@ -7825,6 +7822,7 @@
     ctSliderFractionToKelvin, kelvinToCtSliderFraction, lampCapabilities, initialPickerTab, kelvinQuickChips,
     zoneHead, indexLibraryEffects, filterEffectPresets, isEffectPresetActive,
     LightPickerSheet, openLightPicker, ScenicZhaRoutine, ScenicZhaSheet,
+    ScenicZhaRoomTile, ScenicZhaLightTile,
   };
   if (globalThis.__scenicZhaTest) Object.assign(globalThis.__scenicZhaTest, testExports);
 })();

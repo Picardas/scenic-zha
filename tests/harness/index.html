@@ -202,6 +202,53 @@
         }
       }
     });
+    customElements.define("ha-switch", class extends HTMLElement {
+      constructor() {
+        super();
+        this._checked = false;
+        this._disabled = false;
+        this.attachShadow({ mode: "open" });
+        this.shadowRoot.innerHTML = `
+          <style>
+            :host { display: inline-flex; align-items: center; vertical-align: middle; outline: none; cursor: pointer; }
+            :host([disabled]) { opacity: 0.45; cursor: default; }
+            .track { position: relative; box-sizing: border-box; width: 42px; height: 24px; border-radius: 12px;
+                     background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.28); transition: background 160ms; }
+            .thumb { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+                     background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); transition: translate 160ms; }
+            :host([checked]) .track { background: var(--primary-color, #03a9f4); }
+            :host([checked]) .thumb { translate: 18px 0; }
+            :host(:focus-visible) .track { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 2px; }
+          </style>
+          <span class="track"><span class="thumb"></span></span>`;
+        this.setAttribute("role", "switch");
+        this.tabIndex = 0;
+        const flip = (ev) => {
+          ev.stopPropagation();
+          if (this._disabled) return;
+          this.checked = !this._checked;
+          this.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+        };
+        this.addEventListener("click", flip);
+        this.addEventListener("keydown", (ev) => {
+          if (ev.key === " " || ev.key === "Enter") {
+            ev.preventDefault();
+            flip(ev);
+          }
+        });
+        this._sync();
+      }
+      get checked() { return this._checked; }
+      set checked(v) { this._checked = Boolean(v); this._sync(); }
+      get disabled() { return this._disabled; }
+      set disabled(v) { this._disabled = Boolean(v); this._sync(); }
+      _sync() {
+        this.toggleAttribute("checked", this._checked);
+        this.toggleAttribute("disabled", this._disabled);
+        this.setAttribute("aria-checked", String(this._checked));
+        this.tabIndex = this._disabled ? -1 : 0;
+      }
+    });
   </script>
   <script type="module" src="../../custom_components/scenic_zha/frontend/scenic-zha-loader.js"></script>
 </head>

@@ -1711,6 +1711,316 @@ test("ScenicZhaSheet resets dialog.wide width on mobile and clamps .body horizon
   check(/\.body\s*\{[^}]*min-width:\s*0;[^}]*overflow-x:\s*hidden;/.test(css), ".body sets min-width: 0 and overflow-x: hidden");
 });
 
+function makeDomNode(tag) {
+  const classes = new Set();
+  const styles = new Map();
+  const attrs = new Map();
+  const listeners = new Map();
+  const node = {
+    localName: tag,
+    className: "",
+    children: [],
+    hidden: false,
+    disabled: false,
+    checked: false,
+    textContent: "",
+    value: "",
+    title: "",
+    parentNode: null,
+    style: {
+      cssText: "",
+      setProperty: (k, v) => styles.set(k, String(v)),
+      getPropertyValue: (k) => styles.get(k) || "",
+      removeProperty: (k) => styles.delete(k),
+    },
+    classList: {
+      add: (...cs) => cs.forEach((c) => classes.add(c)),
+      remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+      contains: (c) => classes.has(c) || node.className.split(/\s+/).includes(c),
+      toggle: (c, force) => {
+        const on = force === undefined ? !classes.has(c) : Boolean(force);
+        if (on) classes.add(c); else classes.delete(c);
+        return on;
+      },
+    },
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    getAttribute: (k) => attrs.get(k) ?? null,
+    toggleAttribute: (k, force) => {
+      const on = force === undefined ? !attrs.has(k) : Boolean(force);
+      if (on) attrs.set(k, ""); else attrs.delete(k);
+    },
+    addEventListener: (type, fn) => {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    removeEventListener: () => {},
+    dispatchEvent: (ev) => {
+      const event = { bubbles: false, composed: false, preventDefault() {}, stopPropagation() {}, ...ev };
+      for (const fn of listeners.get(event.type) || []) fn(event);
+      return true;
+    },
+    click() { this.dispatchEvent({ type: "click" }); },
+    append(...kids) {
+      for (const kid of kids.flat()) {
+        if (kid && typeof kid === "object") kid.parentNode = this;
+        this.children.push(kid);
+      }
+    },
+    before(...kids) {
+      if (!this.parentNode) return;
+      const idx = this.parentNode.children.indexOf(this);
+      if (idx < 0) return;
+      for (const kid of kids) if (kid && typeof kid === "object") kid.parentNode = this.parentNode;
+      this.parentNode.children.splice(idx, 0, ...kids);
+    },
+    replaceChildren(...kids) {
+      this.children = [];
+      this.append(...kids);
+    },
+    querySelector: () => makeDomNode("span"),
+    querySelectorAll: () => [],
+    focus() {},
+  };
+  return node;
+}
+
+test("ScenicZhaRoomTile uses clickable .badge.light (no .sw-pill), updates --bulb-ink and aria-pressed, and opens room", () => {
+  const prevCE = globalThis.CustomEvent;
+  globalThis.CustomEvent = class {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.bubbles = Boolean(init.bubbles);
+      this.composed = Boolean(init.composed);
+      this.detail = init.detail;
+    }
+  };
+  try {
+    const els = {
+      ".tl": makeDomNode("div"),
+      ".open": makeDomNode("button"),
+      ".light": makeDomNode("button"),
+      ".room-ic": makeDomNode("ha-icon"),
+      ".name": makeDomNode("span"),
+      ".sub": makeDomNode("span"),
+      input: makeDomNode("input"),
+    };
+    let html = "";
+    const tile = Object.create(T.ScenicZhaRoomTile.prototype);
+    tile._root = {
+      set innerHTML(v) { html = v; },
+      get innerHTML() { return html; },
+      querySelector: (sel) => els[sel] || null,
+    };
+    tile._config = { zone_id: "1", entity: "light.living", name: "Living" };
+    tile._clearDragged = () => {};
+    tile._wireSlider = () => {};
+    const calls = [];
+    const events = [];
+    tile.dispatchEvent = (ev) => events.push(ev);
+    tile._hass = {
+      states: {
+        "light.living": {
+          state: "on",
+          attributes: { brightness: 180, rgb_color: [255, 255, 255], supported_color_modes: ["xy"] },
+        },
+      },
+      callService: async (d, s, data, target) => calls.push([d, s, data, target]),
+    };
+
+    tile._render();
+    check(/class="badge light"/.test(html), "renders .badge.light");
+    check(!html.includes("sw-pill"), "removes .sw-pill");
+
+    tile._update();
+    check(Boolean(els[".tl"].style.getPropertyValue("--bulb-ink")), "sets --bulb-ink");
+    equal(els[".light"].getAttribute("aria-pressed"), "true", "aria-pressed true when on");
+    equal(els[".light"].disabled, false, "enabled when available");
+
+    els[".light"].click();
+    equal(calls[0], ["light", "turn_off", {}, { entity_id: "light.living" }], "clicking icon toggles light off");
+    els[".open"].click();
+    equal(events.map((e) => [e.type, e.detail]), [["scenic-zha-open", { kind: "room", id: "1" }]], "clicking .open opens room");
+
+    tile._pending = null;
+    tile._seen = null;
+    tile._hass = {
+      ...tile._hass,
+      states: { "light.living": { state: "unavailable", attributes: { supported_color_modes: ["xy"] } } },
+    };
+    calls.length = 0;
+    tile._update();
+    equal(els[".light"].disabled, true, "disabled when unavailable");
+    els[".light"].click();
+    equal(calls.length, 0, "does not toggle when unavailable");
+  } finally {
+    if (prevCE === undefined) delete globalThis.CustomEvent;
+    else globalThis.CustomEvent = prevCE;
+  }
+});
+
+test("ScenicZhaLightBar uses clickable .badge.light (no .sw-pill) and marks plain when non-dimmable", () => {
+  const els = {
+    ".hd": makeDomNode("div"),
+    ".light": makeDomNode("button"),
+    ".room-ic": makeDomNode("ha-icon"),
+    ".name": makeDomNode("div"),
+    input: makeDomNode("input"),
+  };
+  let html = "";
+  const bar = Object.create(T.ScenicZhaLightBar.prototype);
+  bar._root = {
+    set innerHTML(v) { html = v; },
+    get innerHTML() { return html; },
+    querySelector: (sel) => els[sel] || null,
+  };
+  bar._config = { entity: "light.relay", name: "Relay" };
+  bar._clearDragged = () => {};
+  bar._wireSlider = () => {};
+  const calls = [];
+  bar._hass = {
+    states: { "light.relay": { state: "off", attributes: { supported_color_modes: ["onoff"] } } },
+    callService: async (d, s, data, target) => calls.push([d, s, data, target]),
+  };
+
+  bar._render();
+  check(/class="badge light"/.test(html), "renders .badge.light");
+  check(!html.includes("sw-pill"), "removes .sw-pill");
+
+  bar._update();
+  equal(els[".hd"].classList.contains("plain"), true, "adds .plain when slider hidden");
+  equal(els[".light"].getAttribute("aria-pressed"), "false", "aria-pressed false when off");
+  els[".light"].click();
+  equal(calls[0], ["light", "turn_on", {}, { entity_id: "light.relay" }], "clicking icon toggles light on");
+
+  bar._pending = null;
+  bar._seen = null;
+  bar._hass = {
+    ...bar._hass,
+    states: { "light.relay": { state: "unavailable", attributes: { supported_color_modes: ["onoff"] } } },
+  };
+  calls.length = 0;
+  bar._update();
+  equal(els[".light"].disabled, true, "disabled when unavailable");
+  els[".light"].click();
+  equal(calls.length, 0, "does not toggle when unavailable");
+});
+
+test("LightPickerSheet uses clickable .lp-ic header button (no .pwr) and hides .lp-bar for non-dimmable lights", () => {
+  const prevCreate = document.createElement;
+  document.createElement = makeDomNode;
+  try {
+    const calls = [];
+    const mockHass = {
+      states: { "light.lamp": { state: "on", attributes: { supported_color_modes: ["onoff"] } } },
+      callWS: async () => ({}),
+      callService: async (d, s, data, target) => calls.push([d, s, data, target]),
+    };
+    const picker = new T.LightPickerSheet(
+      mockHass,
+      { zone_id: "z1", lamps: [{ entity_id: "light.lamp", kind: "on_off" }] },
+      { entity_id: "light.lamp", kind: "on_off" },
+    );
+    picker._buildDom();
+    const allNodes = findAll(picker._el.root, () => true);
+    check(allNodes.some((n) => n.localName === "button" && n.className.includes("lp-ic")), "header icon is a button.lp-ic");
+    check(!allNodes.some((n) => n.className.split(/\s+/).includes("pwr")), "no .pwr button exists");
+    check(!picker._el.root.children[0].textContent.includes(".pwr"), "no .pwr CSS remains");
+
+    picker._sync();
+    equal(picker._el.bar.hidden, true, ".lp-bar hidden for non-dimmable light");
+    equal(picker._el.iconBtn.getAttribute("aria-pressed"), "true", "header icon aria-pressed true when on");
+    picker._el.iconBtn.click();
+    equal(calls[0], ["light", "turn_off", {}, { entity_id: "light.lamp" }], "clicking .lp-ic turns light off");
+
+    picker.lamp = { entity_id: "light.lamp", kind: "plain" };
+    picker.hass = {
+      ...mockHass,
+      states: { "light.lamp": { state: "off", attributes: { supported_color_modes: ["brightness"] } } },
+    };
+    picker._sync();
+    equal(picker._el.bar.hidden, false, ".lp-bar shown for dimmable light");
+    picker._el.iconBtn.click();
+    equal(calls[1], ["light", "turn_on", {}, { entity_id: "light.lamp" }], "clicking .lp-ic turns light on");
+  } finally {
+    document.createElement = prevCreate;
+  }
+});
+
+test("ScenicZhaRoutine uses .ha-sw (no .disc) for automations and .run-btn for scripts", () => {
+  const prevCreate = document.createElement;
+  const prevRegistry = globalThis.customElements;
+  document.createElement = makeDomNode;
+  const localRegistry = registry();
+  localRegistry.define("ha-switch", class {});
+  globalThis.customElements = localRegistry;
+  try {
+    const setupRoutine = (entityId, state) => {
+      const badge = makeDomNode("span");
+      const icon = makeDomNode("ha-icon");
+      badge.append(icon);
+      const pen = makeDomNode("button");
+      const top = makeDomNode("div");
+      const lastVal = makeDomNode("span");
+      const last = makeDomNode("div");
+      last.querySelector = () => lastVal;
+      const rows = makeDomNode("div");
+      top.append(badge, pen);
+      const els = { ".badge": badge, ".badge ha-icon": icon, ".name": makeDomNode("div"), ".pen": pen, ".rows": rows, ".last": last };
+      let html = "";
+      const routine = Object.create(T.ScenicZhaRoutine.prototype);
+      routine._config = { entity_id: entityId, sheet: true };
+      routine.toggleAttribute = () => {};
+      routine._item = () => ({ entity_id: entityId, config_id: "cfg" });
+      routine._rowIds = () => [];
+      routine._root = {
+        set innerHTML(v) { html = v; },
+        get innerHTML() { return html; },
+        querySelector: (sel) => els[sel] || null,
+      };
+      const calls = [];
+      routine._hass = {
+        user: { is_admin: true },
+        states: { [entityId]: state },
+        callService: async (d, s, data, target) => calls.push([d, s, data, target]),
+      };
+      routine._render();
+      routine._update();
+      return { routine, html, calls };
+    };
+
+    const auto = setupRoutine("automation.evening", { state: "on", attributes: { friendly_name: "Evening" } });
+    check(/class="badge auto-ic"/.test(auto.html), "automation renders .badge.auto-ic");
+    check(!auto.html.includes(".disc"), "automation removes .disc CSS");
+    equal(auto.routine._el.ctrl.localName, "ha-switch", "automation uses ha-switch");
+    equal(auto.routine._el.ctrl.className, "ha-sw", "automation switch has .ha-sw");
+    equal(auto.routine._el.ctrl.checked, true, "automation switch checked when on");
+    auto.routine._el.ctrl.checked = false;
+    auto.routine._el.ctrl.dispatchEvent({ type: "change" });
+    equal(auto.calls[0], ["automation", "turn_off", {}, { entity_id: "automation.evening" }], "toggling ha-switch turns automation off");
+
+    auto.routine._hass = {
+      ...auto.routine._hass,
+      states: { "automation.evening": { state: "unavailable", attributes: { friendly_name: "Evening" } } },
+    };
+    auto.routine._update();
+    equal(auto.routine._el.ctrl.disabled, true, "automation switch disabled when unavailable");
+
+    const script = setupRoutine("script.movie", { state: "off", attributes: { friendly_name: "Movie" } });
+    equal(script.routine._el.ctrl.className, "run-btn", "script uses .run-btn");
+    script.routine._el.ctrl.click();
+    equal(script.calls[0], ["script", "turn_on", {}, { entity_id: "script.movie" }], "clicking .run-btn runs script");
+    script.routine._hass = {
+      ...script.routine._hass,
+      states: { "script.movie": { state: "unavailable", attributes: { friendly_name: "Movie" } } },
+    };
+    script.routine._update();
+    equal(script.routine._el.ctrl.disabled, true, "script button disabled when unavailable");
+  } finally {
+    document.createElement = prevCreate;
+    globalThis.customElements = prevRegistry;
+  }
+});
+
 // ---- Run ---------------------------------------------------------------------
 
 let failed = 0;
