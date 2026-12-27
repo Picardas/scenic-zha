@@ -108,7 +108,7 @@ from .protocol import (
 )
 from .routines import (
     RoomTarget,
-    collect_dashboard_automations,
+    collect_room_automations,
     collect_switches,
     display_name,
     scene_users,
@@ -155,7 +155,7 @@ _MAX_HOUR = 23
 _MAX_MINUTE = 59
 
 _SMART_ICONS: dict[str, str] = {
-    "natural_light": "mdi:theme-light-dark",
+    "natural_light": "mdi:sun-clock",
     "golden_hours": "mdi:weather-sunset",
     "natures_colours": "mdi:leaf",
 }
@@ -184,7 +184,7 @@ _EFFECT_ICONS: dict[str, str] = {
     "opal": "mdi:blur",
 }
 _KIND_DEFAULT_ICONS: dict[SceneKind, str] = {
-    SceneKind.SMART: "mdi:theme-light-dark",
+    SceneKind.SMART: "mdi:sun-clock",
     SceneKind.STANDARD: "mdi:lightbulb-outline",
     SceneKind.SAVED: "mdi:bookmark-outline",
     SceneKind.EFFECT: "mdi:shimmer",
@@ -314,12 +314,12 @@ async def async_register(hass: HomeAssistant) -> None:
         websocket_claim_dashboard,
         websocket_set_scenes,
         websocket_set_room_order,
-        websocket_set_automation_order,
-        websocket_set_zone_accessory_order,
         websocket_set_zone_automation_order,
+        websocket_set_zone_accessory_order,
         websocket_set_zone_scenes,
         websocket_start_lamp_scene,
         websocket_set_playing,
+        websocket_set_lamp_effect,
         websocket_save_palette,
         websocket_delete_palette,
         websocket_save_smart_scene,
@@ -880,22 +880,32 @@ def _verify_entities_exist(
 
 @websocket_api.websocket_command(
     {
-        probatio.Required("type"): f"{DOMAIN}/set_automation_order",
+        probatio.Required("type"): f"{DOMAIN}/set_zone_automation_order",
+        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
         probatio.Required("order"): _order_list_schema(_valid_routine_entity_id),
     }
 )
 @websocket_api.require_admin
 @_with_manager
-def websocket_set_automation_order(
+def websocket_set_zone_automation_order(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
     manager: ScenicZhaManager,
 ) -> None:
-    """Save the shared Overview automation order."""
+    """Save a room's automation order."""
+    if (zone := _zone_or_error(connection, manager, msg)) is None:
+        return
     if not _verify_entities_exist(hass, connection, msg, msg["order"], "Unknown automation"):
         return
-    manager.set_automation_order(msg["order"])
+    if (
+        msg["order"]
+        and zone.zone_id not in manager.zone_automation_orders
+        and len(manager.zone_automation_orders) >= MAX_LAYOUTS
+    ):
+        connection.send_error(msg["id"], ERR_TOO_MANY, "Too many saved layouts")
+        return
+    manager.set_zone_automation_order(zone.zone_id, msg["order"])
     connection.send_result(msg["id"])
 
 
@@ -927,37 +937,6 @@ def websocket_set_zone_accessory_order(
         connection.send_error(msg["id"], ERR_TOO_MANY, "Too many saved layouts")
         return
     manager.set_zone_accessory_order(zone.zone_id, msg["order"])
-    connection.send_result(msg["id"])
-
-
-@websocket_api.websocket_command(
-    {
-        probatio.Required("type"): f"{DOMAIN}/set_zone_automation_order",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
-        probatio.Required("order"): _order_list_schema(_valid_routine_entity_id),
-    }
-)
-@websocket_api.require_admin
-@_with_manager
-def websocket_set_zone_automation_order(
-    hass: HomeAssistant,
-    connection: websocket_api.ActiveConnection,
-    msg: dict[str, Any],
-    manager: ScenicZhaManager,
-) -> None:
-    """Save a room's automation order."""
-    if (zone := _zone_or_error(connection, manager, msg)) is None:
-        return
-    if not _verify_entities_exist(hass, connection, msg, msg["order"], "Unknown automation"):
-        return
-    if (
-        msg["order"]
-        and zone.zone_id not in manager.zone_automation_orders
-        and len(manager.zone_automation_orders) >= MAX_LAYOUTS
-    ):
-        connection.send_error(msg["id"], ERR_TOO_MANY, "Too many saved layouts")
-        return
-    manager.set_zone_automation_order(zone.zone_id, msg["order"])
     connection.send_result(msg["id"])
 
 
@@ -1109,6 +1088,60 @@ async def websocket_set_playing(
             entity_id=msg["entity_id"],
             context=connection.context(msg),
         )
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
+    else:
+        connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): f"{DOMAIN}/set_lamp_effect",
+        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
+        probatio.Required("entity_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
+        probatio.Required("base"): probatio.Any(None, probatio.In(EFFECT_KEYS)),
+        probatio.Optional("speed"): _validate_speed,
+        probatio.Optional("brightness"): probatio.All(
+            _strict_json_int, probatio.Range(_MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT)
+        ),
+        probatio.Optional("xy"): _validate_xy,
+        probatio.Optional("rgb"): _RGB_SCHEMA,
+        probatio.Optional("kelvin"): probatio.All(
+            _strict_json_int, probatio.Range(_MIN_KELVIN, _MAX_KELVIN)
+        ),
+    }
+)
+@websocket_api.async_response
+@_with_async_manager
+async def websocket_set_lamp_effect(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ScenicZhaManager,
+) -> None:
+    """Start or stop a native Hue effect on one light of a room."""
+    if (zone := _lamp_scene_target(connection, manager, msg)) is None:
+        return
+    xy: tuple[float, float] | None = None
+    mireds: int | None = None
+    if msg["base"] is not None and any(k in msg for k in ("xy", "rgb", "kelvin")):
+        if (color := _build_effect_color(msg)) is None:
+            connection.send_error(msg["id"], ERR_INVALID, "Pick one colour or white temperature.")
+            return
+        xy, mireds = color
+    try:
+        await manager.async_set_lamp_effect(
+            zone.zone_id,
+            msg["entity_id"],
+            msg["base"],
+            xy=xy,
+            mireds=mireds,
+            brightness=msg.get("brightness"),
+            speed=msg.get("speed"),
+            context=connection.context(msg),
+        )
+    except KeyError:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Effect not found")
     except HomeAssistantError as err:
         connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
     else:
@@ -2598,6 +2631,7 @@ def _zone_payload(
                 "area_id": lamp_areas[lamp.entity_id],
                 "kind": lamp.kind.value,
                 "signify": lamp.signify,
+                "hue_effects": lamp.hue_effects,
             }
             for lamp in lamps
         ),
@@ -2647,24 +2681,6 @@ def _zone_payload(
 
 
 @callback
-def _zone_automation_entity_ids(
-    manager: ScenicZhaManager, info: _ResolvedZone, entities: er.EntityRegistry
-) -> tuple[str, ...]:
-    """Return all HA entity ids representing a zone for automation matching."""
-    uid = info.zone.unique_id
-    candidates = [
-        info.light_entity_id,
-        entities.async_get_entity_id("select", DOMAIN, uid),
-        entities.async_get_entity_id("switch", DOMAIN, f"{uid}_dynamic"),
-        *(
-            entities.async_get_entity_id("scene", DOMAIN, f"{uid}_{scene.key}")
-            for scene in manager.zone_ordered_scenes(info.zone)
-        ),
-    ]
-    return tuple(dict.fromkeys(eid for eid in candidates if eid is not None))
-
-
-@callback
 def _resolved_zone_area_id(
     info: _ResolvedZone, entities: er.EntityRegistry, devices: dr.DeviceRegistry
 ) -> str | None:
@@ -2676,71 +2692,78 @@ def _resolved_zone_area_id(
 
 
 @callback
-def _dashboard_automations_payload(
+def _room_targets(
     manager: ScenicZhaManager,
+    resolved: Sequence[_ResolvedZone],
+    umbrellas: dict[str, list[ZoneConfig]],
     entities: er.EntityRegistry,
     devices: dr.DeviceRegistry,
-    resolved: list[_ResolvedZone],
+) -> list[RoomTarget]:
+    """Build `RoomTarget` descriptors for room-scoped automation matching."""
+    scenic_scenes = [
+        entry
+        for entry in entities.entities.values()
+        if entry.domain == "scene" and entry.platform == DOMAIN
+    ]
+    targets: list[RoomTarget] = []
+    for info in resolved:
+        zone = info.zone
+        prefix = f"{zone.unique_id}_"
+        own_entities = [info.light_entity_id]
+        if (
+            select_id := entities.async_get_entity_id("select", DOMAIN, zone.unique_id)
+        ) is not None:
+            own_entities.append(select_id)
+        if (
+            switch_id := entities.async_get_entity_id("switch", DOMAIN, f"{zone.unique_id}_dynamic")
+        ) is not None:
+            own_entities.append(switch_id)
+        own_entities.extend(
+            entry.entity_id for entry in scenic_scenes if entry.unique_id.startswith(prefix)
+        )
+        inner = umbrellas.get(zone.zone_id, [])
+        targets.append(
+            RoomTarget(
+                zone_id=zone.zone_id,
+                is_group=zone.group_id is not None,
+                umbrella=bool(inner),
+                area_id=_resolved_zone_area_id(info, entities, devices),
+                entity_ids=tuple(dict.fromkeys(own_entities)),
+                lamp_entity_ids=tuple(lamp.entity_id for lamp in info.lamps),
+                plug_entity_ids=tuple(_safe_zone_plugs(manager, zone)),
+                inner_zone_ids=tuple(z.zone_id for z in inner),
+            )
+        )
+    return targets
+
+
+@callback
+def _room_automations_payload(
+    manager: ScenicZhaManager,
+    entities: er.EntityRegistry,
+    targets: Sequence[RoomTarget],
     *,
-    umbrellas: AbstractSet[str],
     switch_ids: AbstractSet[str],
     is_admin: bool,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Serialize labelled Overview and Room/Light automations and scripts for subscribe."""
-    targets = [
-        RoomTarget(
-            zone_id=info.zone.zone_id,
-            is_group=info.zone.group_id is not None,
-            umbrella=info.zone.zone_id in umbrellas,
-            area_id=_resolved_zone_area_id(info, entities, devices),
-            entity_ids=_zone_automation_entity_ids(manager, info, entities),
-            lamp_entity_ids=tuple(
-                dict.fromkeys(
-                    [*(lamp.entity_id for lamp in info.lamps)]
-                    + ([info.light_entity_id] if info.zone.group_id is None else [])
-                )
-            ),
-        )
-        for info in resolved
-    ]
-    overview_items, room_items = collect_dashboard_automations(
+) -> list[dict[str, Any]]:
+    """Serialize labelled room-scoped automations and scripts for subscribe."""
+    items = collect_room_automations(
         manager.hass,
-        targets,
         label_id=manager.automations_label,
+        targets=targets,
         excluded_entity_ids=switch_ids,
     )
-    if manager.automation_order:
-        order_index = {eid: idx for idx, eid in enumerate(manager.automation_order)}
-        fallback = len(order_index)
-        overview_items = sorted(
-            overview_items, key=lambda item: order_index.get(item.entity_id, fallback)
-        )
     automations: list[dict[str, Any]] = []
-    for overview_item in overview_items:
-        overview_entry: dict[str, Any] = {
-            "entity_id": overview_item.entity_id,
-            "helpers": list(overview_item.helpers),
+    for item in items:
+        entry: dict[str, Any] = {
+            "entity_id": item.entity_id,
+            "zone_ids": list(item.zone_ids),
+            "helpers": list(item.helpers),
         }
         if is_admin:
-            overview_entry["config_id"] = _automation_config_id(
-                manager.hass, entities, overview_item.entity_id
-            )
-        automations.append(overview_entry)
-
-    room_automations: list[dict[str, Any]] = []
-    for room_item in room_items:
-        room_entry: dict[str, Any] = {
-            "entity_id": room_item.entity_id,
-            "zone_ids": list(room_item.zone_ids),
-            "light_entity_ids": list(room_item.light_entity_ids),
-            "helpers": list(room_item.helpers),
-        }
-        if is_admin:
-            room_entry["config_id"] = _automation_config_id(
-                manager.hass, entities, room_item.entity_id
-            )
-        room_automations.append(room_entry)
-    return automations, room_automations
+            entry["config_id"] = _automation_config_id(manager.hass, entities, item.entity_id)
+        automations.append(entry)
+    return automations
 
 
 @callback
@@ -2828,33 +2851,33 @@ def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str
             entry["config_id"] = _automation_config_id(manager.hass, entities, switch.entity_id)
         switches.append(entry)
 
-    automations, room_automations = _dashboard_automations_payload(
+    targets = _room_targets(manager, resolved, umbrellas, entities, devices)
+    room_automations = _room_automations_payload(
         manager,
         entities,
-        devices,
-        resolved,
-        umbrellas=umbrellas.keys(),
+        targets,
         switch_ids={sw["entity_id"] for sw in switches},
         is_admin=is_admin,
     )
 
     return {
+        "config_revision": manager.config_revision,
         "layouts": layouts,
         "room_order": room_order,
         "smart_slots": smart_slots,
         "zone_scenes": zone_scenes,
         "lamp_scenes": _lamp_scenes_payload(manager),
-        "automations": automations,
-        "switches": switches,
+        "lamp_effects": _lamp_effects_payload(manager),
         "room_automations": room_automations,
-        "zone_accessory_orders": {
-            zone_id: list(order)
-            for zone_id, order in manager.zone_accessory_orders.items()
-            if zone_id in zone_scenes
-        },
+        "switches": switches,
         "zone_automation_orders": {
             zone_id: list(order)
             for zone_id, order in manager.zone_automation_orders.items()
+            if zone_id in zone_scenes
+        },
+        "zone_accessory_orders": {
+            zone_id: list(order)
+            for zone_id, order in manager.zone_accessory_orders.items()
             if zone_id in zone_scenes
         },
     }
@@ -2874,6 +2897,18 @@ def _lamp_scenes_payload(manager: ScenicZhaManager) -> dict[str, dict[str, Any]]
                     "paused": own.paused,
                     "can_pause": manager.lamp_can_pause(lamp, own),
                 }
+    return payload
+
+
+def _lamp_effects_payload(manager: ScenicZhaManager) -> dict[str, str]:
+    """Return active Hue effect bases keyed by light entity id."""
+    if not (lamp_effects := manager.lamp_effects):
+        return {}
+    payload: dict[str, str] = {}
+    for zone in manager.zones.values():
+        for lamp in _safe_zone_lamps(manager, zone):
+            if (base := lamp_effects.get(lamp.ieee)) is not None:
+                payload[lamp.entity_id] = base
     return payload
 
 

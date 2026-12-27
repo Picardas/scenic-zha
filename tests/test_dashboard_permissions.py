@@ -25,6 +25,7 @@ from custom_components.scenic_zha.const import (
     SIGNAL_PLAYBACK_UPDATED,
 )
 from custom_components.scenic_zha.dashboard import (
+    ERR_INVALID,
     ERR_NOT_LOADED,
     ERR_TOO_MANY,
     ERR_UNKNOWN_SCENE,
@@ -40,6 +41,7 @@ from .common import (
     SELECT,
     ZONE_TWO_ID,
     FakeTransport,
+    lamp,
     setup_two_zones,
     ws_code as _code,
     ws_error as _error,
@@ -67,16 +69,17 @@ async def test_config_and_subscribe_allowed_for_all_authenticated_users(
         event = await client.receive_json()
         assert event["type"] == "event"
         assert event["event"] == {
+            "config_revision": 0,
             "layouts": {},
             "room_order": [ZONE_ID],
             "smart_slots": {},
             "zone_scenes": {ZONE_ID: config_reply["zones"][0]["scenes"]},
             "lamp_scenes": {},
-            "automations": [],
-            "switches": [],
+            "lamp_effects": {},
             "room_automations": [],
-            "zone_accessory_orders": {},
+            "switches": [],
             "zone_automation_orders": {},
+            "zone_accessory_orders": {},
         }
 
         await _ok(client, "ui_options")
@@ -90,16 +93,13 @@ async def test_config_and_subscribe_allowed_for_all_authenticated_users(
 
 
 @pytest.mark.usefixtures("cleanup_automations")
-async def test_room_automations_config_id_admin_only(
+async def test_automations_config_id_admin_only(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     ws_clients: dict[str, Any],
-    device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
-    group_device: dr.DeviceEntry,
 ) -> None:
-    """Admins get config_id on both automations and room_automations; others do not."""
-    del device_registry, group_device
+    """Admins get config_id on subscribe automations; ordinary and read-only users do not."""
     hass.config_entries.async_update_entry(
         loaded, options={**loaded.options, CONF_AUTOMATIONS_LABEL: "scenic_zha"}
     )
@@ -154,24 +154,20 @@ async def test_room_automations_config_id_admin_only(
         await _ok(client, "subscribe")
         event = await client.receive_json()
         assert event["type"] == "event"
-        (overview_row,) = event["event"]["automations"]
-        assert overview_row["entity_id"] == "automation.overview_routine"
-        room_rows = {row["entity_id"]: row for row in event["event"]["room_automations"]}
-        assert set(room_rows) == {"automation.living_room_motion", "script.living_room_script"}
-        assert room_rows["automation.living_room_motion"]["zone_ids"] == [ZONE_ID]
-        assert room_rows["automation.living_room_motion"]["light_entity_ids"] == []
-        assert room_rows["script.living_room_script"]["zone_ids"] == [ZONE_ID]
-        assert room_rows["script.living_room_script"]["light_entity_ids"] == []
+        assert "automations" not in event["event"]
+        rows = {row["entity_id"]: row for row in event["event"]["room_automations"]}
+        assert set(rows) == {
+            "automation.living_room_motion",
+            "script.living_room_script",
+        }
+        assert rows["automation.living_room_motion"]["zone_ids"] == [ZONE_ID]
+        assert rows["script.living_room_script"]["zone_ids"] == [ZONE_ID]
         if role == "admin":
-            assert overview_row["config_id"] == "overview_routine_uid"
-            assert room_rows["automation.living_room_motion"]["config_id"] == (
-                "living_room_motion_uid"
-            )
-            assert room_rows["script.living_room_script"]["config_id"] == "living_room_script"
+            assert rows["automation.living_room_motion"]["config_id"] == "living_room_motion_uid"
+            assert rows["script.living_room_script"]["config_id"] == "living_room_script"
         else:
-            assert "config_id" not in overview_row
-            assert "config_id" not in room_rows["automation.living_room_motion"]
-            assert "config_id" not in room_rows["script.living_room_script"]
+            for row in rows.values():
+                assert "config_id" not in row
 
 
 async def test_claim_dashboard_requires_admin(
@@ -193,9 +189,8 @@ async def test_claim_dashboard_requires_admin(
     "msg",
     [
         {"type": f"{DOMAIN}/set_room_order", "order": []},
-        {"type": f"{DOMAIN}/set_automation_order", "order": []},
-        {"type": f"{DOMAIN}/set_zone_accessory_order", "zone_id": ZONE_ID, "order": []},
         {"type": f"{DOMAIN}/set_zone_automation_order", "zone_id": ZONE_ID, "order": []},
+        {"type": f"{DOMAIN}/set_zone_accessory_order", "zone_id": ZONE_ID, "order": []},
         {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": {"order": []}},
         {"type": f"{DOMAIN}/set_zone_scenes", "zone_id": ZONE_ID, "scenes": ["relax"]},
         {
@@ -260,6 +255,7 @@ async def test_manage_commands_require_admin(
     [
         {"type": f"{DOMAIN}/start_lamp_scene", "scene_key": "relax"},
         {"type": f"{DOMAIN}/set_playing", "playing": False},
+        {"type": f"{DOMAIN}/set_lamp_effect", "base": "candle"},
     ],
     ids=lambda msg: msg["type"].split("/")[1],
 )
@@ -336,18 +332,22 @@ async def test_set_scenes_error_codes(loaded: MockConfigEntry, ws_clients: dict[
         await _ok(admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": ["relax"]})
 
 
-async def test_set_automation_order_validation(
+async def test_set_zone_automation_order_validation(
     loaded: MockConfigEntry,
     ws_clients: dict[str, Any],
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """set_automation_order enforces routine entity schema, registry existence, and admin."""
+    """set_zone_automation_order enforces schema, zone, registry existence, and MAX_LAYOUTS."""
     admin = ws_clients["admin"]
     auto = entity_registry.async_get_or_create(
         "automation", "automation", "ord_auto_uid", suggested_object_id="ordered_auto"
     )
     script = entity_registry.async_get_or_create(
         "script", "script", "ord_script_uid", suggested_object_id="ordered_script"
+    )
+    assert (
+        await _code(admin, "set_zone_automation_order", zone_id="999999", order=[])
+        == websocket_api.ERR_NOT_FOUND
     )
     bad_orders: list[Any] = [
         "not-a-list",
@@ -362,27 +362,52 @@ async def test_set_automation_order_validation(
     ]
     for bad in bad_orders:
         assert (
-            await _code(admin, "set_automation_order", order=bad)
+            await _code(admin, "set_zone_automation_order", zone_id=ZONE_ID, order=bad)
             == websocket_api.ERR_INVALID_FORMAT
         ), bad
     assert (
-        await _code(admin, "set_automation_order", order=["automation.missing"])
+        await _code(
+            admin, "set_zone_automation_order", zone_id=ZONE_ID, order=["automation.missing"]
+        )
         == websocket_api.ERR_NOT_FOUND
     )
-    assert loaded.runtime_data.automation_order == ()
+    assert dict(loaded.runtime_data.zone_automation_orders) == {}
 
     assert (
-        await _ok(admin, "set_automation_order", order=[script.entity_id, auto.entity_id]) is None
+        await _ok(
+            admin,
+            "set_zone_automation_order",
+            zone_id=ZONE_ID,
+            order=[script.entity_id, auto.entity_id],
+        )
+        is None
     )
-    assert loaded.runtime_data.automation_order == (script.entity_id, auto.entity_id)
+    assert loaded.runtime_data.zone_automation_orders[ZONE_ID] == (
+        script.entity_id,
+        auto.entity_id,
+    )
+
+    manager = loaded.runtime_data
+    manager.set_zone_automation_order(ZONE_ID, [])
+    manager.set_zone_automation_order("other_zone", [auto.entity_id])
+    with patch("custom_components.scenic_zha.dashboard.MAX_LAYOUTS", 1):
+        assert (
+            await _code(
+                admin,
+                "set_zone_automation_order",
+                zone_id=ZONE_ID,
+                order=[auto.entity_id],
+            )
+            == ERR_TOO_MANY
+        )
 
 
-async def test_set_zone_item_orders_validation(
+async def test_set_zone_accessory_order_validation(
     loaded: MockConfigEntry,
     ws_clients: dict[str, Any],
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Per-zone accessory and automation order commands enforce schema, zone, and registry."""
+    """set_zone_accessory_order enforces schema, zone, registry existence, and MAX_LAYOUTS."""
     admin = ws_clients["admin"]
     plug = entity_registry.async_get_or_create(
         "switch", "zha", "ord_plug_uid", suggested_object_id="lamp_plug"
@@ -398,25 +423,11 @@ async def test_set_zone_item_orders_validation(
         == websocket_api.ERR_NOT_FOUND
     )
     assert (
-        await _code(admin, "set_zone_automation_order", zone_id="999999", order=[])
-        == websocket_api.ERR_NOT_FOUND
-    )
-    assert (
         await _code(admin, "set_zone_accessory_order", zone_id=ZONE_ID, order=[script.entity_id])
         == websocket_api.ERR_INVALID_FORMAT
     )
     assert (
-        await _code(admin, "set_zone_automation_order", zone_id=ZONE_ID, order=[plug.entity_id])
-        == websocket_api.ERR_INVALID_FORMAT
-    )
-    assert (
         await _code(admin, "set_zone_accessory_order", zone_id=ZONE_ID, order=["switch.missing"])
-        == websocket_api.ERR_NOT_FOUND
-    )
-    assert (
-        await _code(
-            admin, "set_zone_automation_order", zone_id=ZONE_ID, order=["automation.missing"]
-        )
         == websocket_api.ERR_NOT_FOUND
     )
     assert (
@@ -428,17 +439,7 @@ async def test_set_zone_item_orders_validation(
         )
         is None
     )
-    assert (
-        await _ok(
-            admin,
-            "set_zone_automation_order",
-            zone_id=ZONE_ID,
-            order=[script.entity_id, sw.entity_id],
-        )
-        is None
-    )
     assert loaded.runtime_data.zone_accessory_orders[ZONE_ID] == (plug.entity_id, sw.entity_id)
-    assert loaded.runtime_data.zone_automation_orders[ZONE_ID] == (script.entity_id, sw.entity_id)
 
     # set_room_order rejects lists longer than MAX_LAYOUTS.
     assert (
@@ -446,12 +447,10 @@ async def test_set_zone_item_orders_validation(
         == websocket_api.ERR_INVALID_FORMAT
     )
 
-    # Per-zone order commands enforce MAX_LAYOUTS when inserting a new non-empty zone key.
+    # set_zone_accessory_order enforces MAX_LAYOUTS when inserting a new non-empty zone key.
     manager = loaded.runtime_data
     manager.set_zone_accessory_order(ZONE_ID, [])
-    manager.set_zone_automation_order(ZONE_ID, [])
     manager.set_zone_accessory_order("other_zone", [plug.entity_id])
-    manager.set_zone_automation_order("other_zone", [script.entity_id])
     with patch("custom_components.scenic_zha.dashboard.MAX_LAYOUTS", 1):
         assert (
             await _code(
@@ -459,15 +458,6 @@ async def test_set_zone_item_orders_validation(
                 "set_zone_accessory_order",
                 zone_id=ZONE_ID,
                 order=[plug.entity_id],
-            )
-            == ERR_TOO_MANY
-        )
-        assert (
-            await _code(
-                admin,
-                "set_zone_automation_order",
-                zone_id=ZONE_ID,
-                order=[script.entity_id],
             )
             == ERR_TOO_MANY
         )
@@ -488,9 +478,8 @@ async def test_commands_return_not_loaded_when_entry_unloaded(
         {"type": f"{DOMAIN}/claim_dashboard"},
         {"type": f"{DOMAIN}/set_scenes", "zone_id": ZONE_ID, "scenes": {"order": []}},
         {"type": f"{DOMAIN}/set_room_order", "order": []},
-        {"type": f"{DOMAIN}/set_automation_order", "order": []},
-        {"type": f"{DOMAIN}/set_zone_accessory_order", "zone_id": ZONE_ID, "order": []},
         {"type": f"{DOMAIN}/set_zone_automation_order", "zone_id": ZONE_ID, "order": []},
+        {"type": f"{DOMAIN}/set_zone_accessory_order", "zone_id": ZONE_ID, "order": []},
         {"type": f"{DOMAIN}/set_zone_scenes", "zone_id": ZONE_ID, "scenes": ["relax"]},
         {
             "type": f"{DOMAIN}/start_lamp_scene",
@@ -503,6 +492,12 @@ async def test_commands_return_not_loaded_when_entry_unloaded(
             "zone_id": ZONE_ID,
             "entity_id": "light.lamp_01",
             "playing": False,
+        },
+        {
+            "type": f"{DOMAIN}/set_lamp_effect",
+            "zone_id": ZONE_ID,
+            "entity_id": "light.lamp_01",
+            "base": "candle",
         },
         {
             "type": f"{DOMAIN}/save_palette",
@@ -602,15 +597,20 @@ async def test_switches_config_id_admin_only(
 async def test_subscribe_cache_separates_admin_and_cleans_up(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    group_device: dr.DeviceEntry,
     hass_ws_client: WebSocketGenerator,
     ws_clients: dict[str, Any],
 ) -> None:
     """Shared subscribe cache reuses matching role payloads, separates admin, and cleans up."""
+    device_registry.async_update_device(group_device.id, area_id="living_room")
     auto = entity_registry.async_get_or_create(
         "automation", "automation", "cache_uid", suggested_object_id="cache_auto"
     )
-    entity_registry.async_update_entity(auto.entity_id, labels={"scenic_cache"})
+    entity_registry.async_update_entity(
+        auto.entity_id, labels={"scenic_cache"}, area_id="living_room"
+    )
     hass.config_entries.async_update_entry(
         loaded, options={**loaded.options, CONF_AUTOMATIONS_LABEL: "scenic_cache"}
     )
@@ -638,9 +638,9 @@ async def test_subscribe_cache_separates_admin_and_cleans_up(
         event_r = await reader.receive_json()
 
         assert spy.call_count == 2
-        assert "config_id" in event_a["event"]["automations"][0]
-        assert "config_id" in event_b["event"]["automations"][0]
-        assert "config_id" not in event_r["event"]["automations"][0]
+        assert "config_id" in event_a["event"]["room_automations"][0]
+        assert "config_id" in event_b["event"]["room_automations"][0]
+        assert "config_id" not in event_r["event"]["room_automations"][0]
         assert dashboard.DATA_SUBSCRIBE_CACHE in hass.data
 
         # No-op playback signal is deduplicated by _last and sends no duplicate frame.
@@ -761,3 +761,37 @@ async def test_set_playing_cross_zone_own_scene_auth_and_roundtrip(
         assert manager._lamp_scenes[lamp1.ieee].paused is True
     await admin.close()
     await client_z1.close()
+
+
+async def test_set_lamp_effect_authorized_roundtrip(
+    loaded: MockConfigEntry, ws_clients: dict[str, Any]
+) -> None:
+    """Authorized user can start/stop a lamp effect and gets invalid on conflicting colours."""
+    user = ws_clients["user"]
+    manager = loaded.runtime_data
+    lamp_ieee = lamp(1).ieee
+
+    reply = await _ok(
+        user, "set_lamp_effect", zone_id=ZONE_ID, entity_id="light.lamp_01", base="candle"
+    )
+    assert reply is None
+    assert manager.lamp_effects == {lamp_ieee: "candle"}
+    assert lamp_ieee in manager._active_effect_lamps
+
+    err_code = await _code(
+        user,
+        "set_lamp_effect",
+        zone_id=ZONE_ID,
+        entity_id="light.lamp_01",
+        base="candle",
+        xy=[0.5, 0.4],
+        kelvin=2700,
+    )
+    assert err_code == ERR_INVALID
+
+    reply = await _ok(
+        user, "set_lamp_effect", zone_id=ZONE_ID, entity_id="light.lamp_01", base=None
+    )
+    assert reply is None
+    assert manager.lamp_effects == {}
+    assert lamp_ieee not in manager._active_effect_lamps

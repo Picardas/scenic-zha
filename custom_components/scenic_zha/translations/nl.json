@@ -55,6 +55,7 @@
       },
       "reset_default_scenes": {
         "title": "Standaardscènes herstellen naar app-standaarden?",
+        "description": "Herstel de standaardscènelijst voor nieuwe en herstelde kamers. Bestaande kamers behouden hun scènes totdat je Een kamer herstellen gebruikt.",
         "menu_options": {
           "confirm_reset_default_scenes": "Herstellen",
           "default_scenes": "Annuleren"

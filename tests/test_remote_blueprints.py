@@ -416,7 +416,7 @@ async def test_hue_dimmer_blueprint_progressive_library_slots_schema_and_cycling
     assert "advanced" not in bp_inputs
     expected_selector = {
         "state": {
-            "entity_id": "sensor.scenic_zha_library",
+            "entity_id": "sensor.scenic_zha_scenes",
             "hide_states": ["unavailable", "unknown"],
         }
     }

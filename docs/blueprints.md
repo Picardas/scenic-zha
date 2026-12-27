@@ -14,7 +14,7 @@ Dimmer Switch and Tap Dial automations appear under their room's **Accessories**
 ### Scenic-ZHA: Dimmer Switch (`dimmer_switch.yaml`)
 
 - Supports Philips Hue Dimmer switches (`RWL020`, `RWL021`, `RWL022`) on ZHA.
-- **On** cycles through the room's scenes, or up to 10 scenes picked from `sensor.scenic_zha_library` (even if not added to the room).
+- **On** cycles through the room's scenes, or up to 10 scenes picked from `sensor.scenic_zha_scenes` (scenes added to your rooms, run via `scenic_zha.activate_scene` so transitions, custom schedules, and library fallback still work).
 - Hold **On** to jump back to the first scene.
 - Bind the dimmer to the room's ZHA group in ZHA for hardware **Off** and **Up** / **Down** dimming.
 
@@ -32,7 +32,7 @@ Dimmer Switch and Tap Dial automations appear under their room's **Accessories**
 
 All six routines share the same conventions:
 
-- **Leaving Home** and **Bedtime** fade-off target `light.*` entities; **Wake Up** picks its finish scene from 6 fixed whites (`Bright`, `Read`, `Cool bright`, `Concentrate`, `Energize`, `Daylight bright`); the four scene routines (**Evening Lights**, **Coming Home**, **Bedtime** nightlight, and **Away**) list scenes from `sensor.scenic_zha_library` and run them via `scenic_zha.activate_scene` (even if not added to each room; room-only Saved scenes only apply to the room where they were saved).
+- **Leaving Home** and **Bedtime** fade-off target `light.*` entities; **Wake Up** picks its finish scene from 6 fixed whites (`Bright`, `Read`, `Cool bright`, `Concentrate`, `Energize`, `Daylight bright`) and retains direct sunrise-step access (`Nightlight` → `Rest` → `Relax` → `Bright` → **Finish scene**); the four scene routines (**Evening Lights**, **Coming Home**, **Bedtime** nightlight, and **Away**) pick from `sensor.scenic_zha_scenes` (scenes added to your rooms) and run them via `scenic_zha.activate_scene` (keeping transitions, custom schedules, and library fallback across rooms; room-only Saved scenes apply only to the room where they were saved).
 - Safe across timezone and DST changes.
 - Optional dashboard helpers live under **Advanced** and override the typed value while set.
 - Optional **Switches / plugs** live under **Advanced** on **Evening Lights**, **Coming Home**, **Leaving Home**, and **Bedtime**.

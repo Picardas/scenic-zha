@@ -23,6 +23,22 @@ CATALOG_ENTITY = "sensor.scenic_zha_scenes"
 LIBRARY_ENTITY = "sensor.scenic_zha_library"
 
 
+def _assert_diagnostic_enum_sensor(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    entity_id: str,
+    unique_id: str,
+) -> None:
+    reg_entry = entity_registry.async_get(entity_id)
+    assert reg_entry is not None
+    assert reg_entry.unique_id == unique_id
+    assert reg_entry.entity_category is EntityCategory.DIAGNOSTIC
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
+
+
 async def test_catalog_and_library_sensors_update_live(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -37,29 +53,30 @@ async def test_catalog_and_library_sensors_update_live(
         (CATALOG_ENTITY, f"{DOMAIN}_scenes"),
         (LIBRARY_ENTITY, f"{DOMAIN}_library"),
     ):
-        reg_entry = entity_registry.async_get(entity_id)
-        assert reg_entry is not None
-        assert reg_entry.unique_id == unique_id
-        assert reg_entry.entity_category is EntityCategory.DIAGNOSTIC
-        state = hass.states.get(entity_id)
-        assert state is not None
-        assert state.state == STATE_UNKNOWN
-        assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
+        _assert_diagnostic_enum_sensor(hass, entity_registry, entity_id, unique_id)
 
     await manager.async_set_zone_scenes(zone_one_id, ["relax", "read"])
     await manager.async_set_zone_scenes(ZONE_TWO_ID, ["relax", "energize"])
     await hass.async_block_till_done()
 
     cat_options = hass.states.get(CATALOG_ENTITY).attributes["options"]
-    assert cat_options == ["Relax", "Read", "Energize", "Warm Glow"]
+    assert cat_options == ["Relax", "Read", "Energize"]
     assert len(cat_options) == len(set(cat_options))
 
     lib_options = hass.states.get(LIBRARY_ENTITY).attributes["options"]
     assert len(lib_options) == len(set(lib_options))
-    for name in ("Natural light", "Relax", "Nightlight", "Candle", "Savanna sunset", "Blossom"):
+    for name in (
+        "Natural light",
+        "Relax",
+        "Nightlight",
+        "Candle",
+        "Savanna sunset",
+        "Blossom",
+        "Warm Glow",
+    ):
         assert name in lib_options
 
-    # Custom 24hr smart scenes and palettes appear before zone assignment; captured scenes per zone
+    # Unassigned custom scenes appear in library only; captured scenes appear in both.
     schedule = SmartSceneSchedule(
         key="smart:01JCAT",
         slots=(
@@ -78,14 +95,24 @@ async def test_catalog_and_library_sensors_update_live(
     )
     await hass.async_block_till_done()
 
-    for entity_id in (CATALOG_ENTITY, LIBRARY_ENTITY):
-        options = hass.states.get(entity_id).attributes["options"]
-        assert "My 24hr" in options
-        assert "Unassigned Glow" in options
-        assert "Movie night" in options
-        assert all("Zone" not in option for option in options)
+    cat_options = hass.states.get(CATALOG_ENTITY).attributes["options"]
+    lib_options = hass.states.get(LIBRARY_ENTITY).attributes["options"]
+    for name in ("My 24hr", "Unassigned Glow"):
+        assert name not in cat_options
+        assert name in lib_options
+    assert "Movie night" in cat_options
+    assert "Movie night" in lib_options
+    assert all("Zone" not in option for option in (*cat_options, *lib_options))
 
-    # Renaming and deleting update both sensors immediately without reload.
+    # Assigning custom scenes to a zone adds them to catalog; renaming updates both live.
+    await manager.async_set_zone_scenes(
+        zone_one_id, ["relax", "read", "smart:01JCAT", "custom:solo"]
+    )
+    await hass.async_block_till_done()
+    cat_options = hass.states.get(CATALOG_ENTITY).attributes["options"]
+    assert "My 24hr" in cat_options
+    assert "Unassigned Glow" in cat_options
+
     await manager.async_save_custom_smart_scene(
         None,
         SmartSceneSchedule(
@@ -95,14 +122,24 @@ async def test_catalog_and_library_sensors_update_live(
             name="Renamed 24hr",
         ),
     )
-    await manager.async_delete_captured_scene(zone_one_id, "captured:01JCAP")
     await hass.async_block_till_done()
-
     for entity_id in (CATALOG_ENTITY, LIBRARY_ENTITY):
         options = hass.states.get(entity_id).attributes["options"]
         assert "My 24hr" not in options
         assert "Renamed 24hr" in options
-        assert "Movie night" not in options
+
+    # Removing from all zones drops custom scenes from catalog; deleting saved drops both.
+    await manager.async_set_zone_scenes(zone_one_id, ["relax", "read"])
+    await manager.async_delete_captured_scene(zone_one_id, "captured:01JCAP")
+    await hass.async_block_till_done()
+
+    cat_options = hass.states.get(CATALOG_ENTITY).attributes["options"]
+    lib_options = hass.states.get(LIBRARY_ENTITY).attributes["options"]
+    for name in ("Renamed 24hr", "Unassigned Glow"):
+        assert name not in cat_options
+        assert name in lib_options
+    assert "Movie night" not in cat_options
+    assert "Movie night" not in lib_options
 
 
 async def test_sensors_when_empty(hass: HomeAssistant, empty_entry: MockConfigEntry) -> None:

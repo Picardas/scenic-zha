@@ -11,7 +11,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import ScenicZhaConfigEntry
 from .const import DOMAIN, SIGNAL_LIBRARY_UPDATED
 from .manager import ScenicZhaManager
-from .models import DEFAULT_ZONE_SCENES, PaletteSource
+from .models import DEFAULT_ZONE_SCENES
 
 PARALLEL_UPDATES = 0
 
@@ -63,7 +63,7 @@ class _ScenicZhaOptionSensor(SensorEntity):
 
 
 class ScenicZhaCatalogSensor(_ScenicZhaOptionSensor):
-    """Enum sensor exposing every offered and custom Scenic-ZHA display name."""
+    """Enum sensor exposing every Scenic-ZHA scene name offered across rooms."""
 
     _attr_translation_key = "scenes"
     _attr_unique_id = f"{DOMAIN}_scenes"
@@ -75,34 +75,11 @@ class ScenicZhaCatalogSensor(_ScenicZhaOptionSensor):
 
     @callback
     def _refresh_options(self) -> None:
-        """Collect deduplicated scene names across zones and custom scenes."""
+        """Collect deduplicated scene names across zones."""
         seen: dict[str, None] = {}
         for zone in self._manager.zones.values():
             for scene in self._manager.zone_ordered_scenes(zone):
                 seen.setdefault(scene.label, None)
-        for schedule in sorted(
-            self._manager.custom_smart_scenes.values(),
-            key=lambda item: item.name.casefold(),
-        ):
-            seen.setdefault(schedule.name, None)
-        for effect in sorted(
-            (
-                item
-                for item in self._manager.effects.values()
-                if item.source is PaletteSource.CUSTOM
-            ),
-            key=lambda item: item.name.casefold(),
-        ):
-            seen.setdefault(effect.name, None)
-        for palette in sorted(
-            (
-                item
-                for item in self._manager.palettes.values()
-                if item.source is PaletteSource.CUSTOM
-            ),
-            key=lambda item: item.name.casefold(),
-        ):
-            seen.setdefault(palette.name, None)
         if not seen:
             for key in DEFAULT_ZONE_SCENES:
                 if (label := self._manager.scene_label(None, key)) is not None:

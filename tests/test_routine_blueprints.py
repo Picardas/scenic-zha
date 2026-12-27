@@ -1666,6 +1666,34 @@ async def test_away_sunset_positive_offset_lengthening_days_starts_away(
 # ---------------------------------------------------------------------------
 
 
+_ROOM_SCENE_SELECTOR: dict[str, Any] = {
+    "state": {
+        "entity_id": "sensor.scenic_zha_scenes",
+        "hide_states": ["unavailable", "unknown"],
+    }
+}
+
+
+def _assert_routine_scene_input(
+    filename: str,
+    blueprint: Blueprint,
+    top_inputs: dict[str, Any],
+    adv_inputs: dict[str, Any],
+    scene_input: str | None,
+    scene_in_advanced: bool,
+) -> None:
+    """Assert placement and room-scene selector for a routine blueprint's scene input."""
+    if scene_input is None:
+        return
+    assert scene_input in blueprint.inputs
+    assert (scene_input in adv_inputs) is scene_in_advanced
+    assert (scene_input in top_inputs) is (not scene_in_advanced)
+    if filename == "wake_up.yaml":
+        return
+    container = adv_inputs if scene_in_advanced else top_inputs
+    assert container[scene_input]["selector"] == _ROOM_SCENE_SELECTOR
+
+
 @pytest.mark.parametrize(
     ("filename", "has_switches", "scene_input", "scene_in_advanced"),
     [
@@ -1694,10 +1722,9 @@ def test_all_routine_blueprints_validate_against_schema(
     adv_inputs = top_inputs["advanced"]["input"]
     assert "switches" not in top_inputs
     assert ("switches" in adv_inputs) is has_switches
-    if scene_input is not None:
-        assert scene_input in blueprint.inputs
-        assert (scene_input in adv_inputs) is scene_in_advanced
-        assert (scene_input in top_inputs) is (not scene_in_advanced)
+    _assert_routine_scene_input(
+        filename, blueprint, top_inputs, adv_inputs, scene_input, scene_in_advanced
+    )
     if filename == "away.yaml":
         assert [k for k in top_inputs if k != "advanced"] == ["away_zones"]
         for key in ("away_scene", "sunset_offset", "stop_time", "away_delay_minutes"):
@@ -1732,6 +1759,7 @@ def test_all_routine_blueprints_validate_against_schema(
         keys = list(adv_inputs)
         assert keys.index("sunset_minutes_helper") + 1 == keys.index("fade_in_helper")
     if filename == "coming_home.yaml":
+        assert top_inputs["late_scene"]["selector"] == _ROOM_SCENE_SELECTOR
         _assert_coming_home_schema(adv_inputs)
 
 

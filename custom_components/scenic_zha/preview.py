@@ -209,6 +209,8 @@ class PreviewRunner:
                     color_preset=None,
                     context=preview_context,
                 )
+                if not manager.is_closed:
+                    manager._notify_playback_updated()  # noqa: SLF001
             except TransportError as err:
                 raise _send_failed(err) from err
             finally:

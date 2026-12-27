@@ -106,6 +106,44 @@ test("applyEntityOrder puts stored ids first, appends unseen items, and ignores 
   equal(T.applyEntityOrder(items, null).map((i) => i.entity_id), ["switch.a", "switch.b", "automation.c"], "missing order");
 });
 
+test("roomAutomationsFor filters by zone_id (string/number), applies zone_automation_orders, and omits non-matching zones", () => {
+  const prevData = T.shared.data;
+  try {
+    T.shared.data = null;
+    equal(T.roomAutomationsFor("1001"), [], "null shared data returns []");
+
+    T.shared.data = {
+      room_automations: [
+        { entity_id: "automation.a", zone_ids: ["1001", "56722"] },
+        { entity_id: "automation.b", zone_ids: [1001] },
+        { entity_id: "script.c", zone_ids: ["1001", "1003"] },
+        { entity_id: "automation.other", zone_ids: ["1002"] },
+      ],
+      zone_automation_orders: {
+        1001: ["script.c", "automation.missing", "automation.b"],
+      },
+    };
+    equal(
+      T.roomAutomationsFor("1001").map((a) => a.entity_id),
+      ["script.c", "automation.b", "automation.a"],
+      "string zone_id filters and applies custom order",
+    );
+    equal(
+      T.roomAutomationsFor(1001).map((a) => a.entity_id),
+      ["script.c", "automation.b", "automation.a"],
+      "numeric zone_id matches string/number zone_ids and custom order",
+    );
+    equal(
+      T.roomAutomationsFor("1003").map((a) => a.entity_id),
+      ["script.c"],
+      "unordered zone keeps discovery order",
+    );
+    equal(T.roomAutomationsFor("9999"), [], "non-matching zone returns []");
+  } finally {
+    T.shared.data = prevData;
+  }
+});
+
 // ---- Scene editor ----------------------------------------------------------------
 
 test("SceneEditor White point clears on colour change and respects zone Kelvin bounds", () => {
@@ -297,26 +335,74 @@ test("the last card gone unsubscribes, and the next one subscribes afresh", asyn
 
 test("a renamed or added room loads the setup afresh for open cards", async () => {
   let asked = 0;
-  const zone = { zone_id: 1, light_entity_id: "light.living", lamps: [{ entity_id: "light.a" }] };
-  const hass = (name) => ({
-    states: { "light.living": { attributes: { friendly_name: name } } },
+  const zone = { zone_id: 1, light_entity_id: "light.living", lamps: [{ entity_id: "light.a" }], plugs: [{ entity_id: "switch.plug_a" }] };
+  const hass = (name, plugName = "Plug A") => ({
+    states: {
+      "light.living": { attributes: { friendly_name: name } },
+      "switch.plug_a": { attributes: { friendly_name: plugName } },
+    },
     callWS: async () => { asked++; return { zones: [zone] }; },
   });
   await T.loadSetup(hass("Living"), true);
   const card = { changed: 0, _sharedChanged() { this.changed++; } };
   T.shared.cards.add(card);
-  T.checkRooms(hass("Living"));
-  await flush();
-  check(asked === 1 && card.changed === 0, "loaded again with nothing changed");
-  T.checkRooms(hass("Lounge"));
-  await flush();
-  check(asked === 2 && card.changed === 1, `renamed: asked ${asked}, cards told ${card.changed}`);
-  T.shared.data = { zone_scenes: { 1: [], 2: [] } };
-  T.checkRooms();
-  await flush();
-  check(asked === 3, "a new room didn't load the setup");
-  T.shared.cards.delete(card);
+  try {
+    T.checkRooms(hass("Living"));
+    await flush();
+    check(asked === 1 && card.changed === 0, "loaded again with nothing changed");
+    T.checkRooms(hass("Lounge"));
+    await flush();
+    check(asked === 2 && card.changed === 1, `renamed: asked ${asked}, cards told ${card.changed}`);
+    T.checkRooms(hass("Lounge", "Desk Plug"));
+    await flush();
+    check(asked === 3 && card.changed === 2, `plug renamed: asked ${asked}, cards told ${card.changed}`);
+    T.shared.data = { zone_scenes: { 1: [], 2: [] } };
+    T.checkRooms();
+    await flush();
+    check(asked === 4, "a new room didn't load the setup");
+  } finally {
+    T.shared.cards.delete(card);
+    T.shared.data = null;
+  }
+});
+
+test("checkRooms baselines config_revision passively and reloads when config_revision increments", async () => {
+  let asked = 0;
+  const zone = { zone_id: 1, light_entity_id: "light.living", lamps: [{ entity_id: "light.a" }] };
+  const hass = {
+    states: { "light.living": { attributes: { friendly_name: "Living" } } },
+    callWS: async () => { asked++; return { zones: [zone] }; },
+  };
+  const card = { changed: 0, _sharedChanged() { this.changed++; } };
   T.shared.data = null;
+  await T.loadSetup(hass, true);
+  T.shared.cards.add(card);
+  try {
+    // Initial config_revision is baselined passively with no redundant /config fetch.
+    T.shared.data = { zone_scenes: { 1: [] }, config_revision: 10 };
+    T.checkRooms(hass);
+    await flush();
+    check(asked === 1 && card.changed === 0, `initial baseline should not refetch (asked ${asked}, changed ${card.changed})`);
+
+    // Same revision does not refetch.
+    T.checkRooms(hass);
+    await flush();
+    check(asked === 1 && card.changed === 0, "same revision should not refetch");
+
+    // Incremented revision triggers loadSetup(hass, true) and notifies open cards.
+    T.shared.data = { zone_scenes: { 1: [] }, config_revision: 11 };
+    T.checkRooms(hass);
+    await flush();
+    check(asked === 2 && card.changed === 1, `incremented revision should refetch once (asked ${asked}, changed ${card.changed})`);
+
+    // Re-checking at the same new revision does not refetch again.
+    T.checkRooms(hass);
+    await flush();
+    check(asked === 2 && card.changed === 1, "settled new revision should not refetch again");
+  } finally {
+    T.shared.cards.delete(card);
+    T.shared.data = null;
+  }
 });
 
 // ---- Overview Lights redirect ----------------------------------------------
@@ -378,43 +464,6 @@ test("createOverviewLightsRedirect replaces matching routes and cleans up on dis
   equal(redirect.status(), { active: false, target: null }, "null target disables redirect");
   win.dispatchEvent({ type: "location-changed", detail: {} });
   equal(replaced.length, 3, "does not redirect after disable");
-});
-
-// ---- Room navigation from a group's lights ---------------------------------
-
-test("roomForLight resolves single-light rooms and skips current/umbrella/multi-lamp rooms", () => {
-  const zones = [
-    { zone_id: "house", umbrella: true, light_entity_id: "light.house", lamps: [{ entity_id: "light.living" }, { entity_id: "light.bed_a" }, { entity_id: "light.bed_b" }, { entity_id: "light.office_bulb" }] },
-    { zone_id: "living", umbrella: false, light_entity_id: "light.living", lamps: [{ entity_id: "light.living" }] },
-    { zone_id: "office", umbrella: false, light_entity_id: "light.office_group", lamps: [{ entity_id: "light.office_bulb" }] },
-    { zone_id: "bedroom", umbrella: false, light_entity_id: "light.bedroom", lamps: [{ entity_id: "light.bed_a" }, { entity_id: "light.bed_b" }] },
-  ];
-  equal(T.roomForLight(zones, "light.living", "house")?.zone_id, "living", "direct single-light room");
-  equal(T.roomForLight(zones, "light.office_bulb", "house")?.zone_id, "office", "one-lamp group room");
-  check(T.roomForLight(zones, "light.bed_a", "house") === null, "multi-lamp bulb stays inline");
-  check(T.roomForLight(zones, "light.living", "living") === null, "skips current room");
-  check(T.roomForLight(zones, "light.house", "living") === null, "skips umbrella zone");
-});
-
-test("roomAutomationsFor filters by zone_ids for rooms and light_entity_ids for lamps", () => {
-  const items = [
-    { entity_id: "automation.blinds", zone_ids: ["1001"], light_entity_ids: [] },
-    { entity_id: "automation.floor_night", zone_ids: [], light_entity_ids: ["light.floor"] },
-    { entity_id: "automation.both", zone_ids: [1001], light_entity_ids: ["light.floor"] },
-  ];
-  equal(
-    T.roomAutomationsFor(items, 1001).map((a) => a.entity_id),
-    ["automation.blinds", "automation.both"],
-    "room mode matches string/number zone_id and excludes bulb-only items",
-  );
-  equal(
-    T.roomAutomationsFor(items, "1001", "light.floor").map((a) => a.entity_id),
-    ["automation.floor_night", "automation.both"],
-    "lamp mode matches light_entity_ids only",
-  );
-  equal(T.roomAutomationsFor(null, "1001"), [], "null list");
-  equal(T.roomAutomationsFor(items, ""), [], "empty zone_id");
-  equal(T.roomAutomationsFor([], "1001", "light.floor"), [], "empty list");
 });
 
 // ---- Desktop scroll buttons -------------------------------------------------------
@@ -792,13 +841,20 @@ test("SceneEditor handles CT-only rooms, Nightlight dual-mode, built-in effect p
     equal(findAll(fxEditor.body, (n) => n.localName === "select").length, 0, "base select hidden on built-in effect");
     const chips = findAll(fxEditor.body, (n) => n.className === "chip");
     equal(chips.map((c) => c.textContent), ["Default", "Warm White"], "CT-only keeps Candle preset 1 + CT chip");
-    equal(fxEditor.fx.white, true, "CT-only effect defaults to white");
-    equal(fxEditor.fx.kelvin, 2000, "CT-only Candle defaults to 2000 K");
+    equal([fxEditor.fx.white, fxEditor.fx.xy, fxEditor.fx.rgb], [false, [0.49, 0.41], null], "CT-only Candle Default keeps base xy without white override");
+    equal(chips[0].getAttribute("aria-pressed"), "true", "Default chip active on Default");
+    equal(chips[1].getAttribute("aria-pressed"), "false", "Warm White chip inactive on Default");
     fxEditor.send = (msg) => (saved = msg);
     fxEditor.save();
     equal(saved.type, "scenic_zha/save_zone_scene", "effect edit uses save_zone_scene");
-    equal(saved.kelvin, 2000, "effect save sends kelvin");
+    equal(saved.xy, [0.49, 0.41], "CT-only Candle Default sends base xy");
+    equal("kelvin" in saved || "rgb" in saved, false, "CT-only Candle Default omits kelvin/rgb");
     equal(saved.apply, false, "not live so apply false");
+    fxEditor.queuePreview = () => {};
+    chips[1].onclick();
+    equal([fxEditor.fx.white, fxEditor.fx.kelvin], [true, 2200], "Warm White chip switches to white 2200 K");
+    fxEditor.save();
+    equal(saved.kelvin, 2200, "Warm White effect save sends kelvin");
 
     // 4. Built-in 24hr scene in add mode dispatches save_zone_scene with slots & transition.
     const smart = {
@@ -936,16 +992,17 @@ test("sceneLook picks --ink from lower-half stops so bottom labels stay legible"
   equal(brightBottom["--ink"], "rgba(0, 0, 0, 0.87)", "dark top / bright bottom uses dark ink");
 });
 
-test("stripSizes caps rows at 2 and returns portrait card dimensions", () => {
+test("stripSizes caps rows at 2 and returns unified portrait card dimensions", () => {
   for (const n of [0, 1, 2, 3]) equal(T.stripRows(n), 1, `${n} tiles use 1 row`);
   for (const n of [4, 6, 7, 12, 30]) equal(T.stripRows(n), 2, `${n} tiles cap at 2 rows`);
   for (const width of [358, 600]) {
     const s = T.stripSizes(width);
-    for (const k of ["cw", "rh", "lightRh", "compactRh"]) {
+    for (const k of ["cw", "rh"]) {
       check(typeof s[k] === "number" && Number.isFinite(s[k]) && s[k] > 0, `${width}px ${k} positive`);
     }
-    check(s.rh > s.cw, `${width}px scene card is portrait (rh=${s.rh} > cw=${s.cw})`);
-    check(s.lightRh > s.rh, `${width}px light card is taller than scene card (lightRh=${s.lightRh} > rh=${s.rh})`);
+    check(!("lightRh" in s), `${width}px omits lightRh`);
+    check(!("compactRh" in s), `${width}px omits compactRh`);
+    check(s.rh > s.cw, `${width}px card is portrait (rh=${s.rh} > cw=${s.cw})`);
   }
 });
 
@@ -1156,6 +1213,481 @@ test("smartFixedMinGapSeconds, parseSlotTime, and normalizeSmartSlot handle wrap
     15 * 60,
     "midnight wraparound gap (1440 - 1430 + 5 = 15 min)",
   );
+});
+
+// ---- Overview subtitle, 24hr 4-strip cards & gallery custom delete ------------
+
+test("roomTileSubtitle formats room and Whole House umbrella states", () => {
+  equal(T.roomTileSubtitle({ unavailable: true, shownOn: true, pct: 80 }), "Unavailable", "unavailable");
+  equal(T.roomTileSubtitle({ unavailable: false, shownOn: false, useGroupCounts: true }), "Off", "room off");
+  equal(
+    T.roomTileSubtitle({ unavailable: false, shownOn: false, useGroupCounts: true }, { house: true }),
+    "All lights off",
+    "umbrella all lights off",
+  );
+  equal(
+    T.roomTileSubtitle({ shownOn: true, scene: { name: "Savanna sunset" }, pct: 58 }),
+    "Savanna sunset · 58%",
+    "active scene and brightness",
+  );
+  equal(
+    T.roomTileSubtitle({ shownOn: true, scene: null, pct: 0 }, { dimmable: false }),
+    "On",
+    "non-dimmable relay on",
+  );
+  equal(T.roomTileSubtitle({ shownOn: true, scene: null, pct: 72 }), "72%", "on without active scene");
+  equal(
+    T.roomTileSubtitle({ shownOn: true, scene: { name: "Relax" }, pct: 72, dragged: 35 }),
+    "Relax · 35%",
+    "live drag percentage overrides settled pct",
+  );
+  equal(
+    T.roomTileSubtitle(
+      { shownOn: true, useGroupCounts: true, scene: null, onCount: 2, availCount: 4, pct: 65 },
+      { house: true },
+    ),
+    "2 of 4 on · 65%",
+    "umbrella count and brightness",
+  );
+  equal(
+    T.roomTileSubtitle(
+      { shownOn: true, useGroupCounts: true, scene: { name: "Natural light" }, onCount: 4, availCount: 4, pct: 71 },
+      { house: true },
+    ),
+    "Natural light · 71%",
+    "umbrella prefers active scene name over counts",
+  );
+});
+
+test("smartCardSlotStops rotates late-night slots, samples 4 stops, and requires >= 2 valid stops", () => {
+  const catalog = new Map([
+    ["nightlight", { key: "nightlight", kind: "standard", rgb_colors: [[255, 161, 40]], brightness: [10] }],
+    ["energize", { key: "energize", kind: "standard", rgb_colors: [[255, 253, 248]], brightness: [100] }],
+    ["concentrate", { key: "concentrate", kind: "standard", rgb_colors: [[255, 213, 179]], brightness: [95] }],
+    ["read", { key: "read", kind: "standard", rgb_colors: [[255, 173, 102]], brightness: [85] }],
+    ["relax", { key: "relax", kind: "standard", rgb_colors: [[255, 148, 43]], brightness: [56] }],
+    ["rest", { key: "rest", kind: "standard", rgb_colors: [[255, 155, 50]], brightness: [35] }],
+  ]);
+  const naturalLight = {
+    key: "natural_light",
+    kind: "smart",
+    slots: [
+      { kind: "time", scene_key: "nightlight", hour: 0, minute: 0 },
+      { kind: "time", scene_key: "energize", hour: 7, minute: 0 },
+      { kind: "time", scene_key: "concentrate", hour: 10, minute: 0 },
+      { kind: "sunset", scene_key: "read", offset_minutes: 0 },
+      { kind: "time", scene_key: "relax", hour: 20, minute: 0 },
+      { kind: "time", scene_key: "rest", hour: 22, minute: 0 },
+    ],
+  };
+  const stops = T.smartCardSlotStops(naturalLight, catalog);
+  equal(stops.length, 4, "samples 4 stops from 6-slot natural_light");
+  equal(stops.map((s) => s.bri), [100, 85, 56, 10], "morning first, sunset/evening middle, 00:00 rotated last");
+  equal(stops[0].colours, [[255, 253, 248]], "first stop is energize");
+  equal(stops[3].colours, [[255, 161, 40]], "fourth stop is midnight nightlight");
+
+  const plainLookup = Object.fromEntries(catalog);
+  const threeSlot = T.smartCardSlotStops({
+    key: "custom_24",
+    kind: "smart",
+    slots: [
+      { kind: "time", scene_key: "nightlight", hour: 1, minute: 30 },
+      { kind: "sunset", scene_key: "relax", offset_minutes: 0 },
+      { kind: "sunrise", scene_key: "energize", offset_minutes: 0 },
+    ],
+  }, plainLookup);
+  equal(threeSlot.map((s) => s.bri), [100, 56, 10], "orders sunrise -> sunset -> 01:30 with plain object map");
+
+  equal(T.smartCardSlotStops({ kind: "palette", slots: naturalLight.slots }, catalog), [], "non-smart scene returns []");
+  equal(
+    T.smartCardSlotStops(
+      {
+        kind: "smart",
+        slots: [
+          { kind: "time", scene_key: "energize", hour: 8, minute: 0 },
+          { kind: "time", scene_key: "missing_scene", hour: 20, minute: 0 },
+        ],
+      },
+      new Map([
+        ["energize", catalog.get("energize")],
+        ["empty", { key: "empty", kind: "palette", rgb_colors: [] }],
+      ]),
+    ),
+    [],
+    "returns [] when fewer than 2 valid stops remain",
+  );
+});
+
+test("SceneEditor shows Delete in add mode for custom scenes but not built-in or new scenes", async () => {
+  const prevCreate = document.createElement;
+  const prevFrag = document.createDocumentFragment;
+  const prevBody = document.body;
+  document.createDocumentFragment = () => fakeElement("#fragment");
+  document.body = { appendChild() {} };
+  document.createElement = (tag) => {
+    const el = fakeElement(tag);
+    const styleObj = {};
+    Object.defineProperty(el, "style", {
+      get: () => styleObj,
+      set: (css) => { styleObj.cssText = css; },
+    });
+    return tag === "scenic-zha-sheet" ? Object.assign(el, { open() {}, close() {} }) : el;
+  };
+  try {
+    const customPalette = {
+      key: "custom:1", source: "custom", kind: "palette", name: "My Palette",
+      rgb_colors: [[255, 80, 40], [40, 120, 255]], brightness: [80, 70], speed: 0.5,
+    };
+    const addCustom = new T.SceneEditor({}, { zone_id: "9" }, customPalette, null, null, { mode: "add" });
+    await addCustom.open();
+    equal(addCustom.buttons.map((b) => b.textContent), ["Delete", "Cancel", "Add"], "custom scene in add mode has Delete");
+
+    const candleBase = {
+      key: "candle", source: "builtin", kind: "effect", base: "candle", preset: 1,
+      name: "Candle", rgb_colors: [[255, 160, 40]], brightness: [26], speed: 0.5,
+    };
+    const customFx = {
+      key: "effect:c1", source: "custom", kind: "effect", base: "candle",
+      name: "My Candle", rgb_colors: [[255, 100, 30]], brightness: [60], speed: 0.5,
+    };
+    const addCustomFx = new T.SceneEditor({}, { zone_id: "9" }, customFx, null, null, { mode: "add", library: [candleBase] });
+    await addCustomFx.open();
+    equal(addCustomFx.buttons.map((b) => b.textContent), ["Delete", "Cancel", "Add"], "custom effect in add mode has Delete");
+
+    const builtinPalette = {
+      key: "savanna_sunset", source: "builtin", kind: "palette", name: "Savanna sunset",
+      rgb_colors: [[255, 94, 36], [255, 205, 90]], brightness: [58, 58], speed: 0.6,
+    };
+    const addBuiltin = new T.SceneEditor({}, { zone_id: "9" }, builtinPalette, null, null, { mode: "add" });
+    await addBuiltin.open();
+    equal(addBuiltin.buttons.map((b) => b.textContent), ["Cancel", "Add"], "built-in scene in add mode omits Delete");
+
+    const newDyn = new T.SceneEditor({}, { zone_id: "9" }, null, "dynamic", null, { mode: "new" });
+    await newDyn.open();
+    equal(newDyn.buttons.map((b) => b.textContent), ["Cancel", "Save"], "new mode omits Delete");
+  } finally {
+    document.createElement = prevCreate;
+    document.createDocumentFragment = prevFrag;
+    document.body = prevBody;
+  }
+});
+
+// ---- Light picker helpers ----------------------------------------------------
+
+test("wheelPointToHs and hsToWheelPct round-trip cardinal angles, center, and clamp beyond radius", () => {
+  for (const [h, s] of [[0, 100], [90, 100], [180, 100], [270, 100], [45, 50], [215, 75]]) {
+    const { xPct, yPct } = T.hsToWheelPct(h, s);
+    const back = T.wheelPointToHs(xPct - 50, yPct - 50, 50);
+    const dh = Math.min(Math.abs(back.h - h), 360 - Math.abs(back.h - h));
+    check(dh < 0.01, `hue ${h} round-tripped to ${back.h}`);
+    check(Math.abs(back.s - s) < 0.01, `sat ${s} round-tripped to ${back.s}`);
+  }
+  const centerPct = T.hsToWheelPct(123, 0);
+  equal(centerPct, { xPct: 50, yPct: 50 }, "s=0 sits at wheel center");
+  const centerHs = T.wheelPointToHs(0, 0, 100);
+  equal(centerHs.s, 0, "center point has saturation 0");
+
+  const clamped = T.wheelPointToHs(240, 0, 100);
+  equal(clamped, { h: 0, s: 100 }, "points beyond radius clamp saturation to 100");
+  const clampedDiag = T.wheelPointToHs(-150, -150, 100);
+  check(clampedDiag.s <= 100 && Math.abs(clampedDiag.s - 100) < 0.01, "diagonal outside radius clamps to 100");
+  check(Math.abs(clampedDiag.h - 225) < 0.01, "diagonal angle preserved");
+});
+
+test("ctSliderFractionToKelvin and kelvinToCtSliderFraction round-trip in mired space", () => {
+  for (const [ctMin, ctMax, samples] of [
+    [2000, 6500, [2000, 2700, 3500, 4500, 6500]],
+    [1000, 20000, [1000, 1500, 2000, 2700, 6500, 12000, 20000]],
+  ]) {
+    equal(T.ctSliderFractionToKelvin(0, ctMin, ctMax), ctMin, `${ctMin}-${ctMax} t=0 -> min`);
+    equal(T.ctSliderFractionToKelvin(1, ctMin, ctMax), ctMax, `${ctMin}-${ctMax} t=1 -> max`);
+    for (const k of samples) {
+      const f = T.kelvinToCtSliderFraction(k, ctMin, ctMax);
+      check(f >= 0 && f <= 1, `${k}K fraction in [0, 1]`);
+      const back = T.ctSliderFractionToKelvin(f, ctMin, ctMax);
+      check(Math.abs(back - k) <= 1, `${ctMin}-${ctMax} ${k}K round-tripped to ${back}K`);
+    }
+  }
+  const midWide = T.ctSliderFractionToKelvin(0.5, 1000, 20000);
+  check(midWide >= 1800 && midWide <= 2100, `wide midpoint sits near 2000 K in mired space (got ${midWide} K)`);
+  equal(T.ctSliderFractionToKelvin(0.5, 3000, 3000), 3000, "degenerate range returns ctMin");
+  equal(T.kelvinToCtSliderFraction(3000, 3000, 3000), 0, "degenerate range inverse returns 0");
+});
+
+test("lampCapabilities resolves RGB+Hue effects, CT-only wide Kelvin, plain dimmable, and on/off", () => {
+  const rgbHue = T.lampCapabilities(
+    { entity_id: "light.a", kind: "dynamic", hue_effects: true },
+    { attributes: { supported_color_modes: ["color_temp", "xy"], min_color_temp_kelvin: 2000, max_color_temp_kelvin: 6500 } },
+    { ct_min_kelvin: 2200, ct_max_kelvin: 6000 },
+  );
+  equal(rgbHue, {
+    dimmable: true,
+    hasColor: true,
+    hasCt: true,
+    ctMin: 2000,
+    ctMax: 6500,
+    hasEffects: true,
+    effectKeys: T.ALL_EFFECT_KEYS,
+  }, "RGB + Hue effects has all 10 effects");
+  equal(rgbHue.effectKeys.length, 10, "10 Hue effects");
+
+  const ctHue = T.lampCapabilities(
+    { entity_id: "light.b", kind: "color_temp", hue_effects: true },
+    { attributes: { supported_color_modes: ["color_temp"], min_color_temp_kelvin: 1000, max_color_temp_kelvin: 20000 } },
+    { ct_min_kelvin: 2000, ct_max_kelvin: 6500 },
+  );
+  equal(ctHue, {
+    dimmable: true,
+    hasColor: false,
+    hasCt: true,
+    ctMin: 1000,
+    ctMax: 20000,
+    hasEffects: true,
+    effectKeys: T.CT_ONLY_EFFECTS,
+  }, "CT-only + Hue effects has 3 effects and wide Kelvin from entity attributes");
+  equal(ctHue.effectKeys.length, 3, "3 CT-only Hue effects");
+
+  const plainDim = T.lampCapabilities(
+    { entity_id: "light.c", kind: "plain", hue_effects: false },
+    { attributes: { supported_color_modes: ["brightness"] } },
+    {},
+  );
+  equal(plainDim.dimmable, true, "plain dimmable is dimmable");
+  equal([plainDim.hasColor, plainDim.hasCt, plainDim.hasEffects, plainDim.effectKeys], [false, false, false, []], "plain dimmable has no colour/ct/effects");
+
+  const onOff = T.lampCapabilities(
+    { entity_id: "light.d", kind: "on_off", hue_effects: false },
+    { attributes: { supported_color_modes: ["onoff"] } },
+    {},
+  );
+  equal([onOff.dimmable, onOff.hasColor, onOff.hasCt, onOff.hasEffects], [false, false, false, false], "on/off relay has no dim/colour/ct/effects");
+});
+
+test("initialPickerTab prioritizes active effect, color_temp mode, colour, then scenes", () => {
+  const fullCaps = { dimmable: true, hasColor: true, hasCt: true, hasEffects: true };
+  equal(
+    T.initialPickerTab(fullCaps, { state: "on", attributes: { color_mode: "xy" } }, { activeEffect: "candle", hasScenes: true }),
+    "effects",
+    "active effect when on -> effects",
+  );
+  equal(
+    T.initialPickerTab(fullCaps, { state: "off", attributes: { color_mode: "xy" } }, { activeEffect: "candle", hasScenes: true }),
+    "color",
+    "inactive/off lamp ignores active effect -> color",
+  );
+  equal(
+    T.initialPickerTab(fullCaps, { state: "on", attributes: { color_mode: "color_temp" } }, { hasScenes: true }),
+    "temp",
+    "color_temp mode -> temp",
+  );
+  equal(
+    T.initialPickerTab(fullCaps, { state: "on", attributes: { color_mode: "xy" } }, { hasScenes: true }),
+    "color",
+    "colour bulb -> color",
+  );
+  equal(
+    T.initialPickerTab({ dimmable: true, hasColor: false, hasCt: false, hasEffects: false }, { state: "on", attributes: {} }, { hasScenes: true }),
+    "scenes",
+    "plain bulb -> scenes",
+  );
+  equal(
+    T.initialPickerTab({ dimmable: false, hasColor: false, hasCt: false, hasEffects: false }, { state: "on", attributes: {} }, { hasScenes: false }),
+    null,
+    "no tabs available -> null",
+  );
+});
+
+test("kelvinQuickChips filters presets to bulb Kelvin bounds", () => {
+  const std = T.kelvinQuickChips(2000, 6500);
+  equal(std.map((c) => c.kelvin), [2000, 2700, 3500, 4500, 6500], "2000-6500 K chips");
+  equal(std.map((c) => c.label), ["Warm", "Soft", "Neutral", "Bright", "Daylight"], "2000-6500 K labels");
+
+  const wide = T.kelvinQuickChips(1000, 20000);
+  equal(wide.map((c) => c.kelvin), [1000, 1500, 2000, 2700, 3500, 4500, 6500, 12000, 20000], "1000-20000 K chips");
+  equal(wide.map((c) => c.label), ["Ember", "Candle", "Warm", "Soft", "Neutral", "Bright", "Daylight", "Sky", "Ice"], "1000-20000 K labels");
+});
+
+test("LightPickerSheet CT-only candle presets keep Default distinct from Warm White and cancel stale _exitEffectIfActive commands", async () => {
+  const prevEffects = T.shared.data?.lamp_effects;
+  const calls = [];
+  const mockHass = {
+    states: { "light.ct": { state: "on", attributes: { supported_color_modes: ["color_temp"], min_color_temp_kelvin: 1000, max_color_temp_kelvin: 20000, color_temp_kelvin: 2700, brightness: 180 } } },
+    callWS: async (msg) => { calls.push(["ws", msg]); },
+    callService: async (domain, service, data, target) => { calls.push(["svc", domain, service, data, target]); },
+  };
+  T.shared.data = { ...(T.shared.data || {}), lamp_effects: { "light.ct": "candle" } };
+  const picker = new T.LightPickerSheet(
+    mockHass,
+    { zone_id: "z1", lamps: [{ entity_id: "light.ct", kind: "color_temp", hue_effects: true }] },
+    { entity_id: "light.ct", kind: "color_temp", hue_effects: true },
+  );
+  picker._caps = T.lampCapabilities(picker.lamp, mockHass.states["light.ct"], picker.zone);
+
+  const presetDefault = { key: "candle", base: "candle", preset: 1, xy_colors: [[0.49, 0.41]] };
+  const presetWarm = { key: "candle:3", base: "candle", preset: 3, color_temperature: { kelvin: 2000, mirek: 500, brightness: 26 } };
+  const dDefault = picker._draftFromPreset("candle", presetDefault);
+  const dWarm = picker._draftFromPreset("candle", presetWarm);
+  equal([dDefault.white, dDefault.kelvin, dDefault.xy, dDefault.rgb], [false, null, null, null], "CT-only Default omits colour override");
+  equal(picker._isPresetActive(presetDefault, dDefault), true, "Default matches Default");
+  equal(picker._isPresetActive(presetWarm, dDefault), false, "Warm White does not match Default");
+  equal([dWarm.white, dWarm.kelvin], [true, 2000], "Warm White uses 2000 K");
+  equal(picker._isPresetActive(presetWarm, dWarm), true, "Warm White matches Warm White");
+  equal(picker._isPresetActive(presetDefault, dWarm), false, "Default does not match Warm White");
+
+  await picker._sendLightCommand({ color_temp_kelvin: 3000 });
+  equal(calls.length, 2, "exits effect then sends turn_on");
+  equal(calls[0], ["ws", { type: "scenic_zha/set_lamp_effect", zone_id: "z1", entity_id: "light.ct", base: null }], "stops effect first");
+  equal(calls[1], ["svc", "light", "turn_on", { color_temp_kelvin: 3000 }, { entity_id: "light.ct" }], "sends color_temp_kelvin second");
+  equal(T.shared.data.lamp_effects["light.ct"], undefined, "optimistically clears lamp_effects");
+
+  calls.length = 0;
+  T.shared.data.lamp_effects["light.ct"] = "candle";
+  const stopPromise = picker._sendLightCommand({ color_temp_kelvin: 4000 });
+  picker._stopEffect();
+  await stopPromise;
+  equal(calls.some((c) => c[0] === "svc"), false, "superseded _sendLightCommand skips stale turn_on");
+
+  if (prevEffects === undefined) delete T.shared.data.lamp_effects;
+  else T.shared.data.lamp_effects = prevEffects;
+});
+
+test("zoneHead populates plug_entities for 1-light rooms and umbrellas, omits on normal groups", () => {
+  const bedroom = {
+    zone_id: "1003", is_group: false, umbrella: false, light_entity_id: "light.bedroom",
+    lamps: [{ entity_id: "light.bedroom" }],
+    plugs: [{ entity_id: "switch.bedroom_plug" }],
+  };
+  const study = {
+    zone_id: "1005", is_group: false, umbrella: false, light_entity_id: "light.study",
+    lamps: [{ entity_id: "light.study" }],
+    plugs: [{ entity_id: "switch.study_plug" }, { entity_id: "switch.bedroom_plug" }],
+  };
+  const livingGroup = {
+    zone_id: "1001", is_group: true, umbrella: false, light_entity_id: "light.living_group",
+    lamps: [{ entity_id: "light.lr_a" }, { entity_id: "light.lr_b" }],
+    plugs: [{ entity_id: "switch.lr_plug" }],
+  };
+  const outsideRoom = {
+    zone_id: "1006", is_group: false, umbrella: false, light_entity_id: "light.shed",
+    lamps: [{ entity_id: "light.shed" }],
+    plugs: [{ entity_id: "switch.shed_plug" }],
+  };
+  const house = {
+    zone_id: "56722", is_group: true, umbrella: true, light_entity_id: "light.whole_house",
+    lamps: [{ entity_id: "light.bedroom" }, { entity_id: "light.study" }, { entity_id: "light.lr_a" }, { entity_id: "light.lr_b" }],
+  };
+  const all = [house, livingGroup, bedroom, study, outsideRoom];
+  const disp = { name: "Test", icon: "mdi:lightbulb" };
+
+  equal(T.zoneHead(bedroom, disp, all).plug_entities, ["switch.bedroom_plug"], "1-light room gets plug_entities");
+  equal("plug_entities" in T.zoneHead(livingGroup, disp, all), false, "normal 2+-light group omits plug_entities");
+  equal(
+    T.zoneHead(house, disp, all).plug_entities,
+    ["switch.bedroom_plug", "switch.study_plug"],
+    "umbrella collects deduplicated plugs from inner 1-light rooms only",
+  );
+});
+
+test("effect catalog helpers and SceneEditor CT-only Candle Default vs Warm White", () => {
+  const lib = [
+    { key: "custom_fx", kind: "effect", source: "custom", base: "candle", preset: 1 },
+    { key: "candle:3", kind: "effect", base: "candle", preset: 3, chip_name: "Warm White", color_temperature: { kelvin: 2000, mirek: 500 } },
+    { key: "candle", kind: "effect", base: "candle", preset: 1, chip_name: "Default", xy_colors: [[0.49, 0.41]] },
+    { key: "candle:1_dup", kind: "effect", base: "candle", preset: 1, chip_name: "Dup" },
+    { key: "candle:2", kind: "effect", base: "candle", preset: 2, chip_name: "Orange", xy_colors: [[0.58, 0.39]] },
+    { key: "sparkle", kind: "effect", base: "sparkle", preset: 1, chip_name: "Default", xy_colors: [[0.3, 0.3]] },
+    { key: "bright", kind: "standard", name: "Bright" },
+  ];
+  const { basesByKey, presetsByBase } = T.indexLibraryEffects(lib);
+  equal([...basesByKey.keys()], ["candle", "sparkle"], "skips custom and non-effects");
+  equal(basesByKey.get("candle").key, "candle", "prefers preset 1 as base entry");
+  equal(presetsByBase.get("candle").map((p) => p.key), ["candle", "candle:2", "candle:3"], "dedupes and sorts presets");
+
+  equal(T.filterEffectPresets(presetsByBase.get("candle"), "candle", true).length, 3, "colour room keeps all presets");
+  equal(
+    T.filterEffectPresets(presetsByBase.get("candle"), "candle", false).map((p) => p.key),
+    ["candle", "candle:3"],
+    "CT-only candle keeps Default and Kelvin presets",
+  );
+  equal(T.filterEffectPresets(presetsByBase.get("sparkle"), "sparkle", false), [], "CT-only non-candle filters non-CT presets");
+
+  const editor = Object.create(T.SceneEditor.prototype);
+  Object.assign(editor, {
+    hasColor: false,
+    hasCt: true,
+    ctMin: 1000,
+    ctMax: 20000,
+    f: { base: "candle", bri: 100 },
+    bases: basesByKey,
+    presetsByBase,
+  });
+  const presetDefault = presetsByBase.get("candle")[0];
+  const presetWarm = presetsByBase.get("candle")[2];
+
+  editor._applyEffectSource(presetDefault);
+  equal(editor.fx.white, false, "CT-only Candle Default sets white=false");
+  equal(editor.fx.xy, [0.49, 0.41], "CT-only Candle Default keeps preset xy");
+  equal(editor.fx.rgb, null, "CT-only Candle Default sets rgb=null");
+  equal(editor.colourPayload(), { xy: [0.49, 0.41] }, "CT-only Candle Default sends base xy");
+  equal(editor._isPresetActive(presetDefault), true, "Default active on Default");
+  equal(editor._isPresetActive(presetWarm), false, "Warm White inactive on Default");
+
+  editor._applyEffectSource(presetWarm, editor.fx.rgb ?? undefined);
+  equal(editor.fx.white, true, "Warm White switches white=true");
+  equal(editor.colourPayload(), { kelvin: 2000 }, "Warm White sends kelvin=2000");
+  equal(editor._isPresetActive(presetWarm), true, "Warm White active on Warm White");
+  equal(editor._isPresetActive(presetDefault), false, "Default inactive on Warm White");
+});
+
+test("LightPickerSheet._sharedChanged closes sheet when lamp disappears from lastSetup", async () => {
+  await T.loadSetup({
+    callWS: async () => ({
+      zones: [{
+        zone_id: "z_gone",
+        lamps: [{ entity_id: "light.other", kind: "color_temp" }],
+      }],
+    }),
+  }, true);
+  let closed = false;
+  const picker = new T.LightPickerSheet(
+    { states: {}, callWS: async () => ({}), callService: async () => {} },
+    { zone_id: "z_gone", lamps: [{ entity_id: "light.vanished", kind: "color_temp" }] },
+    { entity_id: "light.vanished", kind: "color_temp" },
+  );
+  picker.sheet = { close() { closed = true; } };
+  picker._sharedChanged();
+  equal(closed, true, "closes sheet when lamp is missing from fresh zone");
+});
+
+test("ScenicZhaRoutine._sharedChanged dispatches scenic-zha-close when sheet item disappears", () => {
+  const prevData = T.shared.data;
+  const prevCustomEvent = globalThis.CustomEvent;
+  if (typeof globalThis.CustomEvent !== "function") {
+    globalThis.CustomEvent = class {
+      constructor(type, init = {}) {
+        this.type = type;
+        this.bubbles = Boolean(init.bubbles);
+        this.composed = Boolean(init.composed);
+      }
+    };
+  }
+  try {
+    const events = [];
+    const routine = Object.create(T.ScenicZhaRoutine.prototype);
+    routine._config = { entity_id: "automation.vanished", sheet: true };
+    routine.dispatchEvent = (ev) => events.push(ev);
+    let updated = false;
+    routine._update = () => { updated = true; };
+
+    T.shared.data = { room_automations: [{ entity_id: "automation.other", zone_ids: ["1"] }] };
+    routine._sharedChanged();
+    equal(events.map((e) => e.type), ["scenic-zha-close"], "dispatches scenic-zha-close");
+    equal(updated, false, "returns without updating after closing");
+  } finally {
+    T.shared.data = prevData;
+    if (prevCustomEvent === undefined) delete globalThis.CustomEvent;
+    else globalThis.CustomEvent = prevCustomEvent;
+  }
 });
 
 // ---- Run ---------------------------------------------------------------------

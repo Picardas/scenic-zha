@@ -453,27 +453,44 @@ def async_zone_lamps(
     return lamps
 
 
-@callback
-def async_zone_plugs(hass: HomeAssistant, zone: ZoneConfig) -> list[str]:
-    """
-    Return the entity ids of the plugs in a zone's ZHA group.
-
-    A plug is a group member with ZHA's on/off switch entity, not one of its configuration
-    switches. A single light zone has none.
-
-    :raises HomeAssistantError: ZHA is not loaded, or the zone's group does not exist.
-    """
-    proxy = _gateway_proxy(hass)
-    if zone.group_id is None:
-        return []
+def _group_plugs(proxy: ZHAGatewayProxy, group: Group) -> list[str]:
+    """Return the `Switch` plug entity ids from a ZHA group's members."""
     plugs: list[str] = []
-    for member in _group(proxy, zone.group_id).members:
+    for member in group.members:
         switch = next((e for e in member.associated_entities if isinstance(e, Switch)), None)
         if switch is None:
             continue
         refs = proxy.ha_entity_refs.get(member.device.ieee, [])
         plugs.extend(ref.ha_entity_id for ref in refs if ref.entity_data.entity is switch)
     return plugs
+
+
+@callback
+def async_zone_plugs(hass: HomeAssistant, zone: ZoneConfig) -> list[str]:
+    """
+    Return the entity ids of the plugs in a zone's ZHA group.
+
+    A plug is a group member with ZHA's on/off switch entity, not one of its configuration
+    switches. A single-light zone also picks up plugs from any ZHA group whose sole light
+    member is that light.
+
+    :raises HomeAssistantError: ZHA is not loaded, or the zone's group does not exist.
+    """
+    proxy = _gateway_proxy(hass)
+    if zone.group_id is not None:
+        return _group_plugs(proxy, _group(proxy, zone.group_id))
+    if not zone.ieee:
+        return []
+    plugs: list[str] = []
+    for group in proxy.gateway.groups.values():
+        light_ieees = {
+            str(m.device.ieee)
+            for m in group.members
+            if any(isinstance(e, BaseLight) for e in m.associated_entities)
+        }
+        if light_ieees == {zone.ieee}:
+            plugs.extend(_group_plugs(proxy, group))
+    return list(dict.fromkeys(plugs))
 
 
 def entity_area_id(
@@ -629,10 +646,13 @@ def async_listen_room_changes(hass: HomeAssistant, on_change: Callable[[], None]
     @callback
     def _handle_registry(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
         data = event.data
-        if not data["entity_id"].startswith("light."):
-            return
-        if data["action"] in ("create", "remove") or (
-            data["action"] == "update" and "area_id" in data["changes"]
+        entity_id = data["entity_id"]
+        if entity_id.startswith(("light.", "switch.")) and (
+            data["action"] in ("create", "remove")
+            or (
+                data["action"] == "update"
+                and bool(set(data["changes"]) & {"area_id", "entity_id", "disabled_by"})
+            )
         ):
             debouncer.async_schedule_call()
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 import os
 from pathlib import Path
 import re
@@ -47,23 +47,15 @@ def sanitize_accessory_order(value: object) -> list[str]:
     ]
 
 
-def parse_automation_order(raw: object) -> list[str]:
-    """Parse stored Overview automation order, falling back to an empty list."""
-    if not isinstance(raw, dict):
-        return []
-    return sanitize_automation_order(raw.get("automation_order"))
-
-
 def _parse_zone_entity_orders(
     raw: object,
     key: str,
     valid_zone_ids: Collection[str],
-    sanitize: object,
+    sanitize: Callable[[object], list[str]],
 ) -> dict[str, list[str]]:
     """Parse stored per-zone entity id orders, pruning deleted zones and empty lists."""
     if not isinstance(raw, dict) or not isinstance(raw_orders := raw.get(key), dict):
         return {}
-    assert callable(sanitize)
     parsed: dict[str, list[str]] = {}
     for zone_id, value in raw_orders.items():
         if len(parsed) >= MAX_LAYOUTS:
@@ -75,21 +67,21 @@ def _parse_zone_entity_orders(
     return parsed
 
 
-def parse_zone_accessory_orders(
-    raw: object, valid_zone_ids: Collection[str]
-) -> dict[str, list[str]]:
-    """Parse stored per-zone accessory orders, pruning deleted zones and empty lists."""
-    return _parse_zone_entity_orders(
-        raw, "zone_accessory_orders", valid_zone_ids, sanitize_accessory_order
-    )
-
-
 def parse_zone_automation_orders(
     raw: object, valid_zone_ids: Collection[str]
 ) -> dict[str, list[str]]:
     """Parse stored per-zone automation orders, pruning deleted zones and empty lists."""
     return _parse_zone_entity_orders(
         raw, "zone_automation_orders", valid_zone_ids, sanitize_automation_order
+    )
+
+
+def parse_zone_accessory_orders(
+    raw: object, valid_zone_ids: Collection[str]
+) -> dict[str, list[str]]:
+    """Parse stored per-zone accessory orders, pruning deleted zones and empty lists."""
+    return _parse_zone_entity_orders(
+        raw, "zone_accessory_orders", valid_zone_ids, sanitize_accessory_order
     )
 
 

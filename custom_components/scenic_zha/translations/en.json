@@ -55,6 +55,7 @@
       },
       "reset_default_scenes": {
         "title": "Reset Default Scenes to App Defaults?",
+        "description": "Restore the default scene list for newly added and reset rooms. Existing rooms keep their scenes until you use Reset a Room.",
         "menu_options": {
           "confirm_reset_default_scenes": "Reset",
           "default_scenes": "Cancel"

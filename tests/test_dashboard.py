@@ -23,7 +23,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed, async_mock_service
 
 from custom_components.scenic_zha import dashboard, dashboard_store
 from custom_components.scenic_zha.builtin import HUE_EFFECTS, STANDARD_SCENES
@@ -229,7 +229,9 @@ async def test_config_multi_lamp_room_and_single_light(
         "area_id": living.id,
         "kind": "color_temp",
         "signify": False,
+        "hue_effects": False,
     }
+    assert room_zone["lamps"][1]["hue_effects"] is True
 
     assert (single_zone["zone_id"], single_zone["is_group"], single_zone["umbrella"]) == (
         lamp_c.ieee,
@@ -539,7 +541,7 @@ async def test_config_all_five_scene_kinds_and_swatches(
     smart = scenes["natural_light"]
     assert (smart["kind"], smart["icon"], smart["slot_key"], smart["slot_label"]) == (
         SceneKind.SMART.value,
-        "mdi:theme-light-dark",
+        "mdi:sun-clock",
         "energize",
         "Energize",
     )
@@ -660,9 +662,14 @@ async def test_subscribe_initial_and_live_updates(
             sub.send_result.assert_called_once_with(1)
             assert len(ws_events(sub)) == 1
             initial = ws_events(sub)[0]
+            assert initial["config_revision"] == 0
             assert initial["layouts"] == {}
             assert initial["switches"] == []
+            assert initial["room_automations"] == []
+            assert initial["zone_automation_orders"] == {}
+            assert "automations" not in initial
             assert initial["lamp_scenes"] == {}
+            assert initial["lamp_effects"] == {}
             assert initial["smart_slots"][ZONE_ID]["natural_light"]["slot_key"] == "energize"
             assert initial["smart_slots"][ZONE_ID]["natural_light"]["slot_label"] == "Energize"
             assert len(initial["smart_slots"][ZONE_ID]["natural_light"]["rgb_colors"]) == 1
@@ -1189,3 +1196,157 @@ async def test_zone_payload_inherits_single_shared_lamp_area(
     assert cfg["zones"][0]["area_id"] == office.id
     assert cfg["zones"][0]["area_name"] == "Office"
     assert cfg["zones"][0]["area_icon"] == "mdi:desk"
+
+
+async def test_subscribe_pushes_lamp_effects(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
+    """Subscribe pushes live lamp_effects updates when a lamp effect starts and stops."""
+    manager = loaded.runtime_data
+    with subscribed(hass) as sub:
+        assert ws_events(sub)[0]["lamp_effects"] == {}
+
+        await manager.async_set_lamp_effect(ZONE_ID, "light.lamp_01", "candle")
+        assert (await ws_pushed(hass, sub))[-1]["lamp_effects"] == {"light.lamp_01": "candle"}
+
+        await manager.async_set_lamp_effect(ZONE_ID, "light.lamp_01", "fire")
+        assert (await ws_pushed(hass, sub))[-1]["lamp_effects"] == {"light.lamp_01": "fire"}
+
+        await manager.async_set_lamp_effect(ZONE_ID, "light.lamp_01", None)
+        assert (await ws_pushed(hass, sub))[-1]["lamp_effects"] == {}
+
+
+async def test_async_check_rooms_bumps_config_revision_on_member_changes(
+    hass: HomeAssistant,
+    make_entry: Callable[..., MockConfigEntry],
+    zha: None,
+    group_device: dr.DeviceEntry,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Member, area, and entity-id changes bump config_revision without reloading."""
+    del zha
+    living = area_registry.async_create("Living")
+    kitchen = area_registry.async_create("Kitchen")
+    zone_ent = entity_registry.async_get("light.zone_group")
+    assert zone_ent is not None
+    lamp_entries = register_zha_lamps(hass, device_registry, entity_registry, [lamp(1), lamp(2)])
+    assert lamp_entries[0].device_id is not None
+    zone_cfg = ZoneConfig(group_id=GROUP, entity_id=zone_ent.id)
+    config_entry = make_entry(zones=[zone_cfg.to_dict()])
+    current_lamps = [lamp(1), lamp(2)]
+    current_plugs: list[str] = []
+    unchanged_scan = ({ZONE_ID: zone_cfg}, frozenset({ZONE_ID}))
+
+    with (
+        patch(f"{INTEGRATION}.manager.async_zha_ready", return_value=True),
+        patch(
+            f"{INTEGRATION}.manager.async_zone_lamps",
+            side_effect=lambda _hass, _zone, **_kw: list(current_lamps),
+        ),
+        patch(
+            f"{INTEGRATION}.manager.async_zone_plugs",
+            side_effect=lambda _hass, _zone: list(current_plugs),
+        ),
+        patch(f"{INTEGRATION}.manager.async_find_rooms", return_value=unchanged_scan),
+        patch.object(hass.config_entries, "async_schedule_reload") as schedule_reload,
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+        manager = config_entry.runtime_data
+
+        with subscribed(hass) as sub:
+
+            async def _check(expected_events: int, expected_rev: int) -> None:
+                manager.async_check_rooms()
+                assert len(await ws_pushed(hass, sub)) == expected_events
+                assert manager.config_revision == expected_rev
+                assert ws_events(sub)[-1]["config_revision"] == expected_rev
+
+            assert ws_events(sub)[0]["config_revision"] == 0
+            # No membership change -> no bump, no push, no reload.
+            await _check(1, 0)
+            # Adding a lamp or plug bumps config_revision without reloading.
+            current_lamps.append(lamp(3))
+            await _check(2, 1)
+            current_plugs.append("switch.living_plug")
+            await _check(3, 2)
+            # Missing baseline records baseline only on first check.
+            manager._membership_signature = None
+            await _check(3, 2)
+            current_plugs.clear()
+            await _check(4, 3)
+            # Zone device area, lamp device area, and zone entity_id rename bump config_revision.
+            device_registry.async_update_device(group_device.id, area_id=living.id)
+            await _check(5, 4)
+            device_registry.async_update_device(lamp_entries[0].device_id, area_id=kitchen.id)
+            await _check(6, 5)
+            entity_registry.async_update_entity(
+                zone_ent.entity_id, new_entity_id="light.zone_group_renamed"
+            )
+            await _check(7, 6)
+
+        schedule_reload.assert_not_called()
+
+
+async def test_umbrella_zone_switches_on_inner_single_lamp_plugs(
+    hass: HomeAssistant,
+    make_entry: Callable[..., MockConfigEntry],
+    zha: None,
+    group_device: dr.DeviceEntry,
+) -> None:
+    """Activating an umbrella zone switches on off plugs from inner 1-light-group zones."""
+    del zha, group_device
+    umbrella = {
+        "group_id": GROUP,
+        "entity_id": "light.zone_group",
+        "clusters": [],
+        "palettes": [],
+    }
+    broken_inner = {
+        "group_id": None,
+        "entity_id": "light.lamp_02",
+        "ieee": lamp(2).ieee,
+        "clusters": [],
+        "palettes": [],
+    }
+    inner_zone = {
+        "group_id": None,
+        "entity_id": "light.lamp_01",
+        "ieee": lamp(1).ieee,
+        "clusters": [],
+        "palettes": [],
+    }
+    outer_single = {
+        "group_id": None,
+        "entity_id": "light.lamp_05",
+        "ieee": lamp(5).ieee,
+        "clusters": [],
+        "palettes": [],
+    }
+    config_entry = make_entry(zones=[umbrella, broken_inner, inner_zone, outer_single])
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    manager = config_entry.runtime_data
+
+    hass.states.async_set("switch.umbrella_plug", "off")
+    hass.states.async_set("switch.inner_plug", "off")
+    hass.states.async_set("switch.inner_plug_on", "on")
+    hass.states.async_set("switch.outer_plug", "off")
+    turn_on_calls = async_mock_service(hass, "switch", "turn_on")
+
+    def _plugs(_hass: HomeAssistant, zone: ZoneConfig) -> list[str]:
+        if zone.group_id == GROUP:
+            return ["switch.umbrella_plug"]
+        if zone.ieee == lamp(1).ieee:
+            return ["switch.umbrella_plug", "switch.inner_plug", "switch.inner_plug_on"]
+        if zone.ieee == lamp(2).ieee:
+            raise HomeAssistantError("broken inner zone")
+        return ["switch.outer_plug"]
+
+    with patch(f"{INTEGRATION}.manager.async_zone_plugs", side_effect=_plugs):
+        await manager.async_activate(ZONE_ID, "relax")
+        await hass.async_block_till_done()
+
+    assert [call.data["entity_id"] for call in turn_on_calls] == [
+        ["switch.umbrella_plug", "switch.inner_plug"]
+    ]

@@ -5,13 +5,13 @@
 // panel view holding the app, which loads the zones (`scenic_zha/config`) every
 // time, so new zones, rooms, and scenes appear without editing anything.
 // Also defines its cards:
-//   custom:scenic-zha-app         the dashboard: the overview of rooms and routines beside
-//                                 the open room or routine (one pane at a time on a phone), with an admin Edit
+//   custom:scenic-zha-app         the dashboard: the overview of rooms beside the open room
+//                                 (one pane at a time on a phone), with an admin Edit
 //   custom:scenic-zha-room-tile   a room's tile in the overview
-//   custom:scenic-zha-room        one room's page: header, scenes, lights, and
-//                                 accessories
+//   custom:scenic-zha-room        one room's page: header, scenes, lights, accessories, and
+//                                 room automations
 //   custom:scenic-zha-light-bar   a zone or lamp bar (slide to dim): the header
-//                                 of a room or light page
+//                                 of a room
 //   custom:scenic-zha-light-tile  a light or plug tile in a room's rows
 //   custom:scenic-zha-scene-tile  a scene tile (smart, standard, saved, effect,
 //                                 or palette) that lights up while active
@@ -358,10 +358,12 @@
   function loadSetup(hass, force = false) {
     if (hass) roomsHass = hass;
     if (force || !setupAsked) {
+      const revBefore = shared.data?.config_revision ?? null;
       setupAsked = hass.callWS({ type: `${DOMAIN}/config` }).then((setup) => {
         const fresh = Boolean(lastSetup);
         lastSetup = setup;
         roomNames = setupNames(hass, setup);
+        if (revBefore != null && lastConfigRevision == null) lastConfigRevision = revBefore;
         if (fresh) notifySharedCards(); // the open cards take the new setup
         return setup;
       }).catch((err) => {
@@ -373,15 +375,18 @@
   }
 
   // Rooms change while a page is open: Scenic-ZHA finds rooms added or removed (the zone ids
-  // it pushes, see subscribeShared), and rooms, lamps and areas get renamed in Home Assistant.
-  // Either way the setup is loaded afresh, once for all cards, and they rebuild from it.
+  // it pushes, see subscribeShared), group members change (config_revision), and rooms, lamps,
+  // plugs and areas get renamed in Home Assistant. Either way the setup is loaded afresh,
+  // once for all cards, and they rebuild from it.
   let roomNames = null; // the names the setup was loaded with
   let roomIdsTried = null;
   let roomsHass = null; // the newest hass a room or the app was given
+  let lastConfigRevision = null;
   const setupNames = (hass, setup) => JSON.stringify((setup?.zones ?? []).map((z) => [
     hass?.states?.[z.light_entity_id]?.attributes?.friendly_name ?? null,
     hass?.areas?.[z.area_id]?.name ?? null,
     ...(z.lamps ?? []).map((l) => hass?.states?.[l.entity_id]?.attributes?.friendly_name ?? null),
+    ...(z.plugs ?? []).map((p) => hass?.states?.[p.entity_id]?.attributes?.friendly_name ?? null),
   ]));
 
   function checkRooms(hass = roomsHass) {
@@ -390,9 +395,13 @@
     const ids = shared.data && Object.keys(shared.data.zone_scenes || {}).sort().join();
     // Ids that never match (a zone without a light isn't in the setup) are tried once.
     const newIds = ids && ids !== lastSetup.zones.map((z) => String(z.zone_id)).sort().join() && ids !== roomIdsTried;
+    const rev = shared.data?.config_revision ?? null;
+    if (rev != null && lastConfigRevision == null) lastConfigRevision = rev;
+    const revChanged = rev != null && lastConfigRevision != null && rev !== lastConfigRevision;
     const names = setupNames(hass, lastSetup);
-    if (!newIds && names === roomNames) return;
+    if (!newIds && !revChanged && names === roomNames) return;
     if (newIds) roomIdsTried = ids;
+    if (revChanged) lastConfigRevision = rev;
     roomNames = names; // asked once, even if the load fails
     loadSetup(hass, true).catch(() => {});
   }
@@ -424,10 +433,29 @@
   }
 
   // The light bar config for a room's header: its light, and its lamps when it has several.
-  function zoneHead(zone, display) {
+  function zoneHead(zone, display, allZones = lastSetup?.zones) {
     const lamps = Array.isArray(zone.lamps) ? zone.lamps : [];
     const lampIds = lamps.map((l) => l.entity_id).filter(Boolean);
     const hasMembers = lampIds.length > 1 || (zone.is_group && lampIds.length === 1 && lampIds[0] !== zone.light_entity_id);
+    let plugEntities = [];
+    if (!zone.is_group) {
+      plugEntities = [...new Set((zone.plugs || []).map((p) => p.entity_id).filter(Boolean))];
+    } else if (zone.umbrella && Array.isArray(allZones)) {
+      const zoneLampIds = new Set(lampIds);
+      const seen = new Set();
+      for (const z of allZones) {
+        if (z.is_group || !z.plugs?.length) continue;
+        const innerMatch = (z.light_entity_id && zoneLampIds.has(z.light_entity_id))
+          || (Array.isArray(z.lamps) && z.lamps.some((l) => l.entity_id && zoneLampIds.has(l.entity_id)));
+        if (!innerMatch) continue;
+        for (const p of z.plugs) {
+          if (p?.entity_id && !seen.has(p.entity_id)) {
+            seen.add(p.entity_id);
+            plugEntities.push(p.entity_id);
+          }
+        }
+      }
+    }
     return {
       type: "custom:scenic-zha-light-bar",
       entity: zone.light_entity_id,
@@ -439,12 +467,14 @@
             .map((l) => [l.entity_id, { signify: Boolean(l.signify), dimmable: l.kind !== "on_off" }]),
         ),
       } : {}),
+      ...(plugEntities.length ? { plug_entities: plugEntities } : {}),
       name: display.name,
       icon: display.icon,
       zone_id: String(zone.zone_id),
       select_entity_id: zone.select_entity_id || null,
       scenes: zone.scenes || [],
       has_signify: Boolean(zone.has_signify),
+      umbrella: Boolean(zone.umbrella),
     };
   }
 
@@ -458,27 +488,6 @@
       return zones.find((z) => z.light_entity_id === config.entity) || null;
     }
     return null;
-  }
-
-  // If a lamp entity is its own non-umbrella room (either a single-light zone or a
-  // single-lamp ZHA group), return that room so tapping it opens the real room page.
-  function roomForLight(zones, entityId, currentZoneId) {
-    if (!Array.isArray(zones) || !entityId) return null;
-    const cur = String(currentZoneId ?? "");
-    const rooms = zones.filter((z) => !z.umbrella && String(z.zone_id) !== cur);
-    const direct = rooms.find((z) => z.light_entity_id === entityId);
-    if (direct) return direct;
-    return rooms.find((z) => Array.isArray(z.lamps) && z.lamps.length === 1 && z.lamps[0]?.entity_id === entityId) || null;
-  }
-
-  function roomAutomationsFor(list, zoneId, lightEntityId = null) {
-    if (!Array.isArray(list)) return [];
-    if (lightEntityId) {
-      return list.filter((a) => Array.isArray(a.light_entity_ids) && a.light_entity_ids.includes(lightEntityId));
-    }
-    const zid = String(zoneId ?? "");
-    if (!zid) return [];
-    return list.filter((a) => Array.isArray(a.zone_ids) && a.zone_ids.map(String).includes(zid));
   }
 
   // The rooms (not Whole House) in their usual order: by floor, then name.
@@ -524,35 +533,32 @@
             --tt-groove: inset 0 1px 2px rgba(0, 0, 0, 0.14); }`;
 
   // The disc: a small round push button. Unlit it is the card's colour with a
-  // rim; lit it takes the light's colour. Pressed, it goes in.
+  // rim; lit it takes the accent colour. Pressed, it goes in.
   const CIRCLE_CSS = `
     ${TACTILE_CSS}
     .circle { --mdc-icon-size: 22px; width: 36px; height: 36px; border-radius: 50%; flex: none; box-sizing: border-box;
               display: flex; align-items: center; justify-content: center;
               transition: background-color 180ms, color 180ms, box-shadow 120ms, translate 80ms;
-              background: var(--disc-bg, var(--tt-card)); color: var(--disc-ink, var(--state-inactive-color, var(--secondary-text-color)));
-              box-shadow: 0 0 0 1px var(--disc-rim, var(--divider-color)), var(--disc-drop, 0 1px 2px rgba(0, 0, 0, 0.1));
+              background: var(--tt-card); color: var(--state-inactive-color, var(--secondary-text-color));
+              box-shadow: 0 0 0 1px var(--divider-color), var(--disc-drop, 0 1px 2px rgba(0, 0, 0, 0.1));
               -webkit-tap-highlight-color: transparent; }
     /* A tappable circle reaches a finger-sized 44 px or more, past its drawn edge. */
-    .circle[role="button"], button.circle { position: relative; border: 0; padding: 0; font: inherit; cursor: pointer; }
-    .circle[role="button"]::after, button.circle::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
-    .circle[role="button"]:active, button.circle:active { translate: 0 1px; --disc-drop: inset 0 2px 4px rgba(0, 0, 0, 0.26); }
+    button.circle { position: relative; border: 0; padding: 0; font: inherit; cursor: pointer; }
+    button.circle::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+    button.circle:active { translate: 0 1px; --disc-drop: inset 0 2px 4px rgba(0, 0, 0, 0.26); }
     /* A glassy lip: light along the top edge, a soft drop below. */
     .circle { background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0) 55%); }
     @media (prefers-reduced-motion: reduce) { .circle { transition: none !important; } }`;
 
-  // A lit disc, for a light (in its own colour) or an automation (in the theme's).
-  const litDisc = (rgb) => `--disc-bg: color-mix(in srgb, ${rgb} 24%, var(--tt-card));
-    --disc-ink: color-mix(in srgb, ${rgb} 78%, var(--primary-text-color));
-    --disc-rim: color-mix(in srgb, ${rgb} 45%, transparent);`;
-
-  // Hue-style pill toggle switch shared by room headers and light tiles.
+  // Hue-style pill toggle switch shared by room headers, overview room tiles, and room automation rows.
   const SW_PILL_CSS = `
     .sw-pill { position: relative; flex: none; box-sizing: border-box; width: var(--pw, 46px); height: var(--ph, 26px);
                border-radius: calc(var(--ph, 26px) / 2); border: 0; padding: 0; cursor: pointer;
                background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.24);
                box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22), inset 0 0 0 1px rgba(0, 0, 0, 0.06);
                transition: background-color 180ms, box-shadow 180ms; -webkit-tap-highlight-color: transparent; }
+    .sw-pill:focus { outline: none; }
+    .sw-pill:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
     .sw-pill::after { content: ""; position: absolute; inset: -9px -4px; border-radius: 999px; }
     .sw-pill .knob { position: absolute; top: 3px; left: 3px; width: calc(var(--ph, 26px) - 6px); height: calc(var(--ph, 26px) - 6px);
                      border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
@@ -566,30 +572,40 @@
     [tabindex]:focus { outline: none; }
     [tabindex]:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }`;
 
-  // A small pencil on its own line just above a heading: Edit or Manage for an admin.
-  // It turns into a tick while editing.
-  const PEN_CSS = `
-    .penrow { display: flex; justify-content: flex-end; height: 28px; margin: 0 -5px -6px 0; }
-    .pen { border: 0; background: none; padding: 0; width: 28px; height: 28px; border-radius: 50%; cursor: pointer;
-           display: grid; place-items: center; color: var(--primary-color); --mdc-icon-size: 18px; transition: background-color 150ms; }
-    .pen:hover { background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
-    .pen:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-    /* The pencil stays small to the eye but takes a 44 px tap. */
-    .penrow .pen { position: relative; -webkit-tap-highlight-color: transparent; transition: background-color 150ms; }
-    .penrow .pen::before { content: ""; position: absolute; inset: -8px; border-radius: 50%; }
-    .penrow .pen:active { background: color-mix(in srgb, var(--primary-color) 18%, transparent); }`;
+  // Inline section-header pencil for admin Manage / Edit order, morphing to a tinted Done pill.
+  const HEAD_PEN_CSS = `
+    .head .pen { position: relative; flex: none; border: 0; background: none; padding: 0; width: 28px; height: 28px;
+                 border-radius: 50%; cursor: pointer; display: grid; place-items: center;
+                 color: var(--primary-color); --mdc-icon-size: 18px;
+                 -webkit-tap-highlight-color: transparent; transition: background-color 150ms; }
+    .head .pen::before { content: ""; position: absolute; inset: -8px; border-radius: 50%; }
+    .head .pen:hover { background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
+    .head .pen:active { background: color-mix(in srgb, var(--primary-color) 18%, transparent); }
+    .head .pen:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    .head .pen.done { width: auto; min-width: 56px; padding: 0 12px; border-radius: 14px;
+                      font: inherit; font-size: 13px; font-weight: 600;
+                      background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
+    .head .pen.done::before { inset: -8px -4px; border-radius: 18px; }
+    .head .pen.done:hover { background: color-mix(in srgb, var(--primary-color) 22%, transparent); }
+    .head .pen.done:active { background: color-mix(in srgb, var(--primary-color) 28%, transparent); }`;
 
-  function penRow(label, editing, onClick) {
-    const icon = document.createElement("ha-icon");
-    const btn = mk("button", { type: "button", className: "pen" }, icon);
-    const show = (on) => {
-      icon.setAttribute("icon", on ? "mdi:check" : "mdi:pencil");
-      btn.title = on ? "Done" : label;
-      btn.setAttribute("aria-label", btn.title);
-    };
-    show(editing);
-    btn.addEventListener("click", () => show(onClick()));
-    return mk("div", { className: "penrow" }, btn);
+  function syncEditPenButton(btn, editing, { editLabel = "Edit", doneLabel = "Done" } = {}) {
+    const on = Boolean(editing);
+    btn.classList.toggle("done", on);
+    if (on) {
+      btn.textContent = "Done";
+      btn.title = "Done";
+      btn.setAttribute("aria-label", doneLabel);
+    } else {
+      btn.replaceChildren(haIcon("mdi:pencil"));
+      btn.title = editLabel;
+      btn.setAttribute("aria-label", editLabel);
+    }
+    return btn;
+  }
+
+  function makeEditPenButton(editing, opts) {
+    return syncEditPenButton(mk("button", { type: "button", className: "pen" }), editing, opts);
   }
 
   function keepFocus(host, active, container, fn) {
@@ -860,14 +876,13 @@
           .hd.on { background: var(--tint, linear-gradient(115deg, color-mix(in srgb, rgb(var(--light-rgb)) 24%, transparent), transparent 85%)), var(--tt-card); }
           .hd.unavailable { opacity: 0.5; }
           .top { display: flex; align-items: center; gap: 10px; height: 46px; }
-          .back, .more-info { position: relative; flex: none; width: 36px; height: 36px; margin: 0 2px 0 0; border: 0; border-radius: 50%; cursor: pointer;
-                              background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08);
-                              display: grid; place-items: center; color: var(--primary-text-color); --mdc-icon-size: 20px;
-                              -webkit-tap-highlight-color: transparent; transition: background-color 150ms; }
-          .back::before, .more-info::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
-          .back:hover, .more-info:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.14); }
-          .back:active, .more-info:active { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.2); }
-          .more-info { margin: 0; }
+          .back { position: relative; flex: none; width: 36px; height: 36px; margin: 0 2px 0 0; border: 0; border-radius: 50%; cursor: pointer;
+                  background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08);
+                  display: grid; place-items: center; color: var(--primary-text-color); --mdc-icon-size: 20px;
+                  -webkit-tap-highlight-color: transparent; transition: background-color 150ms; }
+          .back::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+          .back:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.14); }
+          .back:active { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.2); }
           .room-ic { flex: none; --mdc-icon-size: 22px; color: var(--secondary-text-color); transition: color 180ms; }
           .hd.on .room-ic { color: color-mix(in srgb, rgb(var(--light-rgb)) 45%, var(--primary-text-color)); }
           .name { flex: 1; min-width: 0; font-size: 20px; font-weight: 600; line-height: 26px; letter-spacing: -0.01em;
@@ -889,7 +904,6 @@
             ${this._config.back ? `<button type="button" class="back" aria-label="Back"><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : ""}
             <ha-icon class="room-ic"></ha-icon>
             <div class="name"></div>
-            ${this._config.more_info ? `<button type="button" class="more-info" title="Light controls" aria-label="Light controls"><ha-icon icon="mdi:tune"></ha-icon></button>` : ""}
             <button type="button" class="sw-pill light"><span class="knob"></span></button>
           </div>
           <input type="range" min="1" max="100" step="1">
@@ -900,13 +914,6 @@
       const { light, slider } = this._el;
       $(".back")?.addEventListener("click", () => {
         this.dispatchEvent(new CustomEvent("scenic-zha-back", { bubbles: true, composed: true }));
-      });
-      $(".more-info")?.addEventListener("click", () => {
-        this.dispatchEvent(new CustomEvent("hass-more-info", {
-          bubbles: true,
-          composed: true,
-          detail: { entityId: this._config.entity },
-        }));
       });
       light.addEventListener("click", (ev) => { ev.stopPropagation(); this._toggle(); });
       this._wireSlider(slider);
@@ -1140,6 +1147,12 @@
         this._update();
         toast(errorText(err));
       });
+      const plugs = Array.isArray(this._config.plug_entities) ? this._config.plug_entities.filter(Boolean) : [];
+      if (plugs.length) {
+        Promise.resolve(
+          this._hass.callService("switch", nextOn ? "turn_on" : "turn_off", {}, { entity_id: plugs.length === 1 ? plugs[0] : plugs }),
+        ).catch((err) => toast(errorText(err)));
+      }
       this._update();
     }
 
@@ -1249,7 +1262,20 @@
         card.style.removeProperty("--slider-fill");
       }
 
-      this._paint({ entityState, useGroupCounts, unavailable, actualOn, pending, dragged, pct, shownOn, scene, rgb });
+      this._paint({
+        entityState,
+        useGroupCounts,
+        unavailable,
+        actualOn,
+        pending,
+        dragged,
+        pct,
+        shownOn,
+        scene,
+        rgb,
+        onCount: onMembers.length,
+        availCount: availableMembers.length,
+      });
     }
 
     _name() {
@@ -1310,8 +1336,9 @@
   }
 
   // A light (or, with `plug: true`, a plug) in the Lights and Accessories rows.
-  // It fills from the bottom to its brightness. The icon switches it, a tap
-  // opens its page, and an up or down drag sets the brightness.
+  // It fills from the bottom to its brightness. The central circular bubble
+  // switches it, tapping the metadata opens the Light Picker, and dragging up
+  // or down sets brightness.
   class ScenicZhaLightTile extends ScenicZhaLightBar {
     _activeScene() {
       return lampScene(this._config.entity);
@@ -1325,13 +1352,14 @@
       this._root.innerHTML = `
         <style>
           ${TACTILE_CSS}
-          ${SW_PILL_CSS}
           ${FOCUS_CSS}
           :host { display: block; height: 100%; --light-rgb: ${AMBER}; }
-          /* A Hue-style lamp card: centered icon/name above a pill toggle tray,
-             filling from the bottom to the dim level with drag-to-dim. */
-          .lt { position: relative; box-sizing: border-box; height: 100%; min-width: 0; padding: 0; overflow: hidden; isolation: isolate;
-                display: flex; flex-direction: column; align-items: stretch; cursor: pointer; border-radius: 16px;
+          /* Matches scene and remote cards: centered circular light bubble toggle above
+             single-line name & state, with unbroken full-card brightness fill. */
+          .lt { position: relative; box-sizing: border-box; height: 100%; min-width: 0; padding: 10px 8px 8px;
+                overflow: hidden; isolation: isolate; container-type: inline-size;
+                display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 6px;
+                text-align: center; cursor: pointer; border-radius: 16px;
                 background: var(--tt-card); box-shadow: var(--tt-rim), var(--tt-raise);
                 user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
                 touch-action: ${plug ? "auto" : "pan-x pan-y"}; transition: translate 80ms, box-shadow 120ms; }
@@ -1347,51 +1375,70 @@
           .lt.on:active:not(.adj):not(.unavailable):not(:has(.light:active)) { box-shadow: var(--tt-rim), var(--tt-sink); }
           .lt.adj .lv { transition: none; background: linear-gradient(rgb(var(--light-rgb)) 0 3px,
                   color-mix(in srgb, rgb(var(--light-rgb)) 40%, transparent) 3px); }
-          .top { flex: 1; min-height: 0; width: 100%; border: 0; background: none; font: inherit; color: inherit; cursor: inherit;
-                 display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-                 padding: 9px 8px 6px; text-align: center; border-radius: 16px 16px 0 0; }
-          .top:focus { outline: none; }
-          .top:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
-          .lamp-ic { flex: none; --mdc-icon-size: 24px; color: var(--secondary-text-color); transition: color 180ms; }
-          .lt.on .lamp-ic { color: color-mix(in srgb, rgb(var(--light-rgb)) 45%, var(--primary-text-color)); }
-          .name { max-width: 100%; font-size: 13px; font-weight: 500; line-height: 16px;
-                  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word;
-                  color: var(--primary-text-color); }
+          .bulb { position: relative; width: 56px; height: 56px; border-radius: 50%; flex: none;
+                  display: grid; place-items: center; --mdc-icon-size: 26px;
+                  border: 0; padding: 0; margin: 0; font: inherit;
+                  background: color-mix(in srgb, var(--primary-text-color) 7%, var(--tt-card));
+                  color: var(--secondary-text-color);
+                  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16), inset 0 0 0 1px color-mix(in srgb, var(--primary-text-color) 12%, transparent);
+                  -webkit-tap-highlight-color: transparent;
+                  transition: translate 80ms, scale 80ms, box-shadow 140ms, background 180ms, color 180ms; }
+          button.bulb { cursor: pointer; }
+          button.bulb:disabled { cursor: default; }
+          button.bulb:focus { outline: none; }
+          button.bulb:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+          button.bulb:active:not(:disabled) { translate: 0 1px; scale: 0.96; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.28); }
+          .lt.on .bulb {
+            background: radial-gradient(circle at 35% 30%, color-mix(in srgb, rgb(var(--light-rgb)) 42%, #fff), rgb(var(--light-rgb)) 72%);
+            color: var(--bulb-ink, #fff);
+            box-shadow: 0 4px 14px -2px color-mix(in srgb, rgb(var(--light-rgb)) 68%, transparent), inset 0 0 0 1px rgba(255, 255, 255, 0.32);
+          }
+          .lamp-ic { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; color: inherit; }
+          .meta { width: 100%; min-width: 0; border: 0; background: none; padding: 0; margin: 0;
+                  font: inherit; color: inherit; cursor: inherit; border-radius: 8px;
+                  display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; }
+          button.meta:focus { outline: none; }
+          button.meta:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+          .name { display: block; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+                  font-size: 13px; font-weight: 500; line-height: 16px; color: var(--primary-text-color); }
           .state { font-size: 11.5px; line-height: 14px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
           .lt.on .state { color: color-mix(in srgb, rgb(var(--light-rgb)) 30%, var(--primary-text-color)); }
-          .tray { flex: none; display: grid; place-items: center; padding: 6px 0 8px;
-                  border-top: 1px solid color-mix(in srgb, var(--primary-text-color) 10%, transparent);
-                  background: rgba(0, 0, 0, 0.04); }
-          .light { --pw: 46px; --ph: 26px; cursor: ${plug ? "inherit" : "pointer"}; }
-          .lt { container-type: inline-size; }
-          @container (max-width: 104px) { .name { font-size: 12px; line-height: 15px; } .state { font-size: 11px; } .light { --pw: 42px; --ph: 24px; } }
-          @media (prefers-reduced-motion: reduce) { .lt, .lv, .lamp-ic { transition: none !important; } }
-          :host([editing]) .lt { cursor: grab; box-shadow: var(--tt-rim); -webkit-touch-callout: none; }
+          @container (max-width: 108px) {
+            .bulb { width: 50px; height: 50px; }
+            .name { font-size: 12px; line-height: 15px; }
+            .state { font-size: 10.5px; }
+          }
+          @media (prefers-reduced-motion: reduce) { .lt, .lv, .bulb { transition: none !important; } }
+          :host([editing]) .lt { cursor: grab; box-shadow: var(--tt-rim); -webkit-touch-callout: none; padding-bottom: 30px; }
           :host([editing]) .lt:active { translate: none; box-shadow: var(--tt-rim); }
-          :host([editing]) .top { padding-bottom: 30px; }
-          :host([editing]) .state, :host([editing]) .tray { display: none; }
+          :host([editing]) .state { display: none; }
           :host(.dragging) .lt { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
         </style>
         <div class="lt"${plug ? ` role="button" tabindex="0"` : ""}>
           <span class="lv"></span>
           ${plug
-            ? `<div class="top"><ha-icon class="lamp-ic"></ha-icon><div class="name"></div><div class="state"></div></div>`
-            : `<button type="button" class="top"><ha-icon class="lamp-ic"></ha-icon><div class="name"></div><div class="state"></div></button>`}
-          <div class="tray">${plug
-            ? `<div class="sw-pill light" aria-hidden="true"><span class="knob"></span></div>`
-            : `<button type="button" class="sw-pill light"><span class="knob"></span></button>`}</div>
+            ? `<span class="bulb light" aria-hidden="true"><ha-icon class="lamp-ic"></ha-icon></span>
+               <div class="meta"><span class="name"></span><span class="state"></span></div>`
+            : `<button type="button" class="bulb light"><ha-icon class="lamp-ic"></ha-icon></button>
+               <button type="button" class="meta"><span class="name"></span><span class="state"></span></button>`}
           <slot></slot>
         </div>`;
       const $ = (sel) => this._root.querySelector(sel);
-      this._el = { card: $(".lt"), open: $(".top"), light: $(".light"), icon: $(".lamp-ic"), name: $(".name"), state: $(".state") };
+      this._el = { card: $(".lt"), open: $(".meta"), light: $(".light"), icon: $(".lamp-ic"), name: $(".name"), state: $(".state") };
       const { card, open, light } = this._el;
       if (plug) {
-        onActivate(card, () => { if (!this.hasAttribute("editing")) this._toggle(); });
+        onActivate(card, () => {
+          if (!this.hasAttribute("editing") && !card.classList.contains("unavailable")) this._toggle();
+        });
         return;
       }
-      light.addEventListener("click", (ev) => { ev.stopPropagation(); this._toggle(); });
+      light.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (this.hasAttribute("editing") || card.classList.contains("unavailable")) return;
+        this._toggle();
+      });
       const openLight = () => {
-        if (card.classList.contains("unavailable")) return;
+        if (this.hasAttribute("editing")) return;
         this.dispatchEvent(new CustomEvent("scenic-zha-open-light", { bubbles: true, composed: true, detail: { entity_id: this._config.entity } }));
       };
       open.addEventListener("click", (ev) => { ev.stopPropagation(); openLight(); });
@@ -1427,8 +1474,8 @@
       };
       card.addEventListener("pointerdown", (ev) => {
         const id = this._config.entity;
-        if (this._drag || ev.button !== 0 || ev.target.closest(".light") || card.classList.contains("unavailable")
-          || !this._memberDimmable(id, this._hass?.states[id])) return;
+        if (this._drag || this.hasAttribute("editing") || ev.button !== 0 || ev.target.closest(".light")
+          || card.classList.contains("unavailable") || !this._memberDimmable(id, this._hass?.states[id])) return;
         const d = {
           id: ev.pointerId,
           touch: ev.pointerType === "touch",
@@ -1499,12 +1546,15 @@
       const dimmable = !this._config.plug && this._memberDimmable(this._config.entity, entityState);
       const level = dimmable ? dragged ?? pct : 0;
       card.classList.toggle("dim", dimmable);
+      card.style.setProperty("--bulb-ink", inkFor(s.rgb));
       icon.setAttribute("icon", this._icon(s));
       name.textContent = this._name();
       if (this._config.plug) {
         card.setAttribute("aria-pressed", String(shownOn));
+        card.setAttribute("aria-disabled", String(unavailable));
         card.setAttribute("aria-label", `Toggle ${name.textContent}`);
       } else {
+        light.disabled = unavailable;
         light.setAttribute("aria-pressed", String(shownOn));
         light.setAttribute("aria-label", `Toggle ${name.textContent}`);
         open?.setAttribute("aria-label", `Open ${name.textContent}`);
@@ -1659,13 +1709,11 @@
           .run.dyn .pp { display: grid; }
           :host([editing]) .t { cursor: grab; box-shadow: var(--tt-rim), var(--tt-raise); -webkit-touch-callout: none; }
           :host([editing]) .t-main { gap: 6px; padding-top: 10px; }
-          :host([editing]) .med { width: 42px; height: 42px; margin-top: -2px; }
           :host([editing]) .name { display: block; white-space: nowrap; text-overflow: ellipsis; }
           :host([editing]) .pp, :host([editing]) .now { display: none !important; }
           :host(.dragging) .t { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
           @container (max-width: 108px) {
             .med { width: 50px; height: 50px; }
-            :host([editing]) .med { width: 38px; height: 38px; }
             .name { font-size: 12px; line-height: 15px; }
             .now { font-size: 10.5px; }
           }
@@ -1940,13 +1988,17 @@
   // ---- Shared settings -----------------------------------------------------
 
   // Shared across every dashboard via `scenic_zha/subscribe`:
-  //   layouts:     { "<zone_id>": { order: [...] } }
-  //   smart_slots: { "<zone_id>": { "<smart_key>": { slot_key, slot_label, rgb_colors } } }
-  //   zone_scenes: { "<zone_id>": [ { key, kind, name, icon, ... }, ... ] }
-  //   automations:            [ { entity_id, helpers: [...], config_id? }, ... ]
-  //   room_automations:       [ { entity_id, zone_ids: [...], light_entity_ids: [...], helpers: [...], config_id? }, ... ]
-  //   zone_accessory_orders:  { "<zone_id>": [entity_id, ...] }
+  //   layouts:                { "<zone_id>": { order: [...] } }
+  //   room_order:             [ "<zone_id>", ... ]
+  //   smart_slots:            { "<zone_id>": { "<smart_key>": { slot_key, slot_label, rgb_colors } } }
+  //   zone_scenes:            { "<zone_id>": [ { key, kind, name, icon, ... }, ... ] }
+  //   lamp_scenes:            { "<entity_id>": { ... } }
+  //   lamp_effects:           { "<entity_id>": string | { base, ... } }
+  //   switches:               [ { entity_id, name, kind, zone_ids: [...], scenes: [...], config_id? }, ... ]
+  //   room_automations:       [ { entity_id, helpers: [...], zone_ids: [...], config_id? }, ... ]
   //   zone_automation_orders: { "<zone_id>": [entity_id, ...] }
+  //   zone_accessory_orders:  { "<zone_id>": [entity_id, ...] }
+  //   config_revision:        number
   const shared = { data: null, cards: new Set(), listeners: new Set(), connection: null, onReady: null, unsub: null, generation: 0, retry: null };
 
   function notifySharedCards() {
@@ -2125,8 +2177,6 @@
     return {
       cw,
       rh: Math.round(Math.max(116, Math.min(138, cw * 1.14))),
-      lightRh: Math.round(Math.max(134, Math.min(156, cw * 1.24))),
-      compactRh: Math.round(Math.max(104, Math.min(120, cw * 0.96))),
     };
   }
 
@@ -2176,14 +2226,6 @@
     .handle svg { display: block; width: 16px; height: 16px; }
     .strip > .dragging .handle { cursor: grabbing; }
     .strip { -webkit-tap-highlight-color: transparent; }
-    /* Add: an empty slot, set into the page where a new button would go. */
-    .add { display: grid; place-items: center; align-content: center; gap: 4px; padding: 0; font: inherit; font-size: 13px; font-weight: 500;
-           --mdc-icon-size: 28px; cursor: pointer; border-radius: 16px; color: var(--secondary-text-color);
-           background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.03);
-           border: 1.5px dashed color-mix(in srgb, var(--primary-text-color) 26%, transparent);
-           box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.08); transition: translate 80ms, box-shadow 120ms; }
-    .add:hover { color: var(--primary-color); border-color: var(--primary-color); }
-    .add:active { translate: 0 1px; box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.16); }
     ${SNAV_CSS}`;
 
   // Desktop-only left/right arrows mounted in a section header slot for an overflowing strip.
@@ -2258,18 +2300,16 @@
       this.grid = mk("div", { className: "strip" });
       freeScroll(this.grid, { skip: () => this.editing });
       this.grid.addEventListener("scroll", () => this._memo?.map.set(this._memo.key, this.grid.scrollLeft));
-      this.add = mk("button", { type: "button", className: "add" }, haIcon("mdi:plus"), mk("span", { textContent: "Add scene" }));
-      onActivate(this.add, () => addSceneSheet(this.holder._hass, { zone_id: this.zoneId, name: this.roomName }));
       this.sorter = sortable(
         this.grid,
-        () => [...this.grid.querySelectorAll(":scope > :not(.add)")],
+        () => [...this.grid.children],
         () => this.editing,
         (order) => setScenes(this.holder._hass, this.zoneId, { order }),
         { autoScroll: true, onDrop: () => { if (this._last) this.sync(...this._last); } },
       );
     }
 
-    // Manage: each tile gets its controls and drag grip, and a "+" tile ends the strip.
+    // Manage: each tile gets its edit/remove controls and drag grip.
     setEditing(on) {
       this.editing = on;
       this.grid.toggleAttribute("managing", on);
@@ -2289,7 +2329,10 @@
         control("pen", "pencil-outline", editSceneLabel(scene), () => {
           const hass = this.holder._hass;
           if (!hass) return;
-          openSceneEditor(hass, { zone_id: this.zoneId, name: this.roomName }, { scene });
+          openSceneEditor(hass, { zone_id: this.zoneId, name: this.roomName }, {
+            scene,
+            onSheet: (sheet) => this.holder._trackSheet?.(sheet),
+          });
         }),
         control("rm", "close", `${saved ? "Delete" : "Remove"} ${scene.name}`, async () => {
           const hass = this.holder._hass;
@@ -2357,7 +2400,6 @@
         }
       }
       const shown = order.map((id) => cards.get(id));
-      if (this.editing) shown.push(this.add);
       if (shown.length !== this.count || shown.some((el, i) => el !== this.grid.children[i])) {
         this.grid.replaceChildren(...shown);
       }
@@ -2496,7 +2538,14 @@
     return ok ? Number(raw) : null;
   }
 
-  const overviewAutomations = () => (Array.isArray(shared.data?.automations) ? shared.data.automations : []);
+  function roomAutomationsFor(zoneId) {
+    const zid = String(zoneId);
+    const all = Array.isArray(shared.data?.room_automations) ? shared.data.room_automations : [];
+    const matched = all.filter((a) => (a.zone_ids ?? []).map(String).includes(zid));
+    return applyEntityOrder(matched, shared.data?.zone_automation_orders?.[zid], (a) => a.entity_id);
+  }
+
+  const openRoutineSheets = new Set();
 
   // A tap on a routine's icon shows at once: the expected state is held until
   // Home Assistant reports it or PENDING_MS passes.
@@ -2566,14 +2615,15 @@
     }
 
     disconnectedCallback() {
+      openRoutineSheets.delete(this);
       unwatchShared(this);
       for (const node of this._nodes?.values() ?? []) this._cleanupControlNode(node);
     }
 
     _item() {
       const id = this._config.entity_id;
-      return overviewAutomations().find((a) => a.entity_id === id)
-        || (shared.data?.room_automations ?? []).find((a) => a.entity_id === id);
+      return (Array.isArray(shared.data?.room_automations) ? shared.data.room_automations : [])
+        .find((a) => a.entity_id === id);
     }
 
     // Rows below the name: the helpers found in the automation or script.
@@ -2586,6 +2636,10 @@
     }
 
     _sharedChanged() {
+      if (this._config?.sheet && shared.data && !this._item()) {
+        this.dispatchEvent(new CustomEvent("scenic-zha-close", { bubbles: true, composed: true }));
+        return;
+      }
       this._watchIds = null;
       this._seen = null;
       this._update();
@@ -2593,14 +2647,15 @@
 
     _render() {
       const id = this._config.entity_id;
-      const sheet = Boolean(this._config.sheet);
-      const isAutomation = entityDomain(id) === "automation";
+      const inSheet = Boolean(this._config?.sheet);
+      this.toggleAttribute("sheet", inSheet);
       this._nodes = new Map();
       this._root.innerHTML = `
         <style>
           ${CIRCLE_CSS}
           ${FOCUS_CSS}
-          :host { display: block; padding: ${sheet ? "4px 24px 8px" : "0 var(--scenic-zha-pad, 16px) 32px"}; }
+          :host { display: block; padding: 0 var(--scenic-zha-pad, 16px) 32px; }
+          :host([sheet]) { padding: 4px 20px calc(24px + var(--safe-area-inset-bottom, 0px)); }
           [hidden] { display: none !important; }
           .top { display: flex; align-items: center; gap: 12px; height: 56px; }
           .ib { flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; cursor: pointer;
@@ -2608,14 +2663,14 @@
                 -webkit-tap-highlight-color: transparent; transition: background-color 150ms; }
           .ib:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
           .ib:active { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12); }
-          .back { margin: 0 -4px 0 -10px; }
           .pen { margin-right: -10px; color: var(--secondary-text-color); }
+          :host([sheet]) .pen { margin-right: -4px; }
+          .close { margin-right: -10px; }
           .disc { width: 40px; height: 40px; cursor: pointer; }
-          .disc.inert { cursor: default; }
           .disc.on { background: color-mix(in srgb, var(--primary-color) 22%, transparent); color: var(--primary-color); }
           .name { flex: 1; min-width: 0; font-size: 22px; font-weight: 500; line-height: 28px; letter-spacing: -0.01em; color: var(--primary-text-color);
                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-          .rows { margin-top: ${sheet ? "0" : "16px"}; border-radius: var(--ha-card-border-radius, 12px); border: 1px solid var(--divider-color);
+          .rows { margin-top: 16px; border-radius: var(--ha-card-border-radius, 12px); border: 1px solid var(--divider-color);
                   background: var(--ha-card-background, var(--card-background-color, #fff)); }
           .row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 16px; font-size: 14px;
                  color: var(--primary-text-color); }
@@ -2642,48 +2697,36 @@
           .ctrl-val, .ctrl-unit { font-size: 12px; color: var(--secondary-text-color); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
           .ctrl-missing { font-size: 12px; color: var(--secondary-text-color); font-style: italic; }
         </style>
-        ${sheet ? "" : `<div class="top">
-          ${this._config.back ? `<button class="ib back" aria-label="Back"><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : ""}
+        <div class="top">
           <button type="button" class="circle disc"><ha-icon></ha-icon></button>
           <div class="name"></div>
-          <button class="ib pen" title="Edit in Home Assistant" aria-label="Edit in Home Assistant"><ha-icon icon="mdi:pencil"></ha-icon></button>
-        </div>`}
+          <button type="button" class="ib pen" title="Edit in Home Assistant" aria-label="Edit in Home Assistant"><ha-icon icon="mdi:pencil"></ha-icon></button>
+          ${inSheet ? `<button type="button" class="ib close" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}
+        </div>
         <div class="rows">
-          ${sheet && isAutomation ? `<div class="row enabled"><span class="lb">Enabled</span><div class="ctrl-widget"></div></div>` : ""}
           <div class="row last"><span class="lb">Last ran</span><span class="val"></span></div>
         </div>`;
       const $ = (sel) => this._root.querySelector(sel);
-      let enabledRow = null;
-      let enabledToggle = null;
-      if (sheet && isAutomation) {
-        enabledRow = $(".enabled");
-        enabledToggle = this._makeSwitch();
-        enabledToggle.setAttribute("aria-label", "Enabled");
-        enabledToggle.addEventListener("change", () => {
-          if (this._hass && Boolean(enabledToggle.checked) !== routineOn(id, this._hass?.states?.[id])) {
-            toggleRoutine(this._hass, id);
-          }
-        });
-        enabledRow.querySelector(".ctrl-widget").append(enabledToggle);
-      }
       this._el = {
         disc: $(".disc"), icon: $(".disc ha-icon"), name: $(".name"), pen: $(".pen"), rows: $(".rows"),
-        last: $(".last"), enabledRow, enabledToggle,
+        last: $(".last"),
       };
-      if (!sheet) {
-        $(".back")?.addEventListener("click", () => {
-          this.dispatchEvent(new CustomEvent("scenic-zha-back", { bubbles: true, composed: true }));
-        });
-        if (entityDomain(id) === "script") {
-          this._el.disc.addEventListener("click", (ev) => { ev.stopPropagation(); runRoutine(this._hass, id); });
-        } else {
-          this._el.disc.addEventListener("click", (ev) => { ev.stopPropagation(); toggleRoutine(this._hass, id); });
-        }
-        this._el.pen.addEventListener("click", () => {
-          const configId = this._item()?.config_id;
-          if (configId) openHaEditor(entityDomain(id), configId);
-        });
+      $(".close")?.addEventListener("click", () => {
+        this.dispatchEvent(new CustomEvent("scenic-zha-close", { bubbles: true, composed: true }));
+      });
+      if (entityDomain(id) === "script") {
+        this._el.disc.addEventListener("click", (ev) => { ev.stopPropagation(); runRoutine(this._hass, id); });
+      } else {
+        this._el.disc.addEventListener("click", (ev) => { ev.stopPropagation(); toggleRoutine(this._hass, id); });
       }
+      this._el.pen.addEventListener("click", () => {
+        const configId = this._item()?.config_id;
+        if (!configId) return;
+        if (inSheet) {
+          this.dispatchEvent(new CustomEvent("scenic-zha-close", { bubbles: true, composed: true }));
+        }
+        openHaEditor(entityDomain(id), configId);
+      });
     }
 
     _update() {
@@ -2692,26 +2735,19 @@
       const st = this._hass?.states?.[id];
       const item = this._item();
       const admin = Boolean(this._hass?.user?.is_admin);
-      const { disc, icon, name, pen, rows, last, enabledRow, enabledToggle } = this._el;
-      if (!this._config.sheet) {
-        const label = st?.attributes?.friendly_name || id;
-        const on = routineOn(id, st);
-        icon.setAttribute("icon", automationIcon(id, st));
-        name.textContent = label;
-        disc.classList.toggle("on", on);
-        if (entityDomain(id) === "script") {
-          disc.setAttribute("aria-label", `Run ${label}`);
-        } else {
-          disc.setAttribute("aria-label", `Toggle ${label}`);
-          disc.setAttribute("aria-pressed", String(on));
-        }
-        pen.hidden = !(admin && item?.config_id);
+      const { disc, icon, name, pen, rows, last } = this._el;
+      const label = st?.attributes?.friendly_name || id;
+      const on = routineOn(id, st);
+      icon.setAttribute("icon", automationIcon(id, st));
+      name.textContent = label;
+      disc.classList.toggle("on", on);
+      if (entityDomain(id) === "script") {
+        disc.setAttribute("aria-label", `Run ${label}`);
+      } else {
+        disc.setAttribute("aria-label", `Toggle ${label}`);
+        disc.setAttribute("aria-pressed", String(on));
       }
-      if (enabledToggle) {
-        enabledToggle.checked = routineOn(id, st);
-        enabledToggle.disabled = !st || st.state === "unavailable" || st.state === "unknown";
-        enabledRow.classList.toggle("unavailable", enabledToggle.disabled);
-      }
+      pen.hidden = !(admin && item?.config_id);
       last.querySelector(".val").textContent = formatLastTriggered(st?.attributes?.last_triggered);
       const rowIds = this._rowIds();
       for (const [ctrlId, node] of this._nodes) {
@@ -2726,7 +2762,6 @@
         this._updateControlRow(node, ctrlId);
       }
       const want = [
-        ...(enabledRow ? [enabledRow] : []),
         ...rowIds.map((ctrlId) => this._nodes.get(ctrlId).row),
         last,
       ];
@@ -3611,10 +3646,11 @@
       head.append(slot);
       const strip = mk("div", { className: "gstrip" }, ...cards);
       strip.style.setProperty("--grows", gallerySectionRows(cards.length));
-      freeScroll(strip);
-      attachScrollButtons(strip, slot, title);
-      wrap.append(strip);
-      return { wrap, strip };
+      const scroller = mk("div", { className: "gstrip-scroll" }, strip);
+      freeScroll(scroller);
+      attachScrollButtons(scroller, slot, title);
+      wrap.append(scroller);
+      return { wrap, strip: scroller };
     }
     wrap.append(mk("div", { className: "grid-2" }, ...cards));
     return { wrap, strip: null };
@@ -3644,12 +3680,84 @@
   // The library scenes a room offers now (saved scenes belong to the room and aren't part of the list sent).
   const roomSceneKeys = (zoneId) => (shared.data?.zone_scenes?.[zoneId] ?? []).filter((s) => s.kind !== "saved").map((s) => s.key);
 
+  const FALLBACK_TRIO = [
+    "linear-gradient(135deg, #c9b6f0, #7a6bc4)",
+    "linear-gradient(135deg, #f3c4b2, #a86c6d)",
+    "linear-gradient(135deg, #f5e29f, #4c9da8)",
+  ];
+
+  function syncTrioDiscs(trioEl, scenes) {
+    if (!trioEl) return;
+    const urls = [];
+    for (const s of scenes || []) {
+      if (s?.kind !== "palette") continue;
+      const url = sceneImageUrl(s);
+      if (url && !urls.includes(url)) {
+        urls.push(url);
+        if (urls.length >= 3) break;
+      }
+    }
+    while (trioEl.children.length < 3) {
+      const disc = mk("span", { className: "disc" });
+      disc.style.background = FALLBACK_TRIO[trioEl.children.length];
+      trioEl.append(disc);
+    }
+    for (let i = 0; i < 3; i++) {
+      const disc = trioEl.children[i];
+      const url = urls[i] || "";
+      if (disc._url === url) continue;
+      disc._url = url;
+      disc.replaceChildren();
+      if (url) {
+        const img = mk("img", { alt: "", loading: "lazy", decoding: "async", src: url });
+        img.addEventListener("error", () => img.remove());
+        disc.append(img);
+      }
+    }
+  }
+
+  function smartCardSlotStops(scene, sceneByKey) {
+    if (!scene || scene.kind !== "smart" || !Array.isArray(scene.slots) || scene.slots.length < 2 || !sceneByKey) {
+      return [];
+    }
+    const lookup = (key) => (sceneByKey instanceof Map ? sceneByKey.get(key) : sceneByKey?.[key]) || null;
+    const slotOrder = (slot) => {
+      const rawH = slot.kind === "time"
+        ? slot.hour + slot.minute / 60
+        : (slot.kind === "sunrise" ? 6 : 18.5) + (slot.offset_minutes || 0) / 60;
+      const modH = ((rawH % 24) + 24) % 24;
+      return modH < 5 ? modH + 24 : modH;
+    };
+    const sorted = scene.slots
+      .map((raw, idx) => ({ slot: normalizeSmartSlot(raw), idx }))
+      .sort((a, b) => slotOrder(a.slot) - slotOrder(b.slot) || a.idx - b.idx)
+      .map((entry) => entry.slot);
+    const sampled = sorted.length <= 4
+      ? sorted
+      : [0, 1, 2, 3].map((i) => sorted[Math.round((i * (sorted.length - 1)) / 3)]);
+    const stops = [];
+    for (const slot of sampled) {
+      const target = lookup(slot.scene_key);
+      if (!target) continue;
+      const rawColours = sceneColours(target, null);
+      const colours = Array.isArray(rawColours)
+        ? rawColours.filter((c) => Array.isArray(c) && c.length >= 3)
+        : [];
+      if (!colours.length) continue;
+      stops.push({ colours, bri: sceneBri(target) });
+    }
+    return stops.length >= 2 ? stops : [];
+  }
+
   // Three-view Hue-style Add scene flow: "hub" ("Add a scene"), "gallery" ("Scene gallery"
   // with categorized 1-or-2-row horizontal carousels), and "effects" (dedicated Effects picker).
   function addSceneSheet(hass, room, initialState = {}) {
     const zid = String(room.zone_id);
     const initial = new Set((shared.data?.zone_scenes?.[zid] ?? []).map((s) => s.key));
     let { view = "hub", chip = "all", subChip = "all", effectChip = "all", query = "", searchOpen = false } = initialState;
+    const { onSheet = null } = initialState;
+    const rootView = initialState.rootView || view;
+    let fxFrom = initialState.fxFrom || rootView;
     if (String(query).trim()) searchOpen = true;
 
     const body = document.createElement("div");
@@ -3672,7 +3780,7 @@
         .hero { padding: 4px 24px 12px; }
         .hero-title { margin: 0; font-size: 26px; font-weight: 700; line-height: 32px; letter-spacing: -0.02em; color: var(--primary-text-color); }
         .hero-sub { margin: 6px 0 0; font-size: 14px; line-height: 20px; color: var(--secondary-text-color); }
-        .hub-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 6px 24px 24px; }
+        .hub-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 6px 24px calc(24px + var(--safe-area-inset-bottom, 0px)); }
         .hub-card { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; gap: 14px;
                     min-height: 112px; padding: 16px; border-radius: 16px; text-align: left; cursor: pointer;
                     font: inherit; font-size: 14px; font-weight: 600; line-height: 18px; color: var(--primary-text-color);
@@ -3697,21 +3805,26 @@
                    color: var(--primary-text-color); background: var(--hub-bg); border: 1px solid var(--divider-color); }
         @media (pointer: coarse) { .q input { font-size: 16px; } }
         .q input:focus { outline: none; border-color: var(--primary-color); }
-        .chips { display: flex; gap: 8px; padding: 0 24px 10px; overflow-x: auto; scrollbar-width: none; }
+        .chips { display: flex; gap: 8px; padding: 0 24px 10px; overflow-x: auto; scrollbar-width: none;
+                 touch-action: pan-x pan-y; -webkit-overflow-scrolling: touch; }
         .chips::-webkit-scrollbar { display: none; }
+        .chips::after { content: ""; flex: none; width: 16px; }
         .subchips { padding-top: 0; }
         .subchips .chip { min-height: 30px; padding: 4px 12px; font-size: 13px; }
+        .chip-fx { display: inline-flex; align-items: center; gap: 5px; --mdc-icon-size: 16px; }
         ${CHIP_CSS}
-        .gal { padding: 2px 24px 24px; }
+        .gal { padding: 2px 24px calc(24px + var(--safe-area-inset-bottom, 0px)); }
         .sec { margin-top: 16px; }
         .sec:first-child { margin-top: 4px; }
         .sec-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; min-height: 26px; }
         .sec-head h3 { flex: 1; margin: 0; font-size: 12px; font-weight: 600; line-height: 18px; letter-spacing: 0.08em;
                        text-transform: uppercase; color: var(--secondary-text-color); }
-        .gstrip { display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--grows, 1), auto);
-                  grid-auto-columns: clamp(148px, 41%, 192px); gap: 10px; overflow-x: auto; overflow-y: hidden;
-                  padding: 2px 24px 8px; margin: 0 -24px; scrollbar-width: none; overscroll-behavior-x: contain; }
-        .gstrip::-webkit-scrollbar { display: none; }
+        .gstrip-scroll { overflow-x: auto; overflow-y: hidden; margin: 0 -24px; scrollbar-width: none;
+                         overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y; }
+        .gstrip-scroll::-webkit-scrollbar { display: none; }
+        .gstrip { display: inline-grid; grid-auto-flow: column; grid-template-rows: repeat(var(--grows, 1), auto);
+                  grid-auto-columns: var(--gcw, 178px); gap: 10px; padding: 2px 24px 8px; box-sizing: border-box; }
+        @media (max-width: 600px) { .gstrip { --gcw: 154px; } }
         .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
         .row { position: relative; display: block; width: 100%; aspect-ratio: 16 / 10; padding: 0; border: 0; border-radius: 14px;
                overflow: hidden; text-align: left; cursor: pointer; font: inherit;
@@ -3721,12 +3834,22 @@
         .row:hover { box-shadow: inset 0 0 0 1.5px var(--primary-color), 0 4px 12px rgba(0, 0, 0, 0.22); }
         .row:active { scale: 0.98; }
         .sw-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+        .smart-strips { position: absolute; inset: 0 -14%; display: flex; transform: skewX(-14deg); pointer-events: none; }
+        .smart-strips > span { flex: 1; min-width: 0; }
+        .smart-strips > span + span { border-left: 1.5px solid rgba(255, 255, 255, 0.3); }
         .card-scrim { display: none; position: absolute; inset: 0; pointer-events: none;
                       background: linear-gradient(180deg, rgba(0, 0, 0, 0.04) 0%, rgba(0, 0, 0, 0.18) 52%, rgba(0, 0, 0, 0.72) 100%); }
         .row.has-photo .card-scrim { display: block; }
-        .card-ic { position: absolute; right: -10px; bottom: -14px; --mdc-icon-size: 72px; color: var(--ink); opacity: 0.18;
-                   rotate: -12deg; pointer-events: none; }
-        .row.has-photo .card-ic { display: none; }
+        .row.has-strips { background: var(--ha-card-background, var(--card-background-color, #fff)); }
+        .row.has-strips .card-scrim { display: block; background: linear-gradient(180deg, transparent 48%, rgba(0, 0, 0, 0.50) 100%); }
+        .card-med { position: absolute; left: 50%; top: calc(50% - 7px); translate: -50% -50%; width: 42px; height: 42px;
+                    border-radius: 50%; display: grid; place-items: center; pointer-events: none;
+                    background: radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.28), color-mix(in srgb, var(--ink) 7%, rgba(255, 255, 255, 0.12)) 72%);
+                    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 15%, rgba(255, 255, 255, 0.28)), 0 2px 8px rgba(0, 0, 0, 0.10); }
+        .card-ic { --mdc-icon-size: 22px; width: 22px; height: 22px; color: var(--ink); opacity: 0.92; }
+        .row.has-photo .card-med { display: none; }
+        .row.has-strips .card-med { --ink: #fff; background: rgba(0, 0, 0, 0.36); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+                                    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24), 0 2px 8px rgba(0, 0, 0, 0.18); }
         .badge-24h { position: absolute; top: 8px; left: 8px; padding: 2px 7px; border-radius: 999px;
                      font-size: 10px; font-weight: 700; letter-spacing: 0.04em; line-height: 14px;
                      color: #fff; background: rgba(0, 0, 0, 0.45); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
@@ -3735,7 +3858,7 @@
         .fx-dot { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55), 0 1px 2px rgba(0, 0, 0, 0.35); }
         .lbl { position: absolute; left: 10px; right: 10px; bottom: 8px; font-size: 13px; font-weight: 500; line-height: 16px;
                overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
-        .row.has-photo .lbl { color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.72); }
+        .row.has-photo .lbl, .row.has-strips .lbl { color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.72); }
         .empty { padding: 18px 0; font-size: 14px; color: var(--secondary-text-color); }
         .fx-new { margin-top: 18px; }
         .hub-card.wide-btn { width: 100%; min-height: 60px; flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; padding: 14px 16px; }
@@ -3819,19 +3942,23 @@
       galRo?.disconnect();
     });
 
-    const FALLBACK_TRIO = [
-      "linear-gradient(135deg, #c9b6f0, #7a6bc4)",
-      "linear-gradient(135deg, #f3c4b2, #a86c6d)",
-      "linear-gradient(135deg, #f5e29f, #4c9da8)",
-    ];
+    const buildSceneByKey = () => {
+      const map = new Map();
+      for (const sc of [...(scenes || []), ...(shared.data?.zone_scenes?.[zid] || [])]) {
+        if (sc?.key) map.set(sc.key, sc);
+      }
+      return map;
+    };
 
     const openNewEditor = (kind, backState) => {
+      const nextBack = { rootView, ...backState, onSheet };
       sheet.close();
       openSceneEditor(hass, room, {
         kind,
         mode: "new",
         library: libRes,
-        back: () => addSceneSheet(hass, room, backState),
+        onSheet,
+        back: () => addSceneSheet(hass, room, nextBack),
       });
     };
 
@@ -3844,40 +3971,29 @@
     const renderHub = () => {
       const available = scenes ? groupLibraryScenes(scenes, initial) : [];
       const trio = mk("div", { className: "trio" });
-      const photoScenes = available.filter((s) => s.kind === "palette" && sceneImageUrl(s)).slice(0, 3);
-      for (let i = 0; i < 3; i++) {
-        const disc = mk("span", { className: "disc" });
-        disc.style.background = FALLBACK_TRIO[i];
-        const url = photoScenes[i] ? sceneImageUrl(photoScenes[i]) : null;
-        if (url) {
-          const img = mk("img", { alt: "", loading: "lazy", decoding: "async", src: url });
-          img.addEventListener("error", () => img.remove());
-          disc.append(img);
-        }
-        trio.append(disc);
-      }
+      syncTrioDiscs(trio, available);
 
       const fxBadge = mk("span", { className: "fx-badge" }, haIcon("mdi:shimmer"));
       const galleryCard = makeHubCard("Scene gallery", trio, () => setView("gallery", { moveFocus: true }));
       galleryCard.dataset.hub = "gallery";
-      const effectsCard = makeHubCard("Effects", fxBadge, () => setView("effects", { moveFocus: true }));
+      const effectsCard = makeHubCard("Effects", fxBadge, () => { fxFrom = "hub"; setView("effects", { moveFocus: true }); });
       effectsCard.dataset.hub = "effects";
 
       hubGrid.replaceChildren(
         galleryCard,
         effectsCard,
-        makeHubCard("New dynamic", haIcon("mdi:animation-outline"), () => openNewEditor("dynamic", { view: "hub", libRes })),
-        makeHubCard("New static", haIcon("mdi:pencil"), () => openNewEditor("static", { view: "hub", libRes })),
-        makeHubCard("New effect", haIcon("mdi:auto-fix"), () => openNewEditor("effect", { view: "hub", libRes })),
-        makeHubCard("New 24hr", haIcon("mdi:sun-clock"), () => openNewEditor("smart", { view: "hub", libRes })),
-        makeHubCard("Save current lights", haIcon("mdi:camera-outline"), () => openNewEditor("saved", { view: "hub", libRes })),
+        makeHubCard("New dynamic", haIcon("mdi:animation-outline"), () => openNewEditor("dynamic", { view: "hub", rootView, libRes })),
+        makeHubCard("New static", haIcon("mdi:pencil"), () => openNewEditor("static", { view: "hub", rootView, libRes })),
+        makeHubCard("New effect", haIcon("mdi:auto-fix"), () => openNewEditor("effect", { view: "hub", rootView, libRes })),
+        makeHubCard("New 24hr", haIcon("mdi:sun-clock"), () => openNewEditor("smart", { view: "hub", rootView, libRes })),
+        makeHubCard("Save current lights", haIcon("mdi:camera-outline"), () => openNewEditor("saved", { view: "hub", rootView, libRes })),
       );
     };
 
-    const makeSceneCard = (scene, { backState, showPresets = false } = {}) => {
+    const makeSceneCard = (scene, { backState, showPresets = false, sceneByKey = null } = {}) => {
       const row = mk("button", { type: "button", className: "row" });
       row.dataset.key = scene.key;
-      row.innerHTML = `<span class="card-scrim"></span><ha-icon class="card-ic"></ha-icon><span class="lbl"></span>`;
+      row.innerHTML = `<span class="card-scrim"></span><span class="card-med"><ha-icon class="card-ic"></ha-icon></span><span class="lbl"></span>`;
       row.querySelector(".card-ic").setAttribute("icon", scene.icon || "mdi:palette");
       const imgUrl = sceneImageUrl(scene);
       if (imgUrl) {
@@ -3885,6 +4001,17 @@
         row.classList.add("has-photo");
         img.addEventListener("error", () => { img.remove(); row.classList.remove("has-photo"); });
         row.prepend(img);
+      } else if (scene.kind === "smart" && sceneByKey) {
+        const stops = smartCardSlotStops(scene, sceneByKey);
+        if (stops.length >= 2) {
+          row.classList.add("has-strips");
+          const strips = mk("span", { className: "smart-strips" }, ...stops.map((stop) => {
+            const pane = mk("span");
+            pane.style.background = `${sceneLook(stop.colours, { bri: stop.bri })["--wash"]}, var(--ha-card-background, var(--card-background-color, #fff))`;
+            return pane;
+          }));
+          row.prepend(strips);
+        }
       }
       if (scene.kind === "smart") row.append(mk("span", { className: "badge-24h", textContent: "24H" }));
       if (showPresets && Array.isArray(scene.presets) && scene.presets.length > 1) {
@@ -3899,12 +4026,13 @@
         row.style.setProperty(name, value);
       }
       row.addEventListener("click", () => {
-        const savedState = backState();
+        const savedState = { ...backState(), onSheet };
         sheet.close();
         openSceneEditor(hass, room, {
           scene,
           mode: "add",
           library: libRes,
+          onSheet,
           back: () => addSceneSheet(hass, room, savedState),
         });
       });
@@ -3916,15 +4044,18 @@
       qWrap.hidden = !(searchOpen || q);
       searchBtn.setAttribute("aria-pressed", String(!qWrap.hidden));
       const available = scenes ? groupLibraryScenes(scenes, initial).filter((s) => s.kind !== "effect") : [];
+      const sceneByKey = scenes ? buildSceneByKey() : null;
       const subItems = subCategoriesForSplit(chip, available, paletteCategories, effectCategories);
       if (subChip !== "all" && !subItems.some(([k]) => k === subChip)) subChip = "all";
       galSubChips.hidden = chip !== "dynamic" || subItems.length <= 1;
       galSubChips.replaceChildren(...subItems.map(([key, label]) =>
         chipButton(label, () => { subChip = key; renderGallery(); }, { pressed: key === subChip, data: { subchip: key } })));
-      galChips.querySelectorAll(".chip").forEach((el) => el.setAttribute("aria-pressed", String(el.dataset.chip === chip)));
+      galChips.querySelectorAll(".chip").forEach((el) => {
+        if (el.dataset.chip !== "effects") el.setAttribute("aria-pressed", String(el.dataset.chip === chip));
+      });
 
       const backState = () => ({
-        view: "gallery", chip, subChip, query: input.value, searchOpen, libRes,
+        view: "gallery", rootView, chip, subChip, query: input.value, searchOpen, libRes,
         scrollTop: body.parentElement?.scrollTop || 0,
       });
       const flatMode = Boolean(q) || (chip === "dynamic" && subChip !== "all");
@@ -3942,7 +4073,7 @@
           galContent.innerHTML = `<div class="empty">No matching scenes</div>`;
           return;
         }
-        galContent.replaceChildren(mk("div", { className: "grid-2" }, ...found.map((s) => makeSceneCard(s, { backState }))));
+        galContent.replaceChildren(mk("div", { className: "grid-2" }, ...found.map((s) => makeSceneCard(s, { backState, sceneByKey }))));
         return;
       }
 
@@ -3959,7 +4090,7 @@
       }
       const carousels = [];
       galContent.replaceChildren(...sections.map((section) => {
-        const cards = section.scenes.map((s) => makeSceneCard(s, { backState }));
+        const cards = section.scenes.map((s) => makeSceneCard(s, { backState, sceneByKey }));
         const { wrap, strip } = gallerySection(section.title, cards, { carousel: section.carousel });
         if (strip) carousels.push(strip);
         return wrap;
@@ -3983,7 +4114,7 @@
         ? allSections
         : allSections.filter((sec) => sec.key === effectChip);
       const backState = () => ({
-        view: "effects", effectChip, libRes,
+        view: "effects", rootView, fxFrom, effectChip, libRes,
         scrollTop: body.parentElement?.scrollTop || 0,
       });
       const nodes = [];
@@ -3999,7 +4130,7 @@
         }
       }
       const newFxBtn = makeHubCard("New effect", haIcon("mdi:auto-fix"), () => openNewEditor("effect", {
-        view: "effects", effectChip, libRes, scrollTop: body.parentElement?.scrollTop || 0,
+        view: "effects", rootView, fxFrom, effectChip, libRes, scrollTop: body.parentElement?.scrollTop || 0,
       }));
       newFxBtn.classList.add("wide-btn");
       nodes.push(mk("div", { className: "fx-new" }, newFxBtn));
@@ -4007,11 +4138,12 @@
     };
 
     const setView = (next, { moveFocus = false } = {}) => {
+      const prevView = view;
       view = next;
       if (view === "gallery" || view === "effects") lastHubKey = view;
       sheet.setWide(view !== "hub");
       sheet._dialog?.setAttribute("aria-label", viewTitle());
-      backBtn.hidden = view === "hub";
+      backBtn.hidden = view === rootView;
       searchBtn.hidden = view !== "gallery";
       hubView.hidden = view !== "hub";
       galView.hidden = view !== "gallery";
@@ -4023,8 +4155,10 @@
       if (moveFocus) {
         if (view === "hub") {
           (hubGrid.querySelector(`[data-hub="${lastHubKey}"]`) || closeBtn).focus();
+        } else if (view === "gallery" && prevView === "effects") {
+          (galChips.querySelector('[data-chip="effects"]') || (!backBtn.hidden ? backBtn : closeBtn)).focus();
         } else {
-          backBtn.focus();
+          (!backBtn.hidden ? backBtn : closeBtn).focus();
         }
       }
     };
@@ -4032,8 +4166,23 @@
     for (const [key, label] of [["all", "All"], ["smart", "24hr"], ["static", "Static"], ["dynamic", "Dynamic"]]) {
       galChips.append(chipButton(label, () => { chip = key; subChip = "all"; renderGallery(); }, { data: { chip: key } }));
     }
+    const fxChipBtn = mk(
+      "button",
+      {
+        type: "button",
+        className: "chip chip-fx",
+        onclick: () => { fxFrom = "gallery"; setView("effects", { moveFocus: true }); },
+      },
+      haIcon("mdi:shimmer"),
+      mk("span", { textContent: "Effects" }),
+    );
+    fxChipBtn.dataset.chip = "effects";
+    galChips.append(fxChipBtn);
 
-    backBtn.addEventListener("click", () => setView("hub", { moveFocus: true }));
+    backBtn.addEventListener("click", () => {
+      if (view === "effects") setView(fxFrom === "gallery" ? "gallery" : "hub", { moveFocus: true });
+      else setView("hub", { moveFocus: true });
+    });
     closeBtn.addEventListener("click", () => sheet.close());
     searchBtn.addEventListener("click", () => {
       if (qWrap.hidden) {
@@ -4074,12 +4223,59 @@
         if (!closed) toast(errorText(err));
       });
     }
+    onSheet?.(sheet);
+    return sheet;
+  }
+
+  function indexLibraryEffects(scenes) {
+    const basesByKey = new Map();
+    const presetsByBase = new Map();
+    const seenPresetKeys = new Set();
+    for (const sc of scenes || []) {
+      if (sc?.kind !== "effect" || sc.source === "custom") continue;
+      const base = sc.base || sc.key;
+      const preset = Number(sc.preset) || 1;
+      const pk = `${base}:${preset}`;
+      if (!seenPresetKeys.has(pk)) {
+        seenPresetKeys.add(pk);
+        if (!presetsByBase.has(base)) presetsByBase.set(base, []);
+        presetsByBase.get(base).push(sc);
+      }
+    }
+    for (const [base, list] of presetsByBase) {
+      list.sort((a, b) => (Number(a.preset) || 1) - (Number(b.preset) || 1));
+      basesByKey.set(base, list[0]);
+    }
+    return { basesByKey, presetsByBase };
+  }
+
+  function filterEffectPresets(presets, base, hasColor) {
+    const all = Array.isArray(presets) ? presets : [];
+    if (hasColor) return all;
+    return all.filter((p) => Boolean(colorTempFromScene(p)) || (base === "candle" && (Number(p.preset) || 1) === 1));
+  }
+
+  function isEffectPresetActive(preset, state, { hasColor = true, base = null } = {}) {
+    if (!state) return false;
+    const pct = colorTempFromScene(preset);
+    if (state.white) {
+      return Boolean(pct && Math.abs(Math.round(pct.kelvin) - state.kelvin) <= 10);
+    }
+    if (!state.xy && !state.rgb) {
+      const fxBase = base ?? state.base;
+      return !pct && !hasColor && fxBase === "candle" && (Number(preset.preset) || 1) === 1;
+    }
+    const pxy = preset?.xy_colors?.[0];
+    if (state.xy && Array.isArray(pxy) && pxy.length === 2) {
+      return Math.abs(pxy[0] - state.xy[0]) < 0.002 && Math.abs(pxy[1] - state.xy[1]) < 0.002;
+    }
+    return false;
   }
 
   // Unified scene editor for new scenes ("new"), pre-add configuration ("add"), and room edits ("edit").
   // The room's lights preview the scene while it is edited.
-  function openSceneEditor(hass, room, { scene = null, kind = null, back = null, mode = null, library = null } = {}) {
-    new SceneEditor(hass, room, scene, kind, back, { mode, library }).open();
+  function openSceneEditor(hass, room, { scene = null, kind = null, back = null, mode = null, library = null, onSheet = null } = {}) {
+    return new SceneEditor(hass, room, scene, kind, back, { mode, library, onSheet }).open();
   }
 
   const NEW_TITLES = { dynamic: "New dynamic", static: "New static", smart: "New 24hr", effect: "New effect", saved: "Save current lights" };
@@ -4127,6 +4323,7 @@
         ctMax: zone?.ct_max_kelvin ?? CT_MAX_KELVIN,
         hasCt: zone?.ct_min_kelvin != null && zone?.ct_max_kelvin != null,
         lib: initialLib, _initialLib: initialLib, _initialSig: null,
+        onSheet: opts.onSheet || null,
         busy: false, previewed: false, previewPromise: null, tried: null, timer: null, buttons: [],
         selectedStop: 0, _savedOrDeleted: false, _cancelledViaBtn: false,
       });
@@ -4200,7 +4397,7 @@
       if (kind === "effect") this._initEffect();
       this._initialSig = this._stateSignature();
       this.body = mk("div");
-      const del = this.mode === "edit" && this.own && textButton("Delete", () => this.remove(), "var(--error-color, #db4437)");
+      const del = this.mode !== "new" && this.own && textButton("Delete", () => this.remove(), "var(--error-color, #db4437)");
       if (del) del.style.marginRight = "auto";
       this.saveBtn = textButton(this.saveLabel, () => this.save());
       this.buttons = [del, textButton("Cancel", async () => {
@@ -4217,6 +4414,7 @@
         return true;
       };
       this.sheet = openSheet({ title: this.title, body: this.body, footer, beforeClose });
+      this.onSheet?.(this.sheet);
       this.sheet.addEventListener("close", () => {
         this.endPreview(true);
         if (!this._savedOrDeleted && !this._cancelledViaBtn && this.sheet._dismissedByUser) this.back?.();
@@ -4227,24 +4425,10 @@
 
     _initEffect() {
       const { f, scene: s } = this;
-      this.bases = new Map();
-      this.presetsByBase = new Map();
       const sourceList = [...this.lib, ...(Array.isArray(s?.presets) ? s.presets : [])];
-      const seenPresetKeys = new Set();
-      for (const sc of sourceList) {
-        if (sc?.kind !== "effect" || sc.source === "custom") continue;
-        const base = sc.base || sc.key;
-        if (!this.bases.has(base) || (Number(sc.preset) || 1) === 1) this.bases.set(base, sc);
-        const pk = `${base}:${Number(sc.preset) || 1}`;
-        if (!seenPresetKeys.has(pk)) {
-          seenPresetKeys.add(pk);
-          if (!this.presetsByBase.has(base)) this.presetsByBase.set(base, []);
-          this.presetsByBase.get(base).push(sc);
-        }
-      }
-      for (const list of this.presetsByBase.values()) {
-        list.sort((a, b) => (Number(a.preset) || 1) - (Number(b.preset) || 1));
-      }
+      const { basesByKey, presetsByBase } = indexLibraryEffects(sourceList);
+      this.bases = basesByKey;
+      this.presetsByBase = presetsByBase;
       f.base = s?.base || [...this.bases.keys()][0];
       f.bri = 100;
       this._applyEffectSource(s ?? this.bases.get(f.base));
@@ -4257,42 +4441,36 @@
       const rgb = src?.rgb_colors?.[0];
       const xy = src?.xy_colors?.[0];
       const bri = Number(src?.brightness?.[0]);
-      const useWhite = Boolean(ct) || (!this.hasColor && this.hasCt);
+      const ctOnlyCandleDefault = !this.hasColor && this.hasCt && !ct && f.base === "candle";
+      const useWhite = !ctOnlyCandleDefault && (Boolean(ct) || (!this.hasColor && this.hasCt));
       const fallbackKelvin = f.base === "candle" ? 2000 : 2700;
       const kelvin = ct
         ? Math.min(this.ctMax, Math.max(this.ctMin, Math.round(ct.kelvin)))
         : Math.min(this.ctMax, Math.max(this.ctMin, fallbackKelvin));
-      const nextRgb = Array.isArray(rgb) && rgb.length >= 3
-        ? rgb.map((c) => Math.max(0, Math.min(255, Math.round(Number(c) || 0))))
-        : (useWhite ? kelvinToRgb(kelvin) : [...fallbackRgb]);
+      const nextRgb = ctOnlyCandleDefault
+        ? null
+        : Array.isArray(rgb) && rgb.length >= 3
+          ? rgb.map((c) => Math.max(0, Math.min(255, Math.round(Number(c) || 0))))
+          : (useWhite ? kelvinToRgb(kelvin) : [...fallbackRgb]);
+      const baseXy = this.bases?.get(f.base)?.xy_colors?.[0];
+      const defaultXy = Array.isArray(xy) && xy.length === 2
+        ? [xy[0], xy[1]]
+        : (Array.isArray(baseXy) && baseXy.length === 2 ? [baseXy[0], baseXy[1]] : null);
       this.fx = {
         white: useWhite,
         kelvin,
         rgb: useWhite && ct ? kelvinToRgb(kelvin) : nextRgb,
-        xy: !useWhite && Array.isArray(xy) && xy.length === 2 ? [xy[0], xy[1]] : null,
+        xy: ctOnlyCandleDefault ? defaultXy : (!useWhite && Array.isArray(xy) && xy.length === 2 ? [xy[0], xy[1]] : null),
       };
       if (Number.isFinite(bri) && bri >= 1) f.bri = Math.min(100, Math.round(bri));
     }
 
     _effectPresets(base) {
-      const all = this.presetsByBase?.get(base) || [];
-      if (this.hasColor) return all;
-      return all.filter((p) => Boolean(colorTempFromScene(p)) || (base === "candle" && (Number(p.preset) || 1) === 1));
+      return filterEffectPresets(this.presetsByBase?.get(base), base, this.hasColor);
     }
 
     _isPresetActive(p) {
-      const fx = this.fx;
-      if (!fx) return false;
-      const pct = colorTempFromScene(p);
-      if (fx.white) {
-        if (pct) return Math.abs(Math.round(pct.kelvin) - fx.kelvin) <= 10;
-        return !this.hasColor && this.f.base === "candle" && (Number(p.preset) || 1) === 1;
-      }
-      const pxy = p?.xy_colors?.[0];
-      if (fx.xy && Array.isArray(pxy) && pxy.length === 2) {
-        return Math.abs(pxy[0] - fx.xy[0]) < 0.002 && Math.abs(pxy[1] - fx.xy[1]) < 0.002;
-      }
-      return false;
+      return isEffectPresetActive(p, this.fx, { hasColor: this.hasColor, base: this.f.base });
     }
 
     range() {
@@ -4302,7 +4480,8 @@
     colourPayload() {
       const { white, kelvin, rgb, xy } = this.fx;
       if (white) return { kelvin };
-      return xy ? { xy: [...xy] } : { rgb: [...rgb] };
+      if (xy) return { xy: [...xy] };
+      return rgb ? { rgb: [...rgb] } : {};
     }
 
     previewMessage() {
@@ -4500,7 +4679,7 @@
         const presetButtons = presets.map((p) => chipButton(
           p.chip_name || p.name || "Default",
           () => {
-            this._applyEffectSource(p, this.fx.rgb);
+            this._applyEffectSource(p, this.fx.rgb ?? undefined);
             this.render();
             this.queuePreview();
           },
@@ -4730,11 +4909,1152 @@
     }
   }
 
+  // ---- Light picker --------------------------------------------------------
+
+  const CT_ONLY_EFFECTS = ["candle", "sparkle", "glisten"];
+  const ALL_EFFECT_KEYS = [
+    "candle", "fire", "glisten", "sparkle", "underwater",
+    "cosmos", "sunbeam", "enchant", "prism", "opal",
+  ];
+  const EFFECT_META = {
+    candle: { name: "Candle", icon: "mdi:candle" },
+    fire: { name: "Fireplace", icon: "mdi:fire" },
+    glisten: { name: "Glisten", icon: "mdi:shimmer" },
+    sparkle: { name: "Sparkle", icon: "mdi:creation" },
+    underwater: { name: "Underwater", icon: "mdi:waves" },
+    cosmos: { name: "Cosmos", icon: "mdi:star-four-points" },
+    sunbeam: { name: "Sunbeam", icon: "mdi:weather-sunny" },
+    enchant: { name: "Enchant", icon: "mdi:auto-fix" },
+    prism: { name: "Prism", icon: "mdi:diamond-stone" },
+    opal: { name: "Opal", icon: "mdi:blur" },
+  };
+  const COLOR_MODES = ["hs", "xy", "rgb", "rgbw", "rgbww"];
+  const KELVIN_QUICK_PRESETS = [
+    [1000, "Ember"],
+    [1500, "Candle"],
+    [2000, "Warm"],
+    [2700, "Soft"],
+    [3500, "Neutral"],
+    [4500, "Bright"],
+    [6500, "Daylight"],
+    [12000, "Sky"],
+    [20000, "Ice"],
+  ];
+  const COLOR_QUICK_SWATCHES = [
+    { name: "Red", hs: [0, 96] },
+    { name: "Coral", hs: [16, 85] },
+    { name: "Amber", hs: [38, 92] },
+    { name: "Mint", hs: [152, 72] },
+    { name: "Cyan", hs: [188, 86] },
+    { name: "Azure", hs: [220, 88] },
+    { name: "Violet", hs: [272, 82] },
+    { name: "Magenta", hs: [318, 84] },
+  ];
+
+  // Screen-space (dx, dy) from colour wheel centre -> { h: 0..360, s: 0..100 }
+  // matching CSS `conic-gradient(from 90deg, #ff0000, #ffff00, ..., #ff0000)`.
+  function wheelPointToHs(dx, dy, radius) {
+    const x = Number(dx) || 0;
+    const y = Number(dy) || 0;
+    const r = Number(radius) || 0;
+    const dist = Math.hypot(x, y);
+    const s = r > 0 ? Math.min(1, dist / r) * 100 : 0;
+    const h = dist > 0 ? ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360 : 0;
+    return { h, s };
+  }
+
+  function hsToWheelPct(h, s) {
+    const rad = ((((Number(h) || 0) % 360) + 360) % 360) * (Math.PI / 180);
+    const r = Math.max(0, Math.min(1, (Number(s) || 0) / 100));
+    return { xPct: 50 + r * 50 * Math.cos(rad), yPct: 50 + r * 50 * Math.sin(rad) };
+  }
+
+  function ctSliderFractionToKelvin(t, ctMin, ctMax) {
+    const lo = Math.max(CT_HARD_MIN_KELVIN, Math.min(CT_HARD_MAX_KELVIN, Number(ctMin) || CT_MIN_KELVIN));
+    const hi = Math.max(CT_HARD_MIN_KELVIN, Math.min(CT_HARD_MAX_KELVIN, Number(ctMax) || CT_MAX_KELVIN));
+    if (hi <= lo) return Math.round(lo);
+    const f = Math.max(0, Math.min(1, Number(t) || 0));
+    const maxMired = 1_000_000 / lo;
+    const minMired = 1_000_000 / hi;
+    const mired = maxMired + f * (minMired - maxMired);
+    return Math.max(Math.round(lo), Math.min(Math.round(hi), Math.round(1_000_000 / mired)));
+  }
+
+  function kelvinToCtSliderFraction(kelvin, ctMin, ctMax) {
+    const lo = Math.max(CT_HARD_MIN_KELVIN, Math.min(CT_HARD_MAX_KELVIN, Number(ctMin) || CT_MIN_KELVIN));
+    const hi = Math.max(CT_HARD_MIN_KELVIN, Math.min(CT_HARD_MAX_KELVIN, Number(ctMax) || CT_MAX_KELVIN));
+    if (hi <= lo) return 0;
+    const k = Math.max(lo, Math.min(hi, Number(kelvin) || lo));
+    const maxMired = 1_000_000 / lo;
+    const minMired = 1_000_000 / hi;
+    const mired = 1_000_000 / k;
+    return Math.max(0, Math.min(1, (maxMired - mired) / (maxMired - minMired)));
+  }
+
+  function lampCapabilities(lamp, entityState, zone) {
+    const attrs = entityState?.attributes || {};
+    const modes = Array.isArray(attrs.supported_color_modes) ? attrs.supported_color_modes : [];
+    const dimmable = lamp?.kind !== "on_off" && !(modes.length > 0 && modes.every((m) => m === "onoff"));
+    const kindColor = lamp?.kind === "dynamic" || lamp?.kind === "color";
+    let hasColor;
+    let hasCt;
+    if (modes.length) {
+      hasColor = modes.some((m) => COLOR_MODES.includes(m));
+      hasCt = modes.includes("color_temp");
+    } else {
+      hasColor = kindColor;
+      hasCt = lamp?.kind === "color_temp" || (kindColor && zone?.ct_min_kelvin != null && zone?.ct_max_kelvin != null);
+    }
+    const validKelvin = (v) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0
+        ? Math.max(CT_HARD_MIN_KELVIN, Math.min(CT_HARD_MAX_KELVIN, Math.round(n)))
+        : null;
+    };
+    let ctMin = validKelvin(attrs.min_color_temp_kelvin) ?? validKelvin(zone?.ct_min_kelvin) ?? CT_MIN_KELVIN;
+    let ctMax = validKelvin(attrs.max_color_temp_kelvin) ?? validKelvin(zone?.ct_max_kelvin) ?? CT_MAX_KELVIN;
+    if (ctMin > ctMax) [ctMin, ctMax] = [ctMax, ctMin];
+    const hasEffects = Boolean(lamp?.hue_effects) && (hasColor || hasCt);
+    const effectKeys = !hasEffects ? [] : (hasColor ? [...ALL_EFFECT_KEYS] : [...CT_ONLY_EFFECTS]);
+    return { dimmable, hasColor, hasCt, ctMin, ctMax, hasEffects, effectKeys };
+  }
+
+  function initialPickerTab(caps, entityState, { activeEffect = null, hasScenes = false } = {}) {
+    if (activeEffect && entityState?.state === "on" && caps?.hasEffects) return "effects";
+    if (entityState?.attributes?.color_mode === "color_temp" && caps?.hasCt) return "temp";
+    if (caps?.hasColor) return "color";
+    if (caps?.hasCt) return "temp";
+    if (caps?.hasEffects) return "effects";
+    if (hasScenes) return "scenes";
+    return null;
+  }
+
+  function kelvinQuickChips(ctMin, ctMax) {
+    const lo = Number(ctMin) || CT_MIN_KELVIN;
+    const hi = Number(ctMax) || CT_MAX_KELVIN;
+    return KELVIN_QUICK_PRESETS
+      .filter(([kelvin]) => kelvin >= lo && kelvin <= hi)
+      .map(([kelvin, label]) => ({ kelvin, label }));
+  }
+
+  const LIGHT_PICKER_CSS = `
+    .lp { --tt-card: var(--ha-card-background, var(--card-background-color, #fff));
+          --tt-rim: inset 0 0 0 1px var(--divider-color);
+          --tt-raise: 0 1px 1px rgba(0, 0, 0, 0.06), 0 3px 6px -2px rgba(0, 0, 0, 0.1), 0 8px 18px -8px rgba(0, 0, 0, 0.2);
+          --tt-sink: inset 0 2px 5px rgba(0, 0, 0, 0.24), inset 0 0 0 1px rgba(0, 0, 0, 0.04);
+          --tt-groove: inset 0 1px 2px rgba(0, 0, 0, 0.14);
+          --light-rgb: ${AMBER};
+          display: flex; flex-direction: column; color: var(--primary-text-color); padding-bottom: 16px; }
+    .lp [hidden] { display: none !important; }
+    .lp-head { display: flex; align-items: center; gap: 12px; padding: 16px 16px 14px 20px;
+               border-bottom: 1px solid var(--divider-color); transition: background 200ms; }
+    .lp.on .lp-head { background: linear-gradient(120deg, color-mix(in srgb, rgb(var(--light-rgb)) 22%, transparent), transparent 84%); }
+    .lp-ic { flex: none; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center;
+             --mdc-icon-size: 22px; color: var(--secondary-text-color);
+             background: color-mix(in srgb, var(--primary-text-color) 7%, var(--tt-card));
+             box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary-text-color) 10%, transparent);
+             transition: background 180ms, color 180ms, box-shadow 180ms; }
+    .lp.on .lp-ic { background: radial-gradient(circle at 35% 30%, color-mix(in srgb, rgb(var(--light-rgb)) 42%, #fff), rgb(var(--light-rgb)) 74%);
+                    color: var(--bulb-ink, #fff);
+                    box-shadow: 0 3px 10px -2px color-mix(in srgb, rgb(var(--light-rgb)) 60%, transparent), inset 0 0 0 1px rgba(255, 255, 255, 0.3); }
+    .lp-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+    .lp-name { font-size: 18px; font-weight: 600; line-height: 22px; letter-spacing: -0.01em;
+               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .lp-sub { font-size: 12.5px; line-height: 16px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums;
+              white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .lp.on .lp-sub { color: color-mix(in srgb, rgb(var(--light-rgb)) 36%, var(--primary-text-color)); }
+    .lp-act { flex: none; width: 34px; height: 34px; border: 0; border-radius: 50%; padding: 0; cursor: pointer;
+              display: grid; place-items: center; --mdc-icon-size: 19px; color: var(--secondary-text-color);
+              background: color-mix(in srgb, var(--primary-text-color) 7%, transparent);
+              -webkit-tap-highlight-color: transparent; transition: background-color 140ms, color 140ms; }
+    .lp-act:hover { background: color-mix(in srgb, var(--primary-text-color) 13%, transparent); color: var(--primary-text-color); }
+    .lp-act:focus { outline: none; }
+    .lp-act:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    .lp-bar { display: flex; align-items: center; gap: 12px; padding: 14px 20px 10px; }
+    .pwr { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 0; padding: 0; cursor: pointer;
+           display: grid; place-items: center; --mdc-icon-size: 20px;
+           background: color-mix(in srgb, var(--primary-text-color) 7%, var(--tt-card));
+           color: var(--secondary-text-color);
+           box-shadow: var(--tt-rim), 0 1px 3px rgba(0, 0, 0, 0.12);
+           -webkit-tap-highlight-color: transparent;
+           transition: background 180ms, color 180ms, box-shadow 140ms, translate 80ms; }
+    .pwr:active:not(:disabled) { translate: 0 1px; box-shadow: var(--tt-sink); }
+    .pwr:disabled { opacity: 0.45; cursor: default; }
+    .pwr:focus { outline: none; }
+    .pwr:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    .lp.on .pwr { background: rgb(var(--light-rgb)); color: var(--bulb-ink, #fff);
+                  box-shadow: 0 3px 12px -2px color-mix(in srgb, rgb(var(--light-rgb)) 65%, transparent), inset 0 0 0 1px rgba(255, 255, 255, 0.28); }
+    .lp-pct { flex: none; min-width: 38px; text-align: right; font-size: 13px; font-weight: 600;
+              font-variant-numeric: tabular-nums; color: var(--secondary-text-color); }
+    .lp.on .lp-pct { color: var(--primary-text-color); }
+    .lp-status { flex: 1; font-size: 14px; font-weight: 500; color: var(--secondary-text-color); }
+    ${SLIDER_CSS}
+    .lp-bri { --bar-h: 32px; --bar-r: 10px; }
+    .lp:not(.on) .lp-bri { --fill: 150, 150, 150; --thumb: transparent; --thumb-shadow: none; }
+    .lp-tabs { display: flex; gap: 4px; margin: 4px 20px 0; padding: 4px; border-radius: 14px;
+               background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); }
+    .lp-tab { flex: 1; min-width: 0; border: 0; border-radius: 10px; padding: 7px 6px; cursor: pointer;
+              background: transparent; color: var(--secondary-text-color); font: inherit; font-size: 12.5px; font-weight: 600;
+              display: flex; align-items: center; justify-content: center; gap: 5px; --mdc-icon-size: 16px;
+              -webkit-tap-highlight-color: transparent; transition: background 150ms, color 150ms, box-shadow 150ms; }
+    .lp-tab[aria-selected="true"] { background: var(--tt-card); color: var(--primary-text-color);
+                                    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14), inset 0 0 0 1px color-mix(in srgb, var(--divider-color) 70%, transparent); }
+    .lp-tab:focus { outline: none; }
+    .lp-tab:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+    .lp-panel { padding: 16px 20px 4px; }
+    .lp.unavailable .lp-panel { opacity: 0.45; pointer-events: none; }
+    /* Colour wheel */
+    .lp-wheel-wrap { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+    .lp-wheel { position: relative; width: 216px; height: 216px; border-radius: 50%; touch-action: none; cursor: crosshair;
+                background: radial-gradient(circle, #fff 0%, rgba(255, 255, 255, 0) 70%),
+                            conic-gradient(from 90deg, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
+                box-shadow: 0 4px 18px rgba(0, 0, 0, 0.2), inset 0 0 0 1px rgba(0, 0, 0, 0.14); }
+    .lp-thumb { position: absolute; width: 28px; height: 28px; border-radius: 50%; box-sizing: border-box;
+                border: 3px solid #fff; transform: translate(-50%, -50%); pointer-events: none;
+                box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36), inset 0 0 0 1px rgba(0, 0, 0, 0.14); }
+    .lp-swatches { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; width: 100%; }
+    .lp-sw { width: 32px; height: 32px; border-radius: 50%; border: 0; padding: 0; cursor: pointer;
+             box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2), inset 0 0 0 2px rgba(255, 255, 255, 0.55);
+             -webkit-tap-highlight-color: transparent; transition: scale 90ms; }
+    .lp-sw:active:not(:disabled) { scale: 0.92; }
+    .lp-sw:focus { outline: none; }
+    .lp-sw:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    /* Temp */
+    .lp-temp-wrap { display: flex; flex-direction: column; align-items: stretch; gap: 14px; }
+    .lp-k-val { text-align: center; font-size: 28px; font-weight: 600; line-height: 34px; letter-spacing: -0.02em;
+                font-variant-numeric: tabular-nums; }
+    .lp-ct-slider { --bar-h: 34px; --bar-r: 17px; width: 100%; }
+    .lp-ct-slider::-webkit-slider-runnable-track { height: 34px; border-radius: 17px;
+      background-image: var(--ct-grad); background-size: 100% 100%;
+      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14); }
+    .lp-ct-slider::-moz-range-track { height: 34px; border-radius: 17px; background: var(--ct-grad);
+      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14); }
+    .lp-ct-slider::-moz-range-progress { background: transparent; }
+    .lp-ct-slider::-webkit-slider-thumb { width: 28px; height: 28px; margin-top: 3px; border-radius: 50%;
+      background: #fff; border: 2px solid rgba(0, 0, 0, 0.16); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.34); }
+    .lp-ct-slider::-moz-range-thumb { width: 28px; height: 28px; border-radius: 50%;
+      background: #fff; border: 2px solid rgba(0, 0, 0, 0.16); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.34); }
+    .lp-k-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+    .lp-k-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px;
+                 border: 1px solid var(--divider-color); background: var(--tt-card); color: var(--primary-text-color);
+                 font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer;
+                 -webkit-tap-highlight-color: transparent; transition: border-color 140ms, background 140ms; }
+    .lp-k-chip[aria-pressed="true"] { border-color: var(--primary-color); color: var(--primary-color);
+                                      background: color-mix(in srgb, var(--primary-color) 11%, var(--tt-card)); }
+    .lp-k-chip:focus { outline: none; }
+    .lp-k-chip:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    .lp-k-dot { width: 12px; height: 12px; border-radius: 50%; flex: none;
+                box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18); }
+    .lp-k-num { font-size: 11.5px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+    .lp-k-chip[aria-pressed="true"] .lp-k-num { color: color-mix(in srgb, var(--primary-color) 80%, var(--secondary-text-color)); }
+    /* Effects */
+    .lp-fx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(106px, 1fr)); gap: 8px; }
+    .lp-fx-btn { display: flex; align-items: center; gap: 8px; padding: 10px 10px; border-radius: 12px;
+                 border: 1px solid var(--divider-color); background: var(--tt-card); color: var(--primary-text-color);
+                 font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; text-align: left; min-width: 0;
+                 --mdc-icon-size: 18px; -webkit-tap-highlight-color: transparent;
+                 transition: border-color 140ms, background 140ms, box-shadow 140ms; }
+    .lp-fx-btn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .lp-fx-btn ha-icon { flex: none; color: var(--secondary-text-color); }
+    .lp-fx-btn[aria-pressed="true"] { border-color: var(--primary-color);
+                                      background: color-mix(in srgb, var(--primary-color) 12%, var(--tt-card));
+                                      box-shadow: 0 2px 8px -3px color-mix(in srgb, var(--primary-color) 45%, transparent); }
+    .lp-fx-btn[aria-pressed="true"] ha-icon { color: var(--primary-color); }
+    .lp-fx-btn:focus { outline: none; }
+    .lp-fx-btn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    .lp-fx-ctl { margin-top: 14px; padding: 12px 14px; border-radius: 14px; display: flex; flex-direction: column; gap: 12px;
+                 background: color-mix(in srgb, var(--primary-text-color) 4%, var(--tt-card));
+                 border: 1px solid var(--divider-color); }
+    .lp-fx-row { display: flex; align-items: center; gap: 10px; }
+    .lp-fx-lbl { font-size: 12.5px; font-weight: 600; color: var(--secondary-text-color); flex: none; min-width: 48px; }
+    .lp-fx-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+    ${CHIP_CSS}
+    .lp-fx-ctl .chip { --chip-h: 30px; --chip-pad: 4px 11px; --chip-r: 15px; font-size: 12.5px; }
+    .lp-fx-spd { --bar-h: 26px; --bar-r: 8px; }
+    .lp-fx-stop { align-self: flex-start; border: 1px solid var(--divider-color); border-radius: 999px;
+                  padding: 6px 14px; background: var(--tt-card); color: var(--primary-text-color);
+                  font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+    .lp-fx-stop:hover:not(:disabled) { border-color: var(--error-color, #db4437); color: var(--error-color, #db4437); }
+    .lp-fx-stop:focus { outline: none; }
+    .lp-fx-stop:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    /* Scenes */
+    .lp-scenes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .lp-scenes > scenic-zha-scene-tile { height: 118px; min-width: 0; }
+    @media (prefers-reduced-motion: reduce) { .lp-head, .lp-ic, .pwr, .lp-tab, .lp-sw { transition: none !important; } }
+  `;
+
+  const openPickers = new Set();
+
+  function openLightPicker(hass, zone, lamp, { host = null } = {}) {
+    const picker = new LightPickerSheet(hass, zone, lamp, { host });
+    picker.open();
+    return picker;
+  }
+
+  class LightPickerSheet {
+    constructor(hass, zone, lamp, { host = null } = {}) {
+      this.hass = hass;
+      this._hass = hass;
+      this.zone = zone;
+      this.zid = String(zone?.zone_id ?? "");
+      this.lamp = lamp;
+      this.entityId = lamp?.entity_id || "";
+      this.host = host;
+      this._closed = false;
+      this._briDragging = false;
+      this._briLocal = null;
+      this._briTimer = null;
+      this._briHoldTimer = null;
+      this._wheelPointer = null;
+      this._hsLocal = null;
+      this._hsTimer = null;
+      this._hsHoldTimer = null;
+      this._ctDragging = false;
+      this._ctLocal = null;
+      this._ctTimer = null;
+      this._ctHoldTimer = null;
+      this._fxSpeedDragging = false;
+      this._fxSpeedTimer = null;
+      this._cmdSeq = 0;
+      this._clearingEffect = null;
+      this._libraryLoaded = false;
+      this._libraryLoading = false;
+      this._presetsByBase = new Map();
+      this._basesByKey = new Map();
+      this._selectedEffectBase = null;
+      this._fxDraft = null;
+      this._sceneTiles = [];
+      this._scenesSig = null;
+      this._fxGridSig = null;
+      this._fxCtlSig = null;
+      this._fxLastSpdPct = null;
+      this._kChipsSig = null;
+      this._tab = null;
+      this._caps = null;
+    }
+
+    _entityState() {
+      return this.hass?.states?.[this.entityId] || null;
+    }
+
+    _lampName() {
+      return this.lamp?.name || this._entityState()?.attributes?.friendly_name || this.entityId;
+    }
+
+    _zoneScenes() {
+      const list = shared.data?.zone_scenes?.[this.zid] ?? this.zone?.scenes;
+      return Array.isArray(list) ? list : [];
+    }
+
+    _activeEffect() {
+      const raw = shared.data?.lamp_effects?.[this.entityId];
+      if (typeof raw === "string" && raw) return raw;
+      if (raw && typeof raw.base === "string" && raw.base) return raw.base;
+      return null;
+    }
+
+    _effectBaseName(base) {
+      return this._basesByKey.get(base)?.name || EFFECT_META[base]?.name || base;
+    }
+
+    _effectBaseIcon(base) {
+      return this._basesByKey.get(base)?.icon || EFFECT_META[base]?.icon || "mdi:shimmer";
+    }
+
+    _currentBrightnessPct() {
+      if (this._briLocal != null) return this._briLocal;
+      const st = this._entityState();
+      if (st?.state === "on" && typeof st.attributes?.brightness === "number") {
+        return Math.max(1, Math.min(100, Math.round((st.attributes.brightness / 255) * 100)));
+      }
+      return null;
+    }
+
+    _liveRgb(entityState, shownOn) {
+      if (this._hsLocal) return hsvToRgb(this._hsLocal.h, this._hsLocal.s / 100, 255);
+      if (this._ctLocal != null) return shownColour(kelvinToRgb(this._ctLocal));
+      if (!shownOn) return AMBER;
+      const attrs = entityState?.attributes;
+      if (Array.isArray(attrs?.rgb_color) && attrs.rgb_color.length >= 3) return shownColour(attrs.rgb_color);
+      if (typeof attrs?.color_temp_kelvin === "number" && Number.isFinite(attrs.color_temp_kelvin)) {
+        return shownColour(kelvinToRgb(attrs.color_temp_kelvin));
+      }
+      const own = lampScene(this.entityId);
+      if (own) return barColourState(own, this.zid, entityState, []).rgb;
+      return AMBER;
+    }
+
+    open() {
+      const st = this._entityState();
+      this._caps = lampCapabilities(this.lamp, st, this.zone);
+      const activeEffect = this._activeEffect();
+      this._tab = initialPickerTab(this._caps, st, {
+        activeEffect,
+        hasScenes: this._zoneScenes().length > 0,
+      });
+      if (activeEffect) {
+        this._selectedEffectBase = activeEffect;
+        this._fxDraft = this._draftFromPreset(activeEffect, this._basesByKey.get(activeEffect));
+      }
+      this._buildDom();
+      this.sheet = openSheet({ title: "", label: this._lampName(), body: this._wrap, wide: false });
+      openPickers.add(this);
+      watchShared(this.hass, this);
+      this.sheet.addEventListener("close", () => this._cleanup(), { once: true });
+      this._sync();
+      if (this._tab === "effects") this._ensureLibrary();
+    }
+
+    _cancelPendingTimers() {
+      clearTimeout(this._briTimer);
+      this._briTimer = null;
+      clearTimeout(this._briHoldTimer);
+      this._briHoldTimer = null;
+      clearTimeout(this._hsTimer);
+      this._hsTimer = null;
+      clearTimeout(this._hsHoldTimer);
+      this._hsHoldTimer = null;
+      clearTimeout(this._ctTimer);
+      this._ctTimer = null;
+      clearTimeout(this._ctHoldTimer);
+      this._ctHoldTimer = null;
+      clearTimeout(this._fxSpeedTimer);
+      this._fxSpeedTimer = null;
+      this._briDragging = false;
+      this._ctDragging = false;
+      this._fxSpeedDragging = false;
+      this._briLocal = null;
+      this._hsLocal = null;
+      this._ctLocal = null;
+    }
+
+    _cleanup() {
+      this._closed = true;
+      openPickers.delete(this);
+      unwatchShared(this);
+      this._cancelPendingTimers();
+      this._sceneTiles = [];
+      this._wrap = null;
+      this.sheet = null;
+    }
+
+    setHass(hass) {
+      if (this._closed || !hass || this._hass === hass) return;
+      this._hass = hass;
+      this.hass = hass;
+      for (const tile of this._sceneTiles) tile.hass = hass;
+      this._sync();
+    }
+
+    _sharedChanged() {
+      if (this._closed) return;
+      if (lastSetup) {
+        const freshZone = findZone(lastSetup, { zone_id: this.zid });
+        const freshLamp = freshZone && (freshZone.lamps || []).find((l) => l.entity_id === this.entityId);
+        if (!freshZone || !freshLamp) {
+          this.sheet?.close();
+          return;
+        }
+        this.zone = freshZone;
+        this.lamp = freshLamp;
+      }
+      for (const tile of this._sceneTiles) tile.refreshShared?.();
+      this._sync();
+    }
+
+    async _ensureLibrary() {
+      if (this._libraryLoaded || this._libraryLoading || !this.hass) return;
+      this._libraryLoading = true;
+      try {
+        const res = await this.hass.callWS({ type: `${DOMAIN}/library`, zone_id: this.zid });
+        if (this._closed) return;
+        const { basesByKey, presetsByBase } = indexLibraryEffects(res?.scenes);
+        this._basesByKey = basesByKey;
+        this._presetsByBase = presetsByBase;
+        this._libraryLoaded = true;
+        this._fxCtlSig = null;
+        this._sync();
+      } catch {
+        // Offline / fallback metadata already shown
+      } finally {
+        this._libraryLoading = false;
+      }
+    }
+
+    async _exitEffectIfActive() {
+      if (!this._activeEffect()) return true;
+      if (!this._clearingEffect) {
+        this._clearingEffect = Promise.resolve(
+          this.hass.callWS({
+            type: `${DOMAIN}/set_lamp_effect`,
+            zone_id: this.zid,
+            entity_id: this.entityId,
+            base: null,
+          }),
+        ).then(() => {
+          if (shared.data?.lamp_effects) delete shared.data.lamp_effects[this.entityId];
+          return true;
+        }, (err) => {
+          toast(errorText(err));
+          return false;
+        }).finally(() => {
+          this._clearingEffect = null;
+        });
+      }
+      return this._clearingEffect;
+    }
+
+    async _sendLightCommand(data) {
+      if (this._closed || !this.hass) return;
+      clearTimeout(this._fxSpeedTimer);
+      this._fxSpeedTimer = null;
+      const seq = ++this._cmdSeq;
+      const ok = await this._exitEffectIfActive();
+      if (!ok || seq !== this._cmdSeq || this._closed || !this.hass) return;
+      try {
+        await this.hass.callService("light", "turn_on", data, { entity_id: this.entityId });
+      } catch (err) {
+        toast(errorText(err));
+      }
+    }
+
+    _sendBrightness(pct) {
+      if (this._closed || !this.hass) return;
+      const brightness = pctToBri(pct, Boolean(this.lamp?.signify));
+      Promise.resolve(
+        this.hass.callService("light", "turn_on", { brightness }, { entity_id: this.entityId }),
+      ).catch((err) => toast(errorText(err)));
+    }
+
+    _sendEffect(draft) {
+      if (this._closed || !this.hass || !draft?.base) return;
+      ++this._cmdSeq;
+      const bri = this._currentBrightnessPct();
+      const colourPayload = draft.white
+        ? { kelvin: draft.kelvin }
+        : (draft.xy ? { xy: [...draft.xy] } : (draft.rgb ? { rgb: [...draft.rgb] } : {}));
+      const msg = {
+        type: `${DOMAIN}/set_lamp_effect`,
+        zone_id: this.zid,
+        entity_id: this.entityId,
+        base: draft.base,
+        speed: draft.speed,
+        ...(bri ? { brightness: bri } : {}),
+        ...colourPayload,
+      };
+      Promise.resolve(this.hass.callWS(msg)).catch((err) => toast(errorText(err)));
+    }
+
+    _stopEffect() {
+      if (this._closed || !this.hass) return;
+      ++this._cmdSeq;
+      clearTimeout(this._fxSpeedTimer);
+      this._fxSpeedTimer = null;
+      Promise.resolve(
+        this.hass.callWS({
+          type: `${DOMAIN}/set_lamp_effect`,
+          zone_id: this.zid,
+          entity_id: this.entityId,
+          base: null,
+        }),
+      ).catch((err) => toast(errorText(err)));
+    }
+
+    _effectPresets(base) {
+      return filterEffectPresets(this._presetsByBase.get(base), base, Boolean(this._caps?.hasColor));
+    }
+
+    _draftFromPreset(base, preset) {
+      const caps = this._caps || { hasColor: true, hasCt: true, ctMin: CT_MIN_KELVIN, ctMax: CT_MAX_KELVIN };
+      const range = effectSpeedRange(this._basesByKey.get(base) || preset);
+      const ct = colorTempFromScene(preset);
+      const useWhite = Boolean(ct);
+      const kelvin = useWhite
+        ? Math.max(caps.ctMin, Math.min(caps.ctMax, Math.round(ct.kelvin)))
+        : null;
+      const xy = !useWhite && caps.hasColor && Array.isArray(preset?.xy_colors?.[0]) && preset.xy_colors[0].length === 2
+        ? [...preset.xy_colors[0]]
+        : null;
+      const rgb = !useWhite && caps.hasColor && !xy && Array.isArray(preset?.rgb_colors?.[0]) && preset.rgb_colors[0].length >= 3
+        ? [...preset.rgb_colors[0]]
+        : null;
+      const speed = typeof this._fxDraft?.speed === "number" && this._fxDraft.base === base
+        ? this._fxDraft.speed
+        : range.def;
+      return { base, speed, white: useWhite, kelvin, xy, rgb };
+    }
+
+    _isPresetActive(preset, draft) {
+      return isEffectPresetActive(preset, draft, { hasColor: Boolean(this._caps?.hasColor), base: draft?.base });
+    }
+
+    _buildDom() {
+      const style = mk("style", { textContent: LIGHT_PICKER_CSS });
+      const headIcon = haIcon("mdi:lightbulb-outline");
+      const iconBox = mk("div", { className: "lp-ic" }, headIcon);
+      const nameEl = mk("div", { className: "lp-name" });
+      const subEl = mk("div", { className: "lp-sub" });
+      const settingsBtn = mk("button", {
+        type: "button", className: "lp-act", title: "Entity settings",
+      }, haIcon("mdi:cog"));
+      settingsBtn.setAttribute("aria-label", "Entity settings");
+      settingsBtn.addEventListener("click", () => {
+        const target = (this.host?.isConnected ? this.host : null) || document.querySelector("home-assistant");
+        const entityId = this.entityId;
+        this.sheet?.close();
+        target?.dispatchEvent(new CustomEvent("hass-more-info", {
+          bubbles: true,
+          composed: true,
+          detail: { entityId },
+        }));
+      });
+      const closeBtn = mk("button", { type: "button", className: "lp-act", title: "Close" }, haIcon("mdi:close"));
+      closeBtn.setAttribute("aria-label", "Close");
+      closeBtn.addEventListener("click", () => this.sheet?.close());
+      const head = mk(
+        "div", { className: "lp-head" },
+        iconBox,
+        mk("div", { className: "lp-titles" }, nameEl, subEl),
+        settingsBtn,
+        closeBtn,
+      );
+
+      // Power + brightness bar
+      const pwrBtn = mk("button", { type: "button", className: "pwr" }, haIcon("mdi:power"));
+      pwrBtn.addEventListener("click", () => {
+        const st = this._entityState();
+        if (!this.hass || st?.state === "unavailable") return;
+        ++this._cmdSeq;
+        this._cancelPendingTimers();
+        const nextSvc = st?.state === "on" ? "turn_off" : "turn_on";
+        Promise.resolve(
+          this.hass.callService("light", nextSvc, {}, { entity_id: this.entityId }),
+        ).catch((err) => toast(errorText(err)));
+      });
+      const briSlider = mk("input", { type: "range", className: "lp-bri", min: 1, max: 100, step: 1 });
+      const pctEl = mk("span", { className: "lp-pct" });
+      const statusEl = mk("span", { className: "lp-status", hidden: true });
+      briSlider.addEventListener("input", () => {
+        const val = Math.max(1, Math.min(100, Math.round(Number(briSlider.value) || 1)));
+        this._briDragging = true;
+        this._briLocal = val;
+        clearTimeout(this._briHoldTimer);
+        this._sync();
+        if (!this._briTimer) {
+          this._briTimer = setTimeout(() => {
+            this._briTimer = null;
+            if (this._briLocal != null) this._sendBrightness(this._briLocal);
+          }, 150);
+        }
+      });
+      briSlider.addEventListener("change", () => {
+        const val = Math.max(1, Math.min(100, Math.round(Number(briSlider.value) || 1)));
+        clearTimeout(this._briTimer);
+        this._briTimer = null;
+        this._briDragging = false;
+        this._briLocal = val;
+        this._sendBrightness(val);
+        clearTimeout(this._briHoldTimer);
+        this._briHoldTimer = setTimeout(() => { this._briLocal = null; this._sync(); }, 1200);
+        this._sync();
+      });
+      const bar = mk("div", { className: "lp-bar" }, pwrBtn, briSlider, pctEl, statusEl);
+
+      // Tabs
+      const tabBar = mk("div", { className: "lp-tabs", role: "tablist" });
+      tabBar.addEventListener("keydown", (ev) => {
+        if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+        const buttons = [...tabBar.querySelectorAll('[role="tab"]:not([hidden])')];
+        const idx = buttons.indexOf(ev.target);
+        if (idx < 0 || buttons.length < 2) return;
+        ev.preventDefault();
+        const next = buttons[(idx + (ev.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length];
+        next.focus();
+        next.click();
+      });
+      const tabDefs = [
+        ["color", "Colour", "mdi:palette"],
+        ["temp", "Temp", "mdi:white-balance-sunny"],
+        ["effects", "Effects", "mdi:shimmer"],
+        ["scenes", "Scenes", "mdi:palette-swatch-outline"],
+      ];
+      const tabBtns = {};
+      for (const [id, label, icon] of tabDefs) {
+        const btn = mk("button", { type: "button", className: "lp-tab" }, haIcon(icon), mk("span", { textContent: label }));
+        btn.setAttribute("role", "tab");
+        btn.setAttribute("aria-selected", "false");
+        btn.addEventListener("click", () => this._selectTab(id));
+        tabBtns[id] = btn;
+        tabBar.append(btn);
+      }
+
+      // Colour panel
+      const wheelThumb = mk("span", { className: "lp-thumb" });
+      const wheel = mk("div", { className: "lp-wheel" }, wheelThumb);
+      wheel.setAttribute("aria-label", "Colour wheel");
+      const pickWheel = (ev, commit = false) => {
+        const rect = wheel.getBoundingClientRect();
+        const r = rect.width / 2;
+        if (!(r > 0)) return;
+        const hs = wheelPointToHs(ev.clientX - (rect.left + r), ev.clientY - (rect.top + r), r);
+        this._hsLocal = hs;
+        clearTimeout(this._hsHoldTimer);
+        this._sync();
+        const payload = { hs_color: [Math.round(hs.h * 10) / 10, Math.round(hs.s * 10) / 10] };
+        if (commit) {
+          clearTimeout(this._hsTimer);
+          this._hsTimer = null;
+          this._sendLightCommand(payload);
+          this._hsHoldTimer = setTimeout(() => { this._hsLocal = null; this._sync(); }, 1200);
+        } else if (!this._hsTimer) {
+          this._hsTimer = setTimeout(() => {
+            this._hsTimer = null;
+            if (this._hsLocal) {
+              this._sendLightCommand({
+                hs_color: [Math.round(this._hsLocal.h * 10) / 10, Math.round(this._hsLocal.s * 10) / 10],
+              });
+            }
+          }, 150);
+        }
+      };
+      wheel.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0 || this._entityState()?.state === "unavailable") return;
+        ev.preventDefault();
+        this._wheelPointer = ev.pointerId;
+        try { wheel.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
+        pickWheel(ev, false);
+      });
+      wheel.addEventListener("pointermove", (ev) => {
+        if (this._wheelPointer !== ev.pointerId) return;
+        pickWheel(ev, false);
+      });
+      const endWheel = (ev) => {
+        if (this._wheelPointer !== ev.pointerId) return;
+        this._wheelPointer = null;
+        if (ev.type === "pointerup") pickWheel(ev, true);
+        else {
+          clearTimeout(this._hsTimer);
+          this._hsTimer = null;
+          this._hsLocal = null;
+          this._sync();
+        }
+      };
+      wheel.addEventListener("pointerup", endWheel);
+      wheel.addEventListener("pointercancel", endWheel);
+      const swatchBtns = COLOR_QUICK_SWATCHES.map((sw) => {
+        const rgb = hsvToRgb(sw.hs[0], sw.hs[1] / 100, 255);
+        const btn = mk("button", { type: "button", className: "lp-sw", title: sw.name });
+        btn.setAttribute("aria-label", sw.name);
+        btn.style.background = `rgb(${rgb.join(", ")})`;
+        btn.addEventListener("click", () => {
+          if (this._entityState()?.state === "unavailable") return;
+          clearTimeout(this._hsTimer);
+          this._hsTimer = null;
+          this._hsLocal = { h: sw.hs[0], s: sw.hs[1] };
+          clearTimeout(this._hsHoldTimer);
+          this._hsHoldTimer = setTimeout(() => { this._hsLocal = null; this._sync(); }, 1200);
+          this._sync();
+          this._sendLightCommand({ hs_color: [...sw.hs] });
+        });
+        return btn;
+      });
+      const colorPanel = mk(
+        "div", { className: "lp-panel" },
+        mk("div", { className: "lp-wheel-wrap" }, wheel, mk("div", { className: "lp-swatches" }, ...swatchBtns)),
+      );
+
+      // Temp panel
+      const kelvinValEl = mk("div", { className: "lp-k-val" });
+      const ctSlider = mk("input", { type: "range", className: "lp-ct-slider", min: 0, max: 1000, step: 1 });
+      ctSlider.setAttribute("aria-label", "Colour temperature");
+      ctSlider.addEventListener("input", () => {
+        const k = ctSliderFractionToKelvin(Number(ctSlider.value) / 1000, this._caps.ctMin, this._caps.ctMax);
+        this._ctDragging = true;
+        this._ctLocal = k;
+        clearTimeout(this._ctHoldTimer);
+        this._sync();
+        if (!this._ctTimer) {
+          this._ctTimer = setTimeout(() => {
+            this._ctTimer = null;
+            if (this._ctLocal != null) this._sendLightCommand({ color_temp_kelvin: this._ctLocal });
+          }, 150);
+        }
+      });
+      ctSlider.addEventListener("change", () => {
+        const k = ctSliderFractionToKelvin(Number(ctSlider.value) / 1000, this._caps.ctMin, this._caps.ctMax);
+        clearTimeout(this._ctTimer);
+        this._ctTimer = null;
+        this._ctDragging = false;
+        this._ctLocal = k;
+        this._sendLightCommand({ color_temp_kelvin: k });
+        clearTimeout(this._ctHoldTimer);
+        this._ctHoldTimer = setTimeout(() => { this._ctLocal = null; this._sync(); }, 1200);
+        this._sync();
+      });
+      const kChipsWrap = mk("div", { className: "lp-k-chips" });
+      const tempPanel = mk(
+        "div", { className: "lp-panel" },
+        mk("div", { className: "lp-temp-wrap" }, kelvinValEl, ctSlider, kChipsWrap),
+      );
+
+      // Effects panel
+      const fxGrid = mk("div", { className: "lp-fx-grid" });
+      const fxCtl = mk("div", { className: "lp-fx-ctl", hidden: true });
+      const effectsPanel = mk("div", { className: "lp-panel" }, fxGrid, fxCtl);
+
+      // Scenes panel
+      const scenesGrid = mk("div", { className: "lp-scenes" });
+      const scenesPanel = mk("div", { className: "lp-panel" }, scenesGrid);
+
+      const root = mk(
+        "div", { className: "lp" },
+        style,
+        head,
+        bar,
+        tabBar,
+        colorPanel,
+        tempPanel,
+        effectsPanel,
+        scenesPanel,
+      );
+      this._wrap = root;
+      this._el = {
+        root, headIcon, nameEl, subEl, pwrBtn, briSlider, pctEl, statusEl,
+        tabBar, tabBtns,
+        panels: { color: colorPanel, temp: tempPanel, effects: effectsPanel, scenes: scenesPanel },
+        wheel, wheelThumb, swatchBtns,
+        kelvinValEl, ctSlider, kChipsWrap,
+        fxGrid, fxCtl,
+        scenesGrid,
+      };
+    }
+
+    _selectTab(id) {
+      if (this._tab === id) return;
+      this._tab = id;
+      if (id === "effects") this._ensureLibrary();
+      this._sync();
+    }
+
+    _sync() {
+      if (this._closed || !this._el) return;
+      const st = this._entityState();
+      const caps = (this._caps = lampCapabilities(this.lamp, st, this.zone));
+      const zoneScenes = this._zoneScenes();
+      const unavailable = !st || st.state === "unavailable";
+      const actualOn = st?.state === "on";
+      const shownOn = !unavailable && (actualOn || this._briDragging || this._wheelPointer != null || this._ctDragging);
+      const activeEffect = shownOn ? this._activeEffect() : null;
+      const rgb = this._liveRgb(st, shownOn);
+      const {
+        root, headIcon, nameEl, subEl, pwrBtn, briSlider, pctEl, statusEl,
+        tabBar, tabBtns, panels, wheelThumb, swatchBtns, kelvinValEl, ctSlider, kChipsWrap,
+        fxGrid, fxCtl, scenesGrid,
+      } = this._el;
+
+      root.classList.toggle("on", shownOn);
+      root.classList.toggle("unavailable", unavailable);
+      root.style.setProperty("--light-rgb", rgb.join(", "));
+      root.style.setProperty("--bulb-ink", inkFor(rgb));
+
+      const label = this._lampName();
+      nameEl.textContent = label;
+      headIcon.setAttribute("icon", st?.attributes?.icon || (shownOn ? "mdi:lightbulb" : "mdi:lightbulb-outline"));
+
+      const livePct = this._currentBrightnessPct();
+      let subtitle;
+      if (unavailable) {
+        subtitle = "Unavailable";
+      } else if (!shownOn) {
+        subtitle = "Off";
+      } else {
+        const pctStr = caps.dimmable && livePct ? `${livePct}%` : null;
+        let detail = null;
+        if (activeEffect) {
+          detail = this._effectBaseName(activeEffect);
+        } else {
+          const own = lampScene(this.entityId);
+          const singleRoom = !this.zone?.umbrella && (this.zone?.lamps?.length ?? 0) === 1;
+          const roomSc = singleRoom
+            ? activeZoneScene(this.hass, this.zid, this.zone?.select_entity_id, this.zone?.scenes)
+            : null;
+          if (own?.name) detail = own.name;
+          else if (roomSc?.name) detail = roomSc.name;
+          else if (this._ctLocal != null) detail = `${this._ctLocal} K`;
+          else if (st?.attributes?.color_mode === "color_temp" && typeof st.attributes?.color_temp_kelvin === "number") {
+            detail = `${Math.round(st.attributes.color_temp_kelvin)} K`;
+          }
+        }
+        subtitle = [pctStr, detail].filter(Boolean).join(" · ") || "On";
+      }
+      subEl.textContent = subtitle;
+
+      // Power & brightness bar
+      pwrBtn.disabled = unavailable;
+      pwrBtn.setAttribute("aria-pressed", String(shownOn));
+      pwrBtn.setAttribute("aria-label", `Toggle ${label}`);
+      briSlider.hidden = !caps.dimmable;
+      pctEl.hidden = !caps.dimmable;
+      statusEl.hidden = caps.dimmable;
+      if (caps.dimmable) {
+        briSlider.disabled = unavailable;
+        briSlider.setAttribute("aria-label", `Brightness of ${label}`);
+        const shownPct = shownOn ? (livePct ?? 100) : 0;
+        if (!this._briDragging) briSlider.value = shownPct || 1;
+        briSlider.style.setProperty("--pct", `${shownPct}%`);
+        pctEl.textContent = unavailable ? "—" : shownOn ? `${shownPct}%` : "Off";
+      } else {
+        statusEl.textContent = unavailable ? "Unavailable" : shownOn ? "On" : "Off";
+      }
+
+      // Tabs
+      const availableTabs = [];
+      if (caps.hasColor) availableTabs.push("color");
+      if (caps.hasCt) availableTabs.push("temp");
+      if (caps.hasEffects) availableTabs.push("effects");
+      if (zoneScenes.length > 0) availableTabs.push("scenes");
+      if (!availableTabs.includes(this._tab)) {
+        this._tab = availableTabs[0] || null;
+        if (this._tab === "effects") this._ensureLibrary();
+      }
+      tabBar.hidden = availableTabs.length < 2;
+      for (const [id, btn] of Object.entries(tabBtns)) {
+        const has = availableTabs.includes(id);
+        btn.hidden = !has;
+        btn.setAttribute("aria-selected", String(id === this._tab));
+        panels[id].hidden = id !== this._tab;
+        panels[id].toggleAttribute("inert", unavailable);
+      }
+
+      // Colour tab
+      if (this._tab === "color") {
+        let hs = this._hsLocal;
+        if (!hs) {
+          const attrs = st?.attributes;
+          if (Array.isArray(attrs?.hs_color) && attrs.hs_color.length >= 2) {
+            hs = { h: Number(attrs.hs_color[0]) || 0, s: Number(attrs.hs_color[1]) || 0 };
+          } else if (Array.isArray(attrs?.rgb_color) && attrs.rgb_color.length >= 3) {
+            const [h, s] = rgbToHsv(attrs.rgb_color);
+            hs = { h, s: s * 100 };
+          } else {
+            hs = { h: 35, s: 60 };
+          }
+        }
+        const { xPct, yPct } = hsToWheelPct(hs.h, hs.s);
+        wheelThumb.style.left = `${xPct}%`;
+        wheelThumb.style.top = `${yPct}%`;
+        wheelThumb.style.background = `rgb(${hsvToRgb(hs.h, hs.s / 100, 255).join(", ")})`;
+        for (const btn of swatchBtns) btn.disabled = unavailable;
+      }
+
+      // Temp tab
+      if (this._tab === "temp") {
+        const rawK = this._ctLocal ?? st?.attributes?.color_temp_kelvin ?? 2700;
+        const k = Math.max(caps.ctMin, Math.min(caps.ctMax, Math.round(Number(rawK) || 2700)));
+        kelvinValEl.textContent = `${k} K`;
+        const stops = [];
+        for (let i = 0; i <= 8; i++) {
+          const sk = ctSliderFractionToKelvin(i / 8, caps.ctMin, caps.ctMax);
+          stops.push(`rgb(${kelvinToRgb(sk).join(", ")}) ${Math.round((i / 8) * 100)}%`);
+        }
+        ctSlider.style.setProperty("--ct-grad", `linear-gradient(90deg, ${stops.join(", ")})`);
+        ctSlider.disabled = unavailable;
+        ctSlider.setAttribute("aria-valuetext", `${k} K`);
+        if (!this._ctDragging) {
+          ctSlider.value = String(Math.round(kelvinToCtSliderFraction(k, caps.ctMin, caps.ctMax) * 1000));
+        }
+        const chips = kelvinQuickChips(caps.ctMin, caps.ctMax);
+        const kSig = JSON.stringify([caps.ctMin, caps.ctMax]);
+        if (kSig !== this._kChipsSig) {
+          this._kChipsSig = kSig;
+          kChipsWrap.replaceChildren(...chips.map((chip) => {
+            const dot = mk("span", { className: "lp-k-dot" });
+            dot.style.background = `rgb(${kelvinToRgb(chip.kelvin).join(", ")})`;
+            const btn = mk(
+              "button", { type: "button", className: "lp-k-chip" },
+              dot,
+              mk("span", { textContent: chip.label }),
+              mk("span", { className: "lp-k-num", textContent: `${chip.kelvin} K` }),
+            );
+            btn.dataset.kelvin = String(chip.kelvin);
+            btn.addEventListener("click", () => {
+              if (this._entityState()?.state === "unavailable") return;
+              clearTimeout(this._ctTimer);
+              this._ctTimer = null;
+              this._ctLocal = chip.kelvin;
+              clearTimeout(this._ctHoldTimer);
+              this._ctHoldTimer = setTimeout(() => { this._ctLocal = null; this._sync(); }, 1200);
+              this._sync();
+              this._sendLightCommand({ color_temp_kelvin: chip.kelvin });
+            });
+            return btn;
+          }));
+        }
+        for (const btn of kChipsWrap.children) {
+          const ck = Number(btn.dataset.kelvin);
+          btn.disabled = unavailable;
+          btn.setAttribute("aria-pressed", String(shownOn && Math.abs(ck - k) <= 60));
+        }
+      }
+
+      // Effects tab
+      if (this._tab === "effects") {
+        this._syncEffects(caps, activeEffect, unavailable, fxGrid, fxCtl);
+      }
+
+      // Scenes tab
+      if (this._tab === "scenes") {
+        this._syncScenes(zoneScenes, unavailable, scenesGrid);
+      }
+    }
+
+    _syncEffects(caps, activeEffect, unavailable, fxGrid, fxCtl) {
+      const activeBase = activeEffect || null;
+      if (activeBase && !this._fxSpeedDragging && (!this._fxDraft || this._fxDraft.base !== activeBase)) {
+        this._selectedEffectBase = activeBase;
+        const presets = this._effectPresets(activeBase);
+        this._fxDraft = this._draftFromPreset(activeBase, presets[0] || this._basesByKey.get(activeBase));
+      }
+      const chosenBase = activeBase || this._selectedEffectBase;
+
+      const gridSig = JSON.stringify([caps.effectKeys, this._libraryLoaded]);
+      if (gridSig !== this._fxGridSig) {
+        this._fxGridSig = gridSig;
+        const fxButtons = caps.effectKeys.map((base) => {
+          const btn = mk(
+            "button", { type: "button", className: "lp-fx-btn" },
+            haIcon(this._effectBaseIcon(base)),
+            mk("span", { textContent: this._effectBaseName(base) }),
+          );
+          btn.dataset.base = base;
+          btn.addEventListener("click", () => {
+            if (this._entityState()?.state === "unavailable") return;
+            this._selectedEffectBase = base;
+            const presets = this._effectPresets(base);
+            this._fxDraft = this._draftFromPreset(base, presets[0] || this._basesByKey.get(base));
+            this._fxCtlSig = null;
+            this._sync();
+            this._sendEffect(this._fxDraft);
+          });
+          return btn;
+        });
+        fxGrid.replaceChildren(...fxButtons);
+      }
+      for (const btn of fxGrid.children) {
+        btn.disabled = unavailable;
+        btn.setAttribute("aria-pressed", String(activeBase === btn.dataset.base));
+      }
+
+      if (!chosenBase || !caps.effectKeys.includes(chosenBase)) {
+        fxCtl.hidden = true;
+        return;
+      }
+      fxCtl.hidden = false;
+      if (!this._fxDraft || this._fxDraft.base !== chosenBase) {
+        const presets = this._effectPresets(chosenBase);
+        this._fxDraft = this._draftFromPreset(chosenBase, presets[0] || this._basesByKey.get(chosenBase));
+      }
+      const draft = this._fxDraft;
+      const presets = this._effectPresets(chosenBase);
+      const range = effectSpeedRange(this._basesByKey.get(chosenBase));
+      const spdPct = speedToSliderPct(draft.speed, range);
+      const ctlSig = JSON.stringify([chosenBase, activeBase, unavailable, this._libraryLoaded, presets.map((p) => p.key), draft.white, draft.kelvin, draft.xy]);
+      if (this._fxSpeedDragging) return;
+      if (ctlSig === this._fxCtlSig && spdPct === this._fxLastSpdPct) return;
+      this._fxCtlSig = ctlSig;
+      this._fxLastSpdPct = spdPct;
+
+      const parts = [];
+      if (presets.length) {
+        const chips = presets.map((p) => {
+          const btn = chipButton(
+            p.chip_name || p.name || "Default",
+            () => {
+              if (this._entityState()?.state === "unavailable") return;
+              this._fxDraft = this._draftFromPreset(chosenBase, p);
+              this._fxCtlSig = null;
+              this._sync();
+              this._sendEffect(this._fxDraft);
+            },
+            { pressed: this._isPresetActive(p, draft) },
+          );
+          btn.disabled = unavailable;
+          return btn;
+        });
+        parts.push(mk("div", { className: "lp-fx-presets" }, ...chips));
+      }
+      const spdVal = mk("span", { className: "lp-pct", textContent: `${spdPct}%` });
+      const spdSlider = mk("input", {
+        type: "range", className: "lp-fx-spd", min: 0, max: 100, step: 1, value: spdPct, disabled: unavailable,
+      });
+      spdSlider.setAttribute("aria-label", "Effect speed");
+      spdSlider.style.setProperty("--pct", `${spdPct}%`);
+      spdSlider.addEventListener("input", () => {
+        const v = Number(spdSlider.value);
+        this._fxSpeedDragging = true;
+        draft.speed = sliderPctToSpeed(v, range);
+        spdSlider.style.setProperty("--pct", `${v}%`);
+        spdVal.textContent = `${v}%`;
+        if (!this._fxSpeedTimer) {
+          this._fxSpeedTimer = setTimeout(() => {
+            this._fxSpeedTimer = null;
+            this._sendEffect(draft);
+          }, 150);
+        }
+      });
+      spdSlider.addEventListener("change", () => {
+        const v = Number(spdSlider.value);
+        clearTimeout(this._fxSpeedTimer);
+        this._fxSpeedTimer = null;
+        this._fxSpeedDragging = false;
+        draft.speed = sliderPctToSpeed(v, range);
+        spdSlider.style.setProperty("--pct", `${v}%`);
+        spdVal.textContent = `${v}%`;
+        this._sendEffect(draft);
+        this._sync();
+      });
+      parts.push(mk("label", { className: "lp-fx-row" }, mk("span", { className: "lp-fx-lbl", textContent: "Speed" }), spdSlider, spdVal));
+      if (activeBase) {
+        const stopBtn = mk("button", { type: "button", className: "lp-fx-stop", textContent: "Stop effect", disabled: unavailable });
+        stopBtn.addEventListener("click", () => this._stopEffect());
+        parts.push(stopBtn);
+      }
+      fxCtl.replaceChildren(...parts);
+    }
+
+    _syncScenes(zoneScenes, unavailable, scenesGrid) {
+      const layout = shared.data?.layouts?.[this.zid];
+      const { order } = sceneOrder(zoneScenes.map((s) => s.key), layout);
+      const byKey = new Map(zoneScenes.map((s) => [s.key, s]));
+      const ordered = order.map((k) => byKey.get(k)).filter(Boolean);
+      const singleRoom = !this.zone?.umbrella && (this.zone?.lamps?.length ?? 0) === 1;
+      const target = singleRoom ? { kind: "room" } : { kind: "lamp", entity_id: this.entityId };
+      const sig = JSON.stringify([target, ordered]);
+      if (sig !== this._scenesSig) {
+        this._scenesSig = sig;
+        this._sceneTiles = ordered.map((scene) => {
+          const tile = document.createElement("scenic-zha-scene-tile");
+          tile.setConfig({
+            type: "custom:scenic-zha-scene-tile",
+            zone_id: this.zid,
+            scene,
+            select_entity_id: this.zone?.select_entity_id || null,
+            room_light: this.zone?.light_entity_id || null,
+            dynamic_switch: this.zone?.dynamic_switch_entity_id || null,
+            target,
+          });
+          if (this.hass) tile.hass = this.hass;
+          return tile;
+        });
+        scenesGrid.replaceChildren(...this._sceneTiles);
+      }
+      scenesGrid.setAttribute("aria-disabled", String(unavailable));
+    }
+  }
+
   // ---- Room page -----------------------------------------------------------
 
-  // One room: its header, scenes, lights and accessories. With `light` set it
-  // shows that lamp's page instead: the lamp's header and the same scenes
-  // started on that lamp alone.
+  // One room: its header, scenes, lights and accessories.
   class ScenicZhaRoom extends ScenicZhaCard {
     _validate(config) {
       if (config?.zone_id == null || config.zone_id === "") throw new Error("zone_id is required");
@@ -4744,21 +6064,50 @@
       return 8;
     }
 
-    get light() {
-      return this._light ?? null;
-    }
-
-    set light(entityId) {
-      this._light = entityId || null;
-      if (this._zone) this._show();
-    }
-
     set hass(hass) {
       const first = !this._hass;
       this._hass = hass;
+      if (hass) roomsHass = hass;
       if (first && this._config) this._start();
       for (const child of this._children || []) child.hass = hass;
-      if (this._autos) this._syncAutomations();
+      for (const picker of openPickers) picker.setHass(hass);
+      for (const routine of openRoutineSheets) routine.hass = hass;
+      this._syncAutomations();
+      this._maybeCheckRooms(hass);
+    }
+
+    _maybeCheckRooms(hass) {
+      if (!hass || !this._zone) {
+        this._roomsAreasRef = hass?.areas ?? null;
+        return;
+      }
+      const areasChanged = hass.areas !== this._roomsAreasRef;
+      this._roomsAreasRef = hass.areas;
+      const z = this._zone;
+      const ids = (this._roomsWatchIds = this._roomsWatchIds || [
+        ...new Set([
+          z.light_entity_id,
+          ...(z.lamps ?? []).map((l) => l.entity_id),
+          ...(z.plugs ?? []).map((p) => p.entity_id),
+        ].filter(Boolean)),
+      ]);
+      if (!this._roomsStateTracker) this._roomsStateTracker = { _seen: null };
+      const entitiesChanged = statesChanged(this._roomsStateTracker, hass, ids);
+      if (areasChanged || entitiesChanged) checkRooms(hass);
+    }
+
+    _resetRoomWatch() {
+      this._roomsWatchIds = null;
+      this._roomsStateTracker = { _seen: null };
+      this._roomsAreasRef = this._hass?.areas ?? null;
+    }
+
+    _trackSheet(sheet) {
+      if (!sheet) return sheet;
+      if (!this._ownedSheets) this._ownedSheets = new Set();
+      this._ownedSheets.add(sheet);
+      sheet.addEventListener?.("close", () => this._ownedSheets?.delete(sheet), { once: true });
+      return sheet;
     }
 
     _manageEsc = (ev) => {
@@ -4775,13 +6124,12 @@
     }
 
     disconnectedCallback() {
-      this._sheet?.close();
-      this._sheet = null;
-      this._sheetEntityId = null;
-      this._sheetRoutine = null;
       window.removeEventListener("keydown", this._manageEsc);
       unwatchShared(this);
       this._ro?.disconnect();
+      const sheets = [...(this._ownedSheets || [])];
+      this._ownedSheets?.clear();
+      for (const sheet of sheets) sheet.close?.();
     }
 
     _start() {
@@ -4795,6 +6143,7 @@
       const zone = token === this._token && findZone(setup, this._config);
       if (!zone) return;
       this._zone = zone;
+      this._resetRoomWatch();
       this._display = zoneDisplay(zone, areaCounts(setup.zones));
       this._show();
     }
@@ -4804,12 +6153,19 @@
       this._strips = [];
       this._rows = [];
       this._zone = null;
+      this._acc = null;
+      this._autos = null;
       this._managing = false;
+      this._ownedSheets = new Set();
+      this._resetRoomWatch();
       this._scroll = this._scroll || new Map();
       this._root.innerHTML = `
         <style>
+          ${TACTILE_CSS}
+          ${SW_PILL_CSS}
           ${FOCUS_CSS}
           ${STRIP_CSS}
+          ${TILE_CSS}
           :host { display: block; --pad: var(--scenic-zha-pad, 16px); }
           .body { padding: 0 var(--pad) 32px; }
           [hidden] { display: none !important; }
@@ -4817,82 +6173,97 @@
           .head h2 { flex: 1; margin: 0; font-size: 12px; font-weight: 600; line-height: 18px; letter-spacing: 0.08em;
                      text-transform: uppercase; color: var(--secondary-text-color); }
           .slot { display: inline-flex; align-items: center; gap: 8px; }
-          .head .add-hdr, .head .pen { position: relative; border: 0; background: none; padding: 0; width: 28px; height: 28px;
-                                        border-radius: 50%; cursor: pointer; display: grid; place-items: center;
-                                        color: var(--primary-color); --mdc-icon-size: 19px;
-                                        -webkit-tap-highlight-color: transparent; transition: background-color 150ms; }
-          .head .add-hdr::before, .head .pen::before { content: ""; position: absolute; inset: -6px -4px; border-radius: 50%; }
-          .head .add-hdr:hover, .head .pen:hover { background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
-          .head .add-hdr:active, .head .pen:active { background: color-mix(in srgb, var(--primary-color) 18%, transparent); }
-          .head .add-hdr:focus-visible, .head .pen:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-          .head .pen.done { width: auto; min-width: 56px; padding: 0 12px; border-radius: 14px; font: inherit; font-size: 13px; font-weight: 600;
-                            background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
-          .head .pen.done::before { inset: -8px -4px; border-radius: 18px; }
-          .head .pen.done:hover { background: color-mix(in srgb, var(--primary-color) 22%, transparent); }
-          ${CIRCLE_CSS}
-          /* A switch or remote: a plain plate like a light's, with its icon on a disc. */
-          .sw { position: relative; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;
-                padding: 10px; border-radius: 16px; border: 0; text-align: left; cursor: pointer;
-                background: var(--tt-card); box-shadow: var(--tt-rim), var(--tt-raise); color: var(--primary-text-color); font: inherit;
-                -webkit-tap-highlight-color: transparent; transition: translate 80ms, box-shadow 120ms; }
-          .sw:active { translate: 0 1px; box-shadow: var(--tt-rim), var(--tt-sink); }
-          .sw .si { box-sizing: border-box; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; --mdc-icon-size: 20px;
-                    background: var(--tt-card); color: var(--secondary-text-color);
-                    box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.1); }
-          .sw:active .si { box-shadow: 0 0 0 1px var(--divider-color); }
-          .sw .swn { font-size: 13px; font-weight: 500; line-height: 16px; padding-bottom: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-          .sw { container-type: inline-size; }
-          @container (max-width: 104px) { .sw .swn { font-size: 12px; } }
-          .sw[editing] { cursor: grab; padding-bottom: 30px; box-shadow: var(--tt-rim); -webkit-touch-callout: none; }
-          .sw[editing]:active { translate: none; box-shadow: var(--tt-rim); }
-          .sw[editing] .swn { padding-bottom: 0; }
-          .sw.dragging { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
-          .au { position: relative; box-sizing: border-box; height: 100%; min-width: 0; padding: 10px;
-                display: flex; flex-direction: column; justify-content: space-between; cursor: pointer;
-                border-radius: 16px; background: var(--tt-card);
-                box-shadow: var(--tt-rim), var(--tt-raise); color: var(--primary-text-color);
+          ${HEAD_PEN_CSS}
+          .scene-actions { display: flex; align-items: center; gap: 8px; margin-top: 2px; padding-left: 4px; }
+          .sc-gal, .sc-add { border: 0; cursor: pointer; background: var(--tt-card); color: var(--primary-text-color);
+                             box-shadow: var(--tt-rim), var(--tt-raise); -webkit-tap-highlight-color: transparent;
+                             transition: translate 80ms, box-shadow 120ms, background-color 150ms; }
+          .sc-gal:hover, .sc-add:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, var(--divider-color)), var(--tt-raise); }
+          .sc-gal:active, .sc-add:active { translate: 0 1px; box-shadow: var(--tt-rim), var(--tt-sink); }
+          .sc-gal:focus { outline: none; }
+          .sc-gal:focus-visible, .sc-add:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+          .sc-add:focus { outline: none; }
+          .sc-gal { height: 36px; border-radius: 999px; padding: 0 14px 0 6px; display: inline-flex; align-items: center; gap: 8px;
+                    font: inherit; font-size: 13px; font-weight: 600; }
+          .sc-gal .trio { display: inline-flex; align-items: center; }
+          .sc-gal .disc { position: relative; width: 22px; height: 22px; border-radius: 50%; overflow: hidden; flex: none;
+                          box-shadow: 0 0 0 1.5px var(--tt-card), 0 1px 3px rgba(0, 0, 0, 0.22); }
+          .sc-gal .disc + .disc { margin-left: -6px; }
+          .sc-gal .disc img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+          .sc-add { position: relative; width: 36px; height: 36px; padding: 0; border-radius: 50%; display: grid; place-items: center;
+                    --mdc-icon-size: 20px; }
+          .sc-add::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+          /* A switch or remote: matches a scene card's centered medallion and 2-line label. */
+          .sw { position: relative; box-sizing: border-box; height: 100%; border-radius: 16px; border: 0; cursor: pointer;
+                padding: 12px 8px 10px; container-type: inline-size;
+                display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px;
+                text-align: center; background: var(--tt-card); box-shadow: var(--tt-rim), var(--tt-raise);
+                color: var(--primary-text-color); font: inherit;
                 user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
-                transition: translate 80ms, box-shadow 120ms, background-color 180ms; container-type: inline-size; }
-          .au:active:not(.unavailable):not([editing]):not(:has(.ai:not(.inert):active)) { translate: 0 1px; box-shadow: var(--tt-rim), var(--tt-sink); }
-          .au.unavailable { opacity: 0.5; filter: grayscale(1); box-shadow: var(--tt-rim); }
-          .au.on { background: color-mix(in srgb, var(--primary-color) 9%, var(--tt-card)); }
-          .au .ai { width: 36px; height: 36px; --mdc-icon-size: 20px; cursor: pointer; }
-          .au .ai.inert { cursor: default; }
-          .au.on .ai { ${litDisc("var(--primary-color)")} }
-          .au .aun { font-size: 13px; font-weight: 500; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-          .au .aus { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
-          .au-open { display: block; width: 100%; min-width: 0; border: 0; background: none; padding: 0; text-align: left;
-                     font: inherit; color: inherit; cursor: pointer; }
-          .au-open:focus { outline: none; }
-          .au-open:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; border-radius: 6px; }
-          .au.on .aus { color: color-mix(in srgb, var(--primary-color) 60%, var(--primary-text-color)); }
-          @container (max-width: 104px) { .au .aun { font-size: 12px; } .au .aus { font-size: 11.5px; } }
-          .au[editing] { cursor: grab; padding-bottom: 30px; box-shadow: var(--tt-rim); -webkit-touch-callout: none; }
-          .au[editing] .aus { display: none; }
-          .au[editing] .ai { cursor: grab; }
-          .au.dragging { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
+                transition: translate 120ms, scale 120ms, box-shadow 160ms; }
+          .sw:focus { outline: none; }
+          .sw:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+          .sw:not([editing]):active { translate: 0 2px; scale: 0.985;
+               box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08), var(--tt-sink); }
+          .sw .si { position: relative; width: 56px; height: 56px; border-radius: 50%; flex: none;
+                    display: grid; place-items: center; --mdc-icon-size: 26px;
+                    background: color-mix(in srgb, var(--primary-text-color) 7%, var(--tt-card));
+                    color: color-mix(in srgb, var(--primary-text-color) 82%, transparent);
+                    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16), inset 0 0 0 1px color-mix(in srgb, var(--primary-text-color) 12%, transparent); }
+          .sw .swn { width: 100%; font-size: 13px; font-weight: 500; line-height: 16px;
+                     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+                     overflow-wrap: break-word; color: var(--primary-text-color); }
+          @container (max-width: 92px) {
+            .sw .si { width: 50px; height: 50px; }
+            .sw .swn { font-size: 12px; line-height: 15px; }
+          }
+          @media (prefers-reduced-motion: reduce) { .sw, .auto-list .run-btn { transition: none !important; } }
+          .sw[editing] { cursor: grab; gap: 6px; padding-top: 10px; box-shadow: var(--tt-rim), var(--tt-raise);
+                         -webkit-touch-callout: none; }
+          .sw[editing] .swn { display: block; white-space: nowrap; text-overflow: ellipsis; }
+          .sw.dragging { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
+          /* Full-width room automations rows; .handle is strictly scoped to .auto-list so .sw remote handles stay intact. */
+          .auto-list { display: grid; grid-template-columns: 1fr; gap: 8px; }
+          .auto-list .tl { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 10px 14px; }
+          .auto-list .tl.on { background: color-mix(in srgb, var(--primary-color) 9%, var(--tt-card)); }
+          .auto-list .tl.on .room-ic { color: var(--primary-color); }
+          .auto-list .tl.on .sub { color: color-mix(in srgb, var(--primary-color) 60%, var(--primary-text-color)); }
+          .auto-list .tl.on .sw-pill { background: var(--primary-color); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16); }
+          .auto-list .light { --pw: 46px; --ph: 26px; }
+          .auto-list .run-btn { position: relative; flex: none; box-sizing: border-box; width: 32px; height: 32px;
+                               border-radius: 50%; border: 0; padding: 0; cursor: pointer;
+                               display: grid; place-items: center; --mdc-icon-size: 18px;
+                               background: var(--tt-card); color: var(--primary-color);
+                               background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0) 55%);
+                               box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.1);
+                               -webkit-tap-highlight-color: transparent;
+                               transition: background-color 150ms, box-shadow 120ms, translate 80ms; }
+          .auto-list .run-btn::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; }
+          .auto-list .run-btn:not(:disabled):hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, var(--divider-color)), 0 1px 3px rgba(0, 0, 0, 0.14); }
+          .auto-list .run-btn:not(:disabled):active { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 2px 4px rgba(0, 0, 0, 0.24); }
+          .auto-list .tl.unavailable :is(.run-btn, .sw-pill) { pointer-events: none; }
+          .auto-list .run-btn:focus { outline: none; }
+          .auto-list .run-btn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+          .auto-list .tl.on .run-btn { background-color: color-mix(in srgb, var(--primary-color) 20%, var(--tt-card));
+                                       box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, transparent); }
+          .auto-list .tl.edit { height: 56px; min-height: 56px; padding: 0 14px; cursor: default; }
+          .auto-list .tl.edit .name { flex: 1; }
+          .auto-list .tl.dragging { position: relative; z-index: 2; cursor: grabbing; translate: 0 -2px;
+                                    box-shadow: var(--tt-rim), 0 10px 24px -6px rgba(0, 0, 0, 0.35); }
+          .auto-list .handle { position: static; z-index: auto; left: auto; bottom: auto; opacity: 1;
+                               margin: 0 -10px 0 auto; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0;
+                               border-radius: 50%; background: none; color: var(--secondary-text-color); --mdc-icon-size: 22px;
+                               cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent; transition: background-color 120ms; }
+          .auto-list .handle svg { display: block; width: 20px; height: 20px; }
+          .auto-list .tl.dragging .handle { cursor: grabbing; }
         </style>
         <div class="body"></div>`;
       this._body = this._root.querySelector(".body");
       this._body.addEventListener("scenic-zha-open-light", (ev) => {
         ev.stopPropagation();
-        const targetRoom = roomForLight(lastSetup?.zones, ev.detail.entity_id, this._zone?.zone_id);
-        if (targetRoom) {
-          const openEv = new CustomEvent("scenic-zha-open", {
-            bubbles: true,
-            composed: true,
-            cancelable: true,
-            detail: { kind: "room", id: String(targetRoom.zone_id) },
-          });
-          if (!this.dispatchEvent(openEv)) return;
-        }
-        if (this._config?.back && typeof history?.pushState === "function" && this._zone) {
-          history.pushState(
-            { ...history.state, scenicZha: true, room: String(this._zone.zone_id), light: ev.detail.entity_id },
-            "",
-          );
-        }
-        this.light = ev.detail.entity_id;
+        const lamps = Array.isArray(this._zone?.lamps) ? this._zone.lamps : [];
+        const lamp = lamps.find((l) => l.entity_id === ev.detail.entity_id);
+        if (lamp && this._hass) this._trackSheet(openLightPicker(this._hass, this._zone, lamp, { host: this })?.sheet);
       });
       this._ro?.disconnect();
       this._ro = new ResizeObserver(() => {
@@ -4925,11 +6296,9 @@
 
     _size() {
       if (!(this._width > 0)) return;
-      const { cw, lightRh, compactRh } = stripSizes(this._width);
+      const { cw, rh } = stripSizes(this._width);
       for (const strip of this._strips) strip.size(this._width);
-      const hasPlugs = Boolean(this._acc?.cards?.length);
       for (const row of this._rows) {
-        const rh = row === this._lightsRow || (row === this._acc?.row && hasPlugs) ? lightRh : compactRh;
         row.style.setProperty("--cw", `${cw}px`);
         row.style.setProperty("--rh", `${rh}px`);
         row._syncScrollNav?.();
@@ -4937,153 +6306,129 @@
     }
 
     _syncManageBtn() {
-      const penBtn = this._penBtn;
-      if (!penBtn) return;
-      const on = Boolean(this._managing);
-      penBtn.classList.toggle("done", on);
-      if (on) {
-        penBtn.textContent = "Done";
-        penBtn.title = "Done";
-        penBtn.setAttribute("aria-label", "Done managing room");
-      } else {
-        penBtn.replaceChildren(haIcon("mdi:pencil"));
-        penBtn.title = "Manage room";
-        penBtn.setAttribute("aria-label", "Manage room");
-      }
+      if (!this._penBtn) return;
+      syncEditPenButton(this._penBtn, this._managing, { editLabel: "Manage room", doneLabel: "Done managing room" });
     }
 
     _show() {
       const zone = this._zone;
       const lamps = Array.isArray(zone.lamps) ? zone.lamps : [];
-      const lamp = lamps.find((l) => l.entity_id === this._light);
-      this._light = lamp ? this._light : null;
       const zid = String(zone.zone_id);
-      const keepSheet = Boolean(
-        this._sheet && this._sheetEntityId
-        && roomAutomationsFor(shared.data?.room_automations, zid, this._light).some((a) => a.entity_id === this._sheetEntityId),
-      );
-      if (!keepSheet) {
-        this._sheet?.close();
-        this._sheet = null;
-        this._sheetEntityId = null;
-        this._sheetRoutine = null;
-      }
-      this._children = keepSheet && this._sheetRoutine ? [this._sheetRoutine] : [];
-      if (keepSheet && this._sheetRoutine && this._hass) this._sheetRoutine.hass = this._hass;
+      this._children = [];
       this._strips = [];
       this._rows = [];
-      this._lightsRow = null;
       this._acc = null;
       this._autos = null;
       this._penBtn = null;
+      this._sceneActions = null;
+      this._galTrio = null;
       this._body.replaceChildren();
-      const scenesAt = (target, key) => {
-        const strip = new SceneStrip(this, { zoneId: zid, roomName: this._display.name, selectEntityId: zone.select_entity_id, roomLight: zone.light_entity_id, dynamicSwitch: zone.dynamic_switch_entity_id || null, target, admin: Boolean(this._hass?.user?.is_admin) });
-        strip.restoreScroll(this._scroll, key);
-        this._strips.push(strip);
-        this._scenes = this._section("Scenes", strip.grid);
-        // Admin Add scene (+) and Manage room (pencil) controls sit inline in the Scenes header.
-        if (strip.admin && target.kind === "room") {
-          if (this._managing) strip.setEditing(true);
-          const slot = this._scenes.querySelector(".slot");
-          const addBtn = mk("button", { type: "button", className: "add-hdr", title: "Add scene" }, haIcon("mdi:plus"));
-          addBtn.setAttribute("aria-label", "Add scene");
-          addBtn.addEventListener("click", () => addSceneSheet(this._hass, { zone_id: zid, name: this._display.name }));
-          const penBtn = mk("button", { type: "button", className: "pen" });
-          this._penBtn = penBtn;
+      const strip = new SceneStrip(this, {
+        zoneId: zid,
+        roomName: this._display.name,
+        selectEntityId: zone.select_entity_id,
+        roomLight: zone.light_entity_id,
+        dynamicSwitch: zone.dynamic_switch_entity_id || null,
+        target: { kind: "room" },
+        admin: Boolean(this._hass?.user?.is_admin),
+      });
+      strip.restoreScroll(this._scroll, `R:${zid}`);
+      this._strips.push(strip);
+      this._scenes = this._section("Scenes", strip.grid);
+      if (strip.admin) {
+        if (this._managing) strip.setEditing(true);
+        const slot = this._scenes.querySelector(".slot");
+        const penBtn = makeEditPenButton(this._managing, { editLabel: "Manage room", doneLabel: "Done managing room" });
+        this._penBtn = penBtn;
+        penBtn.addEventListener("click", () => {
+          this._setManaging(!strip.editing);
           this._syncManageBtn();
-          penBtn.addEventListener("click", () => {
-            this._setManaging(!strip.editing);
-            this._syncManageBtn();
-          });
-          slot.append(addBtn, penBtn);
-        } else {
-          this._managing = false;
-        }
-        return this._scenes;
-      };
+        });
+        slot.append(penBtn);
 
-      if (lamp) {
-        const header = this._card({
-          type: "custom:scenic-zha-light-bar",
-          entity: lamp.entity_id,
-          ...(lamp.name ? { name: lamp.name } : {}),
-          back: true,
-          more_info: true,
-          has_signify: Boolean(lamp.signify),
-          member_meta: { [lamp.entity_id]: { signify: Boolean(lamp.signify), dimmable: lamp.kind !== "on_off" } },
-        });
-        header.addEventListener("scenic-zha-back", (ev) => {
-          ev.stopPropagation();
-          if (this._config?.back && history.state?.scenicZha && history.state?.light) {
-            history.back();
-            return;
-          }
-          this.light = null;
-        });
-        this._body.append(header, scenesAt({ kind: "lamp", entity_id: lamp.entity_id }, `L:${zid}:${lamp.entity_id}`));
+        const trio = mk("span", { className: "trio" });
+        syncTrioDiscs(trio, shared.data?.zone_scenes?.[zid] ?? zone.scenes);
+        const onSheet = (sheet) => this._trackSheet(sheet);
+        const galBtn = mk("button", { type: "button", className: "sc-gal" }, trio, mk("span", { textContent: "Scene gallery" }));
+        galBtn.addEventListener("click", () => this._trackSheet(addSceneSheet(
+          this._hass,
+          { zone_id: zid, name: this._display.name },
+          { view: "gallery", rootView: "gallery", onSheet },
+        )));
+        const addBtn = mk("button", { type: "button", className: "sc-add", title: "Create or add scene" }, haIcon("mdi:plus"));
+        addBtn.setAttribute("aria-label", "Create or add scene");
+        addBtn.addEventListener("click", () => this._trackSheet(addSceneSheet(
+          this._hass,
+          { zone_id: zid, name: this._display.name },
+          { view: "hub", rootView: "hub", onSheet },
+        )));
+        const actions = mk("div", { className: "scene-actions" }, galBtn, addBtn);
+        actions.hidden = Boolean(this._config?.embedded) && !this._managing;
+        this._sceneActions = actions;
+        this._galTrio = trio;
+        this._scenes.append(actions);
       } else {
-        this._body.append(
-          this._card({ ...zoneHead(zone, this._display), ...(this._config.back ? { back: true } : {}) }),
-          scenesAt({ kind: "room" }, `R:${zid}`),
-        );
-        if (lamps.length > 1) {
-          const row = this._row();
-          this._lightsRow = row;
-          for (const l of lamps) {
-            row.append(this._card({
-              type: "custom:scenic-zha-light-tile",
-              entity: l.entity_id,
-              ...(l.name ? { name: l.name } : {}),
-              has_signify: Boolean(l.signify),
-              member_meta: { [l.entity_id]: { signify: Boolean(l.signify), dimmable: l.kind !== "on_off" } },
-            }));
-          }
-          this._body.append(this._section("Lights", row));
-        }
-        const row = this._row();
-        const accSorter = sortable(
-          row,
-          () => [...row.children],
-          () => Boolean(this._managing && !this._light),
-          (order) => {
-            changeShared(this._hass, { type: "set_zone_accessory_order", zone_id: zid, order }, (data) => {
-              data.zone_accessory_orders = { ...(data.zone_accessory_orders || {}), [zid]: order };
-            });
-          },
-          { autoScroll: true, onDrop: () => this._syncAccessories() },
-        );
-        this._acc = { section: this._section("Accessories", row), row, key: null, cards: [], sorter: accSorter };
-        if (this._managing) {
-          row.toggleAttribute("managing", true);
-          accSorter.sync();
-        }
-        this._body.append(this._acc.section);
+        this._managing = false;
       }
-      const autoRow = this._row();
+
+      this._body.append(
+        this._card({ ...zoneHead(zone, this._display, lastSetup?.zones), ...(this._config.back ? { back: true } : {}) }),
+        this._scenes,
+      );
+      if (lamps.length > 0) {
+        const row = this._row();
+        for (const l of lamps) {
+          row.append(this._card({
+            type: "custom:scenic-zha-light-tile",
+            entity: l.entity_id,
+            ...(l.name ? { name: l.name } : {}),
+            has_signify: Boolean(l.signify),
+            hue_effects: Boolean(l.hue_effects),
+            member_meta: { [l.entity_id]: { signify: Boolean(l.signify), dimmable: l.kind !== "on_off" } },
+          }));
+        }
+        this._body.append(this._section("Lights", row));
+      }
+      const row = this._row();
+      const accSorter = sortable(
+        row,
+        () => [...row.children],
+        () => Boolean(this._managing),
+        (order) => {
+          changeShared(this._hass, { type: "set_zone_accessory_order", zone_id: zid, order }, (data) => {
+            data.zone_accessory_orders = { ...(data.zone_accessory_orders || {}), [zid]: order };
+          });
+        },
+        { autoScroll: true, onDrop: () => this._syncAccessories() },
+      );
+      this._acc = { section: this._section("Accessories", row), row, key: null, cards: [], sorter: accSorter };
+      if (this._managing) {
+        row.toggleAttribute("managing", true);
+        accSorter.sync();
+      }
+      this._body.append(this._acc.section);
+      const autoList = mk("div", { className: "auto-list" });
       const autoSorter = sortable(
-        autoRow,
-        () => [...autoRow.children],
-        () => Boolean(this._managing && !this._light),
+        autoList,
+        () => [...autoList.children],
+        () => Boolean(this._managing),
         (order) => {
           changeShared(this._hass, { type: "set_zone_automation_order", zone_id: zid, order }, (data) => {
             data.zone_automation_orders = { ...(data.zone_automation_orders || {}), [zid]: order };
           });
         },
-        { autoScroll: true, onDrop: () => this._syncAutomations() },
+        { handle: ".handle", autoScroll: true, onDrop: () => this._syncAutomations(true) },
       );
       this._autos = {
-        section: this._section("Automations", autoRow),
-        row: autoRow,
-        sourceRef: null,
-        orderRef: null,
-        items: null,
-        seen: null,
+        section: this._section("Automations", autoList),
+        list: autoList,
         sig: null,
         sorter: autoSorter,
+        pendingKey: null,
+        tracker: { _seen: null },
       };
-      if (this._managing && !this._light) {
-        autoRow.toggleAttribute("managing", true);
+      if (this._managing) {
+        autoList.toggleAttribute("managing", true);
         autoSorter.sync();
       }
       this._body.append(this._autos.section);
@@ -5093,6 +6438,9 @@
 
     _setManaging(on) {
       this._managing = Boolean(on);
+      if (this._sceneActions) {
+        this._sceneActions.hidden = Boolean(this._config?.embedded) && !this._managing;
+      }
       this._strips[0]?.setEditing(this._managing);
       if (this._acc) {
         this._acc.row.toggleAttribute("managing", this._managing);
@@ -5100,17 +6448,16 @@
         this._syncAccessories();
       }
       if (this._autos) {
-        const active = this._managing && !this._light;
-        this._autos.row.toggleAttribute("managing", active);
+        this._autos.list.toggleAttribute("managing", this._managing);
         this._autos.sorter.sync();
-        this._syncAutomations();
+        this._syncAutomations(true);
       }
     }
 
-    // A one-row strip for lights, accessories and automations.
+    // A one-row strip for lights and accessories.
     _row() {
       const row = mk("div", { className: "strip" });
-      freeScroll(row, { skip: () => Boolean(this._managing && !this._light) });
+      freeScroll(row, { skip: () => Boolean(this._managing) });
       this._rows.push(row);
       return row;
     }
@@ -5121,154 +6468,20 @@
       const fresh = findZone(lastSetup, this._config);
       if (fresh && fresh !== zone) { // the setup was loaded afresh: lamps or names changed
         this._zone = fresh;
+        this._resetRoomWatch();
         this._display = zoneDisplay(fresh, areaCounts(lastSetup.zones));
         return this._show();
       }
       const zid = String(zone.zone_id);
+      const zoneScenes = shared.data?.zone_scenes?.[zid] ?? zone.scenes;
       const [strip] = this._strips;
-      strip.sync(shared.data?.zone_scenes?.[zid] ?? zone.scenes, shared.data?.layouts?.[zid]);
+      strip.sync(zoneScenes, shared.data?.layouts?.[zid]);
+      if (this._galTrio) syncTrioDiscs(this._galTrio, zoneScenes);
       // An admin keeps the section (and its Manage button) even with no scenes showing.
-      this._scenes.hidden = !strip.count && !(strip.admin && !this._light);
+      this._scenes.hidden = !strip.count && !strip.admin;
       if (this._acc) this._syncAccessories();
-      if (this._autos) this._syncAutomations();
+      if (this._autos) this._syncAutomations(true);
       for (const child of this._children) child.refreshShared?.();
-    }
-
-    _syncAutomations() {
-      const autos = this._autos;
-      if (!autos || !this._zone || autos.sorter?.isDragging()) return;
-      const zid = String(this._zone.zone_id);
-      const raw = shared.data?.room_automations;
-      const orderRef = this._light ? null : shared.data?.zone_automation_orders?.[zid] ?? null;
-      if (raw !== autos.sourceRef || orderRef !== autos.orderRef || !autos.items) {
-        autos.sourceRef = raw;
-        autos.orderRef = orderRef;
-        const found = roomAutomationsFor(raw, zid, this._light);
-        autos.items = this._light ? found : applyEntityOrder(found, orderRef);
-        autos.seen = null;
-      }
-      const items = autos.items;
-      if (
-        this._sheet
-        && this._sheetEntityId
-        && shared.data
-        && !items.some((a) => a.entity_id === this._sheetEntityId)
-      ) {
-        this._sheet.close();
-      }
-      const managing = Boolean(this._managing && !this._light);
-      const states = this._hass?.states ?? {};
-      const orderKey = JSON.stringify(items.map((a) => a.entity_id));
-      if (
-        autos.seen
-        && autos.seen.managing === managing
-        && autos.seen.orderKey === orderKey
-        && autos.seen.entries.length === items.length
-        && autos.seen.entries.every((prev, i) => {
-          const id = items[i].entity_id;
-          return states[id] === prev.st && routinePending.get(id)?.value === prev.pending;
-        })
-      ) return;
-      autos.seen = {
-        managing,
-        orderKey,
-        entries: items.map((a) => ({
-          st: states[a.entity_id],
-          pending: routinePending.get(a.entity_id)?.value,
-        })),
-      };
-      const list = items.map((item) => {
-        const st = states[item.entity_id];
-        const unavailable = !st || st.state === "unavailable";
-        const on = routineOn(item.entity_id, st);
-        const script = entityDomain(item.entity_id) === "script";
-        return {
-          item,
-          id: item.entity_id,
-          name: st?.attributes?.friendly_name || item.entity_id,
-          icon: automationIcon(item.entity_id, st),
-          on,
-          unavailable,
-          script,
-          stateText: unavailable ? "Unavailable" : script ? (on ? "Running" : "Idle") : (on ? "On" : "Off"),
-        };
-      });
-      const sig = JSON.stringify([managing, list.map(({ id, name, icon, on, unavailable, stateText }) => [id, name, icon, on, unavailable, stateText])]);
-      if (sig === autos.sig) return;
-      autos.sig = sig;
-      keepFocus(this, managing, autos.row, () => {
-        autos.row.replaceChildren(...list.map((r) => {
-          const tile = mk("div", { className: `au${r.on ? " on" : ""}${r.unavailable ? " unavailable" : ""}` });
-          tile.dataset.id = r.id;
-          tile.toggleAttribute("editing", managing);
-          if (managing) {
-            tile.tabIndex = 0;
-            tile.innerHTML = `<div class="circle ai inert"><ha-icon></ha-icon></div><div><div class="aun"></div><div class="aus"></div></div>`;
-            tile.querySelector("ha-icon").setAttribute("icon", r.icon);
-            tile.querySelector(".aun").textContent = r.name;
-            tile.querySelector(".aus").textContent = r.stateText;
-            tile.append(makeGripHandle());
-          } else {
-            tile.innerHTML = `<button type="button" class="circle ai"><ha-icon></ha-icon></button><button type="button" class="au-open"><div class="aun"></div><div class="aus"></div></button>`;
-            tile.querySelector("ha-icon").setAttribute("icon", r.icon);
-            tile.querySelector(".aun").textContent = r.name;
-            tile.querySelector(".aus").textContent = r.stateText;
-            const disc = tile.querySelector(".ai");
-            const openBtn = tile.querySelector(".au-open");
-            openBtn.setAttribute("aria-label", `Open ${r.name}`);
-            if (r.script) {
-              disc.setAttribute("aria-label", `Run ${r.name}`);
-              disc.addEventListener("click", (ev) => { ev.stopPropagation(); runRoutine(this._hass, r.id); });
-            } else {
-              disc.setAttribute("aria-label", `Toggle ${r.name}`);
-              disc.setAttribute("aria-pressed", String(r.on));
-              disc.addEventListener("click", (ev) => { ev.stopPropagation(); toggleRoutine(this._hass, r.id); });
-            }
-            openBtn.addEventListener("click", (ev) => { ev.stopPropagation(); this._openAutomation(r.item); });
-            tile.addEventListener("click", (ev) => {
-              if (ev.target.closest(".ai")) return;
-              ev.stopPropagation();
-              this._openAutomation(r.item);
-            });
-          }
-          return tile;
-        }));
-        return autos.row;
-      });
-      autos.section.hidden = !autos.row.children.length;
-      autos.row._syncScrollNav?.();
-    }
-
-    _openAutomation(item) {
-      this._sheet?.close();
-      const routine = document.createElement("scenic-zha-routine");
-      routine.setConfig({ type: "custom:scenic-zha-routine", entity_id: item.entity_id, sheet: true });
-      if (this._hass) routine.hass = this._hass;
-      this._children.push(routine);
-      let sheet = null;
-      const live = (shared.data?.room_automations ?? []).find((a) => a.entity_id === item.entity_id) ?? item;
-      const configId = live.config_id ?? null;
-      const footer = sheetFooter([
-        this._hass?.user?.is_admin && configId && penButton("Edit in Home Assistant", () => {
-          sheet.close();
-          openHaEditor(entityDomain(item.entity_id), configId);
-        }),
-        textButton("Run now", () => runRoutine(this._hass, item.entity_id)),
-        textButton("Close", () => sheet.close()),
-      ]);
-      const title = this._hass?.states?.[item.entity_id]?.attributes?.friendly_name || item.entity_id;
-      sheet = openSheet({ title, body: routine, footer });
-      this._sheet = sheet;
-      this._sheetEntityId = item.entity_id;
-      this._sheetRoutine = routine;
-      sheet.addEventListener("close", () => {
-        this._forget(routine);
-        if (this._sheet === sheet) {
-          this._sheet = null;
-          this._sheetEntityId = null;
-          this._sheetRoutine = null;
-        }
-      });
     }
 
     _syncAccessories() {
@@ -5276,7 +6489,7 @@
       const zid = String(zone.zone_id);
       const acc = this._acc;
       if (acc.sorter?.isDragging()) return;
-      const managing = Boolean(this._managing && !this._light);
+      const managing = Boolean(this._managing);
       const switches = (shared.data?.switches ?? []).filter((sw) => (sw.zone_ids ?? []).map(String).includes(zid));
       const plugs = zone.plugs ?? [];
       const combined = applyEntityOrder(
@@ -5290,7 +6503,6 @@
       const key = JSON.stringify([managing, switches, plugs, combined.map((item) => item.id)]);
       if (key === acc.key) return;
       acc.key = key;
-      const hadPlugs = acc.cards.length > 0;
       for (const card of acc.cards) this._forget(card);
       acc.cards = [];
       const children = combined.map((item) => {
@@ -5327,7 +6539,6 @@
         return acc.row;
       });
       acc.section.hidden = !acc.row.children.length;
-      if (hadPlugs !== (acc.cards.length > 0)) this._size();
       acc.row._syncScrollNav?.();
     }
 
@@ -5374,65 +6585,208 @@
         textButton("Close", () => sheet.close()),
       ]);
       sheet = openSheet({ title: sw.name, body, footer });
+      this._trackSheet(sheet);
+    }
+
+    _syncAutomations(force = false) {
+      const box = this._autos;
+      const zone = this._zone;
+      if (!box || !zone || box.sorter?.isDragging()) return;
+      const zid = String(zone.zone_id);
+      const states = this._hass?.states ?? {};
+      const items = roomAutomationsFor(zid);
+      const ids = items.map((a) => a.entity_id);
+      const pendingKey = ids.map((id) => `${id}:${routinePending.get(id)?.value ?? ""}`).join(",");
+      const changed = !this._hass || statesChanged(box.tracker, this._hass, ids);
+      if (!force && box.pendingKey === pendingKey && !changed) return;
+      box.pendingKey = pendingKey;
+      const managing = Boolean(this._managing);
+      const list = items.map(({ entity_id: id }) => ({
+        id,
+        name: states[id]?.attributes?.friendly_name || id,
+        icon: automationIcon(id, states[id]),
+        on: routineOn(id, states[id]),
+        off: !states[id] || states[id].state === "unavailable",
+        script: entityDomain(id) === "script",
+      }));
+      const sig = JSON.stringify(
+        managing ? [true, list.map(({ id, name, icon }) => [id, name, icon])] : [false, list],
+      );
+      if (sig === box.sig) return;
+      box.sig = sig;
+      box.section.hidden = !list.length;
+      const children = managing
+        ? list.map((r) => {
+          const ic = haIcon(r.icon);
+          ic.classList.add("room-ic");
+          const flat = mk(
+            "div",
+            { className: "tl edit", tabIndex: 0 },
+            ic,
+            mk("span", { className: "name", textContent: r.name }),
+            makeGripHandle("Drag to reorder"),
+          );
+          flat.dataset.id = r.id;
+          return flat;
+        })
+        : list.map((r) => {
+          const ic = haIcon(r.icon);
+          ic.classList.add("room-ic");
+          const subText = r.off ? "Unavailable" : r.script ? (r.on ? "Running" : "Script") : (r.on ? "On" : "Off");
+          const meta = mk(
+            "span",
+            { className: "meta" },
+            mk("span", { className: "name", textContent: r.name }),
+            mk("span", { className: "sub", textContent: subText }),
+          );
+          const openBtn = mk("button", { type: "button", className: "open" }, ic, meta);
+          openBtn.setAttribute("aria-label", `Open ${r.name}`);
+          openBtn.addEventListener("click", (ev) => { ev.stopPropagation(); this._openRoutine(r.id); });
+          let ctrl;
+          if (r.script) {
+            ctrl = mk("button", { type: "button", className: "run-btn", title: `Run ${r.name}` }, haIcon("mdi:play"));
+            ctrl.setAttribute("aria-label", `Run ${r.name}`);
+            ctrl.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              if (!r.off) runRoutine(this._hass, r.id);
+            });
+          } else {
+            ctrl = mk("button", { type: "button", className: "sw-pill light" }, mk("span", { className: "knob" }));
+            ctrl.setAttribute("aria-label", `Toggle ${r.name}`);
+            ctrl.setAttribute("aria-pressed", String(r.on));
+            ctrl.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              if (!r.off) toggleRoutine(this._hass, r.id);
+            });
+          }
+          ctrl.disabled = r.off;
+          const tile = mk("div", { className: `tl${r.on ? " on" : ""}${r.off ? " unavailable" : ""}` }, openBtn, ctrl);
+          tile.dataset.id = r.id;
+          tile.addEventListener("click", (ev) => {
+            if (ev.target.closest(".light, .run-btn")) return;
+            ev.stopPropagation();
+            this._openRoutine(r.id);
+          });
+          return tile;
+        });
+      keepFocus(this, managing, box.list, () => {
+        box.list.replaceChildren(...children);
+        return box.list;
+      });
+    }
+
+    _openRoutine(entityId) {
+      const routine = document.createElement("scenic-zha-routine");
+      routine.setConfig({ type: "custom:scenic-zha-routine", entity_id: entityId, sheet: true });
+      if (this._hass) routine.hass = this._hass;
+      const label = this._hass?.states?.[entityId]?.attributes?.friendly_name || entityId;
+      const sheet = openSheet({ title: "", label, body: routine });
+      this._trackSheet(sheet);
+      routine.addEventListener("scenic-zha-close", () => sheet.close());
+      openRoutineSheets.add(routine);
+      sheet.addEventListener("close", () => openRoutineSheets.delete(routine));
     }
   }
 
-  // The overview's tile look, shared by room and routine tiles.
-  // A raised plate with a disc on the left; a room's brightness bar is a
-  // groove set into it. A tap on the plate takes it in.
-  const TILE_CSS = `
-    .tl { display: flex; align-items: center; gap: 12px; box-sizing: border-box; height: 64px; padding: 0 14px 0 13px; min-width: 0;
-          border-radius: 16px; cursor: pointer;
-          background: var(--tt-card); box-shadow: var(--tt-ring, var(--tt-rim)), var(--tt-raise);
-          user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; transition: translate 80ms, box-shadow 120ms; }
-    .tl:not(.edit):active:not(:has(input:active, .light:not(.inert):active, .handle:active)) { translate: 0 1px;
-          box-shadow: var(--tt-ring, var(--tt-rim)), var(--tt-sink); }
-    .tl.unavailable { opacity: 0.5; }
-    .light { width: 40px; height: 40px; cursor: pointer; }
-    .name { min-width: 0; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--primary-text-color);
-            white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    button.name { border: 0; background: none; padding: 0; margin: 0; font: inherit; font-size: 14px; font-weight: 500; line-height: 20px;
-                  text-align: left; cursor: pointer; color: var(--primary-text-color); }
-    button.name:focus { outline: none; }
-    button.name:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; border-radius: 6px; }`;
+  function roomTileSubtitle(s, { house = false, dimmable = true } = {}) {
+    if (s?.unavailable) return "Unavailable";
+    if (!s?.shownOn) return house && s?.useGroupCounts ? "All lights off" : "Off";
+    const level = s.dragged != null ? s.dragged : s.pct;
+    const prefix = house && s.useGroupCounts && !s.scene
+      ? (s.onCount > 0 && s.availCount > 0 ? `${s.onCount} of ${s.availCount} on` : "On")
+      : (s.scene?.name || null);
+    return [prefix, level ? `${level}%` : (!dimmable && !prefix ? "On" : null)].filter(Boolean).join(" · ") || "On";
+  }
 
-  // A room's tile in the overview: its icon switches the room, a tap opens it,
-  // and its slider sets the brightness like the room page's does. When on, it
-  // carries a faint tint of the running scene's colours (or, with none running,
-  // of the lit lights). The app marks the open room with `sel`.
+  // The overview's tactile card surface and metadata layout, shared by room and routine tiles.
+  const TILE_CSS = `
+    .tl { box-sizing: border-box; min-width: 0; border-radius: 16px; cursor: pointer;
+          background: var(--tt-card); box-shadow: var(--tt-ring, var(--tt-rim)), var(--tt-raise);
+          user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+          transition: translate 80ms, box-shadow 120ms, background 180ms; }
+    .tl:not(.edit):not(.unavailable):active:not(:has(input:active, .light:active, .run-btn:active, .handle:active)) {
+          translate: 0 1px; box-shadow: var(--tt-ring, var(--tt-rim)), var(--tt-sink); }
+    .tl.unavailable { opacity: 0.5; cursor: default; }
+    button.open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
+                  border: 0; background: none; padding: 0; margin: 0; text-align: left;
+                  font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+    button.open:focus { outline: none; }
+    button.open:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; border-radius: 8px; }
+    .room-ic { flex: none; --mdc-icon-size: 22px; width: 22px; height: 22px;
+               color: var(--secondary-text-color); transition: color 180ms; }
+    .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+    .name { min-width: 0; font-size: 15px; font-weight: 600; line-height: 19px; color: var(--primary-text-color);
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sub { min-width: 0; font-size: 12px; line-height: 14px; font-variant-numeric: tabular-nums;
+           color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }`;
+
+  // A room's 2-row Hue card in the overview: left opens the room, right pill switches it,
+  // and the bottom brightness slider dims it directly. When on, it carries a faint tint
+  // of the running scene's colours (or of the lit lights). The app marks the open room with `sel`.
   class ScenicZhaRoomTile extends ScenicZhaLightBar {
     _render() {
       this._clearDragged();
       this._propBase = null;
       this._root.innerHTML = `
         <style>
-          ${CIRCLE_CSS}
+          ${TACTILE_CSS}
+          ${SW_PILL_CSS}
           ${FOCUS_CSS}
           ${SLIDER_CSS}
           ${TILE_CSS}
-          :host { display: block; --light-rgb: ${AMBER}; --bar-h: 26px; --bar-r: 8px; }
+          :host { display: block; --light-rgb: ${AMBER}; --bar-h: 22px; --bar-r: 4px; }
+          .tl { display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 10px 14px 8px; }
+          .tl.plain { padding: 10px 14px; }
           .tl.on { background: var(--tint), var(--tt-card); }
-          :host([sel]) .tl { --tt-ring: inset 0 0 0 2px var(--primary-color); }
-          .tl.on .light { ${litDisc("rgb(var(--light-rgb))")} }
-          .name { flex: 0 1 auto; max-width: 45%; }
-          .tl.plain .name { flex: 1; max-width: none; }
+          :host([house]) .tl { border-radius: 18px; }
+          :host([house]) .name { font-size: 16px; }
+          :host([sel]) .tl.on { --tt-ring: inset 0 0 0 1.5px color-mix(in srgb, rgb(var(--light-rgb)) 52%, var(--primary-text-color)); }
+          :host([sel]) .tl:not(.on) {
+            --tt-ring: inset 0 0 0 1.5px color-mix(in srgb, var(--primary-text-color) 38%, var(--divider-color));
+            background: color-mix(in srgb, var(--primary-text-color) 5%, var(--tt-card));
+          }
+          .top { display: flex; align-items: center; gap: 10px; min-height: 34px; }
+          .tl.on .room-ic { color: color-mix(in srgb, rgb(var(--light-rgb)) 45%, var(--primary-text-color)); }
+          .tl.on .sub { color: color-mix(in srgb, rgb(var(--light-rgb)) 30%, var(--primary-text-color)); }
+          .light { --pw: 46px; --ph: 26px; }
           .tl:not(.on) input[type="range"] { --fill: 150, 150, 150; --thumb: transparent; --thumb-shadow: none; }
+          input[type="range"] { flex: none; display: block; width: 100%; --bar-h: 22px; margin-top: 6px; }
+          input[type="range"]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; }
+          input[type="range"]::-moz-range-track { height: 8px; border-radius: 4px; }
+          input[type="range"]::-moz-range-progress { height: 8px; border-radius: 4px; }
+          input[type="range"]::-webkit-slider-thumb { width: 18px; height: 18px; margin-top: -5px; border-radius: 50%;
+            background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, 0 1px 4px rgba(0, 0, 0, 0.35)); }
+          input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%;
+            background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, 0 1px 4px rgba(0, 0, 0, 0.35)); }
           [hidden] { display: none !important; }
         </style>
         <div class="tl">
-          <button type="button" class="circle light"><ha-icon></ha-icon></button>
-          <button type="button" class="name"></button>
+          <div class="top">
+            <button type="button" class="open">
+              <ha-icon class="room-ic"></ha-icon>
+              <span class="meta"><span class="name"></span><span class="sub"></span></span>
+            </button>
+            <button type="button" class="sw-pill light"><span class="knob"></span></button>
+          </div>
           <input type="range" min="1" max="100" step="1">
         </div>`;
       const $ = (sel) => this._root.querySelector(sel);
-      this._el = { card: $(".tl"), light: $(".light"), icon: $(".light ha-icon"), name: $(".name"), slider: $("input") };
+      this._el = {
+        card: $(".tl"),
+        open: $(".open"),
+        light: $(".light"),
+        icon: $(".room-ic"),
+        name: $(".name"),
+        sub: $(".sub"),
+        slider: $("input"),
+      };
       this._el.light.addEventListener("click", (ev) => { ev.stopPropagation(); this._toggle(); });
       const openRoom = () => {
         this.dispatchEvent(new CustomEvent("scenic-zha-open", {
           bubbles: true, composed: true, detail: { kind: "room", id: this._config.zone_id },
         }));
       };
-      this._el.name.addEventListener("click", (ev) => { ev.stopPropagation(); openRoom(); });
+      this._el.open.addEventListener("click", (ev) => { ev.stopPropagation(); openRoom(); });
       this._el.card.addEventListener("click", (ev) => {
         if (ev.target.closest(".light") || ev.target.closest("input")) return;
         ev.stopPropagation();
@@ -5444,14 +6798,19 @@
     }
 
     _paint(s) {
-      const { card, light, icon, name, slider } = this._el;
+      const { card, open, light, icon, name, sub, slider } = this._el;
+      const label = this._name();
       icon.setAttribute("icon", this._icon(s));
-      name.textContent = this._name();
-      name.setAttribute("aria-label", `Open ${name.textContent}`);
+      name.textContent = label;
+      open.setAttribute("aria-label", `Open ${label}`);
       light.setAttribute("aria-pressed", String(s.shownOn));
-      light.setAttribute("aria-label", `Toggle ${name.textContent}`);
+      light.setAttribute("aria-label", `Toggle ${label}`);
       this._paintSlider(s);
       card.classList.toggle("plain", slider.hidden);
+      sub.textContent = roomTileSubtitle(s, {
+        house: Boolean(this._config.umbrella),
+        dimmable: !slider.hidden,
+      });
       this._paintTint(s);
     }
   }
@@ -5486,14 +6845,11 @@
       this._shown = undefined;
       this._cur = null;
       this._tiles = [];
-      this._autos = null;
       this._editing = false;
       this._detail = null;
       this._roomsAreasRef = null;
       this._roomsStateTracker = { _seen: null };
       this._roomsWatchIds = null;
-      this._routineStateTracker = { _seen: null };
-      this._routinePendingKey = null;
       this._overviewScroll = null;
       this._scrollTarget = null;
       this._root.innerHTML = `
@@ -5516,25 +6872,20 @@
           .two .col { max-width: 648px; padding-top: 24px; --scenic-zha-pad: 24px; }
           .house { display: grid; gap: 8px; margin-bottom: 0; }
           .rooms { display: grid; grid-template-columns: 1fr; gap: 8px; }
-          ${CIRCLE_CSS}
+          ${TACTILE_CSS}
           ${FOCUS_CSS}
           ${TILE_CSS}
-          .head { display: flex; align-items: center; gap: 2px; margin: 28px 0 10px; min-height: 24px; }
-          .left > .head:first-child, .penrow + .head { margin-top: 0; }
-          .house + .penrow { margin-top: 6px; }
+          ${HEAD_PEN_CSS}
+          .head { display: flex; align-items: center; gap: 6px; margin: 24px 0 10px; min-height: 28px; }
+          .left > .head:first-child { margin-top: 0; }
           h2 { flex: 1; margin: 0; font-size: 12px; font-weight: 600; line-height: 18px; letter-spacing: 0.08em;
                text-transform: uppercase; color: var(--secondary-text-color); }
-          ${PEN_CSS}
-          .autos { margin-top: 0; }
-          .tl.on { background: color-mix(in srgb, var(--primary-color) 9%, var(--tt-card)); }
-          .tl.on .light { ${litDisc("var(--primary-color)")} }
-          .tl.sel { --tt-ring: inset 0 0 0 2px var(--primary-color); }
-          .tl.edit { cursor: default; }
-          .edit .light, .light.inert { cursor: default; }
-          .edit .light { --disc-drop: none; }
+          .tl { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 10px 14px; }
+          .tl.edit { height: 56px; min-height: 56px; padding: 0 14px; cursor: default; }
+          .tl.edit .name { flex: 1; }
           .tl.dragging { position: relative; z-index: 2; cursor: grabbing; translate: 0 -2px;
                          box-shadow: var(--tt-rim), 0 10px 24px -6px rgba(0, 0, 0, 0.35); }
-          .handle { margin: 0 -6px 0 auto; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0;
+          .handle { margin: 0 -10px 0 auto; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0;
                     border-radius: 50%; background: none; color: var(--secondary-text-color); --mdc-icon-size: 22px;
                     cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent; transition: background-color 120ms; }
           .handle svg { display: block; width: 20px; height: 20px; }
@@ -5545,7 +6896,7 @@
       this._el = { note: $(".note"), app: $(".app"), left: $(".left"), right: $(".right"), col: $(".col") };
       this._el.app.addEventListener("scenic-zha-open", (ev) => {
         ev.preventDefault();
-        this._open(ev.detail.kind, ev.detail.id);
+        this._open(ev.detail.id);
       });
       this._el.col.addEventListener("scenic-zha-back", (ev) => {
         ev.stopPropagation();
@@ -5564,11 +6915,13 @@
       this._hass = hass;
       if (first && this._config) this._load();
       for (const child of [...(this._tiles || []), this._detail]) if (child) child.hass = hass;
-      this._syncRoutines();
+      for (const picker of openPickers) picker.setHass(hass);
+      for (const routine of openRoutineSheets) routine.hass = hass;
       this._maybeCheckRooms(hass);
     }
 
     _maybeCheckRooms(hass) {
+      if (hass) roomsHass = hass;
       if (!hass || !lastSetup) {
         this._roomsAreasRef = hass?.areas ?? null;
         return;
@@ -5576,11 +6929,24 @@
       const areasChanged = hass.areas !== this._roomsAreasRef;
       this._roomsAreasRef = hass.areas;
       const ids = (this._roomsWatchIds = this._roomsWatchIds || [
-        ...new Set(lastSetup.zones.flatMap((z) => [z.light_entity_id, ...(z.lamps ?? []).map((l) => l.entity_id)]).filter(Boolean)),
+        ...new Set(lastSetup.zones.flatMap((z) => [
+          z.light_entity_id,
+          ...(z.lamps ?? []).map((l) => l.entity_id),
+          ...(z.plugs ?? []).map((p) => p.entity_id),
+        ]).filter(Boolean)),
       ]);
       const entitiesChanged = statesChanged(this._roomsStateTracker, hass, ids);
       if (areasChanged || entitiesChanged) checkRooms(hass);
     }
+
+    _editEsc = (ev) => {
+      if (ev.key === "Escape" && this._editing && !openSheets.size) {
+        const hadFocus = Boolean(this._el.left?.contains(this._root?.activeElement));
+        this._editing = false;
+        this._renderOverview();
+        if (hadFocus) this._el.left.querySelector(".head .pen")?.focus();
+      }
+    };
 
     connectedCallback() {
       this._ro = new ResizeObserver(() => {
@@ -5591,6 +6957,7 @@
       });
       this._ro.observe(this);
       window.addEventListener("popstate", this._pop);
+      window.addEventListener("keydown", this._editEsc);
       if (!this._hass || !this._config) return;
       if (this._setup) watchShared(this._hass, this);
       else if (!this._token) this._load();
@@ -5603,6 +6970,7 @@
       unwatchShared(this);
       this._ro?.disconnect();
       window.removeEventListener("popstate", this._pop);
+      window.removeEventListener("keydown", this._editEsc);
     }
 
     _note(text = "", links = []) {
@@ -5649,7 +7017,6 @@
         this._roomsStateTracker = { _seen: null };
       } else if (!shared.data) return;
       this._build();
-      this._syncRoutines(true);
     }
 
     _build() {
@@ -5678,7 +7045,8 @@
       const counts = areaCounts(zones);
       this._tiles = ordered.map((zone) => {
         const tile = document.createElement("scenic-zha-room-tile");
-        tile.setConfig(zoneHead(zone, zoneDisplay(zone, counts)));
+        tile.toggleAttribute("house", Boolean(zone.umbrella));
+        tile.setConfig(zoneHead(zone, zoneDisplay(zone, counts), zones));
         if (this._hass) tile.hass = this._hass;
         return tile;
       });
@@ -5691,9 +7059,9 @@
       return Boolean(this._hass?.user?.is_admin);
     }
 
-    // Whole House first, then the Rooms heading (an admin gets Edit) and the
-    // rooms, then the Automations card; every tile is one full-width row. Edit
-    // swaps in flat tiles so rooms drag by their handle.
+    // Whole House first, then the Rooms heading (an admin gets inline Edit/Done) and the
+    // rooms; every tile is one full-width row. Edit swaps in flat grip tiles so rooms
+    // drag by their handle.
     _renderOverview(houseCount = this._houses) {
       this._houses = houseCount;
       const admin = this._isAdmin();
@@ -5702,10 +7070,12 @@
       if (editing) {
         tiles = this._tiles.map((tile, i) => {
           const { icon, name } = tile._config;
+          const ic = haIcon(icon);
+          ic.classList.add("room-ic");
           const flat = mk(
             "div",
             { className: "tl edit" },
-            mk("span", { className: "circle light" }, haIcon(icon)),
+            ic,
             mk("span", { className: "name", textContent: name }),
           );
           flat.dataset.id = String(this._order[i].zone_id);
@@ -5724,117 +7094,29 @@
         }, { handle: ".handle" }).sync();
       }
       const head = mk("div", { className: "head" }, mk("h2", { textContent: "Rooms" }));
-      this._autos = mk("div", { className: "autos" });
-      this._autosSig = null;
-      this._autosSort = null;
+      if (admin) {
+        const penBtn = makeEditPenButton(editing, { editLabel: "Edit order", doneLabel: "Done editing order" });
+        penBtn.addEventListener("click", () => {
+          const hadFocus = this._root?.activeElement === penBtn;
+          this._toggleEdit();
+          if (hadFocus) this._el.left.querySelector(".head .pen")?.focus();
+        });
+        head.append(penBtn);
+      }
       // A room moved with the arrow keys re-renders the list: its new row keeps the focus.
       keepFocus(this, editing, ".left > .rooms", () => {
         this._el.left.replaceChildren(
           ...(houseCount ? [mk("div", { className: "house" }, ...tiles.slice(0, houseCount))] : []),
-          // An admin's Edit pencil for reordering rooms and Overview automations.
-          ...(admin ? [penRow("Edit order", editing, () => { this._toggleEdit(); return this._editing; })] : []),
           head,
           rooms,
-          this._autos,
         );
         return rooms;
       });
-      this._syncRoutines(true);
     }
 
     _toggleEdit() {
       this._editing = !this._editing;
       this._renderOverview();
-    }
-
-    // The Automations card: a tile per labelled overview routine, tinted while an
-    // automation is on or a script runs. In Edit mode, rows become draggable handles.
-    _syncRoutines(force = false) {
-      if (this._autosSort?.isDragging()) return;
-      const box = this._autos;
-      if (!box) return;
-      const states = this._hass?.states ?? {};
-      const items = overviewAutomations();
-      const ids = items.map((a) => a.entity_id);
-      const pendingKey = ids.map((id) => `${id}:${routinePending.get(id)?.value ?? ""}`).join(",");
-      if (!force && this._routinePendingKey === pendingKey && this._hass && !statesChanged(this._routineStateTracker, this._hass, ids)) {
-        return;
-      }
-      this._routinePendingKey = pendingKey;
-      const editing = this._isAdmin() && this._editing;
-      const list = items.map(({ entity_id: id }) => ({
-        id,
-        name: states[id]?.attributes?.friendly_name || id,
-        icon: automationIcon(id, states[id]),
-        on: routineOn(id, states[id]),
-        off: !states[id] || states[id].state === "unavailable",
-        script: entityDomain(id) === "script",
-      }));
-      const sig = JSON.stringify(
-        editing ? [true, list.map(({ id, name, icon }) => [id, name, icon])] : [false, list],
-      );
-      if (sig === this._autosSig) return;
-      this._autosSig = sig;
-      if (shared.data && this._cur?.kind === "routine" && !list.some((r) => r.id === this._cur.id)) {
-        this._cur = null;
-        this._show();
-      }
-      box.hidden = !list.length;
-      const grid = mk("div", { className: "rooms" });
-      if (editing) {
-        for (const r of list) {
-          const flat = mk(
-            "div",
-            { className: "tl edit", tabIndex: 0 },
-            mk("span", { className: "circle light" }, haIcon(r.icon)),
-            mk("span", { className: "name", textContent: r.name }),
-            makeGripHandle("Drag to reorder"),
-          );
-          flat.dataset.id = r.id;
-          grid.append(flat);
-        }
-        this._autosSort = sortable(grid, () => [...grid.children], () => this._editing, (ids) => {
-          changeShared(this._hass, { type: "set_automation_order", order: ids }, (data) => {
-            if (!Array.isArray(data.automations)) return;
-            const at = new Map(ids.map((id, i) => [id, i]));
-            data.automations = [...data.automations].sort(
-              (a, b) => (at.get(a.entity_id) ?? ids.length) - (at.get(b.entity_id) ?? ids.length),
-            );
-          });
-        }, { handle: ".handle", onDrop: () => this._syncRoutines(true) });
-        this._autosSort.sync();
-      } else {
-        this._autosSort = null;
-        for (const r of list) {
-          const disc = mk("button", { type: "button", className: "circle light" }, haIcon(r.icon));
-          const openBtn = mk("button", { type: "button", className: "name", textContent: r.name });
-          openBtn.setAttribute("aria-label", `Open ${r.name}`);
-          openBtn.addEventListener("click", (ev) => { ev.stopPropagation(); this._open("routine", r.id); });
-          const tile = mk("div", { className: `tl${r.on ? " on" : ""}${r.off ? " unavailable" : ""}` }, disc, openBtn);
-          tile.dataset.id = r.id;
-          tile.addEventListener("click", (ev) => {
-            if (ev.target.closest(".light")) return;
-            ev.stopPropagation();
-            this._open("routine", r.id);
-          });
-          if (r.script) {
-            disc.setAttribute("aria-label", `Run ${r.name}`);
-            disc.addEventListener("click", (ev) => { ev.stopPropagation(); runRoutine(this._hass, r.id); });
-          } else {
-            disc.setAttribute("aria-label", `Toggle ${r.name}`);
-            disc.setAttribute("aria-pressed", String(r.on));
-            disc.addEventListener("click", (ev) => { ev.stopPropagation(); toggleRoutine(this._hass, r.id); });
-          }
-          grid.append(tile);
-        }
-      }
-      // A heading like the Rooms one, with the tiles straight under it.
-      const head = mk("div", { className: "head" }, mk("h2", { textContent: "Automations" }));
-      keepFocus(this, editing, ".autos .rooms", () => {
-        box.replaceChildren(head, grid);
-        return grid;
-      });
-      this._mark();
     }
 
     // What the right pane (or the phone's full screen) shows: the opened
@@ -5844,14 +7126,11 @@
       return this._cur || (this._two && first ? { kind: "room", id: String(first.zone_id) } : null);
     }
 
-    // The open page's tile gets the outline, on desktop.
+    // The open room's tile gets the outline, on desktop.
     _mark() {
       const cur = this._two && this._current();
       for (const tile of this._tiles) {
-        tile.toggleAttribute("sel", Boolean(cur && cur.kind === "room" && cur.id === tile._config.zone_id));
-      }
-      for (const tile of this._autos?.querySelectorAll(".tl[data-id]") ?? []) {
-        tile.classList.toggle("sel", Boolean(cur && cur.kind === "routine" && cur.id === tile.dataset.id));
+        tile.toggleAttribute("sel", Boolean(cur && cur.id === tile._config.zone_id));
       }
     }
 
@@ -5863,17 +7142,17 @@
       left.hidden = !this._two && Boolean(this._cur);
       right.hidden = !this._two && !this._cur;
       this._mark();
-      const key = cur && `${cur.kind}:${cur.id}:${Boolean(this._two)}`;
+      const key = cur && `room:${cur.id}:${Boolean(this._two)}`;
       if (key === this._shown) return;
       this._shown = key;
       this._detail = null;
       col.replaceChildren();
       right.scrollTop = 0;
       if (cur) {
-        const page = document.createElement(`scenic-zha-${cur.kind}`);
+        const page = document.createElement("scenic-zha-room");
         page.setConfig({
-          type: `custom:scenic-zha-${cur.kind}`,
-          ...(cur.kind === "room" ? { zone_id: cur.id } : { entity_id: cur.id }),
+          type: "custom:scenic-zha-room",
+          zone_id: cur.id,
           back: !this._two,
         });
         if (this._hass) page.hass = this._hass;
@@ -5893,15 +7172,13 @@
       }
     }
 
-    // `kind` is "room" or "routine". On a phone the page gets its own history
-    // entry, so the system back gesture returns to the overview.
-    _open(kind, id) {
+    // On a phone the room page gets its own history entry, so the system back gesture returns to the overview.
+    _open(id) {
       if (!this._two) {
         const nextState = {
           ...history.state,
           scenicZha: true,
-          room: kind === "room" ? String(id) : null,
-          light: null,
+          room: String(id),
         };
         if (!this._cur) {
           const scroller = scrollingAncestor(this._el.left);
@@ -5912,7 +7189,7 @@
           history.replaceState(nextState, "");
         }
       }
-      this._cur = { kind, id: String(id) };
+      this._cur = { kind: "room", id: String(id) };
       this._show();
     }
 
@@ -5958,7 +7235,7 @@
       find(this._el.col)?.click();
     };
 
-    // Handle Lamp -> Room -> Overview back navigation and close open sheets.
+    // Handle Room -> Overview back navigation and close open sheets.
     _pop = () => {
       closeAllSheets();
       const st = history.state;
@@ -5967,13 +7244,7 @@
           this._cur = { kind: "room", id: String(st.room) };
           this._show();
         }
-        if (this._detail?.localName === "scenic-zha-room" && this._detail.light !== (st.light || null)) {
-          this._detail.light = st.light || null;
-        }
         return;
-      }
-      if (this._detail?.localName === "scenic-zha-room" && this._detail.light) {
-        this._detail.light = null;
       }
       if (!this._cur) return;
       this._cur = null;
@@ -6018,7 +7289,7 @@
         const zone = setup && findZone(setup, this._config);
         if (!zone) return false;
         this._inner = document.createElement("scenic-zha-room");
-        this._inner.setConfig({ type: "custom:scenic-zha-room", zone_id: String(zone.zone_id) });
+        this._inner.setConfig({ type: "custom:scenic-zha-room", zone_id: String(zone.zone_id), embedded: true });
         this._inner.hass = this._hass;
         this.replaceChildren(this._inner);
         return true;
@@ -6530,15 +7801,19 @@
   }
 
   // tests/js/test_frontend.js sets this before loading the script, to reach its helpers.
-  if (globalThis.__scenicZhaTest) {
-    Object.assign(globalThis.__scenicZhaTest, {
-      rgbToHsv, hsvToRgb, shownColour, sceneLook, effectStops, controlWidgetKind, SceneEditor, ScenicZhaStrategy,
-      DYNAMIC_SPEED_STEPS, DEFAULT_SPEED, nearestDynamicSpeedStep, dynamicSpeedFromStep,
-      groupLibraryScenes, subCategoriesForSplit, matchesSubCategory, isBuiltinScene, editSceneLabel,
-      librarySceneSubtitle, matchesLibrarySearch, sceneImageUrl, stripRows, stripSizes,
-      gallerySectionRows, buildGallerySections, buildEffectSections,
-      createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, roomForLight, roomAutomationsFor, applyEntityOrder, sceneOrder, sortable, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
-      pctToBri, scaleBrightnessProportional, ScenicZhaLightBar, changeShared, waitForZoneScene, normalizeSmartSlot, parseSlotTime, smartFixedMinGapSeconds,
-    });
-  }
+  const testExports = {
+    rgbToHsv, hsvToRgb, shownColour, sceneLook, effectStops, controlWidgetKind, SceneEditor, ScenicZhaStrategy,
+    DYNAMIC_SPEED_STEPS, DEFAULT_SPEED, nearestDynamicSpeedStep, dynamicSpeedFromStep,
+    groupLibraryScenes, subCategoriesForSplit, matchesSubCategory, isBuiltinScene, editSceneLabel,
+    librarySceneSubtitle, matchesLibrarySearch, sceneImageUrl, stripRows, stripSizes,
+    gallerySectionRows, buildGallerySections, buildEffectSections,
+    createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, applyEntityOrder, roomAutomationsFor, sceneOrder, sortable, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
+    pctToBri, scaleBrightnessProportional, ScenicZhaLightBar, changeShared, waitForZoneScene, normalizeSmartSlot, parseSlotTime, smartFixedMinGapSeconds,
+    roomTileSubtitle, smartCardSlotStops,
+    CT_ONLY_EFFECTS, ALL_EFFECT_KEYS, wheelPointToHs, hsToWheelPct,
+    ctSliderFractionToKelvin, kelvinToCtSliderFraction, lampCapabilities, initialPickerTab, kelvinQuickChips,
+    zoneHead, indexLibraryEffects, filterEffectPresets, isEffectPresetActive,
+    LightPickerSheet, openLightPicker, ScenicZhaRoutine,
+  };
+  if (globalThis.__scenicZhaTest) Object.assign(globalThis.__scenicZhaTest, testExports);
 })();

@@ -74,8 +74,8 @@ custom_components/scenic_zha/
                       automations label, scene images folder), adding the dashboard
   scene.py            one scene entity per smart/standard/saved scene, effect and palette offered
   select.py           one select entity per zone
-  sensor.py           hub enum catalog sensors (`sensor.scenic_zha_scenes` for routine pickers and
-                      `sensor.scenic_zha_library` for the full library)
+  sensor.py           hub enum catalog sensors (`sensor.scenic_zha_scenes` for scenes offered across
+                      rooms and `sensor.scenic_zha_library` for the full library)
   switch.py           one dynamic playback switch per zone
   routines.py         reads the Scenic-ZHA blueprint automations (names, zone selects, entities)
   services.py         `activate` on scene entities, `activate_scene` and `rewrite_scenes` on select
@@ -89,6 +89,8 @@ custom_components/scenic_zha/
 blueprints/automation/scenic_zha/
   dimmer_switch.yaml, tap_dial.yaml, wake_up.yaml, evening_lights.yaml,
   coming_home.yaml, bedtime.yaml, leaving_home.yaml, away.yaml
+tools/
+  scene_images.py     standalone PEP-723 CLI (`fetch`, `convert`, `status`) for 512x320 WebP scene tiles
 ```
 
 Dependencies point inwards: `protocol` and `models` are stdlib-only (no Home Assistant or zigpy imports),
@@ -107,9 +109,13 @@ in it are rooms of their own. `ScenicZhaManager._sync_rooms` merges them into `z
 through `merge_rooms`: a found room keeps its data, and any other zone is dropped, hand-made ones included,
 with its saved scenes. The scan also returns the `known` set: the groups and lights ZHA has, found or not. A room in `known` that is not
 found yet is kept, because its Home Assistant entity may still be loading at startup. Without it a restart
-would drop the room and its saved scenes. `async_listen_room_changes` watches ZHA group and device changes and
-light entities added to or removed from the registry. Five seconds after the last one, `async_check_rooms`
-reloads the entry if the rooms no longer fit `zones`.
+would drop the room and its saved scenes. `async_listen_room_changes` watches ZHA group and device changes, light entities added to, removed from, or
+changing area in the registry, and switch entities created, removed, or toggled `disabled_by`. Five seconds
+after the last one, `async_check_rooms` reloads the entry if the rooms no longer fit `zones`, or increments
+`ScenicZhaManager.config_revision` and pushes `SIGNAL_DASHBOARD_UPDATED` without reloading when only lamp or
+plug membership inside existing zones changed. `zigbee.async_zone_plugs` also picks up deduplicated ZHA
+`Switch` plugs for single-light zones from any ZHA group whose sole `BaseLight` member is that light (never
+from multi-light or umbrella groups).
 
 ## Entities
 
@@ -512,59 +518,79 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
   view holding `custom:scenic-zha-app`, which loads `scenic_zha/config` every time, so new rooms and scenes
   appear without editing anything.
 - **Elements:**
-  - `scenic-zha-app` (`ScenicZhaApp`): the dashboard. Overview of room tiles and the Automations section beside
-    the open room or routine (one pane at a time on a phone, with a back arrow). Holds the admin-only Edit pencil above Rooms
-    (drag-and-drop room order and Overview automation order).
-  - `scenic-zha-room-tile`: a room's tile in the overview, tinted by its running scene.
-  - `scenic-zha-room` (`ScenicZhaRoom`): a room page, and its light page. Header bar, Scenes (a `SceneStrip`),
-    Lights row and Accessories row (switch panels read from `subscribe.switches`, plug tiles from
-    `config.zones[].plugs`).
+  - `scenic-zha-app` (`ScenicZhaApp`): the dashboard. Overview of Whole House and room tiles beside the open room
+    (one pane at a time on a phone, with a back arrow, and an adaptive selected rim on the open row). Holds the
+    admin-only inline Edit pencil on the `ROOMS` heading for drag-and-drop room ordering (without a separate top
+    `penRow` / `PEN_CSS`).
+  - `scenic-zha-room-tile` (`ScenicZhaRoomTile`): extends `ScenicZhaLightBar` as a compact two-row Hue room card in
+    the overview, tinted by its running scene (left opens the room, right-aligned pill switches it, bottom full-width
+    slider dims it proportionally).
+  - `scenic-zha-room` (`ScenicZhaRoom`): a room page (no separate light page). Header bar, Scenes (a `SceneStrip`
+    plus offset `.scene-actions` below the strip holding the **Scene gallery** pill and **+** button), Lights row
+    (shown whenever `lamps.length > 0`, including single-light rooms), Accessories row (remote `.sw` cards read from
+    `subscribe.switches` and plug tiles from `config.zones[].plugs`; `stripSizes()` returns `{ cw, rh }` only, and
+    Lights, Scenes, remote `.sw` cards, and plugs share the same `rh` medallion card height), and room Automations
+    (full-width rows with pill toggles/play buttons, Manage drag-reorder persisted per room via
+    `set_zone_automation_order`, and tapping a row opens the routine's modal sheet).
   - `scenic-zha-light-bar`: tinted rounded room header card with room name, pill toggle, and 8 px brightness
     slider. Multi-lamp rooms scale lit dimmable lamps with `scaleBrightnessProportional` (active-set
     water-filling with a 255 cap, per-lamp floors, baseline preservation across clips, and a single-groupcast
     fast path when all available members are on and share a brightness).
-  - `scenic-zha-light-tile`: centered lamp card (or, with `plug: true`, a plug tile) with a bottom pill toggle
-    tray. Dragging up or down sets brightness and the fill follows; flip the toggle to switch on/off.
+  - `scenic-zha-light-tile` (`ScenicZhaLightTile`): centered lamp card (or, with `plug: true`, a plug tile) with a
+    central circular bulb bubble toggle matching Scene and Accessory cards (no bottom `.tray` or `SW_PILL_CSS`).
+    Tapping the bubble switches on/off, dragging up or down sets brightness with live fill, and tapping the card
+    outside the bubble opens `LightPickerSheet` via `openLightPicker`.
   - `scenic-zha-scene-tile` (`ScenicZhaSceneTile`): Hue-style elevated card with a centered circular medallion
     (scene images from `image` fill the medallion while the active wash stays generated via `sceneLook`,
-    `shownColour`, `effectStops`). A running dynamic scene shows pause and play. A room's button switches
-    `config.zones[].dynamic_switch_entity_id` (`switch.turn_on` / `turn_off`, state read from HA); on a light
-    page it sends `set_playing` for that lamp. Tapping a scene on a light page sends `start_lamp_scene`.
+    `shownColour`, `effectStops`; `natural_light` uses `mdi:sun-clock`). A running dynamic scene shows pause and play.
+    A room's button switches `config.zones[].dynamic_switch_entity_id` (`switch.turn_on` / `turn_off`, state read
+    from HA); for a single lamp inside `LightPickerSheet` it sends `set_playing` for that lamp, and tapping a scene
+    sends `start_lamp_scene`.
   - `SceneStrip`: horizontal scene strip capped at 2 rows (drag-scroll with a mouse, free momentum scroll),
-    with inline **+** and pencil controls beside the **Scenes** heading. In Manage it adds hold-and-drag
-    reorder (with a borderless 6-dot grip), bottom-right pencil, and top-right cross. Section headers show
-    desktop-only (`@media (hover: hover) and (pointer: fine)`) left/right scroll buttons for overflowing strips
-    (`Scenes`, `Lights`, `Accessories`).
-  - `scenic-zha-routine`: one labelled automation or script. Enable or disable (automations only), its found helpers
-    with native HA widgets, Last ran, and an admin-only pencil to the HA editor.
-  - `scenic-zha-light-card` (`ScenicZhaLightCard` + `ScenicZhaLightCardEditor`): one room for any dashboard.
+    with a clean **SCENES** heading holding only desktop `< >` scroll arrows and the admin Manage pencil (while
+    `.scene-actions` sits below the strip). In Manage it adds hold-and-drag reorder (with a borderless 6-dot grip),
+    bottom-right pencil, and top-right cross. Section headers show desktop-only (`@media (hover: hover) and
+    (pointer: fine)`) left/right scroll buttons for overflowing strips (`Scenes`, `Lights`, `Accessories`).
+  - `scenic-zha-routine`: one labelled room automation or script opened in a modal sheet from a room's Automations
+    section. Enable or disable (automations only) or run (scripts), its found helpers with native HA widgets, Last
+    ran, and an admin-only pencil to the HA editor.
+  - `scenic-zha-light-card` (`ScenicZhaLightCard` + `ScenicZhaLightCardEditor`): one room for any dashboard (mounts
+    `scenic-zha-room` with `embedded: true`, hiding `.scene-actions` unless Manage is active on the card).
   - `scenic-zha-sheet`: the dialog (a bottom sheet on a phone) behind `openSheet`, `confirmAction`
     (question, the action and Cancel), and the three-view Hue-style Add a scene flow (`hub`: **Add a scene**,
-    `gallery`: **Scene gallery** with categorized 1-or-2-row horizontal `16:10` carousels, collapsible search,
-    type tabs, and scrollable **Dynamic** sub-category pills, `effects`: **Effects** grouped by category with
-    preset colour dots and **New effect**), plus quick-create cards (**New dynamic**, **New static**,
-    **New effect**, **New 24hr**, **Save current lights**).
+    `gallery`: **Scene gallery** with categorized 1-or-2-row horizontal `16:10` carousels, centered static/effect
+    icons, native 4-strip slanted 24hr cards, collapsible search, type tabs including an **Effects** chip, and
+    scrollable **Dynamic** sub-category pills, `effects`: **Effects** grouped by category with preset colour dots and
+    **New effect**), plus quick-create cards (**New dynamic**, **New static**, **New effect**, **New 24hr**,
+    **Save current lights**).
+  - `LightPickerSheet` (`openLightPicker`): modal sheet opened from a light tile with power/brightness controls,
+    Colour wheel, perceptually scaled wide-Kelvin (`1000–20000 K`) Temperature slider, native Hue Effects for
+    `lamps[].hue_effects` bulbs (calling `scenic_zha/set_lamp_effect` and reading live active bases from
+    `subscribe.lamp_effects`), Own Scenes tab (room scenes on single-light rooms), and an Entity settings gear
+    opening HA `more-info`.
   - `SceneEditor`: one unified editor class supporting `mode: "new" | "add" | "edit"` across `static`,
     `dynamic`, `smart` (24hr), `effect`, and `saved` scenes. Includes live preview (`preview_palette`,
     `preview_effect`, `end_preview`), a Hue 12-step dynamic speed slider (`DYNAMIC_SPEED_STEPS` in
     `scenic-zha.js`, preserving untouched off-step built-in speeds), effect preset chips (filtering XY-only
     presets on CT-only rooms while keeping `Candle` default), capability-clamped wide-Kelvin (`1000–20000 K`)
-    **White** sliders, activation on save/add, and a Delete button only in `mode: "edit"` for custom/saved
-    scenes. Built-in scenes in pre-add (`"add"`) or room edit (`"edit"`) save per room via
+    **White** sliders, activation on save/add, and a Delete button whenever `mode !== "new"` for custom/saved
+    scenes (`this.own`, allowing custom scene deletion directly from **Scene gallery** and **Effects** as well as room
+    edit). Built-in scenes in pre-add (`"add"`) or room edit (`"edit"`) save per room via
     `scenic_zha/save_zone_scene` (`ZoneConfig.*_settings`), while shared custom scenes in `"add"` mode link
     via `set_zone_scenes` when unmodified or save with `add_to_zone: true` when modified. A saved scene has
     Update to current lights (`save_captured_scene` with `replace`).
-- **Shared state:** one `scenic_zha/subscribe` stream feeds every element. The frontend reads `layouts`,
-  `smart_slots`, `zone_scenes`, `automations`, `room_automations`, `zone_accessory_orders`,
-  `zone_automation_orders`, `room_order`, `lamp_scenes` (`{entity_id: {zone_id, key,
-  paused}}`) and `switches` (`[{entity_id, name, kind, config_id?, zone_ids, scenes}]`), each with a safe
-  default when missing. A separate `scenic_zha/ui_options` stream carries `recolour_light_cards`,
-  `redirect_overview_lights`, and `dashboard_path`. `scenic_zha/config` gives the zones, including `plugs`,
-  `dynamic_switch_entity_id`, `umbrella`, and optional `image` URLs on scenes (populated from
-  `scan_scene_images`, which returns `dict[str, str]`). Changes go through `changeShared`, which updates the
-  shared data at once and undoes it with the backend's message in a toast if the command fails.
+- **Shared state:** one `scenic_zha/subscribe` stream feeds every element. The frontend reads `config_revision`,
+  `layouts`, `smart_slots`, `zone_scenes`, `room_automations`, `zone_automation_orders`, `zone_accessory_orders`,
+  `room_order`, `lamp_scenes` (`{entity_id: {zone_id, key, paused, can_pause}}`), `lamp_effects` (`{entity_id: base}`)
+  and `switches` (`[{entity_id, name, kind, config_id?, zone_ids, scenes}]`), each with a safe default when missing.
+  When `config_revision` increments, clients re-fetch `scenic_zha/config` live without needing a config entry reload.
+  A separate `scenic_zha/ui_options` stream carries `recolour_light_cards`, `redirect_overview_lights`, and
+  `dashboard_path`. `scenic_zha/config` gives the zones, including `lamps[].hue_effects`, `plugs` (including plugs
+  from 1-light ZHA groups on single-light zones), `dynamic_switch_entity_id`, `umbrella`, and optional `image` URLs on
+  scenes (populated from `scan_scene_images`, which returns `dict[str, str]`). Changes go through `changeShared`,
+  which updates the shared data at once and undoes it with the backend's message in a toast if the command fails.
 - **Commands the frontend sends:** see the WebSocket API table below (25 commands in total; Manage commands
-  require admin, and Own Scene commands check room and entity control permissions).
+  require admin, and per-lamp commands check room and entity control permissions).
 - **Admin gating:** Manage, Edit, room order and the HA-editor pencils show only when
   `hass.user.is_admin`; the backend refuses the same commands from non-admins.
 - **Colour temperature of scenes:** the scene editor preserves a scene's own `color_temperature` (for
@@ -575,11 +601,12 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
 - **Harness:** open [`tests/harness/index.html`](tests/harness/index.html) (see Tests and checks) to run the dashboard
   against a mock `hass` without Home Assistant.
 - **Storage & options:** `.storage/scenic_zha` gains the additive `dashboard` key (`{"added": bool,
-  "layouts": {zone_id: {"order": [...]}}, "room_order"?: [zone_id], "automation_order"?: [entity_id],
-  "zone_accessory_orders"?: {zone_id: [entity_id]}, "zone_automation_orders"?: {zone_id: [entity_id]}}`),
+  "layouts": {zone_id: {"order": [...]}}, "room_order"?: [zone_id], "zone_automation_orders"?: {zone_id: [entity_id]},
+  "zone_accessory_orders"?: {zone_id: [entity_id]}}`),
   pruned to live zones on load and omitted when empty, `smart_scenes` storing up to 50 shared custom 24-hour smart scene schedules
   (`key`, `name`, `transition`, `slots`), and `custom_effects` storing up to 50 shared custom Hue effects
-  (`EffectScene` records with `key`, `base`, `xy`/`mireds`, `brightness`, `speed`, `name`). Configure's **Add Lights Dashboard** is shown only when `added`
+  (`EffectScene` records with `key`, `base`, `xy`/`mireds`, `brightness`, `speed`, `name`), and optional `effect_bases`
+  (`lamp IEEE -> Hue effect base`) paired with `effect_lamps` so active single-lamp effects survive reloads. Configure's **Add Lights Dashboard** is shown only when `added`
   is set and the dashboard is gone; it calls `reset_dashboard_added()`, and the frontend loader then adds
   the dashboard on the next page load.
 - **Umbrella detection:** a ZHA group zone is marked `umbrella: True` (Whole House) when it has at least
@@ -589,19 +616,19 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
 
 | Command | Auth | Purpose | Notes |
 |---|---|---|---|
-| `scenic_zha/config` | Any user | Return `add_dashboard`, zones, lamps, and scenes | Includes `ct_min_kelvin`/`ct_max_kelvin`/`has_color`, `plugs`, `dynamic_switch_entity_id`, `umbrella`, and scene `image` URLs |
+| `scenic_zha/config` | Any user | Return `add_dashboard`, zones, lamps, and scenes | Includes `lamps[].hue_effects`, `ct_min_kelvin`/`ct_max_kelvin`/`has_color`, `plugs`, `dynamic_switch_entity_id`, `umbrella`, and scene `image` URLs |
 | `scenic_zha/library` | Any user | Return selectable scene catalog | Optional `zone_id`; returns 26 `palette_categories`, 5 `effect_categories` (CT-filtered if needed), and `smart`→`standard`→`effect`→`palette` entries |
-| `scenic_zha/subscribe` | Any user | Stream shared dashboard state | Pushes `layouts`, `room_order`, `smart_slots`, `zone_scenes`, `lamp_scenes`, `switches`, `automations`, `room_automations`, `zone_accessory_orders`, `zone_automation_orders` |
+| `scenic_zha/subscribe` | Any user | Stream shared dashboard state | Pushes `config_revision`, `layouts`, `room_order`, `smart_slots`, `zone_scenes`, `lamp_scenes`, `lamp_effects`, `switches`, `room_automations`, `zone_automation_orders`, `zone_accessory_orders` |
 | `scenic_zha/ui_options` | Any user | Stream global HA UI options | Pushes `recolour_light_cards`, `redirect_overview_lights`, `dashboard_path` |
 | `scenic_zha/claim_dashboard` | Admin | Claim/release one-time dashboard creation | Supports `release=True` rollback |
 | `scenic_zha/set_scenes` | Admin | Save per-zone tile layout | Normalized `{"order": [...]}` capped at `MAX_LAYOUTS` |
 | `scenic_zha/set_room_order` | Admin | Save shared room order | `order: [zone_id]`; unknown ids return `not_found` |
-| `scenic_zha/set_automation_order` | Admin | Save Overview automation order | `order: [entity_id]` (`automation.*`/`script.*`, capped at `MAX_AUTOMATION_ORDER`); membership stays label-driven |
+| `scenic_zha/set_zone_automation_order` | Admin | Save room **Automations** order | `zone_id` + `order: [entity_id]` (`automation.*`/`script.*`, capped at `MAX_AUTOMATION_ORDER` / `MAX_LAYOUTS`); registry renames/removals sync automatically |
 | `scenic_zha/set_zone_accessory_order` | Admin | Save room **Accessories** order | `automation.*`/`switch.*`; registry renames/removals sync automatically |
-| `scenic_zha/set_zone_automation_order` | Admin | Save room **Automations** order | `automation.*`/`script.*`; registry renames/removals sync automatically |
 | `scenic_zha/set_zone_scenes` | Admin | Replace a zone's offered library scenes | Preserves saved scenes, enforces `scene_in_use`, propagates additions one hop via `zones_sharing_lamps`, appends new scenes to layout |
 | `scenic_zha/start_lamp_scene` | Room + light control | Start a lamp's **Own Scene** | Unicast-only; checks `_may_control_zone` and `POLICY_CONTROL` on `entity_id`; stored in `lamp_scenes` |
 | `scenic_zha/set_playing` | Room + light control | Pause/play a lamp's moving **Own Scene** | Checks `_may_control_zone` (and owning zone if different) plus `POLICY_CONTROL` on `entity_id` |
+| `scenic_zha/set_lamp_effect` | Room + light control | Start or stop a native Hue effect on one lamp | Unicast-only (`base` or `None`); optional `xy`/`rgb`/`kelvin`, `brightness`, `speed`; checks `_may_control_zone` and `POLICY_CONTROL` on `entity_id` |
 | `scenic_zha/save_zone_scene` | Admin | Save per-room overrides for a built-in scene | Stores in `ZoneConfig.*_settings` under zone lock; adds scene if absent; returns `{ scene_key }` |
 | `scenic_zha/save_palette` | Admin | Create or edit a custom dynamic palette | Stored in `.storage/scenic_zha`; optional `add_to_zone: bool`; max `MAX_CUSTOM_PALETTES` (50) |
 | `scenic_zha/delete_palette` | Admin | Delete a custom dynamic palette | Enforces smart-schedule `scene_in_use` guard |
@@ -615,34 +642,46 @@ The Lovelace dashboard is served as two zero-build JavaScript modules registered
 | `scenic_zha/save_captured_scene` | Admin | Save, rename, or replace a room's saved scene | Stored in `captured_scenes` option; supports `replace` |
 | `scenic_zha/delete_captured_scene` | Admin | Delete a saved scene from a zone | Best-effort removes from lamps outside the lock |
 
-  - **Subscription & automation routing (`CONF_AUTOMATIONS_LABEL`):** `subscribe` feeds `automations` and
-    `room_automations` from `routines.collect_dashboard_automations` (enabled, non-restored `automation.*`
-    and `script.*` entries carrying `automations_label`, excluding `switches`): single non-umbrella zone light
-    group → Room; single member bulb in a multi-lamp group → Light page; multiple bulbs in one zone or zone +
-    member bulb → Room; non-light/scene routine with matching HA Area → Room(s) (groups precede single-light
-    zones; umbrellas excluded); fallback → Overview. `config_id` is sent to admins only. `helpers` are
-    recomputed on every push via `routines.routine_helpers` (blueprint table `_BLUEPRINT_HELPER_INPUTS`, then
-    `raw_config` appearance order, then remaining references). Legacy `"automations"` keys in
-    `.storage/scenic_zha` are ignored on load and omitted on save.
-  - **Subscription triggers:** layout changes, library/entry/options changes, automation reloads, script
-    add/remove/reload/`ATTR_RESTORED` transitions, light/automation/script/device registry updates,
-    `SIGNAL_SMART_SCENE_SLOT`, `SIGNAL_PLAYBACK_UPDATED`, zone activation/clear, and a timer at the earliest
-    inactive smart-scene boundary across zones.
+  - **Subscription & room automations (`CONF_AUTOMATIONS_LABEL`):** `subscribe` feeds `room_automations` from
+    `routines.collect_room_automations` -> `list[RoomAutomation]` (every enabled, non-restored `automation.*` and
+    `script.*` entry carrying `automations_label`, excluding `switches`, matched to `RoomTarget` rooms by own
+    entities, non-umbrella lamps/plugs — with umbrella fallback only for lamps/plugs not in any non-umbrella room —
+    devices, target `area_id`, or own-area fallback, with Hue-style propagation: direct umbrella matches propagate
+    to all inner rooms, `>= 2` inner-room matches propagate to the umbrella, single-room/lamp/plug matches stay in
+    that room only, and unlinked routines are omitted). `config_id` is sent to admins only. `helpers` are recomputed
+    on every push via `routines.routine_helpers` (blueprint table `_BLUEPRINT_HELPER_INPUTS`, then `raw_config`
+    appearance order, then remaining references). Per-room ordering is published via `zone_automation_orders`.
+    Legacy `"automations"` and `"automation_order"` keys in `.storage/scenic_zha` are ignored on load and omitted on
+    save.
+  - **Subscription triggers:** layout changes, library/entry/options changes, ZHA member changes (`config_revision`),
+    automation reloads, script add/remove/reload/`ATTR_RESTORED` transitions, light/switch/automation/script entity
+    registry updates and light/switch device area updates (sensor/script-only device area updates are ignored),
+    `SIGNAL_SMART_SCENE_SLOT`, `SIGNAL_PLAYBACK_UPDATED`, zone activation/clear, and a timer at the earliest inactive
+    smart-scene boundary across zones.
   - **Own Scenes:** `async_start_lamp_scene` clears every room holding the lamp, stops any running Hue effect
     on it, and sends the scene by unicast only (palettes use `_async_start` with `only_dynamic=[lamp]`,
     `groupcast=False`). `lamp_scenes` records are dropped on load when the room or scene is gone and cleared
     by `_after_dispatch` when a room scene starts.
-  - **Library guards:** library scene names are checked against every zone's saved scenes. The options flow
-    resets a room through `async_reset_zone_scenes`.
+  - **Library guards & room reset:** library scene names are checked against every zone's saved scenes. The options
+    flow resets a room through `async_reset_zone_scenes`, which partitions strictly `default_zone_scenes()` onto the
+    zone (without re-attaching other shared custom scenes), clears per-zone `*_settings` overrides and custom layout,
+    refreshes any active default smart scenes, and preserves `captured_scenes`.
+  - **Scene images CLI (`tools/scene_images.py`):** standalone PEP-723 script (`pillow>=11`, lazy-imported only for
+    encoding) providing `fetch` (68 `palettes.json` `image_source` entries across Unsplash, Pexels with 404 download
+    fallback, and Flickr oEmbed, plus `--extra-sources`), `convert` (local folders to `512×320` metadata-stripped
+    `.webp`, skipping built-in static and 24hr keys unless `--include-builtin-static`), and `status`.
 
 ## Routine events
 
 - **Custom routine events (`services.py`):** `scenic_zha.fire_routine_event` validates custom event names
   (`_validate_routine_event_type`, rejecting invalid slugs and reserved Home Assistant event names/prefixes)
   before firing user-configured **Start event** / **End event** notifications from the routine blueprints.
-- **Routine blueprints:** Wake Up, Evening Lights, Coming Home, Away, and Bedtime call `scenic_zha.activate_scene` (with
-  `continue_on_error: true`) on the room selects with the chosen scene name, so a room that lacks the scene still
-  starts it and a room-only Saved scene does not abort other rooms, plugs, or routine events. Coming Home also supports
+- **Routine & remote blueprints:** `ScenicZhaCatalogSensor` (`sensor.scenic_zha_scenes` in `sensor.py`) collects only
+  scenes offered across rooms (plus saved scenes, falling back to `DEFAULT_ZONE_SCENES` when empty). `dimmer_switch`,
+  `evening_lights`, `coming_home`, `away`, and `bedtime` pick from `sensor.scenic_zha_scenes` and call
+  `scenic_zha.activate_scene` (with `continue_on_error: true` on routines) on the room selects with the chosen scene
+  name (preserving transitions, custom schedules, and library fallback across rooms while keeping room-only Saved
+  scenes isolated; `wake_up` retains direct sunrise-step access). Coming Home also supports
   optional mid-fade catch-up (`brightness_scale` plus remaining transition) and late-night scene/skip behaviour from
   `late_start` until sunrise; `routines.py` lists its three helpers (`sunset_minutes_helper`, `fade_in_helper`,
   `late_start_helper`) and counts `late_scene_key` in `scene_users` when `late_night_mode` is `scene`. `routines.py`

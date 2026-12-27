@@ -737,7 +737,7 @@ async def test_read_level(hass: HomeAssistant, endpoint: MagicMock) -> None:
 
 
 async def test_async_zone_plugs(hass: HomeAssistant) -> None:
-    """async_zone_plugs returns only ZHA Switch plug entities, excluding config entities."""
+    """async_zone_plugs returns Switch plugs for groups and 1-light groups, never umbrellas."""
     plug_dev = MagicMock(ieee=EUI64.convert(lamp(2).ieee))
     plug_switch = MagicMock(spec=Switch)
     config_switch = MagicMock()  # config/diagnostic switch entity (not ZHA Switch)
@@ -745,6 +745,11 @@ async def test_async_zone_plugs(hass: HomeAssistant) -> None:
     plug_ref.entity_data.entity = plug_switch
     config_ref = MagicMock(ha_entity_id="switch.desk_plug_child_lock")
     config_ref.entity_data.entity = config_switch
+
+    umbrella_plug_dev = MagicMock(ieee=EUI64.convert(lamp(6).ieee))
+    umbrella_plug_switch = MagicMock(spec=Switch)
+    umbrella_plug_ref = MagicMock(ha_entity_id="switch.umbrella_plug")
+    umbrella_plug_ref.entity_data.entity = umbrella_plug_switch
 
     config_only_dev = MagicMock(ieee=EUI64.convert(lamp(3).ieee))
     config_only_ref = MagicMock(ha_entity_id="switch.lamp_03_power_on_behavior")
@@ -755,12 +760,19 @@ async def test_async_zone_plugs(hass: HomeAssistant) -> None:
     lamp_ref = MagicMock(ha_entity_id="light.lamp_01")
     lamp_ref.entity_data.entity = lamp_entity
 
+    lamp_dev_2 = MagicMock(ieee=EUI64.convert(lamp(5).ieee))
+    lamp_entity_2 = MagicMock(spec=Light)
+    lamp_ref_2 = MagicMock(ha_entity_id="light.lamp_05")
+    lamp_ref_2.entity_data.entity = lamp_entity_2
+
     unmapped_plug_dev = MagicMock(ieee=EUI64.convert(lamp(4).ieee))
 
     proxy = MagicMock()
     proxy.ha_entity_refs = {
         lamp_dev.ieee: [lamp_ref],
+        lamp_dev_2.ieee: [lamp_ref_2],
         plug_dev.ieee: [config_ref, plug_ref],
+        umbrella_plug_dev.ieee: [umbrella_plug_ref],
         config_only_dev.ieee: [config_only_ref],
         unmapped_plug_dev.ieee: [],
     }
@@ -775,12 +787,35 @@ async def test_async_zone_plugs(hass: HomeAssistant) -> None:
                 ),
                 MagicMock(device=unmapped_plug_dev, associated_entities=[MagicMock(spec=Switch)]),
             ]
-        )
+        ),
+        # Duplicate 1-light group containing the same light and plug -> deduplicated.
+        GROUP + 2: MagicMock(
+            members=[
+                MagicMock(device=lamp_dev, associated_entities=[lamp_entity]),
+                MagicMock(device=plug_dev, associated_entities=[plug_switch]),
+            ]
+        ),
+        # Multi-light/umbrella group containing lamp 1 + lamp 5 + another plug -> never pulled.
+        GROUP + 3: MagicMock(
+            members=[
+                MagicMock(device=lamp_dev, associated_entities=[lamp_entity]),
+                MagicMock(device=lamp_dev_2, associated_entities=[lamp_entity_2]),
+                MagicMock(device=umbrella_plug_dev, associated_entities=[umbrella_plug_switch]),
+            ]
+        ),
     }
 
     with patch(f"{INTEGRATION}.zigbee.get_zha_gateway_proxy", return_value=proxy):
         single = ZoneConfig(group_id=None, entity_id="light.lamp_01", ieee=lamp(1).ieee)
-        assert async_zone_plugs(hass, single) == []
+        assert async_zone_plugs(hass, single) == ["switch.desk_plug"]
+
+        single_in_umbrella_only = ZoneConfig(
+            group_id=None, entity_id="light.lamp_05", ieee=lamp(5).ieee
+        )
+        assert async_zone_plugs(hass, single_in_umbrella_only) == []
+
+        single_no_ieee = ZoneConfig(group_id=None, entity_id="light.lamp_01", ieee=None)
+        assert async_zone_plugs(hass, single_no_ieee) == []
 
         group_zone = ZoneConfig(group_id=GROUP, entity_id="light.zone_group")
         assert async_zone_plugs(hass, group_zone) == ["switch.desk_plug"]
@@ -799,8 +834,8 @@ async def _assert_individual_room_triggers(
     dev_id: str,
     calls: list[None],
     advance: Callable[[float], Awaitable[None]],
-) -> int:
-    """Verify each ZHA message and area update fires its own debounced callback."""
+) -> tuple[int, str]:
+    """Verify each ZHA message and registry update fires its own debounced callback."""
     expected = len(calls)
     for msg_type in (
         ZHA_GW_MSG_GROUP_MEMBER_ADDED,
@@ -816,11 +851,48 @@ async def _assert_individual_room_triggers(
     await advance(5)
     expected += 1
     assert len(calls) == expected
+    light_entity_id = entity_registry.async_update_entity(
+        light_entity_id, new_entity_id="light.l1_renamed"
+    ).entity_id
+    await advance(5)
+    expected += 1
+    assert len(calls) == expected
+    entity_registry.async_update_entity(light_entity_id, disabled_by=er.RegistryEntryDisabler.USER)
+    await advance(5)
+    expected += 1
+    assert len(calls) == expected
     device_registry.async_update_device(dev_id, area_id="office")
     await advance(5)
     expected += 1
     assert len(calls) == expected
-    return expected
+    switch_ent = entity_registry.async_get_or_create("switch", "zha", "p1")
+    await advance(5)
+    expected += 1
+    assert len(calls) == expected
+    entity_registry.async_update_entity(switch_ent.entity_id, name="Desk plug")
+    await advance(6)
+    assert len(calls) == expected
+    entity_registry.async_update_entity(switch_ent.entity_id, area_id="office")
+    await advance(5)
+    expected += 1
+    assert len(calls) == expected
+    switch_ent = entity_registry.async_update_entity(
+        switch_ent.entity_id, new_entity_id="switch.p1_renamed"
+    )
+    await advance(5)
+    expected += 1
+    assert len(calls) == expected
+    entity_registry.async_update_entity(
+        switch_ent.entity_id, disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await advance(5)
+    expected += 1
+    assert len(calls) == expected
+    entity_registry.async_remove(switch_ent.entity_id)
+    await advance(5)
+    expected += 1
+    assert len(calls) == expected
+    return expected, light_entity_id
 
 
 async def test_async_listen_room_changes_debounces(
@@ -872,20 +944,21 @@ async def test_async_listen_room_changes_debounces(
         await _advance(2)
         assert len(calls) == 2
 
-        # With no timer pending, each ZHA message and area update fires its own debounced call.
-        expected = await _assert_individual_room_triggers(
+        # With no timer pending, each ZHA message and registry update fires its own debounced call.
+        expected, light_entity_id = await _assert_individual_room_triggers(
             hass, device_registry, entity_registry, light_ent.entity_id, dev.id, calls, _advance
         )
 
         # Light removal also notifies after 5 s
-        entity_registry.async_remove(light_ent.entity_id)
+        entity_registry.async_remove(light_entity_id)
         await _advance(5)
-        assert len(calls) == expected + 1
+        expected += 1
+        assert len(calls) == expected
 
         # Unsubscribing cancels pending debounced calls and detaches all listeners
         async_dispatcher_send(hass, ZHA_GW_MSG, {ATTR_TYPE: ZHA_GW_MSG_GROUP_MEMBER_ADDED})
         unsub()
         await _advance(10)
-        assert len(calls) == expected + 1
+        assert len(calls) == expected
     finally:
         unsub()

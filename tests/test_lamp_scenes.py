@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
@@ -9,22 +10,29 @@ from homeassistant.exceptions import HomeAssistantError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
+from custom_components.scenic_zha.builtin import HUE_EFFECTS
 from custom_components.scenic_zha.const import SIGNAL_PLAYBACK_UPDATED
-from custom_components.scenic_zha.manager import STORE_KEY_LAMP_SCENES
+from custom_components.scenic_zha.manager import STORE_KEY_EFFECT_BASES, STORE_KEY_LAMP_SCENES
 from custom_components.scenic_zha.models import (
+    LampKind,
     LampScene,
     SmartSceneSchedule,
     SmartSceneSlot,
     TimeSlotKind,
 )
 from custom_components.scenic_zha.protocol import (
+    CLUSTER_HUE_EFFECTS,
     CLUSTER_SCENES,
+    CMD_HUE_EFFECT,
     CMD_RECALL_SCENE,
     dynamic_palette_payload,
+    hue_effect_payload,
+    hue_stop_effect_payload,
+    level_from_percent,
     recall_scene_payload,
 )
 
-from .common import BLUE, GREEN, RED, FakeTransport, capture_signal, lamp
+from .common import BLUE, GREEN, INTEGRATION, RED, FakeTransport, capture_signal, lamp
 from .conftest import GROUP, ZONE_ID
 
 LAMP = lamp(1)
@@ -241,3 +249,191 @@ async def test_lamp_pause_play_and_reload(
     await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
     with pytest.raises(HomeAssistantError):
         await manager.async_set_playing(ZONE_ID, playing=False, entity_id=ENTITY_ID)
+
+
+async def test_set_lamp_effect_start_options_and_clears(
+    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
+) -> None:
+    """Starting a lamp effect unicasts only, clears overlapping rooms and prior Own Scene."""
+    manager = loaded.runtime_data
+    await manager.async_activate(ZONE_ID, "relax")
+    await manager.async_activate(OTHER_ZONE_ID, "read")
+    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
+    signals = capture_signal(hass, SIGNAL_PLAYBACK_UPDATED)
+    transport.clear()
+
+    # Default chip on candle.
+    await manager.async_set_lamp_effect(ZONE_ID, ENTITY_ID, "candle")
+    candle = HUE_EFFECTS["candle"]
+    assert _frame_targets(transport) == {LAMP.ieee}
+    assert transport.signify_group_commands == []
+    assert transport.signify_commands == [
+        (
+            LAMP.ieee,
+            CLUSTER_HUE_EFFECTS,
+            CMD_HUE_EFFECT,
+            hue_effect_payload(
+                candle.effect_id,
+                brightness=level_from_percent(candle.default_brightness),
+                xy=candle.chips[0].xy,
+                mireds=candle.chips[0].mireds,
+                speed=candle.default_speed,
+            ),
+        )
+    ]
+    assert manager.lamp_effects == {LAMP.ieee: "candle"}
+    assert manager.lamp_scenes == {}
+    assert manager.zone_record(ZONE_ID).active_key is None
+    assert manager.zone_record(OTHER_ZONE_ID).active_key is None
+    assert len(signals) == 1
+
+    # Explicit xy, brightness, and speed on fire stops prior effect first.
+    transport.clear()
+    await manager.async_set_lamp_effect(
+        ZONE_ID, ENTITY_ID, "fire", xy=(0.2, 0.3), brightness=50, speed=0.75
+    )
+    fire = HUE_EFFECTS["fire"]
+    assert transport.signify_commands == [
+        (LAMP.ieee, CLUSTER_HUE_EFFECTS, CMD_HUE_EFFECT, hue_stop_effect_payload()),
+        (
+            LAMP.ieee,
+            CLUSTER_HUE_EFFECTS,
+            CMD_HUE_EFFECT,
+            hue_effect_payload(
+                fire.effect_id,
+                brightness=level_from_percent(50),
+                xy=(0.2, 0.3),
+                mireds=None,
+                speed=0.75,
+            ),
+        ),
+    ]
+    assert transport.signify_group_commands == []
+    assert manager.lamp_effects == {LAMP.ieee: "fire"}
+
+    # Explicit kelvin override on candle.
+    transport.clear()
+    await manager.async_set_lamp_effect(ZONE_ID, ENTITY_ID, "candle", mireds=400)
+    assert transport.signify_commands[-1] == (
+        LAMP.ieee,
+        CLUSTER_HUE_EFFECTS,
+        CMD_HUE_EFFECT,
+        hue_effect_payload(
+            candle.effect_id,
+            brightness=level_from_percent(candle.default_brightness),
+            xy=None,
+            mireds=400,
+            speed=candle.default_speed,
+        ),
+    )
+    assert manager.lamp_effects == {LAMP.ieee: "candle"}
+
+
+async def test_set_lamp_effect_ct_only_lamp(
+    loaded: MockConfigEntry, transport: FakeTransport
+) -> None:
+    """CT-only Hue lamps allow candle/sparkle/glisten and refuse colour-only effects."""
+    manager = loaded.runtime_data
+    ct_lamp = lamp(1, LampKind.COLOR_TEMP, signify=True, hue_effects=True)
+    for base in ("candle", "sparkle", "glisten"):
+        transport.clear()
+        with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[ct_lamp]):
+            await manager.async_set_lamp_effect(ZONE_ID, ct_lamp.entity_id, base)
+        assert _frame_targets(transport) == {ct_lamp.ieee}
+        assert transport.signify_group_commands == []
+        assert manager.lamp_effects[ct_lamp.ieee] == base
+
+    transport.clear()
+    with (
+        patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[ct_lamp]),
+        pytest.raises(HomeAssistantError),
+    ):
+        await manager.async_set_lamp_effect(ZONE_ID, ct_lamp.entity_id, "fire")
+    assert not transport.sent
+    assert manager.lamp_effects[ct_lamp.ieee] == "glisten"
+
+
+async def test_set_lamp_effect_non_hue_effects_lamp(
+    loaded: MockConfigEntry, transport: FakeTransport
+) -> None:
+    """Non-hue_effects lamp refuses effect start and treats stop as an idempotent no-op."""
+    manager = loaded.runtime_data
+    plain = lamp(1, LampKind.COLOR, signify=False, hue_effects=False)
+    with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[plain]):
+        with pytest.raises(HomeAssistantError):
+            await manager.async_set_lamp_effect(ZONE_ID, plain.entity_id, "candle")
+        assert not transport.sent
+
+        await manager.async_set_lamp_effect(ZONE_ID, plain.entity_id, None)
+        assert not transport.sent
+        assert manager.lamp_effects == {}
+
+
+async def test_set_lamp_effect_stop_clears_own_scene_and_room_record(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    transport: FakeTransport,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Stopping with base=None unicasts stop, clears tracking, Own Scene and room record."""
+    manager = loaded.runtime_data
+
+    # 1. Clears an active effect Own Scene and seeds lamp_effects across reload.
+    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "candle")
+    assert manager.lamp_scenes == {LAMP.ieee: LampScene(ZONE_ID, "candle")}
+    assert manager.lamp_effects == {LAMP.ieee: "candle"}
+    await manager.async_save()
+    assert await hass.config_entries.async_reload(loaded.entry_id)
+    await hass.async_block_till_done()
+    manager = loaded.runtime_data
+    assert manager.lamp_effects == {LAMP.ieee: "candle"}
+
+    transport.clear()
+    await manager.async_set_lamp_effect(ZONE_ID, ENTITY_ID, None)
+    assert transport.signify_commands == [
+        (LAMP.ieee, CLUSTER_HUE_EFFECTS, CMD_HUE_EFFECT, hue_stop_effect_payload())
+    ]
+    assert transport.signify_group_commands == []
+    assert LAMP.ieee not in manager._active_effect_lamps
+    assert manager.lamp_effects == {}
+    assert manager.lamp_scenes == {}
+
+    # 2. Clears an active effect room record (and overlapping mirrored room record).
+    await manager.async_activate(ZONE_ID, "candle")
+    assert manager.zone_record(ZONE_ID).active_key == "candle"
+    assert manager.zone_record(OTHER_ZONE_ID).active_key == "candle"
+    transport.clear()
+
+    await manager.async_set_lamp_effect(ZONE_ID, ENTITY_ID, None)
+    assert transport.signify_commands == [
+        (LAMP.ieee, CLUSTER_HUE_EFFECTS, CMD_HUE_EFFECT, hue_stop_effect_payload())
+    ]
+    assert transport.signify_group_commands == []
+    assert LAMP.ieee not in manager._active_effect_lamps
+    assert LAMP.ieee not in manager.lamp_effects
+    assert manager.zone_record(ZONE_ID).active_key is None
+    assert manager.zone_record(OTHER_ZONE_ID).active_key is None
+
+    # 3. Direct async_set_lamp_effect persists effect_bases across reload with cleared records.
+    for other_lamp in manager.zone_lamps(manager.zones[ZONE_ID]):
+        if other_lamp.ieee != LAMP.ieee:
+            await manager.async_set_lamp_effect(ZONE_ID, other_lamp.entity_id, None)
+    await manager.async_set_lamp_effect(ZONE_ID, ENTITY_ID, "candle")
+    assert manager.lamp_scenes == {}
+    assert manager.zone_record(ZONE_ID).active_key is None
+    assert manager.lamp_effects == {LAMP.ieee: "candle"}
+    await manager.async_save()
+    assert hass_storage["scenic_zha"]["data"][STORE_KEY_EFFECT_BASES] == {LAMP.ieee: "candle"}
+    assert await hass.config_entries.async_reload(loaded.entry_id)
+    await hass.async_block_till_done()
+    reloaded = loaded.runtime_data
+    assert reloaded.lamp_effects == {LAMP.ieee: "candle"}
+
+    # 4. No-op stop on non-hue_effects lamp does not clear an active effect room record.
+    plain = lamp(2, LampKind.COLOR, signify=False, hue_effects=False)
+    with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[LAMP, plain]):
+        await reloaded.async_activate(ZONE_ID, "candle")
+        signals = capture_signal(hass, SIGNAL_PLAYBACK_UPDATED)
+        await reloaded.async_set_lamp_effect(ZONE_ID, plain.entity_id, None)
+    assert reloaded.zone_record(ZONE_ID).active_key == "candle"
+    assert signals == []

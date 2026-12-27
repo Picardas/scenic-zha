@@ -35,9 +35,9 @@ Manual install: copy `custom_components/scenic_zha` into `<config>/custom_compon
 1. Go to **Settings > Devices & services > Add integration** and add **Scenic-ZHA**.
 2. Rooms come from ZHA automatically (groups of two or more lights, plus standalone lights; groups containing other rooms stay as **Whole House**).
 3. Open the **Lights** dashboard, or use each room's **Scene** select and `scene.*` entities.
-4. *(Optional)* Configure **Automations label** under **Configure > Home Assistant** to show selected automations and scripts on the dashboard (see [docs/dashboard.md](https://github.com/Picardas/scenic-zha/blob/main/docs/dashboard.md#showing-automations--scripts)). You can also point **Scene images folder** at a `/config/www` subfolder of `<scene_key>` images (`.webp`, `.avif`, `.jpg`, `.jpeg`, `.png`) to fill the circular scene medallions while keeping the generated active wash.
+4. *(Optional)* Configure **Automations label** under **Configure > Home Assistant** to show selected automations and scripts on the dashboard (see [docs/dashboard.md](https://github.com/Picardas/scenic-zha/blob/main/docs/dashboard.md#showing-automations--scripts)). You can also point **Scene images folder** at a `/config/www` subfolder of `<scene_key>` images (`.webp`, `.avif`, `.jpg`, `.jpeg`, `.png`) to fill the circular scene medallions while keeping the generated active wash; see [`tools/scene_images.py`](https://github.com/Picardas/scenic-zha/blob/main/docs/dashboard.md#generating--optimizing-scene-images-toolsscene_imagespy) to fetch and optimize `.webp` tiles.
 
-When ZHA groups or lights change, Scenic-ZHA reloads after 5 seconds and keeps existing scenes for rooms that remain.
+When rooms are added or removed in ZHA, Scenic-ZHA reloads after 5 seconds and keeps existing scenes for rooms that remain; lamp and plug membership changes inside existing rooms update the dashboard live.
 
 ## Lights dashboard
 
@@ -49,7 +49,7 @@ See [docs/dashboard.md](https://github.com/Picardas/scenic-zha/blob/main/docs/da
 
 | Blueprint | Purpose | Import |
 |---|---|---|
-| **Dimmer Switch** | Cycle room or library scenes on `RWL020`/`RWL021`/`RWL022`. | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/dimmer_switch.yaml) |
+| **Dimmer Switch** | Cycle room or selected scenes on `RWL020`/`RWL021`/`RWL022`. | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/dimmer_switch.yaml) |
 | **Tap Dial** | Assign a scene and brightness to each button on `RDM002`. | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/tap_dial.yaml) |
 | **Wake Up** | Sunrise fade finishing at wake-up time (default `07:00`, Mon–Fri). | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/wake_up.yaml) |
 | **Evening Lights** | Turn unlit rooms and plugs on around sunset (default `30 min` fade). | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/evening_lights.yaml) |

@@ -1783,9 +1783,10 @@ async def test_custom_effect_crud_preview_disconnect_and_reset_preserves(
         color_temperature_kelvin_to_mired(2700)
     )
 
-    # Resetting preserves custom effects.
+    # Resetting removes custom effects from the room while keeping them in the library.
     await manager.async_reset_zone_scenes(ZONE_ID)
-    assert eff_key in manager.zones[ZONE_ID].effects
+    assert eff_key not in manager.zones[ZONE_ID].effects
+    assert eff_key in manager.effects
 
     # preview_effect starts effect and restores/stops on WS disconnect.
     manager.async_clear_zone(ZONE_ID)
@@ -1829,6 +1830,7 @@ async def test_custom_effect_crud_preview_disconnect_and_reset_preserves(
         )
 
     # Delete removes effect from library, zones, and active record.
+    await _ok(admin, "set_zone_scenes", zone_id=ZONE_ID, scenes=[eff_key])
     await manager.async_activate(ZONE_ID, eff_key)
     await _ok(admin, "delete_custom_effect", zone_id=ZONE_ID, effect_key=eff_key)
     assert eff_key not in manager.effects

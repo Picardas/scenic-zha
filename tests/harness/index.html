@@ -5,7 +5,7 @@
   and ha-form. Serve the repo root and open /tests/harness/
   (e.g. python3 -m http.server --bind 127.0.0.1).
   Query flags: ?dark (dark theme), ?phone (390px wide), ?readonly (non-admin), ?empty (no zones),
-  ?editor (opens Living Room > Manage > Add scene > New dynamic by clicking through the UI),
+  ?editor (opens Living Room > Create or add scene > New dynamic by clicking through the UI),
   ?shot=overview|room|light (clean 390px phone frame with HA-style top bar).
   window.dash is the generated dashboard and window.calls the actions called.
 -->
@@ -73,17 +73,11 @@
       pencil: "M20.71,7.04C21.1,6.65 21.1,6 20.71,5.63L18.37,3.29C18,2.9 17.35,2.9 16.96,3.29L15.12,5.12L18.87,8.87M3,17.25V21H6.75L17.81,9.93L14.06,6.18L3,17.25Z",
       "pencil-outline": "M14.06,9L15,9.94L5.92,19H5V18.08L14.06,9M17.66,3C17.41,3 17.15,3.1 16.96,3.29L15.13,5.12L18.88,8.87L20.71,7.04C21.1,6.65 21.1,6 20.71,5.63L18.37,3.29C18.17,3.09 17.92,3 17.66,3M14.06,6.19L3,17.25V21H6.75L17.81,9.94L14.06,6.19Z",
       close: "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z",
-      check: "M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z",
       play: "M8,5.14V19.14L19,12.14L8,5.14Z",
       pause: "M14,19H18V5H14M6,19H10V5H6V19Z",
       magnify: "M9.5,3A6.5,6.5 0 0,1 16,9.5C16,11.11 15.41,12.59 14.44,13.73L14.71,14H15.5L20.5,19L19,20.5L14,15.5V14.71L13.73,14.44C12.59,15.41 11.11,16 9.5,16A6.5,6.5 0 0,1 3,9.5A6.5,6.5 0 0,1 9.5,3M9.5,5C7,5 5,7 5,9.5C5,12 7,14 9.5,14C12,14 14,12 14,9.5C14,7 12,5 9.5,5Z",
-      tune: "M3,17V19H9V17H3M3,5V7H13V5H3M13,21V19H21V17H13V15H11V21H13M7,9V11H3V13H7V15H9V9H7M21,13V11H11V13H21M15,9H17V7H21V5H17V3H15V9Z",
-      "dots-horizontal": "M16,12A2,2 0 0,1 18,10A2,2 0 0,1 20,12A2,2 0 0,1 18,14A2,2 0 0,1 16,12M10,12A2,2 0 0,1 12,10A2,2 0 0,1 14,12A2,2 0 0,1 12,14A2,2 0 0,1 10,12M4,12A2,2 0 0,1 6,10A2,2 0 0,1 8,12A2,2 0 0,1 6,14A2,2 0 0,1 4,12Z",
-      "dots-vertical": "M12,16A2,2 0 0,1 14,18A2,2 0 0,1 12,20A2,2 0 0,1 10,18A2,2 0 0,1 12,16M12,10A2,2 0 0,1 14,12A2,2 0 0,1 12,14A2,2 0 0,1 10,12A2,2 0 0,1 12,10M12,4A2,2 0 0,1 14,6A2,2 0 0,1 12,8A2,2 0 0,1 10,6A2,2 0 0,1 12,4Z",
-      "drag-vertical": "M9,3H11V5H9V3M13,3H15V5H13V3M9,7H11V9H9V7M13,7H15V9H13V7M9,11H11V13H9V11M13,11H15V13H13V11M9,15H11V17H9V15M13,15H15V17H13V15M9,19H11V21H9V19M13,19H15V21H13V19Z",
       "camera-outline": "M20,4H16.83L15,2H9L7.17,4H4A2,2 0 0,0 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V6A2,2 0 0,0 20,4M20,18H4V6H8.05L9.88,4H14.12L15.95,6H20V18M12,7A5,5 0 0,0 7,12A5,5 0 0,0 12,17A5,5 0 0,0 17,12A5,5 0 0,0 12,7M12,15A3,3 0 0,1 9,12A3,3 0 0,1 12,9A3,3 0 0,1 15,12A3,3 0 0,1 12,15Z",
       palette: "M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A1.5,1.5 0 0,0 13.5,20.5C13.5,20.11 13.35,19.76 13.11,19.5C12.88,19.23 12.73,18.88 12.73,18.5A1.5,1.5 0 0,1 14.23,17H16A6,6 0 0,0 22,11C22,6.03 17.5,2 12,2M6.5,12A1.5,1.5 0 0,1 5,10.5A1.5,1.5 0 0,1 6.5,9A1.5,1.5 0 0,1 8,10.5A1.5,1.5 0 0,1 6.5,12M9.5,8A1.5,1.5 0 0,1 8,6.5A1.5,1.5 0 0,1 9.5,5A1.5,1.5 0 0,1 11,6.5A1.5,1.5 0 0,1 9.5,8M14.5,8A1.5,1.5 0 0,1 13,6.5A1.5,1.5 0 0,1 14.5,5A1.5,1.5 0 0,1 16,6.5A1.5,1.5 0 0,1 14.5,8M17.5,12A1.5,1.5 0 0,1 16,10.5A1.5,1.5 0 0,1 17.5,9A1.5,1.5 0 0,1 19,10.5A1.5,1.5 0 0,1 17.5,12Z",
-      "theme-light-dark": "M19.3,3.3L3.3,19.3L4.7,20.7L20.7,4.7L19.3,3.3M7,4A3,3 0 1,0 7,10A3,3 0 1,0 7,4M7,2V3M7,11V12M2,7H3M11,7H12M3.5,3.5L4.2,4.2M9.8,9.8L10.5,10.5M17.5,12.2A5,5 0 1,0 21.8,16.5A3.5,3.5 0 0,1 17.5,12.2Z",
       "lightning-bolt": "M11,15H6L13,1V9H18L11,23V15Z",
       "white-balance-sunny": "M3.55,19.09L4.96,20.5L6.76,18.71L5.34,17.29M12,6A6,6 0 0,0 6,12A6,6 0 0,0 12,18A6,6 0 0,0 18,12A6,6 0 0,0 12,6M20,13H23V11H20M17.24,18.71L19.04,20.5L20.45,19.09L18.66,17.29M20.45,5L19.04,3.6L17.24,5.39L18.66,6.81M13,1H11V4H13M6.76,5.39L4.96,3.6L3.55,5L5.34,6.81L6.76,5.39M1,13H4V11H1M13,20H11V23H13",
       "book-open-variant": "M21,5C19.89,4.65 18.67,4.5 17.5,4.5C15.55,4.5 13.45,4.9 12,6C10.55,4.9 8.45,4.5 6.5,4.5C4.55,4.5 2.45,4.9 1,6V20.65C1,20.9 1.25,21.15 1.5,21.15C1.6,21.15 1.65,21.1 1.75,21.1C3.1,20.45 5.05,20 6.5,20C8.45,20 10.55,20.4 12,21.5C13.35,20.65 15.8,20 17.5,20C19.15,20 20.85,20.3 22.25,21.05C22.35,21.1 22.4,21.1 22.5,21.1C22.75,21.1 23,20.85 23,20.6V6C22.4,5.55 21.75,5.25 21,5M21,18.5C19.9,18.15 18.7,18 17.5,18C15.8,18 13.35,18.65 12,19.5V8C13.35,7.15 15.8,6.5 17.5,6.5C18.7,6.5 19.9,6.65 21,7V18.5Z",
@@ -93,7 +87,6 @@
       "movie-open-outline": "M20.84,2.18L16.91,2.96L19.65,6.5L21.62,6.1L20.84,2.18M13.97,3.54L12,3.93L14.75,7.46L16.71,7.07L13.97,3.54M9.07,4.5L7.1,4.91L9.85,8.44L11.81,8.05L9.07,4.5M4.16,5.5L3.18,5.69A2,2 0 0,0 1.61,8.04L2,10L6.9,9.03L4.16,5.5M2,10V20A2,2 0 0,0 4,22H20A2,2 0 0,0 22,20V10H2M4,12H20V20H4V12Z",
       "movie-open": "M20.84,2.18L16.91,2.96L19.65,6.5L21.62,6.1L20.84,2.18M13.97,3.54L12,3.93L14.75,7.46L16.71,7.07L13.97,3.54M9.07,4.5L7.1,4.91L9.85,8.44L11.81,8.05L9.07,4.5M4.16,5.5L3.18,5.69A2,2 0 0,0 1.61,8.04L2,10L6.9,9.03L4.16,5.5M2,10V20A2,2 0 0,0 4,22H20A2,2 0 0,0 22,20V10H2Z",
       candle: "M12,2C12,2 9.5,5.2 9.5,7.2A2.5,2.5 0 0,0 12,9.7A2.5,2.5 0 0,0 14.5,7.2C14.5,5.2 12,2 12,2M11,11V20H7V22H17V20H13V11H11Z",
-      fireplace: "M12,2C12,2 18,7 18,12A6,6 0 0,1 12,18A6,6 0 0,1 6,12C6,10.5 6.5,9.1 7.4,8C7.4,9.2 8.2,10 9.1,10C9.1,7.5 10.2,4.5 12,2M12,11.5C11,12.5 10.5,13.5 10.5,14.5A1.5,1.5 0 0,0 12,16A1.5,1.5 0 0,0 13.5,14.5C13.5,13.5 13,12.5 12,11.5M4,20H20V22H4V20Z",
       fire: "M12,2C12,2 18,7 18,12A6,6 0 0,1 12,18A6,6 0 0,1 6,12C6,10.5 6.5,9.1 7.4,8C7.4,9.2 8.2,10 9.1,10C9.1,7.5 10.2,4.5 12,2M12,12A2,2 0 0,0 10,14A2,2 0 0,0 12,16A2,2 0 0,0 14,14A2,2 0 0,0 12,12Z",
       "weather-sunset-up": "M3,12H7A5,5 0 0,1 12,7A5,5 0 0,1 17,12H21V14H3V12M2,16H22V18H2V16M11,2H13V5H11V2M4.22,5.64L5.64,4.22L7.76,6.34L6.34,7.76L4.22,5.64M18.36,4.22L19.78,5.64L17.66,7.76L16.24,6.34L18.36,4.22M12,19L16,23H8L12,19Z",
       "weather-sunset-down": "M3,12H7A5,5 0 0,1 12,7A5,5 0 0,1 17,12H21V14H3V12M2,16H22V18H2V16M11,2H13V5H11V2M4.22,5.64L5.64,4.22L7.76,6.34L6.34,7.76L4.22,5.64M18.36,4.22L19.78,5.64L17.66,7.76L16.24,6.34L18.36,4.22M12,23L8,19H16L12,23Z",
@@ -122,9 +115,12 @@
       leaf: "M17,8C8,10 5.9,16.17 3.82,21.34L5.71,22L6.66,19.7C7.14,19.87 7.64,20 8,20C19,20 22,3 22,3C21,5 14,5.25 9,6.25C4,7.25 2,11.5 2,13.5C2,15.5 3.75,17.25 3.75,17.25C7,8 17,8 17,8Z",
       waves: "M17,16.99C15.65,16.99 14.43,16.43 13.5,15.5C11.61,17.4 8.39,17.4 6.5,15.5C5.57,16.43 4.35,17 3,17V15C4,15 4.89,14.5 5.47,13.63L6.5,12.09L7.53,13.63C8.63,15.28 11.37,15.28 12.47,13.63L13.5,12.09L14.53,13.63C15.11,14.5 16,15 17,15C18,15 18.89,14.5 19.47,13.63L20.5,12.09L21,12.84V15.2C19.88,16.31 18.5,16.99 17,16.99M17,10.99C15.65,10.99 14.43,10.43 13.5,9.5C11.61,11.4 8.39,11.4 6.5,9.5C5.57,10.43 4.35,11 3,11V9C4,9 4.89,8.5 5.47,7.63L6.5,6.09L7.53,7.63C8.63,9.28 11.37,9.28 12.47,7.63L13.5,6.09L14.53,7.63C15.11,8.5 16,9 17,9C18,9 18.89,8.5 19.47,7.63L20.5,6.09L21,6.84V9.2C19.88,10.31 18.5,10.99 17,10.99Z",
       "star-four-points": "M12,1L9,9L1,12L9,15L12,23L15,15L23,12L15,9L12,1Z",
-      looks: "M12,10A2,2 0 0,0 10,12H8A4,4 0 0,1 12,8A4,4 0 0,1 16,12H14A2,2 0 0,0 12,10M12,6A6,6 0 0,0 6,12H4A8,8 0 0,1 12,4A8,8 0 0,1 20,12H18A6,6 0 0,0 12,6Z",
-      "blur-radial": "M12,10A2,2 0 0,0 10,12A2,2 0 0,0 12,14A2,2 0 0,0 14,12A2,2 0 0,0 12,10M12,6A1.5,1.5 0 0,0 10.5,7.5A1.5,1.5 0 0,0 12,9A1.5,1.5 0 0,0 13.5,7.5A1.5,1.5 0 0,0 12,6M12,15A1.5,1.5 0 0,0 10.5,16.5A1.5,1.5 0 0,0 12,18A1.5,1.5 0 0,0 13.5,16.5A1.5,1.5 0 0,0 12,15M7.5,10.5A1.5,1.5 0 0,0 6,12A1.5,1.5 0 0,0 7.5,13.5A1.5,1.5 0 0,0 9,12A1.5,1.5 0 0,0 7.5,10.5M16.5,10.5A1.5,1.5 0 0,0 15,12A1.5,1.5 0 0,0 16.5,13.5A1.5,1.5 0 0,0 18,12A1.5,1.5 0 0,0 16.5,10.5Z",
       earth: "M17.9,17.39C17.64,16.59 16.89,16 16,16H15V13A1,1 0 0,0 14,12H8V10H10A1,1 0 0,0 11,9V7H13A2,2 0 0,0 15,5V4.59C17.93,5.77 20,8.64 20,12C20,14.08 19.2,15.97 17.9,17.39M11,19.93C7.05,19.44 4,16.08 4,12C4,11.38 4.08,10.78 4.21,10.21L9,15V16A2,2 0 0,0 11,18M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z",
+      cog: "M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z",
+      power: "M13,3H11V13H13V3M17.83,5.17L16.41,6.59C18.05,7.91 19,9.9 19,12A7,7 0 0,1 12,19A7,7 0 0,1 5,12C5,9.9 5.95,7.91 7.59,6.59L6.17,5.17C4.23,6.82 3,9.26 3,12A9,9 0 0,0 12,21A9,9 0 0,0 21,12C21,9.26 19.77,6.82 17.83,5.17Z",
+      "palette-swatch-outline": "M19,3H15V5H19V19H15V21H19A2,2 0 0,0 21,19V5A2,2 0 0,0 19,3M13,5A2,2 0 0,0 11,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H11A2,2 0 0,0 13,19V5M11,19H5V5H11V19M9,15A1,1 0 0,1 8,16A1,1 0 0,1 7,15A1,1 0 0,1 8,14A1,1 0 0,1 9,15Z",
+      "diamond-stone": "M16,9H19L14,16M10,9H14L12,17M5,9H8L10,16M15,4H17L19,7H16M11,4H13L14,7H10M7,4H9L8,7H5M6,2L2,8L12,22L22,8L18,2H6Z",
+      blur: "M12,2C6.5,2 2,6.5 2,12C2,17.5 6.5,22 12,22C17.5,22 22,17.5 22,12C22,6.5 17.5,2 12,2M12,19C8.1,19 5,15.9 5,12C5,8.1 8.1,5 12,5C15.9,5 19,8.1 19,12C19,15.9 15.9,19 12,19M12,7A5,5 0 0,0 7,12A5,5 0 0,0 12,17A5,5 0 0,0 17,12A5,5 0 0,0 12,7Z",
     };
     customElements.define("ha-icon", class extends styled(`display: inline-flex; align-items: center; justify-content: center;
       width: var(--mdc-icon-size, 24px); height: var(--mdc-icon-size, 24px); overflow: hidden; font-size: 6px;
@@ -228,10 +224,10 @@
     const light = (id, name, state, attributes = {}) =>
       ({ entity_id: id, state, attributes: { friendly_name: name, ...attributes } });
 
-    const warmWhite = { brightness: 165, color_mode: "color_temp", color_temp_kelvin: 2700, rgb_color: [255, 177, 94] };
-    const coolWhite = { brightness: 255, color_mode: "color_temp", color_temp_kelvin: 4000, rgb_color: [255, 228, 196] };
-    const relaxRgb = { brightness: 143, color_mode: "xy", rgb_color: [255, 148, 43] };
-    const purpleRgb = { brightness: 120, color_mode: "xy", rgb_color: [166, 87, 255] };
+    const warmWhite = { brightness: 165, color_mode: "color_temp", color_temp_kelvin: 2700, rgb_color: [255, 177, 94], supported_color_modes: ["color_temp", "xy"], min_color_temp_kelvin: 2000, max_color_temp_kelvin: 6500 };
+    const coolWhite = { brightness: 255, color_mode: "color_temp", color_temp_kelvin: 4000, rgb_color: [255, 228, 196], supported_color_modes: ["color_temp"], min_color_temp_kelvin: 2000, max_color_temp_kelvin: 6500 };
+    const relaxRgb = { brightness: 143, color_mode: "xy", rgb_color: [255, 148, 43], supported_color_modes: ["color_temp", "xy"], min_color_temp_kelvin: 2000, max_color_temp_kelvin: 6500 };
+    const purpleRgb = { brightness: 120, color_mode: "xy", rgb_color: [166, 87, 255], supported_color_modes: ["color_temp", "xy"], min_color_temp_kelvin: 2000, max_color_temp_kelvin: 6500 };
 
     const states = Object.fromEntries([
       light("light.whole_house", "Whole House", "on", { brightness: 180 }),
@@ -240,7 +236,7 @@
       light("light.living_room_floor", "Floor Lamp", "on", warmWhite),
       light("light.living_room_plug", "Lamp Relay", "on", { supported_color_modes: ["onoff"] }),
       light("light.upstairs_hall", "Upstairs", "on", coolWhite),
-      light("light.bedroom", "Bedroom", "off", { supported_color_modes: ["color_temp"] }),
+      light("light.bedroom", "Bedroom", "off", { supported_color_modes: ["color_temp"], min_color_temp_kelvin: 1000, max_color_temp_kelvin: 20000, color_temp_kelvin: 2700 }),
       light("light.office", "Office", "on", purpleRgb),
       { entity_id: "switch.whole_house_dynamic_playback", state: "on", attributes: { friendly_name: "Whole House Dynamic playback" } },
       { entity_id: "switch.living_room_dynamic_playback", state: "on", attributes: { friendly_name: "Living Room Dynamic playback" } },
@@ -258,10 +254,8 @@
       { entity_id: "automation.leaving_home", state: "on", attributes: { friendly_name: "Leaving home", id: "1797200000004" } },
       { entity_id: "automation.away", state: "off", attributes: { friendly_name: "Away", id: "1797200000005" } },
       { entity_id: "automation.living_room_dimmer", state: "on", attributes: { friendly_name: "Living Room Dimmer", id: "1797200000006" } },
+      { entity_id: "automation.bedroom_plug_timer", state: "on", attributes: { friendly_name: "Bedroom plug timer", id: "1797200000007" } },
       { entity_id: "automation.hall_tap_dial", state: "on", attributes: { friendly_name: "Hall Tap Dial" } },
-      { entity_id: "automation.living_room_blinds", state: "on", attributes: { friendly_name: "Close Blinds", id: "1797200000007", last_triggered: "2026-12-16T16:45:00+00:00" } },
-      { entity_id: "automation.floor_lamp_midnight", state: "off", attributes: { friendly_name: "Floor Lamp Midnight", id: "1797200000008" } },
-      { entity_id: "automation.office_fan", state: "on", attributes: { friendly_name: "Office Fan", id: "1797200000009", last_triggered: "2026-12-16T14:10:00+00:00" } },
       { entity_id: "script.goodnight", state: "off", attributes: { friendly_name: "Goodnight", icon: "mdi:weather-night" } },
       { entity_id: "input_datetime.wake_up_time", state: "07:00:00", attributes: { friendly_name: "Wake-up time", has_time: true, has_date: false } },
       { entity_id: "input_datetime.bedtime", state: "23:00:00", attributes: { friendly_name: "Bedtime", has_time: true, has_date: false } },
@@ -276,6 +270,7 @@
       { entity_id: "number.wide_auto", state: "1200", attributes: { friendly_name: "Auto wide range", min: 0, max: 65535, step: 1, mode: "auto" } },
       { entity_id: "switch.accent_plug", state: "on", attributes: { friendly_name: "Accent plug" } },
       { entity_id: "switch.reading_plug", state: "off", attributes: { friendly_name: "Reading plug", icon: "mdi:lamp" } },
+      { entity_id: "switch.bedroom_plug", state: "on", attributes: { friendly_name: "Bedroom plug" } },
       { entity_id: "timer.nightlight", state: "idle", attributes: { friendly_name: "Nightlight timer", duration: "0:30:00" } },
       { entity_id: "timer.hallway", state: "idle", attributes: { friendly_name: "Hallway timer", duration: "0:05:00" } },
       { entity_id: "script.movie_time", state: "off", attributes: { friendly_name: "Movie time", icon: "mdi:movie-open" } },
@@ -375,17 +370,26 @@
       const b = t >= 66 ? 255 : (t <= 19 ? 0 : 138.52 * Math.log(t - 10) - 305.04);
       return [r, g, b].map((c) => Math.max(0, Math.min(255, Math.round(c))));
     };
+    const mockHsToRgb = (h, s) => {
+      const hue = ((Number(h) || 0) % 360 + 360) % 360;
+      const sat = Math.max(0, Math.min(1, (Number(s) || 0) / 100));
+      const ch = (n) => {
+        const k = (n + hue / 60) % 6;
+        return Math.round(255 - 255 * sat * Math.max(Math.min(k, 4 - k, 1), 0));
+      };
+      return [ch(5), ch(3), ch(1)];
+    };
     const EFFECT_DEFS = [
       ["candle", "Candle", "mdi:candle", 26, 0.0, 1.0, [["Default", [0.49, 0.41]], ["Orange", [0.5798, 0.3922]], ["Warm White", null, 500]]],
-      ["fire", "Fireplace", "mdi:fireplace", 84, 0.0, 1.0, [["Default", [0.58, 0.38]], ["Purple", [0.1741, 0.0577]], ["Green", [0.162, 0.3909]]]],
+      ["fire", "Fireplace", "mdi:fire", 84, 0.0, 1.0, [["Default", [0.58, 0.38]], ["Purple", [0.1741, 0.0577]], ["Green", [0.162, 0.3909]]]],
       ["glisten", "Glisten", "mdi:shimmer", 100, 0.0, 1.0, [["Default", null, 357], ["Purple", [0.2202, 0.11]], ["Pink", [0.3837, 0.246]]]],
       ["sparkle", "Sparkle", "mdi:creation", 100, 0.0, 1.0, [["Default", null, 370], ["Orange", [0.5899, 0.3846]], ["Red", [0.6915, 0.3083]], ["Cool White", null, 153]]],
       ["underwater", "Underwater", "mdi:waves", 100, 0.1984, 0.5, [["Blue", [0.1698, 0.1824]], ["Green", [0.1617, 0.3761]], ["Turquoise", [0.1598, 0.3048]], ["Light Blue", [0.2245, 0.2707]]]],
       ["cosmos", "Cosmos", "mdi:star-four-points", 100, 0.25, 0.6151, [["Purple", [0.1853, 0.0635]], ["Gold", [0.545, 0.3944]], ["Blue", [0.1532, 0.0476]], ["Pink", [0.2567, 0.0977]]]],
       ["sunbeam", "Sunbeam", "mdi:weather-sunny", 100, 0.0, 1.0, [["Default", [0.2195, 0.2472]], ["Orange", [0.4556, 0.3622]], ["Purple", [0.218, 0.1496]]]],
       ["enchant", "Enchant", "mdi:auto-fix", 50, 0.0, 1.0, [["Default", [0.1532, 0.0476]]]],
-      ["prism", "Prism", "mdi:looks", 100, 0.0, 1.0, [["Default", [0.2116, 0.0759]], ["Pastel", [0.2969, 0.2427]]]],
-      ["opal", "Opal", "mdi:blur-radial", 100, 0.3889, 0.5794, [["Default", [0.2969, 0.2427]], ["Purple", [0.2694, 0.1039]]]],
+      ["prism", "Prism", "mdi:diamond-stone", 100, 0.0, 1.0, [["Default", [0.2116, 0.0759]], ["Pastel", [0.2969, 0.2427]]]],
+      ["opal", "Opal", "mdi:blur", 100, 0.3889, 0.5794, [["Default", [0.2969, 0.2427]], ["Purple", [0.2694, 0.1039]]]],
     ];
     const BUILTIN_EFFECT_CATALOG = EFFECT_DEFS.flatMap(([base, baseName, icon, bri, min_speed, max_speed, chips]) =>
       chips.map(([chipName, xy, mirek], idx) => {
@@ -454,7 +458,7 @@
         kind: "smart",
         source: "builtin",
         name: "Natural light",
-        icon: "mdi:theme-light-dark",
+        icon: "mdi:sun-clock",
         rgb_colors: [[255, 253, 248]],
         brightness: [100],
         slot_key: "energize",
@@ -630,12 +634,12 @@
         ct_min_kelvin: 2000,
         ct_max_kelvin: 6500,
         lamps: [
-          { entity_id: "light.living_room_ceiling", ieee: "00:17:88:01:00:00:00:01", name: "Ceiling Lamp", area_id: "living_room", kind: "dynamic", signify: true },
-          { entity_id: "light.living_room_floor", ieee: "00:17:88:01:00:00:00:02", name: "Floor Lamp", area_id: "living_room", kind: "dynamic", signify: true },
-          { entity_id: "light.living_room_plug", ieee: "00:17:88:01:00:00:00:06", name: "Lamp Relay", area_id: "living_room", kind: "on_off", signify: false },
-          { entity_id: "light.upstairs_hall", ieee: "00:17:88:01:00:00:00:03", name: "Upstairs", area_id: "upstairs", kind: "color_temp", signify: false },
-          { entity_id: "light.bedroom", ieee: "00:17:88:01:00:00:00:04", name: "Bedroom", area_id: "bedroom", kind: "color_temp", signify: true },
-          { entity_id: "light.office", ieee: "00:17:88:01:00:00:00:05", name: "Office", area_id: "office", kind: "dynamic", signify: true },
+          { entity_id: "light.living_room_ceiling", ieee: "00:17:88:01:00:00:00:01", name: "Ceiling Lamp", area_id: "living_room", kind: "dynamic", signify: true, hue_effects: true },
+          { entity_id: "light.living_room_floor", ieee: "00:17:88:01:00:00:00:02", name: "Floor Lamp", area_id: "living_room", kind: "dynamic", signify: true, hue_effects: true },
+          { entity_id: "light.living_room_plug", ieee: "00:17:88:01:00:00:00:06", name: "Lamp Relay", area_id: "living_room", kind: "on_off", signify: false, hue_effects: false },
+          { entity_id: "light.upstairs_hall", ieee: "00:17:88:01:00:00:00:03", name: "Upstairs", area_id: "upstairs", kind: "color_temp", signify: false, hue_effects: false },
+          { entity_id: "light.bedroom", ieee: "00:17:88:01:00:00:00:04", name: "Bedroom", area_id: "bedroom", kind: "color_temp", signify: true, hue_effects: true },
+          { entity_id: "light.office", ieee: "00:17:88:01:00:00:00:05", name: "Office", area_id: "office", kind: "dynamic", signify: true, hue_effects: true },
         ],
         scenes: makeScenes("whole_house", true),
       },
@@ -659,9 +663,9 @@
         ct_min_kelvin: 1000,
         ct_max_kelvin: 20000,
         lamps: [
-          { entity_id: "light.living_room_ceiling", ieee: "00:17:88:01:00:00:00:01", name: "Ceiling Lamp", area_id: "living_room", kind: "dynamic", signify: true },
-          { entity_id: "light.living_room_floor", ieee: "00:17:88:01:00:00:00:02", name: "Floor Lamp", area_id: "living_room", kind: "dynamic", signify: true },
-          { entity_id: "light.living_room_plug", ieee: "00:17:88:01:00:00:00:06", name: "Lamp Relay", area_id: "living_room", kind: "on_off", signify: false },
+          { entity_id: "light.living_room_ceiling", ieee: "00:17:88:01:00:00:00:01", name: "Ceiling Lamp", area_id: "living_room", kind: "dynamic", signify: true, hue_effects: true },
+          { entity_id: "light.living_room_floor", ieee: "00:17:88:01:00:00:00:02", name: "Floor Lamp", area_id: "living_room", kind: "dynamic", signify: true, hue_effects: true },
+          { entity_id: "light.living_room_plug", ieee: "00:17:88:01:00:00:00:06", name: "Lamp Relay", area_id: "living_room", kind: "on_off", signify: false, hue_effects: false },
         ],
         plugs: [
           { entity_id: "switch.accent_plug", name: "Accent Plug" },
@@ -689,7 +693,7 @@
         ct_min_kelvin: 2000,
         ct_max_kelvin: 6500,
         lamps: [
-          { entity_id: "light.upstairs_hall", ieee: "00:17:88:01:00:00:00:03", name: "Upstairs", area_id: "upstairs", kind: "color_temp", signify: false },
+          { entity_id: "light.upstairs_hall", ieee: "00:17:88:01:00:00:00:03", name: "Upstairs", area_id: "upstairs", kind: "color_temp", signify: false, hue_effects: false },
         ],
         scenes: makeScenes("upstairs", false),
       },
@@ -710,10 +714,13 @@
         has_color: false,
         has_dynamic: false,
         has_signify: true,
-        ct_min_kelvin: 2000,
-        ct_max_kelvin: 6500,
+        ct_min_kelvin: 1000,
+        ct_max_kelvin: 20000,
         lamps: [
-          { entity_id: "light.bedroom", ieee: "00:17:88:01:00:00:00:04", name: "Bedroom", area_id: "bedroom", kind: "color_temp", signify: true },
+          { entity_id: "light.bedroom", ieee: "00:17:88:01:00:00:00:04", name: "Bedroom", area_id: "bedroom", kind: "color_temp", signify: true, hue_effects: true },
+        ],
+        plugs: [
+          { entity_id: "switch.bedroom_plug", name: "Bedroom Plug" },
         ],
         scenes: makeScenes("bedroom", true),
       },
@@ -737,7 +744,7 @@
         ct_min_kelvin: 2000,
         ct_max_kelvin: 6500,
         lamps: [
-          { entity_id: "light.office", ieee: "00:17:88:01:00:00:00:05", name: "Office", area_id: "office", kind: "dynamic", signify: true },
+          { entity_id: "light.office", ieee: "00:17:88:01:00:00:00:05", name: "Office", area_id: "office", kind: "dynamic", signify: true, hue_effects: true },
         ],
         scenes: makeScenes("office", true),
       },
@@ -749,11 +756,13 @@
     window.dashboardClaimed = false;
 
     window.sharedData = {
+      config_revision: 0,
       layouts: {},
       room_order: [],
       zone_accessory_orders: {},
       zone_automation_orders: {},
       lamp_scenes: { "light.living_room_floor": { zone_id: "1001", key: "relax", paused: false, can_pause: false } },
+      lamp_effects: {},
       switches: [
         {
           entity_id: "automation.living_room_dimmer", name: "Living Room Dimmer", kind: "hue_dimmer", config_id: "1797200000006", zone_ids: ["1001", "56722"],
@@ -769,41 +778,36 @@
         "1001": { natural_light: { slot_key: "relax", slot_label: "Relax", rgb_colors: [[255, 165, 80]] } },
       },
       zone_scenes: Object.fromEntries(zones.map((z) => [String(z.zone_id), JSON.parse(JSON.stringify(z.scenes))])),
-      automations: [
+      room_automations: [
         {
           entity_id: "automation.wake_up",
+          zone_ids: ["1001"],
           helpers: ["input_datetime.wake_up_time", "input_boolean.wake_auto_off"],
           config_id: "1797200000001",
         },
         {
-          entity_id: "automation.evening_lights",
-          helpers: ["input_number.sunset_minutes", "time.quiet_hours_start", "input_select.evening_scene", "input_number.unavailable_slider"],
-          config_id: "1797200000002",
-        },
-        { entity_id: "script.goodnight", helpers: ["input_datetime.bedtime", "input_number.nightlight_minutes"], config_id: "goodnight" },
-        { entity_id: "automation.away", helpers: [], config_id: "1797200000005" },
-      ],
-      room_automations: [
-        {
-          entity_id: "automation.living_room_blinds",
-          zone_ids: ["1001"],
-          light_entity_ids: [],
-          helpers: ["input_number.sunset_minutes"],
+          entity_id: "automation.bedroom_plug_timer",
+          zone_ids: ["1003"],
+          helpers: ["input_datetime.bedtime", "input_number.nightlight_minutes"],
           config_id: "1797200000007",
         },
         {
-          entity_id: "automation.floor_lamp_midnight",
-          zone_ids: [],
-          light_entity_ids: ["light.living_room_floor"],
-          helpers: ["input_datetime.bedtime"],
-          config_id: "1797200000008",
+          entity_id: "automation.evening_lights",
+          zone_ids: ["56722", "1001", "1002"],
+          helpers: ["input_number.sunset_minutes", "time.quiet_hours_start", "input_select.evening_scene", "input_number.unavailable_slider"],
+          config_id: "1797200000002",
         },
         {
-          entity_id: "automation.office_fan",
-          zone_ids: ["1004"],
-          light_entity_ids: [],
+          entity_id: "script.goodnight",
+          zone_ids: ["56722", "1001", "1003"],
+          helpers: ["input_datetime.bedtime", "input_number.nightlight_minutes"],
+          config_id: "goodnight",
+        },
+        {
+          entity_id: "automation.away",
+          zone_ids: ["56722", "1001", "1002", "1003", "1004"],
           helpers: [],
-          config_id: "1797200000009",
+          config_id: "1797200000005",
         },
       ],
     };
@@ -903,11 +907,11 @@
       "scenic_zha/save_captured_scene",
       "scenic_zha/delete_captured_scene",
       "scenic_zha/start_lamp_scene",
+      "scenic_zha/set_lamp_effect",
       "scenic_zha/set_playing",
       "scenic_zha/set_room_order",
-      "scenic_zha/set_automation_order",
-      "scenic_zha/set_zone_accessory_order",
       "scenic_zha/set_zone_automation_order",
+      "scenic_zha/set_zone_accessory_order",
     ]);
 
     const zoneFor = (msg, { write = false } = {}) => {
@@ -1300,7 +1304,7 @@
             kind: "smart",
             source: "custom",
             name,
-            icon: "mdi:theme-light-dark",
+            icon: "mdi:sun-clock",
             rgb_colors: firstRef?.rgb_colors ? JSON.parse(JSON.stringify(firstRef.rgb_colors)) : [[255, 253, 248]],
             brightness: firstRef?.brightness ? [...firstRef.brightness] : [100],
             slot_key: firstRef?.key || normalizedSlots[0].scene_key,
@@ -1425,6 +1429,14 @@
         if (msg.type === "scenic_zha/start_lamp_scene" || msg.type === "scenic_zha/set_playing") {
           const lamps = window.sharedData.lamp_scenes;
           if (msg.type === "scenic_zha/start_lamp_scene") {
+            const z = zoneFor(msg);
+            const sc = z?.scenes?.find((s) => s.key === msg.scene_key);
+            if (sc?.kind === "effect" && sc.base) {
+              window.sharedData.lamp_effects = window.sharedData.lamp_effects || {};
+              window.sharedData.lamp_effects[msg.entity_id] = sc.base;
+            } else {
+              delete window.sharedData.lamp_effects?.[msg.entity_id];
+            }
             lamps[msg.entity_id] = {
               zone_id: msg.zone_id,
               key: msg.scene_key,
@@ -1435,27 +1447,53 @@
           setTimeout(window.publishShared, 0);
           return null;
         }
+        if (msg.type === "scenic_zha/set_lamp_effect") {
+          const zone = zoneFor(msg);
+          const entityId = msg.entity_id;
+          window.sharedData.lamp_effects = window.sharedData.lamp_effects || {};
+          if (msg.base == null) {
+            delete window.sharedData.lamp_effects[entityId];
+          } else {
+            if (!EFFECT_DEFS.some(([b]) => b === msg.base)) {
+              throw { code: "invalid_format", message: "Invalid base effect" };
+            }
+            window.sharedData.lamp_effects[entityId] = msg.base;
+            delete window.sharedData.lamp_scenes[entityId];
+            if (zone.select_entity_id && states[zone.select_entity_id]) {
+              states[zone.select_entity_id] = { ...states[zone.select_entity_id], state: "unknown" };
+            }
+            const cur = states[entityId];
+            if (cur && cur.state !== "unavailable") {
+              const attrs = { ...(cur.attributes || {}) };
+              if (typeof msg.brightness === "number") {
+                attrs.brightness = Math.max(2, Math.min(255, Math.round((msg.brightness * 255) / 100)));
+              } else if (typeof attrs.brightness !== "number") {
+                attrs.brightness = 180;
+              }
+              if (Array.isArray(msg.xy) && msg.xy.length === 2) {
+                attrs.rgb_color = mockXyToRgb(msg.xy);
+                attrs.color_mode = "xy";
+              } else if (Array.isArray(msg.rgb) && msg.rgb.length >= 3) {
+                attrs.rgb_color = [...msg.rgb];
+                attrs.color_mode = "rgb";
+              } else if (typeof msg.kelvin === "number") {
+                attrs.color_temp_kelvin = Math.round(msg.kelvin);
+                attrs.rgb_color = mockKelvinToRgb(attrs.color_temp_kelvin);
+                attrs.color_mode = "color_temp";
+              }
+              states[entityId] = { ...cur, state: "on", attributes: attrs };
+              window.hass = { ...window.hass, states };
+              for (const el of document.querySelectorAll?.("scenic-zha-app, scenic-zha-light-card, home-assistant") || []) {
+                el.hass = window.hass;
+              }
+            }
+          }
+          setTimeout(window.publishShared, 0);
+          return null;
+        }
         if (msg.type === "scenic_zha/set_room_order") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           window.sharedData.room_order = msg.order;
-          setTimeout(window.publishShared, 0);
-          return null;
-        }
-        if (msg.type === "scenic_zha/set_automation_order") {
-          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
-          const at = new Map((msg.order || []).map((id, i) => [id, i]));
-          window.sharedData.automations = [...window.sharedData.automations].sort(
-            (a, b) => (at.get(a.entity_id) ?? at.size) - (at.get(b.entity_id) ?? at.size),
-          );
-          setTimeout(window.publishShared, 0);
-          return null;
-        }
-        if (msg.type === "scenic_zha/set_zone_accessory_order") {
-          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
-          window.sharedData.zone_accessory_orders = {
-            ...(window.sharedData.zone_accessory_orders || {}),
-            [String(msg.zone_id)]: msg.order,
-          };
           setTimeout(window.publishShared, 0);
           return null;
         }
@@ -1463,6 +1501,15 @@
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
           window.sharedData.zone_automation_orders = {
             ...(window.sharedData.zone_automation_orders || {}),
+            [String(msg.zone_id)]: msg.order,
+          };
+          setTimeout(window.publishShared, 0);
+          return null;
+        }
+        if (msg.type === "scenic_zha/set_zone_accessory_order") {
+          if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };
+          window.sharedData.zone_accessory_orders = {
+            ...(window.sharedData.zone_accessory_orders || {}),
             [String(msg.zone_id)]: msg.order,
           };
           setTimeout(window.publishShared, 0);
@@ -1515,6 +1562,17 @@
               else if (cur.state === "off" && typeof attrs.brightness !== "number") {
                 attrs.brightness = 180;
               }
+              if (Array.isArray(data?.hs_color) && data.hs_color.length >= 2) {
+                attrs.hs_color = [...data.hs_color];
+                attrs.rgb_color = mockHsToRgb(data.hs_color[0], data.hs_color[1]);
+                attrs.color_mode = "hs";
+                delete attrs.color_temp_kelvin;
+              } else if (typeof data?.color_temp_kelvin === "number") {
+                attrs.color_temp_kelvin = Math.round(data.color_temp_kelvin);
+                attrs.rgb_color = mockKelvinToRgb(attrs.color_temp_kelvin);
+                attrs.color_mode = "color_temp";
+                delete attrs.hs_color;
+              }
             }
             states[entityId] = { ...cur, state: nextState, attributes: attrs };
             stateMutated = true;
@@ -1523,6 +1581,13 @@
             const groupZone = zones.find((z) => z.is_group && z.light_entity_id === id);
             if (groupZone?.lamps?.length) {
               for (const lamp of groupZone.lamps) updateEntity(lamp.entity_id);
+              for (const plug of groupZone.plugs || []) {
+                const cur = states[plug.entity_id];
+                if (cur && cur.state !== "unavailable") {
+                  states[plug.entity_id] = { ...cur, state: nextState };
+                  stateMutated = true;
+                }
+              }
             } else {
               updateEntity(id);
             }
@@ -1612,14 +1677,26 @@
             }
           }
         } else if (domain === "scene" && service === "turn_on") {
+          let clearedEffects = false;
           for (const id of targetIds) {
             for (const z of zones) {
               const sc = z.scenes.find((s) => s.scene_entity_id === id);
               if (!sc || !z.select_entity_id || !states[z.select_entity_id]) continue;
               states[z.select_entity_id] = { ...states[z.select_entity_id], state: sc.name };
+              for (const l of z.lamps || []) {
+                if (sc.kind === "effect" && sc.base) {
+                  window.sharedData.lamp_effects = window.sharedData.lamp_effects || {};
+                  window.sharedData.lamp_effects[l.entity_id] = sc.base;
+                  clearedEffects = true;
+                } else if (window.sharedData.lamp_effects?.[l.entity_id]) {
+                  delete window.sharedData.lamp_effects[l.entity_id];
+                  clearedEffects = true;
+                }
+              }
               stateMutated = true;
             }
           }
+          if (clearedEffects) setTimeout(window.publishShared, 0);
         } else if (domain === "input_boolean" && (service === "turn_on" || service === "turn_off")) {
           for (const id of targetIds) {
             const cur = states[id];
@@ -1692,20 +1769,19 @@
         if (shotMode === "light") {
           const room = await until(() => appRoot.querySelector("scenic-zha-room"));
           const lamp = await until(() => [...room.shadowRoot.querySelectorAll("scenic-zha-light-tile")].find((t) => t.shadowRoot?.textContent.includes("Floor Lamp")));
-          lamp.shadowRoot.querySelector(".top, .lt")?.click();
+          lamp.shadowRoot.querySelector(".meta, .lt")?.click();
         }
       });
     }
 
-    // ?editor: Living Room > Manage > Add scene > New dynamic, by clicking the real controls.
+    // ?editor: Living Room > Create or add scene > New dynamic, by clicking the real controls.
     if (params.has("editor") && !isEmpty && !isReadonly) {
       window.ready.then(async () => {
         const appRoot = document.querySelector("scenic-zha-app").shadowRoot;
         const tile = await until(() => [...appRoot.querySelectorAll("scenic-zha-room-tile")].find((t) => t.shadowRoot?.textContent.includes("Living Room")));
         tile.shadowRoot.querySelector(".tl").click();
         const room = await until(() => appRoot.querySelector("scenic-zha-room"));
-        (await until(() => room.shadowRoot.querySelector(".pen"))).click();
-        (await until(() => room.shadowRoot.querySelector(".add"))).click();
+        (await until(() => room.shadowRoot.querySelector(".sc-add"))).click();
         const sheet = await until(() => document.querySelector("scenic-zha-sheet"));
         (await until(() => byText(sheet.shadowRoot, "button", "New dynamic"))).click();
       });

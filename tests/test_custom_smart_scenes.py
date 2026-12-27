@@ -712,7 +712,7 @@ async def test_edit_active_custom_smart_scene_reschedules_and_tolerates_lamp_err
     ) + timedelta(hours=14, minutes=1)
 
 
-# ---- Zone operations, reset preservation --------
+# ---- Zone operations & room reset --------
 
 
 async def test_set_and_reset_zone_scenes_with_custom_smart_scenes(
@@ -720,7 +720,7 @@ async def test_set_and_reset_zone_scenes_with_custom_smart_scenes(
     loaded: MockConfigEntry,
     ws_clients: dict[str, Any],
 ) -> None:
-    """Custom smart scenes partition cleanly, keep stored scene IDs, survive reset."""
+    """Custom smart scenes partition cleanly and stay in the shared library on room reset."""
     manager: ScenicZhaManager = loaded.runtime_data
     zone = manager.zones[ZONE_ID]
     admin = ws_clients["admin"]
@@ -753,10 +753,13 @@ async def test_set_and_reset_zone_scenes_with_custom_smart_scenes(
     assert zone.standard_scenes == []
     assert zone.palettes == ["custom:a"]
 
-    # Resetting preserves custom smart scenes alongside custom palettes.
+    # Resetting restores room scenes to defaults while keeping custom scenes in the library.
     await manager.async_reset_zone_scenes(ZONE_ID)
-    assert zone.smart_scenes == ["natural_light", a_key, z_key]
-    assert zone.palettes == ["custom:a"]
+    assert zone.smart_scenes == ["natural_light"]
+    assert zone.palettes == []
+    assert a_key in manager.custom_smart_scenes
+    assert z_key in manager.custom_smart_scenes
+    assert "custom:a" in manager.palettes
 
 
 # ---- Regression & mutant-pinning tests (Round 2) ----------------------------

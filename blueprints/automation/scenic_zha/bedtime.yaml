@@ -70,7 +70,7 @@ blueprint:
       default: Nightlight
       selector:
         state:
-          entity_id: sensor.scenic_zha_library
+          entity_id: sensor.scenic_zha_scenes
           hide_states:
             - unavailable
             - unknown

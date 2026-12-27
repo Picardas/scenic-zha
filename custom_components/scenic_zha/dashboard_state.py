@@ -27,7 +27,6 @@ from .dashboard_store import (
     drop_from_layout,
     is_accessory_entity_id,
     is_routine_entity_id,
-    parse_automation_order,
     parse_dashboard_store,
     parse_zone_accessory_orders,
     parse_zone_automation_orders,
@@ -71,11 +70,10 @@ class DashboardState:
         self.added, self.layouts, self.room_order = parse_dashboard_store(
             raw_dashboard, valid_zone_ids
         )
-        self.automation_order: list[str] = parse_automation_order(raw_dashboard)
-        self.zone_accessory_orders: dict[str, list[str]] = parse_zone_accessory_orders(
+        self.zone_automation_orders: dict[str, list[str]] = parse_zone_automation_orders(
             raw_dashboard, valid_zone_ids
         )
-        self.zone_automation_orders: dict[str, list[str]] = parse_zone_automation_orders(
+        self.zone_accessory_orders: dict[str, list[str]] = parse_zone_accessory_orders(
             raw_dashboard, valid_zone_ids
         )
         self.scene_images: dict[str, str] = {}
@@ -152,9 +150,13 @@ class DashboardState:
         self.notify()
 
     @callback
-    def set_automation_order(self, order: Sequence[str]) -> None:
-        """Store the shared Overview automation order and notify subscribers."""
-        self.automation_order = sanitize_automation_order(list(order))
+    def set_zone_automation_order(self, zone_id: str, order: Sequence[str]) -> None:
+        """Store a room's automation order, or clear it when empty."""
+        cleaned = sanitize_automation_order(list(order))
+        if cleaned:
+            self.zone_automation_orders[zone_id] = cleaned
+        else:
+            self.zone_automation_orders.pop(zone_id, None)
         self._schedule_save()
         self.notify()
 
@@ -170,26 +172,14 @@ class DashboardState:
         self.notify()
 
     @callback
-    def set_zone_automation_order(self, zone_id: str, order: Sequence[str]) -> None:
-        """Store a room's automation order, or clear it when empty."""
-        cleaned = sanitize_automation_order(list(order))
-        if cleaned:
-            self.zone_automation_orders[zone_id] = cleaned
-        else:
-            self.zone_automation_orders.pop(zone_id, None)
-        self._schedule_save()
-        self.notify()
-
-    @callback
     def serialize(self) -> dict[str, Any] | None:
         """Return dashboard persistence payload, or None when everything is default."""
         if not (
             self.added
             or self.layouts
             or self.room_order
-            or self.automation_order
-            or self.zone_accessory_orders
             or self.zone_automation_orders
+            or self.zone_accessory_orders
         ):
             return None
         data: dict[str, Any] = {
@@ -201,15 +191,13 @@ class DashboardState:
         }
         if self.room_order:
             data["room_order"] = list(self.room_order)
-        if self.automation_order:
-            data["automation_order"] = list(self.automation_order)
-        if self.zone_accessory_orders:
-            data["zone_accessory_orders"] = {
-                zone_id: list(ids) for zone_id, ids in self.zone_accessory_orders.items()
-            }
         if self.zone_automation_orders:
             data["zone_automation_orders"] = {
                 zone_id: list(ids) for zone_id, ids in self.zone_automation_orders.items()
+            }
+        if self.zone_accessory_orders:
+            data["zone_accessory_orders"] = {
+                zone_id: list(ids) for zone_id, ids in self.zone_accessory_orders.items()
             }
         return data
 
@@ -344,7 +332,7 @@ class DashboardState:
     def _handle_device_registry_updated(
         self, event: Event[dr.EventDeviceRegistryUpdatedData]
     ) -> None:
-        """Refresh the dashboard when a light, automation, or script device changes area."""
+        """Refresh the dashboard when a light or switch device changes area."""
         if self._hass.state is not CoreState.running:
             return
         data = event.data
@@ -352,7 +340,7 @@ class DashboardState:
             return
         entities = er.async_get(self._hass)
         if any(
-            entry.domain in ("light", "automation", "script")
+            entry.domain in ("light", "switch")
             for entry in er.async_entries_for_device(
                 entities, data["device_id"], include_disabled_entities=True
             )
@@ -375,20 +363,15 @@ class DashboardState:
     @callback
     def _sync_entity_orders_from_registry(self, data: er.EventEntityRegistryUpdatedData) -> bool:
         """Keep stored entity orders aligned with entity registry renames and removals."""
-        if not (self.automation_order or self.zone_accessory_orders or self.zone_automation_orders):
+        if not (self.zone_automation_orders or self.zone_accessory_orders):
             return False
         changed = False
-        if (
-            updated := _sync_entity_order_list(self.automation_order, data, is_routine_entity_id)
-        ) is not None:
-            self.automation_order = updated
-            changed = True
-        for orders, validator in (
-            (self.zone_accessory_orders, is_accessory_entity_id),
+        for orders, is_valid in (
             (self.zone_automation_orders, is_routine_entity_id),
+            (self.zone_accessory_orders, is_accessory_entity_id),
         ):
             for zone_id, order in list(orders.items()):
-                if (updated := _sync_entity_order_list(order, data, validator)) is None:
+                if (updated := _sync_entity_order_list(order, data, is_valid)) is None:
                     continue
                 if updated:
                     orders[zone_id] = updated
@@ -435,12 +418,12 @@ def _affects_routines(hass: HomeAssistant, data: er.EventEntityRegistryUpdatedDa
     is_routine = entity_id.startswith(("automation.", "script.")) or (
         isinstance(old_entity_id, str) and old_entity_id.startswith(("automation.", "script."))
     )
-    is_light_area = (
+    is_member_area = (
         data["action"] == "update"
-        and entity_id.startswith("light.")
+        and entity_id.startswith(("light.", "switch."))
         and bool(set(data["changes"]) & {"area_id", "device_id", "entity_id"})
     )
-    if is_routine or is_light_area:
+    if is_routine or is_member_area:
         return True
     if entity_id.startswith("select.") or (
         isinstance(old_entity_id, str) and old_entity_id.startswith("select.")
