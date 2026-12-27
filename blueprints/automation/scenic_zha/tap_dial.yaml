@@ -133,14 +133,14 @@ blueprint:
           min: 0
           max: 6553
           step: 0.1
-          unit_of_measurement: seconds
+          unit_of_measurement: s
           mode: box
 
-# a new press cancels any previous pending start, so the last press decides the scene
+# A new press cancels any previous pending start, so the last press decides the scene
 mode: restart
 
 triggers:
-  # the quirk reports quick repeated taps as one multi-press event instead of short presses
+  # The quirk reports quick repeated taps as one multi-press event instead of short presses
   - trigger: device
     domain: zha
     device_id: !input tap_dial
@@ -264,20 +264,17 @@ triggers:
 
 variables:
   transition: !input transition
+  scene_id: "{{ scene | default('', true) | string | trim }}"
+  off_list: >-
+    {%- set off = turn_off | default([], true) -%}
+    {{ ([off] if off is string else off | list) | map('string') | map('trim') | reject('eq', '') | list }}
 
 conditions:
   - condition: template
-    value_template: >-
-      {%- set off = turn_off | default([], true) -%}
-      {%- set off_list = ([off] if off is string else off | list) | map('string') | map('trim') | reject('eq', '') | list -%}
-      {{ (scene | default('', true) | string | trim) != '' or (off_list | length) > 0 }}
+    value_template: "{{ scene_id != '' or (off_list | length) > 0 }}"
 
 actions:
   - variables:
-      scene_id: "{{ scene | default('', true) | string | trim }}"
-      off_list: >-
-        {%- set off = turn_off | default([], true) -%}
-        {{ ([off] if off is string else off | list) | map('string') | map('trim') | reject('eq', '') | list }}
       off_lights: "{{ off_list | select('match', '^light\\.') | list }}"
       off_switches: "{{ off_list | select('match', '^switch\\.') | list }}"
       tr_val: "{{ transition | float(-1) if transition is not none and (transition | string | trim) != '' else -1 }}"

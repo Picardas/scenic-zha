@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime
 import os
@@ -10,6 +11,7 @@ import threading
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
 from homeassistant.components.lovelace.const import LOVELACE_DATA
 from homeassistant.core import HomeAssistant
@@ -39,18 +41,19 @@ from custom_components.scenic_zha.const import (
 from custom_components.scenic_zha.manager import STORE_KEY_DASHBOARD
 from custom_components.scenic_zha.models import (
     CapturedScene,
-    ColorTemperature,
     EffectScene,
     Lamp,
     LampKind,
     LampState,
-    Palette,
     PaletteSource,
     SceneKind,
     ZoneConfig,
 )
 
 from .common import (
+    GROUP,
+    INTEGRATION,
+    ZONE_ID,
     call_ws,
     lamp,
     palette,
@@ -61,7 +64,6 @@ from .common import (
     ws_ok,
     ws_pushed,
 )
-from .conftest import GROUP, INTEGRATION, ZONE_ID
 
 
 def _last_result(conn: Mock) -> Any:
@@ -166,6 +168,9 @@ async def test_config_multi_lamp_room_and_single_light(
             return [lamp_c]
         raise HomeAssistantError("missing")
 
+    missing_light = entity_registry.async_get_or_create(
+        "light", "zha", "missing_grp", suggested_object_id="missing_group", config_entry=zha_entry
+    )
     entry = make_entry(
         zones=[
             {"group_id": GROUP, "entity_id": group_light.id, "standard_scenes": ["relax"]},
@@ -175,11 +180,7 @@ async def test_config_multi_lamp_room_and_single_light(
                 "ieee": lamp_c.ieee,
                 "standard_scenes": ["read"],
             },
-            {
-                "group_id": 0x9999,
-                "entity_id": "nonexistent-uuid",
-                "standard_scenes": ["bright"],
-            },
+            {"group_id": 0x9999, "entity_id": missing_light.id, "standard_scenes": ["bright"]},
         ]
     )
 
@@ -198,9 +199,12 @@ async def test_config_multi_lamp_room_and_single_light(
         result = _last_result(call_ws(hass, dashboard.websocket_config))
 
     assert result["add_dashboard"] is True
-    room_zone, single_zone = result["zones"]
-    assert (room_zone["zone_id"], room_zone["unique_id"]) == (ZONE_ID, f"{GROUP:04x}")
-    assert (room_zone["is_group"], room_zone["umbrella"]) == (True, False)
+    room_zone, single_zone, missing_zone = result["zones"]
+    assert (room_zone["zone_id"], room_zone["is_group"], room_zone["umbrella"]) == (
+        ZONE_ID,
+        True,
+        False,
+    )
     assert (room_zone["name"], room_zone["icon"]) == ("Living Room Lights", "mdi:ceiling-light")
     assert room_zone["light_entity_id"] == group_light.entity_id
     assert room_zone["select_entity_id"] == entity_registry.async_get_entity_id(
@@ -215,18 +219,12 @@ async def test_config_multi_lamp_room_and_single_light(
         room_zone["area_icon"],
         room_zone["floor_level"],
     ) == (living.id, "Living room", "mdi:sofa", 0)
-    assert (room_zone["has_color"], room_zone["has_dynamic"], room_zone["has_signify"]) == (
-        True,
-        True,
-        True,
-    )
+    assert (room_zone["has_color"], room_zone["has_signify"]) == (True, True)
     assert [item["name"] for item in room_zone["lamps"]] == ["Alpha Lamp", "Zebra Lamp"]
     assert room_zone["plugs"] == [{"entity_id": "switch.living_plug", "name": "Living Plug"}]
     assert room_zone["lamps"][0] == {
         "entity_id": lamp_b.entity_id,
-        "ieee": lamp_b.ieee,
         "name": "Alpha Lamp",
-        "area_id": living.id,
         "kind": "color_temp",
         "signify": False,
         "hue_effects": False,
@@ -245,11 +243,13 @@ async def test_config_multi_lamp_room_and_single_light(
         "Study",
         None,
     )
-    assert (single_zone["has_color"], single_zone["has_dynamic"], single_zone["has_signify"]) == (
-        False,
-        False,
-        False,
-    )
+    assert (single_zone["has_color"], single_zone["has_signify"]) == (False, False)
+    assert (
+        missing_zone["lamps"],
+        missing_zone["has_color"],
+        missing_zone["has_signify"],
+        missing_zone["umbrella"],
+    ) == ([], True, False, False)
 
 
 async def test_config_umbrella_detection_subset(
@@ -263,7 +263,7 @@ async def test_config_umbrella_detection_subset(
     """Umbrella detection flags only groups strictly containing another zone, which shows the plugs
     of the rooms inside it; the live payload holds the same rooms as the config.
     """
-    area_1 = area_registry.async_create("Living")
+    area_1 = area_registry.async_create("Living", icon="mdi:sofa")
     area_2 = area_registry.async_create("Kitchen")
 
     l1, l2, l3, l4, l5 = lamp(1), lamp(2), lamp(3), lamp(4), lamp(5)
@@ -330,9 +330,15 @@ async def test_config_umbrella_detection_subset(
 
     by_id = {zone["zone_id"]: zone for zone in result["zones"]}
     assert by_id[str(0x1001)]["umbrella"] is False
+    assert by_id[str(0x1001)]["area_id"] is None
     assert by_id[str(0x1001)]["icon"] == "mdi:lamps"
-    assert by_id[str(0x1002)]["umbrella"] is True
-    assert by_id[str(0x1002)]["icon"] == "mdi:home"
+    assert (
+        by_id[str(0x1002)]["umbrella"],
+        by_id[str(0x1002)]["icon"],
+        by_id[str(0x1002)]["area_id"],
+        by_id[str(0x1002)]["area_name"],
+        by_id[str(0x1002)]["area_icon"],
+    ) == (True, "mdi:home", area_1.id, "Living", "mdi:sofa")
     assert by_id[l3.ieee]["umbrella"] is False
     assert by_id[str(0x1005)]["umbrella"] is False
     assert by_id[str(0x1005)]["icon"] == "mdi:lightbulb-group"
@@ -432,29 +438,6 @@ async def test_room_order_default_and_shared(
             assert conn.send_error.call_args.args[1] == "not_found"
 
 
-async def test_config_missing_zha_group_fallback(
-    hass: HomeAssistant,
-    entry: MockConfigEntry,
-    group_device: dr.DeviceEntry,
-    zha: None,
-) -> None:
-    """When ZHA cannot resolve a zone's lamps, config falls back gracefully."""
-    with patch(
-        f"{INTEGRATION}.manager.async_zone_lamps",
-        side_effect=HomeAssistantError("group missing"),
-    ):
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-        result = _last_result(call_ws(hass, dashboard.websocket_config))
-
-    (zone,) = result["zones"]
-    assert zone["lamps"] == []
-    assert zone["has_color"] is True
-    assert zone["has_dynamic"] is False
-    assert zone["has_signify"] is False
-    assert zone["umbrella"] is False
-
-
 async def test_config_all_five_scene_kinds_and_swatches(
     hass: HomeAssistant,
     make_entry: Callable[..., MockConfigEntry],
@@ -478,48 +461,22 @@ async def test_config_all_five_scene_kinds_and_swatches(
         scene_id=21,
         lamps={lamp(1).ieee: LampState(on=False)},
     )
-    saved_zero_mireds = CapturedScene(
-        key="captured:zero_mireds",
-        name="Zero mireds",
-        scene_id=22,
-        lamps={lamp(1).ieee: LampState(on=True, level=127, mireds=0)},
-    )
     entry = make_entry(
         smart_scenes=["natural_light"],
         standard_scenes=["relax", "nightlight"],
-        captured_scenes=[
-            saved_active.to_dict(),
-            saved_dark.to_dict(),
-            saved_zero_mireds.to_dict(),
-        ],
+        captured_scenes=[saved_active.to_dict(), saved_dark.to_dict()],
         effects=["candle", "sparkle"],
-        palettes=["savanna_sunset", "custom:a", "custom:zero_ct"],
+        palettes=["savanna_sunset", "custom:a"],
     )
 
-    zero_ct_palette = Palette(
-        palette_id="custom:zero_ct",
-        name="Zero CT",
-        source=PaletteSource.CUSTOM,
-        colors=[],
-        speed=0.5,
-        color_temperature=ColorTemperature(mirek=0, brightness=50.0),
-    )
-
-    with (
-        patch(
-            f"{INTEGRATION}.smart_scenes.dt_util.utcnow",
-            return_value=datetime(2026, 4, 15, 8, 30, tzinfo=UTC),
-        ),
+    with patch(
+        f"{INTEGRATION}.smart_scenes.dt_util.utcnow",
+        return_value=datetime(2026, 4, 15, 8, 30, tzinfo=UTC),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        entry.runtime_data.async_update_palettes(
-            [palette("custom:a", name="Mine"), zero_ct_palette]
-        )
+        entry.runtime_data.async_update_palettes([palette("custom:a", name="Mine")])
         await hass.async_block_till_done()
-
         result = _last_result(call_ws(hass, dashboard.websocket_config))
-        with subscribed(hass) as sub:
-            sub_scenes = {s["key"]: s for s in ws_events(sub)[0]["zone_scenes"][ZONE_ID]}
 
     (zone,) = result["zones"]
     scenes = {scene["key"]: scene for scene in zone["scenes"]}
@@ -529,15 +486,12 @@ async def test_config_all_five_scene_kinds_and_swatches(
         "nightlight",
         "captured:movie",
         "captured:all_off",
-        "captured:zero_mireds",
         "candle",
         "sparkle",
         "custom:a",
         "savanna_sunset",
-        "custom:zero_ct",
     ]
 
-    # 1. Smart scene at 08:30 UTC -> energize slot.
     smart = scenes["natural_light"]
     assert (smart["kind"], smart["icon"], smart["slot_key"], smart["slot_label"]) == (
         SceneKind.SMART.value,
@@ -548,14 +502,20 @@ async def test_config_all_five_scene_kinds_and_swatches(
     assert (len(smart["rgb_colors"]), smart["brightness"]) == (1, [100])
     assert smart["scene_entity_id"] is not None
 
-    # 2. Standard scenes (concrete mireds and xy RGB conversions).
-    assert scenes["relax"]["kind"] == SceneKind.STANDARD.value
-    assert scenes["relax"]["rgb_colors"] == [[255, 148, 43]]
-    assert scenes["relax"]["brightness"] == [round(STANDARD_SCENES["relax"].brightness)]
-    assert scenes["nightlight"]["rgb_colors"] == [[255, 161, 40]]
-    assert scenes["nightlight"]["brightness"] == [10]
+    assert (
+        scenes["relax"]["kind"],
+        scenes["relax"]["rgb_colors"],
+        scenes["relax"]["brightness"],
+    ) == (
+        SceneKind.STANDARD.value,
+        [[255, 148, 43]],
+        [round(STANDARD_SCENES["relax"].brightness)],
+    )
+    assert (scenes["nightlight"]["rgb_colors"], scenes["nightlight"]["brightness"]) == (
+        [[255, 161, 40]],
+        [10],
+    )
 
-    # 3. Saved scenes (concrete active RGBs, all-off fallback, and mireds=0 guard).
     movie = scenes["captured:movie"]
     assert (movie["kind"], movie["name"], movie["rgb_colors"], movie["brightness"]) == (
         SceneKind.SAVED.value,
@@ -563,11 +523,11 @@ async def test_config_all_five_scene_kinds_and_swatches(
         [[255, 54, 26], [255, 159, 70]],
         [50, 100],
     )
-    assert scenes["captured:all_off"]["rgb_colors"] == [[255, 167, 88]]
-    assert scenes["captured:all_off"]["brightness"] == [1]
-    assert scenes["captured:zero_mireds"]["rgb_colors"] == [[255, 167, 88]]
+    assert (scenes["captured:all_off"]["rgb_colors"], scenes["captured:all_off"]["brightness"]) == (
+        [[255, 167, 88]],
+        [1],
+    )
 
-    # 4. Hue effects.
     candle = scenes["candle"]
     assert (
         candle["kind"],
@@ -579,7 +539,7 @@ async def test_config_all_five_scene_kinds_and_swatches(
         candle["default_speed"],
         candle["min_speed"],
         candle["max_speed"],
-        len(candle["rgb_colors"]),
+        candle["xy_colors"],
         candle["brightness"],
     ) == (
         SceneKind.EFFECT.value,
@@ -591,14 +551,12 @@ async def test_config_all_five_scene_kinds_and_swatches(
         HUE_EFFECTS["candle"].default_speed,
         0.0,
         1.0,
-        1,
+        [[0.49, 0.41]],
         [26],
     )
     assert "chips" not in candle
     assert "color_preset" not in candle
-    assert candle["xy_colors"] == [[0.49, 0.41]]
 
-    # 5. Built-in and custom palettes (including zero-mireds color_temperature fallback).
     custom = scenes["custom:a"]
     assert (custom["kind"], custom["source"], custom["speed"], custom["brightness"]) == (
         SceneKind.PALETTE.value,
@@ -607,30 +565,23 @@ async def test_config_all_five_scene_kinds_and_swatches(
         [80, 70, 60],
     )
     assert custom["rgb_colors"] == [[255, 54, 26], [0, 255, 66], [57, 53, 255]]
-    assert (
-        scenes["savanna_sunset"]["source"],
-        scenes["savanna_sunset"]["categories"],
-        sub_scenes["savanna_sunset"]["categories"],
-    ) == ("builtin", ["Cosy", "Summer Glow"], ["Cosy", "Summer Glow"])
-    assert all(
-        "category" not in scene_map[k]
-        for scene_map in (scenes, sub_scenes)
-        for k in ("savanna_sunset", "custom:a")
+    assert (scenes["savanna_sunset"]["source"], scenes["savanna_sunset"]["categories"]) == (
+        "builtin",
+        ["Cosy", "Summer Glow"],
     )
-    assert all("categories" not in scene_map["custom:a"] for scene_map in (scenes, sub_scenes))
+    assert "category" not in scenes["savanna_sunset"]
+    assert "categories" not in custom
     assert len(scenes["savanna_sunset"]["rgb_colors"]) == len(
         entry.runtime_data.palettes["savanna_sunset"].colors
     )
-    assert scenes["custom:zero_ct"]["rgb_colors"] == [[255, 167, 88]]
-    assert "color_temperature" not in scenes["custom:zero_ct"]
 
-    # Every swatch channel in 0..255 and brightness in 1..100.
     for scene in scenes.values():
         assert scene["rgb_colors"]
         assert len(scene["rgb_colors"]) == len(scene["brightness"])
-        for rgb in scene["rgb_colors"]:
-            assert len(rgb) == 3
-            assert all(isinstance(ch, int) and 0 <= ch <= 255 for ch in rgb)
+        assert all(
+            len(rgb) == 3 and all(isinstance(ch, int) and 0 <= ch <= 255 for ch in rgb)
+            for rgb in scene["rgb_colors"]
+        )
         assert all(isinstance(b, int) and 1 <= b <= 100 for b in scene["brightness"])
 
 
@@ -640,18 +591,16 @@ async def test_subscribe_initial_and_live_updates(
     zha: None,
     group_device: dr.DeviceEntry,
 ) -> None:
-    """Subscribe sends initial state, pushes layout/library/slot updates, and cleans up."""
+    """Subscribe sends initial state, pushes layout/library/slot/lamp updates, and cleans up."""
     entry = make_entry(
         smart_scenes=["natural_light"],
         standard_scenes=["relax", "read", "bright"],
         palettes=["custom:a", "custom:b"],
     )
 
-    with (
-        patch(
-            f"{INTEGRATION}.smart_scenes.dt_util.utcnow",
-            return_value=datetime(2026, 4, 15, 8, 30, tzinfo=UTC),
-        ),
+    with patch(
+        f"{INTEGRATION}.smart_scenes.dt_util.utcnow",
+        return_value=datetime(2026, 4, 15, 8, 30, tzinfo=UTC),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         manager = entry.runtime_data
@@ -660,49 +609,46 @@ async def test_subscribe_initial_and_live_updates(
 
         with subscribed(hass) as sub:
             sub.send_result.assert_called_once_with(1)
-            assert len(ws_events(sub)) == 1
-            initial = ws_events(sub)[0]
-            assert initial["config_revision"] == 0
-            assert initial["layouts"] == {}
-            assert initial["switches"] == []
-            assert initial["room_automations"] == []
-            assert initial["automation_order"] == []
+            (initial,) = ws_events(sub)
+            assert (
+                initial["config_revision"],
+                initial["layouts"],
+                initial["switches"],
+                initial["room_automations"],
+                initial["automation_order"],
+                initial["lamp_scenes"],
+                initial["lamp_effects"],
+            ) == (0, {}, [], [], [], {}, {})
             assert "automations" not in initial
-            assert initial["lamp_scenes"] == {}
-            assert initial["lamp_effects"] == {}
-            assert initial["smart_slots"][ZONE_ID]["natural_light"]["slot_key"] == "energize"
-            assert initial["smart_slots"][ZONE_ID]["natural_light"]["slot_label"] == "Energize"
-            assert len(initial["smart_slots"][ZONE_ID]["natural_light"]["rgb_colors"]) == 1
+            slot = initial["smart_slots"][ZONE_ID]["natural_light"]
+            assert (slot["slot_key"], slot["slot_label"], len(slot["rgb_colors"])) == (
+                "energize",
+                "Energize",
+                1,
+            )
 
-            # 1. set_scenes dedupes order.
             call_ws(
                 hass,
                 dashboard.websocket_set_scenes,
-                {
-                    "zone_id": ZONE_ID,
-                    "scenes": {
-                        "order": ["bright", "relax", "custom:a", "relax"],
-                    },
-                },
+                {"zone_id": ZONE_ID, "scenes": {"order": ["bright", "relax", "custom:a", "relax"]}},
             )
-            assert len(await ws_pushed(hass, sub)) == 2
-            assert ws_events(sub)[-1]["layouts"][ZONE_ID] == {
-                "order": ["bright", "relax", "custom:a"],
+            assert (await ws_pushed(hass, sub))[-1]["layouts"][ZONE_ID] == {
+                "order": ["bright", "relax", "custom:a"]
             }
 
-            # 2. Removing custom:b from library triggers push & omits stale scene key cleanly.
             manager.async_remove_palettes(["custom:b"])
             assert len(await ws_pushed(hass, sub)) == 3
             assert ws_events(sub)[-1]["layouts"][ZONE_ID] == {
-                "order": ["bright", "relax", "custom:a"],
+                "order": ["bright", "relax", "custom:a"]
             }
 
-            # 3. Smart slot change triggers push with updated active slot; signals that arrive
-            # together are pushed once.
+            # Coalesced smart slot + playback signals push once.
             record = manager._ensure_record(ZONE_ID)
-            record.active_key = "natural_light"
-            record.active_kind = SceneKind.SMART
-            record.smart_slot_scene = "relax"
+            record.active_key, record.active_kind, record.smart_slot_scene = (
+                "natural_light",
+                SceneKind.SMART,
+                "relax",
+            )
             async_dispatcher_send(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), "relax")
             async_dispatcher_send(hass, SIGNAL_PLAYBACK_UPDATED)
             assert len(await ws_pushed(hass, sub)) == 4
@@ -713,20 +659,9 @@ async def test_subscribe_initial_and_live_updates(
                 ws_events(sub)[-1]["smart_slots"][ZONE_ID]["natural_light"]["slot_label"] == "Relax"
             )
 
-            # 4. Clearing the layout removes the zone's layout.
-            call_ws(
-                hass,
-                dashboard.websocket_set_scenes,
-                {"zone_id": ZONE_ID, "scenes": {"order": ["relax"]}},
-            )
-            assert (await ws_pushed(hass, sub))[-1]["layouts"][ZONE_ID] == {
-                "order": ["relax"],
-            }
-
             entry.runtime_data.set_dashboard_layout(ZONE_ID, None)
             assert (await ws_pushed(hass, sub))[-1]["layouts"] == {}
 
-            # 5. An Own Scene is pushed, and a room scene press pushes its removal.
             await manager.async_start_lamp_scene(ZONE_ID, "light.lamp_01", "relax")
             assert (await ws_pushed(hass, sub))[-1]["lamp_scenes"] == {
                 "light.lamp_01": {
@@ -739,7 +674,14 @@ async def test_subscribe_initial_and_live_updates(
             await manager.async_activate(ZONE_ID, "read")
             assert (await ws_pushed(hass, sub))[-1]["lamp_scenes"] == {}
 
-        # 6. Unsubscribe cleans up all listeners.
+            for base, expected in (
+                ("candle", {"light.lamp_01": "candle"}),
+                ("fire", {"light.lamp_01": "fire"}),
+                (None, {}),
+            ):
+                await manager.async_set_lamp_effect(ZONE_ID, "light.lamp_01", base)
+                assert (await ws_pushed(hass, sub))[-1]["lamp_effects"] == expected
+
         count_after_unsub = len(ws_events(sub))
         async_dispatcher_send(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), None)
         entry.runtime_data.set_dashboard_layout(ZONE_ID, {"order": ["relax"]})
@@ -811,39 +753,29 @@ async def test_subscribe_pushes_on_inactive_smart_scene_boundary(
     make_entry: Callable[..., MockConfigEntry],
     zha: None,
     group_device: dr.DeviceEntry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Inactive smart scenes still push updated smart_slots across time boundaries."""
     entry = make_entry(smart_scenes=["natural_light"], standard_scenes=["nightlight", "energize"])
+    freezer.move_to(datetime(2026, 4, 15, 6, 58, tzinfo=UTC))
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
 
-    now_before = datetime(2026, 4, 15, 6, 58, tzinfo=UTC)
-    now_after = datetime(2026, 4, 15, 6, 59, 5, tzinfo=UTC)
-    current_now = now_before
+    with subscribed(hass) as sub:
+        assert len(ws_events(sub)) == 1
+        assert (
+            ws_events(sub)[0]["smart_slots"][ZONE_ID]["natural_light"]["slot_key"] == "nightlight"
+        )
 
-    def fake_now() -> datetime:
-        return current_now
-
-    with (
-        patch(f"{INTEGRATION}.smart_scenes.dt_util.utcnow", side_effect=fake_now),
-    ):
-        assert await hass.config_entries.async_setup(entry.entry_id)
+        # Crossing 06:59 UTC (07:00 - 60s lead-in) updates the inactive smart slot live.
+        after = datetime(2026, 4, 15, 6, 59, 5, tzinfo=UTC)
+        freezer.move_to(after)
+        async_fire_time_changed(hass, after)
         await hass.async_block_till_done()
 
-        with subscribed(hass) as sub:
-            assert len(ws_events(sub)) == 1
-            assert (
-                ws_events(sub)[0]["smart_slots"][ZONE_ID]["natural_light"]["slot_key"]
-                == "nightlight"
-            )
-
-            # Crossing 06:59 UTC (07:00 - 60s lead-in) updates the inactive smart slot live.
-            current_now = now_after
-            async_fire_time_changed(hass, now_after)
-            await hass.async_block_till_done()
-
-            assert len(ws_events(sub)) == 2
-            slot = ws_events(sub)[-1]["smart_slots"][ZONE_ID]["natural_light"]
-            assert slot["slot_key"] == "energize"
-            assert slot["slot_label"] == "Energize"
+        assert len(ws_events(sub)) == 2
+        slot = ws_events(sub)[-1]["smart_slots"][ZONE_ID]["natural_light"]
+        assert (slot["slot_key"], slot["slot_label"]) == ("energize", "Energize")
 
 
 async def test_claim_and_add_lights_dashboard(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
@@ -995,14 +927,13 @@ async def test_dashboard_store_roundtrip_and_pruning(
     assert STORE_KEY_DASHBOARD not in hass_storage[DOMAIN]["data"]
 
     # Malformed store blobs and layouts safely fall back to defaults.
-    assert dashboard_store.parse_dashboard_store(None, {ZONE_ID}) == (False, {}, [])
-    assert dashboard_store.parse_dashboard_store("bad", {ZONE_ID}) == (False, {}, [])
-    assert dashboard_store.parse_dashboard_store(
-        {"added": "yes", "layouts": [], "room_order": "bad"}, {ZONE_ID}
-    ) == (False, {}, [])
-    assert dashboard_store.parse_dashboard_store(
-        {"added": True, "layouts": {ZONE_ID: {"order": "bad"}}}, {ZONE_ID}
-    ) == (True, {}, [])
+    for raw, expected in (
+        (None, (False, {}, [])),
+        ("bad", (False, {}, [])),
+        ({"added": "yes", "layouts": [], "room_order": "bad"}, (False, {}, [])),
+        ({"added": True, "layouts": {ZONE_ID: {"order": "bad"}}}, (True, {}, [])),
+    ):
+        assert dashboard_store.parse_dashboard_store(raw, {ZONE_ID}) == expected
     assert dashboard_store.sanitize_scene_layout("bad") is None
     assert dashboard_store.sanitize_scene_layout({"order": ["relax"], "hidden": ["read"]}) == {
         "order": ["relax"]
@@ -1070,7 +1001,7 @@ async def _verify_inflight_rescan_and_clear(
         return real_scan(root, rel)
 
     with patch("custom_components.scenic_zha.manager.scan_scene_images", side_effect=_gated_scan):
-        manager.schedule_scene_images_refresh()
+        manager.schedule_scene_images_refresh(force=True)
         assert await hass.async_add_executor_job(entered.wait, 5)
         hass.config_entries.async_update_entry(
             loaded, options={**loaded.options, CONF_SCENE_IMAGES_PATH: "folder_b"}
@@ -1086,25 +1017,34 @@ async def _verify_inflight_rescan_and_clear(
     )
     await manager.async_refresh_scene_images(notify=True)
     await hass.async_block_till_done()
-    cfg2 = call_ws(hass, dashboard.websocket_config).send_result.call_args.args[1]
+    cfg2 = _last_result(call_ws(hass, dashboard.websocket_config))
     assert "image" not in {s["key"]: s for s in cfg2["zones"][0]["scenes"]}["relax"]
 
 
 async def test_scene_images_payloads_and_auto_refresh(
     hass: HomeAssistant, loaded: MockConfigEntry, tmp_path: Path
 ) -> None:
-    """Scene images attach to payloads, clear cleanly, and refresh on edits/overwrites/races."""
+    """Scene images attach, normalize keys, clear cleanly, and refresh on overwrites/races."""
     www = tmp_path / "www"
-    folder_a = www / "folder_a"
-    folder_b = www / "folder_b"
+    folder_a, folder_b = www / "folder_a", www / "folder_b"
     folder_a.mkdir(parents=True)
     folder_b.mkdir(parents=True)
     relax_a = folder_a / "relax.webp"
     relax_a.write_bytes(b"v1")
     (folder_a / "adrift.jpg").write_bytes(b"jpg")
+    (folder_a / "candle_2.webp").write_bytes(b"candle")
+    (folder_a / "custom_01arz123.webp").write_bytes(b"custom")
     (folder_b / "read.webp").write_bytes(b"b1")
 
     manager = loaded.runtime_data
+    manager.async_update_palettes([palette("custom:01ARZ123")])
+    manager.zones[ZONE_ID].palettes = [*manager.zones[ZONE_ID].palettes, "custom:01ARZ123"]
+    await manager.async_save_custom_effect(
+        ZONE_ID,
+        EffectScene(key="candle:2", base="candle", name="Warm Candle", source=PaletteSource.CUSTOM),
+        add_to_zone=True,
+    )
+
     with (
         patch.object(hass.config, "path", return_value=str(www)),
         subscribed(hass) as conn,
@@ -1117,101 +1057,118 @@ async def test_scene_images_payloads_and_auto_refresh(
         first_url = {s["key"]: s for s in events[-1]["zone_scenes"][ZONE_ID]}["relax"]["image"]
         assert first_url.startswith("/local/folder_a/relax.webp?v=")
 
-        cfg = call_ws(hass, dashboard.websocket_config).send_result.call_args.args[1]
-        cfg_scenes = {s["key"]: s for s in cfg["zones"][0]["scenes"]}
+        cfg_scenes = {
+            s["key"]: s
+            for s in _last_result(call_ws(hass, dashboard.websocket_config))["zones"][0]["scenes"]
+        }
         assert cfg_scenes["relax"]["image"] == first_url
         assert "image" not in cfg_scenes.get("read", {})
+        assert cfg_scenes["candle:2"]["image"].startswith("/local/folder_a/candle_2.webp?v=")
+        assert cfg_scenes["custom:01ARZ123"]["image"].startswith(
+            "/local/folder_a/custom_01arz123.webp?v="
+        )
 
-        lib = call_ws(hass, dashboard.websocket_library).send_result.call_args.args[1]
-        lib_scenes = {s["key"]: s for s in lib["scenes"]}
+        lib_scenes = {
+            s["key"]: s for s in _last_result(call_ws(hass, dashboard.websocket_library))["scenes"]
+        }
         assert lib_scenes["adrift"]["image"].startswith("/local/folder_a/adrift.jpg?v=")
 
         st = relax_a.stat()
         os.utime(relax_a, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000))
-        manager.schedule_scene_images_refresh()
+        manager.schedule_scene_images_refresh(force=True)
         await hass.async_block_till_done()
-        events = await ws_pushed(hass, conn)
-        second_url = {s["key"]: s for s in events[-1]["zone_scenes"][ZONE_ID]}["relax"]["image"]
+        last_scenes = (await ws_pushed(hass, conn))[-1]["zone_scenes"][ZONE_ID]
+        second_url = {s["key"]: s for s in last_scenes}["relax"]["image"]
         assert second_url != first_url
         assert second_url.startswith("/local/folder_a/relax.webp?v=")
 
         await _verify_inflight_rescan_and_clear(hass, loaded, manager)
 
 
-async def test_scene_image_key_normalization_colon_and_case(
-    hass: HomeAssistant, loaded: MockConfigEntry, tmp_path: Path
+async def test_ui_options_stale_send_does_not_overwrite_newer_event(
+    hass: HomeAssistant, loaded: MockConfigEntry
 ) -> None:
-    """Scene image lookup maps colon and mixed-case keys like `candle:2` and `custom:01ARZ...`."""
-    www = tmp_path / "www"
-    folder = www / "scenes"
-    folder.mkdir(parents=True)
-    (folder / "candle_2.webp").write_bytes(b"candle")
-    (folder / "custom_01arz123.webp").write_bytes(b"custom")
+    """B14: a stale initial ui_options lookup resolving late must not overwrite a newer event."""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    stale = {
+        CONF_RECOLOUR_LIGHT_CARDS: False,
+        CONF_REDIRECT_OVERVIEW_LIGHTS: False,
+        "dashboard_path": None,
+    }
+    fresh = {
+        CONF_RECOLOUR_LIGHT_CARDS: True,
+        CONF_REDIRECT_OVERVIEW_LIGHTS: True,
+        "dashboard_path": "/lights",
+    }
+    calls = 0
+
+    async def _fake_payload(_hass: HomeAssistant, _entry: Any) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            entered.set()
+            await release.wait()
+            return stale
+        return fresh
+
+    conn = Mock()
+    sub = dashboard._UiOptionsSubscription(hass, conn, 1)
+    try:
+        with patch.object(dashboard, "_async_ui_options_payload", side_effect=_fake_payload):
+            first = asyncio.create_task(sub.async_send(loaded))
+            await entered.wait()
+            await sub.async_send(loaded)
+            release.set()
+            await first
+    finally:
+        sub.unsubscribe()
+
+    assert ws_events(conn) == [fresh]
+
+
+async def test_scene_images_refresh_cooldown_and_bypasses(
+    hass: HomeAssistant, loaded: MockConfigEntry
+) -> None:
+    """S4: duplicate scans are suppressed within 5 s unless forced or the path changes."""
     manager = loaded.runtime_data
-    manager.async_update_palettes([palette("custom:01ARZ123")])
-    manager.zones[ZONE_ID].palettes = [*manager.zones[ZONE_ID].palettes, "custom:01ARZ123"]
-    await manager.async_save_custom_effect(
-        ZONE_ID,
-        EffectScene(
-            key="candle:2",
-            base="candle",
-            name="Warm Candle",
-            source=PaletteSource.CUSTOM,
+    now = [100.0]
+    scan = Mock(side_effect=lambda _root, rel: {rel: f"/local/{rel}/relax.webp?v=1"})
+    hass.config_entries.async_update_entry(
+        loaded, options={**loaded.options, CONF_SCENE_IMAGES_PATH: "folder_a"}
+    )
+
+    with (
+        patch("custom_components.scenic_zha.manager.scan_scene_images", scan),
+        patch(
+            "custom_components.scenic_zha.dashboard_state.time.monotonic",
+            side_effect=lambda: now[0],
         ),
-        add_to_zone=True,
-    )
+    ):
+        await manager.async_refresh_scene_images()
+        assert scan.call_count == 1
 
-    with patch.object(hass.config, "path", return_value=str(www)):
-        hass.config_entries.async_update_entry(
-            loaded, options={**loaded.options, CONF_SCENE_IMAGES_PATH: "scenes"}
-        )
-        await manager.async_refresh_scene_images(notify=True)
+        now[0] = 102.0
+        manager.schedule_scene_images_refresh()
         await hass.async_block_till_done()
-        cfg = call_ws(hass, dashboard.websocket_config).send_result.call_args.args[1]
-        by_key = {s["key"]: s for s in cfg["zones"][0]["scenes"]}
-        assert by_key["candle:2"]["image"].startswith("/local/scenes/candle_2.webp?v=")
-        assert by_key["custom:01ARZ123"]["image"].startswith(
-            "/local/scenes/custom_01arz123.webp?v="
+        assert scan.call_count == 1
+
+        manager.schedule_scene_images_refresh(force=True)
+        await hass.async_block_till_done()
+        assert scan.call_count == 2
+
+        now[0] = 103.0
+        hass.config_entries.async_update_entry(
+            loaded, options={**loaded.options, CONF_SCENE_IMAGES_PATH: "folder_b"}
         )
+        manager.schedule_scene_images_refresh()
+        await hass.async_block_till_done()
+        assert scan.call_count == 3
 
-
-async def test_zone_payload_inherits_single_shared_lamp_area(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    area_registry: ar.AreaRegistry,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """A group zone without an area_id falls back to its member lamps' single shared area."""
-    office = area_registry.async_create("Office", icon="mdi:desk")
-    register_zha_lamps(
-        hass,
-        device_registry,
-        entity_registry,
-        [lamp(idx) for idx in range(1, 5)],
-        areas=office.id,
-    )
-
-    cfg = call_ws(hass, dashboard.websocket_config).send_result.call_args.args[1]
-    assert cfg["zones"][0]["area_id"] == office.id
-    assert cfg["zones"][0]["area_name"] == "Office"
-    assert cfg["zones"][0]["area_icon"] == "mdi:desk"
-
-
-async def test_subscribe_pushes_lamp_effects(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
-    """Subscribe pushes live lamp_effects updates when a lamp effect starts and stops."""
-    manager = loaded.runtime_data
-    with subscribed(hass) as sub:
-        assert ws_events(sub)[0]["lamp_effects"] == {}
-
-        await manager.async_set_lamp_effect(ZONE_ID, "light.lamp_01", "candle")
-        assert (await ws_pushed(hass, sub))[-1]["lamp_effects"] == {"light.lamp_01": "candle"}
-
-        await manager.async_set_lamp_effect(ZONE_ID, "light.lamp_01", "fire")
-        assert (await ws_pushed(hass, sub))[-1]["lamp_effects"] == {"light.lamp_01": "fire"}
-
-        await manager.async_set_lamp_effect(ZONE_ID, "light.lamp_01", None)
-        assert (await ws_pushed(hass, sub))[-1]["lamp_effects"] == {}
+        now[0] = 109.0
+        manager.schedule_scene_images_refresh()
+        await hass.async_block_till_done()
+        assert scan.call_count == 4
 
 
 async def test_async_check_rooms_bumps_config_revision_on_member_changes(

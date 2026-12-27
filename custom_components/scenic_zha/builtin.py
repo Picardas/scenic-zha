@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import cache
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -36,10 +36,10 @@ from .protocol import (
     EFFECT_UNDERWATER,
 )
 
-PALETTES_FILE = Path(__file__).parent / "palettes.json"
+PALETTES_FILE: Final = Path(__file__).parent / "palettes.json"
 
 # Philips Hue Scene Gallery categories, in gallery display order
-PALETTE_CATEGORIES: tuple[str, ...] = (
+PALETTE_CATEGORIES: Final[tuple[str, ...]] = (
     "Get Cosy",
     "Winding Down",
     "Waking Up",
@@ -69,7 +69,7 @@ PALETTE_CATEGORIES: tuple[str, ...] = (
 )
 
 # the white scenes of the Hue app, by key, in the order the zones offer them
-STANDARD_SCENES = {
+STANDARD_SCENES: Final[dict[str, StandardScene]] = {
     scene.key: scene
     for scene in (
         StandardScene("dimmed", 10, 30, 370),
@@ -100,10 +100,10 @@ STANDARD_SCENES = {
 }
 
 # native effects advertised by Signify White Ambiance (CT-only) lamps such as LTA015
-CT_SUPPORTED_EFFECTS: frozenset[str] = frozenset({"candle", "sparkle", "glisten"})
+CT_SUPPORTED_EFFECTS: Final[frozenset[str]] = frozenset({"candle", "sparkle", "glisten"})
 
 # Philips Hue effect categories, in Hue app display order
-EFFECT_CATEGORIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+EFFECT_CATEGORIES: Final[tuple[tuple[str, str, tuple[str, ...]], ...]] = (
     ("flames", "Flames", ("candle", "fire")),
     ("sparkly", "Sparkly", ("glisten", "sparkle")),
     ("wavy", "Wavy", ("underwater", "cosmos")),
@@ -112,7 +112,7 @@ EFFECT_CATEGORIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 )
 
 # the native Hue effects and their Bridge-captured colour presets, in the order zones offer them
-HUE_EFFECTS: dict[str, HueEffect] = {
+HUE_EFFECTS: Final[dict[str, HueEffect]] = {
     effect.key: effect
     for effect in (
         HueEffect(
@@ -222,7 +222,7 @@ HUE_EFFECTS: dict[str, HueEffect] = {
 }
 
 # selectable built-in effect scenes (preset 1 uses bare base key; presets 2..N use `base:preset`)
-BUILTIN_EFFECT_SCENES: dict[str, EffectScene] = {
+BUILTIN_EFFECT_SCENES: Final[dict[str, EffectScene]] = {
     scene.key: scene
     for effect in HUE_EFFECTS.values()
     for idx, chip in enumerate(effect.chips, start=1)
@@ -240,11 +240,11 @@ BUILTIN_EFFECT_SCENES: dict[str, EffectScene] = {
         ),
     )
 }
-BUILTIN_EFFECT_KEYS: tuple[str, ...] = tuple(BUILTIN_EFFECT_SCENES)
+BUILTIN_EFFECT_KEYS: Final[tuple[str, ...]] = tuple(BUILTIN_EFFECT_SCENES)
 
 
 # the built-in smart scene schedules of the Hue app, in canonical 00:00 chronological order
-SMART_SCENES: dict[str, SmartSceneSchedule] = {
+SMART_SCENES: Final[dict[str, SmartSceneSchedule]] = {
     schedule.key: schedule
     for schedule in (
         SmartSceneSchedule(

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence, Set as AbstractSet
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence, Set as AbstractSet
 from dataclasses import dataclass, replace
 import logging
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from .builtin import (
     BUILTIN_EFFECT_KEYS,
@@ -14,7 +14,7 @@ from .builtin import (
     SMART_SCENES,
     STANDARD_SCENES,
 )
-from .const import MAX_CUSTOM_EFFECTS, MAX_CUSTOM_SMART_SCENES
+from .const import MAX_CUSTOM_EFFECTS, MAX_CUSTOM_PALETTES, MAX_CUSTOM_SMART_SCENES
 from .models import (
     DEFAULT_SMART_TRANSITION,
     MAX_NAME_LENGTH,
@@ -29,6 +29,7 @@ from .models import (
     SceneKind,
     SmartSceneSchedule,
     SmartSceneSettings,
+    StandardScene,
     StandardSceneSettings,
     ZoneConfig,
     ZoneStateRecord,
@@ -59,13 +60,13 @@ class OfferedScene:
 
 
 type SceneAttr = Literal["palettes", "smart_scenes", "effects", "standard_scenes"]
-SETTINGS_ATTR_BY_SCENE_ATTR: dict[SceneAttr, str] = {
+SETTINGS_ATTR_BY_SCENE_ATTR: Final[dict[SceneAttr, str]] = {
     "effects": "effect_settings",
     "palettes": "palette_settings",
     "standard_scenes": "standard_settings",
     "smart_scenes": "smart_scene_settings",
 }
-SETTINGS_TYPE_BY_ATTR: dict[SceneAttr, type[BuiltinSceneSettings]] = {
+SETTINGS_TYPE_BY_ATTR: Final[dict[SceneAttr, type[BuiltinSceneSettings]]] = {
     "effects": EffectSettings,
     "palettes": PaletteSettings,
     "standard_scenes": StandardSceneSettings,
@@ -76,21 +77,29 @@ type BuiltinSceneSettings = (
 )
 
 
+def _builtin_scene_attr(key: str, palettes: Mapping[str, Palette]) -> SceneAttr | None:
+    """Return the category attribute for a built-in scene key, else None."""
+    if key in SMART_SCENES:
+        return "smart_scenes"
+    if key in STANDARD_SCENES:
+        return "standard_scenes"
+    if key in BUILTIN_EFFECT_SCENES:
+        return "effects"
+    if (palette := palettes.get(key)) is not None and palette.source is PaletteSource.BUILTIN:
+        return "palettes"
+    return None
+
+
 def builtin_settings_map(
     zone: ZoneConfig,
     key: str,
     palettes: Mapping[str, Palette],
 ) -> tuple[SceneAttr, dict[str, Any]] | None:
     """Return `(zone_attr, settings_map)` for a built-in scene key on `zone`, else None."""
-    if key in SMART_SCENES:
-        return "smart_scenes", zone.smart_scene_settings
-    if key in STANDARD_SCENES:
-        return "standard_scenes", zone.standard_settings
-    if key in BUILTIN_EFFECT_SCENES:
-        return "effects", zone.effect_settings
-    if (palette := palettes.get(key)) is not None and palette.source is PaletteSource.BUILTIN:
-        return "palettes", zone.palette_settings
-    return None
+    if (attr := _builtin_scene_attr(key, palettes)) is None:
+        return None
+    settings_map: dict[str, Any] = getattr(zone, SETTINGS_ATTR_BY_SCENE_ATTR[attr])
+    return attr, settings_map
 
 
 def builtin_override_map(
@@ -99,15 +108,99 @@ def builtin_override_map(
     palettes: Mapping[str, Palette],
 ) -> tuple[SceneAttr, dict[str, Any]] | None:
     """Return `(attr, settings_map)` for a built-in scene key in `overrides`, else None."""
-    if key in SMART_SCENES:
-        return "smart_scenes", overrides.smart_scenes
-    if key in STANDARD_SCENES:
-        return "standard_scenes", overrides.standard_scenes
-    if key in BUILTIN_EFFECT_SCENES:
-        return "effects", overrides.effects
-    if (palette := palettes.get(key)) is not None and palette.source is PaletteSource.BUILTIN:
-        return "palettes", overrides.palettes
-    return None
+    if (attr := _builtin_scene_attr(key, palettes)) is None:
+        return None
+    settings_map: dict[str, Any] = getattr(overrides, attr)
+    return attr, settings_map
+
+
+def apply_palette_settings(palette: Palette, settings: PaletteSettings) -> Palette:
+    """Return `palette` with `settings` layered on top."""
+    return replace(
+        palette,
+        colors=list(settings.colors) if settings.colors is not None else list(palette.colors),
+        speed=settings.speed if settings.speed is not None else palette.speed,
+        color_temperature=(
+            settings.color_temperature if settings.has_ct else palette.color_temperature
+        ),
+        name=settings.name if settings.name is not None else palette.name,
+    )
+
+
+def apply_effect_settings(effect: EffectScene, settings: EffectSettings) -> EffectScene:
+    """Return `effect` with `settings` layered on top (`xy` XOR `mireds`)."""
+    if settings.mireds is not None:
+        xy: tuple[float, float] | None = None
+        mireds: int | None = settings.mireds
+    elif settings.xy is not None:
+        xy = settings.xy
+        mireds = None
+    else:
+        xy, mireds = effect.xy, effect.mireds
+    return replace(
+        effect,
+        xy=xy,
+        mireds=mireds,
+        brightness=(settings.brightness if settings.brightness is not None else effect.brightness),
+        speed=settings.speed if settings.speed is not None else effect.speed,
+        name=settings.name if settings.name is not None else effect.name,
+    )
+
+
+def apply_standard_settings(
+    scene: StandardScene, settings: StandardSceneSettings
+) -> tuple[StandardScene, bool]:
+    """Return `(resolved, ct_overridden)` with `settings` layered on top of `scene`."""
+    ct_overridden = settings.mireds is not None or settings.xy is not None or settings.clear_xy
+    if settings.clear_xy:
+        xy: tuple[float, float] | None = None
+    elif settings.xy is not None:
+        xy = settings.xy
+    else:
+        xy = scene.xy
+    resolved = replace(
+        scene,
+        brightness=settings.brightness if settings.brightness is not None else scene.brightness,
+        mireds=settings.mireds if settings.mireds is not None else scene.mireds,
+        xy=xy,
+    )
+    return resolved, ct_overridden
+
+
+def apply_smart_settings(
+    schedule: SmartSceneSchedule, settings: SmartSceneSettings
+) -> SmartSceneSchedule:
+    """Return `schedule` with `settings` layered on top."""
+    return replace(
+        schedule,
+        slots=settings.slots if settings.slots is not None else schedule.slots,
+        transition=(
+            settings.transition if settings.transition is not None else schedule.transition
+        ),
+        name=settings.name if settings.name is not None else schedule.name,
+    )
+
+
+def effect_signature(
+    effect: EffectScene,
+) -> tuple[tuple[float, float] | None, int | None, float, float | None]:
+    """Return the comparable lamp-output signature of an `EffectScene`."""
+    return (effect.xy, effect.mireds, effect.brightness, effect.speed)
+
+
+def strip_zone_non_name_override(zone: ZoneConfig, scene_key: str, attr: SceneAttr) -> bool:
+    """Clear non-name per-room overrides for `scene_key`, preserving any room-local name."""
+    settings_map: dict[str, Any] = getattr(zone, SETTINGS_ATTR_BY_SCENE_ATTR[attr])
+    if (existing := settings_map.get(scene_key)) is None:
+        return False
+    if existing.name is None:
+        settings_map.pop(scene_key, None)
+        return True
+    name_only = SETTINGS_TYPE_BY_ATTR[attr](name=existing.name)
+    if existing == name_only:
+        return False
+    settings_map[scene_key] = name_only
+    return True
 
 
 def drop_zone_attr_key(zone: ZoneConfig, key: str, attr: SceneAttr | None) -> bool:
@@ -156,12 +249,15 @@ def zone_stored_scene_ids(
     )
 
 
-def _parse_custom_palettes(raw: object) -> dict[str, Palette]:
-    """Defensively parse stored palettes, skipping and logging malformed entries."""
+def parse_custom_palettes(raw: object, builtin_ids: Collection[str] = ()) -> dict[str, Palette]:
+    """Defensively parse stored custom palettes, skipping and logging malformed entries."""
     if not isinstance(raw, list):
         return {}
+    reserved = {*SMART_SCENES, *STANDARD_SCENES, *BUILTIN_EFFECT_SCENES, *builtin_ids}
     palettes: dict[str, Palette] = {}
     for item in raw:
+        if len(palettes) >= MAX_CUSTOM_PALETTES:
+            break
         if not isinstance(item, dict):
             _LOGGER.warning("Skipping malformed stored palette entry: %r", item)
             continue
@@ -169,6 +265,11 @@ def _parse_custom_palettes(raw: object) -> dict[str, Palette]:
             palette = Palette.from_dict(item)
         except (KeyError, TypeError, ValueError) as err:
             _LOGGER.warning("Skipping malformed stored palette entry: %s", err)
+            continue
+        if palette.source is not PaletteSource.CUSTOM or palette.palette_id in reserved:
+            _LOGGER.warning(
+                "Skipping invalid or colliding stored palette id: %r", palette.palette_id
+            )
             continue
         palettes[palette.palette_id] = palette
     return palettes
@@ -192,7 +293,7 @@ def _parse_one_custom_effect(item: object) -> EffectScene | None:
         return None
 
 
-def _parse_custom_effects(raw: object) -> dict[str, EffectScene]:
+def parse_custom_effects(raw: object) -> dict[str, EffectScene]:
     """Defensively parse stored custom Hue effects, skipping malformed entries."""
     if not isinstance(raw, list):
         return {}
@@ -244,7 +345,7 @@ def _parse_one_custom_smart_scene(item: object) -> SmartSceneSchedule | None:
     return schedule
 
 
-def _parse_custom_smart_scenes(raw: object) -> dict[str, SmartSceneSchedule]:
+def parse_custom_smart_scenes(raw: object) -> dict[str, SmartSceneSchedule]:
     """Defensively parse stored custom shared smart scenes, skipping malformed entries."""
     if not isinstance(raw, list):
         return {}
@@ -263,9 +364,7 @@ def _parse_custom_smart_scenes(raw: object) -> dict[str, SmartSceneSchedule]:
     return schedules
 
 
-def _parse_zone_records(
-    raw: object, valid_zone_ids: AbstractSet[str]
-) -> dict[str, ZoneStateRecord]:
+def parse_zone_records(raw: object, valid_zone_ids: AbstractSet[str]) -> dict[str, ZoneStateRecord]:
     """Parse stored zone state records, dropping deleted zones."""
     zones_data = raw if isinstance(raw, dict) else {}
     return {
@@ -275,7 +374,7 @@ def _parse_zone_records(
     }
 
 
-def _parse_lamp_scenes(raw: object, valid_zone_ids: AbstractSet[str]) -> dict[str, LampScene]:
+def parse_lamp_scenes(raw: object, valid_zone_ids: AbstractSet[str]) -> dict[str, LampScene]:
     """Parse stored per-lamp Own Scenes, dropping malformed or deleted-zone entries."""
     lamp_data = raw if isinstance(raw, dict) else {}
     return {
@@ -303,7 +402,7 @@ def match_scene_label(pairs: Iterable[tuple[str, str]], raw: str, raw_folded: st
     return folded_match
 
 
-def unique_labels(scenes: list[OfferedScene]) -> list[OfferedScene]:
+def _unique_labels(scenes: list[OfferedScene]) -> list[OfferedScene]:
     """
     Return the scenes with labels that are unique ignoring case, keeping their order.
 
@@ -390,9 +489,7 @@ def partition_zone_scenes(
     zone.effects = ordered_effect_keys(effects, chosen_set)
     non_palette = {*zone.smart_scenes, *zone.standard_scenes, *zone.effects}
     zone.palettes = [
-        key
-        for key in dict.fromkeys(chosen)
-        if is_library_key(key, custom_smart_scenes, effects, palettes) and key not in non_palette
+        key for key in dict.fromkeys(chosen) if key in palettes and key not in non_palette
     ]
     for attr, settings_attr in SETTINGS_ATTR_BY_SCENE_ATTR.items():
         offered = set(getattr(zone, attr))
@@ -468,7 +565,7 @@ def ordered_zone_scenes(
             for custom in (custom_name(palette.palette_id),)
         ),
     ]
-    return unique_labels(scenes)
+    return _unique_labels(scenes)
 
 
 def available_scene_options(

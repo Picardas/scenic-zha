@@ -11,6 +11,8 @@ from urllib.parse import quote
 
 MAX_LAYOUTS = 500
 MAX_AUTOMATION_ORDER = 500
+MAX_SCENE_IDS: Final[int] = 500
+MAX_SCENE_IMAGES_PATH_LENGTH: Final[int] = 255
 SCENE_IMAGE_EXTENSIONS: Final[tuple[str, ...]] = (".webp", ".avif", ".jpg", ".jpeg", ".png")
 _ROUTINE_ENTITY_ID = re.compile(r"^(?:automation|script)\.(?!_)(?!.*__)[a-z0-9_]+(?<!_)$")
 _ACCESSORY_ENTITY_ID = re.compile(r"^(?:automation|switch)\.(?!_)(?!.*__)[a-z0-9_]+(?<!_)$")
@@ -29,42 +31,23 @@ def is_accessory_entity_id(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and bool(_ACCESSORY_ENTITY_ID.fullmatch(value))
 
 
-def sanitize_automation_order(value: object) -> list[str]:
-    """Return deduplicated valid routine entity ids capped at `MAX_AUTOMATION_ORDER`."""
+def _sanitize_entity_order(value: object, predicate: Callable[[object], bool]) -> list[str]:
+    """Return deduplicated entity ids matching `predicate`, capped at `MAX_AUTOMATION_ORDER`."""
     if not isinstance(value, list):
         return []
-    return list(dict.fromkeys(eid for eid in value if is_routine_entity_id(eid)))[
+    return list(dict.fromkeys(eid for eid in value if isinstance(eid, str) and predicate(eid)))[
         :MAX_AUTOMATION_ORDER
     ]
+
+
+def sanitize_automation_order(value: object) -> list[str]:
+    """Return deduplicated valid routine entity ids capped at `MAX_AUTOMATION_ORDER`."""
+    return _sanitize_entity_order(value, is_routine_entity_id)
 
 
 def sanitize_accessory_order(value: object) -> list[str]:
     """Return deduplicated valid accessory entity ids capped at `MAX_AUTOMATION_ORDER`."""
-    if not isinstance(value, list):
-        return []
-    return list(dict.fromkeys(eid for eid in value if is_accessory_entity_id(eid)))[
-        :MAX_AUTOMATION_ORDER
-    ]
-
-
-def _parse_zone_entity_orders(
-    raw: object,
-    key: str,
-    valid_zone_ids: Collection[str],
-    sanitize: Callable[[object], list[str]],
-) -> dict[str, list[str]]:
-    """Parse stored per-zone entity id orders, pruning deleted zones and empty lists."""
-    if not isinstance(raw, dict) or not isinstance(raw_orders := raw.get(key), dict):
-        return {}
-    parsed: dict[str, list[str]] = {}
-    for zone_id, value in raw_orders.items():
-        if len(parsed) >= MAX_LAYOUTS:
-            break
-        if not isinstance(zone_id, str) or zone_id not in valid_zone_ids:
-            continue
-        if cleaned := sanitize(value):
-            parsed[zone_id] = cleaned
-    return parsed
+    return _sanitize_entity_order(value, is_accessory_entity_id)
 
 
 def parse_automation_order(raw: object) -> list[str]:
@@ -104,9 +87,19 @@ def parse_zone_accessory_orders(
     raw: object, valid_zone_ids: Collection[str]
 ) -> dict[str, list[str]]:
     """Parse stored per-zone accessory orders, pruning deleted zones and empty lists."""
-    return _parse_zone_entity_orders(
-        raw, "zone_accessory_orders", valid_zone_ids, sanitize_accessory_order
-    )
+    if not isinstance(raw, dict) or not isinstance(
+        raw_orders := raw.get("zone_accessory_orders"), dict
+    ):
+        return {}
+    parsed: dict[str, list[str]] = {}
+    for zone_id, value in raw_orders.items():
+        if len(parsed) >= MAX_LAYOUTS:
+            break
+        if not isinstance(zone_id, str) or zone_id not in valid_zone_ids:
+            continue
+        if cleaned := sanitize_accessory_order(value):
+            parsed[zone_id] = cleaned
+    return parsed
 
 
 def sanitize_scene_layout(
@@ -129,7 +122,7 @@ def sanitize_scene_layout(
             for item in raw_order
             if isinstance(item, str) and item and (valid_keys is None or item in valid_keys)
         )
-    )
+    )[:MAX_SCENE_IDS]
     return {"order": order}
 
 
@@ -197,6 +190,10 @@ def normalize_scene_images_path(value: object) -> str | None:
     raw = value.strip()
     if not raw:
         return None
+    if len(raw) > MAX_SCENE_IMAGES_PATH_LENGTH:
+        raise ValueError(
+            f"Scene images folder must be at most {MAX_SCENE_IMAGES_PATH_LENGTH} characters"
+        )
     if (
         "\\" in raw
         or "\x00" in raw

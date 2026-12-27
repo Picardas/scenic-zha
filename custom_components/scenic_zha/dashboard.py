@@ -71,6 +71,7 @@ from .dashboard_store import (
     is_routine_entity_id,
     sanitize_scene_layout,
 )
+from .library import builtin_settings_map
 from .models import (
     DEFAULT_SMART_TRANSITION,
     EFFECT_KEYS,
@@ -108,9 +109,11 @@ from .protocol import (
 )
 from .routines import (
     RoomTarget,
+    collect_labelled_plugs,
     collect_room_automations,
     collect_switches,
     display_name,
+    format_entity_list_label,
     scene_users,
 )
 from .smart_scenes import ALLOWED_SMART_SLOT_KINDS
@@ -135,6 +138,7 @@ URL = f"/{DOMAIN}/scenic-zha.js"
 LOADER = FRONTEND / "scenic-zha-loader.js"
 LOADER_URL = f"/{DOMAIN}/scenic-zha-loader.js"
 DATA_URL: HassKey[str] = HassKey(f"{DOMAIN}_dashboard_url")
+DATA_SUBSCRIBE_CACHE: HassKey[_SubscribeCache] = HassKey(f"{DOMAIN}_subscribe_cache")
 _DASHBOARD_STRATEGY = "custom:scenic-zha"
 
 _HASH_LENGTH = 8
@@ -191,24 +195,28 @@ _KIND_DEFAULT_ICONS: dict[SceneKind, str] = {
     SceneKind.PALETTE: "mdi:palette",
 }
 
+_ZONE_ID_SCHEMA = probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH))
+_SCENE_ID_SCHEMA = probatio.All(str, probatio.Length(1, _MAX_SCENE_ID_LENGTH))
+_NAME_SCHEMA = probatio.All(str, probatio.Length(1, MAX_NAME_LENGTH))
+
 SCENE_IDS = probatio.All(
     list,
     probatio.Length(max=MAX_SCENE_IDS),
-    [probatio.All(str, probatio.Length(1, _MAX_SCENE_ID_LENGTH))],
+    [_SCENE_ID_SCHEMA],
 )
 SCENE_LAYOUT = {
     probatio.Required("order"): SCENE_IDS,
 }
 
 
-def _strict_json_int(value: Any) -> int:  # noqa: ANN401
+def _strict_json_int(value: object) -> int:
     """Validate an integer while rejecting booleans."""
     if isinstance(value, bool) or not isinstance(value, int):
         raise probatio.Invalid("Expected an integer")
     return value
 
 
-def _validate_xy(value: Any) -> tuple[float, float]:  # noqa: ANN401
+def _validate_xy(value: object) -> tuple[float, float]:
     """Validate CIE xy as a 2-item list of finite numbers in `[0.0, 1.0]`, rejecting booleans."""
     if (
         not isinstance(value, list)
@@ -225,7 +233,7 @@ def _validate_xy(value: Any) -> tuple[float, float]:  # noqa: ANN401
     return (float(value[0]), float(value[1]))
 
 
-def _validate_speed(value: Any) -> float:  # noqa: ANN401
+def _validate_speed(value: object) -> float:
     """Validate a finite speed float in `[0.0, 1.0]`, rejecting booleans."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise probatio.Invalid("speed must be a finite number between 0.0 and 1.0")
@@ -235,16 +243,23 @@ def _validate_speed(value: Any) -> float:  # noqa: ANN401
     return speed
 
 
+_BRIGHTNESS_SCHEMA = probatio.All(
+    _strict_json_int, probatio.Range(_MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT)
+)
+_KELVIN_SCHEMA = probatio.All(_strict_json_int, probatio.Range(_MIN_KELVIN, _MAX_KELVIN))
 _RGB_SCHEMA = probatio.All(
     list,
     probatio.Length(_RGB_LEN, _RGB_LEN),
     [probatio.All(_strict_json_int, probatio.Range(0, _MAX_RGB))],
 )
+_EFFECT_COLOR_FIELDS: dict[str | probatio.Marker, Any] = {
+    probatio.Optional("xy"): _validate_xy,
+    probatio.Optional("rgb"): _RGB_SCHEMA,
+    probatio.Optional("kelvin"): _KELVIN_SCHEMA,
+}
 _COLOR_STOP_SCHEMA = {
     probatio.Required("rgb"): _RGB_SCHEMA,
-    probatio.Required("brightness"): probatio.All(
-        _strict_json_int, probatio.Range(_MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT)
-    ),
+    probatio.Required("brightness"): _BRIGHTNESS_SCHEMA,
     probatio.Optional("xy"): _validate_xy,
 }
 _PALETTE_COLORS_SCHEMA = probatio.All(
@@ -255,17 +270,13 @@ _PALETTE_COLORS_SCHEMA = probatio.All(
 _COLOR_TEMPERATURE_SCHEMA = probatio.Any(
     None,
     {
-        probatio.Required("kelvin"): probatio.All(
-            _strict_json_int, probatio.Range(_MIN_KELVIN, _MAX_KELVIN)
-        ),
-        probatio.Required("brightness"): probatio.All(
-            _strict_json_int, probatio.Range(_MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT)
-        ),
+        probatio.Required("kelvin"): _KELVIN_SCHEMA,
+        probatio.Required("brightness"): _BRIGHTNESS_SCHEMA,
     },
 )
 _SMART_SLOT_SCHEMA = {
     probatio.Required("kind"): probatio.In([kind.value for kind in TimeSlotKind]),
-    probatio.Required("scene_key"): probatio.All(str, probatio.Length(1, _MAX_SCENE_ID_LENGTH)),
+    probatio.Required("scene_key"): _SCENE_ID_SCHEMA,
     probatio.Optional("hour"): probatio.All(_strict_json_int, probatio.Range(0, _MAX_HOUR)),
     probatio.Optional("minute"): probatio.All(_strict_json_int, probatio.Range(0, _MAX_MINUTE)),
     probatio.Optional("offset_minutes"): probatio.All(
@@ -411,7 +422,7 @@ def websocket_config(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/library",
-        probatio.Optional("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
+        probatio.Optional("zone_id"): _ZONE_ID_SCHEMA,
     }
 )
 @_with_manager
@@ -450,6 +461,8 @@ class _SubscribeCache:
         self._epoch = 0
         self._key: tuple[int, int] | None = None
         self._manager_ref: weakref.ReferenceType[ScenicZhaManager] | None = None
+        self._last_scene_images_path: str | None = None
+        self._last_scene_images_manager: weakref.ReferenceType[ScenicZhaManager] | None = None
         self._payloads: dict[bool, dict[str, Any]] = {}
         self._unsubs: list[CALLBACK_TYPE] = [
             async_dispatcher_connect(hass, SIGNAL_DASHBOARD_UPDATED, self.invalidate),
@@ -486,6 +499,27 @@ class _SubscribeCache:
         self._count += 1
 
     @callback
+    def sync_scene_images_path(self, manager: ScenicZhaManager) -> None:
+        """Record the initial `scene_images_path` once when the first subscriber attaches."""
+        if self._last_scene_images_manager is None:
+            self._last_scene_images_manager = weakref.ref(manager)
+            self._last_scene_images_path = manager.scene_images_path
+
+    @callback
+    def maybe_refresh_scene_images(self, manager: ScenicZhaManager) -> None:
+        """Schedule a scene-images scan only when the manager or configured path changed."""
+        images_path = manager.scene_images_path
+        same_manager = (
+            self._last_scene_images_manager is not None
+            and self._last_scene_images_manager() is manager
+        )
+        if same_manager and images_path == self._last_scene_images_path:
+            return
+        self._last_scene_images_manager = weakref.ref(manager)
+        self._last_scene_images_path = images_path
+        manager.schedule_scene_images_refresh()
+
+    @callback
     def release(self) -> None:
         """Unregister one subscriber and clean up listeners when none remain."""
         self._count -= 1
@@ -495,10 +529,9 @@ class _SubscribeCache:
             self._unsubs.pop()()
         self._payloads.clear()
         self._manager_ref = None
+        self._last_scene_images_manager = None
+        self._last_scene_images_path = None
         self._hass.data.pop(DATA_SUBSCRIBE_CACHE, None)
-
-
-DATA_SUBSCRIBE_CACHE: HassKey[_SubscribeCache] = HassKey(f"{DOMAIN}_subscribe_cache")
 
 
 @callback
@@ -527,6 +560,7 @@ class _DashboardSubscription:
         self._connection = connection
         self._msg_id = msg_id
         self._cache: _SubscribeCache | None = _acquire_subscribe_cache(hass)
+        self._cache.sync_scene_images_path(manager)
         self._last: dict[str, Any] | None = None
         self._bound_zones: tuple[str, ...] = ()
         self._slot_unsubs: list[CALLBACK_TYPE] = []
@@ -568,18 +602,21 @@ class _DashboardSubscription:
 
     @callback
     def _clear_boundary(self) -> None:
+        """Cancel the pending smart-scene slot boundary timer."""
         if self._boundary_unsub is not None:
             self._boundary_unsub()
             self._boundary_unsub = None
 
     @callback
     def _clear_slots(self) -> None:
+        """Detach per-zone smart-scene slot listeners."""
         while self._slot_unsubs:
             self._slot_unsubs.pop()()
         self._bound_zones = ()
 
     @callback
     def _bind_slots(self, manager: ScenicZhaManager) -> None:
+        """Subscribe to smart-scene slot signals for the current zone set."""
         zones = tuple(manager.zones)
         if zones == self._bound_zones:
             return
@@ -594,6 +631,7 @@ class _DashboardSubscription:
 
     @callback
     def _schedule_boundary(self, manager: ScenicZhaManager) -> None:
+        """Schedule a refresh at the next smart-scene slot boundary UTC timestamp."""
         self._clear_boundary()
         if (next_utc := manager.next_smart_slot_boundary()) is not None:
             self._boundary_unsub = async_track_point_in_utc_time(
@@ -602,6 +640,7 @@ class _DashboardSubscription:
 
     @callback
     def _handle_boundary(self, _now: datetime) -> None:
+        """Reschedule the next boundary timer and push updated smart slots."""
         self._boundary_unsub = None
         if (current := _get_loaded_manager(self._hass)) is not None:
             self._schedule_boundary(current)
@@ -622,12 +661,14 @@ class _DashboardSubscription:
 
     @callback
     def _flush(self) -> None:
+        """Send the coalesced subscription payload for the active manager."""
         self._send_handle = None
         if (current := _get_loaded_manager(self._hass)) is not None:
             self.send(current)
 
     @callback
     def _rebind_and_send(self) -> None:
+        """Rebind zone slot listeners and boundary timer, then schedule a send."""
         if (current := _get_loaded_manager(self._hass)) is not None:
             self._bind_slots(current)
             self._schedule_boundary(current)
@@ -635,10 +676,11 @@ class _DashboardSubscription:
 
     @callback
     def _handle_entry_changed(self, _change: ConfigEntryChange, entry: ConfigEntry) -> None:
+        """Refresh scene images when their path changed, invalidate cache, and resend."""
         if entry.domain == DOMAIN and entry.state is ConfigEntryState.LOADED:
-            if (current := _get_loaded_manager(self._hass)) is not None:
-                current.schedule_scene_images_refresh()
             if self._cache is not None:
+                if (current := _get_loaded_manager(self._hass)) is not None:
+                    self._cache.maybe_refresh_scene_images(current)
                 self._cache.invalidate()
             self._rebind_and_send()
 
@@ -707,6 +749,7 @@ class _UiOptionsSubscription:
         self._connection = connection
         self._msg_id = msg_id
         self._closed = False
+        self._gen: int = 0
         self._last: dict[str, Any] | None = None
         self._task: asyncio.Task[None] | None = None
         self._unsub = async_dispatcher_connect(
@@ -715,10 +758,12 @@ class _UiOptionsSubscription:
 
     async def async_send(self, entry: ConfigEntry | None) -> None:
         """Send the current UI options if they changed and the subscription is still open."""
+        self._gen += 1
+        gen = self._gen
         current = asyncio.current_task()
         try:
             payload = await _async_ui_options_payload(self._hass, entry)
-            if self._closed or payload == self._last:
+            if self._closed or self._gen != gen or payload == self._last:
                 return
             self._last = payload
             self._connection.send_message(websocket_api.event_message(self._msg_id, payload))
@@ -728,8 +773,10 @@ class _UiOptionsSubscription:
 
     @callback
     def _handle_entry_changed(self, _change: ConfigEntryChange, entry: ConfigEntry) -> None:
+        """Supersede any in-flight lookup and send updated UI options for this entry."""
         if self._closed or entry.domain != DOMAIN:
             return
+        self._gen += 1
         if self._task is not None and not self._task.done():
             self._task.cancel()
         self._task = self._hass.async_create_task(self.async_send(entry))
@@ -789,7 +836,7 @@ def websocket_claim_dashboard(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/set_scenes",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
+        probatio.Required("zone_id"): _ZONE_ID_SCHEMA,
         probatio.Required("scenes"): SCENE_LAYOUT,
     }
 )
@@ -824,7 +871,7 @@ def websocket_set_scenes(
         probatio.Required("order"): probatio.All(
             list,
             probatio.Length(max=MAX_LAYOUTS),
-            [probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH))],
+            [_ZONE_ID_SCHEMA],
         ),
     }
 )
@@ -844,21 +891,21 @@ def websocket_set_room_order(
     connection.send_result(msg["id"])
 
 
-def _valid_routine_entity_id(value: Any) -> str:  # noqa: ANN401
+def _valid_routine_entity_id(value: object) -> str:
     """Validate an automation or script entity id."""
     if is_routine_entity_id(value):
         return value
     raise probatio.Invalid("Expected an automation or script entity_id")
 
 
-def _valid_accessory_entity_id(value: Any) -> str:  # noqa: ANN401
+def _valid_accessory_entity_id(value: object) -> str:
     """Validate an accessory (automation or switch) entity id."""
     if is_accessory_entity_id(value):
         return value
     raise probatio.Invalid("Expected an automation or switch entity_id")
 
 
-def _order_list_schema(validator: Callable[[Any], str]) -> Any:  # noqa: ANN401
+def _order_list_schema(validator: Callable[[object], str]) -> probatio.All[list[str]]:
     """Return a schema validating an ordered entity id list up to `MAX_AUTOMATION_ORDER`."""
     return probatio.All(list, probatio.Length(max=MAX_AUTOMATION_ORDER), [validator])
 
@@ -903,7 +950,7 @@ def websocket_set_automation_order(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/set_zone_accessory_order",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
+        probatio.Required("zone_id"): _ZONE_ID_SCHEMA,
         probatio.Required("order"): _order_list_schema(_valid_accessory_entity_id),
     }
 )
@@ -934,7 +981,7 @@ def websocket_set_zone_accessory_order(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/set_zone_scenes",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
+        probatio.Required("zone_id"): _ZONE_ID_SCHEMA,
         probatio.Required("scenes"): SCENE_IDS,
     }
 )
@@ -1014,12 +1061,31 @@ def _lamp_scene_target(
     return zone
 
 
+async def _async_send_or_ha_error(
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    action: Coroutine[Any, Any, None],
+    *,
+    not_found_msg: str = "Scene not found",
+    result: dict[str, Any] | None = None,
+) -> None:
+    """Await `action`, mapping `KeyError` and `HomeAssistantError` to websocket errors."""
+    try:
+        await action
+    except KeyError:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, not_found_msg)
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
+    else:
+        connection.send_result(msg["id"], result)
+
+
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/start_lamp_scene",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
-        probatio.Required("entity_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
-        probatio.Required("scene_key"): probatio.All(str, probatio.Length(1, _MAX_SCENE_ID_LENGTH)),
+        probatio.Required("zone_id"): _ZONE_ID_SCHEMA,
+        probatio.Required("entity_id"): _ZONE_ID_SCHEMA,
+        probatio.Required("scene_key"): _SCENE_ID_SCHEMA,
     }
 )
 @websocket_api.async_response
@@ -1033,23 +1099,20 @@ async def websocket_start_lamp_scene(
     """Start a scene on one light of a room as its Own Scene."""
     if (zone := _lamp_scene_target(connection, manager, msg)) is None:
         return
-    try:
-        await manager.async_start_lamp_scene(
+    await _async_send_or_ha_error(
+        connection,
+        msg,
+        manager.async_start_lamp_scene(
             zone.zone_id, msg["entity_id"], msg["scene_key"], context=connection.context(msg)
-        )
-    except KeyError:
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
-    except HomeAssistantError as err:
-        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
-    else:
-        connection.send_result(msg["id"])
+        ),
+    )
 
 
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/set_playing",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
-        probatio.Required("entity_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
+        probatio.Required("zone_id"): _ZONE_ID_SCHEMA,
+        probatio.Required("entity_id"): _ZONE_ID_SCHEMA,
         probatio.Required("playing"): bool,
     }
 )
@@ -1066,13 +1129,13 @@ async def websocket_set_playing(
         return
     try:
         own_zone_id = manager.lamp_scene_zone_id(zone.zone_id, msg["entity_id"])
-        if own_zone_id not in (None, zone.zone_id) and not _may_control_zone(
-            connection, manager, manager.zones[own_zone_id]
-        ):
-            connection.send_error(
-                msg["id"], websocket_api.ERR_UNAUTHORIZED, "You can't control this room"
-            )
-            return
+        if own_zone_id is not None and own_zone_id != zone.zone_id:
+            own_zone = manager.zones.get(own_zone_id)
+            if own_zone is None or not _may_control_zone(connection, manager, own_zone):
+                connection.send_error(
+                    msg["id"], websocket_api.ERR_UNAUTHORIZED, "You can't control this room"
+                )
+                return
         await manager.async_set_playing(
             zone.zone_id,
             msg["playing"],
@@ -1088,18 +1151,12 @@ async def websocket_set_playing(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/set_lamp_effect",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
-        probatio.Required("entity_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
+        probatio.Required("zone_id"): _ZONE_ID_SCHEMA,
+        probatio.Required("entity_id"): _ZONE_ID_SCHEMA,
         probatio.Required("base"): probatio.Any(None, probatio.In(EFFECT_KEYS)),
         probatio.Optional("speed"): _validate_speed,
-        probatio.Optional("brightness"): probatio.All(
-            _strict_json_int, probatio.Range(_MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT)
-        ),
-        probatio.Optional("xy"): _validate_xy,
-        probatio.Optional("rgb"): _RGB_SCHEMA,
-        probatio.Optional("kelvin"): probatio.All(
-            _strict_json_int, probatio.Range(_MIN_KELVIN, _MAX_KELVIN)
-        ),
+        probatio.Optional("brightness"): _BRIGHTNESS_SCHEMA,
+        **_EFFECT_COLOR_FIELDS,
     }
 )
 @websocket_api.async_response
@@ -1120,8 +1177,10 @@ async def websocket_set_lamp_effect(
             connection.send_error(msg["id"], ERR_INVALID, "Pick one colour or white temperature.")
             return
         xy, mireds = color
-    try:
-        await manager.async_set_lamp_effect(
+    await _async_send_or_ha_error(
+        connection,
+        msg,
+        manager.async_set_lamp_effect(
             zone.zone_id,
             msg["entity_id"],
             msg["base"],
@@ -1130,13 +1189,9 @@ async def websocket_set_lamp_effect(
             brightness=msg.get("brightness"),
             speed=msg.get("speed"),
             context=connection.context(msg),
-        )
-    except KeyError:
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Effect not found")
-    except HomeAssistantError as err:
-        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
-    else:
-        connection.send_result(msg["id"])
+        ),
+        not_found_msg="Effect not found",
+    )
 
 
 def _xy_matches(a: tuple[float, float], b: tuple[float, float]) -> bool:
@@ -1310,6 +1365,27 @@ def _build_zone_palette_settings(
     )
 
 
+def _standard_ct_override(
+    kelvin: int, default: StandardScene, resolved: StandardScene
+) -> tuple[int | None, tuple[float, float] | None, bool]:
+    """Resolve `(mireds, xy, clear_xy)` overrides for a Kelvin white-temperature choice."""
+    return (
+        _mireds_override(kelvin, default.mireds, resolved.mireds),
+        None,
+        default.xy is not None,
+    )
+
+
+def _standard_xy_override(
+    data: dict[str, Any], default: StandardScene, resolved: StandardScene
+) -> tuple[int | None, tuple[float, float] | None, bool]:
+    """Resolve `(mireds, xy, clear_xy)` overrides for an `xy` or `rgb` colour choice."""
+    xy = _resolve_standard_xy(data, resolved)
+    xy_override = None if (default.xy is not None and _xy_matches(xy, default.xy)) else xy
+    planckian = nearest_planckian_mireds(xy)
+    return (None if planckian == default.mireds else planckian), xy_override, False
+
+
 def _standard_stop_color_overrides(
     stop: dict[str, Any],
     raw_ct: dict[str, Any] | None,
@@ -1326,15 +1402,8 @@ def _standard_stop_color_overrides(
             False,
         )
     if raw_ct is not None:
-        return (
-            _mireds_override(raw_ct["kelvin"], default.mireds, resolved.mireds),
-            None,
-            default.xy is not None,
-        )
-    xy = _resolve_standard_xy(stop, resolved)
-    xy_override = None if (default.xy is not None and _xy_matches(xy, default.xy)) else xy
-    planckian = nearest_planckian_mireds(xy)
-    return (None if planckian == default.mireds else planckian), xy_override, False
+        return _standard_ct_override(raw_ct["kelvin"], default, resolved)
+    return _standard_xy_override(stop, default, resolved)
 
 
 def _resolve_standard_xy(data: dict[str, Any], resolved: StandardScene) -> tuple[float, float]:
@@ -1360,18 +1429,8 @@ def _standard_simple_color_overrides(
             return (existing.mireds, existing.xy, existing.clear_xy), None
         return (None, None, False), None
     if color_keys[0] == "kelvin":
-        return (
-            (
-                _mireds_override(msg["kelvin"], default.mireds, resolved.mireds),
-                None,
-                default.xy is not None,
-            ),
-            None,
-        )
-    xy_val = _resolve_standard_xy(msg, resolved)
-    xy_override = None if (default.xy is not None and _xy_matches(xy_val, default.xy)) else xy_val
-    planckian = nearest_planckian_mireds(xy_val)
-    return (None if planckian == default.mireds else planckian, xy_override, False), None
+        return _standard_ct_override(msg["kelvin"], default, resolved), None
+    return _standard_xy_override(msg, default, resolved), None
 
 
 def _build_zone_standard_settings(
@@ -1533,19 +1592,25 @@ def _build_zone_smart_settings(
             else base.transition
         )
     if "slots" in msg:
-        slots, err = _parse_ws_smart_slots(manager, msg["slots"], transition)
-        if err is not None or slots is None:
-            return None, err or "One of the slots isn't valid."
+        parsed = _parse_ws_smart_slots(manager, msg["slots"], transition)
+        if isinstance(parsed, str):
+            return None, parsed
+        slots = parsed
     else:
         slots = (
             existing.slots if existing is not None and existing.slots is not None else base.slots
         )
         if (err := _validate_smart_slots_rules(slots, transition)) is not None:
             return None, err
+    stored_slots = None if slots == base.slots else slots
+    keep_transition = transition != base.transition or (
+        (stored_slots is not None or not is_global)
+        and smart_schedule_error(slots, DEFAULT_SMART_TRANSITION) is not None
+    )
     return (
         SmartSceneSettings(
-            slots=None if slots == base.slots else slots,
-            transition=None if transition == base.transition else transition,
+            slots=stored_slots,
+            transition=transition if keep_transition else None,
             name=name_override,
         ),
         None,
@@ -1562,28 +1627,27 @@ def _build_zone_scene_settings(
     is_global: bool = False,
 ) -> tuple[BuiltinSceneSettings | None, str | None, str | None]:
     """Dispatch per-kind settings builder; return `(settings, error_code, error_msg)`."""
+    if (target := builtin_settings_map(zone, scene_key, manager.palettes)) is None:
+        return None, websocket_api.ERR_NOT_FOUND, "Scene not found"
+    attr, _ = target
     settings: BuiltinSceneSettings | None
-    if scene_key in SMART_SCENES:
+    if attr == "smart_scenes":
         settings, err = _build_zone_smart_settings(
             manager, zone, scene_key, msg, name_override, is_global=is_global
         )
-    elif scene_key in STANDARD_SCENES:
+    elif attr == "standard_scenes":
         settings, err = _build_zone_standard_settings(
             manager, zone, scene_key, msg, name_override, is_global=is_global
         )
-    elif scene_key in BUILTIN_EFFECT_SCENES:
+    elif attr == "effects":
         settings, err = _build_zone_effect_settings(
             manager, zone, scene_key, msg, name_override, is_global=is_global
         )
-    elif (
-        palette := manager.palettes.get(scene_key)
-    ) is not None and palette.source is PaletteSource.BUILTIN:
+    else:
         settings = _build_zone_palette_settings(
             manager, zone, scene_key, msg, name_override, is_global=is_global
         )
         err = None
-    else:
-        return None, websocket_api.ERR_NOT_FOUND, "Scene not found"
     if err is not None or settings is None:
         return None, ERR_INVALID, err or "Invalid settings"
     return settings, None, None
@@ -1627,22 +1691,22 @@ async def _async_reset_builtin_target(
         )
     ):
         return
-    try:
-        if is_global:
-            await manager.async_reset_builtin_scene(scene_key, context=connection.context(msg))
-        else:
-            await manager.async_reset_zone_scene(
-                zone.zone_id,
-                scene_key,
-                apply=msg["apply"],
-                context=connection.context(msg),
-            )
-    except KeyError:
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
-    except HomeAssistantError as ha_err:
-        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(ha_err))
-    else:
-        connection.send_result(msg["id"], {"scene_key": scene_key})
+    action = (
+        manager.async_reset_builtin_scene(
+            scene_key,
+            zone_id=zone.zone_id,
+            apply=msg["apply"],
+            context=connection.context(msg),
+        )
+        if is_global
+        else manager.async_reset_zone_scene(
+            zone.zone_id,
+            scene_key,
+            apply=msg["apply"],
+            context=connection.context(msg),
+        )
+    )
+    await _async_send_or_ha_error(connection, msg, action, result={"scene_key": scene_key})
 
 
 async def _async_persist_builtin_save(
@@ -1669,50 +1733,39 @@ async def _async_persist_builtin_save(
     if err_code is not None or settings is None:
         connection.send_error(msg["id"], err_code or ERR_INVALID, err_msg or "Invalid settings")
         return
-    try:
-        if is_global:
-            await manager.async_save_builtin_scene(
-                scene_key,
-                settings,
-                zone_id=zone.zone_id,
-                apply=msg["apply"],
-                context=connection.context(msg),
-            )
-        else:
-            await manager.async_save_zone_scene(
-                zone.zone_id,
-                scene_key,
-                settings,
-                apply=msg["apply"],
-                context=connection.context(msg),
-            )
-    except KeyError:
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
-    except HomeAssistantError as ha_err:
-        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(ha_err))
-    else:
-        connection.send_result(msg["id"], {"scene_key": scene_key})
+    action = (
+        manager.async_save_builtin_scene(
+            scene_key,
+            settings,
+            zone_id=zone.zone_id,
+            apply=msg["apply"],
+            context=connection.context(msg),
+        )
+        if is_global
+        else manager.async_save_zone_scene(
+            zone.zone_id,
+            scene_key,
+            settings,
+            apply=msg["apply"],
+            context=connection.context(msg),
+        )
+    )
+    await _async_send_or_ha_error(connection, msg, action, result={"scene_key": scene_key})
 
 
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/save_zone_scene",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
-        probatio.Required("scene_key"): probatio.All(str, probatio.Length(1, _MAX_SCENE_ID_LENGTH)),
+        probatio.Required("zone_id"): _ZONE_ID_SCHEMA,
+        probatio.Required("scene_key"): _SCENE_ID_SCHEMA,
         probatio.Optional("scope", default="zone"): probatio.In(["zone", "global"]),
         probatio.Optional("reset", default=False): bool,
-        probatio.Optional("name"): probatio.All(str, probatio.Length(1, MAX_NAME_LENGTH)),
+        probatio.Optional("name"): _NAME_SCHEMA,
         probatio.Optional("colors"): _PALETTE_COLORS_SCHEMA,
         probatio.Optional("color_temperature"): _COLOR_TEMPERATURE_SCHEMA,
         probatio.Optional("speed"): probatio.Any(None, _validate_speed),
-        probatio.Optional("brightness"): probatio.All(
-            _strict_json_int, probatio.Range(_MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT)
-        ),
-        probatio.Optional("xy"): _validate_xy,
-        probatio.Optional("rgb"): _RGB_SCHEMA,
-        probatio.Optional("kelvin"): probatio.All(
-            _strict_json_int, probatio.Range(_MIN_KELVIN, _MAX_KELVIN)
-        ),
+        probatio.Optional("brightness"): _BRIGHTNESS_SCHEMA,
+        **_EFFECT_COLOR_FIELDS,
         probatio.Optional("slots"): _SMART_SLOTS_SCHEMA,
         probatio.Optional("transition"): probatio.All(
             _strict_json_int, probatio.Range(0, MAX_SMART_TRANSITION)
@@ -1733,7 +1786,7 @@ async def websocket_save_zone_scene(
     if (zone := _zone_or_error(connection, manager, msg)) is None:
         return
     scene_key: str = msg["scene_key"]
-    if not _is_builtin_scene_key(manager, scene_key):
+    if builtin_settings_map(zone, scene_key, manager.palettes) is None:
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
         return
     is_global: bool = msg["scope"] == "global"
@@ -1745,16 +1798,6 @@ async def websocket_save_zone_scene(
     await _async_persist_builtin_save(
         connection, msg, manager, zone, scene_key, is_global=is_global
     )
-
-
-def _is_builtin_scene_key(manager: ScenicZhaManager, scene_key: str) -> bool:
-    """Return whether `scene_key` names a built-in smart, standard, effect or palette scene."""
-    if scene_key in SMART_SCENES or scene_key in STANDARD_SCENES:
-        return True
-    if scene_key in BUILTIN_EFFECT_SCENES:
-        return True
-    palette = manager.palettes.get(scene_key)
-    return palette is not None and palette.source is PaletteSource.BUILTIN
 
 
 def _build_effect_color(
@@ -1887,21 +1930,13 @@ def _validate_save_custom_effect(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/save_custom_effect",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
-        probatio.Optional("effect_key"): probatio.All(
-            str, probatio.Length(1, _MAX_SCENE_ID_LENGTH)
-        ),
+        probatio.Required("zone_id"): _ZONE_ID_SCHEMA,
+        probatio.Optional("effect_key"): _SCENE_ID_SCHEMA,
         probatio.Required("base"): probatio.In(EFFECT_KEYS),
-        probatio.Required("name"): probatio.All(str, probatio.Length(1, MAX_NAME_LENGTH)),
-        probatio.Optional("brightness"): probatio.All(
-            _strict_json_int, probatio.Range(_MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT)
-        ),
+        probatio.Required("name"): _NAME_SCHEMA,
+        probatio.Optional("brightness"): _BRIGHTNESS_SCHEMA,
         probatio.Required("speed"): _validate_speed,
-        probatio.Optional("xy"): _validate_xy,
-        probatio.Optional("rgb"): _RGB_SCHEMA,
-        probatio.Optional("kelvin"): probatio.All(
-            _strict_json_int, probatio.Range(_MIN_KELVIN, _MAX_KELVIN)
-        ),
+        **_EFFECT_COLOR_FIELDS,
         probatio.Optional("add_to_zone", default=False): bool,
     }
 )
@@ -1934,10 +1969,8 @@ async def websocket_save_custom_effect(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/delete_custom_effect",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
-        probatio.Required("effect_key"): probatio.All(
-            str, probatio.Length(1, _MAX_SCENE_ID_LENGTH)
-        ),
+        probatio.Required("zone_id"): _ZONE_ID_SCHEMA,
+        probatio.Required("effect_key"): _SCENE_ID_SCHEMA,
     }
 )
 @websocket_api.require_admin
@@ -1968,11 +2001,9 @@ def websocket_delete_custom_effect(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/save_palette",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
-        probatio.Optional("palette_id"): probatio.All(
-            str, probatio.Length(1, _MAX_SCENE_ID_LENGTH)
-        ),
-        probatio.Required("name"): probatio.All(str, probatio.Length(1, MAX_NAME_LENGTH)),
+        probatio.Required("zone_id"): _ZONE_ID_SCHEMA,
+        probatio.Optional("palette_id"): _SCENE_ID_SCHEMA,
+        probatio.Required("name"): _NAME_SCHEMA,
         probatio.Required("colors"): _PALETTE_COLORS_SCHEMA,
         probatio.Optional("speed"): _validate_speed,
         probatio.Optional("color_temperature"): _COLOR_TEMPERATURE_SCHEMA,
@@ -2028,10 +2059,8 @@ def websocket_save_palette(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/delete_palette",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
-        probatio.Required("palette_id"): probatio.All(
-            str, probatio.Length(1, _MAX_SCENE_ID_LENGTH)
-        ),
+        probatio.Required("zone_id"): _ZONE_ID_SCHEMA,
+        probatio.Required("palette_id"): _SCENE_ID_SCHEMA,
     }
 )
 @websocket_api.require_admin
@@ -2080,17 +2109,17 @@ def _parse_ws_smart_slots(
     manager: ScenicZhaManager,
     raw_slots: list[dict[str, Any]],
     transition: int,
-) -> tuple[tuple[SmartSceneSlot, ...] | None, str | None]:
-    """Validate and convert websocket smart scene slots and transition duration."""
+) -> tuple[SmartSceneSlot, ...] | str:
+    """Validate and convert websocket smart scene slots, returning slots or an error message."""
     parsed: list[SmartSceneSlot] = []
     for raw in raw_slots:
         kind = TimeSlotKind(raw["kind"])
         slot_scene_key: str = raw["scene_key"]
         if manager.resolve_scene_kind(None, slot_scene_key) not in ALLOWED_SMART_SLOT_KINDS:
-            return None, "A 24hr scene can only use static or dynamic scenes."
+            return "A 24hr scene can only use static or dynamic scenes."
         if kind is TimeSlotKind.TIME:
             if "hour" not in raw or "minute" not in raw:
-                return None, "Every timed slot needs a time."
+                return "Every timed slot needs a time."
             parsed.append(
                 SmartSceneSlot(
                     TimeSlotKind.TIME, slot_scene_key, hour=raw["hour"], minute=raw["minute"]
@@ -2102,8 +2131,8 @@ def _parse_ws_smart_slots(
             )
     slots = tuple(parsed)
     if (err := _validate_smart_slots_rules(slots, transition)) is not None:
-        return None, err
-    return slots, None
+        return err
+    return slots
 
 
 def _validate_save_smart_scene(
@@ -2131,10 +2160,9 @@ def _validate_save_smart_scene(
     transition: int = msg.get(
         "transition", existing.transition if existing is not None else DEFAULT_SMART_TRANSITION
     )
-    slots, slot_err = _parse_ws_smart_slots(manager, msg["slots"], transition)
-    if slot_err is not None or slots is None:
-        assert slot_err is not None
-        connection.send_error(msg["id"], ERR_INVALID, slot_err)
+    slots = _parse_ws_smart_slots(manager, msg["slots"], transition)
+    if isinstance(slots, str):
+        connection.send_error(msg["id"], ERR_INVALID, slots)
         return None
     return SmartSceneSchedule(
         key=existing.key if existing is not None else f"smart:{ulid_now()}",
@@ -2147,9 +2175,9 @@ def _validate_save_smart_scene(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/save_smart_scene",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
-        probatio.Optional("scene_key"): probatio.All(str, probatio.Length(1, _MAX_SCENE_ID_LENGTH)),
-        probatio.Required("name"): probatio.All(str, probatio.Length(1, MAX_NAME_LENGTH)),
+        probatio.Required("zone_id"): _ZONE_ID_SCHEMA,
+        probatio.Optional("scene_key"): _SCENE_ID_SCHEMA,
+        probatio.Required("name"): _NAME_SCHEMA,
         probatio.Required("slots"): _SMART_SLOTS_SCHEMA,
         probatio.Optional("transition"): probatio.All(
             _strict_json_int, probatio.Range(0, MAX_SMART_TRANSITION)
@@ -2180,8 +2208,8 @@ async def websocket_save_smart_scene(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/delete_smart_scene",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
-        probatio.Required("scene_key"): probatio.All(str, probatio.Length(1, _MAX_SCENE_ID_LENGTH)),
+        probatio.Required("zone_id"): _ZONE_ID_SCHEMA,
+        probatio.Required("scene_key"): _SCENE_ID_SCHEMA,
     }
 )
 @websocket_api.require_admin
@@ -2238,7 +2266,7 @@ def _register_preview_cleanup(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/preview_palette",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
+        probatio.Required("zone_id"): _ZONE_ID_SCHEMA,
         probatio.Required("colors"): _PALETTE_COLORS_SCHEMA,
         probatio.Optional("color_temperature"): _COLOR_TEMPERATURE_SCHEMA,
     }
@@ -2262,9 +2290,7 @@ async def websocket_preview_palette(
         owner=connection,
         context=connection.context(msg),
     )
-    await _async_run_preview(
-        connection, msg, manager, preview, error_code=websocket_api.ERR_HOME_ASSISTANT_ERROR
-    )
+    await _async_run_preview(connection, msg, manager, preview)
 
 
 async def _async_run_preview(
@@ -2272,8 +2298,6 @@ async def _async_run_preview(
     msg: dict[str, Any],
     manager: ScenicZhaManager,
     preview: Coroutine[Any, Any, None],
-    *,
-    error_code: str,
 ) -> None:
     """Run a preview on `msg['zone_id']`, tied to the connection, and reply."""
     zone_id: str = msg["zone_id"]
@@ -2285,7 +2309,7 @@ async def _async_run_preview(
             # a failed first preview leaves the room as it was
             await manager.async_end_preview(zone_id, restore=True, owner=connection)
             connection.subscriptions.pop(sub_key, None)
-        connection.send_error(msg["id"], error_code, str(err))
+        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
         return
     if sub_key not in connection.subscriptions and manager.has_preview(zone_id, owner=connection):
         await manager.async_end_preview(zone_id, restore=True, owner=connection)
@@ -2295,17 +2319,11 @@ async def _async_run_preview(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/preview_effect",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
+        probatio.Required("zone_id"): _ZONE_ID_SCHEMA,
         probatio.Required("base"): probatio.In(EFFECT_KEYS),
-        probatio.Optional("brightness"): probatio.All(
-            _strict_json_int, probatio.Range(_MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT)
-        ),
+        probatio.Optional("brightness"): _BRIGHTNESS_SCHEMA,
         probatio.Required("speed"): _validate_speed,
-        probatio.Optional("xy"): _validate_xy,
-        probatio.Optional("rgb"): _RGB_SCHEMA,
-        probatio.Optional("kelvin"): probatio.All(
-            _strict_json_int, probatio.Range(_MIN_KELVIN, _MAX_KELVIN)
-        ),
+        **_EFFECT_COLOR_FIELDS,
     }
 )
 @websocket_api.require_admin
@@ -2337,15 +2355,13 @@ async def websocket_preview_effect(
     preview = manager.async_preview_effect(
         zone.zone_id, effect, owner=connection, context=connection.context(msg)
     )
-    await _async_run_preview(
-        connection, msg, manager, preview, error_code=websocket_api.ERR_HOME_ASSISTANT_ERROR
-    )
+    await _async_run_preview(connection, msg, manager, preview)
 
 
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/end_preview",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
+        probatio.Required("zone_id"): _ZONE_ID_SCHEMA,
         probatio.Required("restore"): bool,
     }
 )
@@ -2364,7 +2380,10 @@ async def websocket_end_preview(
     zone_id = zone.zone_id
     connection.subscriptions.pop((DOMAIN, "preview", zone_id), None)
     await manager.async_end_preview(
-        zone_id, restore=msg["restore"], context=connection.context(msg)
+        zone_id,
+        restore=msg["restore"],
+        owner=connection,
+        context=connection.context(msg),
     )
     connection.send_result(msg["id"])
 
@@ -2372,9 +2391,9 @@ async def websocket_end_preview(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/save_captured_scene",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
-        probatio.Optional("scene_key"): probatio.All(str, probatio.Length(1, _MAX_SCENE_ID_LENGTH)),
-        probatio.Required("name"): probatio.All(str, probatio.Length(1, MAX_NAME_LENGTH)),
+        probatio.Required("zone_id"): _ZONE_ID_SCHEMA,
+        probatio.Optional("scene_key"): _SCENE_ID_SCHEMA,
+        probatio.Required("name"): _NAME_SCHEMA,
         probatio.Optional("replace", default=False): bool,
     }
 )
@@ -2422,8 +2441,8 @@ def websocket_save_captured_scene(
 @websocket_api.websocket_command(
     {
         probatio.Required("type"): f"{DOMAIN}/delete_captured_scene",
-        probatio.Required("zone_id"): probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH)),
-        probatio.Required("scene_key"): probatio.All(str, probatio.Length(1, _MAX_SCENE_ID_LENGTH)),
+        probatio.Required("zone_id"): _ZONE_ID_SCHEMA,
+        probatio.Required("scene_key"): _SCENE_ID_SCHEMA,
     }
 )
 @websocket_api.require_admin
@@ -2740,7 +2759,6 @@ def _zone_payload(
     umbrella = bool(inner_zones)
     light_entity_id = info.light_entity_id
     lamps = info.lamps
-    lamp_areas = info.lamp_areas
     entry = entities.async_get(light_entity_id)
     area_id = _resolved_zone_area_id(info, entities, devices)
     area = areas.async_get_area(area_id) if area_id is not None else None
@@ -2749,9 +2767,7 @@ def _zone_payload(
         (
             {
                 "entity_id": lamp.entity_id,
-                "ieee": lamp.ieee,
                 "name": display_name(hass, lamp.entity_id, include_device=True),
-                "area_id": lamp_areas[lamp.entity_id],
                 "kind": lamp.kind.value,
                 "signify": lamp.signify,
                 "hue_effects": lamp.hue_effects,
@@ -2773,7 +2789,6 @@ def _zone_payload(
     ct_min_kelvin, ct_max_kelvin = _zone_ct_bounds(lamps)
     return {
         "zone_id": zone.zone_id,
-        "unique_id": zone.unique_id,
         "is_group": zone.group_id is not None,
         "umbrella": umbrella,
         "name": display_name(hass, light_entity_id, include_device=True),
@@ -2790,7 +2805,6 @@ def _zone_payload(
         "has_color": any(lamp.kind in (LampKind.DYNAMIC, LampKind.COLOR) for lamp in lamps)
         if lamps
         else True,
-        "has_dynamic": any(lamp.kind is LampKind.DYNAMIC for lamp in lamps),
         "has_signify": any(lamp.signify for lamp in lamps),
         "ct_min_kelvin": ct_min_kelvin,
         "ct_max_kelvin": ct_max_kelvin,
@@ -2861,13 +2875,22 @@ def _room_targets(
 
 
 @callback
-def _current_room_automation_ids(manager: ScenicZhaManager) -> list[str]:
-    """Return all currently matched room automations in default usefulness order."""
+def _room_automation_context(
+    manager: ScenicZhaManager,
+) -> tuple[er.EntityRegistry, list[_ResolvedZone], dict[str, list[ZoneConfig]], list[RoomTarget]]:
+    """Resolve registries, zones, umbrellas, and room targets for automation matching."""
     entities = er.async_get(manager.hass)
     devices = dr.async_get(manager.hass)
     resolved = _resolve_zones(manager, entities, devices)
     umbrellas = _umbrella_zones(resolved)
     targets = _room_targets(manager, resolved, umbrellas, entities, devices)
+    return entities, resolved, umbrellas, targets
+
+
+@callback
+def _current_room_automation_ids(manager: ScenicZhaManager) -> list[str]:
+    """Return all currently matched room automations in default usefulness order."""
+    _entities, _resolved, _umbrellas, targets = _room_automation_context(manager)
     switch_ids = {sw.entity_id for sw in collect_switches(manager.hass, manager)}
     return [
         item.entity_id
@@ -2916,34 +2939,8 @@ def _room_automations_payload(
 @callback
 def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str, Any]:
     """Assemble the live event payload for `scenic_zha/subscribe`."""
-    layouts: dict[str, dict[str, list[str]]] = {}
-    for zone_id, layout in manager.dashboard_layouts.items():
-        if (zone := manager.zones.get(zone_id)) is None:
-            continue
-        valid_keys = {scene.key for scene in manager.zone_ordered_scenes(zone)}
-        if (cleaned := sanitize_scene_layout(layout, valid_keys)) is not None:
-            layouts[zone_id] = cleaned
-
-    smart_slots: dict[str, dict[str, dict[str, Any]]] = {}
-    for zone_id, zone in manager.zones.items():
-        zone_slots: dict[str, dict[str, Any]] = {}
-        for smart_key in zone.smart_scenes:
-            if smart_key not in SMART_SCENES and smart_key not in manager.custom_smart_scenes:
-                continue
-            slot_key, slot_label = manager.smart_scene_current_slot(zone, smart_key)
-            rgb_colors, _ = _smart_slot_swatch(manager, zone, slot_key, zone_settings=True)
-            zone_slots[smart_key] = {
-                "slot_key": slot_key,
-                "slot_label": slot_label,
-                "rgb_colors": rgb_colors,
-            }
-        if zone_slots:
-            smart_slots[zone_id] = zone_slots
-
-    entities = er.async_get(manager.hass)
-    devices = dr.async_get(manager.hass)
+    entities, resolved, umbrellas, targets = _room_automation_context(manager)
     # the rooms _build_config shows, so the card sees the same room ids
-    resolved = _resolve_zones(manager, entities, devices)
     zone_scenes = {
         info.zone.zone_id: [
             _scene_payload(manager, info.zone, scene, entities)
@@ -2952,7 +2949,28 @@ def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str
         for info in resolved
     }
 
-    umbrellas = _umbrella_zones(resolved)
+    layouts: dict[str, dict[str, list[str]]] = {}
+    for zone_id, layout in manager.dashboard_layouts.items():
+        if (scenes := zone_scenes.get(zone_id)) is None:
+            continue
+        valid_keys = {scene["key"] for scene in scenes}
+        if (cleaned := sanitize_scene_layout(layout, valid_keys)) is not None:
+            layouts[zone_id] = cleaned
+
+    smart_slots: dict[str, dict[str, dict[str, Any]]] = {}
+    for zone_id, scenes in zone_scenes.items():
+        zone_slots = {
+            scene["key"]: {
+                "slot_key": scene["slot_key"],
+                "slot_label": scene["slot_label"],
+                "rgb_colors": scene["rgb_colors"],
+            }
+            for scene in scenes
+            if scene["kind"] == SceneKind.SMART.value
+        }
+        if zone_slots:
+            smart_slots[zone_id] = zone_slots
+
     stored_order = [zone_id for zone_id in manager.room_order if zone_id in zone_scenes]
     room_order = list(
         dict.fromkeys(
@@ -2996,13 +3014,17 @@ def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str
             entry["config_id"] = _automation_config_id(manager.hass, entities, switch.entity_id)
         switches.append(entry)
 
-    targets = _room_targets(manager, resolved, umbrellas, entities, devices)
     room_automations = _room_automations_payload(
         manager,
         entities,
         targets,
         switch_ids={sw["entity_id"] for sw in switches},
         is_admin=is_admin,
+    )
+    labelled_plugs = collect_labelled_plugs(
+        manager.hass,
+        label_id=manager.automations_label,
+        targets=targets,
     )
 
     return {
@@ -3015,6 +3037,7 @@ def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str
         "lamp_effects": _lamp_effects_payload(manager),
         "room_automations": room_automations,
         "switches": switches,
+        "labelled_plugs": labelled_plugs,
         "automation_order": list(manager.automation_order),
         "zone_accessory_orders": {
             zone_id: list(order)
@@ -3026,12 +3049,7 @@ def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str
 
 def _format_off_label(hass: HomeAssistant, entity_ids: Sequence[str]) -> str:
     """Format one or more turn-off target entity IDs for the switch panel."""
-    names = [display_name(hass, eid, include_device=True) for eid in entity_ids[:2]]
-    if (extra := len(entity_ids) - 1) <= 0:
-        return names[0]
-    if extra == 1:
-        return f"{names[0]}, {names[1]}"
-    return f"{names[0]} +{extra} more"
+    return format_entity_list_label(hass, entity_ids)
 
 
 def _switch_scene_entry(
@@ -3045,7 +3063,7 @@ def _switch_scene_entry(
         entry: dict[str, Any] = {
             "zone_id": scene[0],
             "key": scene[1],
-            "name": manager.scene_label(manager.zones.get(scene[0]), scene[1]),
+            "name": manager.scene_label(manager.zones.get(scene[0]), scene[1]) or scene[1],
         }
         if off_label is not None:
             entry["off"] = off_label

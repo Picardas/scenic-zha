@@ -19,9 +19,9 @@ import re
 import sys
 import tempfile
 import time
-from typing import IO, Final, override
+from typing import IO, Final, TypedDict, override
 from urllib.error import HTTPError
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlparse, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent
@@ -58,6 +58,7 @@ WEBP_QUALITY: Final[int] = 80
 WEBP_METHOD: Final[int] = 6
 UNSPLASH_DELAY_SECONDS: Final[float] = 1.2
 DEFAULT_TIMEOUT_SECONDS: Final[float] = 30.0
+MAX_DOWNLOAD_BYTES: Final[int] = 25 * 1024 * 1024
 
 SCENE_IMAGE_EXTENSIONS: Final[tuple[str, ...]] = (".webp", ".avif", ".jpg", ".jpeg", ".png")
 CONVERT_BASE_EXTENSIONS: Final[frozenset[str]] = frozenset(SCENE_IMAGE_EXTENSIONS)
@@ -90,6 +91,22 @@ class _ExtraTarget:
 
     plan: SourcePlan
     metadata: dict[str, str]
+
+
+class StatusReport(TypedDict):
+    """Structured status report returned by `compute_status`."""
+
+    total_palettes: int
+    with_image_source: int
+    without_image_source: int
+    present: list[str]
+    present_count: int
+    missing: list[str]
+    missing_count: int
+    present_sourced: list[str]
+    missing_sourced: list[str]
+    extra: list[str]
+    files: dict[str, str]
 
 
 def validate_https_url(url: str) -> str:
@@ -179,16 +196,6 @@ def plan_source(source_url: str) -> SourcePlan:
     raise ValueError(f"Unsupported scene image host {host!r} in {source_url!r}")
 
 
-def resolve_source_urls(source_url: str) -> list[str]:
-    """Return ordered candidate HTTPS URLs (or Flickr oEmbed HTTPS URL) for `source_url`."""
-    plan = plan_source(source_url)
-    if plan.candidate_urls:
-        return list(plan.candidate_urls)
-    if plan.oembed_url is not None:
-        return [plan.oembed_url]
-    return []
-
-
 def load_palette_sources(
     palettes_path: Path = DEFAULT_PALETTES_PATH,
 ) -> tuple[list[str], dict[str, str]]:
@@ -225,12 +232,26 @@ def _match_image_entry(entry: Path) -> tuple[str, tuple[int, bool, str], str] | 
     return (stem_key, (rank, entry.name != entry.name.lower(), entry.name), entry.name)
 
 
+def _is_within_root(entry: Path, root: Path) -> bool:
+    """Return whether `entry` resolves inside `root` without raising on broken symlinks."""
+    try:
+        return entry.resolve().is_relative_to(root)
+    except OSError:
+        return False
+
+
 def _scan_image_files(image_dir: Path) -> dict[str, str]:
     """Scan `image_dir` for valid `<scene_key>.<ext>` tiles ranked by preferred extension."""
     if not image_dir.is_dir():
         return {}
+    try:
+        root = image_dir.resolve()
+    except OSError:
+        return {}
     best: dict[str, tuple[tuple[int, bool, str], str]] = {}
     for entry in image_dir.iterdir():
+        if not _is_within_root(entry, root):
+            continue
         matched = _match_image_entry(entry)
         if matched is None:
             continue
@@ -244,7 +265,7 @@ def compute_status(
     all_ids: list[str],
     sourced: dict[str, str],
     image_dir: Path | None = None,
-) -> dict[str, object]:
+) -> StatusReport:
     """Compute palette source counts and optional directory tile coverage."""
     sourced_ids = [pid for pid in all_ids if pid in sourced]
     found_files = _scan_image_files(image_dir) if image_dir is not None else {}
@@ -269,6 +290,24 @@ def compute_status(
     }
 
 
+def _write_bytes_atomic(dst_path: Path, payload: bytes) -> None:
+    """Write `payload` to `dst_path` atomically via a temp file in the target directory."""
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{dst_path.name}.",
+        suffix=".tmp",
+        dir=dst_path.parent,
+    )
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        tmp_path.write_bytes(payload)
+        tmp_path.replace(dst_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def encode_webp_tile(src_path_or_bytes: Path | bytes, dst_path: Path) -> None:
     """Center-crop `src_path_or_bytes` to 512x320 (16:10), strip metadata, and write WebP."""
     from PIL import Image, ImageOps  # noqa: PLC0415
@@ -291,22 +330,7 @@ def encode_webp_tile(src_path_or_bytes: Path | bytes, dst_path: Path) -> None:
 
     buf = io.BytesIO()
     clean.save(buf, format="WEBP", quality=WEBP_QUALITY, method=WEBP_METHOD)
-    payload = buf.getvalue()
-
-    dst_path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{dst_path.name}.",
-        suffix=".tmp",
-        dir=dst_path.parent,
-    )
-    os.close(fd)
-    tmp_path = Path(tmp_name)
-    try:
-        tmp_path.write_bytes(payload)
-        tmp_path.replace(dst_path)
-    except BaseException:
-        tmp_path.unlink(missing_ok=True)
-        raise
+    _write_bytes_atomic(dst_path, buf.getvalue())
 
 
 class _HttpsRedirectHandler(HTTPRedirectHandler):
@@ -334,7 +358,11 @@ def _https_get_bytes(url: str, *, timeout: float) -> bytes:
         final_url = resp.geturl()
         if isinstance(final_url, str) and final_url:
             validate_https_url(final_url)
-        data: bytes = resp.read()
+        data: bytes = resp.read(MAX_DOWNLOAD_BYTES + 1)
+    if len(data) > MAX_DOWNLOAD_BYTES:
+        raise ValueError(
+            f"Response from {url!r} exceeds maximum size of {MAX_DOWNLOAD_BYTES} bytes"
+        )
     return data
 
 
@@ -375,6 +403,10 @@ def _download_flickr_plan(
     raw_image_url = info.get("url")
     if not isinstance(raw_image_url, str) or not raw_image_url:
         raise ValueError(f"Flickr oEmbed missing image URL for {scene_key}")
+    validate_https_url(raw_image_url)
+    image_host = (urlsplit(raw_image_url).hostname or "").lower()
+    if image_host != "staticflickr.com" and not image_host.endswith(".staticflickr.com"):
+        raise ValueError(f"Unexpected Flickr image host {image_host!r} for {scene_key}")
     data = _https_get_bytes(raw_image_url, timeout=timeout)
     meta = _flickr_meta_from_oembed(scene_key, plan.source_url, raw_image_url, info)
     meta.update(target.metadata)
@@ -511,12 +543,12 @@ def _save_attribution(
     attribution_path: Path | None,
     attribution: Mapping[str, Mapping[str, str]],
 ) -> None:
-    """Write sorted attribution JSON when `attribution_path` is provided."""
+    """Write sorted attribution JSON atomically when `attribution_path` is provided."""
     if attribution_path is None:
         return
-    attribution_path.parent.mkdir(parents=True, exist_ok=True)
     ordered = {key: dict(val) for key, val in sorted(attribution.items())}
-    attribution_path.write_text(json.dumps(ordered, indent=2) + "\n", encoding="utf-8")
+    payload = (json.dumps(ordered, indent=2) + "\n").encode("utf-8")
+    _write_bytes_atomic(attribution_path, payload)
 
 
 def _fetch_one_tile(
@@ -601,10 +633,15 @@ def _register_optional_heif() -> frozenset[str]:
 
 def _iter_source_images(input_dir: Path, supported_exts: frozenset[str]) -> list[Path]:
     """Return sorted non-hidden files in `input_dir` matching `supported_exts`."""
+    try:
+        root = input_dir.resolve()
+    except OSError:
+        return []
     return [
         entry
         for entry in sorted(input_dir.iterdir(), key=lambda p: p.name)
         if not entry.name.startswith(".")
+        and _is_within_root(entry, root)
         and entry.is_file()
         and entry.suffix.lower() in supported_exts
     ]
@@ -675,22 +712,17 @@ def _run_status(args: argparse.Namespace) -> int:
         missing = report["missing"]
         present_sourced = report["present_sourced"]
         extra = report["extra"]
-        assert isinstance(files, dict)
-        assert isinstance(present, list)
-        assert isinstance(missing, list)
-        assert isinstance(present_sourced, list)
-        assert isinstance(extra, list)
         print(f"Directory: {image_dir}")
         print(
             f"Coverage: {len(present)}/{total} dynamic palettes "
             f"({len(present_sourced)}/{with_src} with image_source)"
         )
-        present_names = [str(files[pid]) for pid in present]
+        present_names = [files[pid] for pid in present]
         missing_names = [f"{pid}.webp" for pid in missing]
         print(f"Present ({len(present_names)}): {', '.join(present_names) or 'none'}")
         print(f"Missing ({len(missing_names)}): {', '.join(missing_names) or 'none'}")
         if extra:
-            extra_names = [str(files[key]) for key in extra]
+            extra_names = [files[key] for key in extra]
             print(f"Extra tiles ({len(extra_names)}): {', '.join(extra_names)}")
     return 0
 

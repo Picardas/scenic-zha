@@ -23,6 +23,7 @@
 // order are shared across dashboards via websocket (`scenic_zha/subscribe`).
 
 (() => {
+  "use strict";
   const DOMAIN = "scenic_zha";
   const STRATEGY = "custom:scenic-zha";
   // How long a tap or drag shows optimistically before the lights report it.
@@ -50,9 +51,16 @@
 
   // How a light's colour shows on its icon, its slider, and its scene's tile:
   // the RGB colour the bulb reports, with pale colours boosted to at least 40%
-  // saturation so they read clearly, and near-whites softened to light grey.
+  // saturation so they read clearly, and near-whites tinted by temperature
+  // (icy blue for cool whites, creamy for warmer ones).
   // Lights with no colour show as amber, Home Assistant's colour for on.
   const AMBER = [255, 193, 7];
+
+  function cleanRgb(c) {
+    if (!Array.isArray(c) || c.length < 3) return null;
+    const out = [0, 1, 2].map((i) => Number(c[i]));
+    return out.every(Number.isFinite) ? out.map((n) => Math.max(0, Math.min(255, Math.round(n)))) : null;
+  }
 
   function rgbToHsv(rgb) {
     const [r, g, b] = rgb;
@@ -71,6 +79,10 @@
     return [channel(5), channel(3), channel(1)];
   }
 
+  /**
+   * Returns a display-safe RGB triple for UI badges, sliders, and tiles.
+   * Tints near-whites by temperature, boosts pale hues, and spreads oranges smoothly.
+   */
   function shownColour(rgb) {
     if (!Array.isArray(rgb)) return AMBER;
     const [h, rawS, rawV] = rgbToHsv(rgb);
@@ -121,8 +133,9 @@
   function distinctShownColours(rgbs, max = 4, differ = coloursDiffer) {
     const out = [];
     for (const raw of rgbs || []) {
-      if (!Array.isArray(raw) || raw.length < 3) continue;
-      const shown = shownColour(raw);
+      const rgb = cleanRgb(raw);
+      if (!rgb) continue;
+      const shown = shownColour(rgb);
       if (out.every((prev) => differ(shown, prev))) {
         out.push(shown);
         if (out.length >= max) break;
@@ -146,7 +159,7 @@
 
   function rawEffectChip(scene) {
     const rgbs = Array.isArray(scene?.rgb_colors)
-      ? scene.rgb_colors.filter((c) => Array.isArray(c) && c.length >= 3)
+      ? scene.rgb_colors.map(cleanRgb).filter(Boolean)
       : [];
     if (rgbs.length) return rgbs[0];
     const ct = colorTempFromScene(scene);
@@ -188,6 +201,10 @@
     return entityState?.state === "on" ? [entityState] : [];
   }
 
+  /**
+   * Computes the primary RGB badge colour and optional slider gradient stops
+   * for a room or lamp header bar from its active scene or live member states.
+   */
   function barColourState(scene, zoneId, entityState, onMembers) {
     if (scene?.kind === "effect") {
       const { chip, stops } = effectStops(scene);
@@ -200,7 +217,7 @@
       const slotKey = scene.kind === "smart" ? (slot?.slot_key ?? scene.slot_key) : null;
       const isCapturedSlot = typeof slotKey === "string" && slotKey.startsWith("captured:");
       const raw = slot?.rgb_colors?.length ? slot.rgb_colors : scene.rgb_colors;
-      const validRaw = Array.isArray(raw) ? raw.filter((c) => Array.isArray(c) && c.length >= 3) : [];
+      const validRaw = Array.isArray(raw) ? raw.map(cleanRgb).filter(Boolean) : [];
       const stops = distinctShownColours(validRaw, 4, isCapturedSlot ? coloursDiffer : paletteColoursDiffer);
       if (stops.length >= 2) return { rgb: stops[0], gradient: stops };
       if (!isCapturedSlot && validRaw.length >= 2 && stops.length) return { rgb: stops[0], gradient: [] };
@@ -273,11 +290,15 @@
     const list = Array.isArray(scene?.brightness) ? scene.brightness.filter(Number.isFinite) : [];
     return list.length ? list.reduce((a, b) => a + b, 0) / list.length : null;
   };
+  /**
+   * Builds CSS custom properties (`--tint`, `--wash`, `--c0`, `--swatch`, `--ink`)
+   * for a scene card or header tint from sanitized RGB colour stops.
+   */
   function sceneLook(rgbs, { raw = false, bri = null } = {}) {
-    const valid = Array.isArray(rgbs) ? rgbs.filter((c) => Array.isArray(c) && c.length >= 3) : [];
+    const valid = Array.isArray(rgbs) ? rgbs.map(cleanRgb).filter(Boolean) : [];
     const colours = raw
-      ? (valid.length ? valid.map((c) => [...c]) : [AMBER])
-      : (rgbs?.length ? rgbs : [null]).map(shownColour);
+      ? (valid.length ? valid : [AMBER])
+      : (rgbs?.length ? rgbs.map((c) => shownColour(cleanRgb(c))) : [AMBER]);
     const shown = raw ? colours : sceneContrast(colours, bri);
     colours.splice(0, colours.length, ...shown);
     if (colours.length === 1) colours.push(colours[0]);
@@ -432,6 +453,17 @@
     };
   }
 
+  function mergeZonePlugs(zonePlugs, labelledPlugs) {
+    const seen = new Set();
+    const out = [];
+    for (const plug of [...(zonePlugs ?? []), ...(labelledPlugs ?? [])]) {
+      if (!plug?.entity_id || seen.has(plug.entity_id)) continue;
+      seen.add(plug.entity_id);
+      out.push(plug);
+    }
+    return out;
+  }
+
   // The light bar config for a room's header: its light, and its lamps when it has several.
   function zoneHead(zone, display, allZones = lastSetup?.zones) {
     const lamps = Array.isArray(zone.lamps) ? zone.lamps : [];
@@ -534,7 +566,7 @@
 
   // Shared circular icon badge: tactile toggle for lights, rooms, plugs, and Light Picker,
   // or decorative status badge for automation rows and routine sheets.
-  const ICON_BADGE_CSS = `
+  const BADGE_BASE_CSS = `
     .badge { position: relative; width: var(--badge, 40px); height: var(--badge, 40px); border-radius: 50%; flex: none;
              display: grid; place-items: center; --mdc-icon-size: var(--badge-ic, 22px);
              border: 0; padding: 0; margin: 0; font: inherit;
@@ -543,6 +575,10 @@
              box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14), inset 0 0 0 1px color-mix(in srgb, var(--primary-text-color) 12%, transparent);
              -webkit-tap-highlight-color: transparent;
              transition: translate 80ms, scale 80ms, box-shadow 140ms, background 180ms, color 180ms; }
+    @media (prefers-reduced-motion: reduce) { .badge { transition: none !important; } }`;
+
+  const ICON_BADGE_CSS = `
+    ${BADGE_BASE_CSS}
     /* Ensures a >= 44 px tap target even on 40 px icon buttons. */
     button.badge { cursor: pointer; }
     button.badge::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
@@ -559,8 +595,7 @@
       background: color-mix(in srgb, var(--primary-color) 18%, var(--tt-card));
       color: var(--primary-color);
       box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--primary-color) 35%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--primary-color) 32%, transparent);
-    }
-    @media (prefers-reduced-motion: reduce) { .badge { transition: none !important; } }`;
+    }`;
 
   // Shared circular play button for script rows and the routine sheet header.
   const RUN_BTN_CSS = `
@@ -739,6 +774,15 @@
     input[type="range"]:focus { outline: none; }
     input[type="range"]:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }`;
 
+  const THIN_SLIDER_CSS = `
+    input[type="range"]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; }
+    input[type="range"]::-moz-range-track { height: 8px; border-radius: 4px; }
+    input[type="range"]::-moz-range-progress { height: 8px; border-radius: 4px; }
+    input[type="range"]::-webkit-slider-thumb { width: var(--thumb-sz, 22px); height: var(--thumb-sz, 22px); margin-top: var(--thumb-mt, -7px); border-radius: 50%;
+      background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, var(--thumb-shadow-def, 0 1px 5px rgba(0, 0, 0, 0.35))); }
+    input[type="range"]::-moz-range-thumb { width: var(--thumb-sz, 22px); height: var(--thumb-sz, 22px); border: none; border-radius: 50%;
+      background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, var(--thumb-shadow-def, 0 1px 5px rgba(0, 0, 0, 0.35))); }`;
+
   const lightBars = new Set();
 
   // The tile last tapped per zone_id, shown optimistically until the select
@@ -779,9 +823,11 @@
     return Math.max(minBri, Math.min(255, Math.round((clamped * 255) / 100)));
   }
 
-  // Scales each dimmable lamp in `entries` (`{ id, baseBri, minBri }`) proportionally
-  // so the group mean reaches `targetPct` using water-filling around 255 caps and
-  // per-lamp collars.
+  /**
+   * Scales each dimmable lamp in `entries` (`{ id, baseBri, minBri }`) proportionally
+   * so the group mean reaches `targetPct`, using water-filling around 255 caps and
+   * per-lamp minimum collars.
+   */
   function scaleBrightnessProportional(entries, targetPct) {
     const out = new Map();
     if (!entries.length) return out;
@@ -894,7 +940,6 @@
         <style>
           ${TACTILE_CSS}
           ${ICON_BADGE_CSS}
-          ${FOCUS_CSS}
           ${SLIDER_CSS}
           :host { display: block; --light-rgb: ${AMBER}; --bar-h: 34px; --bar-r: 4px; }
           .hd { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
@@ -916,13 +961,7 @@
                   color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
           .hd:not(.on) input[type="range"] { --fill: 150, 150, 150; --thumb: transparent; --thumb-shadow: none; }
           input[type="range"] { display: block; width: 100%; margin-top: 6px; }
-          input[type="range"]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; }
-          input[type="range"]::-moz-range-track { height: 8px; border-radius: 4px; }
-          input[type="range"]::-moz-range-progress { height: 8px; border-radius: 4px; }
-          input[type="range"]::-webkit-slider-thumb { width: 22px; height: 22px; margin-top: -7px; border-radius: 50%;
-            background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, 0 1px 5px rgba(0, 0, 0, 0.35)); }
-          input[type="range"]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%;
-            background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, 0 1px 5px rgba(0, 0, 0, 0.35)); }
+          ${THIN_SLIDER_CSS}
           [hidden] { display: none !important; }
         </style>
         <div class="hd">
@@ -1032,12 +1071,27 @@
     }
 
     _callLight(service, data, target) {
-      Promise.resolve(this._hass.callService("light", service, data, target)).catch((err) => {
-        this._clearDragged();
-        this._propBase = null;
-        this._update();
-        toast(errorText(err));
+      const dragged = this._dragged;
+      const propBase = this._propBase;
+      catchToast(this._hass.callService("light", service, data, target), () => {
+        let changed = false;
+        if (dragged && this._dragged === dragged) { this._clearDragged(); changed = true; }
+        if (propBase && this._propBase === propBase) { this._propBase = null; changed = true; }
+        if (changed) this._update();
       });
+    }
+
+    _sendGroupedBrightness(ids, targets, clampedPct, watch = ids) {
+      const byBri = new Map();
+      for (const id of ids) {
+        const brightness = targets.get(id);
+        if (!byBri.has(brightness)) byBri.set(brightness, []);
+        byBri.get(brightness).push(id);
+      }
+      this._startDragHold(clampedPct, watch, targets);
+      for (const [brightness, groupIds] of byBri) {
+        this._callLight("turn_on", { brightness }, { entity_id: groupIds.length === 1 ? groupIds[0] : groupIds });
+      }
     }
 
     _applyBrightness(pct) {
@@ -1102,17 +1156,7 @@
           this._callLight("turn_on", { brightness }, { entity_id: this._config.entity });
           return;
         }
-        const byBri = new Map();
-        for (const { id } of changed) {
-          const brightness = targets.get(id);
-          if (!byBri.has(brightness)) byBri.set(brightness, []);
-          byBri.get(brightness).push(id);
-        }
-        const watch = changed.map(({ id }) => id);
-        this._startDragHold(clampedPct, watch, targets);
-        for (const [brightness, ids] of byBri) {
-          this._callLight("turn_on", { brightness }, { entity_id: ids.length === 1 ? ids[0] : ids });
-        }
+        this._sendGroupedBrightness(changed.map(({ id }) => id), targets, clampedPct);
         return;
       }
 
@@ -1125,18 +1169,8 @@
         this._callLight("turn_on", { brightness }, { entity_id: this._config.entity });
         return;
       }
-      const byBri = new Map();
-      const targets = new Map();
-      for (const id of availDim) {
-        const brightness = pctToBri(clampedPct, this._memberSignify(id));
-        targets.set(id, brightness);
-        if (!byBri.has(brightness)) byBri.set(brightness, []);
-        byBri.get(brightness).push(id);
-      }
-      this._startDragHold(clampedPct, availDim, targets);
-      for (const [brightness, ids] of byBri) {
-        this._callLight("turn_on", { brightness }, { entity_id: ids.length === 1 ? ids[0] : ids });
-      }
+      const targets = new Map(availDim.map((id) => [id, pctToBri(clampedPct, this._memberSignify(id))]));
+      this._sendGroupedBrightness(availDim, targets, clampedPct);
     }
 
     _snapshot() {
@@ -1163,23 +1197,26 @@
       this._clearDragged();
       this._propBase = null;
       const seen = new Map(this._lightIds().map((id) => [id, this._hass.states[id]]));
-      this._pending = {
+      const pending = {
         on: nextOn,
         seen,
         timer: setTimeout(() => { this._settle(); this._update(); }, PENDING_MS),
       };
-      Promise.resolve(
+      this._pending = pending;
+      catchToast(
         this._hass.callService(this._config.entity.split(".")[0], nextOn ? "turn_on" : "turn_off", {}, { entity_id: this._config.entity }),
-      ).catch((err) => {
-        this._settle();
-        this._update();
-        toast(errorText(err));
-      });
+        () => {
+          if (this._pending === pending) {
+            this._settle();
+            this._update();
+          }
+        },
+      );
       const plugs = Array.isArray(this._config.plug_entities) ? this._config.plug_entities.filter(Boolean) : [];
       if (plugs.length) {
-        Promise.resolve(
+        catchToast(
           this._hass.callService("switch", nextOn ? "turn_on" : "turn_off", {}, { entity_id: plugs.length === 1 ? plugs[0] : plugs }),
-        ).catch((err) => toast(errorText(err)));
+        );
       }
       this._update();
     }
@@ -1280,9 +1317,11 @@
       card.classList.toggle("adj", this._dragging != null);
 
       const scene = this._config.plug ? null : this._activeScene();
-      const { rgb, gradient } = this._config.plug
+      const { rgb: rawRgb, gradient: rawGradient } = this._config.plug
         ? { rgb: AMBER, gradient: [] }
         : barColourState(scene, this._config.zone_id, entityState, onMembers);
+      const rgb = cleanRgb(rawRgb) || AMBER;
+      const gradient = Array.isArray(rawGradient) ? rawGradient.map(cleanRgb).filter(Boolean) : [];
       card.style.setProperty("--light-rgb", rgb.join(", "));
       card.style.setProperty("--bulb-ink", inkFor(rgb));
       if (shownOn && gradient.length >= 2) {
@@ -1368,8 +1407,8 @@
 
   // A light (or, with `plug: true`, a plug) in the Lights and Accessories rows.
   // It fills from the bottom to its brightness. The central circular bubble
-  // switches it, tapping the metadata opens the Light Picker, and dragging up
-  // or down sets brightness.
+  // switches it, tapping the card opens the Light Picker (or Home Assistant's
+  // entity dialog for plugs), and dragging a light up or down sets brightness.
   class ScenicZhaLightTile extends ScenicZhaLightBar {
     _activeScene() {
       return lampScene(this._config.entity);
@@ -1429,40 +1468,39 @@
           :host([editing]) .state { display: none; }
           :host(.dragging) .lt { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
         </style>
-        <div class="lt"${plug ? ` role="button" tabindex="0"` : ""}>
+        <div class="lt">
           <span class="lv"></span>
-          ${plug
-            ? `<span class="badge bulb light" aria-hidden="true"><ha-icon class="lamp-ic"></ha-icon></span>
-               <div class="meta"><span class="name"></span><span class="state"></span></div>`
-            : `<button type="button" class="badge bulb light"><ha-icon class="lamp-ic"></ha-icon></button>
-               <button type="button" class="meta"><span class="name"></span><span class="state"></span></button>`}
+          <button type="button" class="badge bulb light"><ha-icon class="lamp-ic"></ha-icon></button>
+          <button type="button" class="meta"><span class="name"></span><span class="state"></span></button>
           <slot></slot>
         </div>`;
       const $ = (sel) => this._root.querySelector(sel);
       this._el = { card: $(".lt"), open: $(".meta"), light: $(".light"), icon: $(".lamp-ic"), name: $(".name"), state: $(".state") };
       const { card, open, light } = this._el;
-      if (plug) {
-        onActivate(card, () => {
-          if (!this.hasAttribute("editing") && !card.classList.contains("unavailable")) this._toggle();
-        });
-        return;
-      }
       light.addEventListener("click", (ev) => {
         ev.stopPropagation();
         if (this.hasAttribute("editing") || card.classList.contains("unavailable")) return;
         this._toggle();
       });
-      const openLight = () => {
+      const openTile = () => {
         if (this.hasAttribute("editing")) return;
+        if (plug) {
+          this.dispatchEvent(new CustomEvent("hass-more-info", {
+            bubbles: true,
+            composed: true,
+            detail: { entityId: this._config.entity },
+          }));
+          return;
+        }
         this.dispatchEvent(new CustomEvent("scenic-zha-open-light", { bubbles: true, composed: true, detail: { entity_id: this._config.entity } }));
       };
-      open.addEventListener("click", (ev) => { ev.stopPropagation(); openLight(); });
+      open.addEventListener("click", (ev) => { ev.stopPropagation(); openTile(); });
       card.addEventListener("click", (ev) => {
         if (ev.target.closest(".light")) return;
         ev.stopPropagation();
-        openLight();
+        openTile();
       });
-      this._wireDrag(card);
+      if (!plug) this._wireDrag(card);
     }
 
     _clearDragTimer() {
@@ -1472,7 +1510,7 @@
 
     disconnectedCallback() {
       this._clearDragTimer();
-      if (this._drag?.locked && this.parentElement) this.parentElement._lock = false;
+      if (this._drag?.parent) this._drag.parent._lock = false;
       this._drag = null;
       super.disconnectedCallback();
     }
@@ -1485,7 +1523,8 @@
         d.timer = null;
         d.locked = true;
         try { card.setPointerCapture(d.id); } catch { /* already up */ }
-        if (this.parentElement) this.parentElement._lock = true;
+        d.parent = this.parentElement;
+        if (d.parent) d.parent._lock = true;
       };
       card.addEventListener("pointerdown", (ev) => {
         const id = this._config.entity;
@@ -1541,7 +1580,7 @@
         clearTimeout(d.timer);
         this._drag = null;
         if (!d.locked) return;
-        if (this.parentElement) this.parentElement._lock = false;
+        if (d.parent) d.parent._lock = false;
         const pct = this._dragging;
         this._dragging = null;
         if (pct == null) return;
@@ -1563,16 +1602,10 @@
       card.classList.toggle("dim", dimmable);
       icon.setAttribute("icon", this._icon(s));
       name.textContent = this._name();
-      if (this._config.plug) {
-        card.setAttribute("aria-pressed", String(shownOn));
-        card.setAttribute("aria-disabled", String(unavailable));
-        card.setAttribute("aria-label", `Toggle ${name.textContent}`);
-      } else {
-        light.disabled = unavailable;
-        light.setAttribute("aria-pressed", String(shownOn));
-        light.setAttribute("aria-label", `Toggle ${name.textContent}`);
-        open?.setAttribute("aria-label", `Open ${name.textContent}`);
-      }
+      light.disabled = unavailable;
+      light.setAttribute("aria-pressed", String(shownOn));
+      light.setAttribute("aria-label", `Toggle ${name.textContent}`);
+      open?.setAttribute("aria-label", `Open ${name.textContent}`);
       state.textContent = unavailable ? "Unavailable" : !shownOn ? "Off" : level ? `${level}%` : "On";
       card.style.setProperty("--lvl-f", String((level ? Math.max(4, level) : 100) / 100));
       this._pct = actualOn ? pct : 0;
@@ -1604,8 +1637,9 @@
   }
 
   function sceneImageUrl(scene) {
-    return typeof scene?.image === "string" && scene.image.startsWith("/") && !scene.image.startsWith("//")
-      ? scene.image
+    const s = scene?.image;
+    return typeof s === "string" && s.startsWith("/") && !/^\/[\/\\]/.test(s) && !/[\x00-\x1f\x7f\\]/.test(s)
+      ? s
       : null;
   }
 
@@ -1632,7 +1666,7 @@
       return this._scene;
     }
 
-    // The lamp this tile starts the scene on (the light page), or null for the room.
+    // The lamp this tile starts the scene on (LightPickerSheet), or null for the room.
     get _lamp() {
       return this._config.target?.kind === "lamp" ? this._config.target.entity_id : null;
     }
@@ -1662,10 +1696,8 @@
     _render() {
       this._root.innerHTML = `
         <style>
-          ${FOCUS_CSS}
           ${TACTILE_CSS}
-          :host { display: block; height: 100%; --card-bg: var(--tt-card);
-                  --page-bg: var(--primary-background-color, #fafafa); }
+          :host { display: block; height: 100%; --card-bg: var(--tt-card); }
           /* Hue-style scene tile: calm elevated card with centered circular medallion;
              when running, the whole tile illuminates in the scene's light colour. */
           .t { position: relative; box-sizing: border-box; height: 100%; border-radius: 16px; cursor: pointer;
@@ -1789,7 +1821,7 @@
       }
     }
 
-    // Pause or play: the zone's dynamic switch for a room, the lamp's own scene on the light page.
+    // Pause or play: the zone's dynamic switch for a room, the lamp's own scene in LightPickerSheet.
     // Returns whether the scene is paused now, or null when there is nothing to pause.
     _paused() {
       const dynamic = this._scene.kind === "palette" && (this._scene.rgb_colors?.length ?? 0) >= 2;
@@ -1810,26 +1842,12 @@
       const done = lamp
         ? this._hass.callWS({ type: `${DOMAIN}/set_playing`, zone_id: this._config.zone_id, entity_id: lamp, playing: paused })
         : this._hass.callService("switch", paused ? "turn_on" : "turn_off", {}, { entity_id: this._config.dynamic_switch });
-      Promise.resolve(done).catch((err) => { this._update(); toast(errorText(err)); });
+      catchToast(done, () => this._update());
     }
 
     _press() {
       if (!this._hass || this.hasAttribute("editing")) return;
       const lamp = this._lamp;
-      if (lamp) {
-        this._hass.callWS({
-          type: `${DOMAIN}/start_lamp_scene`,
-          zone_id: this._config.zone_id,
-          entity_id: lamp,
-          scene_key: this._scene.key,
-        }).catch((err) => { this._settle(); this._update(); toast(errorText(err)); });
-      } else if (this._scene.scene_entity_id) {
-        Promise.resolve(this._hass.callService("scene", "turn_on", {}, { entity_id: this._scene.scene_entity_id }))
-          .catch((err) => { this._settle(); this._update(); toast(errorText(err)); });
-      } else if (this._config.select_entity_id) {
-        Promise.resolve(this._hass.callService("select", "select_option", { option: this._scene.name }, { entity_id: this._config.select_entity_id }))
-          .catch((err) => { this._settle(); this._update(); toast(errorText(err)); });
-      }
       const key = lamp || String(this._config.zone_id ?? this._config.select_entity_id ?? "");
       const last = pickedTiles.get(key);
       if (last && last !== this) {
@@ -1839,7 +1857,28 @@
       this._pickedKey = key;
       pickedTiles.set(key, this);
       clearTimeout(this._picked);
+      const token = (this._pickedToken = {});
       this._picked = setTimeout(() => { this._settle(); this._update(); }, PENDING_MS);
+      const call = lamp
+        ? this._hass.callWS({
+          type: `${DOMAIN}/start_lamp_scene`,
+          zone_id: this._config.zone_id,
+          entity_id: lamp,
+          scene_key: this._scene.key,
+        })
+        : this._scene.scene_entity_id
+          ? this._hass.callService("scene", "turn_on", {}, { entity_id: this._scene.scene_entity_id })
+          : this._config.select_entity_id
+            ? this._hass.callService("select", "select_option", { option: this._scene.name }, { entity_id: this._config.select_entity_id })
+            : null;
+      if (call) {
+        catchToast(call, () => {
+          if (this._pickedToken === token) {
+            this._settle();
+            this._update();
+          }
+        });
+      }
       this._update();
       refreshBars(key);
     }
@@ -1847,6 +1886,7 @@
     _settle(notify = true) {
       clearTimeout(this._picked);
       this._picked = null;
+      this._pickedToken = null;
       const key = this._pickedKey;
       if (key && pickedTiles.get(key) === this) {
         pickedTiles.delete(key);
@@ -1904,10 +1944,10 @@
     return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
   };
 
-  // Options: `handle` (a selector): touch drags only from it, with no hold;
-  // mouse still drags the whole item. `autoScroll`: dragging near either end
-  // scrolls the list sideways. `onDrop`: called after a drag ends to replay
-  // deferred syncs. Hit-testing is by rectangle, so grids work.
+  /**
+   * Wires pointer and keyboard reordering on `list` using rectangle hit-testing.
+   * Supports optional drag `handle` selector, horizontal edge `autoScroll`, and `onDrop`.
+   */
   function sortable(list, items, active, moved, { handle = null, autoScroll = false, onDrop = null } = {}) {
     let drag = null;
     const hover = () => {
@@ -1955,6 +1995,7 @@
       if (dragging) onDrop?.();
     };
     list.addEventListener("pointerdown", (ev) => {
+      if (drag) return;
       const el = active() && ev.button === 0 && items().find((item) => item.contains(ev.target));
       const button = ev.target.closest("button");
       const held = handle && ev.target.closest(handle);
@@ -2017,7 +2058,7 @@
   //   smart_slots:            { "<zone_id>": { "<smart_key>": { slot_key, slot_label, rgb_colors } } }
   //   zone_scenes:            { "<zone_id>": [ { key, kind, name, icon, ... }, ... ] }
   //   lamp_scenes:            { "<entity_id>": { ... } }
-  //   lamp_effects:           { "<entity_id>": string | { base, ... } }
+  //   lamp_effects:           { "<entity_id>": string }
   //   switches:               [ { entity_id, name, kind, zone_ids: [...], scenes: [...], config_id? }, ... ]
   //   room_automations:       [ { entity_id, helpers: [...], zone_ids: [...], config_id? }, ... ]
   //   automation_order: [entity_id, ...]
@@ -2049,6 +2090,10 @@
     hass.connection.addEventListener?.("ready", shared.onReady);
   }
 
+  /**
+   * Registers `card` for live `scenic_zha/subscribe` updates, ensuring the shared
+   * websocket subscription is active and delivering cached data immediately if present.
+   */
   function watchShared(hass, card) {
     shared.cards.add(card);
     if (shared.data) card._sharedChanged();
@@ -2089,6 +2134,10 @@
     );
   }
 
+  /**
+   * Optimistically mutates `shared.data` via `apply` and sends a websocket command,
+   * rolling back via `structuredClone` and toasting if the backend rejects it.
+   */
   function changeShared(hass, { type, ...message }, apply) {
     const before = shared.data && { current: shared.data, data: structuredClone(shared.data) };
     if (shared.data) {
@@ -2149,6 +2198,13 @@
     );
   }
 
+  function catchToast(promise, onErr) {
+    return Promise.resolve(promise).catch((err) => {
+      onErr?.(err);
+      toast(errorText(err));
+    });
+  }
+
   function setScenes(hass, zoneId, scenes) {
     changeShared(hass, { type: "set_scenes", zone_id: zoneId, scenes }, (data) => {
       data.layouts = data.layouts || {};
@@ -2182,11 +2238,6 @@
     const unseen = all.filter((id) => !savedOrder.includes(id));
     const order = [...savedOrder.filter((id) => all.includes(id)), ...unseen];
     return { order };
-  }
-
-  // The pencil's label: every scene opens for editing in this room.
-  function editSceneLabel(scene) {
-    return `Change ${scene.name || scene.key}`;
   }
 
   // ---- Scene strip ---------------------------------------------------------
@@ -2350,12 +2401,13 @@
       };
       const saved = scene.kind === "saved";
       return [
-        control("pen", "pencil-outline", editSceneLabel(scene), () => {
+        control("pen", "pencil-outline", `Change ${scene.name || scene.key}`, () => {
           const hass = this.holder._hass;
           if (!hass) return;
           openSceneEditor(hass, { zone_id: this.zoneId, name: this.roomName }, {
             scene,
             onSheet: (sheet) => this.holder._trackSheet?.(sheet),
+            isAlive: () => Boolean(this.holder.isConnected),
           });
         }),
         control("rm", "close", `${saved ? "Delete" : "Remove"} ${scene.name}`, async () => {
@@ -2364,10 +2416,10 @@
           const ask = saved ? `Delete ${scene.name}?` : `Remove ${scene.name} from ${this.roomName}?`;
           if (!(await confirmAction(ask, saved ? "Delete" : "Remove"))) return;
           // A saved scene belongs to this room alone, so it is deleted; the others leave the room.
-          hass.callWS(saved
+          catchToast(hass.callWS(saved
             ? { type: `${DOMAIN}/delete_captured_scene`, zone_id: this.zoneId, scene_key: scene.key }
             : { type: `${DOMAIN}/set_zone_scenes`, zone_id: this.zoneId, scenes: roomSceneKeys(this.zoneId).filter((key) => key !== scene.key) },
-          ).catch((err) => toast(errorText(err)));
+          ));
         }),
         makeGripHandle(),
       ];
@@ -2473,8 +2525,8 @@
 
   // Opens an automation or script in Home Assistant's own editor.
   function openHaEditor(domain, configId) {
-    history.pushState(null, "", `/config/${domain}/edit/${encodeURIComponent(String(configId))}`);
-    window.dispatchEvent(new CustomEvent("location-changed"));
+    const safeDomain = domain === "script" ? "script" : "automation";
+    navigateHa(`/config/${safeDomain}/edit/${encodeURIComponent(String(configId))}`);
   }
 
   function entityDomain(entityId) {
@@ -2637,6 +2689,10 @@
     return Number(spec?.value) || 0;
   }
 
+  /**
+   * Formats a compact one-line schedule summary for a room routine,
+   * resolving live helper overrides from `hass.states` when available.
+   */
   function formatRoutineSummary(item, { hass = null, zoneId = null } = {}) {
     const s = item?.summary;
     if (!s || typeof s !== "object") return "";
@@ -2788,10 +2844,7 @@
     clearTimeout(routinePending.get(entityId)?.timer);
     routinePending.set(entityId, { value: want, timer: setTimeout(settle, PENDING_MS) });
     notifySharedCards();
-    Promise.resolve(hass.callService("automation", want ? "turn_on" : "turn_off", {}, { entity_id: entityId })).catch((err) => {
-      settle();
-      toast(errorText(err));
-    });
+    catchToast(hass.callService("automation", want ? "turn_on" : "turn_off", {}, { entity_id: entityId }), settle);
     return true;
   }
 
@@ -2801,12 +2854,32 @@
     const call = isScript
       ? hass.callService("script", "turn_on", {}, { entity_id: entityId })
       : hass.callService("automation", "trigger", {}, { entity_id: entityId });
-    Promise.resolve(call).catch((err) => toast(errorText(err)));
+    catchToast(call);
   }
 
-  // One routine's panel: its header (the icon switches an automation, the
-  // pencil opens it in Home Assistant) and a card of rows: its helpers, then
-  // when it last ran.
+  function makeRoutineControl({ id, isScript, getHass, title = isScript ? "Run" : undefined }) {
+    if (isScript) {
+      const btn = mk("button", { type: "button", className: "run-btn", title }, haIcon("mdi:play"));
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (!btn.disabled) runRoutine(getHass(), id);
+      });
+      return btn;
+    }
+    const sw = makeHaSwitch("ha-sw");
+    sw.addEventListener("click", (ev) => ev.stopPropagation());
+    sw.addEventListener("change", () => {
+      const hass = getHass();
+      if (sw.disabled || !toggleRoutine(hass, id, sw.checked)) {
+        sw.checked = routineOn(id, hass?.states?.[id]);
+      }
+    });
+    return sw;
+  }
+
+  // One routine's panel: its header (native ha-switch toggles an automation while the icon
+  // badge is decorative, and the pencil opens it in Home Assistant) and a card of rows:
+  // its helpers, then when it last ran.
   class ScenicZhaRoutine extends ScenicZhaCard {
     _validate(config) {
       if (!config?.entity_id) throw new Error("entity_id is required");
@@ -2872,7 +2945,6 @@
           ${ICON_BADGE_CSS}
           ${RUN_BTN_CSS}
           ${HA_SW_CSS}
-          ${FOCUS_CSS}
           :host { display: block; padding: 0 var(--scenic-zha-pad, 16px) 32px; }
           :host([sheet]) { padding: 4px 20px calc(24px + var(--safe-area-inset-bottom, 0px)); }
           [hidden] { display: none !important; }
@@ -2928,22 +3000,7 @@
         </div>`;
       const $ = (sel) => this._root.querySelector(sel);
       const pen = $(".pen");
-      let ctrl;
-      if (isScript) {
-        ctrl = mk("button", { type: "button", className: "run-btn", title: "Run" }, haIcon("mdi:play"));
-        ctrl.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          if (!ctrl.disabled) runRoutine(this._hass, id);
-        });
-      } else {
-        ctrl = makeHaSwitch("ha-sw");
-        ctrl.addEventListener("click", (ev) => ev.stopPropagation());
-        ctrl.addEventListener("change", () => {
-          if (ctrl.disabled || !toggleRoutine(this._hass, id, ctrl.checked)) {
-            ctrl.checked = routineOn(id, this._hass?.states?.[id]);
-          }
-        });
-      }
+      const ctrl = makeRoutineControl({ id, isScript, getHass: () => this._hass });
       pen.before(ctrl);
       this._el = {
         badge: $(".badge"), icon: $(".badge ha-icon"), name: $(".name"), summary: $(".summary"), ctrl, pen, rows: $(".rows"),
@@ -3113,7 +3170,7 @@
       }
 
       if (kind === "toggle") {
-        const input = this._makeSwitch();
+        const input = makeHaSwitch("ctrl-toggle");
         input.addEventListener("change", () => {
           if (!this._hass) return;
           send(input.checked, () => this._hass.callService(entityDomain(ctrlId), input.checked ? "turn_on" : "turn_off", {}, { entity_id: ctrlId }));
@@ -3205,10 +3262,6 @@
         node.input = select;
         node.widget.appendChild(select);
       }
-    }
-
-    _makeSwitch() {
-      return makeHaSwitch("ctrl-toggle");
     }
 
     _syncControlValue(node, ctrlId, { force = false, ignoreFocus = false } = {}) {
@@ -3389,12 +3442,14 @@
   const cloneColorTemp = (ct) => (ct ? { kelvin: ct.kelvin, brightness: ct.brightness } : null);
 
   function paletteStopsFromScene(scene) {
-    const rgbs = Array.isArray(scene?.rgb_colors) ? scene.rgb_colors.filter((c) => Array.isArray(c) && c.length >= 3) : [];
+    const rgbs = Array.isArray(scene?.rgb_colors)
+      ? scene.rgb_colors.map((c, i) => ({ rgb: cleanRgb(c), i })).filter((e) => e.rgb)
+      : [];
     const bris = Array.isArray(scene?.brightness) ? scene.brightness : [];
     const xys = Array.isArray(scene?.xy_colors) ? scene.xy_colors : [];
-    let stops = rgbs.slice(0, 9).map((rgb, i) => {
+    let stops = rgbs.slice(0, 9).map(({ rgb, i }) => {
       const stop = {
-        rgb: [Number(rgb[0]) || 0, Number(rgb[1]) || 0, Number(rgb[2]) || 0],
+        rgb,
         brightness: Math.min(100, Math.max(1, Math.round(Number(bris[i]) || 70))),
       };
       if (Array.isArray(xys[i]) && xys[i].length === 2) {
@@ -3508,7 +3563,7 @@
   function librarySceneSplit(scene) {
     if (scene?.kind === "smart") return "smart";
     if (scene?.kind === "effect") return "effect";
-    if (scene?.kind === "standard" || scene?.kind === "saved" || isStaticCustomScene(scene)) return "static";
+    if (scene?.kind === "standard" || isStaticCustomScene(scene)) return "static";
     return "dynamic";
   }
 
@@ -3589,38 +3644,14 @@
     return [];
   }
 
-  function matchesSubCategory(scene, split, subChip, effectCategories = []) {
+  function matchesSubCategory(scene, split, subChip) {
     if (!subChip || subChip === "all") return true;
     if (split === "dynamic") {
       return subChip === "__custom__"
         ? isCustomLibraryScene(scene)
         : Boolean(scene?.categories?.includes(subChip));
     }
-    if (split === "effect") {
-      if (subChip === "__custom__") return scene?.source === "custom";
-      const cat = Array.isArray(effectCategories) ? effectCategories.find((c) => c?.key === subChip) : null;
-      return scene?.source !== "custom" && Boolean(cat?.effects?.includes(scene?.base));
-    }
     return true;
-  }
-
-  function librarySceneSubtitle(scene, effectCategories = []) {
-    if (!scene) return "";
-    if (scene.kind === "smart") {
-      return scene.slot_label ? `24hr · ${scene.slot_label}` : "24hr scene";
-    }
-    if (scene.kind === "standard") return "Standard";
-    if (scene.kind === "saved") return "Saved";
-    if (scene.kind === "effect") {
-      if (scene.source === "custom") return "Custom · effect";
-      return sceneEffectCategoryName(scene, effectCategories) || "Effect";
-    }
-    if (isCustomLibraryScene(scene)) return isStaticCustomScene(scene) ? "Custom · static" : "Custom · dynamic";
-    if (scene.kind === "palette") {
-      const cats = sceneCategories(scene);
-      return cats.length ? cats.join(" · ") : "Dynamic";
-    }
-    return scene.kind || "";
   }
 
   function matchesLibraryPrefix(text, query) {
@@ -3641,18 +3672,17 @@
       return true;
     }
     const split = librarySceneSplit(scene);
-    const kindSynonyms = [librarySplitLabel(split), librarySceneSubtitle(scene, effectCategories)];
+    const kindSynonyms = [librarySplitLabel(split)];
     if (scene.kind === "smart") {
-      kindSynonyms.push("smart", "24hr", "24-hour", "24 hour");
+      kindSynonyms.push("smart", "24hr", "24hr scene", "24-hour", "24 hour");
       if (scene.source === "custom") kindSynonyms.push("custom", "custom 24hr", "custom smart");
     } else if (scene.kind === "standard") kindSynonyms.push("standard", "white");
-    else if (scene.kind === "saved") kindSynonyms.push("saved", "saved scene");
     else if (scene.kind === "effect") {
       kindSynonyms.push("effect", "effects", "hue effect");
       if (scene.source === "custom") kindSynonyms.push("custom", "custom effect");
     } else if (isCustomLibraryScene(scene)) {
       if (isStaticCustomScene(scene)) kindSynonyms.push("custom", "static", "custom static");
-      else kindSynonyms.push("custom", "custom palette");
+      else kindSynonyms.push("custom", "custom dynamic", "custom palette");
     } else kindSynonyms.push("dynamic scene");
     return kindSynonyms.some((term) => matchesLibraryPrefix(term, q));
   }
@@ -3749,7 +3779,6 @@
       const root = this.attachShadow({ mode: "open" });
       root.innerHTML = `
         <style>
-          ${FOCUS_CSS}
           dialog { border: none; padding: 0; width: 440px; max-width: 92vw;
                    max-height: 82vh; max-height: calc(82dvh - var(--safe-area-inset-top, 0px));
                    flex-direction: column;
@@ -3960,7 +3989,7 @@
       if (!target) continue;
       const rawColours = sceneColours(target, null);
       const colours = Array.isArray(rawColours)
-        ? rawColours.filter((c) => Array.isArray(c) && c.length >= 3)
+        ? rawColours.map(cleanRgb).filter(Boolean)
         : [];
       if (!colours.length) continue;
       stops.push({ colours, bri: sceneBri(target) });
@@ -3974,7 +4003,7 @@
     const zid = String(room.zone_id);
     const initial = new Set((shared.data?.zone_scenes?.[zid] ?? []).map((s) => s.key));
     let { view = "hub", chip = "all", subChip = "all", effectChip = "all", query = "", searchOpen = false } = initialState;
-    const { onSheet = null } = initialState;
+    const { onSheet = null, isAlive = null } = initialState;
     const rootView = initialState.rootView || view;
     let fxFrom = initialState.fxFrom || rootView;
     if (String(query).trim()) searchOpen = true;
@@ -3982,7 +4011,6 @@
     const body = document.createElement("div");
     body.innerHTML = `
       <style>
-        ${FOCUS_CSS}
         [hidden] { display: none !important; }
         .sheet-wrap { --hub-bg: color-mix(in srgb, var(--primary-text-color) 6%, var(--ha-card-background, var(--card-background-color, #fff))); --sbtn-bg: var(--hub-bg); }
         .topbar { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; gap: 8px; padding: 14px 20px 8px;
@@ -4169,13 +4197,14 @@
     };
 
     const openNewEditor = (kind, backState) => {
-      const nextBack = { rootView, ...backState, onSheet };
+      const nextBack = { rootView, ...backState, onSheet, isAlive };
       sheet.close();
       openSceneEditor(hass, room, {
         kind,
         mode: "new",
         library: libRes,
         onSheet,
+        isAlive,
         back: () => addSceneSheet(hass, room, nextBack),
       });
     };
@@ -4242,13 +4271,14 @@
         row.style.setProperty(name, value);
       }
       row.addEventListener("click", () => {
-        const savedState = { ...backState(), onSheet };
+        const savedState = { ...backState(), onSheet, isAlive };
         sheet.close();
         openSceneEditor(hass, room, {
           scene,
           mode: "add",
           library: libRes,
           onSheet,
+          isAlive,
           back: () => addSceneSheet(hass, room, savedState),
         });
       });
@@ -4279,7 +4309,7 @@
         galleryCarousels = [];
         const found = available.filter((s) =>
           (chip === "all" || librarySceneSplit(s) === chip)
-          && matchesSubCategory(s, chip, subChip, effectCategories)
+          && matchesSubCategory(s, chip, subChip)
           && matchesLibrarySearch(s, q, effectCategories));
         if (!scenes) {
           galContent.replaceChildren();
@@ -4488,10 +4518,18 @@
     return false;
   }
 
+  function effectColourPayload(fx) {
+    if (fx.white) return { kelvin: fx.kelvin };
+    if (fx.xy) return { xy: [...fx.xy] };
+    return fx.rgb ? { rgb: [...fx.rgb] } : {};
+  }
+
+  let pendingEditorOpen = null;
+
   // Unified scene editor for new scenes ("new"), pre-add configuration ("add"), and room edits ("edit").
   // The room's lights preview the scene while it is edited.
-  function openSceneEditor(hass, room, { scene = null, kind = null, back = null, mode = null, library = null, onSheet = null } = {}) {
-    return new SceneEditor(hass, room, scene, kind, back, { mode, library, onSheet }).open();
+  function openSceneEditor(hass, room, { scene = null, kind = null, back = null, mode = null, library = null, onSheet = null, isAlive = null } = {}) {
+    return new SceneEditor(hass, room, scene, kind, back, { mode, library, onSheet, isAlive }).open();
   }
 
   const NEW_TITLES = { dynamic: "New dynamic", static: "New static", smart: "New 24hr", effect: "New effect", saved: "Save current lights" };
@@ -4529,6 +4567,10 @@
                                     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16); }
     input:disabled { opacity: 0.6; cursor: default; }`;
 
+  /**
+   * Modal editor sheet for creating, adding, editing, and previewing static,
+   * dynamic, effect, saved, and 24hr scenes across room or global scope.
+   */
   class SceneEditor {
     constructor(hass, room, scene, kind, back, opts = {}) {
       const zid = String(room.zone_id);
@@ -4552,8 +4594,9 @@
         hasCt: zone?.ct_min_kelvin != null && zone?.ct_max_kelvin != null,
         lib: initialLib, _initialLib: initialLib, _initialSig: null,
         onSheet: opts.onSheet || null,
+        isAlive: opts.isAlive || null,
         busy: false, previewed: false, previewPromise: null, tried: null, timer: null, buttons: [],
-        resetBtn: null,
+        resetBtn: null, _opened: false,
         selectedStop: 0, _savedOrDeleted: false, _cancelledViaBtn: false,
       });
       const stops = scene ? paletteStopsFromScene(scene) : [];
@@ -4605,17 +4648,28 @@
     }
 
     async open() {
+      if (this._opened) return;
+      this._opened = true;
+      const token = (pendingEditorOpen = {});
       const { kind } = this;
       if (kind === "smart" || kind === "effect") {
         if (!this._initialLib.length) {
           try {
-            this.lib = (await this.hass.callWS({ type: `${DOMAIN}/library`, zone_id: this.zid }))?.scenes ?? [];
+            const res = await this.hass.callWS({ type: `${DOMAIN}/library`, zone_id: this.zid });
+            if (pendingEditorOpen !== token) return;
+            this.lib = res?.scenes ?? [];
           } catch (err) {
-            toast(errorText(err));
+            if (pendingEditorOpen === token) {
+              pendingEditorOpen = null;
+              toast(errorText(err));
+            }
             return;
           }
         }
       }
+      if (pendingEditorOpen !== token) return;
+      pendingEditorOpen = null;
+      if (this.isAlive && !this.isAlive()) return;
       if (kind === "smart") {
         const byKey = new Map();
         for (const sc of [...this.lib, ...(shared.data?.zone_scenes?.[this.zid] ?? [])]) {
@@ -4711,10 +4765,7 @@
     }
 
     colourPayload() {
-      const { white, kelvin, rgb, xy } = this.fx;
-      if (white) return { kelvin };
-      if (xy) return { xy: [...xy] };
-      return rgb ? { rgb: [...rgb] } : {};
+      return effectColourPayload(this.fx);
     }
 
     previewMessage() {
@@ -4751,7 +4802,7 @@
       if (pending) await pending;
       if (!this.previewed) return;
       this.previewed = false;
-      return this.hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this.zid, restore }).catch((err) => toast(errorText(err)));
+      return catchToast(this.hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this.zid, restore }));
     }
 
     sync() {
@@ -4769,6 +4820,23 @@
     render() {
       const { f, kind } = this;
       const row = (label, ...kids) => mk("label", { className: "r" }, mk("span", { textContent: label }), ...kids);
+      const whiteRow = (initialK, onChange) => {
+        const clampedK = Math.min(this.ctMax, Math.max(this.ctMin, Math.round(initialK ?? 2700)));
+        const readout = mk("span", { textContent: `${clampedK} K` });
+        return row(
+          "White",
+          mk("input", {
+            type: "range", min: this.ctMin, max: this.ctMax, step: 100, value: clampedK, ariaLabel: "White temperature",
+            oninput: (e) => {
+              const k = Number(e.target.value);
+              onChange(k);
+              readout.textContent = `${k} K`;
+              this.queuePreview();
+            },
+          }),
+          readout,
+        );
+      };
       const slider = (value, oninput, min = 0) => mk("input", { type: "range", min, max: 100, step: 1, value, oninput: (e) => oninput(Number(e.target.value)) });
       const select = (items, value, onchange, className = "") => mk("select", { className, onchange: (e) => onchange(e.target.value) },
         ...items.map(([v, label]) => mk("option", { value: v, textContent: label, selected: v === value })));
@@ -4890,7 +4958,7 @@
             rows.push(row(f.colours.length > 1 ? "Colours" : "Colour", ...colorInputs));
           }
         }
-        // Keep the dynamic Speed slider as the first range input (tests/js/test_frontend.js:658)
+        // Select the dynamic Speed slider by `ariaLabel === "Speed"` in tests,
         // and never call queuePreview() from Speed changes.
         rows.push(kind === "static"
           ? row("Brightness", slider(f.colours[0].brightness, (v) => {
@@ -4920,24 +4988,12 @@
           rows.push(mk("label", { className: "r" }, dynBriLabel, dynBriInput, dynBriReadout));
         }
         if (kind === "static" && this.hasCt) {
-          const initialK = Math.min(this.ctMax, Math.max(this.ctMin, Math.round(this.ct?.kelvin ?? 2700)));
-          const readout = mk("span", { textContent: `${initialK} K` });
-          rows.push(row(
-            "White",
-            mk("input", {
-              type: "range", min: this.ctMin, max: this.ctMax, step: 100, value: initialK, ariaLabel: "White temperature",
-              oninput: (e) => {
-                const k = Number(e.target.value);
-                this.ct = { kelvin: k, brightness: f.colours[0].brightness };
-                f.colours[0].rgb = kelvinToRgb(k);
-                delete f.colours[0].xy;
-                if (colorInputs[0]) colorInputs[0].value = hex(f.colours[0].rgb);
-                readout.textContent = `${k} K`;
-                this.queuePreview();
-              },
-            }),
-            readout,
-          ));
+          rows.push(whiteRow(this.ct?.kelvin, (k) => {
+            this.ct = { kelvin: k, brightness: f.colours[0].brightness };
+            f.colours[0].rgb = kelvinToRgb(k);
+            delete f.colours[0].xy;
+            if (colorInputs[0]) colorInputs[0].value = hex(f.colours[0].rgb);
+          }));
         }
       }
       if (kind === "effect") {
@@ -4981,23 +5037,11 @@
           rows.push(row("Colour", colorInput));
         }
         if (this.hasCt) {
-          const initialK = Math.min(this.ctMax, Math.max(this.ctMin, Math.round(fx.kelvin ?? 2700)));
-          const readout = mk("span", { textContent: `${initialK} K` });
-          rows.push(row(
-            "White",
-            mk("input", {
-              type: "range", min: this.ctMin, max: this.ctMax, step: 100, value: initialK, ariaLabel: "White temperature",
-              oninput: (e) => {
-                const k = Number(e.target.value);
-                Object.assign(fx, { white: true, kelvin: k, xy: null, rgb: kelvinToRgb(k) });
-                if (colorInput) colorInput.value = hex(fx.rgb);
-                readout.textContent = `${k} K`;
-                syncPresetActive();
-                this.queuePreview();
-              },
-            }),
-            readout,
-          ));
+          rows.push(whiteRow(fx.kelvin, (k) => {
+            Object.assign(fx, { white: true, kelvin: k, xy: null, rgb: kelvinToRgb(k) });
+            if (colorInput) colorInput.value = hex(fx.rgb);
+            syncPresetActive();
+          }));
         }
         const range = this.range();
         rows.push(row("Speed", slider(speedToSliderPct(f.speed, range), (pct) => { f.speed = sliderPctToSpeed(pct, range); this.queuePreview(); })));
@@ -5161,16 +5205,15 @@
           : `Reset ${name} in this room to the built-in default?`;
       if (!(await confirmAction(question, "Reset"))) return;
       const live = activeZoneScene(this.hass, this.zid, this.selectEntityId)?.key === s.key;
-      if (this.previewed) await this.endPreview(!live);
       const msg = {
         type: `${DOMAIN}/save_zone_scene`,
         zone_id: this.zid,
         scene_key: s.key,
         scope: this.scope,
         reset: true,
-        ...(this.kind === "effect" ? { apply: this.hasLights && live } : {}),
+        ...(this.kind === "effect" ? { apply: this.hasLights && live && !this.previewed } : {}),
       };
-      this.send(msg, false);
+      this.send(msg, live && this.kind !== "smart" && !(this.kind === "effect" && !this.previewed));
     }
 
     async remove() {
@@ -5299,6 +5342,28 @@
     return Math.max(0, Math.min(1, (maxMired - mired) / (maxMired - minMired)));
   }
 
+  // Screen-space (dx, dy) from Temp disc centre -> { kelvin, xPct, yPct }
+  // clamped inside the circle with warmest (ctMin) at top and coolest (ctMax) at bottom.
+  function ctDiscPointToKelvin(dx, dy, radius, ctMin, ctMax) {
+    const x = Number(dx) || 0;
+    const y = Number(dy) || 0;
+    const r = Number(radius) || 0;
+    const dist = Math.hypot(x, y);
+    const scale = r > 0 && dist > r ? r / dist : 1;
+    const cx = x * scale;
+    const cy = y * scale;
+    const frac = r > 0 ? Math.max(0, Math.min(1, (cy + r) / (2 * r))) : 0;
+    return {
+      kelvin: ctSliderFractionToKelvin(frac, ctMin, ctMax),
+      xPct: r > 0 ? 50 + (cx / r) * 50 : 50,
+      yPct: r > 0 ? 50 + (cy / r) * 50 : 50,
+    };
+  }
+
+  /**
+   * Derives a lamp's dimming, colour, Kelvin range, and Hue effect capabilities
+   * from its setup metadata, live HA entity state, and parent zone fallback.
+   */
   function lampCapabilities(lamp, entityState, zone) {
     const attrs = entityState?.attributes || {};
     const modes = Array.isArray(attrs.supported_color_modes) ? attrs.supported_color_modes : [];
@@ -5347,9 +5412,6 @@
 
   const LIGHT_PICKER_CSS = `
     .lp { --tt-card: var(--ha-card-background, var(--card-background-color, #fff));
-          --tt-rim: inset 0 0 0 1px var(--divider-color);
-          --tt-raise: 0 1px 1px rgba(0, 0, 0, 0.06), 0 3px 6px -2px rgba(0, 0, 0, 0.1), 0 8px 18px -8px rgba(0, 0, 0, 0.2);
-          --tt-sink: inset 0 2px 5px rgba(0, 0, 0, 0.24), inset 0 0 0 1px rgba(0, 0, 0, 0.04);
           --tt-groove: inset 0 1px 2px rgba(0, 0, 0, 0.14);
           --light-rgb: ${AMBER};
           display: flex; flex-direction: column; color: var(--primary-text-color); padding-bottom: 16px; }
@@ -5408,20 +5470,14 @@
     .lp-sw:focus { outline: none; }
     .lp-sw:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
     /* Temp */
-    .lp-temp-wrap { display: flex; flex-direction: column; align-items: stretch; gap: 14px; }
-    .lp-k-val { text-align: center; font-size: 28px; font-weight: 600; line-height: 34px; letter-spacing: -0.02em;
-                font-variant-numeric: tabular-nums; }
-    .lp-ct-slider { --bar-h: 34px; --bar-r: 17px; width: 100%; }
-    .lp-ct-slider::-webkit-slider-runnable-track { height: 34px; border-radius: 17px;
-      background-image: var(--ct-grad); background-size: 100% 100%;
-      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14); }
-    .lp-ct-slider::-moz-range-track { height: 34px; border-radius: 17px; background: var(--ct-grad);
-      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14); }
-    .lp-ct-slider::-moz-range-progress { background: transparent; }
-    .lp-ct-slider::-webkit-slider-thumb { width: 28px; height: 28px; margin-top: 3px; border-radius: 50%;
-      background: #fff; border: 2px solid rgba(0, 0, 0, 0.16); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.34); }
-    .lp-ct-slider::-moz-range-thumb { width: 28px; height: 28px; border-radius: 50%;
-      background: #fff; border: 2px solid rgba(0, 0, 0, 0.16); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.34); }
+    .lp-temp-wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+    .lp-ct-disc { position: relative; width: 216px; height: 216px; border-radius: 50%; touch-action: none; cursor: crosshair;
+                  background: var(--ct-grad);
+                  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.2), inset 0 0 0 1px rgba(0, 0, 0, 0.14); }
+    .lp-ct-disc:focus { outline: none; }
+    .lp-ct-disc:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    .lp-k-val { text-align: center; font-size: 15px; font-weight: 600; line-height: 20px;
+                color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
     .lp-k-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
     .lp-k-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px;
                  border: 1px solid var(--divider-color); background: var(--tt-card); color: var(--primary-text-color);
@@ -5479,30 +5535,83 @@
     return picker;
   }
 
+  function makeThrottledControl(onSend, { onExpire = null, holdMs = 1200, throttleMs = 150 } = {}) {
+    let timer = null;
+    let holdTimer = null;
+    const ctl = {
+      dragging: false,
+      value: null,
+      input(val, { drag = true } = {}) {
+        if (drag) ctl.dragging = true;
+        ctl.value = val;
+        clearTimeout(holdTimer);
+        holdTimer = null;
+        if (!timer) {
+          timer = setTimeout(() => {
+            timer = null;
+            if (ctl.value != null) onSend(ctl.value);
+          }, throttleMs);
+        }
+      },
+      commit(val, { hold = holdMs > 0 } = {}) {
+        clearTimeout(timer);
+        timer = null;
+        ctl.dragging = false;
+        ctl.value = val;
+        onSend(val);
+        clearTimeout(holdTimer);
+        holdTimer = hold
+          ? setTimeout(() => {
+            holdTimer = null;
+            ctl.value = null;
+            onExpire?.();
+          }, holdMs)
+          : null;
+        if (!hold) ctl.value = null;
+      },
+      cancelThrottle() {
+        clearTimeout(timer);
+        timer = null;
+      },
+      cancel() {
+        clearTimeout(timer);
+        timer = null;
+        clearTimeout(holdTimer);
+        holdTimer = null;
+        ctl.dragging = false;
+        ctl.value = null;
+      },
+    };
+    return ctl;
+  }
+
+  /**
+   * Bottom-sheet/dialog controller for an individual lamp: brightness, colour wheel,
+   * colour temperature, Hue effects, and per-lamp scene tiles.
+   */
   class LightPickerSheet {
     constructor(hass, zone, lamp, { host = null } = {}) {
       this.hass = hass;
-      this._hass = hass;
       this.zone = zone;
       this.zid = String(zone?.zone_id ?? "");
       this.lamp = lamp;
       this.entityId = lamp?.entity_id || "";
       this.host = host;
       this._closed = false;
-      this._briDragging = false;
-      this._briLocal = null;
-      this._briTimer = null;
-      this._briHoldTimer = null;
       this._wheelPointer = null;
-      this._hsLocal = null;
-      this._hsTimer = null;
-      this._hsHoldTimer = null;
-      this._ctDragging = false;
-      this._ctLocal = null;
-      this._ctTimer = null;
-      this._ctHoldTimer = null;
-      this._fxSpeedDragging = false;
-      this._fxSpeedTimer = null;
+      this._ctPointer = null;
+      this._ctX = null;
+      const expire = () => this._sync();
+      this._briCtl = makeThrottledControl((pct) => this._sendBrightness(pct), { onExpire: expire });
+      this._hsCtl = makeThrottledControl(
+        (hs) => this._sendLightCommand({ hs_color: [Math.round(hs.h * 10) / 10, Math.round(hs.s * 10) / 10] }),
+        { onExpire: expire },
+      );
+      this._ctCtl = makeThrottledControl(
+        (k) => this._sendLightCommand({ color_temp_kelvin: k }),
+        { onExpire: () => { this._ctX = null; this._sync(); } },
+      );
+      this._fxSpeedCtl = makeThrottledControl((draft) => this._sendEffect(draft), { holdMs: 0 });
       this._cmdSeq = 0;
       this._clearingEffect = null;
       this._libraryLoaded = false;
@@ -5511,6 +5620,7 @@
       this._basesByKey = new Map();
       this._selectedEffectBase = null;
       this._fxDraft = null;
+      this._fxSpeedTouched = false;
       this._sceneTiles = [];
       this._scenesSig = null;
       this._fxGridSig = null;
@@ -5536,9 +5646,7 @@
 
     _activeEffect() {
       const raw = shared.data?.lamp_effects?.[this.entityId];
-      if (typeof raw === "string" && raw) return raw;
-      if (raw && typeof raw.base === "string" && raw.base) return raw.base;
-      return null;
+      return typeof raw === "string" && raw ? raw : null;
     }
 
     _effectBaseName(base) {
@@ -5550,7 +5658,7 @@
     }
 
     _currentBrightnessPct() {
-      if (this._briLocal != null) return this._briLocal;
+      if (this._briCtl.value != null) return this._briCtl.value;
       const st = this._entityState();
       if (st?.state === "on" && typeof st.attributes?.brightness === "number") {
         return Math.max(1, Math.min(100, Math.round((st.attributes.brightness / 255) * 100)));
@@ -5559,8 +5667,8 @@
     }
 
     _liveRgb(entityState, shownOn) {
-      if (this._hsLocal) return hsvToRgb(this._hsLocal.h, this._hsLocal.s / 100, 255);
-      if (this._ctLocal != null) return shownColour(kelvinToRgb(this._ctLocal));
+      if (this._hsCtl.value) return hsvToRgb(this._hsCtl.value.h, this._hsCtl.value.s / 100, 255);
+      if (this._ctCtl.value != null) return shownColour(kelvinToRgb(this._ctCtl.value));
       if (!shownOn) return AMBER;
       const attrs = entityState?.attributes;
       if (Array.isArray(attrs?.rgb_color) && attrs.rgb_color.length >= 3) return shownColour(attrs.rgb_color);
@@ -5594,26 +5702,12 @@
     }
 
     _cancelPendingTimers() {
-      clearTimeout(this._briTimer);
-      this._briTimer = null;
-      clearTimeout(this._briHoldTimer);
-      this._briHoldTimer = null;
-      clearTimeout(this._hsTimer);
-      this._hsTimer = null;
-      clearTimeout(this._hsHoldTimer);
-      this._hsHoldTimer = null;
-      clearTimeout(this._ctTimer);
-      this._ctTimer = null;
-      clearTimeout(this._ctHoldTimer);
-      this._ctHoldTimer = null;
-      clearTimeout(this._fxSpeedTimer);
-      this._fxSpeedTimer = null;
-      this._briDragging = false;
-      this._ctDragging = false;
-      this._fxSpeedDragging = false;
-      this._briLocal = null;
-      this._hsLocal = null;
-      this._ctLocal = null;
+      this._briCtl.cancel();
+      this._hsCtl.cancel();
+      this._ctCtl.cancel();
+      this._fxSpeedCtl.cancel();
+      this._ctPointer = null;
+      this._ctX = null;
     }
 
     _cleanup() {
@@ -5627,8 +5721,7 @@
     }
 
     setHass(hass) {
-      if (this._closed || !hass || this._hass === hass) return;
-      this._hass = hass;
+      if (this._closed || !hass || this.hass === hass) return;
       this.hass = hass;
       for (const tile of this._sceneTiles) tile.hass = hass;
       this._sync();
@@ -5660,6 +5753,16 @@
         this._basesByKey = basesByKey;
         this._presetsByBase = presetsByBase;
         this._libraryLoaded = true;
+        if (this._fxDraft && !this._fxDraft.fromLibrary) {
+          const base = this._fxDraft.base;
+          const preset = this._effectPresets(base)[0] || this._basesByKey.get(base);
+          if (preset) {
+            const prevSpeed = this._fxDraft.speed;
+            const nextDraft = this._draftFromPreset(base, preset);
+            if (this._fxSpeedCtl.dragging || this._fxSpeedTouched) nextDraft.speed = prevSpeed;
+            this._fxDraft = nextDraft;
+          }
+        }
         this._fxCtlSig = null;
         this._sync();
       } catch {
@@ -5694,8 +5797,7 @@
 
     async _sendLightCommand(data) {
       if (this._closed || !this.hass) return;
-      clearTimeout(this._fxSpeedTimer);
-      this._fxSpeedTimer = null;
+      this._fxSpeedCtl.cancelThrottle();
       const seq = ++this._cmdSeq;
       const ok = await this._exitEffectIfActive();
       if (!ok || seq !== this._cmdSeq || this._closed || !this.hass) return;
@@ -5709,18 +5811,13 @@
     _sendBrightness(pct) {
       if (this._closed || !this.hass) return;
       const brightness = pctToBri(pct, Boolean(this.lamp?.signify));
-      Promise.resolve(
-        this.hass.callService("light", "turn_on", { brightness }, { entity_id: this.entityId }),
-      ).catch((err) => toast(errorText(err)));
+      catchToast(this.hass.callService("light", "turn_on", { brightness }, { entity_id: this.entityId }));
     }
 
     _sendEffect(draft) {
       if (this._closed || !this.hass || !draft?.base) return;
       ++this._cmdSeq;
       const bri = this._currentBrightnessPct();
-      const colourPayload = draft.white
-        ? { kelvin: draft.kelvin }
-        : (draft.xy ? { xy: [...draft.xy] } : (draft.rgb ? { rgb: [...draft.rgb] } : {}));
       const msg = {
         type: `${DOMAIN}/set_lamp_effect`,
         zone_id: this.zid,
@@ -5728,24 +5825,21 @@
         base: draft.base,
         speed: draft.speed,
         ...(bri ? { brightness: bri } : {}),
-        ...colourPayload,
+        ...effectColourPayload(draft),
       };
-      Promise.resolve(this.hass.callWS(msg)).catch((err) => toast(errorText(err)));
+      catchToast(this.hass.callWS(msg));
     }
 
     _stopEffect() {
       if (this._closed || !this.hass) return;
       ++this._cmdSeq;
-      clearTimeout(this._fxSpeedTimer);
-      this._fxSpeedTimer = null;
-      Promise.resolve(
-        this.hass.callWS({
-          type: `${DOMAIN}/set_lamp_effect`,
-          zone_id: this.zid,
-          entity_id: this.entityId,
-          base: null,
-        }),
-      ).catch((err) => toast(errorText(err)));
+      this._fxSpeedCtl.cancelThrottle();
+      catchToast(this.hass.callWS({
+        type: `${DOMAIN}/set_lamp_effect`,
+        zone_id: this.zid,
+        entity_id: this.entityId,
+        base: null,
+      }));
     }
 
     _effectPresets(base) {
@@ -5766,10 +5860,12 @@
       const rgb = !useWhite && caps.hasColor && !xy && Array.isArray(preset?.rgb_colors?.[0]) && preset.rgb_colors[0].length >= 3
         ? [...preset.rgb_colors[0]]
         : null;
-      const speed = typeof this._fxDraft?.speed === "number" && this._fxDraft.base === base
+      const speed = (this._fxSpeedTouched || this._fxSpeedCtl.dragging)
+        && typeof this._fxDraft?.speed === "number"
+        && this._fxDraft.base === base
         ? this._fxDraft.speed
         : range.def;
-      return { base, speed, white: useWhite, kelvin, xy, rgb };
+      return { base, speed, white: useWhite, kelvin, xy, rgb, fromLibrary: Boolean(preset) };
     }
 
     _isPresetActive(preset, draft) {
@@ -5786,9 +5882,7 @@
         ++this._cmdSeq;
         this._cancelPendingTimers();
         const nextSvc = st?.state === "on" ? "turn_off" : "turn_on";
-        Promise.resolve(
-          this.hass.callService("light", nextSvc, {}, { entity_id: this.entityId }),
-        ).catch((err) => toast(errorText(err)));
+        catchToast(this.hass.callService("light", nextSvc, {}, { entity_id: this.entityId }));
       });
       const nameEl = mk("div", { className: "lp-name" });
       const subEl = mk("div", { className: "lp-sub" });
@@ -5822,26 +5916,12 @@
       const pctEl = mk("span", { className: "lp-pct" });
       briSlider.addEventListener("input", () => {
         const val = Math.max(1, Math.min(100, Math.round(Number(briSlider.value) || 1)));
-        this._briDragging = true;
-        this._briLocal = val;
-        clearTimeout(this._briHoldTimer);
+        this._briCtl.input(val);
         this._sync();
-        if (!this._briTimer) {
-          this._briTimer = setTimeout(() => {
-            this._briTimer = null;
-            if (this._briLocal != null) this._sendBrightness(this._briLocal);
-          }, 150);
-        }
       });
       briSlider.addEventListener("change", () => {
         const val = Math.max(1, Math.min(100, Math.round(Number(briSlider.value) || 1)));
-        clearTimeout(this._briTimer);
-        this._briTimer = null;
-        this._briDragging = false;
-        this._briLocal = val;
-        this._sendBrightness(val);
-        clearTimeout(this._briHoldTimer);
-        this._briHoldTimer = setTimeout(() => { this._briLocal = null; this._sync(); }, 1200);
+        this._briCtl.commit(val);
         this._sync();
       });
       const bar = mk("div", { className: "lp-bar" }, briSlider, pctEl);
@@ -5883,25 +5963,9 @@
         const r = rect.width / 2;
         if (!(r > 0)) return;
         const hs = wheelPointToHs(ev.clientX - (rect.left + r), ev.clientY - (rect.top + r), r);
-        this._hsLocal = hs;
-        clearTimeout(this._hsHoldTimer);
+        if (commit) this._hsCtl.commit(hs);
+        else this._hsCtl.input(hs, { drag: false });
         this._sync();
-        const payload = { hs_color: [Math.round(hs.h * 10) / 10, Math.round(hs.s * 10) / 10] };
-        if (commit) {
-          clearTimeout(this._hsTimer);
-          this._hsTimer = null;
-          this._sendLightCommand(payload);
-          this._hsHoldTimer = setTimeout(() => { this._hsLocal = null; this._sync(); }, 1200);
-        } else if (!this._hsTimer) {
-          this._hsTimer = setTimeout(() => {
-            this._hsTimer = null;
-            if (this._hsLocal) {
-              this._sendLightCommand({
-                hs_color: [Math.round(this._hsLocal.h * 10) / 10, Math.round(this._hsLocal.s * 10) / 10],
-              });
-            }
-          }, 150);
-        }
       };
       wheel.addEventListener("pointerdown", (ev) => {
         if (ev.button !== 0 || this._entityState()?.state === "unavailable") return;
@@ -5919,9 +5983,7 @@
         this._wheelPointer = null;
         if (ev.type === "pointerup") pickWheel(ev, true);
         else {
-          clearTimeout(this._hsTimer);
-          this._hsTimer = null;
-          this._hsLocal = null;
+          this._hsCtl.cancel();
           this._sync();
         }
       };
@@ -5934,13 +5996,8 @@
         btn.style.background = `rgb(${rgb.join(", ")})`;
         btn.addEventListener("click", () => {
           if (this._entityState()?.state === "unavailable") return;
-          clearTimeout(this._hsTimer);
-          this._hsTimer = null;
-          this._hsLocal = { h: sw.hs[0], s: sw.hs[1] };
-          clearTimeout(this._hsHoldTimer);
-          this._hsHoldTimer = setTimeout(() => { this._hsLocal = null; this._sync(); }, 1200);
+          this._hsCtl.commit({ h: sw.hs[0], s: sw.hs[1] });
           this._sync();
-          this._sendLightCommand({ hs_color: [...sw.hs] });
         });
         return btn;
       });
@@ -5950,37 +6007,73 @@
       );
 
       // Temp panel
-      const kelvinValEl = mk("div", { className: "lp-k-val" });
-      const ctSlider = mk("input", { type: "range", className: "lp-ct-slider", min: 0, max: 1000, step: 1 });
-      ctSlider.setAttribute("aria-label", "Colour temperature");
-      ctSlider.addEventListener("input", () => {
-        const k = ctSliderFractionToKelvin(Number(ctSlider.value) / 1000, this._caps.ctMin, this._caps.ctMax);
-        this._ctDragging = true;
-        this._ctLocal = k;
-        clearTimeout(this._ctHoldTimer);
+      const ctThumb = mk("span", { className: "lp-thumb" });
+      const ctDisc = mk("div", { className: "lp-ct-disc", tabIndex: 0 }, ctThumb);
+      ctDisc.setAttribute("role", "slider");
+      ctDisc.setAttribute("aria-label", "Colour temperature");
+      const pickCt = (ev, commit = false) => {
+        const rect = ctDisc.getBoundingClientRect();
+        const r = rect.width / 2;
+        if (!(r > 0)) return;
+        const { kelvin, xPct } = ctDiscPointToKelvin(
+          ev.clientX - (rect.left + r),
+          ev.clientY - (rect.top + r),
+          r,
+          this._caps.ctMin,
+          this._caps.ctMax,
+        );
+        this._ctX = xPct;
+        if (commit) this._ctCtl.commit(kelvin);
+        else this._ctCtl.input(kelvin);
         this._sync();
-        if (!this._ctTimer) {
-          this._ctTimer = setTimeout(() => {
-            this._ctTimer = null;
-            if (this._ctLocal != null) this._sendLightCommand({ color_temp_kelvin: this._ctLocal });
-          }, 150);
+      };
+      ctDisc.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0 || this._entityState()?.state === "unavailable") return;
+        ev.preventDefault();
+        this._ctPointer = ev.pointerId;
+        try { ctDisc.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
+        pickCt(ev, false);
+      });
+      ctDisc.addEventListener("pointermove", (ev) => {
+        if (this._ctPointer !== ev.pointerId) return;
+        pickCt(ev, false);
+      });
+      const endCt = (ev) => {
+        if (this._ctPointer !== ev.pointerId) return;
+        this._ctPointer = null;
+        if (ev.type === "pointerup") pickCt(ev, true);
+        else {
+          this._ctCtl.cancel();
+          this._sync();
         }
-      });
-      ctSlider.addEventListener("change", () => {
-        const k = ctSliderFractionToKelvin(Number(ctSlider.value) / 1000, this._caps.ctMin, this._caps.ctMax);
-        clearTimeout(this._ctTimer);
-        this._ctTimer = null;
-        this._ctDragging = false;
-        this._ctLocal = k;
-        this._sendLightCommand({ color_temp_kelvin: k });
-        clearTimeout(this._ctHoldTimer);
-        this._ctHoldTimer = setTimeout(() => { this._ctLocal = null; this._sync(); }, 1200);
+      };
+      ctDisc.addEventListener("pointerup", endCt);
+      ctDisc.addEventListener("pointercancel", endCt);
+      ctDisc.addEventListener("keydown", (ev) => {
+        if (this._entityState()?.state === "unavailable" || !this._caps) return;
+        const cur = this._ctCtl.value ?? this._entityState()?.attributes?.color_temp_kelvin ?? 2700;
+        let nextFrac = null;
+        if (ev.key === "ArrowUp" || ev.key === "ArrowLeft") {
+          nextFrac = kelvinToCtSliderFraction(cur, this._caps.ctMin, this._caps.ctMax) - 0.02;
+        } else if (ev.key === "ArrowDown" || ev.key === "ArrowRight") {
+          nextFrac = kelvinToCtSliderFraction(cur, this._caps.ctMin, this._caps.ctMax) + 0.02;
+        } else if (ev.key === "Home") {
+          nextFrac = 0;
+        } else if (ev.key === "End") {
+          nextFrac = 1;
+        } else {
+          return;
+        }
+        ev.preventDefault();
+        this._ctX = null;
+        this._ctCtl.commit(ctSliderFractionToKelvin(nextFrac, this._caps.ctMin, this._caps.ctMax));
         this._sync();
       });
+      const kelvinValEl = mk("div", { className: "lp-k-val" });
       const kChipsWrap = mk("div", { className: "lp-k-chips" });
       const tempPanel = mk(
         "div", { className: "lp-panel" },
-        mk("div", { className: "lp-temp-wrap" }, kelvinValEl, ctSlider, kChipsWrap),
+        mk("div", { className: "lp-temp-wrap" }, ctDisc, kelvinValEl, kChipsWrap),
       );
 
       // Effects panel
@@ -6009,7 +6102,7 @@
         tabBar, tabBtns,
         panels: { color: colorPanel, temp: tempPanel, effects: effectsPanel, scenes: scenesPanel },
         wheel, wheelThumb, swatchBtns,
-        kelvinValEl, ctSlider, kChipsWrap,
+        kelvinValEl, ctDisc, ctThumb, kChipsWrap,
         fxGrid, fxCtl,
         scenesGrid,
       };
@@ -6029,12 +6122,12 @@
       const zoneScenes = this._zoneScenes();
       const unavailable = !st || st.state === "unavailable";
       const actualOn = st?.state === "on";
-      const shownOn = !unavailable && (actualOn || this._briDragging || this._wheelPointer != null || this._ctDragging);
+      const shownOn = !unavailable && (actualOn || this._briCtl.dragging || this._wheelPointer != null || this._ctPointer != null || this._ctCtl.dragging);
       const activeEffect = shownOn ? this._activeEffect() : null;
       const rgb = this._liveRgb(st, shownOn);
       const {
         root, iconBtn, headIcon, nameEl, subEl, bar, briSlider, pctEl,
-        tabBar, tabBtns, panels, wheelThumb, swatchBtns, kelvinValEl, ctSlider, kChipsWrap,
+        tabBar, tabBtns, panels, wheelThumb, swatchBtns, kelvinValEl, ctDisc, ctThumb, kChipsWrap,
         fxGrid, fxCtl, scenesGrid,
       } = this._el;
 
@@ -6066,7 +6159,7 @@
             : null;
           if (own?.name) detail = own.name;
           else if (roomSc?.name) detail = roomSc.name;
-          else if (this._ctLocal != null) detail = `${this._ctLocal} K`;
+          else if (this._ctCtl.value != null) detail = `${this._ctCtl.value} K`;
           else if (st?.attributes?.color_mode === "color_temp" && typeof st.attributes?.color_temp_kelvin === "number") {
             detail = `${Math.round(st.attributes.color_temp_kelvin)} K`;
           }
@@ -6084,7 +6177,7 @@
         briSlider.disabled = unavailable;
         briSlider.setAttribute("aria-label", `Brightness of ${label}`);
         const shownPct = shownOn ? (livePct ?? 100) : 0;
-        if (!this._briDragging) briSlider.value = shownPct || 1;
+        if (!this._briCtl.dragging) briSlider.value = shownPct || 1;
         briSlider.style.setProperty("--pct", `${shownPct}%`);
         pctEl.textContent = unavailable ? "—" : shownOn ? `${shownPct}%` : "Off";
       }
@@ -6110,7 +6203,7 @@
 
       // Colour tab
       if (this._tab === "color") {
-        let hs = this._hsLocal;
+        let hs = this._hsCtl.value;
         if (!hs) {
           const attrs = st?.attributes;
           if (Array.isArray(attrs?.hs_color) && attrs.hs_color.length >= 2) {
@@ -6131,7 +6224,7 @@
 
       // Temp tab
       if (this._tab === "temp") {
-        const rawK = this._ctLocal ?? st?.attributes?.color_temp_kelvin ?? 2700;
+        const rawK = this._ctCtl.value ?? st?.attributes?.color_temp_kelvin ?? 2700;
         const k = Math.max(caps.ctMin, Math.min(caps.ctMax, Math.round(Number(rawK) || 2700)));
         kelvinValEl.textContent = `${k} K`;
         const stops = [];
@@ -6139,12 +6232,19 @@
           const sk = ctSliderFractionToKelvin(i / 8, caps.ctMin, caps.ctMax);
           stops.push(`rgb(${kelvinToRgb(sk).join(", ")}) ${Math.round((i / 8) * 100)}%`);
         }
-        ctSlider.style.setProperty("--ct-grad", `linear-gradient(90deg, ${stops.join(", ")})`);
-        ctSlider.disabled = unavailable;
-        ctSlider.setAttribute("aria-valuetext", `${k} K`);
-        if (!this._ctDragging) {
-          ctSlider.value = String(Math.round(kelvinToCtSliderFraction(k, caps.ctMin, caps.ctMax) * 1000));
-        }
+        ctDisc.style.setProperty("--ct-grad", `linear-gradient(180deg, ${stops.join(", ")})`);
+        ctDisc.setAttribute("aria-valuemin", String(caps.ctMin));
+        ctDisc.setAttribute("aria-valuemax", String(caps.ctMax));
+        ctDisc.setAttribute("aria-valuenow", String(k));
+        ctDisc.setAttribute("aria-valuetext", `${k} K`);
+        ctDisc.setAttribute("aria-disabled", String(unavailable));
+        ctDisc.tabIndex = unavailable ? -1 : 0;
+        const yPct = kelvinToCtSliderFraction(k, caps.ctMin, caps.ctMax) * 100;
+        const maxDx = Math.sqrt(Math.max(0, 2500 - (yPct - 50) ** 2));
+        const xPct = Math.max(50 - maxDx, Math.min(50 + maxDx, this._ctX ?? 50));
+        ctThumb.style.left = `${xPct}%`;
+        ctThumb.style.top = `${yPct}%`;
+        ctThumb.style.background = `rgb(${kelvinToRgb(k).join(", ")})`;
         const chips = kelvinQuickChips(caps.ctMin, caps.ctMax);
         const kSig = JSON.stringify([caps.ctMin, caps.ctMax]);
         if (kSig !== this._kChipsSig) {
@@ -6161,13 +6261,9 @@
             btn.dataset.kelvin = String(chip.kelvin);
             btn.addEventListener("click", () => {
               if (this._entityState()?.state === "unavailable") return;
-              clearTimeout(this._ctTimer);
-              this._ctTimer = null;
-              this._ctLocal = chip.kelvin;
-              clearTimeout(this._ctHoldTimer);
-              this._ctHoldTimer = setTimeout(() => { this._ctLocal = null; this._sync(); }, 1200);
+              this._ctX = null;
+              this._ctCtl.commit(chip.kelvin);
               this._sync();
-              this._sendLightCommand({ color_temp_kelvin: chip.kelvin });
             });
             return btn;
           }));
@@ -6192,8 +6288,9 @@
 
     _syncEffects(caps, activeEffect, unavailable, fxGrid, fxCtl) {
       const activeBase = activeEffect || null;
-      if (activeBase && !this._fxSpeedDragging && (!this._fxDraft || this._fxDraft.base !== activeBase)) {
+      if (activeBase && !this._fxSpeedCtl.dragging && (!this._fxDraft || this._fxDraft.base !== activeBase)) {
         this._selectedEffectBase = activeBase;
+        this._fxSpeedTouched = false;
         const presets = this._effectPresets(activeBase);
         this._fxDraft = this._draftFromPreset(activeBase, presets[0] || this._basesByKey.get(activeBase));
       }
@@ -6212,6 +6309,7 @@
           btn.addEventListener("click", () => {
             if (this._entityState()?.state === "unavailable") return;
             this._selectedEffectBase = base;
+            this._fxSpeedTouched = false;
             const presets = this._effectPresets(base);
             this._fxDraft = this._draftFromPreset(base, presets[0] || this._basesByKey.get(base));
             this._fxCtlSig = null;
@@ -6241,7 +6339,7 @@
       const range = effectSpeedRange(this._basesByKey.get(chosenBase));
       const spdPct = speedToSliderPct(draft.speed, range);
       const ctlSig = JSON.stringify([chosenBase, activeBase, unavailable, this._libraryLoaded, presets.map((p) => p.key), draft.white, draft.kelvin, draft.xy]);
-      if (this._fxSpeedDragging) return;
+      if (this._fxSpeedCtl.dragging) return;
       if (ctlSig === this._fxCtlSig && spdPct === this._fxLastSpdPct) return;
       this._fxCtlSig = ctlSig;
       this._fxLastSpdPct = spdPct;
@@ -6273,26 +6371,19 @@
       spdSlider.style.setProperty("--pct", `${spdPct}%`);
       spdSlider.addEventListener("input", () => {
         const v = Number(spdSlider.value);
-        this._fxSpeedDragging = true;
+        this._fxSpeedTouched = true;
         draft.speed = sliderPctToSpeed(v, range);
         spdSlider.style.setProperty("--pct", `${v}%`);
         spdVal.textContent = `${v}%`;
-        if (!this._fxSpeedTimer) {
-          this._fxSpeedTimer = setTimeout(() => {
-            this._fxSpeedTimer = null;
-            this._sendEffect(draft);
-          }, 150);
-        }
+        this._fxSpeedCtl.input(draft);
       });
       spdSlider.addEventListener("change", () => {
         const v = Number(spdSlider.value);
-        clearTimeout(this._fxSpeedTimer);
-        this._fxSpeedTimer = null;
-        this._fxSpeedDragging = false;
+        this._fxSpeedTouched = true;
         draft.speed = sliderPctToSpeed(v, range);
         spdSlider.style.setProperty("--pct", `${v}%`);
         spdVal.textContent = `${v}%`;
-        this._sendEffect(draft);
+        this._fxSpeedCtl.commit(draft, { hold: false });
         this._sync();
       });
       parts.push(mk("label", { className: "lp-fx-row" }, mk("span", { className: "lp-fx-lbl", textContent: "Speed" }), spdSlider, spdVal));
@@ -6334,6 +6425,50 @@
     }
   }
 
+  function watchRoomEntities(host, hass, getIds, ready) {
+    if (!hass || !ready) {
+      host._roomsAreasRef = hass?.areas ?? null;
+      return;
+    }
+    const areasChanged = hass.areas !== host._roomsAreasRef;
+    host._roomsAreasRef = hass.areas;
+    const ids = (host._roomsWatchIds = host._roomsWatchIds || getIds());
+    host._roomsStateTracker = host._roomsStateTracker || { _seen: null };
+    if (areasChanged || statesChanged(host._roomsStateTracker, hass, ids)) checkRooms(hass);
+  }
+
+  const EDIT_ROW_CSS = `
+    .tl.edit { box-sizing: border-box; min-width: 0; border-radius: 16px; background: var(--tt-card);
+               box-shadow: var(--tt-ring, var(--tt-rim)), var(--tt-raise);
+               display: flex; align-items: center; gap: 10px; height: 56px; min-height: 56px; padding: 0 14px;
+               cursor: default; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+    .tl.edit .room-ic { flex: none; --mdc-icon-size: 22px; width: 22px; height: 22px;
+                        display: flex; align-items: center; justify-content: center; }
+    .tl.edit .name { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; line-height: 19px;
+                     color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tl.dragging { position: relative; z-index: 2; cursor: grabbing; translate: 0 -2px;
+                   box-shadow: var(--tt-rim), 0 10px 24px -6px rgba(0, 0, 0, 0.35); }
+    .handle { margin: 0 -10px 0 auto; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0;
+              border-radius: 50%; background: none; color: var(--secondary-text-color); --mdc-icon-size: 22px;
+              cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent; }
+    .handle svg { display: block; width: 20px; height: 20px; }
+    .tl.dragging .handle { cursor: grabbing; }`;
+
+  function makeEditRow({ id, icon, name, badgeClass = "badge", handleTitle = "Drag to reorder", withHandle = true, focusable = true }) {
+    const ic = haIcon(icon);
+    ic.classList.add("room-ic");
+    const row = mk(
+      "div",
+      { className: "tl edit" },
+      mk("span", { className: badgeClass }, ic),
+      mk("span", { className: "name", textContent: name }),
+    );
+    row.dataset.id = String(id);
+    if (focusable) row.tabIndex = 0;
+    if (withHandle) row.append(makeGripHandle(handleTitle));
+    return row;
+  }
+
   // ---- Room page -----------------------------------------------------------
 
   // One room: its header, scenes, lights and accessories.
@@ -6359,23 +6494,14 @@
     }
 
     _maybeCheckRooms(hass) {
-      if (!hass || !this._zone) {
-        this._roomsAreasRef = hass?.areas ?? null;
-        return;
-      }
-      const areasChanged = hass.areas !== this._roomsAreasRef;
-      this._roomsAreasRef = hass.areas;
-      const z = this._zone;
-      const ids = (this._roomsWatchIds = this._roomsWatchIds || [
-        ...new Set([
+      watchRoomEntities(this, hass, () => {
+        const z = this._zone;
+        return [...new Set([
           z.light_entity_id,
           ...(z.lamps ?? []).map((l) => l.entity_id),
           ...(z.plugs ?? []).map((p) => p.entity_id),
-        ].filter(Boolean)),
-      ]);
-      if (!this._roomsStateTracker) this._roomsStateTracker = { _seen: null };
-      const entitiesChanged = statesChanged(this._roomsStateTracker, hass, ids);
-      if (areasChanged || entitiesChanged) checkRooms(hass);
+        ].filter(Boolean))];
+      }, Boolean(this._zone));
     }
 
     _resetRoomWatch() {
@@ -6386,6 +6512,10 @@
 
     _trackSheet(sheet) {
       if (!sheet) return sheet;
+      if (!this.isConnected) {
+        sheet.close?.();
+        return null;
+      }
       if (!this._ownedSheets) this._ownedSheets = new Set();
       this._ownedSheets.add(sheet);
       sheet.addEventListener?.("close", () => this._ownedSheets?.delete(sheet), { once: true });
@@ -6512,16 +6642,9 @@
           .auto-list .tl.on .sub { color: color-mix(in srgb, var(--primary-color) 60%, var(--primary-text-color)); }
           .auto-list .tl:not(.on) .sub { opacity: 0.78; }
           .auto-list .tl.unavailable :is(.run-btn, .ha-sw) { pointer-events: none; }
-          .auto-list .tl.edit { height: 56px; min-height: 56px; padding: 0 14px; cursor: default; }
-          .auto-list .tl.edit .name { flex: 1; }
-          .auto-list .tl.dragging { position: relative; z-index: 2; cursor: grabbing; translate: 0 -2px;
-                                    box-shadow: var(--tt-rim), 0 10px 24px -6px rgba(0, 0, 0, 0.35); }
-          .auto-list .handle { position: static; z-index: auto; left: auto; bottom: auto; opacity: 1;
-                               margin: 0 -10px 0 auto; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0;
-                               border-radius: 50%; background: none; color: var(--secondary-text-color); --mdc-icon-size: 22px;
-                               cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent; transition: background-color 120ms; }
-          .auto-list .handle svg { display: block; width: 20px; height: 20px; }
-          .auto-list .tl.dragging .handle { cursor: grabbing; }
+          .auto-list .tl.edit { padding: 0 14px; }
+          ${EDIT_ROW_CSS.replace(/^\s*\.handle\b/gm, "          .auto-list .handle").replace(/^\s*\.tl\.dragging\b/gm, "          .auto-list .tl.dragging")}
+          .auto-list .handle { position: static; z-index: auto; left: auto; bottom: auto; opacity: 1; }
         </style>
         <div class="body"></div>`;
       this._body = this._root.querySelector(".body");
@@ -6613,18 +6736,19 @@
 
         const trio = makeTrioDiscs("span");
         const onSheet = (sheet) => this._trackSheet(sheet);
+        const isAlive = () => Boolean(this.isConnected);
         const galBtn = mk("button", { type: "button", className: "sc-gal" }, trio, mk("span", { textContent: "Scene gallery" }));
         galBtn.addEventListener("click", () => this._trackSheet(addSceneSheet(
           this._hass,
           { zone_id: zid, name: this._display.name },
-          { view: "gallery", rootView: "gallery", onSheet },
+          { view: "gallery", rootView: "gallery", onSheet, isAlive },
         )));
         const addBtn = mk("button", { type: "button", className: "sc-add", title: "Create or add scene" }, haIcon("mdi:plus"));
         addBtn.setAttribute("aria-label", "Create or add scene");
         addBtn.addEventListener("click", () => this._trackSheet(addSceneSheet(
           this._hass,
           { zone_id: zid, name: this._display.name },
-          { view: "hub", rootView: "hub", onSheet },
+          { view: "hub", rootView: "hub", onSheet, isAlive },
         )));
         const actions = mk("div", { className: "scene-actions" }, galBtn, addBtn);
         actions.hidden = Boolean(this._config?.embedded) && !this._managing;
@@ -6681,7 +6805,7 @@
             data.automation_order = mergeAutomationOrder(data.automation_order ?? [], order, baseline);
           });
         },
-        { handle: ".handle", autoScroll: true, onDrop: () => this._syncAutomations(true) },
+        { handle: ".handle", onDrop: () => this._syncAutomations(true) },
       );
       this._autos = {
         section: this._section("Automations", autoList),
@@ -6755,7 +6879,7 @@
       if (acc.sorter?.isDragging()) return;
       const managing = Boolean(this._managing);
       const switches = (shared.data?.switches ?? []).filter((sw) => (sw.zone_ids ?? []).map(String).includes(zid));
-      const plugs = zone.plugs ?? [];
+      const plugs = mergeZonePlugs(zone.plugs, shared.data?.labelled_plugs?.[zid]);
       const combined = applyEntityOrder(
         [
           ...switches.map((sw) => ({ kind: "switch", id: sw.entity_id, sw })),
@@ -6808,14 +6932,30 @@
 
     // A read-only panel: the scenes (and turn-off targets) a switch's buttons run.
     _openSwitch(sw) {
+      const detached = sw.kind === "detached_switch";
       const heading = mk("div", {
-        textContent: sw.kind === "tap_dial" ? "Buttons" : "Steps through",
+        textContent: sw.kind === "tap_dial" ? "Buttons" : detached ? "Toggles" : "Steps through",
         style: "font-size: 14px; font-weight: 500; color: var(--secondary-text-color);",
       });
       const listEl = mk("ol", {
         style: "list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px;",
       });
-      (sw.scenes ?? []).forEach((item, i) => {
+      const items = sw.scenes ?? [];
+      if (detached && !items.length) {
+        const swatch = mk("span", {
+          style: "width: 28px; height: 28px; border-radius: 8px; flex: none; display: flex; align-items: center; justify-content: center; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); outline: 1px solid var(--divider-color); outline-offset: -1px;",
+        });
+        const ic = haIcon("mdi:lightbulb-outline");
+        ic.style.cssText = "color: var(--secondary-text-color); --mdc-icon-size: 16px;";
+        swatch.append(ic);
+        listEl.append(mk(
+          "li",
+          { style: "display: flex; align-items: center; gap: 12px; font-size: 14px;" },
+          swatch,
+          mk("span", { textContent: "Last state" }),
+        ));
+      }
+      items.forEach((item, i) => {
         const swatch = mk("span", {
           style: "width: 28px; height: 28px; border-radius: 8px; flex: none; overflow: hidden; outline: 1px solid var(--divider-color); outline-offset: -1px;",
         });
@@ -6845,7 +6985,7 @@
         listEl.append(mk(
           "li",
           { style: "display: flex; align-items: center; gap: 12px; font-size: 14px;" },
-          mk("span", { textContent: String(i + 1), style: "width: 20px; color: var(--secondary-text-color);" }),
+          ...(detached ? [] : [mk("span", { textContent: String(i + 1), style: "width: 20px; color: var(--secondary-text-color);" })]),
           swatch,
           mk("span", { textContent: label }),
         ));
@@ -6911,20 +7051,7 @@
       box.sig = sig;
       box.section.hidden = !list.length;
       const children = managing
-        ? list.map((r) => {
-          const ic = haIcon(r.icon);
-          ic.classList.add("room-ic");
-          const badge = mk("span", { className: "badge auto-ic" }, ic);
-          const flat = mk(
-            "div",
-            { className: "tl edit", tabIndex: 0 },
-            badge,
-            mk("span", { className: "name", textContent: r.name }),
-            makeGripHandle("Drag to reorder"),
-          );
-          flat.dataset.id = r.id;
-          return flat;
-        })
+        ? list.map((r) => makeEditRow({ id: r.id, icon: r.icon, name: r.name, badgeClass: "badge auto-ic" }))
         : list.map((r) => {
           const ic = haIcon(r.icon);
           ic.classList.add("room-ic");
@@ -6938,25 +7065,14 @@
           const openBtn = mk("button", { type: "button", className: "open" }, badge, meta);
           openBtn.setAttribute("aria-label", `Open ${r.name}`);
           openBtn.addEventListener("click", (ev) => { ev.stopPropagation(); this._openRoutine(r.id); });
-          let ctrl;
-          if (r.script) {
-            ctrl = mk("button", { type: "button", className: "run-btn", title: `Run ${r.name}` }, haIcon("mdi:play"));
-            ctrl.setAttribute("aria-label", `Run ${r.name}`);
-            ctrl.addEventListener("click", (ev) => {
-              ev.stopPropagation();
-              if (!r.off) runRoutine(this._hass, r.id);
-            });
-          } else {
-            ctrl = makeHaSwitch("ha-sw");
-            ctrl.checked = r.on;
-            ctrl.setAttribute("aria-label", `Toggle ${r.name}`);
-            ctrl.addEventListener("click", (ev) => ev.stopPropagation());
-            ctrl.addEventListener("change", () => {
-              if (r.off || !toggleRoutine(this._hass, r.id, ctrl.checked)) {
-                ctrl.checked = routineOn(r.id, this._hass?.states?.[r.id]);
-              }
-            });
-          }
+          const ctrl = makeRoutineControl({
+            id: r.id,
+            isScript: r.script,
+            getHass: () => this._hass,
+            title: r.script ? `Run ${r.name}` : undefined,
+          });
+          ctrl.setAttribute("aria-label", `${r.script ? "Run" : "Toggle"} ${r.name}`);
+          if (!r.script) ctrl.checked = r.on;
           ctrl.disabled = r.off;
           const tile = mk("div", { className: `tl${r.on ? " on" : ""}${r.off ? " unavailable" : ""}` }, openBtn, ctrl);
           tile.dataset.id = r.id;
@@ -7030,10 +7146,9 @@
         <style>
           ${TACTILE_CSS}
           ${ICON_BADGE_CSS}
-          ${FOCUS_CSS}
           ${SLIDER_CSS}
           ${TILE_CSS}
-          :host { display: block; --light-rgb: ${AMBER}; --bar-h: 22px; --bar-r: 4px; }
+          :host { display: block; --light-rgb: ${AMBER}; --bar-h: 22px; --bar-r: 4px; --thumb-sz: 18px; --thumb-mt: -5px; --thumb-shadow-def: 0 1px 4px rgba(0, 0, 0, 0.35); }
           .tl { display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 10px 14px 8px; }
           .tl.plain { padding: 10px 14px; }
           .tl.on { background: var(--tint), var(--tt-card); }
@@ -7047,13 +7162,7 @@
           .tl.on .sub { color: color-mix(in srgb, rgb(var(--light-rgb)) 30%, var(--primary-text-color)); }
           .tl:not(.on) input[type="range"] { --fill: 150, 150, 150; --thumb: transparent; --thumb-shadow: none; }
           input[type="range"] { flex: none; display: block; width: 100%; --bar-h: 22px; margin-top: 6px; }
-          input[type="range"]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; }
-          input[type="range"]::-moz-range-track { height: 8px; border-radius: 4px; }
-          input[type="range"]::-moz-range-progress { height: 8px; border-radius: 4px; }
-          input[type="range"]::-webkit-slider-thumb { width: 18px; height: 18px; margin-top: -5px; border-radius: 50%;
-            background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, 0 1px 4px rgba(0, 0, 0, 0.35)); }
-          input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%;
-            background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, 0 1px 4px rgba(0, 0, 0, 0.35)); }
+          ${THIN_SLIDER_CSS}
           [hidden] { display: none !important; }
         </style>
         <div class="tl">
@@ -7172,23 +7281,14 @@
           .house { display: grid; gap: 8px; margin-bottom: 0; }
           .rooms { display: grid; grid-template-columns: 1fr; gap: 8px; }
           ${TACTILE_CSS}
-          ${ICON_BADGE_CSS}
+          ${BADGE_BASE_CSS}
           ${FOCUS_CSS}
-          ${TILE_CSS}
+          ${EDIT_ROW_CSS}
           ${HEAD_PEN_CSS}
           .head { display: flex; align-items: center; gap: 6px; margin: 24px 0 10px; min-height: 28px; }
           .left > .head:first-child { margin-top: 0; }
           h2 { flex: 1; margin: 0; font-size: 12px; font-weight: 600; line-height: 18px; letter-spacing: 0.08em;
                text-transform: uppercase; color: var(--secondary-text-color); }
-          .tl { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 10px 14px; }
-          .tl.edit { height: 56px; min-height: 56px; padding: 0 14px; cursor: default; }
-          .tl.edit .name { flex: 1; }
-          .tl.dragging { position: relative; z-index: 2; cursor: grabbing; translate: 0 -2px;
-                         box-shadow: var(--tt-rim), 0 10px 24px -6px rgba(0, 0, 0, 0.35); }
-          .handle { margin: 0 -10px 0 auto; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0;
-                    border-radius: 50%; background: none; color: var(--secondary-text-color); --mdc-icon-size: 22px;
-                    cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent; transition: background-color 120ms; }
-          .handle svg { display: block; width: 20px; height: 20px; }
         </style>
         <div class="note" hidden></div>
         <div class="app" hidden><div class="left"></div><div class="right"><div class="col"></div></div></div>`;
@@ -7222,21 +7322,11 @@
 
     _maybeCheckRooms(hass) {
       if (hass) roomsHass = hass;
-      if (!hass || !lastSetup) {
-        this._roomsAreasRef = hass?.areas ?? null;
-        return;
-      }
-      const areasChanged = hass.areas !== this._roomsAreasRef;
-      this._roomsAreasRef = hass.areas;
-      const ids = (this._roomsWatchIds = this._roomsWatchIds || [
-        ...new Set(lastSetup.zones.flatMap((z) => [
-          z.light_entity_id,
-          ...(z.lamps ?? []).map((l) => l.entity_id),
-          ...(z.plugs ?? []).map((p) => p.entity_id),
-        ]).filter(Boolean)),
-      ]);
-      const entitiesChanged = statesChanged(this._roomsStateTracker, hass, ids);
-      if (areasChanged || entitiesChanged) checkRooms(hass);
+      watchRoomEntities(this, hass, () => [...new Set(lastSetup.zones.flatMap((z) => [
+        z.light_entity_id,
+        ...(z.lamps ?? []).map((l) => l.entity_id),
+        ...(z.plugs ?? []).map((p) => p.entity_id),
+      ]).filter(Boolean))], Boolean(lastSetup));
     }
 
     _editEsc = (ev) => {
@@ -7339,6 +7429,7 @@
       }
       const houses = zones.filter((z) => z.umbrella);
       const ordered = [...houses, ...rooms];
+      if (this._cur && !ordered.some((z) => String(z.zone_id) === this._cur.id)) this._cur = null;
       const key = ordered.map((z) => z.zone_id).join();
       if (key === this._built) return;
       this._built = key;
@@ -7368,24 +7459,13 @@
       const editing = admin && this._editing;
       let tiles = this._tiles;
       if (editing) {
-        tiles = this._tiles.map((tile, i) => {
-          const { icon, name } = tile._config;
-          const ic = haIcon(icon);
-          ic.classList.add("room-ic");
-          const badge = mk("span", { className: "badge" }, ic);
-          const flat = mk(
-            "div",
-            { className: "tl edit" },
-            badge,
-            mk("span", { className: "name", textContent: name }),
-          );
-          flat.dataset.id = String(this._order[i].zone_id);
-          if (i >= houseCount) {
-            flat.tabIndex = 0; // the arrow keys move a focused room
-            flat.append(makeGripHandle("Drag to reorder"));
-          }
-          return flat;
-        });
+        tiles = this._tiles.map((tile, i) => makeEditRow({
+          id: this._order[i].zone_id,
+          icon: tile._config.icon,
+          name: tile._config.name,
+          withHandle: i >= houseCount,
+          focusable: i >= houseCount,
+        }));
       }
       const rooms = mk("div", { className: "rooms" }, ...tiles.slice(houseCount));
       if (editing) {
@@ -7759,6 +7839,11 @@
   // matching its known rule, or we throw, we put its colours back and stop
   // until the switch is turned on again.
 
+  /**
+   * Patches HA's tile card and light brightness slider `updated()` hooks to apply
+   * `colour()` when the inline CSS variable matches HA's own RGB formula, with
+   * automatic back-off and full restoration on mismatch or error.
+   */
   function createLightRecolour({ colour, log = console, maxErrors = 3, maxMissStreak = 12 }) {
     // Home Assistant's rule (hui-tile-card and ha-state-control-light-brightness):
     // in HSV, a saturation under 0.1 sets the value to 225, under 0.4 lifts the saturation to 0.4.
@@ -7965,6 +8050,10 @@
     return OVERVIEW_LIGHTS_RE.test(p);
   }
 
+  /**
+   * Intercepts Home Assistant's built-in Overview Lights routes and redirects them
+   * to a validated root-relative `targetPath` while preserving query parameters.
+   */
   function createOverviewLightsRedirect({
     win = window,
     loc = globalThis.location,
@@ -7989,7 +8078,7 @@
     };
     const enable = (targetPath) => {
       const clean = typeof targetPath === "string" ? targetPath.trim().replace(/\/+$/, "") : "";
-      if (!clean) {
+      if (!clean || !clean.startsWith("/") || /^\/[\/\\]/.test(clean)) {
         disable();
         return false;
       }
@@ -8105,17 +8194,17 @@
   const testExports = {
     rgbToHsv, hsvToRgb, shownColour, sceneLook, effectStops, controlWidgetKind, SceneEditor, ScenicZhaStrategy,
     DYNAMIC_SPEED_STEPS, DEFAULT_SPEED, nearestDynamicSpeedStep, dynamicSpeedFromStep,
-    groupLibraryScenes, subCategoriesForSplit, matchesSubCategory, isBuiltinScene, editSceneLabel,
-    librarySceneSubtitle, matchesLibrarySearch, sceneImageUrl, stripRows, stripSizes,
+    groupLibraryScenes, subCategoriesForSplit, matchesSubCategory,
+    matchesLibrarySearch, sceneImageUrl, stripRows, stripSizes,
     gallerySectionRows, buildGallerySections, buildEffectSections,
     createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, applyEntityOrder, roomAutomationsFor, mergeAutomationOrder, formatClockTime, formatSolarOffset, formatWeekdays, formatRoutineSummary, summaryHelperIds, automationIcon, sceneOrder, sortable, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
     pctToBri, scaleBrightnessProportional, ScenicZhaLightBar, changeShared, waitForZoneScene, normalizeSmartSlot, parseSlotTime, smartFixedMinGapSeconds,
     roomTileSubtitle, smartCardSlotStops,
     CT_ONLY_EFFECTS, ALL_EFFECT_KEYS, wheelPointToHs, hsToWheelPct,
-    ctSliderFractionToKelvin, kelvinToCtSliderFraction, lampCapabilities, initialPickerTab, kelvinQuickChips,
-    zoneHead, indexLibraryEffects, filterEffectPresets, isEffectPresetActive,
-    LightPickerSheet, openLightPicker, ScenicZhaRoutine, ScenicZhaSheet,
-    ScenicZhaRoomTile, ScenicZhaLightTile, ScenicZhaSceneTile,
+    ctSliderFractionToKelvin, kelvinToCtSliderFraction, ctDiscPointToKelvin, lampCapabilities, initialPickerTab, kelvinQuickChips,
+    zoneHead, mergeZonePlugs, indexLibraryEffects, filterEffectPresets,
+    LightPickerSheet, ScenicZhaRoutine, ScenicZhaSheet,
+    ScenicZhaRoomTile, ScenicZhaSceneTile,
   };
   if (globalThis.__scenicZhaTest) Object.assign(globalThis.__scenicZhaTest, testExports);
 })();

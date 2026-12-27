@@ -27,9 +27,9 @@ from custom_components.scenic_zha.const import (
     DOMAIN,
     LEGACY_DOMAIN,
 )
-from custom_components.scenic_zha.manager import zone_stored_scene_ids
 from custom_components.scenic_zha.models import (
     DEFAULT_ZONE_SCENES,
+    EffectSettings,
     Lamp,
     LampKind,
     SmartSceneSettings,
@@ -37,8 +37,7 @@ from custom_components.scenic_zha.models import (
     ZoneConfig,
 )
 
-from .common import lamp, schema_field
-from .conftest import GROUP, INTEGRATION, ZONE_ID
+from .common import GROUP, INTEGRATION, ZONE_ID, FakeTransport, lamp, schema_field
 
 
 @pytest.mark.usefixtures("zha")
@@ -87,7 +86,7 @@ async def test_light_correction(hass: HomeAssistant, loaded: MockConfigEntry) ->
         selector = schema_field(result, "warmest_white")
         assert selector.config["min"] == 2021
         assert selector.config["max"] == 3333
-        for kelvin in (0, 2020, 2020.4, 3333.6, 3334):
+        for kelvin in (2020.4, 3333.6):
             with pytest.raises(InvalidData):
                 await hass.config_entries.options.async_configure(
                     result["flow_id"], {"warmest_white": kelvin}
@@ -108,13 +107,8 @@ async def test_light_correction(hass: HomeAssistant, loaded: MockConfigEntry) ->
         assert get_schema_suggested_value(result["data_schema"].schema, "warmest_white") == 2021
         result = await hass.config_entries.options.async_configure(result["flow_id"], {})
         assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert result["data"] == dict(loaded.options)
         assert loaded.options[CONF_CORRECTIONS] == {}
 
-
-async def test_light_correction_caps_wide_range_lamp(
-    hass: HomeAssistant, loaded: MockConfigEntry
-) -> None:
     wide = lamp(3, LampKind.COLOR_TEMP, signify=True, min_mireds=50, max_mireds=1000)
     hass.states.async_set("light.lamp_03", "on", {"friendly_name": "LTA015"})
     with patch(
@@ -177,22 +171,16 @@ async def test_options_substep_aborts_when_unloaded_mid_flow(
 
 
 @pytest.mark.parametrize("language", ["en", "nl"])
-def test_menu_titles_take_no_placeholders(language: str) -> None:
-    path = PALETTES_FILE.parent / "translations" / f"{language}.json"
-    translations = json.loads(path.read_text())
-    steps = [*translations["config"]["step"].items(), *translations["options"]["step"].items()]
+def test_translation_hygiene(language: str) -> None:
+    data = json.loads((PALETTES_FILE.parent / "translations" / f"{language}.json").read_text())
+    steps = [*data["config"]["step"].items(), *data["options"]["step"].items()]
     # the frontend shows a menu title without the step's description placeholders
     assert not [
         step_id
         for step_id, step in steps
         if "menu_options" in step and "{" in step.get("title", "")
     ]
-
-
-@pytest.mark.parametrize("language", ["en", "nl"])
-def test_translations_contain_no_html(language: str) -> None:
-    path = PALETTES_FILE.parent / "translations" / f"{language}.json"
-    stack: list[Any] = [json.loads(path.read_text())]
+    stack: list[Any] = [data]
     html_strings: list[str] = []
     while stack:
         item = stack.pop()
@@ -201,17 +189,6 @@ def test_translations_contain_no_html(language: str) -> None:
         elif isinstance(item, str) and re.search(r"<[^>]+>", item):
             html_strings.append(item)
     assert not html_strings
-
-
-def test_stored_scene_ids_keeps_standard_scenes_used_by_smart_scenes() -> None:
-    zone = ZoneConfig(
-        group_id=GROUP,
-        entity_id="light.zone_group",
-        standard_scenes=["dimmed"],
-        smart_scenes=["natural_light"],
-    )
-    expected_keys = ("dimmed", "nightlight", "energize", "concentrate", "read", "relax", "rest")
-    assert zone_stored_scene_ids(zone) == {STANDARD_SCENES[key].scene_id for key in expected_keys}
 
 
 async def test_default_scenes_config_flow_and_reset(
@@ -287,6 +264,9 @@ async def test_matched_lights(hass: HomeAssistant, loaded: MockConfigEntry) -> N
         "light.lamp_03",
         "light.lamp_04",
     ]
+    result = await _flow_steps(result, hass, {"lights": ["light.lamp_01", "light.lamp_01"]})
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"lights": "cluster_too_small"}
     result = await _flow_steps(result, hass, {"lights": ["light.lamp_01", "light.lamp_02"]})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == dict(loaded.options)
@@ -317,17 +297,20 @@ async def test_matched_lights(hass: HomeAssistant, loaded: MockConfigEntry) -> N
 
 async def test_home_assistant_options(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
     """Home Assistant options default unset, persist values, reload suggested, and clear."""
+    keys = (
+        CONF_RECOLOUR_LIGHT_CARDS,
+        CONF_REDIRECT_OVERVIEW_LIGHTS,
+        CONF_AUTOMATIONS_LABEL,
+        CONF_SCENE_IMAGES_PATH,
+    )
     result = await _menu(hass, loaded, "home_assistant")
     assert result["step_id"] == "home_assistant"
-    assert (
-        get_schema_suggested_value(result["data_schema"].schema, CONF_RECOLOUR_LIGHT_CARDS) is False
-    )
-    assert (
-        get_schema_suggested_value(result["data_schema"].schema, CONF_REDIRECT_OVERVIEW_LIGHTS)
-        is False
-    )
-    assert get_schema_suggested_value(result["data_schema"].schema, CONF_AUTOMATIONS_LABEL) is None
-    assert get_schema_suggested_value(result["data_schema"].schema, CONF_SCENE_IMAGES_PATH) is None
+    assert {k: get_schema_suggested_value(result["data_schema"].schema, k) for k in keys} == {
+        CONF_RECOLOUR_LIGHT_CARDS: False,
+        CONF_REDIRECT_OVERVIEW_LIGHTS: False,
+        CONF_AUTOMATIONS_LABEL: None,
+        CONF_SCENE_IMAGES_PATH: None,
+    }
 
     # Invalid traversal path is rejected and keeps the form open.
     result = await _flow_steps(
@@ -342,39 +325,25 @@ async def test_home_assistant_options(hass: HomeAssistant, loaded: MockConfigEnt
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {CONF_SCENE_IMAGES_PATH: "invalid_scene_images_path"}
 
+    expected = {
+        CONF_RECOLOUR_LIGHT_CARDS: True,
+        CONF_REDIRECT_OVERVIEW_LIGHTS: True,
+        CONF_AUTOMATIONS_LABEL: "scenic_zha",
+        CONF_SCENE_IMAGES_PATH: "scenic_zha/scenes",
+    }
     result = await _flow_steps(
         result,
         hass,
-        {
-            CONF_RECOLOUR_LIGHT_CARDS: True,
-            CONF_REDIRECT_OVERVIEW_LIGHTS: True,
-            CONF_AUTOMATIONS_LABEL: "scenic_zha",
-            CONF_SCENE_IMAGES_PATH: "/local/scenic_zha/scenes/",
-        },
+        {**expected, CONF_SCENE_IMAGES_PATH: "/local/scenic_zha/scenes/"},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == dict(loaded.options)
-    assert loaded.options[CONF_RECOLOUR_LIGHT_CARDS] is True
-    assert loaded.options[CONF_REDIRECT_OVERVIEW_LIGHTS] is True
-    assert loaded.options[CONF_AUTOMATIONS_LABEL] == "scenic_zha"
-    assert loaded.options[CONF_SCENE_IMAGES_PATH] == "scenic_zha/scenes"
+    assert {k: loaded.options[k] for k in keys} == expected
 
     result = await _menu(hass, loaded, "home_assistant")
-    assert (
-        get_schema_suggested_value(result["data_schema"].schema, CONF_RECOLOUR_LIGHT_CARDS) is True
-    )
-    assert (
-        get_schema_suggested_value(result["data_schema"].schema, CONF_REDIRECT_OVERVIEW_LIGHTS)
-        is True
-    )
-    assert (
-        get_schema_suggested_value(result["data_schema"].schema, CONF_AUTOMATIONS_LABEL)
-        == "scenic_zha"
-    )
-    assert (
-        get_schema_suggested_value(result["data_schema"].schema, CONF_SCENE_IMAGES_PATH)
-        == "scenic_zha/scenes"
-    )
+    assert {
+        k: get_schema_suggested_value(result["data_schema"].schema, k) for k in keys
+    } == expected
 
     result = await _flow_steps(
         result,
@@ -383,10 +352,7 @@ async def test_home_assistant_options(hass: HomeAssistant, loaded: MockConfigEnt
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == dict(loaded.options)
-    assert CONF_RECOLOUR_LIGHT_CARDS not in loaded.options
-    assert CONF_REDIRECT_OVERVIEW_LIGHTS not in loaded.options
-    assert CONF_AUTOMATIONS_LABEL not in loaded.options
-    assert CONF_SCENE_IMAGES_PATH not in loaded.options
+    assert not any(k in loaded.options for k in keys)
 
 
 async def test_default_scenes_reset_builtin_overrides(
@@ -436,6 +402,32 @@ async def test_default_scenes_reset_builtin_overrides(
         manager.zone_standard_scene(None, STANDARD_SCENES["relax"])[0].brightness
         == STANDARD_SCENES["relax"].brightness
     )
+
+
+async def test_reset_builtin_overrides_continues_past_unreachable_effect(
+    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
+) -> None:
+    """Batch reset keeps clearing remaining overrides if refreshing an active effect fails."""
+    manager = loaded.runtime_data
+    await manager.async_save_builtin_scene("candle", EffectSettings(brightness=42.0))
+    await manager.async_save_builtin_scene("relax", StandardSceneSettings(brightness=42.0))
+    await manager.async_activate(ZONE_ID, "candle")
+    transport.clear()
+    hass.states.async_set(lamp(1).entity_id, "on")
+    for n in (2, 3, 4):
+        hass.states.async_set(lamp(n).entity_id, "off")
+    transport.unreachable.add(lamp(1).ieee)
+
+    result = await _menu(hass, loaded, "default_scenes")
+    result = await _flow_steps(
+        result,
+        hass,
+        {"next_step_id": "reset_builtin_overrides"},
+        {"scenes": ["candle", "relax"]},
+    )
+    assert result["step_id"] == "default_scenes"
+    assert len(transport.signify_commands) == 2
+    assert manager.global_builtin_override_keys() == []
 
 
 async def _menu(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> dict:

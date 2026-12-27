@@ -29,8 +29,6 @@ from .common import (
     ws_token,
 )
 
-ZONE_ID = str(GROUP)
-
 
 @pytest.fixture
 def hass_config_dir(hass_tmp_config_dir: str) -> str:
@@ -72,24 +70,19 @@ async def no_frontend(hass: HomeAssistant, request: pytest.FixtureRequest) -> No
 
 
 @pytest.fixture
-async def ordinary_user(hass: HomeAssistant, local_auth: Any) -> MockUser:
-    """Return a non-admin user who can control all lights."""
-    return MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
-
-
-@pytest.fixture
 async def ws_clients(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     hass_ws_client: WebSocketGenerator,
     hass_admin_user: MockUser,
-    ordinary_user: MockUser,
+    local_auth: Any,
     hass_read_only_user: MockUser,
 ) -> dict[str, Any]:
     """Return authenticated websocket clients for admin, ordinary, and read-only users."""
+    ordinary = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
     users = {
         "admin": hass_admin_user,
-        "user": ordinary_user,
+        "user": ordinary,
         "reader": hass_read_only_user,
     }
     return {

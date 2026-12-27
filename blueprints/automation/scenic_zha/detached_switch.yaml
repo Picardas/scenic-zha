@@ -1,0 +1,85 @@
+blueprint:
+  name: "Scenic-ZHA: Detached Switch"
+  description: >-
+    Toggle a room off when on, or activate a chosen Scenic-ZHA scene when off, from any smart wall
+    switch in detached mode. Keep the switch relay outside the room's ZHA light group.
+  domain: automation
+  source_url: https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/detached_switch.yaml
+  homeassistant:
+    min_version: 2026.11.0
+  input:
+    switch_trigger:
+      name: Switch trigger
+      description: >-
+        Any trigger fired by your detached switch (ZHA device trigger, zha_event, event entity, or
+        binary sensor state change). Add multiple triggers for multi-way switches.
+      selector:
+        trigger: {}
+    scene_select:
+      name: Room
+      description: The room this switch controls.
+      selector:
+        entity:
+          filter:
+            - integration: scenic_zha
+              domain: select
+    scene:
+      name: Scene
+      description: >-
+        Scene to start when turning the room on. Leave empty to turn the room on to its last state.
+      default: Natural light
+      selector:
+        state:
+          entity_id: sensor.scenic_zha_scenes
+          hide_states:
+            - unavailable
+            - unknown
+
+# Rapid flips restart the run so the latest toggle wins
+mode: restart
+
+triggers: !input switch_trigger
+
+variables:
+  scene_select: !input scene_select
+  scene: !input scene
+
+conditions:
+  - condition: template
+    value_template: >-
+      {{ not (trigger is defined and trigger.platform is defined and trigger.platform == 'state')
+         or (
+           trigger.from_state is not none
+           and trigger.to_state is not none
+           and trigger.from_state.state not in ['unknown', 'unavailable']
+           and trigger.to_state.state not in ['unknown', 'unavailable']
+         ) }}
+
+actions:
+  - variables:
+      light_entity: "{{ state_attr(scene_select, 'light_entity_id') | default('', true) | string }}"
+      req_scene: "{{ (scene | default('', true)) | string | trim }}"
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ light_entity != '' and is_state(light_entity, 'on') }}"
+        sequence:
+          - action: light.turn_off
+            target:
+              entity_id: "{{ light_entity }}"
+      - conditions:
+          - condition: template
+            value_template: "{{ req_scene != '' }}"
+        sequence:
+          - action: scenic_zha.activate_scene
+            target:
+              entity_id: "{{ scene_select }}"
+            data:
+              scene: "{{ req_scene }}"
+      - conditions:
+          - condition: template
+            value_template: "{{ light_entity != '' }}"
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: "{{ light_entity }}"

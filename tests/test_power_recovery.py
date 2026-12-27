@@ -20,14 +20,12 @@ from homeassistant.components.light import (
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_RESTORED,
-    SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
 )
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, ServiceCall
-from homeassistant.helpers import device_registry as dr
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 from homeassistant.util.color import color_temperature_mired_to_kelvin
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed, async_mock_service
@@ -63,15 +61,17 @@ from .common import (
     BLUE,
     FEATURES_GRADIENT,
     GREEN,
+    GROUP,
+    INTEGRATION,
     PALETTE_GRADIENT,
     RED,
+    ZONE_ID,
     FakeTransport,
+    TimedEvent,
     capture_signal,
     lamp,
-    palette,
     stored_data,
 )
-from .conftest import GROUP, INTEGRATION, ZONE_ID
 
 SETTLED = timedelta(seconds=5)
 
@@ -154,33 +154,16 @@ def announce_bus() -> Generator[AnnounceBus]:
         yield bus
 
 
-@pytest.fixture
-async def smart_setup(
-    hass: HomeAssistant,
-    smart_entry: MockConfigEntry,
-    zha: None,
-    group_device: dr.DeviceEntry,
-    announce_bus: AnnounceBus,
-) -> tuple[ScenicZhaManager, list[ServiceCall], list[ServiceCall]]:
-    """Set up smart_entry in UTC with mocked light.turn_on and light.turn_off services."""
-    turn_on_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
-    turn_off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
-    assert await hass.config_entries.async_setup(smart_entry.entry_id)
-    manager: ScenicZhaManager = smart_entry.runtime_data
-    manager.async_update_palettes([palette("custom:a")])
-    await hass.async_block_till_done()
-    return manager, turn_on_calls, turn_off_calls
-
-
 async def test_power_recovery_triggers_reload_rebind_and_brightness_override(
     hass: HomeAssistant,
-    smart_setup: tuple[ScenicZhaManager, list[ServiceCall], list[ServiceCall]],
-    transport: FakeTransport,
     announce_bus: AnnounceBus,
+    smart_loaded: MockConfigEntry,
+    transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
-    manager, turn_on_calls, _ = smart_setup
+    turn_on_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
+    manager: ScenicZhaManager = smart_loaded.runtime_data
     for n in range(1, 5):
         _report_ct(hass, n, 156)
     await hass.async_block_till_done()
@@ -236,13 +219,13 @@ async def test_power_recovery_triggers_reload_rebind_and_brightness_override(
 
 async def test_debounce_coalesces_announce_and_state_change_while_refreshing_suppression(
     hass: HomeAssistant,
-    smart_setup: tuple[ScenicZhaManager, list[ServiceCall], list[ServiceCall]],
-    transport: FakeTransport,
     announce_bus: AnnounceBus,
+    smart_loaded: MockConfigEntry,
+    transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
-    manager, _, _ = smart_setup
+    manager: ScenicZhaManager = smart_loaded.runtime_data
     hass.states.async_set(lamp(1).entity_id, STATE_UNAVAILABLE)
     await hass.async_block_till_done()
 
@@ -277,13 +260,13 @@ async def test_debounce_coalesces_announce_and_state_change_while_refreshing_sup
 
 async def test_synchronous_suppression_blocks_safety_power_on_drift_while_off_still_clears(
     hass: HomeAssistant,
-    smart_setup: tuple[ScenicZhaManager, list[ServiceCall], list[ServiceCall]],
-    transport: FakeTransport,
     announce_bus: AnnounceBus,
+    smart_loaded: MockConfigEntry,
+    transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
-    manager, _, _ = smart_setup
+    manager: ScenicZhaManager = smart_loaded.runtime_data
     for n in range(1, 5):
         _report_ct(hass, n, 156)
     await hass.async_block_till_done()
@@ -318,8 +301,8 @@ async def test_synchronous_suppression_blocks_safety_power_on_drift_while_off_st
     await hass.async_block_till_done()
     freezer.tick(SETTLED)
 
-    cmd_started = asyncio.Event()
-    release_cmd = asyncio.Event()
+    cmd_started = TimedEvent()
+    release_cmd = TimedEvent()
     orig_command = transport.async_command
 
     async def _paused_command(
@@ -331,7 +314,7 @@ async def test_synchronous_suppression_blocks_safety_power_on_drift_while_off_st
 
     with patch.object(transport, "async_command", side_effect=_paused_command):
         announce_bus.announce(lamp(1).ieee)
-        await asyncio.wait_for(cmd_started.wait(), timeout=2.0)
+        await cmd_started.wait()
         assert ZONE_ID in manager._tracker._in_flight
         for n in range(1, 5):
             hass.states.async_set(lamp(n).entity_id, STATE_OFF)
@@ -346,13 +329,14 @@ async def test_synchronous_suppression_blocks_safety_power_on_drift_while_off_st
 
 async def test_palette_slot_recovery_uses_full_zone_targets_and_static_unicast(
     hass: HomeAssistant,
-    smart_setup: tuple[ScenicZhaManager, list[ServiceCall], list[ServiceCall]],
-    transport: FakeTransport,
     announce_bus: AnnounceBus,
+    smart_loaded: MockConfigEntry,
+    transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
-    manager, turn_on_calls, _ = smart_setup
+    turn_on_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
+    manager: ScenicZhaManager = smart_loaded.runtime_data
     runner = manager._smart_scenes
     # custom schedule using palette("custom:a") = [RED, GREEN, BLUE], ct=(400 mired, 50%)
     schedule = SmartSceneSchedule(
@@ -431,13 +415,13 @@ async def test_palette_slot_recovery_uses_full_zone_targets_and_static_unicast(
 
 async def test_retry_after_failure_releases_lock_and_picks_up_boundary_slot_change(
     hass: HomeAssistant,
-    smart_setup: tuple[ScenicZhaManager, list[ServiceCall], list[ServiceCall]],
-    transport: FakeTransport,
     announce_bus: AnnounceBus,
+    smart_loaded: MockConfigEntry,
+    transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 58, 58, tzinfo=UTC))
-    manager, _, _ = smart_setup
+    manager: ScenicZhaManager = smart_loaded.runtime_data
 
     await manager.async_activate(ZONE_ID, "natural_light")
     await hass.async_block_till_done()
@@ -447,15 +431,15 @@ async def test_retry_after_failure_releases_lock_and_picks_up_boundary_slot_chan
     # first attempt fails because lamp 1 is still booting
     transport.unreachable.add(lamp(1).ieee)
 
-    sleep_started = asyncio.Event()
-    release_sleep = asyncio.Event()
+    sleep_started = TimedEvent()
+    release_sleep = TimedEvent()
 
     with patch(
         f"{INTEGRATION}.smart_scenes.asyncio.sleep",
         side_effect=_retry_sleep(sleep_started, release_sleep),
     ):
         announce_bus.announce(lamp(1).ieee)
-        await asyncio.wait_for(sleep_started.wait(), timeout=2.0)
+        await sleep_started.wait()
 
         # lock and tracker _in_flight MUST be free during the 3 s retry wait
         assert not manager._locks[ZONE_ID].locked()
@@ -463,12 +447,12 @@ async def test_retry_after_failure_releases_lock_and_picks_up_boundary_slot_chan
 
         # boundary tick at 09:59:00 (energize -> concentrate, scene 15) runs unblocked!
         transport.clear()
-        slot_updated = asyncio.Event()
+        slot_updated = TimedEvent()
         capture_signal(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), event=slot_updated)
         fire_10 = datetime(2026, 4, 15, 9, 59, 0, tzinfo=UTC)
         freezer.move_to(fire_10)
         async_fire_time_changed(hass, fire_10)
-        await asyncio.wait_for(slot_updated.wait(), timeout=2.0)
+        await slot_updated.wait()
         assert manager.zone_record(ZONE_ID).smart_slot_scene == "concentrate"
 
         # lamp 1 finishes booting; release retry sleep
@@ -491,14 +475,14 @@ async def test_retry_after_failure_releases_lock_and_picks_up_boundary_slot_chan
 
 async def test_double_failure_clears_lamp_expectation_without_affecting_siblings(
     hass: HomeAssistant,
-    smart_setup: tuple[ScenicZhaManager, list[ServiceCall], list[ServiceCall]],
-    transport: FakeTransport,
     announce_bus: AnnounceBus,
+    smart_loaded: MockConfigEntry,
+    transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
-    manager, _, _ = smart_setup
+    manager: ScenicZhaManager = smart_loaded.runtime_data
     for n in range(1, 5):
         _report_ct(hass, n, 156)
     await hass.async_block_till_done()
@@ -531,16 +515,15 @@ async def test_double_failure_clears_lamp_expectation_without_affecting_siblings
 
 async def test_teardown_on_stop_clear_and_unload_cancels_tasks_and_listeners(
     hass: HomeAssistant,
-    smart_entry: MockConfigEntry,
-    smart_setup: tuple[ScenicZhaManager, list[ServiceCall], list[ServiceCall]],
-    transport: FakeTransport,
     announce_bus: AnnounceBus,
+    smart_loaded: MockConfigEntry,
+    transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
-    manager, _, _ = smart_setup
+    manager: ScenicZhaManager = smart_loaded.runtime_data
     runner = manager._smart_scenes
-    sleep_started = asyncio.Event()
+    sleep_started = TimedEvent()
     hang_sleep = _retry_sleep(sleep_started)
 
     async def _stop(action: str) -> None:
@@ -549,7 +532,7 @@ async def test_teardown_on_stop_clear_and_unload_cancels_tasks_and_listeners(
         elif action == "clear":
             manager.async_clear_zone(ZONE_ID)
         else:
-            assert await hass.config_entries.async_unload(smart_entry.entry_id)
+            assert await hass.config_entries.async_unload(smart_loaded.entry_id)
 
     for action in ("switch", "clear", "unload"):
         transport.unreachable.discard(lamp(1).ieee)
@@ -561,7 +544,7 @@ async def test_teardown_on_stop_clear_and_unload_cancels_tasks_and_listeners(
         sleep_started.clear()
         with patch(f"{INTEGRATION}.smart_scenes.asyncio.sleep", side_effect=hang_sleep):
             announce_bus.announce(lamp(1).ieee)
-            await asyncio.wait_for(sleep_started.wait(), timeout=2.0)
+            await sleep_started.wait()
             assert (ZONE_ID, lamp(1).ieee) in runner._recovery_tasks
             transport.unreachable.discard(lamp(1).ieee)
             await _stop(action)

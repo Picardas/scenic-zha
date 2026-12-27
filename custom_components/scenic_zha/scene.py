@@ -130,7 +130,8 @@ async def async_setup_entry(
     @callback
     def async_sync_entities() -> None:
         """Add newly offered scenes and remove those no longer offered."""
-        # zone, key and the own name of a custom 24-hour smart scene, custom palette or saved scene
+        # zone, key, and custom name of a custom smart scene, custom Hue effect, custom palette,
+        # saved scene, or room-renamed built-in scene
         offered: dict[str, tuple[ZoneConfig, str, str | None]] = {}
         for zone in manager.zones.values():
             for scene in manager.zone_ordered_scenes(zone):
@@ -143,7 +144,7 @@ async def async_setup_entry(
         for unique_id in entities.keys() - offered.keys():
             del entities[unique_id]
         new = {
-            unique_id: ZoneScene(hass, manager, zone, key, name, sync_area=_sync_added_scene_area)
+            unique_id: ZoneScene(manager, zone, key, name, sync_area=_sync_added_scene_area)
             for unique_id, (zone, key, name) in offered.items()
             if unique_id not in entities
         }
@@ -177,7 +178,6 @@ class ZoneScene(BaseScene):
 
     def __init__(
         self,
-        hass: HomeAssistant,
         manager: ScenicZhaManager,
         zone: ZoneConfig,
         key: str,
@@ -189,9 +189,9 @@ class ZoneScene(BaseScene):
         Initialize the scene on the device of the zone's ZHA group or light.
 
         :param key: Key of a built-in or custom 24-hour smart scene, standard scene, saved scene or
-            Hue effect, or id of a palette.
-        :param name: Name of a custom 24-hour smart scene, custom palette or saved scene; other
-            scenes show their translated name.
+            built-in or custom Hue effect, or id of a palette.
+        :param name: Name of a custom 24-hour smart scene, custom Hue effect, custom palette, saved
+            scene or room-renamed built-in scene; other scenes show their translated name.
         """
         self._manager = manager
         self._zone_id = zone.zone_id
@@ -211,7 +211,7 @@ class ZoneScene(BaseScene):
         return self._zone_id
 
     async def async_added_to_hass(self) -> None:
-        """Follow renames of a custom palette and starts of the zone."""
+        """Follow scene renames (custom, saved or room-renamed built-in) and starts of the zone."""
         await super().async_added_to_hass()
         self._sync_area(self._zone_id, self.entity_id)
         self.async_on_remove(
@@ -256,7 +256,12 @@ class ZoneScene(BaseScene):
 
     @callback
     def _handle_library_updated(self) -> None:
-        """Show the current name of a custom smart scene, custom palette or saved scene."""
+        """
+        Show the current name of a custom or room-renamed scene.
+
+        Covers custom smart scenes, custom Hue effects, custom palettes, saved scenes, and
+        room-renamed built-in scenes.
+        """
         # a removed scene's entity is being removed by the platform
         if (schedule := self._manager.custom_smart_scenes.get(self._key)) is not None:
             self._attr_name = schedule.name

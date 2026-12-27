@@ -60,9 +60,12 @@ _ROUTINE_SCENES: Final[dict[str, tuple[str, str, str]]] = {
     "away.yaml": ("away_zones_input", "away_scene", "Natural light"),
     "bedtime.yaml": ("nightlight_zones_input", "nightlight_scene", "Nightlight"),
 }
-_SWITCH_KINDS: Final[dict[str, Literal["hue_dimmer", "tap_dial"]]] = {
+type SwitchKind = Literal["hue_dimmer", "tap_dial", "detached_switch"]
+
+_SWITCH_KINDS: Final[dict[str, SwitchKind]] = {
     "dimmer_switch.yaml": "hue_dimmer",
     "tap_dial.yaml": "tap_dial",
+    "detached_switch.yaml": "detached_switch",
 }
 _DIMMER_SLOTS: Final = 10
 # The helpers the dashboard shows on a routine's page, in this order
@@ -116,11 +119,34 @@ _DEFAULT_SORT_TIER: Final[dict[str, int]] = {
 }
 _TIME_STR_RE: Final = re.compile(r"(?:^|[\sT])(\d{1,2}):(\d{2})(?::\d{2})?(?:\.\d+)?$")
 _DURATION_STR_RE: Final = re.compile(r"^([+-]?)(\d+):(\d{2})(?::(\d{2}))?$")
-_MAX_HOUR = 23
-_MAX_MINUTE = 59
-_MAX_SCHEDULE_TRIGGERS = 2
-_MIN_ALL_LIGHTS_ZONES = 2
-_MIN_EXTRA_TARGETS = 2
+_DURATION_FACTORS: Final[dict[str, float]] = {
+    "days": 86400.0,
+    "hours": 3600.0,
+    "minutes": 60.0,
+    "seconds": 1.0,
+    "milliseconds": 0.001,
+}
+_MAX_HOUR: Final = 23
+_MAX_MINUTE: Final = 59
+_MAX_SCHEDULE_TRIGGERS: Final = 2
+_MIN_ALL_LIGHTS_ZONES: Final = 2
+_MIN_EXTRA_TARGETS: Final = 2
+
+
+def _submap(mapping: Mapping[str, Any], key: str) -> Mapping[str, Any]:
+    """Return `mapping[key]` when it is a mapping, else an empty dict."""
+    value = mapping.get(key)
+    return value if isinstance(value, Mapping) else {}
+
+
+def _pick(
+    primary: Mapping[str, Any],
+    key: str,
+    fallback: Mapping[str, Any],
+    fallback_key: str | None = None,
+) -> object:
+    """Return `primary[key]` when present, else `fallback[fallback_key or key]`."""
+    return primary.get(key) if key in primary else fallback.get(fallback_key or key)
 
 
 @functools.lru_cache(maxsize=8)
@@ -195,12 +221,10 @@ def _helper_ids_in(node: object) -> Iterator[str]:
 def _config_helper_order(raw_config: object) -> list[str]:
     """Return an automation's helpers: its blueprint's helper inputs, then order of appearance."""
     inputs: Mapping[str, Any] = {}
-    if isinstance(raw_config, Mapping) and isinstance(
-        use := raw_config.get("use_blueprint"), Mapping
-    ):
+    if isinstance(raw_config, Mapping) and (use := _submap(raw_config, "use_blueprint")):
         path = use.get("path")
-        raw_inputs = use.get("input")
-        if isinstance(path, str) and isinstance(raw_inputs, Mapping):
+        raw_inputs = _submap(use, "input")
+        if isinstance(path, str) and raw_inputs:
             inputs = {
                 k: raw_inputs.get(k)
                 for k in _BLUEPRINT_HELPER_INPUTS.get(PurePosixPath(path).name, ())
@@ -225,27 +249,6 @@ def _routine_helpers_from_config(
     return list(dict.fromkeys([*ordered, *rest]))
 
 
-@callback
-def routine_helpers(hass: HomeAssistant, entity_id: str) -> list[str]:
-    """
-    Return the time, number, list and toggle helpers an automation or script uses.
-
-    These are the entities it references, plus any helper id in its raw config (including inside
-    templates). A blueprint automation's config has its inputs filled in, so this finds helpers
-    the blueprint only reads inside templates.
-
-    Helpers come in the routine's own order: a Scenic-ZHA blueprint's helper inputs first, then
-    the rest as they appear in its raw config, then any found only by reference.
-    """
-    if entity_id.startswith("script."):
-        return _routine_helpers_from_config(hass, entity_id, _script_raw_config(hass, entity_id))
-    raw_config = next(
-        (raw for entity, _, raw in _automation_configs(hass) if entity.entity_id == entity_id),
-        None,
-    )
-    return _routine_helpers_from_config(hass, entity_id, raw_config)
-
-
 def _config_references_scenic_zha(node: object) -> bool:
     """Return whether a raw automation config references Scenic-ZHA events or activation."""
     if isinstance(node, Mapping):
@@ -259,22 +262,6 @@ def _config_references_scenic_zha(node: object) -> bool:
     if isinstance(node, Sequence) and not isinstance(node, str | bytes):
         return any(_config_references_scenic_zha(item) for item in node)
     return False
-
-
-def _extract_zone_selects(variables: Mapping[str, Any], zone_vars: tuple[str, ...]) -> list[str]:
-    """Normalize configured zone select entity IDs from automation blueprint variables."""
-    selects: list[str] = []
-    for var_name in zone_vars:
-        value = variables.get(var_name)
-        if isinstance(value, str):
-            stripped = value.strip()
-            if stripped:
-                selects.append(stripped)
-        elif isinstance(value, Sequence) and not isinstance(value, str | bytes):
-            selects.extend(
-                stripped for item in value if isinstance(item, str) and (stripped := item.strip())
-            )
-    return list(dict.fromkeys(selects))
 
 
 def _lookup_display_name(
@@ -306,6 +293,20 @@ def _lookup_display_name(
 def display_name(hass: HomeAssistant, entity_id: str, *, include_device: bool = False) -> str:
     """Return a human-readable display name for `entity_id`, falling back to the entity id."""
     return _lookup_display_name(hass, entity_id, include_device=include_device) or entity_id
+
+
+@callback
+def format_entity_list_label(hass: HomeAssistant, entity_ids: Sequence[str]) -> str:
+    """Format entity IDs as `A`, `A, B`, or `A +N more` without resolving the tail."""
+    if not entity_ids:
+        return ""
+    first = display_name(hass, entity_ids[0], include_device=True)
+    if len(entity_ids) == 1:
+        return first
+    if len(entity_ids) == _MIN_EXTRA_TARGETS:
+        second = display_name(hass, entity_ids[1], include_device=True)
+        return f"{first}, {second}"
+    return f"{first} +{len(entity_ids) - 1} more"
 
 
 def _blueprint_automations(hass: HomeAssistant) -> Iterator[tuple[str, str, Mapping[str, Any]]]:
@@ -353,17 +354,24 @@ def _select_to_zone_map(
 
 @dataclass(frozen=True, slots=True)
 class Switch:
-    """A Hue Dimmer or Tap Dial automation and the scenes its buttons start."""
+    """
+    A Hue Dimmer, Tap Dial, or Detached Switch automation and the scenes it starts.
+
+    :param entity_id: Automation entity ID of the switch.
+    :param name: Display name of the switch automation.
+    :param kind: Switch blueprint kind (`"hue_dimmer"`, `"tap_dial"`, or `"detached_switch"`).
+    :param zone_ids: Zone IDs controlled by this switch.
+    :param scenes: `(zone_id, key)` per press or button; None where unset or not found.
+    :param explicit: False for a dimmer without a list or a detached switch with no scene.
+    :param button_off: Deduplicated light/switch entity IDs turned off by each Tap Dial button.
+    """
 
     entity_id: str
     name: str
-    kind: Literal["hue_dimmer", "tap_dial"]
+    kind: SwitchKind
     zone_ids: tuple[str, ...]
-    # (zone_id, key) per press or button; None where unset or not found
     scenes: tuple[tuple[str, str] | None, ...]
-    # False for a dimmer without a list: it cycles the room's scenes and so uses none in particular
     explicit: bool = True
-    # Deduplicated light/switch entity IDs turned off by each Tap Dial button
     button_off: tuple[tuple[str, ...], ...] = ()
 
 
@@ -471,8 +479,66 @@ def _off_entity_zones(manager: ScenicZhaManager, off_ids: Iterable[str]) -> tupl
     return tuple(dict.fromkeys(matched))
 
 
+def _collect_detached_switch(
+    entity_id: str,
+    name: str,
+    raw_config: Mapping[str, Any],
+    select_to_zone: Mapping[str, ZoneConfig],
+    manager: ScenicZhaManager,
+) -> Switch | None:
+    """Build a `Switch` for a `detached_switch.yaml` automation targeting a known room."""
+    variables = raw_config.get("variables")
+    if (
+        not isinstance(variables, Mapping)
+        or (zone := select_to_zone.get(str(variables.get("scene_select", "")).strip())) is None
+    ):
+        return None
+    raw_scene = variables.get("scene")
+    if isinstance(raw_scene, str) and (stripped := raw_scene.strip()):
+        key = manager.resolve_scene_key(zone, stripped)
+        scenes: tuple[tuple[str, str] | None, ...] = ((zone.zone_id, key) if key else None,)
+        explicit = True
+    else:
+        scenes = ()
+        explicit = False
+    return Switch(entity_id, name, "detached_switch", (zone.zone_id,), scenes, explicit)
+
+
+def _collect_tap_dial(
+    entity_id: str,
+    name: str,
+    raw_config: Mapping[str, Any],
+    entities: er.EntityRegistry,
+    manager: ScenicZhaManager,
+) -> Switch | None:
+    """Build a `Switch` for a `tap_dial.yaml` automation controlling at least one known room."""
+    buttons: dict[str, tuple[str, str] | None] = {}
+    button_offs: dict[str, tuple[str, ...]] = {}
+    for trigger in raw_config.get("triggers") or ():
+        if not isinstance(trigger, Mapping):
+            continue
+        button = trigger.get("id")
+        if isinstance(button, str) and button.startswith("button_") and button not in buttons:
+            var_map = _submap(trigger, "variables")
+            buttons[button] = _scene_of_entity(entities, manager, var_map.get("scene"))
+            button_offs[button] = _normalize_entity_ids(var_map.get("turn_off"))
+    zone_ids = tuple(dict.fromkeys(ref[0] for ref in buttons.values() if ref is not None))
+    if not zone_ids:
+        zone_ids = _off_entity_zones(manager, (eid for off in button_offs.values() for eid in off))
+    if not zone_ids:
+        return None
+    return Switch(
+        entity_id,
+        name,
+        "tap_dial",
+        zone_ids,
+        tuple(buttons.values()),
+        button_off=tuple(button_offs.values()),
+    )
+
+
 def collect_switches(hass: HomeAssistant, manager: ScenicZhaManager) -> list[Switch]:
-    """Return the Hue Dimmer and Tap Dial automations that control one of our rooms."""
+    """Return Hue Dimmer, Tap Dial, and Detached Switch automations controlling our rooms."""
     entities = er.async_get(hass)
     select_to_zone = _select_to_zone_map(entities, manager)
     switches: list[Switch] = []
@@ -489,36 +555,13 @@ def collect_switches(hass: HomeAssistant, manager: ScenicZhaManager) -> list[Swi
             ):
                 continue
             scenes, explicit = _dimmer_scenes(manager, zone, variables)
-            switches.append(Switch(entity_id, name, kind, (zone.zone_id,), scenes, explicit))
-            continue
-        buttons: dict[str, tuple[str, str] | None] = {}
-        button_offs: dict[str, tuple[str, ...]] = {}
-        for trigger in raw_config.get("triggers") or ():
-            if not isinstance(trigger, Mapping):
-                continue
-            button, variables = trigger.get("id"), trigger.get("variables")
-            if isinstance(button, str) and button.startswith("button_") and button not in buttons:
-                scene = variables.get("scene") if isinstance(variables, Mapping) else None
-                turn_off = variables.get("turn_off") if isinstance(variables, Mapping) else None
-                buttons[button] = _scene_of_entity(entities, manager, scene)
-                button_offs[button] = _normalize_entity_ids(turn_off)
-        zone_ids = tuple(dict.fromkeys(ref[0] for ref in buttons.values() if ref is not None))
-        if not zone_ids:
-            zone_ids = _off_entity_zones(
-                manager, (eid for off in button_offs.values() for eid in off)
-            )
-        if not zone_ids:
-            continue
-        switches.append(
-            Switch(
-                entity_id,
-                name,
-                kind,
-                zone_ids,
-                tuple(buttons.values()),
-                button_off=tuple(button_offs.values()),
-            )
-        )
+            sw: Switch | None = Switch(entity_id, name, kind, (zone.zone_id,), scenes, explicit)
+        elif kind == "detached_switch":
+            sw = _collect_detached_switch(entity_id, name, raw_config, select_to_zone, manager)
+        else:
+            sw = _collect_tap_dial(entity_id, name, raw_config, entities, manager)
+        if sw is not None:
+            switches.append(sw)
     return switches
 
 
@@ -596,26 +639,50 @@ def _map_entity_device(
         non_umbrella_devices.add(entry.device_id)
 
 
+def _index_target_entities(
+    entity_ids: Iterable[str],
+    zone_id: str,
+    entities: er.EntityRegistry,
+    *,
+    entity_to_zones: dict[str, set[str]],
+    device_to_zones: dict[str, set[str]],
+    non_umbrella_devices: set[str],
+    is_umbrella: bool,
+) -> None:
+    """Index `entity_ids` and their devices for `zone_id`."""
+    for eid in entity_ids:
+        entity_to_zones.setdefault(eid, set()).add(zone_id)
+        _map_entity_device(
+            entities,
+            eid,
+            zone_id,
+            device_to_zones,
+            non_umbrella_devices,
+            is_umbrella=is_umbrella,
+        )
+
+
 def _index_non_umbrella_target(
     target: RoomTarget,
     entities: er.EntityRegistry,
     *,
-    group_areas: set[str],
-    area_to_zones: dict[str, list[str]],
     entity_to_zones: dict[str, set[str]],
     device_to_zones: dict[str, set[str]],
     non_umbrella_entities: set[str],
     non_umbrella_devices: set[str],
 ) -> None:
-    """Index a non-umbrella room's area, own entities, lamps, plugs, and devices."""
-    if target.area_id is not None and (target.is_group or target.area_id not in group_areas):
-        area_to_zones.setdefault(target.area_id, []).append(target.zone_id)
-    for eid in (*target.entity_ids, *target.lamp_entity_ids, *target.plug_entity_ids):
-        non_umbrella_entities.add(eid)
-        entity_to_zones.setdefault(eid, set()).add(target.zone_id)
-        _map_entity_device(
-            entities, eid, target.zone_id, device_to_zones, non_umbrella_devices, is_umbrella=False
-        )
+    """Index a non-umbrella room's own entities, lamps, plugs, and devices."""
+    all_ids = (*target.entity_ids, *target.lamp_entity_ids, *target.plug_entity_ids)
+    non_umbrella_entities.update(all_ids)
+    _index_target_entities(
+        all_ids,
+        target.zone_id,
+        entities,
+        entity_to_zones=entity_to_zones,
+        device_to_zones=device_to_zones,
+        non_umbrella_devices=non_umbrella_devices,
+        is_umbrella=False,
+    )
 
 
 def _index_umbrella_target(
@@ -628,26 +695,41 @@ def _index_umbrella_target(
     non_umbrella_devices: set[str],
 ) -> None:
     """Index an umbrella room's own entities and any member lamps/plugs not in another room."""
-    for eid in target.entity_ids:
-        entity_to_zones.setdefault(eid, set()).add(target.zone_id)
-        _map_entity_device(
-            entities, eid, target.zone_id, device_to_zones, non_umbrella_devices, is_umbrella=True
-        )
-    for eid in (*target.lamp_entity_ids, *target.plug_entity_ids):
-        if eid in non_umbrella_entities:
-            continue
-        entity_to_zones.setdefault(eid, set()).add(target.zone_id)
-        _map_entity_device(
-            entities, eid, target.zone_id, device_to_zones, non_umbrella_devices, is_umbrella=True
-        )
+    fallback_ids = (
+        eid
+        for eid in (*target.lamp_entity_ids, *target.plug_entity_ids)
+        if eid not in non_umbrella_entities
+    )
+    _index_target_entities(
+        (*target.entity_ids, *fallback_ids),
+        target.zone_id,
+        entities,
+        entity_to_zones=entity_to_zones,
+        device_to_zones=device_to_zones,
+        non_umbrella_devices=non_umbrella_devices,
+        is_umbrella=True,
+    )
 
 
-def _build_room_lookup(targets: Sequence[RoomTarget], entities: er.EntityRegistry) -> _RoomLookup:
-    """Build entity, device, area, and umbrella lookup tables for `targets`."""
+def _area_to_non_umbrella_zones(targets: Sequence[RoomTarget]) -> dict[str, list[str]]:
+    """Map Home Assistant area IDs to non-umbrella rooms, preferring ZHA room groups."""
     group_areas = {
         t.area_id for t in targets if not t.umbrella and t.is_group and t.area_id is not None
     }
     area_to_zones: dict[str, list[str]] = {}
+    for target in targets:
+        if (
+            not target.umbrella
+            and target.area_id is not None
+            and (target.is_group or target.area_id not in group_areas)
+        ):
+            area_to_zones.setdefault(target.area_id, []).append(target.zone_id)
+    return area_to_zones
+
+
+def _build_room_lookup(targets: Sequence[RoomTarget], entities: er.EntityRegistry) -> _RoomLookup:
+    """Build entity, device, area, and umbrella lookup tables for `targets`."""
+    area_to_zones = _area_to_non_umbrella_zones(targets)
     entity_to_zones: dict[str, set[str]] = {}
     device_to_zones: dict[str, set[str]] = {}
     non_umbrella_entities: set[str] = set()
@@ -658,8 +740,6 @@ def _build_room_lookup(targets: Sequence[RoomTarget], entities: er.EntityRegistr
             _index_non_umbrella_target(
                 target,
                 entities,
-                group_areas=group_areas,
-                area_to_zones=area_to_zones,
                 entity_to_zones=entity_to_zones,
                 device_to_zones=device_to_zones,
                 non_umbrella_entities=non_umbrella_entities,
@@ -827,21 +907,18 @@ def _parse_hhmm(raw: object) -> str | None:
 
 def _parse_duration_mapping(raw: Mapping[str, Any]) -> int | None:
     """Parse a Home Assistant duration mapping into rounded seconds, or None."""
+    if not raw or any(key not in _DURATION_FACTORS for key in raw):
+        return None
     total = 0.0
-    for key, factor in (
-        ("days", 86400.0),
-        ("hours", 3600.0),
-        ("minutes", 60.0),
-        ("seconds", 1.0),
-        ("milliseconds", 0.001),
-    ):
-        val = raw.get(key)
+    seen = False
+    for key, val in raw.items():
         if val is None:
             continue
         if isinstance(val, bool) or not isinstance(val, int | float) or not math.isfinite(val):
             return None
-        total += float(val) * factor
-    return round(total)
+        seen = True
+        total += float(val) * _DURATION_FACTORS[key]
+    return round(total) if seen else None
 
 
 def _parse_duration_sec(raw: object) -> int | None:
@@ -879,40 +956,21 @@ def _valid_helper_id(raw: object, domains: tuple[str, ...]) -> str | None:
     return None
 
 
-def _time_val(raw_val: object, raw_helper: object, default: str) -> dict[str, str]:
-    """Build a sparse time descriptor `{value, helper?}`."""
-    value = _parse_hhmm(raw_val) or default
-    out: dict[str, str] = {"value": value}
-    if (helper := _valid_helper_id(raw_helper, ("input_datetime", "time"))) is not None:
-        out["helper"] = helper
-    return out
-
-
-def _num_val(
-    value: float,
+def _descriptor(
+    value: object,
     raw_helper: object,
-    domains: tuple[str, ...] = ("input_number",),
+    domains: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Build a sparse numeric descriptor `{value, helper?}`."""
+    """Build a sparse descriptor `{value, helper?}` with a validated helper id."""
     out: dict[str, Any] = {"value": value}
     if (helper := _valid_helper_id(raw_helper, domains)) is not None:
         out["helper"] = helper
     return out
 
 
-def _bool_val(raw_helper: object, *, value: bool) -> dict[str, Any]:
-    """Build a sparse boolean descriptor `{value, helper?}`."""
-    out: dict[str, Any] = {"value": value}
-    if (helper := _valid_helper_id(raw_helper, ("input_boolean",))) is not None:
-        out["helper"] = helper
-    return out
-
-
 def _bp_input(raw_config: Mapping[str, Any]) -> Mapping[str, Any]:
     """Return `use_blueprint.input` when present, else an empty mapping."""
-    if isinstance(use := raw_config.get("use_blueprint"), Mapping) and isinstance(
-        raw_inputs := use.get("input"), Mapping
-    ):
+    if (use := _submap(raw_config, "use_blueprint")) and (raw_inputs := _submap(use, "input")):
         return raw_inputs
     return {}
 
@@ -974,29 +1032,16 @@ def _leaving_target_label(
     non_umbrella_lights = {t.entity_ids[0] for t in targets if not t.umbrella and t.entity_ids}
     if len(non_umbrella_lights) >= _MIN_ALL_LIGHTS_ZONES and set(deduped) == non_umbrella_lights:
         return "all lights"
-    names = [display_name(hass, eid, include_device=True) for eid in deduped]
-    if len(names) == 1:
-        return names[0]
-    if len(names) == _MIN_EXTRA_TARGETS:
-        return f"{names[0]}, {names[1]}"
-    return f"{names[0]} +{len(names) - 1} more"
+    return format_entity_list_label(hass, deduped)
 
 
 def _sunset_offset_sec(raw_config: Mapping[str, Any], bp: Mapping[str, Any], default: int) -> int:
     """Read `sunset_offset` from variables, sunset trigger, or blueprint input."""
-    variables = raw_config.get("variables")
-    raw_offset: object = (
-        variables.get("sunset_offset")
-        if isinstance(variables, Mapping) and "sunset_offset" in variables
-        else None
-    )
+    variables = _submap(raw_config, "variables")
+    raw_offset: object = variables.get("sunset_offset") if "sunset_offset" in variables else None
     if raw_offset is None and (trig := _trigger_by_id(raw_config, "sunset")) is not None:
-        options = trig.get("options")
-        raw_offset = (
-            options.get("offset")
-            if isinstance(options, Mapping) and "offset" in options
-            else trig.get("offset")
-        )
+        options = _submap(trig, "options")
+        raw_offset = _pick(options, "offset", trig)
     if raw_offset is None:
         raw_offset = bp.get("sunset_offset")
     parsed = _parse_duration_sec(raw_offset)
@@ -1004,16 +1049,15 @@ def _sunset_offset_sec(raw_config: Mapping[str, Any], bp: Mapping[str, Any], def
 
 
 def _summary_wake_up(raw_config: Mapping[str, Any], bp: Mapping[str, Any]) -> dict[str, Any]:
-    tv = raw_config.get("trigger_variables")
-    tv_map = tv if isinstance(tv, Mapping) else {}
-    raw_days = tv_map.get("weekdays") if "weekdays" in tv_map else bp.get("weekdays")
-    weekdays = _normalize_weekdays(raw_days)
+    """Build the compact summary descriptor for a Wake Up routine."""
+    tv_map = _submap(raw_config, "trigger_variables")
+    weekdays = _normalize_weekdays(_pick(tv_map, "weekdays", bp))
     return {
         "kind": "wake_up",
-        "time": _time_val(
-            tv_map.get("wake_time") if "wake_time" in tv_map else bp.get("wake_time"),
+        "time": _descriptor(
+            _parse_hhmm(_pick(tv_map, "wake_time", bp)) or "07:00",
             tv_map.get("wake_time_helper") or bp.get("wake_time_helper"),
-            "07:00",
+            ("input_datetime", "time"),
         ),
         "weekdays": (list(_WEEKDAY_ORDER[:5]) if weekdays is None else weekdays),
     }
@@ -1027,48 +1071,42 @@ def _summary_bedtime(
     entities: er.EntityRegistry,
     manager: ScenicZhaManager | None,
 ) -> dict[str, Any]:
-    tv = raw_config.get("trigger_variables")
-    tv_map = tv if isinstance(tv, Mapping) else {}
-    variables = raw_config.get("variables")
-    vars_map = variables if isinstance(variables, Mapping) else {}
-    raw_days = tv_map.get("weekdays") if "weekdays" in tv_map else bp.get("weekdays")
-    weekdays = _normalize_weekdays(raw_days)
+    """Build the compact summary descriptor for a Bedtime routine."""
+    tv_map = _submap(raw_config, "trigger_variables")
+    vars_map = _submap(raw_config, "variables")
+    weekdays = _normalize_weekdays(_pick(tv_map, "weekdays", bp))
     out: dict[str, Any] = {
         "kind": "bedtime",
-        "time": _time_val(
-            tv_map.get("bedtime") if "bedtime" in tv_map else bp.get("bedtime"),
+        "time": _descriptor(
+            _parse_hhmm(_pick(tv_map, "bedtime", bp)) or "23:00",
             tv_map.get("bedtime_helper") or bp.get("bedtime_helper"),
-            "23:00",
+            ("input_datetime", "time"),
         ),
         "weekdays": list(_WEEKDAY_ORDER) if weekdays is None else weekdays,
     }
-    raw_nl_zones = (
-        vars_map.get("nightlight_zones_input")
-        if "nightlight_zones_input" in vars_map
-        else bp.get("nightlight_zones")
-    )
+    raw_nl_zones = _pick(vars_map, "nightlight_zones_input", bp, "nightlight_zones")
     select_to_zone_id: dict[str, str] = (
         {eid: zone.zone_id for eid, zone in _select_to_zone_map(entities, manager).items()}
         if manager is not None
         else {eid: t.zone_id for t in targets for eid in t.entity_ids if eid.startswith("select.")}
     )
-    nl_ids: list[str] = []
-    for select_id in _as_list(raw_nl_zones):
-        if (
-            isinstance(select_id, str)
-            and (mapped := select_to_zone_id.get(select_id)) is not None
-            and mapped not in nl_ids
-        ):
-            nl_ids.append(mapped)
+    nl_ids = list(
+        dict.fromkeys(
+            mapped
+            for select_id in _normalize_entity_ids(raw_nl_zones)
+            if (mapped := select_to_zone_id.get(select_id)) is not None
+        )
+    )
     if nl_ids:
         raw_scene = vars_map.get("nightlight_scene") or bp.get("nightlight_scene") or "Nightlight"
         scene_str = (
             raw_scene.strip() if isinstance(raw_scene, str) and raw_scene.strip() else "Nightlight"
         )
         out["nightlight_zone_ids"] = nl_ids
-        out["use_nightlights"] = _bool_val(
-            vars_map.get("use_nightlights_helper") or bp.get("use_nightlights_helper"),
+        out["use_nightlights"] = _descriptor(
             value=True,
+            raw_helper=vars_map.get("use_nightlights_helper") or bp.get("use_nightlights_helper"),
+            domains=("input_boolean",),
         )
         out["nightlight_scene"] = _resolve_scene_ref(manager, scene_str, nl_ids)
     return out
@@ -1079,11 +1117,11 @@ def _summary_evening_or_coming(
     raw_config: Mapping[str, Any],
     bp: Mapping[str, Any],
 ) -> dict[str, Any]:
-    variables = raw_config.get("variables")
-    vars_map = variables if isinstance(variables, Mapping) else {}
+    """Build the compact summary descriptor for an Evening Lights or Coming Home routine."""
+    vars_map = _submap(raw_config, "variables")
     offset_sec = _sunset_offset_sec(raw_config, bp, -3600)
     raw_helper = vars_map.get("sunset_minutes_helper") or bp.get("sunset_minutes_helper")
-    return {"kind": kind, "offset_sec": _num_val(offset_sec, raw_helper)}
+    return {"kind": kind, "offset_sec": _descriptor(offset_sec, raw_helper, ("input_number",))}
 
 
 def _summary_leaving_home(
@@ -1092,16 +1130,10 @@ def _summary_leaving_home(
     bp: Mapping[str, Any],
     targets: Sequence[RoomTarget],
 ) -> dict[str, Any]:
-    variables = raw_config.get("variables")
-    vars_map = variables if isinstance(variables, Mapping) else {}
-    lights = _as_list(
-        vars_map.get("turn_off_lights_input")
-        if "turn_off_lights_input" in vars_map
-        else bp.get("turn_off_lights")
-    )
-    switches = _as_list(
-        vars_map.get("switches_input") if "switches_input" in vars_map else bp.get("switches")
-    )
+    """Build the compact summary descriptor for a Leaving Home routine."""
+    vars_map = _submap(raw_config, "variables")
+    lights = _as_list(_pick(vars_map, "turn_off_lights_input", bp, "turn_off_lights"))
+    switches = _as_list(_pick(vars_map, "switches_input", bp, "switches"))
     label = _leaving_target_label(hass, targets, [*lights, *switches])
     out: dict[str, Any] = {"kind": "leaving_home"}
     if label:
@@ -1110,15 +1142,19 @@ def _summary_leaving_home(
 
 
 def _summary_away(raw_config: Mapping[str, Any], bp: Mapping[str, Any]) -> dict[str, Any]:
-    variables = raw_config.get("variables")
-    vars_map = variables if isinstance(variables, Mapping) else {}
+    """Build the compact summary descriptor for an Away routine."""
+    vars_map = _submap(raw_config, "variables")
     offset_sec = _sunset_offset_sec(raw_config, bp, 0)
-    raw_stop = vars_map.get("stop_time") if "stop_time" in vars_map else bp.get("stop_time")
+    raw_stop = _pick(vars_map, "stop_time", bp)
     raw_helper = vars_map.get("stop_time_helper") or bp.get("stop_time_helper")
     return {
         "kind": "away",
         "offset_sec": offset_sec,
-        "stop_time": _time_val(raw_stop, raw_helper, "23:00"),
+        "stop_time": _descriptor(
+            _parse_hhmm(raw_stop) or "23:00",
+            raw_helper,
+            ("input_datetime", "time"),
+        ),
     }
 
 
@@ -1158,8 +1194,8 @@ def _parse_time_at_entry(item: object) -> dict[str, str] | None:
     if (helper := _valid_helper_id(item, ("input_datetime", "time"))) is not None:
         return {"kind": "time", "helper": helper}
     if isinstance(item, Mapping):
-        offset_sec = _parse_duration_sec(item.get("offset")) if "offset" in item else 0
-        if offset_sec not in (None, 0):
+        raw_offset = item.get("offset")
+        if raw_offset is not None and _parse_duration_sec(raw_offset) != 0:
             return None
         if (
             helper := _valid_helper_id(item.get("entity_id"), ("input_datetime", "time"))
@@ -1187,16 +1223,33 @@ def _parse_schedule_trigger(trig: object) -> list[dict[str, Any]] | None:
         if event in ("sunrise", "sunset") and offset is not None:
             result = [{"kind": "sun", "event": event, "offset_sec": offset}]
     elif kind in ("sun.sunrise", "sun.sunset"):
-        options = trig.get("options")
-        raw_offset = (
-            options.get("offset")
-            if isinstance(options, Mapping) and "offset" in options
-            else trig.get("offset")
-        )
+        options = _submap(trig, "options")
+        raw_offset = _pick(options, "offset", trig)
         offset = _parse_duration_sec(raw_offset) if raw_offset is not None else 0
         if offset is not None:
             result = [{"kind": "sun", "event": kind.partition(".")[2], "offset_sec": offset}]
     return result
+
+
+def _workday_cond_state(cond: Mapping[str, Any], entities: er.EntityRegistry) -> str | None:
+    """Return `'on'` or `'off'` for a workday binary_sensor state condition, else None."""
+    eid = cond.get("entity_id")
+    state = cond.get("state")
+    if (
+        isinstance(eid, str)
+        and state in ("on", "off")
+        and (entry := entities.async_get(eid)) is not None
+        and entry.platform == "workday"
+    ):
+        return str(state)
+    return None
+
+
+def _update_day_filter[T](current: T | None, new: T, conflict: bool) -> tuple[T | None, bool]:
+    """Update a day filter value, latching `conflict` when a different value appears."""
+    if current is not None and current != new:
+        return current, True
+    return new, conflict
 
 
 def _extract_schedule_day_filter(
@@ -1208,32 +1261,25 @@ def _extract_schedule_day_filter(
     )
     weekdays: list[str] | None = None
     workday: str | None = None
+    weekdays_conflict = False
+    workday_conflict = False
     for cond in _as_list(raw_conds):
         if not isinstance(cond, Mapping):
             continue
         c_type = cond.get("condition")
         if c_type in ("or", "not"):
             return None, None
-        if c_type == "time" and "weekday" in cond:
-            parsed_days = _normalize_weekdays(cond.get("weekday"))
-            if parsed_days is None:
-                continue
-            if weekdays is not None and weekdays != parsed_days:
-                return None, workday
-            weekdays = parsed_days
-        elif c_type == "state":
-            eid = cond.get("entity_id")
-            state = cond.get("state")
-            if (
-                isinstance(eid, str)
-                and state in ("on", "off")
-                and (entry := entities.async_get(eid)) is not None
-                and entry.platform == "workday"
-            ):
-                if workday is not None and workday != state:
-                    return weekdays, None
-                workday = state
-    return weekdays, workday
+        if (
+            c_type == "time"
+            and "weekday" in cond
+            and (parsed_days := _normalize_weekdays(cond.get("weekday"))) is not None
+        ):
+            weekdays, weekdays_conflict = _update_day_filter(
+                weekdays, parsed_days, weekdays_conflict
+            )
+        elif c_type == "state" and (state := _workday_cond_state(cond, entities)) is not None:
+            workday, workday_conflict = _update_day_filter(workday, state, workday_conflict)
+    return (None if weekdays_conflict else weekdays), (None if workday_conflict else workday)
 
 
 def _extract_generic_schedule_summary(
@@ -1358,10 +1404,105 @@ def collect_room_automations(
     return sorted(matched_items, key=lambda item: _room_automation_sort_key(hass, item))
 
 
+def _is_labelled_plug_entry(
+    entry: er.RegistryEntry, label_id: str, devices: dr.DeviceRegistry
+) -> bool:
+    """Return whether `entry` is an enabled non-Scenic-ZHA switch carrying `label_id`."""
+    if entry.domain != "switch" or entry.platform == DOMAIN or entry.disabled_by is not None:
+        return False
+    if label_id in entry.labels:
+        return True
+    if entry.entity_category is not None or entry.device_id is None:
+        return False
+    device = devices.async_get(entry.device_id)
+    return device is not None and label_id in device.labels
+
+
+def _existing_zone_plugs(targets: Sequence[RoomTarget]) -> dict[str, set[str]]:
+    """Return ZHA group plug entity IDs already present in each zone's `plugs` payload."""
+    own = {target.zone_id: target.plug_entity_ids for target in targets}
+    by_zone = {zone_id: set(plugs) for zone_id, plugs in own.items()}
+    for target in targets:
+        if target.umbrella:
+            for inner_id in target.inner_zone_ids:
+                by_zone[target.zone_id].update(own.get(inner_id, ()))
+    return by_zone
+
+
+def _append_plug_to_zones(
+    entity_id: str,
+    name: str,
+    matched_rooms: Sequence[str],
+    umbrellas: Sequence[tuple[str, frozenset[str]]],
+    *,
+    existing_plugs: Mapping[str, AbstractSet[str]],
+    by_zone: dict[str, list[dict[str, str]]],
+    seen: dict[str, set[str]],
+) -> None:
+    """Append `{entity_id, name}` to matched rooms and containing umbrellas if not already shown."""
+    matched_set = set(matched_rooms)
+    item = {"entity_id": entity_id, "name": name}
+    target_zones = (
+        *matched_rooms,
+        *(umbrella_id for umbrella_id, inner in umbrellas if inner & matched_set),
+    )
+    for zone_id in target_zones:
+        if entity_id in existing_plugs.get(zone_id, ()):
+            continue
+        zone_seen = seen.setdefault(zone_id, set())
+        if entity_id not in zone_seen:
+            zone_seen.add(entity_id)
+            by_zone.setdefault(zone_id, []).append(item)
+
+
+@callback
+def collect_labelled_plugs(
+    hass: HomeAssistant,
+    *,
+    label_id: str | None,
+    targets: Sequence[RoomTarget],
+) -> dict[str, list[dict[str, str]]]:
+    """Return enabled, non-restored labelled standalone `switch.*` plugs matched by area."""
+    if not label_id or not targets:
+        return {}
+    area_to_zones = _area_to_non_umbrella_zones(targets)
+    if not area_to_zones:
+        return {}
+    entities = er.async_get(hass)
+    devices = dr.async_get(hass)
+    existing_plugs = _existing_zone_plugs(targets)
+    umbrellas = [
+        (t.zone_id, frozenset(t.inner_zone_ids)) for t in targets if t.umbrella and t.inner_zone_ids
+    ]
+    by_zone: dict[str, list[dict[str, str]]] = {}
+    seen: dict[str, set[str]] = {}
+    for entry in entities.entities.values():
+        if not _is_labelled_plug_entry(entry, label_id, devices):
+            continue
+        state = hass.states.get(entry.entity_id)
+        if state is not None and state.attributes.get(ATTR_RESTORED) is True:
+            continue
+        area_id = entity_area_id(entry.entity_id, entities, devices)
+        if area_id is None or not (matched_rooms := area_to_zones.get(area_id)):
+            continue
+        _append_plug_to_zones(
+            entry.entity_id,
+            display_name(hass, entry.entity_id, include_device=True),
+            matched_rooms,
+            umbrellas,
+            existing_plugs=existing_plugs,
+            by_zone=by_zone,
+            seen=seen,
+        )
+    return {
+        zone_id: sorted(items, key=lambda item: (item["name"].casefold(), item["entity_id"]))
+        for zone_id, items in by_zone.items()
+    }
+
+
 def _routine_scene_names(blueprint: str, variables: Mapping[str, Any]) -> list[str]:
     """Return the scene names a routine blueprint automation uses."""
-    zone_var, scene_var, default = _ROUTINE_SCENES[blueprint]
-    del zone_var
+    _, scene_var, default = _ROUTINE_SCENES[blueprint]
     names: list[Any] = [variables.get(scene_var, default)]
     if blueprint == "coming_home.yaml" and variables.get("late_night_mode") == "scene":
         names.append(variables.get("late_scene_key", "Dimmed"))
@@ -1381,7 +1522,7 @@ def _iter_routine_scenes(
             continue
         zones = [
             zone
-            for select_id in _extract_zone_selects(variables, (spec[0],))
+            for select_id in _normalize_entity_ids(variables.get(spec[0]))
             if (zone := select_to_zone.get(select_id)) is not None
         ]
         if zones and (scene_names := _routine_scene_names(blueprint, variables)):

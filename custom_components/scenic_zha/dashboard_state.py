@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
-from typing import Any
+import time
+from typing import Any, Final
 
 from homeassistant.components.automation import EVENT_AUTOMATION_RELOADED
 from homeassistant.const import ATTR_RESTORED, EVENT_HOMEASSISTANT_STARTED
@@ -34,9 +35,10 @@ from .dashboard_store import (
     sanitize_accessory_order,
     scan_scene_images,
 )
-from .models import ZoneConfig
 
 type SceneImageScanFn = Callable[[Path, str], dict[str, str]]
+
+SCENE_IMAGES_REFRESH_COOLDOWN: Final[float] = 5.0
 
 
 class DashboardState:
@@ -51,7 +53,7 @@ class DashboardState:
         self,
         hass: HomeAssistant,
         raw_dashboard: object,
-        zones: Iterable[ZoneConfig | str],
+        zones: Iterable[str],
         *,
         schedule_save: Callable[[], None],
         on_change: Callable[[], None],
@@ -66,7 +68,7 @@ class DashboardState:
         self._is_closed = is_closed
         self._get_scene_images_path = get_scene_images_path
         self._get_automations_label = get_automations_label
-        valid_zone_ids = {zone if isinstance(zone, str) else zone.zone_id for zone in zones}
+        valid_zone_ids = set(zones)
         self.added, self.layouts, self.room_order = parse_dashboard_store(
             raw_dashboard, valid_zone_ids
         )
@@ -76,6 +78,9 @@ class DashboardState:
         )
         self.scene_images: dict[str, str] = {}
         self._scene_images_rescan = False
+        self._scene_images_rescan_force = False
+        self._last_scene_images_path: str | None = None
+        self._last_scene_images_scan_at: float | None = None
         self._scene_images_task: asyncio.Task[None] | None = None
         self._unsub_entity_registry: CALLBACK_TYPE | None = None
         self._unsub_device_registry: CALLBACK_TYPE | None = None
@@ -199,18 +204,14 @@ class DashboardState:
         """Rescan the configured `www` scene images folder in the executor when changed."""
         rel = self._get_scene_images_path()
         if rel is None:
-            changed = bool(self.scene_images)
-            self.scene_images = {}
-            if changed:
-                self._on_change()
-            if changed and notify and not self._is_closed():
-                async_dispatcher_send(self._hass, SIGNAL_DASHBOARD_UPDATED)
-            return
-
-        www_root = Path(self._hass.config.path("www"))
-        images = await self._hass.async_add_executor_job(scan_fn, www_root, rel)
-        if self._is_closed() or self._get_scene_images_path() != rel:
-            return
+            images: dict[str, str] = {}
+        else:
+            www_root = Path(self._hass.config.path("www"))
+            images = await self._hass.async_add_executor_job(scan_fn, www_root, rel)
+            if self._is_closed() or self._get_scene_images_path() != rel:
+                return
+        self._last_scene_images_path = rel
+        self._last_scene_images_scan_at = time.monotonic()
         changed = images != self.scene_images
         self.scene_images = images
         if changed:
@@ -222,6 +223,7 @@ class DashboardState:
     def schedule_scene_images_refresh(
         self,
         *,
+        force: bool = False,
         scan_fn: SceneImageScanFn = scan_scene_images,
     ) -> None:
         """Coalesce a background refresh of the scene images folder when enabled or clearing."""
@@ -229,10 +231,20 @@ class DashboardState:
             return
         if self._scene_images_task is not None and not self._scene_images_task.done():
             self._scene_images_rescan = True
+            self._scene_images_rescan_force = self._scene_images_rescan_force or force
             return
-        if self._get_scene_images_path() is None and not self.scene_images:
+        rel = self._get_scene_images_path()
+        if rel is None and not self.scene_images:
+            return
+        if (
+            not force
+            and rel == self._last_scene_images_path
+            and self._last_scene_images_scan_at is not None
+            and (time.monotonic() - self._last_scene_images_scan_at) < SCENE_IMAGES_REFRESH_COOLDOWN
+        ):
             return
         self._scene_images_rescan = False
+        self._scene_images_rescan_force = False
         task = self._hass.async_create_task(
             self.async_refresh_scene_images(notify=True, scan_fn=scan_fn)
         )
@@ -242,8 +254,10 @@ class DashboardState:
             if self._scene_images_task is done_task:
                 self._scene_images_task = None
                 if self._scene_images_rescan and not self._is_closed():
+                    rescan_force = self._scene_images_rescan_force
                     self._scene_images_rescan = False
-                    self.schedule_scene_images_refresh(scan_fn=scan_fn)
+                    self._scene_images_rescan_force = False
+                    self.schedule_scene_images_refresh(force=rescan_force, scan_fn=scan_fn)
 
         task.add_done_callback(_clear)
 
@@ -287,6 +301,7 @@ class DashboardState:
                 unsub()
                 setattr(self, attr, None)
         self._scene_images_rescan = False
+        self._scene_images_rescan_force = False
         if self._scene_images_task is not None and not self._scene_images_task.done():
             self._scene_images_task.cancel()
         self._scene_images_task = None
@@ -321,15 +336,23 @@ class DashboardState:
     def _handle_device_registry_updated(
         self, event: Event[dr.EventDeviceRegistryUpdatedData]
     ) -> None:
-        """Refresh the dashboard when a light or switch device changes area."""
+        """Refresh the dashboard when a light or switch device changes area, label, or name."""
         if self._hass.state is not CoreState.running:
             return
         data = event.data
-        if data["action"] != "update" or "area_id" not in data["changes"]:
+        if data["action"] != "update":
             return
+        changes = set(data["changes"])
+        area_changed = "area_id" in changes
+        plug_meta_changed = self._get_automations_label() is not None and bool(
+            changes & {"labels", "name", "name_by_user"}
+        )
+        if not (area_changed or plug_meta_changed):
+            return
+        domains = ("light", "switch") if area_changed else ("switch",)
         entities = er.async_get(self._hass)
         if any(
-            entry.domain in ("light", "switch")
+            entry.domain in domains
             for entry in er.async_entries_for_device(
                 entities, data["device_id"], include_disabled_entities=True
             )
@@ -396,8 +419,22 @@ def _sync_entity_order_list(
     return list(dict.fromkeys(entity_id if eid == old_entity_id else eid for eid in order))
 
 
+_SWITCH_CHANGES: Final[frozenset[str]] = frozenset(
+    {
+        "area_id",
+        "device_id",
+        "entity_id",
+        "labels",
+        "disabled_by",
+        "name",
+        "original_name",
+        "entity_category",
+    }
+)
+
+
 def _affects_routines(hass: HomeAssistant, data: er.EventEntityRegistryUpdatedData) -> bool:
-    """Return whether an entity registry event can affect the routines shown in the dashboard."""
+    """Return whether an entity registry event can affect routines or standalone plugs."""
     action = data["action"]
     if action not in ("create", "remove", "update"):
         return False
@@ -408,12 +445,19 @@ def _affects_routines(hass: HomeAssistant, data: er.EventEntityRegistryUpdatedDa
     is_routine = entity_id.startswith(("automation.", "script.")) or (
         isinstance(old_entity_id, str) and old_entity_id.startswith(("automation.", "script."))
     )
+    is_switch = entity_id.startswith("switch.") or (
+        isinstance(old_entity_id, str) and old_entity_id.startswith("switch.")
+    )
+    is_switch_change = is_switch and (
+        action in ("create", "remove")
+        or (data["action"] == "update" and bool(set(data["changes"]) & _SWITCH_CHANGES))
+    )
     is_member_area = (
         data["action"] == "update"
-        and entity_id.startswith(("light.", "switch."))
+        and entity_id.startswith("light.")
         and bool(set(data["changes"]) & {"area_id", "device_id", "entity_id"})
     )
-    if is_routine or is_member_area:
+    if is_routine or is_switch_change or is_member_area:
         return True
     if entity_id.startswith("select.") or (
         isinstance(old_entity_id, str) and old_entity_id.startswith("select.")

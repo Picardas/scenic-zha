@@ -5,35 +5,31 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import patch
 
-from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
+from homeassistant.helpers import device_registry as dr, entity_registry as er, label_registry as lr
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from custom_components.scenic_zha.const import DOMAIN
-from custom_components.scenic_zha.routines import routine_helpers
+from custom_components.scenic_zha.routines import RoomTarget, collect_room_automations
 
 from .common import (
     COLORS_TWO,
     INTEGRATION,
     SELECT,
+    ZONE_ID,
     ZONE_TWO_ID,
     FakeTransport,
     setup_blueprint_automations,
+    setup_dimmer_automation,
+    setup_tap_dial_automation,
     setup_two_zones,
     subscribed,
     ws_error,
     ws_events,
+    ws_ok,
     ws_send,
-)
-from .conftest import ZONE_ID
-from .test_remote_blueprints import (  # noqa: F401
-    TAP_DIAL_PATH,
-    _setup_dimmer_automation,
-    tap_dial,
 )
 
 pytestmark = pytest.mark.usefixtures("cleanup_automations")
@@ -41,28 +37,13 @@ pytestmark = pytest.mark.usefixtures("cleanup_automations")
 IN_USE = "scene_in_use"
 
 
-@pytest.mark.parametrize(
-    ("user", "command", "refusal"),
-    [
-        ("routine", "delete", "Bedtime uses custom:a"),
-        ("routine", "rename", "Bedtime uses custom:a"),
-        ("dimmer", "rename_builtin", "Living Room Dimmer uses Relax"),
-        ("dimmer", "delete", "Living Room Dimmer uses custom:a"),
-        ("tap_dial", "remove", "Dial uses custom:a"),
-        ("tap_dial", "rename", None),
-        ("routine", "remove", None),
-    ],
-)
-async def test_scene_in_use_refusals(
+async def _setup_scene_user(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
-    ws_clients: dict[str, Any],
-    tap_dial: str,  # noqa: F811
     user: str,
     command: str,
-    refusal: str | None,
 ) -> None:
-    """A scene used by a switch or routine can't be deleted, renamed or (switches only) removed."""
+    """Create the routine or switch automation used by `test_scene_in_use_refusals`."""
     if user == "routine":
         await setup_blueprint_automations(
             hass,
@@ -76,31 +57,79 @@ async def test_scene_in_use_refusals(
                 )
             ],
         )
+    elif user.startswith("coming_home_"):
+        await setup_blueprint_automations(
+            hass,
+            [
+                (
+                    "coming_home.yaml",
+                    f"{DOMAIN}/coming_home.yaml",
+                    "coming_home",
+                    "Coming Home",
+                    {
+                        "zones": [SELECT],
+                        "scene": "relax",
+                        "late_night_mode": user.removeprefix("coming_home_"),
+                        "late_scene": "custom:a",
+                    },
+                )
+            ],
+        )
     elif user == "dimmer":
         scene_target = "relax" if command == "rename_builtin" else "custom:a"
-        await _setup_dimmer_automation(hass, {"scene_1": scene_target}, scene_select=SELECT)
+        await setup_dimmer_automation(hass, {"scene_1": scene_target}, scene_select=SELECT)
+    elif user == "detached_switch":
+        await setup_blueprint_automations(
+            hass,
+            [
+                (
+                    "detached_switch.yaml",
+                    f"{DOMAIN}/detached_switch.yaml",
+                    "detached_switch",
+                    "Wall Switch",
+                    {
+                        "switch_trigger": {"trigger": "event", "event_type": "zha_event"},
+                        "scene_select": SELECT,
+                        "scene": "custom:a",
+                    },
+                )
+            ],
+        )
     else:
         scene_id = er.async_get(hass).async_get_entity_id(
             "scene", DOMAIN, f"{loaded.runtime_data.zones[ZONE_ID].unique_id}_custom:a"
         )
-        inputs = {f"button_{n}_scene": scene_id for n in (1, 2, 3, 4)}
-        assert await async_setup_component(
-            hass,
-            AUTOMATION_DOMAIN,
-            {
-                AUTOMATION_DOMAIN: [
-                    {
-                        "alias": "Dial",
-                        "use_blueprint": {
-                            "path": TAP_DIAL_PATH,
-                            "input": {"tap_dial": tap_dial, **inputs},
-                        },
-                    }
-                ]
-            },
+        await setup_tap_dial_automation(
+            hass, {f"button_{n}_scene": scene_id for n in (1, 2, 3, 4)}, alias="Dial"
         )
-        await hass.async_block_till_done()
 
+
+@pytest.mark.parametrize(
+    ("user", "command", "refusal"),
+    [
+        ("routine", "delete", "Bedtime uses custom:a"),
+        ("routine", "rename", "Bedtime uses custom:a"),
+        ("dimmer", "rename_builtin", "Living Room Dimmer uses Relax"),
+        ("dimmer", "delete", "Living Room Dimmer uses custom:a"),
+        ("tap_dial", "remove", "Dial uses custom:a"),
+        ("tap_dial", "rename", None),
+        ("routine", "remove", None),
+        ("coming_home_scene", "delete", "Coming Home uses custom:a"),
+        ("coming_home_same", "delete", None),
+        ("coming_home_skip", "delete", None),
+        ("detached_switch", "delete", "Wall Switch uses custom:a"),
+    ],
+)
+async def test_scene_in_use_refusals(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    ws_clients: dict[str, Any],
+    user: str,
+    command: str,
+    refusal: str | None,
+) -> None:
+    """A scene used by a switch or routine can't be deleted, renamed or (switches only) removed."""
+    await _setup_scene_user(hass, loaded, user, command)
     admin = ws_clients["admin"]
     if command == "delete":
         reply = await ws_send(
@@ -168,14 +197,13 @@ async def test_builtin_room_custom_name_routine_refusals(
     assert select_two is not None
 
     admin = await hass_ws_client(hass)
-    add_reply = await ws_send(
+    await ws_ok(
         admin,
-        type=f"{DOMAIN}/save_zone_scene",
+        "save_zone_scene",
         zone_id=ZONE_ID,
         scene_key="savanna_sunset",
         name="Sleep Glow",
     )
-    assert add_reply["success"] is True
 
     await setup_blueprint_automations(
         hass,
@@ -214,11 +242,10 @@ async def test_builtin_room_custom_name_routine_refusals(
         assert reply["error"]["message"] == refusal
 
 
-@pytest.mark.parametrize("kind", ["dimmer_list", "dimmer_cycle", "tap_dial"])
+@pytest.mark.parametrize("kind", ["dimmer_list", "dimmer_cycle", "tap_dial", "detached_switch"])
 async def test_switches_in_subscribe(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
-    tap_dial: str,  # noqa: F811
     kind: str,
 ) -> None:
     """Subscribe lists each switch with its rooms, scenes, and admin config_id."""
@@ -227,37 +254,45 @@ async def test_switches_in_subscribe(
         scene_id = er.async_get(hass).async_get_entity_id(
             "scene", DOMAIN, f"{manager.zones[ZONE_ID].unique_id}_custom:a"
         )
-        inputs = {f"button_{n}_scene": scene_id for n in (1, 2, 3, 4)}
-        assert await async_setup_component(
+        await setup_tap_dial_automation(
             hass,
-            AUTOMATION_DOMAIN,
-            {
-                AUTOMATION_DOMAIN: [
-                    {
-                        "id": "dial",
-                        "alias": "Dial",
-                        "use_blueprint": {
-                            "path": TAP_DIAL_PATH,
-                            "input": {"tap_dial": tap_dial, **inputs},
-                        },
-                    }
-                ]
-            },
+            {f"button_{n}_scene": scene_id for n in (1, 2, 3, 4)},
+            automation_id="dial",
+            alias="Dial",
         )
-        await hass.async_block_till_done()
+    elif kind == "detached_switch":
+        await setup_blueprint_automations(
+            hass,
+            [
+                (
+                    "detached_switch.yaml",
+                    f"{DOMAIN}/detached_switch.yaml",
+                    "detached_switch",
+                    "Wall Switch",
+                    {
+                        "switch_trigger": {"trigger": "event", "event_type": "zha_event"},
+                        "scene_select": SELECT,
+                        "scene": "custom:a",
+                    },
+                )
+            ],
+        )
     else:
         extra = (
             {"scene_1": "custom:a", "scene_2": "Custom:A", "scene_3": "custom:b"}
             if kind == "dimmer_list"
             else {}
         )
-        await _setup_dimmer_automation(hass, extra, scene_select=SELECT)
+        await setup_dimmer_automation(hass, extra, scene_select=SELECT)
 
     with subscribed(hass) as admin_sub:
-        (admin_switch,) = ws_events(admin_sub)[0]["switches"]
+        payload = ws_events(admin_sub)[0]
+    (admin_switch,) = payload["switches"]
+    assert payload["room_automations"] == []
 
     assert admin_switch.pop("config_id") is not None
-    assert admin_switch["kind"] == ("tap_dial" if kind == "tap_dial" else "hue_dimmer")
+    expected_kind = kind if kind in ("tap_dial", "detached_switch") else "hue_dimmer"
+    assert admin_switch["kind"] == expected_kind
     assert admin_switch["zone_ids"] == [ZONE_ID]
     scenes = admin_switch["scenes"]
     assert all(scene["zone_id"] == ZONE_ID for scene in scenes)
@@ -265,6 +300,8 @@ async def test_switches_in_subscribe(
         assert [scene["key"] for scene in scenes] == ["custom:a", "custom:b"]
     elif kind == "tap_dial":
         assert [scene["key"] for scene in scenes] == ["custom:a"] * 4
+    elif kind == "detached_switch":
+        assert [scene["key"] for scene in scenes] == ["custom:a"]
     else:
         assert [scene["key"] for scene in scenes] == [
             scene.key for scene in manager.zone_ordered_scenes(manager.zones[ZONE_ID])
@@ -279,7 +316,6 @@ async def test_tap_dial_turn_off_subscribe_and_scoping(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
-    tap_dial: str,  # noqa: F811
 ) -> None:
     """Turn-off buttons format labels, keep scene-dial scoping, and discover off-only dials."""
     entry, zone1_lamps, zone2_lamps = await setup_two_zones(
@@ -295,40 +331,18 @@ async def test_tap_dial_turn_off_subscribe_and_scoping(
     hass.states.async_set("light.hall", "on", {"friendly_name": "Hall"})
     hass.states.async_set("switch.hall_plug", "on", {"friendly_name": "Hall Plug"})
 
-    assert await async_setup_component(
+    await setup_tap_dial_automation(
         hass,
-        AUTOMATION_DOMAIN,
         {
-            AUTOMATION_DOMAIN: [
-                {
-                    "id": "dial_mixed",
-                    "alias": "Bedroom Dial",
-                    "use_blueprint": {
-                        "path": TAP_DIAL_PATH,
-                        "input": {
-                            "tap_dial": tap_dial,
-                            "button_1_scene": scene_id,
-                            "button_1_turn_off": [lamp2],
-                            "button_2_turn_off": [lamp2, "switch.hall_plug"],
-                            "button_3_turn_off": [lamp2, "light.hall", "switch.hall_plug"],
-                        },
-                    },
-                },
-                {
-                    "id": "dial_off_only",
-                    "alias": "Off Dial",
-                    "use_blueprint": {
-                        "path": TAP_DIAL_PATH,
-                        "input": {
-                            "tap_dial": tap_dial,
-                            "button_1_turn_off": [lamp2],
-                        },
-                    },
-                },
-            ]
+            "button_1_scene": scene_id,
+            "button_1_turn_off": [lamp2],
+            "button_2_turn_off": [lamp2, "switch.hall_plug"],
+            "button_3_turn_off": [lamp2, "light.hall", "switch.hall_plug"],
         },
+        automation_id="dial_mixed",
+        alias="Bedroom Dial",
+        extra=[("dial_off_only", "Off Dial", {"button_1_turn_off": [lamp2]})],
     )
-    await hass.async_block_till_done()
 
     lamps_by_zone = {ZONE_ID: zone1_lamps, ZONE_TWO_ID: zone2_lamps}
     with (
@@ -390,163 +404,55 @@ async def test_tap_dial_turn_off_subscribe_and_scoping(
                 "zones": [SELECT],
                 "off_after_helper": "input_number.off_after",
                 "auto_off_helper": "input_boolean.auto_off",
-                "wake_time_helper": "input_datetime.wake",
-            },
-            ["input_datetime.wake", "input_boolean.auto_off", "input_number.off_after"],
-        ),
-        (
-            "wake_up.yaml",
-            "wake",
-            "Wake",
-            {
-                "zones": [SELECT],
-                "off_after_helper": "input_number.off_after",
-                "auto_off_helper": "input_boolean.auto_off",
                 "wake_time_helper": "time.wake",
             },
-            ["time.wake", "input_boolean.auto_off", "input_number.off_after"],
+            ("time.wake", "input_boolean.auto_off", "input_number.off_after"),
         ),
         (
             "bedtime.yaml",
             "bedtime",
             "Bedtime",
             {
+                "nightlight_zones": [SELECT],
                 "nightlight_minutes_helper": "input_number.nightlight_minutes",
                 "nightlight_auto_off_helper": "input_boolean.nightlight_auto_off",
                 "use_nightlights_helper": "input_boolean.use_nightlights",
                 "bedtime_helper": "input_datetime.bedtime",
             },
-            [
+            (
                 "input_datetime.bedtime",
                 "input_boolean.use_nightlights",
                 "input_boolean.nightlight_auto_off",
                 "input_number.nightlight_minutes",
-            ],
-        ),
-        (
-            "coming_home.yaml",
-            "coming_home",
-            "Coming Home",
-            {
-                "late_start_helper": "input_datetime.late_start",
-                "fade_in_helper": "input_number.fade_in",
-                "sunset_minutes_helper": "input_number.sunset_lead",
-            },
-            [
-                "input_number.sunset_lead",
-                "input_number.fade_in",
-                "input_datetime.late_start",
-            ],
+            ),
         ),
     ],
-    ids=["wake_input_datetime", "wake_time", "bedtime", "coming_home"],
+    ids=["wake_time", "bedtime"],
 )
-async def test_blueprint_routine_helpers_order(
+async def test_room_automation_helpers_order(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
     filename: str,
     automation_id: str,
     alias: str,
     inputs: dict[str, Any],
-    expected: list[str],
+    expected: tuple[str, ...],
 ) -> None:
-    """Blueprint helpers follow _BLUEPRINT_HELPER_INPUTS order."""
+    """collect_room_automations preserves blueprint helper order including time.* helpers."""
     await setup_blueprint_automations(
         hass, [(filename, f"{DOMAIN}/{filename}", automation_id, alias, inputs)]
     )
-    assert routine_helpers(hass, f"automation.{automation_id}") == expected
-
-
-@pytest.mark.parametrize(
-    ("config", "expected"),
-    [
-        (
-            {
-                "id": "plain",
-                "alias": "Plain",
-                "triggers": {"trigger": "state", "entity_id": "input_select.mode"},
-                "actions": [
-                    {
-                        "action": "input_boolean.turn_on",
-                        "target": {"entity_id": "input_boolean.b"},
-                    },
-                    {
-                        "action": "input_number.set_value",
-                        "target": {"entity_id": "input_number.a"},
-                    },
-                ],
-            },
-            ["input_select.mode", "input_boolean.b", "input_number.a"],
-        ),
-        (
-            {
-                "id": "old",
-                "alias": "Old",
-                "trigger": {"platform": "time", "at": "input_datetime.when"},
-                "action": [
-                    {
-                        "service": "input_boolean.turn_off",
-                        "target": {"entity_id": "input_boolean.guest"},
-                    },
-                    {
-                        "service": "input_number.set_value",
-                        "target": {"entity_id": "input_number.wait"},
-                        "data": {"value": 5},
-                    },
-                ],
-            },
-            ["input_datetime.when", "input_boolean.guest", "input_number.wait"],
-        ),
-    ],
-    ids=["triggers_actions", "legacy_trigger_action"],
-)
-async def test_handwritten_routine_helpers_order(
-    hass: HomeAssistant, config: dict[str, Any], expected: list[str]
-) -> None:
-    """Hand-written automations (new or legacy keys) list helpers in order of appearance."""
-    assert await async_setup_component(hass, AUTOMATION_DOMAIN, {AUTOMATION_DOMAIN: [config]})
-    await hass.async_block_till_done()
-    assert routine_helpers(hass, f"automation.{config['id']}") == expected
-
-
-@pytest.mark.parametrize(
-    ("late_night_mode", "expect_refusal"),
-    [
-        ("scene", True),
-        ("same", False),
-        ("skip", False),
-    ],
-)
-async def test_coming_home_late_scene_in_use_refusal(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    ws_clients: dict[str, Any],
-    late_night_mode: str,
-    expect_refusal: bool,
-) -> None:
-    """late_scene blocks deletion only when late_night_mode is scene."""
-    await setup_blueprint_automations(
-        hass,
-        [
-            (
-                "coming_home.yaml",
-                f"{DOMAIN}/coming_home.yaml",
-                "coming_home",
-                "Coming Home",
-                {
-                    "zones": [SELECT],
-                    "scene": "relax",
-                    "late_night_mode": late_night_mode,
-                    "late_scene": "custom:a",
-                },
-            )
-        ],
+    label = lr.async_get(hass).async_create("Routines")
+    entity_registry.async_update_entity(f"automation.{automation_id}", labels={label.label_id})
+    target = RoomTarget(
+        ZONE_ID,
+        is_group=True,
+        umbrella=False,
+        area_id=None,
+        entity_ids=(SELECT,),
+        lamp_entity_ids=(),
+        plug_entity_ids=(),
+        inner_zone_ids=(),
     )
-    reply = await ws_send(
-        ws_clients["admin"],
-        type=f"{DOMAIN}/delete_palette",
-        zone_id=ZONE_ID,
-        palette_id="custom:a",
-    )
-    assert ws_error(reply) == (IN_USE if expect_refusal else None)
-    if expect_refusal:
-        assert reply["error"]["message"] == "Coming Home uses custom:a"
+    (routine,) = collect_room_automations(hass, label_id=label.label_id, targets=[target])
+    assert routine.helpers == expected

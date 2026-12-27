@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Collection, Iterator, Set as AbstractSet
+from collections.abc import Callable, Collection, Iterable, Iterator, Set as AbstractSet
 from contextlib import contextmanager
 import functools
 import logging
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from homeassistant.components.zha.helpers import (
     ZHAGatewayProxy,
@@ -61,11 +61,11 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-# a group holding every light is a Whole House group from this many lights
+# minimum lights (when holding every light) or distinct areas for a Whole House group
 _MIN_WHOLE_HOUSE_LIGHTS: Final = 2
 
 # manufacturer names of Signify lamps, as ZHA matches them for its Hue light
-SIGNIFY_MANUFACTURERS = frozenset({"Philips", "Signify Netherlands B.V."})
+SIGNIFY_MANUFACTURERS: Final = frozenset({"Philips", "Signify Netherlands B.V."})
 # older Hue colour models limited to Gamut A or Gamut B rather than Hue's widest Gamut C
 NARROW_GAMUT_MODELS: Final = (
     "LCT001",
@@ -84,8 +84,8 @@ NARROW_GAMUT_MODELS: Final = (
     "LLC014",
 )
 # retries of a failed send and the seconds between them, long enough for a busy channel to clear
-SEND_RETRIES = 2
-SEND_RETRY_DELAY = 0.5
+SEND_RETRIES: Final = 2
+SEND_RETRY_DELAY: Final = 0.5
 
 
 class ZhaSceneTransport:
@@ -385,7 +385,7 @@ def async_zha_ready(hass: HomeAssistant) -> bool:
 
 
 @callback
-def async_group_lights(hass: HomeAssistant) -> dict[str, int]:
+def _async_group_lights(hass: HomeAssistant) -> dict[str, int]:
     """Return the ZHA group light entity ids with their Zigbee group id."""
     return {
         # a plain int: zigpy's group id type prints as hex, which would leak into storage keys
@@ -421,6 +421,31 @@ def async_color_temperature_lights(hass: HomeAssistant) -> dict[str, Lamp]:
     return {lamp.entity_id: lamp for lamp in lamps if lamp.max_mireds is not None}
 
 
+class _GroupMember(Protocol):
+    """Minimal ZHA group member shape used to resolve light entities."""
+
+    @property
+    def device(self) -> Device:
+        """Return the member's ZHA device."""
+
+    @property
+    def associated_entities(self) -> Iterable[object]:
+        """Return the ZHA entities associated with this group member."""
+
+
+def _member_light(proxy: ZHAGatewayProxy, member: _GroupMember) -> tuple[str, BaseLight] | None:
+    """Return `(entity_id, light)` for a ZHA group member's light entity, if registered."""
+    light = next((e for e in member.associated_entities if isinstance(e, BaseLight)), None)
+    if light is None:
+        return None
+    refs = proxy.ha_entity_refs.get(member.device.ieee, [])
+    light_entity: object = light
+    entity_id = next(
+        (ref.ha_entity_id for ref in refs if ref.entity_data.entity is light_entity), None
+    )
+    return None if entity_id is None else (entity_id, light)
+
+
 @callback
 def async_zone_lamps(
     hass: HomeAssistant, zone: ZoneConfig, *, include_unavailable: bool = False
@@ -440,15 +465,9 @@ def async_zone_lamps(
     for member in _group(proxy, zone.group_id).members:
         if not include_unavailable and not member.device.available:
             continue
-        light = next((e for e in member.associated_entities if isinstance(e, BaseLight)), None)
-        if light is None:
+        if (resolved := _member_light(proxy, member)) is None:
             continue
-        refs = proxy.ha_entity_refs.get(member.device.ieee, [])
-        entity_id = next(
-            (ref.ha_entity_id for ref in refs if ref.entity_data.entity is light), None
-        )
-        if entity_id is None:
-            continue
+        entity_id, light = resolved
         lamps.append(_lamp(member.device, member.endpoint_id, entity_id, light))
     return lamps
 
@@ -522,17 +541,9 @@ def _group_area_ids(
     for group_id, group in proxy.gateway.groups.items():
         areas: set[str] = set()
         for member in group.members:
-            light = next((e for e in member.associated_entities if isinstance(e, BaseLight)), None)
-            if light is None:
-                continue
-            refs = proxy.ha_entity_refs.get(member.device.ieee, [])
-            entity_id = next(
-                (ref.ha_entity_id for ref in refs if ref.entity_data.entity is light), None
-            )
-            if (
-                entity_id is not None
-                and (area_id := entity_area_id(entity_id, entities, devices)) is not None
-            ):
+            if (resolved := _member_light(proxy, member)) is not None and (
+                area_id := entity_area_id(resolved[0], entities, devices)
+            ) is not None:
                 areas.add(area_id)
         group_areas[int(group_id)] = areas
     return group_areas
@@ -545,9 +556,9 @@ def async_find_rooms(
     """
     Find the rooms ZHA has: its light groups and the lights that are in no room group.
 
-    A group whose lights strictly contain those of another group, or that holds every light ZHA
-    has (two or more), is a Whole House group. It is a room, but it does not count when deciding
-    which lights are single rooms. Groups that have
+    A group whose lights strictly contain those of another group, that holds every light ZHA
+    has (two or more), or whose lights span two or more areas is a Whole House group. It is a
+    room, but it does not count when deciding which lights are single rooms. Groups that have
     lost their group light count for that when they are stored rooms, so a room losing a lamp
     does not turn the Whole House group into an ordinary room. The lamps of such a group are
     single rooms meanwhile. Other groups without a group light, like a stray one-lamp group,
@@ -606,7 +617,7 @@ def async_find_rooms(
     single_ieees = all_lights - grouped
 
     zones: list[ZoneConfig] = []
-    for entity_id, group_id in async_group_lights(hass).items():
+    for entity_id, group_id in _async_group_lights(hass).items():
         if group_id in with_entity and (entry := registry.async_get(entity_id)):
             zones.append(ZoneConfig(group_id=group_id, entity_id=entry.id))
     for entity_id, ieee in async_device_lights(hass).items():

@@ -30,7 +30,7 @@ async def async_setup_entry(
     for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
         if entity.domain == SWITCH_DOMAIN and entity.unique_id not in expected:
             registry.async_remove(entity.entity_id)
-    async_add_entities(ZoneDynamicSwitch(hass, manager, zone) for zone in manager.zones.values())
+    async_add_entities(ZoneDynamicSwitch(manager, zone) for zone in manager.zones.values())
 
 
 class ZoneDynamicSwitch(SwitchEntity):
@@ -45,7 +45,7 @@ class ZoneDynamicSwitch(SwitchEntity):
     _attr_translation_key = "dynamic_playback"
     _attr_should_poll = False
 
-    def __init__(self, hass: HomeAssistant, manager: ScenicZhaManager, zone: ZoneConfig) -> None:
+    def __init__(self, manager: ScenicZhaManager, zone: ZoneConfig) -> None:
         """Initialize the switch on the device of the zone's ZHA group or light."""
         self._manager = manager
         self._zone = zone

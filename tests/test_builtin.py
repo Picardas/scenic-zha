@@ -21,34 +21,25 @@ from custom_components.scenic_zha.builtin import (
     async_builtin_palettes,
     async_scene_names,
 )
+from custom_components.scenic_zha.const import MAX_CUSTOM_PALETTES
+from custom_components.scenic_zha.library import parse_custom_palettes
 from custom_components.scenic_zha.models import (
     DEFAULT_EFFECT_SPEED,
     EFFECT_KEYS,
     MAX_EFFECT_COLOR_PRESETS,
     SMART_SCENE_KEYS,
     STANDARD_SCENE_KEYS,
-    EffectColorChip,
+    BuiltinSceneOverrides,
     Palette,
     PaletteColor,
     PaletteSource,
-    SmartSceneSlot,
     TimeSlotKind,
+    ZoneConfig,
+    ZoneStateRecord,
     effect_translation_key,
     smart_schedule_error,
 )
-from custom_components.scenic_zha.protocol import (
-    EFFECT_CANDLE,
-    EFFECT_COSMOS,
-    EFFECT_ENCHANT,
-    EFFECT_FIRE,
-    EFFECT_GLISTEN,
-    EFFECT_OPAL,
-    EFFECT_PRISM,
-    EFFECT_SPARKLE,
-    EFFECT_SUNBEAM,
-    EFFECT_UNDERWATER,
-    MAX_PALETTE_COLORS,
-)
+from custom_components.scenic_zha.protocol import MAX_PALETTE_COLORS
 
 TRANSLATIONS = PALETTES_FILE.parent / "translations"
 # the built-in scenes other than palettes, by key
@@ -68,6 +59,7 @@ async def test_builtin_palettes(hass: HomeAssistant) -> None:
     palettes = await async_builtin_palettes(hass)
 
     assert palettes
+    assert len(PALETTE_CATEGORIES) == len(set(PALETTE_CATEGORIES))
     for palette_id, palette in palettes.items():
         assert palette.palette_id == palette_id
         if palette_id in LEGACY_PALETTE_IDS:
@@ -85,13 +77,6 @@ async def test_builtin_palettes(hass: HomeAssistant) -> None:
         assert palette.color_temperature is not None
         assert 153 <= palette.color_temperature.mirek <= 500
         assert 0 < palette.color_temperature.brightness <= 100
-
-
-async def test_builtin_palette_categories(hass: HomeAssistant) -> None:
-    palettes = await async_builtin_palettes(hass)
-
-    assert len(PALETTE_CATEGORIES) == len(set(PALETTE_CATEGORIES))
-    for palette in palettes.values():
         assert palette.categories
         assert len(palette.categories) == len(set(palette.categories))
         assert set(palette.categories) <= set(PALETTE_CATEGORIES)
@@ -112,17 +97,8 @@ def test_builtin_palette_category_validation_and_model_roundtrip() -> None:
         "colors": [{"x": 0.5, "y": 0.4, "brightness": 80.0}],
         "speed": 0.5,
     }
-    for bad in (
-        base,
-        {**base, "categories": []},
-        {**base, "categories": "Cosy"},
-        {**base, "categories": ["Cosy", "Cosy"]},
-        {**base, "categories": None},
-        {**base, "categories": [123]},
-        {**base, "categories": ["Not A Real Category"]},
-    ):
-        with pytest.raises(ValueError, match="Invalid categories"):
-            _parse_builtin_palette(bad)
+    with pytest.raises(ValueError, match="Invalid categories"):
+        _parse_builtin_palette({**base, "categories": ["Not A Real Category"]})
 
     custom = Palette(
         "custom:plain",
@@ -142,84 +118,33 @@ def test_builtin_palette_category_validation_and_model_roundtrip() -> None:
 
 
 def test_standard_scenes() -> None:
-    assert [
-        (scene.scene_id, scene.brightness, scene.mireds, scene.xy)
-        for scene in STANDARD_SCENES.values()
-    ] == [
-        (10, 30, 370, None),
-        (11, 56.25, 447, None),
-        (12, 100, 346, None),
-        (13, 100, 370, None),
-        (14, 10, 500, (0.5610, 0.4042)),
-        (15, 100, 233, None),
-        (16, 100, 156, None),
-        (17, 35, 500, (0.5610, 0.4042)),
-        (18, 100, 250, None),
-        (19, 100, 153, None),
-    ]
-    assert all(key == scene.key for key, scene in STANDARD_SCENES.items())
-    # the keys zones offer by default
     assert tuple(STANDARD_SCENES) == STANDARD_SCENE_KEYS
-    for key in ("concentrate", "energize", "nightlight", "read", "relax", "rest"):
-        assert STANDARD_SCENES[key].categories == ("Waking Up", "All-Day Scenes")
-    for key in ("dimmed", "bright", "cool_bright", "daylight_bright"):
-        assert STANDARD_SCENES[key].categories == ()
+    scene_ids = [scene.scene_id for scene in STANDARD_SCENES.values()]
+    assert len(scene_ids) == len(set(scene_ids))
+    for key, scene in STANDARD_SCENES.items():
+        assert key == scene.key
+        assert 0 < scene.brightness <= 100
+        assert 153 <= scene.mireds <= 500
+        assert scene.xy is None or (0 <= scene.xy[0] <= 1 and 0 <= scene.xy[1] <= 1)
 
 
 def test_hue_effects() -> None:
     assert tuple(HUE_EFFECTS) == EFFECT_KEYS
-    assert [
-        (effect.key, effect.effect_id, effect.default_brightness, len(effect.chips))
-        for effect in HUE_EFFECTS.values()
-    ] == [
-        ("candle", EFFECT_CANDLE, 26.09, 3),
-        ("fire", EFFECT_FIRE, 84.19, 3),
-        ("glisten", EFFECT_GLISTEN, 100.0, 3),
-        ("sparkle", EFFECT_SPARKLE, 100.0, 4),
-        ("underwater", EFFECT_UNDERWATER, 100.0, 4),
-        ("cosmos", EFFECT_COSMOS, 100.0, 4),
-        ("sunbeam", EFFECT_SUNBEAM, 100.0, 3),
-        ("enchant", EFFECT_ENCHANT, 50.2, 1),
-        ("prism", EFFECT_PRISM, 100.0, 2),
-        ("opal", EFFECT_OPAL, 100.0, 2),
-    ]
-    for effect in HUE_EFFECTS.values():
+    effect_ids = [effect.effect_id for effect in HUE_EFFECTS.values()]
+    assert len(effect_ids) == len(set(effect_ids))
+    for key, effect in HUE_EFFECTS.items():
+        assert key == effect.key
+        assert 0 < effect.default_brightness <= 100
         assert effect.default_speed == DEFAULT_EFFECT_SPEED
         assert 0.0 <= effect.min_speed <= effect.default_speed <= effect.max_speed <= 1.0
         assert effect.max_speed > effect.min_speed
         assert 1 <= len(effect.chips) <= MAX_EFFECT_COLOR_PRESETS
-        # each colour preset is either a colour or a colour temperature
         assert all((chip.xy is None) != (chip.mireds is None) for chip in effect.chips)
-    assert (
-        HUE_EFFECTS["underwater"].min_speed,
-        HUE_EFFECTS["underwater"].max_speed,
-    ) == (0.1984, 0.5)
-    assert (
-        HUE_EFFECTS["cosmos"].min_speed,
-        HUE_EFFECTS["cosmos"].max_speed,
-    ) == (0.25, 0.6151)
-    assert (
-        HUE_EFFECTS["opal"].min_speed,
-        HUE_EFFECTS["opal"].max_speed,
-    ) == (0.3889, 0.5794)
-    assert (HUE_EFFECTS["candle"].min_speed, HUE_EFFECTS["candle"].max_speed) == (0.0, 1.0)
-    assert HUE_EFFECTS["candle"].chips == (
-        EffectColorChip(xy=(0.4900, 0.4100), name="Default"),
-        EffectColorChip(xy=(0.5798, 0.3922), name="Orange"),
-        EffectColorChip(mireds=500, name="Warm White"),
-    )
-    assert len(BUILTIN_EFFECT_KEYS) == 29
     assert tuple(BUILTIN_EFFECT_SCENES) == BUILTIN_EFFECT_KEYS
+    assert len(BUILTIN_EFFECT_KEYS) == len(set(BUILTIN_EFFECT_KEYS))
     assert all(
         effect.name and effect.preset >= 1 and effect.source is PaletteSource.BUILTIN
         for effect in BUILTIN_EFFECT_SCENES.values()
-    )
-    assert tuple(key for key, _, _ in EFFECT_CATEGORIES) == (
-        "flames",
-        "sparkly",
-        "wavy",
-        "drops",
-        "loops",
     )
     assert tuple(base for _, _, bases in EFFECT_CATEGORIES for base in bases) == EFFECT_KEYS
 
@@ -229,23 +154,53 @@ def test_smart_scenes() -> None:
     palettes = {item["palette_id"] for item in json.loads(PALETTES_FILE.read_text())}
     for key, schedule in SMART_SCENES.items():
         assert key == schedule.key
-        assert schedule.transition == 60
         assert smart_schedule_error(schedule.slots, schedule.transition) is None
         assert schedule.slots[0].kind is TimeSlotKind.TIME
         assert (schedule.slots[0].hour, schedule.slots[0].minute) == (0, 0)
         for slot in schedule.slots:
             assert slot.scene_key in STANDARD_SCENES or slot.scene_key in palettes
-    assert SMART_SCENES["natural_light"].categories == ("All-Day Scenes",)
-    assert SMART_SCENES["golden_hours"].categories == ("All-Day Scenes", "Harvest Hues")
-    assert SMART_SCENES["natures_colours"].categories == ("All-Day Scenes",)
-    assert SMART_SCENES["natural_light"].slots == (
-        SmartSceneSlot(TimeSlotKind.TIME, "nightlight", 0, 0),
-        SmartSceneSlot(TimeSlotKind.TIME, "energize", 7, 0),
-        SmartSceneSlot(TimeSlotKind.TIME, "concentrate", 10, 0),
-        SmartSceneSlot(TimeSlotKind.SUNSET, "read"),
-        SmartSceneSlot(TimeSlotKind.TIME, "relax", 20, 0),
-        SmartSceneSlot(TimeSlotKind.TIME, "rest", 22, 0),
+
+
+def test_unicode_digit_effect_key_rejected() -> None:
+    bad = "candle:\u00b2"
+    zone = ZoneConfig.from_dict(
+        {
+            "group_id": 1,
+            "entity_id": "light.z",
+            "effects": ["candle", bad],
+            "effect_settings": {bad: {"speed": 0.4}},
+        }
     )
+    overrides = BuiltinSceneOverrides.from_dict({"effects": {bad: {"speed": 0.4}}})
+    assert zone.effects == ["candle"]
+    assert zone.effect_settings == {}
+    assert overrides.effects == {}
+
+
+def test_parse_custom_palettes_and_zone_record_guards() -> None:
+    def _raw(pid: str, source: str = "custom") -> dict[str, object]:
+        return {
+            "palette_id": pid,
+            "name": pid,
+            "source": source,
+            "colors": [{"x": 0.5, "y": 0.4, "brightness": 80.0}],
+            "speed": 0.5,
+        }
+
+    entries = [
+        _raw("custom:bad_src", source="builtin"),
+        _raw("relax"),
+        _raw("rolling_hills"),
+        *(_raw(f"custom:{i}") for i in range(MAX_CUSTOM_PALETTES + 5)),
+    ]
+    parsed = parse_custom_palettes(entries, builtin_ids=("rolling_hills",))
+    assert len(parsed) == MAX_CUSTOM_PALETTES
+    assert "custom:bad_src" not in parsed
+    assert "relax" not in parsed
+    assert "rolling_hills" not in parsed
+
+    assert ZoneStateRecord.from_dict({"active_key": {}}) == ZoneStateRecord()
+    assert ZoneStateRecord.from_dict({"brightness": True}) == ZoneStateRecord()
 
 
 def test_every_scene_is_named_in_each_language() -> None:

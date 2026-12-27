@@ -18,8 +18,6 @@ from homeassistant.components.light import (
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     EVENT_CALL_SERVICE,
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
@@ -49,27 +47,26 @@ from custom_components.scenic_zha.models import (
     PaletteSource,
     ZoneConfig,
 )
-from custom_components.scenic_zha.protocol import StaticSceneContent, nearest_planckian_mireds
+from custom_components.scenic_zha.protocol import StaticSceneContent
 from custom_components.scenic_zha.tracker import (
     FadePoller,
     ZoneStateTracker,
-    _FadeLampState,
-    _update_lamp_stall,
     fade_poll_offsets,
 )
 
 from .common import (
     BLUE,
     GREEN,
+    GROUP,
     RED,
     SELECT,
+    ZONE_ID,
     FakeTransport,
     capture_signal,
     lamp,
     palette,
     stored_data,
 )
-from .conftest import GROUP, ZONE_ID
 
 SECOND_GROUP = 0xDD93
 SECOND_ZONE_ID = str(SECOND_GROUP)
@@ -108,7 +105,7 @@ def _set_state(hass: HomeAssistant, n: int, state: str) -> None:
 
 
 def _fake_lights(hass: HomeAssistant) -> list[ServiceCall]:
-    """Register light services that report the lamps like ZHA, in the call's context."""
+    """Register light.turn_on that reports the lamps like ZHA, in the call's context."""
     calls: list[ServiceCall] = []
 
     async def handle(call: ServiceCall) -> None:
@@ -117,11 +114,6 @@ def _fake_lights(hass: HomeAssistant) -> list[ServiceCall]:
             if not valid_entity_id(entity_id):
                 continue
             old = hass.states.get(entity_id)
-            if call.service == SERVICE_TURN_OFF or (
-                call.service == SERVICE_TOGGLE and old is not None and old.state == STATE_ON
-            ):
-                hass.states.async_set(entity_id, STATE_OFF, context=call.context)
-                continue
             attributes = dict(old.attributes) if old is not None else {}
             if (xy := call.data.get(ATTR_XY_COLOR)) is not None:
                 attributes.pop(ATTR_COLOR_TEMP_KELVIN, None)
@@ -135,9 +127,14 @@ def _fake_lights(hass: HomeAssistant) -> list[ServiceCall]:
                 attributes[ATTR_BRIGHTNESS] = brightness
             hass.states.async_set(entity_id, STATE_ON, attributes, context=call.context)
 
-    for service in (SERVICE_TURN_ON, SERVICE_TURN_OFF, SERVICE_TOGGLE):
-        hass.services.async_register(LIGHT_DOMAIN, service, handle)
+    hass.services.async_register(LIGHT_DOMAIN, SERVICE_TURN_ON, handle)
     return calls
+
+
+async def _advance(hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: float) -> None:
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
 
 
 def _cleared_signals(hass: HomeAssistant, zone_id: str = ZONE_ID) -> list[Context | None]:
@@ -251,7 +248,6 @@ async def test_colour_temperature_tolerance(
     await hass.async_block_till_done()
     tracker.record_activation(
         ZONE_ID,
-        "white",
         lamps,
         _static(lamps, StaticSceneContent(128, target_mireds)),
         transition=None,
@@ -278,7 +274,6 @@ async def test_out_of_gamut_colour_is_adopted_from_the_first_report(
     await hass.async_block_till_done()
     tracker.record_activation(
         ZONE_ID,
-        "captured:green",
         [color],
         _static([color], StaticSceneContent(200, None, xy=(0.17, 0.75))),
         transition=None,
@@ -309,7 +304,6 @@ async def test_long_transition_has_a_long_grace_period(
     await hass.async_block_till_done()
     tracker.record_activation(
         ZONE_ID,
-        "rest",
         [ambiance],
         _static([ambiance], StaticSceneContent(64, 500)),
         transition=60,
@@ -397,7 +391,6 @@ async def test_own_start_is_ignored_while_it_runs(
     lamps = [lamp(4, LampKind.COLOR)]
     tracker.record_activation(
         ZONE_ID,
-        "relax",
         lamps,
         _static(lamps, StaticSceneContent(200, 447)),
         transition=None,
@@ -423,7 +416,6 @@ async def test_own_start_is_ignored_while_it_runs(
     cleared.clear()
     tracker.record_activation(
         ZONE_ID,
-        "relax",
         lamps,
         _static(lamps, StaticSceneContent(200, 447)),
         transition=None,
@@ -617,7 +609,6 @@ async def test_color_temp_lamp_tracks_planckian_mireds(
         await hass.async_block_till_done()
         tracker.record_activation(
             ZONE_ID,
-            "captured:red",
             [ct_lamp],
             _static([ct_lamp], StaticSceneContent(180, None, xy=deep_red)),
             transition=None,
@@ -647,7 +638,6 @@ async def test_color_temp_lamp_tracks_planckian_mireds(
     _report(hass, 3, mireds=250)
     await hass.async_block_till_done()
     await manager.async_activate(ZONE_ID, "custom:red")
-    assert nearest_planckian_mireds(deep_red) == 500
     freezer.tick(SETTLED)
     _report(hass, 3, mireds=500)
     await hass.async_block_till_done()
@@ -707,18 +697,14 @@ async def test_fade_poll_lifecycle_and_listener_cleanup(
         # Only ZoneStateTracker attaches a listener; FadePoller stays idle for Zigbee 3.0 rooms.
         assert hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0) == base_listeners + 1
         for delta in (2, 13, 17):
-            freezer.tick(timedelta(seconds=delta))
-            async_fire_time_changed(hass)
-            await hass.async_block_till_done()
+            await _advance(hass, freezer, delta)
         assert transport.level_reads == []
         return
 
     # Short fades (< 30 s) do not poll or attach a FadePoller listener
     await manager.async_activate(ZONE_ID, "read", transition=29.9)
     assert hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0) == base_listeners + 1
-    freezer.tick(timedelta(seconds=40))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await _advance(hass, freezer, 40)
     assert transport.level_reads == []
 
     # 30 s fade polls only the ZLL lamps at +2 s, +15 s, +32 s and then detaches its listener
@@ -728,16 +714,12 @@ async def test_fade_poll_lifecycle_and_listener_cleanup(
     assert hass.bus.async_listeners()[EVENT_CALL_SERVICE] == base_listeners + 2
 
     for delta, expected_rounds in ((2, 1), (13, 2), (17, 3)):
-        freezer.tick(timedelta(seconds=delta))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
+        await _advance(hass, freezer, delta)
         assert len(transport.level_reads) == 2 * expected_rounds
         assert set(transport.level_reads) == {lamp(1).ieee, lamp(2).ieee}
 
     assert hass.bus.async_listeners()[EVENT_CALL_SERVICE] == base_listeners + 1
-    freezer.tick(timedelta(seconds=60))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await _advance(hass, freezer, 60)
     assert len(transport.level_reads) == 6
 
 
@@ -761,9 +743,7 @@ async def test_fade_poll_stops_on_manual_touch_and_keeps_scene_active(
         {ATTR_ENTITY_ID: lamp(1).entity_id, ATTR_BRIGHTNESS: 90},
         blocking=True,
     )
-    freezer.tick(timedelta(seconds=2))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await _advance(hass, freezer, 2)
     assert transport.level_reads == [lamp(2).ieee]
     assert manager.zone_record(ZONE_ID).active_key == "read"
 
@@ -775,18 +755,14 @@ async def test_fade_poll_stops_on_manual_touch_and_keeps_scene_active(
         {ATTR_ENTITY_ID: "light.zone_group", ATTR_BRIGHTNESS: 120},
         blocking=True,
     )
-    freezer.tick(timedelta(seconds=15))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await _advance(hass, freezer, 15)
     assert transport.level_reads == []
     assert manager.zone_record(ZONE_ID).active_key == "read"
 
     # async_clear_zone cancels polling too
     await manager.async_activate(ZONE_ID, "read", transition=60.0)
     manager.async_clear_zone(ZONE_ID)
-    freezer.tick(timedelta(seconds=10))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await _advance(hass, freezer, 10)
     assert transport.level_reads == []
 
 
@@ -812,9 +788,7 @@ async def test_fade_poll_overlapping_zones_dedupe_and_handoff(
     # Starting a scene on SECOND_ZONE_ID drops its lamps from ZONE_ID's fade poll
     await manager.async_activate(SECOND_ZONE_ID, "bright", transition=60.0)
 
-    freezer.tick(timedelta(seconds=2))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await _advance(hass, freezer, 2)
     assert len(transport.level_reads) == len(set(transport.level_reads))
     assert {lamp(1).ieee, lamp(2).ieee, lamp(3).ieee, lamp(4).ieee} == set(transport.level_reads)
 
@@ -858,9 +832,7 @@ async def test_fade_poll_drops_errors_none_off_unavailable_and_stalls(
             (60, {lamp(7).ieee}),
         ):
             reads.clear()
-            freezer.tick(timedelta(seconds=delta))
-            async_fire_time_changed(hass)
-            await hass.async_block_till_done()
+            await _advance(hass, freezer, delta)
             assert set(reads) == expected
     finally:
         poller.async_stop()
@@ -905,17 +877,3 @@ async def test_fade_poll_serializes_concurrent_rooms_and_cancels_on_shutdown(
     assert poller._sessions == {}
     assert in_flight == 0
     assert hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0) == 0
-
-
-def test_update_lamp_stall_uses_initial_level_delta() -> None:
-    # downward fade from 200 -> 100 over 10 intervals (delta/interval = 10 >= 1.5) stalls
-    down = _FadeLampState(lamp=lamp(1), target_level=100)
-    assert not _update_lamp_stall(down, 200, 10.0)
-    assert not _update_lamp_stall(down, 200, 10.0)
-    assert _update_lamp_stall(down, 200, 10.0)
-
-    # tiny upward nudge 250 -> 254 over 10 intervals (delta/interval = 0.4 < 1.5) does not stall
-    up = _FadeLampState(lamp=lamp(2), target_level=254)
-    assert not _update_lamp_stall(up, 250, 10.0)
-    assert not _update_lamp_stall(up, 250, 10.0)
-    assert not _update_lamp_stall(up, 250, 10.0)

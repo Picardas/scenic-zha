@@ -12,80 +12,80 @@ import math
 import struct
 from typing import Final
 
-MANUFACTURER_SIGNIFY = 0x100B
-CLUSTER_ON_OFF = 0x0006
-CLUSTER_LEVEL = 0x0008
-CLUSTER_SCENES = 0x0005
-CLUSTER_COLOR = 0x0300
-CLUSTER_HUE_EFFECTS = 0xFC03
+MANUFACTURER_SIGNIFY: Final = 0x100B
+CLUSTER_ON_OFF: Final = 0x0006
+CLUSTER_LEVEL: Final = 0x0008
+CLUSTER_SCENES: Final = 0x0005
+CLUSTER_COLOR: Final = 0x0300
+CLUSTER_HUE_EFFECTS: Final = 0xFC03
 
-CMD_REMOVE_SCENE = 0x02
-CMD_STORE_SCENE = 0x04
-CMD_RECALL_SCENE = 0x05
-CMD_ENHANCED_ADD_SCENE = 0x40
-CMD_MOVE_TO_LEVEL = 0x00  # Level cluster, without on/off
-CMD_DYNAMIC_PALETTE = 0x00  # manufacturer specific, same id as Add Scene
-CMD_ADD_HUE_SCENE = 0x02  # manufacturer specific, same id as Remove Scene
-CMD_HUE_EFFECT = 0x00  # Hue effects cluster (0xFC03)
+CMD_REMOVE_SCENE: Final = 0x02
+CMD_STORE_SCENE: Final = 0x04
+CMD_RECALL_SCENE: Final = 0x05
+CMD_ENHANCED_ADD_SCENE: Final = 0x40
+CMD_MOVE_TO_LEVEL: Final = 0x00  # Level cluster, without on/off
+CMD_DYNAMIC_PALETTE: Final = 0x00  # manufacturer specific, same id as Add Scene
+CMD_ADD_HUE_SCENE: Final = 0x02  # manufacturer specific, same id as Remove Scene
+CMD_HUE_EFFECT: Final = 0x00  # Hue effects cluster (0xFC03)
 
-ATTR_HUE_FEATURES = 0x0001  # manufacturer specific bitmap of the Hue effects cluster
-FEATURE_GRADIENT = 0x08
+ATTR_HUE_FEATURES: Final = 0x0001  # manufacturer specific bitmap of the Hue effects cluster
+FEATURE_GRADIENT: Final = 0x08
 
 # effect ids captured on the Hue effects cluster (0xFC03)
-EFFECT_NONE = 0x00
-EFFECT_CANDLE = 0x01
-EFFECT_FIRE = 0x02
-EFFECT_PRISM = 0x03
-EFFECT_SPARKLE = 0x0A
-EFFECT_OPAL = 0x0B
-EFFECT_GLISTEN = 0x0C
-EFFECT_UNDERWATER = 0x0E
-EFFECT_COSMOS = 0x0F
-EFFECT_SUNBEAM = 0x10
-EFFECT_ENCHANT = 0x11
+EFFECT_NONE: Final = 0x00
+EFFECT_CANDLE: Final = 0x01
+EFFECT_FIRE: Final = 0x02
+EFFECT_PRISM: Final = 0x03
+EFFECT_SPARKLE: Final = 0x0A
+EFFECT_OPAL: Final = 0x0B
+EFFECT_GLISTEN: Final = 0x0C
+EFFECT_UNDERWATER: Final = 0x0E
+EFFECT_COSMOS: Final = 0x0F
+EFFECT_SUNBEAM: Final = 0x10
+EFFECT_ENCHANT: Final = 0x11
 
-STATUS_SUCCESS = 0x00
-STATUS_INSUFFICIENT_SPACE = 0x89
+STATUS_SUCCESS: Final = 0x00
+STATUS_INSUFFICIENT_SPACE: Final = 0x89
 
-MAX_PALETTE_COLORS = 9
-MAX_LEVEL = 254
+MAX_PALETTE_COLORS: Final = 9
+MAX_LEVEL: Final = 254
 
 # style byte of the gradient colours, by Hue `gradient.mode`
-GRADIENT_STYLES = {
+GRADIENT_STYLES: Final = {
     "interpolated_palette": 0x00,
     "random_pixelated": 0x02,
     "interpolated_palette_mirrored": 0x04,
     "segmented_palette": 0x06,
 }
 
-_FC_CLUSTER_SPECIFIC = 0x01
-_FC_MANUFACTURER_SPECIFIC = 0x04
-_FC_DISABLE_DEFAULT_RESPONSE = 0x10
+_FC_CLUSTER_SPECIFIC: Final = 0x01
+_FC_MANUFACTURER_SPECIFIC: Final = 0x04
+_FC_DISABLE_DEFAULT_RESPONSE: Final = 0x10
 
-_FLAG_TRANSITION = 0x01
-_FLAG_BRIGHTNESS = 0x02
-_FLAG_PALETTE = 0x04
-_FLAG_SPEED = 0x08
+_FLAG_TRANSITION: Final = 0x01
+_FLAG_BRIGHTNESS: Final = 0x02
+_FLAG_PALETTE: Final = 0x04
+_FLAG_SPEED: Final = 0x08
 
 # flags of the Hue effects state (bifrost's numbering; the fields follow in a fixed order,
 # gradient colours before gradient params)
-_STATE_ON = 0x0001
-_STATE_BRIGHTNESS = 0x0002
-_STATE_COLOR_MIREK = 0x0004
-_STATE_COLOR_XY = 0x0008
-_STATE_FADE = 0x0010
-_STATE_EFFECT_TYPE = 0x0020
-_STATE_GRADIENT_PARAMS = 0x0040
-_STATE_EFFECT_SPEED = 0x0080
-_STATE_GRADIENT_COLORS = 0x0100
+_STATE_ON: Final = 0x0001
+_STATE_BRIGHTNESS: Final = 0x0002
+_STATE_COLOR_MIREK: Final = 0x0004
+_STATE_COLOR_XY: Final = 0x0008
+_STATE_FADE: Final = 0x0010
+_STATE_EFFECT_TYPE: Final = 0x0020
+_STATE_GRADIENT_PARAMS: Final = 0x0040
+_STATE_EFFECT_SPEED: Final = 0x0080
+_STATE_GRADIENT_COLORS: Final = 0x0100
 
 # palette xy is packed in 12 bits per axis, scaled to these maxima (fitted on Hue bridge frames)
-_PALETTE_MAX_X = 0.7347
-_PALETTE_MAX_Y = 0.8341
-_ZCL_MAX_XY = 0xFEFF
+_PALETTE_MAX_X: Final = 0.7347
+_PALETTE_MAX_Y: Final = 0.8341
+_ZCL_MAX_XY: Final = 0xFEFF
 # Kelvin where the cubic splines of the Planckian locus (Kang et al. 2002) change
-_LOCUS_SPLIT = 4000
-_LOCUS_WARM_SPLIT = 2222
+_LOCUS_SPLIT: Final = 4000
+_LOCUS_WARM_SPLIT: Final = 2222
 DEFAULT_MIN_MIREDS: Final = 153
 DEFAULT_MAX_MIREDS: Final = 500
 _PLANCKIAN_MIN_MIREDS: Final = 40
@@ -95,12 +95,12 @@ _PLANCKIAN_COARSE_STEP: Final = 8
 # D65 white point and Philips Hue Gamut C triangle vertices (R, G, B)
 WHITE_D65: Final = (0.3127, 0.3290)
 GAMUT_C: Final = ((0.6915, 0.3083), (0.17, 0.7), (0.1532, 0.0475))
-_GAMUT_VERTICES = len(GAMUT_C)
-_GAMUT_EPS = 1e-6
-_GAMUT_DENOM_EPS = 1e-9
-_GAMUT_MIN_REACH = 0.85
-_GAMUT_MAX_REACH = 0.95
-_GAMUT_TARGET_REACH = 0.98
+_GAMUT_VERTICES: Final = len(GAMUT_C)
+_GAMUT_EPS: Final = 1e-6
+_GAMUT_DENOM_EPS: Final = 1e-9
+_GAMUT_MIN_REACH: Final = 0.85
+_GAMUT_MAX_REACH: Final = 0.95
+_GAMUT_TARGET_REACH: Final = 0.98
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,7 +228,10 @@ def planckian_xy(mireds: float) -> tuple[float, float]:
     are limited to that range.
 
     :param mireds: Colour temperature in mired.
+    :raises ValueError: `mireds` is not positive.
     """
+    if mireds <= 0:
+        raise ValueError(f"mireds must be positive, got {mireds}")
     kelvin = min(25000.0, max(1667.0, 1_000_000 / mireds))
     t = 1000 / kelvin
     if kelvin <= _LOCUS_SPLIT:
@@ -324,17 +327,14 @@ def dynamic_palette_payload(
     :param speed: Animation speed 0..1.
     :param brightness: Level 1..254 for all lamps instead of the stored level.
     :param transition: Transition time in 1/10 s.
+    :raises ValueError: Palette size is outside `1..9`, or `speed` is outside `0..1`.
     """
     if not 0 < len(colors) <= MAX_PALETTE_COLORS:
-        msg = f"a palette needs 1..{MAX_PALETTE_COLORS} colours, got {len(colors)}"
-        raise ValueError(msg)
-    flags, fields = _FLAG_PALETTE, b""
-    if transition is not None:
-        flags |= _FLAG_TRANSITION
-        fields += struct.pack("<H", transition)
-    if brightness is not None:
-        flags |= _FLAG_BRIGHTNESS
-        fields += bytes([min(MAX_LEVEL, brightness)])
+        raise ValueError(f"a palette needs 1..{MAX_PALETTE_COLORS} colours, got {len(colors)}")
+    if speed is not None and (not math.isfinite(speed) or not 0.0 <= speed <= 1.0):
+        raise ValueError(f"speed must be between 0 and 1, got {speed}")
+    flags, fields = _hue_scene_flags_fields(brightness, transition)
+    flags |= _FLAG_PALETTE
     fields += _color_block(colors, style=0x00)
     if speed is not None:
         flags |= _FLAG_SPEED
@@ -361,15 +361,8 @@ def hue_recall_payload(
     :raises ValueError: Neither `brightness` nor `transition` was given.
     """
     if brightness is None and transition is None:
-        msg = "hue_recall_payload requires brightness or transition"
-        raise ValueError(msg)
-    flags, fields = 0, b""
-    if transition is not None:
-        flags |= _FLAG_TRANSITION
-        fields += struct.pack("<H", transition)
-    if brightness is not None:
-        flags |= _FLAG_BRIGHTNESS
-        fields += bytes([min(MAX_LEVEL, brightness)])
+        raise ValueError("hue_recall_payload requires brightness or transition")
+    flags, fields = _hue_scene_flags_fields(brightness, transition)
     return struct.pack("<HBB", group_id, scene_id, flags) + fields
 
 
@@ -463,7 +456,7 @@ def move_to_level_payload(level: int, transition: int) -> bytes:
     :param level: Level 1..254.
     :param transition: Transition time in 1/10 s.
     """
-    return struct.pack("<BH", min(MAX_LEVEL, level), transition)
+    return struct.pack("<BH", max(1, min(MAX_LEVEL, level)), transition)
 
 
 def gradient_scene_payload(
@@ -519,11 +512,9 @@ def hue_effect_payload(
     :raises ValueError: Both `xy` and `mireds` were given, or `speed` is outside `0..1`.
     """
     if xy is not None and mireds is not None:
-        msg = "cannot set both xy and mireds"
-        raise ValueError(msg)
+        raise ValueError("cannot set both xy and mireds")
     if speed is not None and not 0.0 <= speed <= 1.0:
-        msg = f"speed must be between 0 and 1, got {speed}"
-        raise ValueError(msg)
+        raise ValueError(f"speed must be between 0 and 1, got {speed}")
     flags = _STATE_ON | _STATE_EFFECT_TYPE
     fields = bytes([1])
     if brightness is not None:
@@ -550,23 +541,39 @@ def hue_stop_effect_payload() -> bytes:
     return struct.pack("<HB", _STATE_EFFECT_TYPE, EFFECT_NONE)
 
 
+def _hue_scene_flags_fields(brightness: int | None, transition: int | None) -> tuple[int, bytes]:
+    """Return `(flags, fields)` for optional transition and brightness on Hue scene commands."""
+    flags, fields = 0, b""
+    if transition is not None:
+        flags |= _FLAG_TRANSITION
+        fields += struct.pack("<H", transition)
+    if brightness is not None:
+        flags |= _FLAG_BRIGHTNESS
+        fields += bytes([max(1, min(MAX_LEVEL, brightness))])
+    return flags, fields
+
+
 def _scene_ref(group_id: int, scene_id: int) -> bytes:
     """Return the packed group and scene id reference."""
     return struct.pack("<HB", group_id, scene_id)
 
 
+def _scale_xy(xy: tuple[float, float], scale: int, ceiling: int) -> tuple[int, int]:
+    """Scale clamped CIE xy coordinates by `scale` and cap each axis at `ceiling`."""
+    return (
+        min(ceiling, round(max(0.0, min(1.0, xy[0])) * scale)),
+        min(ceiling, round(max(0.0, min(1.0, xy[1])) * scale)),
+    )
+
+
 def _effect_xy(xy: tuple[float, float]) -> tuple[int, int]:
     """Return CIE xy scaled to 0xFFFF as captured on the Hue effects cluster (`0xFC03`)."""
-    return min(0xFFFF, round(max(0.0, min(1.0, xy[0])) * 0xFFFF)), min(
-        0xFFFF, round(max(0.0, min(1.0, xy[1])) * 0xFFFF)
-    )
+    return _scale_xy(xy, 0xFFFF, 0xFFFF)
 
 
 def _zcl_xy(xy: tuple[float, float]) -> tuple[int, int]:
     """Return CIE xy as ZCL CurrentX and CurrentY."""
-    return min(_ZCL_MAX_XY, round(max(0.0, min(1.0, xy[0])) * 65536)), min(
-        _ZCL_MAX_XY, round(max(0.0, min(1.0, xy[1])) * 65536)
-    )
+    return _scale_xy(xy, 65536, _ZCL_MAX_XY)
 
 
 def _color_block(colors: Sequence[tuple[float, float]], *, style: int) -> bytes:

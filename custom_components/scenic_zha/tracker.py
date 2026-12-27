@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
 import math
-from typing import Any
+from typing import Any, Final
 
 from homeassistant.components.light import (
     ATTR_COLOR_MODE,
@@ -77,30 +77,30 @@ from .protocol import MAX_LEVEL, StaticSceneContent, nearest_planckian_mireds, p
 _LOGGER = logging.getLogger(__name__)
 
 # seconds after a start's transition in which reports of the lamps still settling are ignored
-GRACE_MARGIN_SECONDS = 3.0
+GRACE_MARGIN_SECONDS: Final = 3.0
 # how far a lamp's reported colour may drift from its adopted colour, in CIE xy
-XY_TOLERANCE = 0.02
+XY_TOLERANCE: Final = 0.02
 # how far a lamp's reported colour temperature may drift from the scene's, in mired
-MIRED_TOLERANCE = 15
+MIRED_TOLERANCE: Final = 15
 # relative tolerance for extended-range colour temperatures (> 500 mired)
-MIRED_RELATIVE_TOLERANCE = 0.03
+MIRED_RELATIVE_TOLERANCE: Final = 0.03
 # smallest change of a reported colour, in CIE xy, that counts as a new colour
-XY_CHANGE_EPSILON = 1e-4
+XY_CHANGE_EPSILON: Final = 1e-4
 
 # lightweight current_level polling during long fades (transition >= 30 s)
-FADE_POLL_MIN_TRANSITION = 30.0
-FADE_POLL_INITIAL_DELAY = 2.0
-FADE_POLL_FINAL_DELAY = 2.0
-FADE_POLL_MIN_INTERVAL = 15.0
-FADE_POLL_MAX_INTERVAL = 60.0
-FADE_POLL_END_MARGIN = 5.0
-FADE_POLL_LAMP_GAP = 0.2
-FADE_POLL_MIN_STALL_STEP = 1.5
-FADE_POLL_MAX_STALLS = 2
+FADE_POLL_MIN_TRANSITION: Final = 30.0
+FADE_POLL_INITIAL_DELAY: Final = 2.0
+FADE_POLL_FINAL_DELAY: Final = 2.0
+FADE_POLL_MIN_INTERVAL: Final = 15.0
+FADE_POLL_MAX_INTERVAL: Final = 60.0
+FADE_POLL_END_MARGIN: Final = 5.0
+FADE_POLL_LAMP_GAP: Final = 0.2
+FADE_POLL_MIN_STALL_STEP: Final = 1.5
+FADE_POLL_MAX_STALLS: Final = 2
 
 # light service data that changes the colour of a lamp; brightness, transition and switching on
 # or off leave the scene's colours alone
-COLOR_SERVICE_ATTRIBUTES = frozenset(
+COLOR_SERVICE_ATTRIBUTES: Final = frozenset(
     {
         ATTR_XY_COLOR,
         ATTR_HS_COLOR,
@@ -115,9 +115,9 @@ COLOR_SERVICE_ATTRIBUTES = frozenset(
     }
 )
 # service data that targets devices, areas, floors or labels instead of entities
-_INDIRECT_TARGETS = (ATTR_DEVICE_ID, ATTR_AREA_ID, ATTR_FLOOR_ID, ATTR_LABEL_ID)
+_INDIRECT_TARGETS: Final = (ATTR_DEVICE_ID, ATTR_AREA_ID, ATTR_FLOOR_ID, ATTR_LABEL_ID)
 # colour modes in which a lamp reports a colour rather than a colour temperature
-_COLOR_MODES = frozenset({ColorMode.XY, ColorMode.HS})
+_COLOR_MODES: Final = frozenset({ColorMode.XY, ColorMode.HS})
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,7 +143,7 @@ class ExpectedLamps:
     What the lamps of a zone should show for a scene.
 
     :param on_entities: Lamps the scene switches on.
-    :param animating_entities: Lamps that animate a palette.
+    :param animating_entities: Lamps that animate a palette or Hue effect.
     :param colors: Colour or colour temperature of each lamp that shows one still.
     """
 
@@ -157,7 +157,6 @@ class ZoneActiveState:
     """
     A zone that shows a scene, as the tracker watches it.
 
-    :param key: Key of the scene the zone shows.
     :param grace_until: Until when colour reports of the lamps are ignored, as they settle.
     :param tracked_entities: Light entities of all lamps of the zone, available or not.
     :param expected_on_entities: Lamps the scene switched on.
@@ -170,7 +169,6 @@ class ZoneActiveState:
         ignored (for example while a re-powered lamp is being caught up).
     """
 
-    key: str
     grace_until: datetime
     tracked_entities: frozenset[str]
     expected_on_entities: frozenset[str]
@@ -339,7 +337,6 @@ class ZoneStateTracker:
     def record_activation(
         self,
         zone_id: str,
-        key: str,
         lamps: Sequence[Lamp],
         outcome: ActivationOutcome,
         *,
@@ -353,7 +350,6 @@ class ZoneStateTracker:
 
         Zones that share lamps with it stop showing their scene, except those in `keep`.
 
-        :param key: Key of the scene the zone shows.
         :param lamps: Lamps of the zone, unavailable ones included.
         :param outcome: What the start set the lamps to.
         :param transition: Transition time of the start in seconds.
@@ -376,7 +372,6 @@ class ZoneStateTracker:
         self._track(
             zone_id,
             ZoneActiveState(
-                key=key,
                 grace_until=dt_util.utcnow() + timedelta(seconds=seconds),
                 tracked_entities=tracked,
                 expected_on_entities=expected.on_entities,
@@ -390,7 +385,6 @@ class ZoneStateTracker:
     def restore_zone(
         self,
         zone_id: str,
-        key: str,
         lamps: Sequence[Lamp],
         expected: ExpectedLamps,
         *,
@@ -403,7 +397,6 @@ class ZoneStateTracker:
         (including ZHA's first poll after a ZCL recall) rather than taking a stale state as the
         baseline, and a report in colour temperature still clears the zone.
 
-        :param key: Key of the scene the zone shows.
         :param lamps: Lamps of the zone, unavailable ones included.
         :param expected: What the lamps should show for the scene.
         :param allow_animating_color_temp: Whether animating lamps may change to colour
@@ -413,7 +406,6 @@ class ZoneStateTracker:
         self._track(
             zone_id,
             ZoneActiveState(
-                key=key,
                 grace_until=dt_util.utcnow(),
                 tracked_entities=frozenset(lamp.entity_id for lamp in lamps),
                 expected_on_entities=expected.on_entities,
@@ -584,7 +576,6 @@ def _target_color(lamp: Lamp, target: LampTarget) -> ExpectedColor | None:
             else nearest_planckian_mireds(target.xy, lamp.min_mireds, lamp.max_mireds)
         )
         return ExpectedColor(mireds=mireds)
-    # plain and on/off lamps report no colour
     return None
 
 
@@ -915,7 +906,7 @@ def _split_ids(value: object) -> set[str]:
     """Return the ids of a target, given as one id, comma separated ids or a list of either."""
     if isinstance(value, str):
         values = [value]
-    elif isinstance(value, (list, tuple, set, frozenset)):
+    elif isinstance(value, list | tuple | set | frozenset):
         values = [item for item in value if isinstance(item, str)]
     else:
         return set()
@@ -982,7 +973,6 @@ def _xy_misfit(
     if new_mode not in _COLOR_MODES or (new_xy := _reported_xy(new_state)) is None:
         return False
     if not expected.baseline_adopted:
-        # a lamp shows a colour out of its gamut as the nearest one it can
         state.expected_colors[entity_id] = ExpectedColor(xy=new_xy, baseline_adopted=True)
         return False
     return math.hypot(new_xy[0] - expected.xy[0], new_xy[1] - expected.xy[1]) > XY_TOLERANCE

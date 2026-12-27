@@ -161,7 +161,7 @@ variables:
     {%- set helper = fade_in_helper | default('', true) | string | trim -%}
     {%- set has_helper = helper != '' and '.' in helper and is_number(states(helper)) -%}
     {{ ([[states(helper) | float(0), 0] | max * 60, 6553] | min) if has_helper else transition_typed }}
-  auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'scenic_zha' }}"
+  auto_slug: "{{ ((this.attributes.friendly_name | default(this.object_id, true) | slugify)[:56] | regex_replace('_+$', '')) or 'scenic_zha' }}"
   start_event_raw: !input start_event
   start_event_name: >-
     {{ '' if start_event_raw in ['', 'off', false, none] else (auto_slug ~ '_started' if start_event_raw == 'auto' else (start_event_raw | string | trim)) }}
@@ -181,7 +181,8 @@ conditions:
 
 actions:
   - variables:
-      zones_list: "{{ [zones_input] if zones_input is string else (zones_input or []) }}"
+      zones_list: >-
+        {{ ([zones_input] if zones_input else []) if zones_input is string else (zones_input or []) }}
       switches_list: >-
         {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
       reason: >-

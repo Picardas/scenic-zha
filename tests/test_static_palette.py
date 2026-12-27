@@ -33,13 +33,11 @@ from custom_components.scenic_zha.protocol import (
     recall_scene_payload,
 )
 
-from .common import BLUE, GREEN, RED, FakeTransport, lamp
-from .conftest import GROUP, ZONE_ID
+from .common import GREEN, GROUP, PALETTE_COLORS, RED, SELECT, ZONE_ID, FakeTransport, lamp
 
 SCENE_A = "scene.zone_group_custom_a"
 SCENE_RELAX = "scene.zone_group_relax"
 SWITCH = "switch.zone_group_dynamic_playback"
-COLORS = [RED.xy, GREEN.xy, BLUE.xy]
 
 
 async def test_starting_a_palette_after_a_pause_plays_and_turns_the_switch_on(
@@ -66,7 +64,9 @@ async def test_starting_a_palette_after_a_pause_plays_and_turns_the_switch_on(
 
     # starting the palette again plays it
     await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE_A}, blocking=True)
-    assert transport.groupcasts == [(GROUP, dynamic_palette_payload(0, 0x80, COLORS, speed=0.5))]
+    assert transport.groupcasts == [
+        (GROUP, dynamic_palette_payload(0, 0x80, PALETTE_COLORS, speed=0.5))
+    ]
     assert manager.zone_record(ZONE_ID).dynamic is True
     assert hass.states.get(SWITCH).state == STATE_ON
 
@@ -84,7 +84,9 @@ async def test_toggle_keeps_per_stop_levels_and_adopts_a_uniform_dim(
     hass.states.async_set(
         lamp(2).entity_id, STATE_ON, {ATTR_BRIGHTNESS: level_from_percent(GREEN.brightness)}
     )
-    assert transport.groupcasts == [(GROUP, dynamic_palette_payload(0, 0x80, COLORS, speed=0.5))]
+    assert transport.groupcasts == [
+        (GROUP, dynamic_palette_payload(0, 0x80, PALETTE_COLORS, speed=0.5))
+    ]
     assert manager.zone_record(ZONE_ID).brightness is None
     assert manager.zone_record(ZONE_ID).dynamic is True
 
@@ -145,7 +147,7 @@ async def test_partial_on_toggle_unicasts_only_to_on_dynamic_lamp(
     assert transport.group_commands == []
     assert transport.commands == []
     assert transport.unicasts == [
-        (lamp(2).ieee, dynamic_palette_payload(0, 0x80, COLORS, speed=0.5, brightness=90))
+        (lamp(2).ieee, dynamic_palette_payload(0, 0x80, PALETTE_COLORS, speed=0.5, brightness=90))
     ]
     assert transport.assumed == {lamp(2).ieee: 90}
     assert calls == []
@@ -207,5 +209,6 @@ async def test_paused_scene_keeps_the_switch_off_across_reload(
     assert await hass.config_entries.async_reload(loaded.entry_id)
     await hass.async_block_till_done()
     assert loaded.state is ConfigEntryState.LOADED
+    assert hass.states.get(SELECT).state == "custom:a"
     assert hass.states.get(SWITCH).state == STATE_OFF
     assert loaded.runtime_data.zone_record(ZONE_ID).dynamic is False

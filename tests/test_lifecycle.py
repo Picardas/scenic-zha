@@ -26,13 +26,14 @@ from custom_components.scenic_zha.manager import (
     ScenicZhaManager,
 )
 from custom_components.scenic_zha.models import (
-    ActivationSource,
     CapturedScene,
     SceneKind,
 )
 
 from .common import (
+    INTEGRATION,
     SELECT,
+    ZONE_ID,
     FakeTransport,
     capture_signal,
     gated_group_command,
@@ -40,7 +41,6 @@ from .common import (
     palette,
     stored_data,
 )
-from .conftest import INTEGRATION, ZONE_ID
 
 
 @pytest.mark.usefixtures("zha")
@@ -118,7 +118,6 @@ async def test_owned_start_records_the_owner_without_signal(
         outcome = await manager._async_activate_locked(
             ZONE_ID,
             "custom:a",
-            source=ActivationSource.SMART,
             owner_key="smart:evening",
             owner_kind=SceneKind.SMART,
             emit_activated=False,
@@ -143,10 +142,16 @@ async def test_owned_start_records_the_owner_without_signal(
 
 
 @pytest.mark.usefixtures("zha")
-async def test_activation_hooks_clean_up_on_transport_errors(
+async def test_failed_activation_leaves_zone_untouched(
     hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
 ) -> None:
     manager = await ScenicZhaManager.async_load(hass, entry)
+    with pytest.raises(KeyError):
+        await manager.async_activate(ZONE_ID, "custom:gone")
+    assert not transport.sent
+    assert manager._tracker._in_flight == {}
+    assert manager.zone_record(ZONE_ID).is_default()
+
     manager.async_update_palettes([palette("custom:a"), palette("custom:b")])
     await manager.async_activate(ZONE_ID, "custom:a")
     before_record = manager.zone_record(ZONE_ID).to_dict()
@@ -158,18 +163,6 @@ async def test_activation_hooks_clean_up_on_transport_errors(
         await manager.async_activate(ZONE_ID, "custom:b")
     assert signals == []
     assert manager.zone_record(ZONE_ID).to_dict() == before_record
-
-
-@pytest.mark.usefixtures("zha")
-async def test_unknown_key_fails_before_the_zone_is_touched(
-    hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
-) -> None:
-    manager = await ScenicZhaManager.async_load(hass, entry)
-    with pytest.raises(KeyError):
-        await manager.async_activate(ZONE_ID, "custom:gone")
-    assert not transport.sent
-    assert manager._tracker._in_flight == {}
-    assert manager.zone_record(ZONE_ID).is_default()
 
 
 async def test_zone_scenes_are_ordered_with_unique_labels(

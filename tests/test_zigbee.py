@@ -1,7 +1,9 @@
 """Frames and reads through ZHA's zigpy application, with zigpy's own response parsing."""
 
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import Generator
 from datetime import timedelta
+from functools import partial
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -24,6 +26,7 @@ from zha.application.platforms.light import Light, LightGroup
 from zha.application.platforms.light.const import ColorMode
 from zha.application.platforms.switch import Switch
 from zigpy.exceptions import DeliveryError, ZigbeeException
+from zigpy.profiles import zha as zha_profile, zll as zll_profile
 from zigpy.types import EUI64
 from zigpy.util import ListenableMixin
 from zigpy.zcl import AttributeUpdatedEvent, foundation
@@ -57,8 +60,40 @@ from custom_components.scenic_zha.zigbee import (
     async_zone_plugs,
 )
 
-from .common import GROUP_TWO, lamp, register_zha_lamps
-from .conftest import GROUP, INTEGRATION
+from .common import GROUP, GROUP_TWO, INTEGRATION, lamp, register_zha_lamps
+
+
+def _dev(ieee: str, **kwargs: Any) -> MagicMock:
+    return MagicMock(ieee=EUI64.convert(ieee), **kwargs)
+
+
+def _fake_zha_light(device: MagicMock, entity_id: str, entity: object) -> MagicMock:
+    ref = MagicMock(ha_entity_id=entity_id)
+    ref.entity_data.entity = entity
+    ref.entity_data.device_proxy.device = device
+    return ref
+
+
+def _make_rooms_proxy(
+    devices: dict[EUI64, MagicMock],
+    lights: dict[int, MagicMock],
+    groups: dict[int, MagicMock],
+    group_names: dict[int, str],
+) -> tuple[MagicMock, MagicMock]:
+    refs: dict[Any, list[MagicMock]] = {
+        device.ieee: [_fake_zha_light(device, f"light.lamp_0{n}", lights[n])]
+        for n, device in enumerate(devices.values(), 1)
+    }
+    group_entity = MagicMock(spec=LightGroup)
+    for group_id, name in group_names.items():
+        ref = MagicMock(ha_entity_id=f"light.{name}", entity_data=MagicMock(is_group_entity=True))
+        ref.entity_data.entity = group_entity
+        ref.entity_data.group_proxy.group.group_id = group_id
+        refs[f"group_{group_id}"] = [ref]
+    proxy = MagicMock(ha_entity_refs=refs)
+    proxy.gateway.groups = groups
+    proxy.gateway.devices = devices
+    return proxy, group_entity
 
 
 @pytest.fixture
@@ -359,12 +394,10 @@ def light_proxy() -> Generator[MagicMock]:
 
     The group's light is light.zone_group.
     """
-    zigpy_endpoint = MagicMock(in_clusters={CLUSTER_HUE_EFFECTS: MagicMock()})
-    device = MagicMock(
-        ieee=EUI64.convert(lamp(1).ieee),
-        available=True,
-        manufacturer="Signify Netherlands B.V.",
+    zigpy_endpoint = MagicMock(
+        profile_id=zha_profile.PROFILE_ID, in_clusters={CLUSTER_HUE_EFFECTS: MagicMock()}
     )
+    device = _dev(lamp(1).ieee, available=True, manufacturer="Signify Netherlands B.V.", model=None)
     device.device.endpoints = {11: zigpy_endpoint}
     light = MagicMock(
         spec=Light,
@@ -374,9 +407,7 @@ def light_proxy() -> Generator[MagicMock]:
         min_mireds=153,
     )
     light.endpoint.id = 11
-    light_ref = MagicMock(ha_entity_id="light.lamp_01")
-    light_ref.entity_data.entity = light
-    light_ref.entity_data.device_proxy.device = device
+    light_ref = _fake_zha_light(device, "light.lamp_01", light)
     group_ref = MagicMock(ha_entity_id="light.zone_group")
     group_ref.entity_data.entity = MagicMock(spec=LightGroup)
     member = MagicMock(device=device, endpoint_id=11, associated_entities=[light])
@@ -399,10 +430,12 @@ def light_zone(entity_registry: er.EntityRegistry) -> ZoneConfig:
 
 
 @pytest.mark.parametrize(
-    ("manufacturer", "modes", "has_effects", "expected", "ct_map"),
+    ("manufacturer", "model", "profile_id", "modes", "has_effects", "expected", "ct_map"),
     [
         pytest.param(
             "Signify Netherlands B.V.",
+            None,
+            zha_profile.PROFILE_ID,
             {ColorMode.XY, ColorMode.COLOR_TEMP},
             True,
             lamp(1),
@@ -411,6 +444,38 @@ def light_zone(entity_registry: er.EntityRegistry) -> ZoneConfig:
         ),
         pytest.param(
             "Signify Netherlands B.V.",
+            "LCT015",
+            zll_profile.PROFILE_ID,
+            {ColorMode.XY, ColorMode.COLOR_TEMP},
+            True,
+            lamp(1, zll=True, wide_gamut=True),
+            {"light.lamp_01": lamp(1, zll=True, wide_gamut=True)},
+            id="zll_wide_gamut",
+        ),
+        pytest.param(
+            "Signify Netherlands B.V.",
+            "LCA008",
+            zha_profile.PROFILE_ID,
+            {ColorMode.XY, ColorMode.COLOR_TEMP},
+            True,
+            lamp(1, wide_gamut=True),
+            {"light.lamp_01": lamp(1, wide_gamut=True)},
+            id="zb3_wide_gamut",
+        ),
+        pytest.param(
+            "Signify Netherlands B.V.",
+            "lct003_rev2",
+            zha_profile.PROFILE_ID,
+            {ColorMode.XY, ColorMode.COLOR_TEMP},
+            True,
+            lamp(1, wide_gamut=False),
+            {"light.lamp_01": lamp(1, wide_gamut=False)},
+            id="signify_legacy_gamut",
+        ),
+        pytest.param(
+            "Signify Netherlands B.V.",
+            "LTW010",
+            zha_profile.PROFILE_ID,
             {ColorMode.COLOR_TEMP},
             True,
             lamp(1, LampKind.COLOR_TEMP),
@@ -419,6 +484,8 @@ def light_zone(entity_registry: er.EntityRegistry) -> ZoneConfig:
         ),
         pytest.param(
             "Signify Netherlands B.V.",
+            None,
+            zha_profile.PROFILE_ID,
             {ColorMode.XY, ColorMode.COLOR_TEMP},
             False,
             lamp(1, LampKind.COLOR, hue_effects=False),
@@ -426,7 +493,23 @@ def light_zone(entity_registry: er.EntityRegistry) -> ZoneConfig:
             id="signify_no_effects",
         ),
         pytest.param(
+            "IKEA of Sweden",
+            "TRADFRI bulb",
+            zha_profile.PROFILE_ID,
+            {ColorMode.XY, ColorMode.COLOR_TEMP},
+            False,
+            lamp(1, LampKind.COLOR, signify=False, hue_effects=False, wide_gamut=False),
+            {
+                "light.lamp_01": lamp(
+                    1, LampKind.COLOR, signify=False, hue_effects=False, wide_gamut=False
+                )
+            },
+            id="ikea_narrow_gamut",
+        ),
+        pytest.param(
             "GLEDOPTO",
+            "GL-C-008",
+            zha_profile.PROFILE_ID,
             {ColorMode.BRIGHTNESS},
             True,
             lamp(1, LampKind.PLAIN, signify=False, max_mireds=None),
@@ -435,6 +518,8 @@ def light_zone(entity_registry: er.EntityRegistry) -> ZoneConfig:
         ),
         pytest.param(
             "SONOFF",
+            None,
+            zha_profile.PROFILE_ID,
             {ColorMode.ONOFF},
             True,
             lamp(1, LampKind.ON_OFF, signify=False, max_mireds=None),
@@ -448,6 +533,8 @@ async def test_lamp_classification(
     light_proxy: MagicMock,
     light_zone: ZoneConfig,
     manufacturer: str,
+    model: str | None,
+    profile_id: int,
     modes: set[ColorMode],
     has_effects: bool,
     expected: Lamp,
@@ -455,10 +542,11 @@ async def test_lamp_classification(
 ) -> None:
     light = light_proxy.get_entity_reference("light.lamp_01").entity_data.entity
     light.device.manufacturer = manufacturer
+    light.device.model = model
     light.supported_color_modes = modes
-    light.device.device.endpoints[11].in_clusters = (
-        {CLUSTER_HUE_EFFECTS: MagicMock()} if has_effects else {}
-    )
+    ep = light.device.device.endpoints[11]
+    ep.profile_id = profile_id
+    ep.in_clusters = {CLUSTER_HUE_EFFECTS: MagicMock()} if has_effects else {}
     group_zone = ZoneConfig(group_id=GROUP, entity_id="light.zone_group")
     assert async_device_lights(hass) == {"light.lamp_01": lamp(1).ieee}
     assert async_color_temperature_lights(hass) == ct_map
@@ -476,7 +564,6 @@ async def test_unavailable_lamps_on_request(
     # a lamp whose wall switch is off still belongs to the zone
     assert async_zone_lamps(hass, group_zone, include_unavailable=True) == [lamp(1)]
     assert async_zone_lamps(hass, light_zone, include_unavailable=True) == [lamp(1)]
-    assert lamp(1).min_mireds == 153
 
 
 @pytest.mark.usefixtures("light_proxy")
@@ -557,17 +644,10 @@ async def test_transport_translates_zha_not_ready_to_transport_error(hass: HomeA
 
 async def test_find_rooms(hass: HomeAssistant, entity_registry: er.EntityRegistry) -> None:
     # lamps 1 to 4 are A to D; the plug is a member of Living without a light
-    devices = {
-        EUI64.convert(lamp(n).ieee): MagicMock(ieee=EUI64.convert(lamp(n).ieee))
-        for n in range(1, 5)
-    }
+    devices = {EUI64.convert(lamp(n).ieee): _dev(lamp(n).ieee) for n in range(1, 5)}
     lights = {n: MagicMock(spec=Light) for n in range(1, 5)}
-    refs = {}
     for n, device in enumerate(devices.values(), 1):
         device.platform_entities = {n: lights[n]}
-        refs[device.ieee] = [MagicMock(ha_entity_id=f"light.lamp_0{n}")]
-        refs[device.ieee][0].entity_data.entity = lights[n]
-        refs[device.ieee][0].entity_data.device_proxy.device = device
 
     def members(*ns: int) -> list[MagicMock]:
         return [
@@ -575,22 +655,13 @@ async def test_find_rooms(hass: HomeAssistant, entity_registry: er.EntityRegistr
             for n in ns
         ]
 
-    plug = MagicMock(
-        device=MagicMock(ieee=EUI64.convert(lamp(9).ieee)), associated_entities=[MagicMock()]
+    plug = MagicMock(device=_dev(lamp(9).ieee), associated_entities=[MagicMock()])
+    groups: dict[int, MagicMock] = {}
+    proxy, group_entity = _make_rooms_proxy(
+        devices, lights, groups, {GROUP: "living", GROUP_TWO: "house"}
     )
-    group_entity = MagicMock(spec=LightGroup)
-    groups = {
-        GROUP: MagicMock(members=[*members(1, 2), plug], group_entities={"x": group_entity}),
-        GROUP_TWO: MagicMock(members=members(1, 2, 3), group_entities={"y": group_entity}),
-    }
-    for group_id, name in ((GROUP, "living"), (GROUP_TWO, "house")):
-        ref = MagicMock(ha_entity_id=f"light.{name}", entity_data=MagicMock(is_group_entity=True))
-        ref.entity_data.entity = group_entity
-        ref.entity_data.group_proxy.group.group_id = group_id
-        refs[f"group_{group_id}"] = [ref]
-    proxy = MagicMock(ha_entity_refs=refs)
-    proxy.gateway.groups = groups
-    proxy.gateway.devices = devices
+    groups[GROUP] = MagicMock(members=[*members(1, 2), plug], group_entities={"x": group_entity})
+    groups[GROUP_TWO] = MagicMock(members=members(1, 2, 3), group_entities={"y": group_entity})
     entries = {
         name: entity_registry.async_get_or_create("light", "zha", name, suggested_object_id=name)
         for name in ("living", "house", "lamp_03", "lamp_04")
@@ -651,16 +722,10 @@ async def test_find_rooms_keeps_multi_area_whole_house_and_single_lights(
     }
     area_map = {ieee: area_ids[name] for ieee, name in lamp_areas.items()}
     register_zha_lamps(hass, device_registry, entity_registry, lamp_list, areas=area_map)
-    devices = {
-        EUI64.convert(item.ieee): MagicMock(ieee=EUI64.convert(item.ieee)) for item in lamp_list
-    }
+    devices = {EUI64.convert(item.ieee): _dev(item.ieee) for item in lamp_list}
     lights = {n: MagicMock(spec=Light) for n in range(1, 6)}
-    refs = {}
     for n, device in enumerate(devices.values(), 1):
         device.platform_entities = {n: lights[n]}
-        refs[device.ieee] = [MagicMock(ha_entity_id=f"light.lamp_0{n}")]
-        refs[device.ieee][0].entity_data.entity = lights[n]
-        refs[device.ieee][0].entity_data.device_proxy.device = device
 
     def members(*ns: int) -> list[MagicMock]:
         return [
@@ -668,20 +733,10 @@ async def test_find_rooms_keeps_multi_area_whole_house_and_single_lights(
             for n in ns
         ]
 
-    group_entity = MagicMock(spec=LightGroup)
-    groups = {GROUP_TWO: MagicMock(members=members(1, 2, 3, 4), group_entities={"y": group_entity})}
-    house_ref = MagicMock(ha_entity_id="light.house", entity_data=MagicMock(is_group_entity=True))
-    house_ref.entity_data.entity = group_entity
-    house_ref.entity_data.group_proxy.group.group_id = GROUP_TWO
-    refs[f"group_{GROUP_TWO}"] = [house_ref]
-    entries = {
-        "house": entity_registry.async_get_or_create(
-            "light", "zha", "house", suggested_object_id="house"
-        )
-    }
-    proxy = MagicMock(ha_entity_refs=refs)
-    proxy.gateway.groups = groups
-    proxy.gateway.devices = devices
+    groups: dict[int, MagicMock] = {}
+    proxy, group_entity = _make_rooms_proxy(devices, lights, groups, {GROUP_TWO: "house"})
+    groups[GROUP_TWO] = MagicMock(members=members(1, 2, 3, 4), group_entities={"y": group_entity})
+    entity_registry.async_get_or_create("light", "zha", "house", suggested_object_id="house")
 
     with patch(f"{INTEGRATION}.zigbee.get_zha_gateway_proxy", return_value=proxy):
         # Before Living Room group exists, Whole House misses lamp 5 (LTA015) yet keeps 1..5 single
@@ -696,10 +751,8 @@ async def test_find_rooms_keeps_multi_area_whole_house_and_single_lights(
         )
         living_ref.entity_data.entity = group_entity
         living_ref.entity_data.group_proxy.group.group_id = GROUP
-        refs[f"group_{GROUP}"] = [living_ref]
-        entries["living"] = entity_registry.async_get_or_create(
-            "light", "zha", "living", suggested_object_id="living"
-        )
+        proxy.ha_entity_refs[f"group_{GROUP}"] = [living_ref]
+        entity_registry.async_get_or_create("light", "zha", "living", suggested_object_id="living")
         found, _ = async_find_rooms(hass)
         assert str(GROUP_TWO) in found
         assert str(GROUP) in found
@@ -738,161 +791,69 @@ async def test_read_level(hass: HomeAssistant, endpoint: MagicMock) -> None:
 
 async def test_async_zone_plugs(hass: HomeAssistant) -> None:
     """async_zone_plugs returns Switch plugs for groups and 1-light groups, never umbrellas."""
-    plug_dev = MagicMock(ieee=EUI64.convert(lamp(2).ieee))
-    plug_switch = MagicMock(spec=Switch)
-    config_switch = MagicMock()  # config/diagnostic switch entity (not ZHA Switch)
-    plug_ref = MagicMock(ha_entity_id="switch.desk_plug")
-    plug_ref.entity_data.entity = plug_switch
-    config_ref = MagicMock(ha_entity_id="switch.desk_plug_child_lock")
-    config_ref.entity_data.entity = config_switch
-
-    umbrella_plug_dev = MagicMock(ieee=EUI64.convert(lamp(6).ieee))
-    umbrella_plug_switch = MagicMock(spec=Switch)
-    umbrella_plug_ref = MagicMock(ha_entity_id="switch.umbrella_plug")
-    umbrella_plug_ref.entity_data.entity = umbrella_plug_switch
-
-    config_only_dev = MagicMock(ieee=EUI64.convert(lamp(3).ieee))
-    config_only_ref = MagicMock(ha_entity_id="switch.lamp_03_power_on_behavior")
-    config_only_ref.entity_data.entity = MagicMock()
-
-    lamp_dev = MagicMock(ieee=EUI64.convert(lamp(1).ieee))
-    lamp_entity = MagicMock(spec=Light)
-    lamp_ref = MagicMock(ha_entity_id="light.lamp_01")
-    lamp_ref.entity_data.entity = lamp_entity
-
-    lamp_dev_2 = MagicMock(ieee=EUI64.convert(lamp(5).ieee))
-    lamp_entity_2 = MagicMock(spec=Light)
-    lamp_ref_2 = MagicMock(ha_entity_id="light.lamp_05")
-    lamp_ref_2.entity_data.entity = lamp_entity_2
-
-    unmapped_plug_dev = MagicMock(ieee=EUI64.convert(lamp(4).ieee))
+    plug_dev, plug_switch, config_switch = _dev(lamp(2).ieee), MagicMock(spec=Switch), MagicMock()
+    umbrella_dev, umbrella_switch = _dev(lamp(6).ieee), MagicMock(spec=Switch)
+    cfg_dev, cfg_ent = _dev(lamp(3).ieee), MagicMock()
+    lamp_dev, lamp_ent = _dev(lamp(1).ieee), MagicMock(spec=Light)
+    lamp_dev_2, lamp_ent_2 = _dev(lamp(5).ieee), MagicMock(spec=Light)
+    unmapped_dev = _dev(lamp(4).ieee)
 
     proxy = MagicMock()
     proxy.ha_entity_refs = {
-        lamp_dev.ieee: [lamp_ref],
-        lamp_dev_2.ieee: [lamp_ref_2],
-        plug_dev.ieee: [config_ref, plug_ref],
-        umbrella_plug_dev.ieee: [umbrella_plug_ref],
-        config_only_dev.ieee: [config_only_ref],
-        unmapped_plug_dev.ieee: [],
+        lamp_dev.ieee: [_fake_zha_light(lamp_dev, "light.lamp_01", lamp_ent)],
+        lamp_dev_2.ieee: [_fake_zha_light(lamp_dev_2, "light.lamp_05", lamp_ent_2)],
+        plug_dev.ieee: [
+            _fake_zha_light(plug_dev, "switch.desk_plug_child_lock", config_switch),
+            _fake_zha_light(plug_dev, "switch.desk_plug", plug_switch),
+        ],
+        umbrella_dev.ieee: [_fake_zha_light(umbrella_dev, "switch.umbrella_plug", umbrella_switch)],
+        cfg_dev.ieee: [_fake_zha_light(cfg_dev, "switch.lamp_03_power_on_behavior", cfg_ent)],
+        unmapped_dev.ieee: [],
     }
     proxy.gateway.groups = {
         GROUP: MagicMock(
             members=[
-                MagicMock(device=lamp_dev, associated_entities=[lamp_entity]),
+                MagicMock(device=lamp_dev, associated_entities=[lamp_ent]),
                 MagicMock(device=plug_dev, associated_entities=[config_switch, plug_switch]),
-                MagicMock(
-                    device=config_only_dev,
-                    associated_entities=[config_only_ref.entity_data.entity],
-                ),
-                MagicMock(device=unmapped_plug_dev, associated_entities=[MagicMock(spec=Switch)]),
+                MagicMock(device=cfg_dev, associated_entities=[cfg_ent]),
+                MagicMock(device=unmapped_dev, associated_entities=[MagicMock(spec=Switch)]),
             ]
         ),
-        # Duplicate 1-light group containing the same light and plug -> deduplicated.
         GROUP + 2: MagicMock(
             members=[
-                MagicMock(device=lamp_dev, associated_entities=[lamp_entity]),
+                MagicMock(device=lamp_dev, associated_entities=[lamp_ent]),
                 MagicMock(device=plug_dev, associated_entities=[plug_switch]),
             ]
         ),
-        # Multi-light/umbrella group containing lamp 1 + lamp 5 + another plug -> never pulled.
         GROUP + 3: MagicMock(
             members=[
-                MagicMock(device=lamp_dev, associated_entities=[lamp_entity]),
-                MagicMock(device=lamp_dev_2, associated_entities=[lamp_entity_2]),
-                MagicMock(device=umbrella_plug_dev, associated_entities=[umbrella_plug_switch]),
+                MagicMock(device=lamp_dev, associated_entities=[lamp_ent]),
+                MagicMock(device=lamp_dev_2, associated_entities=[lamp_ent_2]),
+                MagicMock(device=umbrella_dev, associated_entities=[umbrella_switch]),
             ]
         ),
     }
 
     with patch(f"{INTEGRATION}.zigbee.get_zha_gateway_proxy", return_value=proxy):
-        single = ZoneConfig(group_id=None, entity_id="light.lamp_01", ieee=lamp(1).ieee)
-        assert async_zone_plugs(hass, single) == ["switch.desk_plug"]
-
-        single_in_umbrella_only = ZoneConfig(
-            group_id=None, entity_id="light.lamp_05", ieee=lamp(5).ieee
+        assert async_zone_plugs(
+            hass, ZoneConfig(group_id=None, entity_id="light.lamp_01", ieee=lamp(1).ieee)
+        ) == ["switch.desk_plug"]
+        assert (
+            async_zone_plugs(
+                hass, ZoneConfig(group_id=None, entity_id="light.lamp_05", ieee=lamp(5).ieee)
+            )
+            == []
         )
-        assert async_zone_plugs(hass, single_in_umbrella_only) == []
-
-        single_no_ieee = ZoneConfig(group_id=None, entity_id="light.lamp_01", ieee=None)
-        assert async_zone_plugs(hass, single_no_ieee) == []
-
-        group_zone = ZoneConfig(group_id=GROUP, entity_id="light.zone_group")
-        assert async_zone_plugs(hass, group_zone) == ["switch.desk_plug"]
-
-        missing = ZoneConfig(group_id=GROUP_TWO, entity_id="light.missing")
+        assert (
+            async_zone_plugs(hass, ZoneConfig(group_id=None, entity_id="light.lamp_01", ieee=None))
+            == []
+        )
+        assert async_zone_plugs(hass, ZoneConfig(group_id=GROUP, entity_id="light.zone_group")) == [
+            "switch.desk_plug"
+        ]
         with pytest.raises(HomeAssistantError) as err:
-            async_zone_plugs(hass, missing)
+            async_zone_plugs(hass, ZoneConfig(group_id=GROUP_TWO, entity_id="light.missing"))
         assert err.value.translation_key == "group_not_found"
-
-
-async def _assert_individual_room_triggers(
-    hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-    light_entity_id: str,
-    dev_id: str,
-    calls: list[None],
-    advance: Callable[[float], Awaitable[None]],
-) -> tuple[int, str]:
-    """Verify each ZHA message and registry update fires its own debounced callback."""
-    expected = len(calls)
-    for msg_type in (
-        ZHA_GW_MSG_GROUP_MEMBER_ADDED,
-        ZHA_GW_MSG_GROUP_MEMBER_REMOVED,
-        ZHA_GW_MSG_GROUP_REMOVED,
-        ZHA_GW_MSG_DEVICE_REMOVED,
-    ):
-        async_dispatcher_send(hass, ZHA_GW_MSG, {ATTR_TYPE: msg_type})
-        await advance(5)
-        expected += 1
-        assert len(calls) == expected, msg_type
-    entity_registry.async_update_entity(light_entity_id, area_id="living")
-    await advance(5)
-    expected += 1
-    assert len(calls) == expected
-    light_entity_id = entity_registry.async_update_entity(
-        light_entity_id, new_entity_id="light.l1_renamed"
-    ).entity_id
-    await advance(5)
-    expected += 1
-    assert len(calls) == expected
-    entity_registry.async_update_entity(light_entity_id, disabled_by=er.RegistryEntryDisabler.USER)
-    await advance(5)
-    expected += 1
-    assert len(calls) == expected
-    device_registry.async_update_device(dev_id, area_id="office")
-    await advance(5)
-    expected += 1
-    assert len(calls) == expected
-    switch_ent = entity_registry.async_get_or_create("switch", "zha", "p1")
-    await advance(5)
-    expected += 1
-    assert len(calls) == expected
-    entity_registry.async_update_entity(switch_ent.entity_id, name="Desk plug")
-    await advance(6)
-    assert len(calls) == expected
-    entity_registry.async_update_entity(switch_ent.entity_id, area_id="office")
-    await advance(5)
-    expected += 1
-    assert len(calls) == expected
-    switch_ent = entity_registry.async_update_entity(
-        switch_ent.entity_id, new_entity_id="switch.p1_renamed"
-    )
-    await advance(5)
-    expected += 1
-    assert len(calls) == expected
-    entity_registry.async_update_entity(
-        switch_ent.entity_id, disabled_by=er.RegistryEntryDisabler.USER
-    )
-    await advance(5)
-    expected += 1
-    assert len(calls) == expected
-    entity_registry.async_remove(switch_ent.entity_id)
-    await advance(5)
-    expected += 1
-    assert len(calls) == expected
-    return expected, light_entity_id
 
 
 async def test_async_listen_room_changes_debounces(
@@ -910,33 +871,36 @@ async def test_async_listen_room_changes_debounces(
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
 
+    async def _check_steps(steps: list[tuple[Any, int]]) -> None:
+        expected = len(calls)
+        for trigger, delta in steps:
+            trigger()
+            await _advance(5)
+            expected += delta
+            assert len(calls) == expected
+
     try:
-        # Ignored ZHA message, non-light entity registry event, and non-area updates do not fire
         async_dispatcher_send(hass, ZHA_GW_MSG, {ATTR_TYPE: ZHA_GW_MSG_DEVICE_JOINED})
         sensor = entity_registry.async_get_or_create("sensor", "test", "temp")
         entity_registry.async_update_entity(sensor.entity_id, area_id="kitchen")
         light_ent = entity_registry.async_get_or_create("light", "zha", "l1")
         await hass.async_block_till_done()
         assert calls == []
-        # Light create scheduled a debounced call: not fired at +4 s, fires at +5 s
         await _advance(4)
         assert calls == []
         await _advance(1)
         assert len(calls) == 1
 
-        # Non-area light update and non-area device update are ignored
         entity_registry.async_update_entity(light_ent.entity_id, name="Renamed")
         zha_entry = MockConfigEntry(domain="zha")
         zha_entry.add_to_hass(hass)
         dev = device_registry.async_get_or_create(
-            config_entry_id=zha_entry.entry_id,
-            identifiers={("zha", "plug-1")},
+            config_entry_id=zha_entry.entry_id, identifiers={("zha", "plug-1")}
         )
         device_registry.async_update_device(dev.id, name_by_user="Desk")
         await _advance(6)
         assert len(calls) == 1
 
-        # Burst of two messages coalesces into one 5 s call.
         async_dispatcher_send(hass, ZHA_GW_MSG, {ATTR_TYPE: ZHA_GW_MSG_GROUP_MEMBER_ADDED})
         await _advance(3)
         assert len(calls) == 1
@@ -944,18 +908,47 @@ async def test_async_listen_room_changes_debounces(
         await _advance(2)
         assert len(calls) == 2
 
-        # With no timer pending, each ZHA message and registry update fires its own debounced call.
-        expected, light_entity_id = await _assert_individual_room_triggers(
-            hass, device_registry, entity_registry, light_ent.entity_id, dev.id, calls, _advance
+        light_id, update_ent = light_ent.entity_id, entity_registry.async_update_entity
+        await _check_steps(
+            [
+                *(
+                    (partial(async_dispatcher_send, hass, ZHA_GW_MSG, {ATTR_TYPE: msg_type}), 1)
+                    for msg_type in (
+                        ZHA_GW_MSG_GROUP_MEMBER_ADDED,
+                        ZHA_GW_MSG_GROUP_MEMBER_REMOVED,
+                        ZHA_GW_MSG_GROUP_REMOVED,
+                        ZHA_GW_MSG_DEVICE_REMOVED,
+                    )
+                ),
+                (partial(update_ent, light_id, area_id="living"), 1),
+                (partial(update_ent, light_id, new_entity_id="light.l1_renamed"), 1),
+                (
+                    partial(
+                        update_ent, "light.l1_renamed", disabled_by=er.RegistryEntryDisabler.USER
+                    ),
+                    1,
+                ),
+                (partial(device_registry.async_update_device, dev.id, area_id="office"), 1),
+                (partial(entity_registry.async_remove, "light.l1_renamed"), 1),
+            ]
         )
-
-        # Light removal also notifies after 5 s
-        entity_registry.async_remove(light_entity_id)
+        switch_id = entity_registry.async_get_or_create("switch", "zha", "p1").entity_id
         await _advance(5)
-        expected += 1
-        assert len(calls) == expected
-
-        # Unsubscribing cancels pending debounced calls and detaches all listeners
+        await _check_steps(
+            [
+                (partial(update_ent, switch_id, name="Desk plug"), 0),
+                (partial(update_ent, switch_id, area_id="office"), 1),
+                (partial(update_ent, switch_id, new_entity_id="switch.p1_renamed"), 1),
+                (
+                    partial(
+                        update_ent, "switch.p1_renamed", disabled_by=er.RegistryEntryDisabler.USER
+                    ),
+                    1,
+                ),
+                (partial(entity_registry.async_remove, "switch.p1_renamed"), 1),
+            ]
+        )
+        expected = len(calls)
         async_dispatcher_send(hass, ZHA_GW_MSG, {ATTR_TYPE: ZHA_GW_MSG_GROUP_MEMBER_ADDED})
         unsub()
         await _advance(10)

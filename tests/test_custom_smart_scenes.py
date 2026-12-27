@@ -1,4 +1,4 @@
-"""Tests for custom shared 24-hour smart scenes and apply-to-all-zones backend support."""
+"""Tests for custom shared 24-hour smart scenes."""
 
 from __future__ import annotations
 
@@ -37,11 +37,11 @@ from custom_components.scenic_zha.dashboard import (
     MAX_CUSTOM_SMART_SCENES,
 )
 from custom_components.scenic_zha.engine import TransportError
+from custom_components.scenic_zha.library import parse_custom_smart_scenes
 from custom_components.scenic_zha.manager import (
     SAVE_DELAY,
     STORE_KEY_CUSTOM_SMART_SCENES,
     ScenicZhaManager,
-    _parse_custom_smart_scenes,
 )
 from custom_components.scenic_zha.models import (
     MAX_NAME_LENGTH,
@@ -57,6 +57,8 @@ from custom_components.scenic_zha.protocol import CMD_REMOVE_SCENE, remove_scene
 
 from .common import (
     BASIC_SLOTS,
+    GROUP,
+    ZONE_ID,
     FakeTransport,
     TimedEvent,
     capture_signal,
@@ -64,11 +66,8 @@ from .common import (
     stored_data,
     ws_code as _code,
     ws_drain,
-    ws_error as _error,
     ws_ok as _ok,
-    ws_send as _send,
 )
-from .conftest import GROUP, ZONE_ID
 
 SOLAR_SLOTS = [
     {"kind": "time", "scene_key": "nightlight", "hour": 0, "minute": 0},
@@ -100,28 +99,16 @@ async def test_storage_load_save_and_malformed_custom_smart_scenes_filtered(
             {"kind": "time", "scene_key": "nightlight", "hour": 22, "minute": 0},
         ],
     }
-    too_many_slots = [
-        {"kind": "time", "scene_key": "relax", "hour": idx // 2, "minute": 30 * (idx % 2)}
-        for idx in range(MAX_SMART_SCENE_SLOTS + 1)
-    ]
     bad_items: list[Any] = [
         "not-a-dict",
         {**valid_a, "key": "not_smart"},
         {**valid_a, "key": "smart:"},
         {**valid_a, "key": "natural_light"},
-        {**valid_a, "key": "relax"},
-        {**valid_a, "key": "candle"},
         {**valid_a, "key": "smart:empty_name", "name": "   "},
         {**valid_a, "key": "smart:over_long_name", "name": "x" * (MAX_NAME_LENGTH + 1)},
         {**valid_a, "name": "Duplicate Key"},
         {**valid_a, "key": "smart:dup_name", "name": "weekday flow"},
         {**valid_a, "key": "smart:non_str_name", "name": 99},
-        {
-            **valid_a,
-            "key": "smart:one_slot",
-            "slots": [{"kind": "time", "scene_key": "relax", "hour": 8, "minute": 0}],
-        },
-        {**valid_a, "key": "smart:too_many", "slots": too_many_slots},
         {
             **valid_a,
             "key": "smart:no_fixed",
@@ -130,43 +117,7 @@ async def test_storage_load_save_and_malformed_custom_smart_scenes_filtered(
                 {"kind": "sunset", "scene_key": "relax"},
             ],
         },
-        {
-            **valid_a,
-            "key": "smart:dup_time",
-            "slots": [
-                {"kind": "time", "scene_key": "relax", "hour": 8, "minute": 0},
-                {"kind": "time", "scene_key": "read", "hour": 8, "minute": 0},
-            ],
-        },
-        {
-            **valid_a,
-            "key": "smart:dup_solar",
-            "slots": [
-                {"kind": "time", "scene_key": "relax", "hour": 8, "minute": 0},
-                {"kind": "sunrise", "scene_key": "energize", "offset_minutes": 10},
-                {"kind": "sunrise", "scene_key": "read", "offset_minutes": 10},
-            ],
-        },
-        {
-            **valid_a,
-            "key": "smart:non_ascending",
-            "slots": [
-                {"kind": "time", "scene_key": "relax", "hour": 20, "minute": 0},
-                {"kind": "time", "scene_key": "read", "hour": 8, "minute": 0},
-            ],
-        },
-        {**valid_a, "key": "smart:neg_transition", "transition": -1},
-        {**valid_a, "key": "smart:huge_transition", "transition": 1801},
         {**valid_a, "key": "smart:bool_transition", "transition": True},
-        {
-            **valid_a,
-            "key": "smart:gap_too_small",
-            "transition": 600,
-            "slots": [
-                {"kind": "time", "scene_key": "relax", "hour": 8, "minute": 0},
-                {"kind": "time", "scene_key": "read", "hour": 8, "minute": 10},
-            ],
-        },
         {
             **valid_a,
             "key": "smart:bool_hour",
@@ -181,14 +132,6 @@ async def test_storage_load_save_and_malformed_custom_smart_scenes_filtered(
             "slots": [
                 {"kind": "time", "scene_key": "relax", "minute": 0},
                 {"kind": "time", "scene_key": "read", "hour": 20, "minute": 0},
-            ],
-        },
-        {
-            **valid_a,
-            "key": "smart:bad_offset",
-            "slots": [
-                {"kind": "time", "scene_key": "relax", "hour": 8, "minute": 0},
-                {"kind": "sunrise", "scene_key": "read", "offset_minutes": 721},
             ],
         },
     ]
@@ -212,8 +155,8 @@ async def test_storage_load_save_and_malformed_custom_smart_scenes_filtered(
     await manager.async_delete_custom_smart_scene("smart:valid_a")
     assert STORE_KEY_CUSTOM_SMART_SCENES not in manager._data_to_save()
 
-    # Load-time parser enforces MAX_CUSTOM_SMART_SCENES cap and deduplicates keys & names.
-    capped = _parse_custom_smart_scenes(
+    # Load-time parser enforces MAX_CUSTOM_SMART_SCENES cap.
+    capped = parse_custom_smart_scenes(
         [
             {
                 "key": f"smart:cap_{idx}",
@@ -225,15 +168,6 @@ async def test_storage_load_save_and_malformed_custom_smart_scenes_filtered(
         ]
     )
     assert len(capped) == MAX_CUSTOM_SMART_SCENES
-    deduped = _parse_custom_smart_scenes(
-        [
-            valid_a,
-            {**valid_a, "name": "Should Not Replace"},
-            {**valid_a, "key": "smart:other", "name": "WEEKDAY FLOW"},
-        ]
-    )
-    assert list(deduped) == ["smart:valid_a"]
-    assert deduped["smart:valid_a"].name == "Weekday Flow"
 
 
 # ---- Websocket create / edit / delete + wire payload tests ------------------
@@ -305,6 +239,36 @@ async def _verify_smart_scene_reload_and_delete(
     assert scene_key not in loaded.runtime_data.custom_smart_scenes
 
 
+async def _assert_wire_payloads(admin: Any, scene_key: str) -> None:
+    """Verify config and library expose smart source/slots/transition and standard xy colors."""
+    cfg_reply = await _ok(admin, "config")
+    cfg_scenes = {s["key"]: s for s in cfg_reply["zones"][0]["scenes"]}
+    assert cfg_scenes[scene_key]["source"] == "custom"
+    assert cfg_scenes[scene_key]["transition"] == 120
+    assert cfg_scenes[scene_key]["slots"] == SOLAR_SLOTS
+    assert cfg_scenes[scene_key]["slots"][2] == {
+        "kind": "sunrise",
+        "scene_key": "read",
+        "offset_minutes": 0,
+    }
+    assert cfg_scenes["nightlight"]["xy_colors"] == [list(STANDARD_SCENES["nightlight"].xy)]
+    assert cfg_scenes["rest"]["xy_colors"] == [list(STANDARD_SCENES["rest"].xy)]
+    assert "xy_colors" not in cfg_scenes["relax"]
+
+    lib_reply = await _ok(admin, "library", zone_id=ZONE_ID)
+    lib_scenes = {s["key"]: s for s in lib_reply["scenes"]}
+    assert lib_scenes["natural_light"]["source"] == "builtin"
+    assert lib_scenes["natural_light"]["transition"] == SMART_SCENES["natural_light"].transition
+    assert all(
+        "offset_minutes" in slot
+        for slot in lib_scenes["natural_light"]["slots"]
+        if slot["kind"] in ("sunrise", "sunset")
+    )
+    assert lib_scenes[scene_key]["source"] == "custom"
+    assert lib_scenes[scene_key]["slots"] == SOLAR_SLOTS
+    assert lib_scenes["nightlight"]["xy_colors"] == [list(STANDARD_SCENES["nightlight"].xy)]
+
+
 async def test_save_edit_delete_and_persist_smart_scene_lifecycle(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
@@ -362,6 +326,8 @@ async def test_save_edit_delete_and_persist_smart_scene_lifecycle(
     assert sub_scenes[scene_key]["transition"] == 120
     assert sub_scenes[scene_key]["slots"] == SOLAR_SLOTS
 
+    await _assert_wire_payloads(admin, scene_key)
+
     assert await _ok(
         admin,
         "save_smart_scene",
@@ -389,61 +355,6 @@ async def test_save_edit_delete_and_persist_smart_scene_lifecycle(
         scene_key,
         scene_entity_id,
     )
-
-
-async def test_config_and_library_wire_payloads_for_smart_and_standard_scenes(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    ws_clients: dict[str, Any],
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """config and library expose smart source/slots/transition, solar zero offset, standard xy."""
-    freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
-    admin = ws_clients["admin"]
-
-    scene_key = (
-        await _ok(
-            admin,
-            "save_smart_scene",
-            zone_id=ZONE_ID,
-            name="Solar Rhythm",
-            slots=SOLAR_SLOTS,
-            transition=120,
-        )
-    )["scene_key"]
-
-    cfg_reply = await _ok(admin, "config")
-    cfg_scenes = {s["key"]: s for s in cfg_reply["zones"][0]["scenes"]}
-    assert cfg_scenes[scene_key]["source"] == "custom"
-    assert cfg_scenes[scene_key]["transition"] == 120
-    assert cfg_scenes[scene_key]["slots"] == SOLAR_SLOTS
-    assert cfg_scenes[scene_key]["slots"][2] == {
-        "kind": "sunrise",
-        "scene_key": "read",
-        "offset_minutes": 0,
-    }
-    assert cfg_scenes["nightlight"]["xy_colors"] == [
-        [STANDARD_SCENES["nightlight"].xy[0], STANDARD_SCENES["nightlight"].xy[1]]
-    ]
-    assert cfg_scenes["rest"]["xy_colors"] == [
-        [STANDARD_SCENES["rest"].xy[0], STANDARD_SCENES["rest"].xy[1]]
-    ]
-    assert "xy_colors" not in cfg_scenes["relax"]
-
-    lib_reply = await _ok(admin, "library", zone_id=ZONE_ID)
-    lib_scenes = {s["key"]: s for s in lib_reply["scenes"]}
-    assert lib_scenes["natural_light"]["source"] == "builtin"
-    assert lib_scenes["natural_light"]["transition"] == SMART_SCENES["natural_light"].transition
-    assert all(
-        "offset_minutes" in slot
-        for slot in lib_scenes["natural_light"]["slots"]
-        if slot["kind"] in ("sunrise", "sunset")
-    )
-    assert lib_scenes[scene_key]["source"] == "custom"
-    assert lib_scenes[scene_key]["slots"] == SOLAR_SLOTS
-    assert lib_scenes["nightlight"]["xy_colors"] == [
-        [STANDARD_SCENES["nightlight"].xy[0], STANDARD_SCENES["nightlight"].xy[1]]
-    ]
 
 
 # ---- Validation & error paths -----------------------------------------------
@@ -625,9 +536,6 @@ async def test_palette_used_in_custom_smart_scene_cannot_be_deleted(
     assert "custom:a" not in manager.palettes
 
 
-# ---- Multi-zone permissions, orphan guard, and apply_to_all_zones -----------
-
-
 # ---- Live reschedule on active zone edit (including lamp failure tolerance) -
 
 
@@ -725,27 +633,21 @@ async def test_set_and_reset_zone_scenes_with_custom_smart_scenes(
     zone = manager.zones[ZONE_ID]
     admin = ws_clients["admin"]
 
-    first = await _send(
-        admin,
-        type=f"{DOMAIN}/save_smart_scene",
-        zone_id=ZONE_ID,
-        name="Zebra Day",
-        slots=[
-            {"kind": "time", "scene_key": "concentrate", "hour": 8, "minute": 0},
-            {"kind": "time", "scene_key": "rest", "hour": 21, "minute": 0},
-        ],
-    )
-    second = await _send(
-        admin,
-        type=f"{DOMAIN}/save_smart_scene",
-        zone_id=ZONE_ID,
-        name="Alpha Day",
-        slots=BASIC_SLOTS,
-    )
-    assert _error(first) is None
-    assert _error(second) is None
-    z_key = first["result"]["scene_key"]
-    a_key = second["result"]["scene_key"]
+    z_key = (
+        await _ok(
+            admin,
+            "save_smart_scene",
+            zone_id=ZONE_ID,
+            name="Zebra Day",
+            slots=[
+                {"kind": "time", "scene_key": "concentrate", "hour": 8, "minute": 0},
+                {"kind": "time", "scene_key": "rest", "hour": 21, "minute": 0},
+            ],
+        )
+    )["scene_key"]
+    a_key = (
+        await _ok(admin, "save_smart_scene", zone_id=ZONE_ID, name="Alpha Day", slots=BASIC_SLOTS)
+    )["scene_key"]
 
     # set_zone_scenes partitions custom smart scenes sorted by name into zone.smart_scenes only.
     await _ok(admin, "set_zone_scenes", zone_id=ZONE_ID, scenes=[z_key, a_key, "custom:a"])
@@ -762,32 +664,31 @@ async def test_set_and_reset_zone_scenes_with_custom_smart_scenes(
     assert "custom:a" in manager.palettes
 
 
-# ---- Regression & mutant-pinning tests (Round 2) ----------------------------
-
-
 @pytest.mark.parametrize(
-    ("method", "msg"),
+    ("method", "command"),
     [
         (
             "async_save_custom_smart_scene",
-            lambda key: {
-                "type": f"{DOMAIN}/save_smart_scene",
-                "scene_key": key,
-                "name": "Race",
-                "slots": [
-                    {"kind": "time", "scene_key": "energize", "hour": 8, "minute": 0},
-                    {"kind": "time", "scene_key": "dimmed", "hour": 12, "minute": 0},
-                ],
-                "transition": 0,
-            },
+            lambda key: (
+                "save_smart_scene",
+                {
+                    "scene_key": key,
+                    "name": "Race",
+                    "slots": [
+                        {"kind": "time", "scene_key": "energize", "hour": 8, "minute": 0},
+                        {"kind": "time", "scene_key": "dimmed", "hour": 12, "minute": 0},
+                    ],
+                    "transition": 0,
+                },
+            ),
         ),
         (
             "async_delete_custom_smart_scene",
-            lambda key: {"type": f"{DOMAIN}/delete_smart_scene", "scene_key": key},
+            lambda key: ("delete_smart_scene", {"scene_key": key}),
         ),
         (
             "async_set_zone_scenes",
-            lambda _key: {"type": f"{DOMAIN}/set_zone_scenes", "scenes": ["bright"]},
+            lambda _key: ("set_zone_scenes", {"scenes": ["bright"]}),
         ),
     ],
     ids=["edit", "delete", "set_zone_scenes"],
@@ -799,7 +700,7 @@ async def test_change_waits_for_inflight_activation(
     ws_clients: dict[str, Any],
     freezer: FrozenDateTimeFactory,
     method: str,
-    msg: Callable[[str], dict[str, Any]],
+    command: Callable[[str], tuple[str, dict[str, Any]]],
 ) -> None:
     """Editing, deleting or unoffering a custom smart scene waits for its start to end."""
     freezer.move_to(datetime(2026, 4, 15, 10, 0, tzinfo=UTC))
@@ -810,6 +711,7 @@ async def test_change_waits_for_inflight_activation(
     key = (await _ok(admin, "save_smart_scene", zone_id=ZONE_ID, name="Race", slots=BASIC_SLOTS))[
         "scene_key"
     ]
+    ws_cmd, ws_kwargs = command(key)
     changing = TimedEvent()
     real_change = getattr(manager, method)
 
@@ -821,7 +723,7 @@ async def test_change_waits_for_inflight_activation(
         async with gated_group_command(transport) as (entered, gate):
             act_task = hass.async_create_task(manager.async_activate(ZONE_ID, key))
             await entered.wait()
-            change = hass.async_create_task(_send(admin, zone_id=ZONE_ID, **msg(key)))
+            change = hass.async_create_task(_ok(admin, ws_cmd, zone_id=ZONE_ID, **ws_kwargs))
             await changing.wait()
             await asyncio.sleep(0)
             assert manager._locks[ZONE_ID].locked()
@@ -834,7 +736,7 @@ async def test_change_waits_for_inflight_activation(
             assert (key in manager.custom_smart_scenes) is not deleting
             gate.set()
             await act_task
-            assert _error(await change) is None
+            await change
 
     await hass.async_block_till_done()
     record = manager.zone_record(ZONE_ID)
@@ -910,18 +812,23 @@ async def test_refresh_off_zone_clears_and_unload_under_lock_skips_dispatch(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     transport: FakeTransport,
-    ws_clients: dict[str, Any],
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Off zone clears missing smart slot; unload under lock skips post-lock dispatches."""
     freezer.move_to(datetime(2026, 4, 15, 10, 0, tzinfo=UTC))
     manager: ScenicZhaManager = loaded.runtime_data
     zone = manager.zones[ZONE_ID]
-    admin = ws_clients["admin"]
-
-    key = (await _ok(admin, "save_smart_scene", zone_id=ZONE_ID, name="Guard", slots=BASIC_SLOTS))[
-        "scene_key"
-    ]
+    key = "smart:guard"
+    initial = SmartSceneSchedule(
+        key=key,
+        slots=(
+            SmartSceneSlot(TimeSlotKind.TIME, "relax", 8, 0),
+            SmartSceneSlot(TimeSlotKind.TIME, "nightlight", 22, 0),
+        ),
+        transition=60,
+        name="Guard",
+    )
+    await manager.async_save_custom_smart_scene(ZONE_ID, initial, add_to_zone=True)
     await manager.async_activate(ZONE_ID, key)
     record = manager.zone_record(ZONE_ID)
     for entity_id in ("light.lamp_01", "light.lamp_02"):

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -18,7 +18,12 @@ from .manager import ScenicZhaManager
 from .services import async_setup_services
 from .zigbee import async_listen_room_changes, async_listen_scene_losses, async_zha_ready
 
-PLATFORMS = [Platform.SCENE, Platform.SELECT, Platform.SENSOR, Platform.SWITCH]
+PLATFORMS: Final[tuple[Platform, ...]] = (
+    Platform.SCENE,
+    Platform.SELECT,
+    Platform.SENSOR,
+    Platform.SWITCH,
+)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -33,7 +38,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ScenicZhaConfigEntry) -> bool:
-    """Set up the zones."""
+    """Load the manager, dashboard script, listeners, and platforms for the config entry."""
     if hass.config_entries.async_entries(LEGACY_DOMAIN):
         raise ConfigEntryError(translation_domain=DOMAIN, translation_key="zha_scenes_present")
     if not async_zha_ready(hass):
@@ -53,7 +58,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ScenicZhaConfigEntry) ->
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ScenicZhaConfigEntry) -> bool:
-    """Unload the zones."""
+    """Unload platforms, then shut down and save the manager."""
     if unloaded := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         await entry.runtime_data.async_shutdown()
         await entry.runtime_data.async_save()

@@ -298,8 +298,6 @@
       { entity_id: "select.office_scene", state: "Galaxy", attributes: {} },
       { entity_id: "automation.wake_up", state: "on", attributes: { friendly_name: "Wake up", id: "1797200000001", last_triggered: "2026-12-16T06:30:00+00:00" } },
       { entity_id: "automation.evening_lights", state: "on", attributes: { friendly_name: "Evening lights", id: "1797200000002", last_triggered: "2026-12-16T15:00:00+00:00" } },
-      { entity_id: "automation.bedtime", state: "on", attributes: { friendly_name: "Bedtime schedule", id: "1797200000003" } },
-      { entity_id: "automation.leaving_home", state: "on", attributes: { friendly_name: "Leaving home", id: "1797200000004" } },
       { entity_id: "automation.away", state: "off", attributes: { friendly_name: "Away", id: "1797200000005" } },
       { entity_id: "automation.living_room_dimmer", state: "on", attributes: { friendly_name: "Living Room Dimmer", id: "1797200000006" } },
       { entity_id: "automation.bedroom_plug_timer", state: "on", attributes: { friendly_name: "Bedroom plug timer", id: "1797200000007" } },
@@ -307,27 +305,19 @@
       { entity_id: "script.goodnight", state: "off", attributes: { friendly_name: "Goodnight", icon: "mdi:weather-night" } },
       { entity_id: "input_datetime.wake_up_time", state: "07:00:00", attributes: { friendly_name: "Wake-up time", has_time: true, has_date: false } },
       { entity_id: "input_datetime.bedtime", state: "23:00:00", attributes: { friendly_name: "Bedtime", has_time: true, has_date: false } },
-      { entity_id: "input_datetime.holiday_start", state: "2026-12-20", attributes: { friendly_name: "Holiday start", has_time: false, has_date: true } },
-      { entity_id: "input_datetime.next_alarm", state: "2026-12-17 07:15:00", attributes: { friendly_name: "Next alarm", has_time: true, has_date: true } },
       { entity_id: "time.quiet_hours_start", state: "22:30:00", attributes: { friendly_name: "Quiet hours start" } },
       { entity_id: "input_number.nightlight_minutes", state: "30", attributes: { friendly_name: "Nightlight timer", min: 0, max: 90, step: 5, unit_of_measurement: "min", mode: "slider" } },
       { entity_id: "input_number.sunset_minutes", state: "60", attributes: { friendly_name: "Minutes before sunset", min: 0, max: 180, step: 5, unit_of_measurement: "min", mode: "box" } },
       { entity_id: "input_boolean.wake_auto_off", state: "on", attributes: { friendly_name: "Turn off afterwards" } },
       { entity_id: "input_number.unavailable_slider", state: "unavailable", attributes: { friendly_name: "Unavailable slider", min: 0, max: 100, step: 5, unit_of_measurement: "%", mode: "slider" } },
-      { entity_id: "number.fade_seconds", state: "30", attributes: { friendly_name: "Fade seconds", min: 0, max: 600, step: 1, unit_of_measurement: "s", mode: "box" } },
-      { entity_id: "number.wide_auto", state: "1200", attributes: { friendly_name: "Auto wide range", min: 0, max: 65535, step: 1, mode: "auto" } },
       { entity_id: "switch.accent_plug", state: "on", attributes: { friendly_name: "Accent plug" } },
       { entity_id: "switch.reading_plug", state: "off", attributes: { friendly_name: "Reading plug", icon: "mdi:lamp" } },
       { entity_id: "switch.bedroom_plug", state: "on", attributes: { friendly_name: "Bedroom plug" } },
-      { entity_id: "timer.nightlight", state: "idle", attributes: { friendly_name: "Nightlight timer", duration: "0:30:00" } },
-      { entity_id: "timer.hallway", state: "idle", attributes: { friendly_name: "Hallway timer", duration: "0:05:00" } },
-      { entity_id: "script.movie_time", state: "off", attributes: { friendly_name: "Movie time", icon: "mdi:movie-open" } },
       { entity_id: "input_select.evening_scene", state: "Natural light", attributes: { friendly_name: "Evening scene", options: ["Natural light", "Relax", "Read"] } },
-      { entity_id: "select.away_mode", state: "Evening only", attributes: { friendly_name: "Away mode", options: ["Evening only", "All day", "Manual"] } },
     ].map((s) => [s.entity_id, s]));
 
     // Each built-in static scene's real Hue brightness, so scene cards show it.
-    const PAL_BRI = {"adrift": 64.96, "amber_bloom": 80, "amber_robin": 75.2, "amethyst_valley": 94.09, "among_the_pines": 50.79, "arctic_aurora": 26.38, "arise": 100, "autumn_gold": 80, "babys_breath": 100, "bahrain": 59.45, "beginnings": 20.47, "blood_moon": 20.47, "blossom": 80, "blue_lagoon": 50.39, "blue_planet": 54, "cancun": 80, "chinatown": 60.24, "city_of_love": 45.28, "coastal_nights": 64.96, "color_burst": 30.31, "crocus": 80, "crystalline": 33.07, "disturbia": 62.99, "downtown_drizzle": 29.53, "dreamy_dusk": 50, "emerald_flutter": 40.16, "emerald_isle": 75, "fairfax": 62.2, "fall_harvest": 59.45, "festive_fun": 35.43, "first_light": 30.31, "forest_adventure": 80, "frosty_dawn": 79.92, "fruity_popsicle": 79.53, "fuchsia_frost": 30.71, "galaxy": 25.2, "glitz_and_glam": 50.39, "glowing_grins": 47.24, "golden_pond": 65, "golden_star": 46.06, "hal": 75.98, "hazy_days": 87.01, "hocus_pocus": 45.28, "honolulu": 39.37, "horizon": 50.39, "ibiza": 49, "icy_glow": 59.84, "island_warmth": 60.24, "jolly": 40.16, "juicy_watermelon": 100, "lake_mist": 65, "lake_placid": 30.31, "lily": 80, "lovebirds": 39.76, "magneto": 88, "majestic_morning": 57.09, "malibu_pink": 80, "memento": 40.16, "meriete": 79.92, "miami": 75.31, "midsummer_sun": 98.82, "midwinter": 88.98, "misty_ridge": 80, "moonlight": 20, "motown": 53.15, "mountain_breeze": 60.24, "narcissa": 90.16, "nebula": 24, "nighttime": 6.35, "november_haze": 55.12, "nutcracker": 40.16, "ocean_dawn": 84, "ocean_escape": 100, "orange_fields": 80, "osaka": 36.22, "painted_sky": 79.92, "palm_beach": 38, "pandemonium": 50, "pensive": 56, "phantom": 40.16, "precious": 80, "promise": 50.39, "pumpkin_patch": 44.49, "pumpkin_spice": 70.08, "resplendent": 30.31, "rio": 79.92, "rolling_hills": 45, "rome": 88.98, "rosy_sparkle": 38.19, "ruby_glow": 40, "ruby_romance": 45.28, "sailing_away": 82.68, "santorini": 79.61, "sao_paulo": 75.59, "savanna_sunset": 58, "scarlet_dream": 30.31, "shine": 100, "silent_night": 38.19, "silverstone": 59.74, "singapore": 75.59, "sleepy": 25.29, "smitten": 60.24, "snow_capped": 55.12, "snow_sparkle": 39.76, "soho": 62, "spellbound": 50, "spring_blossom": 60.24, "spring_lake": 95, "stadium": 73.23, "starlight": 24, "still_waters": 68.11, "storybook": 69.58, "summer_splash": 75.2, "sunday_morning": 68.11, "sundown": 50, "sunflare": 79.92, "sunset_allure": 41.73, "suzuka": 64.57, "toil_and_trouble": 44.88, "tokyo": 47, "trick_or_treat": 55.12, "tropical_twilight": 44.09, "tyrell": 50.39, "under_the_tree": 40.16, "unwind": 44.75, "valley_dawn": 70.08, "vapor_wave": 78, "warm_embrace": 40.16, "winter_beauty": 79.92, "winter_mountain": 88.19, "witching_hour": 45.28, "woodland_toadstool": 80.31, "zandvoort": 84.65};
+    const PAL_BRI = {"amber_bloom": 80, "arctic_aurora": 26.38, "arise": 100, "autumn_gold": 80, "babys_breath": 100, "blossom": 80, "blue_lagoon": 50.39, "blue_planet": 54, "chinatown": 60.24, "color_burst": 30.31, "dreamy_dusk": 50, "emerald_flutter": 40.16, "fall_harvest": 59.45, "festive_fun": 35.43, "first_light": 30.31, "galaxy": 25.2, "golden_pond": 65, "miami": 75.31, "moonlight": 20, "nebula": 24, "nighttime": 6.35, "ocean_dawn": 84, "pensive": 56, "pumpkin_spice": 70.08, "rolling_hills": 45, "ruby_glow": 40, "santorini": 79.61, "savanna_sunset": 58, "shine": 100, "sleepy": 25.29, "snow_capped": 55.12, "soho": 62, "spring_blossom": 60.24, "stadium": 73.23, "storybook": 69.58, "summer_splash": 75.2, "sunset_allure": 41.73, "tokyo": 47, "tropical_twilight": 44.09, "unwind": 44.75, "vapor_wave": 78, "witching_hour": 45.28};
     const rgbToMockXy = ([r0, g0, b0]) => {
       if (r0 + g0 + b0 === 0) return [0, 0];
       const lin = (c) => {
@@ -367,31 +357,31 @@
     };
 
     const PALETTE_CATEGORY_GROUPS = [
-      ["Get Cosy", ["dreamy_dusk", "honolulu", "lake_placid", "palm_beach", "pensive", "rolling_hills"]],
-      ["Winding Down", ["galaxy", "resplendent", "scarlet_dream", "sleepy", "warm_embrace"]],
-      ["Waking Up", ["arise", "babys_breath", "crocus"]],
-      ["Christmas", ["color_burst", "crystalline", "festive_fun", "golden_star", "jolly", "nutcracker", "rosy_sparkle", "silent_night", "snow_sparkle", "under_the_tree"]],
+      ["Get Cosy", ["dreamy_dusk", "pensive", "rolling_hills"]],
+      ["Winding Down", ["galaxy", "sleepy"]],
+      ["Waking Up", ["arise", "babys_breath"]],
+      ["Christmas", ["color_burst", "festive_fun"]],
       ["Daily", ["arise", "nighttime", "shine", "sleepy", "storybook", "unwind"]],
       ["All-Day Scenes", ["amber_bloom", "arise", "babys_breath", "blossom", "dreamy_dusk", "nighttime", "pensive", "shine", "sleepy", "storybook", "unwind"]],
-      ["Harvest Hues", ["amber_robin", "arise", "autumn_gold", "downtown_drizzle", "fall_harvest", "nighttime", "november_haze", "pumpkin_patch", "pumpkin_spice", "shine", "sleepy", "storybook", "unwind", "woodland_toadstool"]],
-      ["Cosy", ["among_the_pines", "dreamy_dusk", "golden_pond", "honolulu", "rolling_hills", "ruby_glow", "savanna_sunset", "tropical_twilight", "warm_embrace"]],
-      ["Refreshing", ["babys_breath", "blossom", "crocus", "narcissa", "precious"]],
-      ["Wanderlust", ["coastal_nights", "downtown_drizzle", "island_warmth", "ocean_escape", "rome", "santorini"]],
-      ["Vibrant", ["cancun", "fruity_popsicle", "juicy_watermelon", "malibu_pink", "summer_splash"]],
-      ["Party Vibes", ["chinatown", "fairfax", "ibiza", "motown", "osaka", "rio", "tokyo"]],
-      ["Rustic", ["amber_robin", "fall_harvest", "pumpkin_patch", "pumpkin_spice", "woodland_toadstool"]],
-      ["Romantic", ["city_of_love", "glitz_and_glam", "lovebirds", "promise", "ruby_romance", "smitten", "sunset_allure"]],
-      ["Serenity", ["arctic_aurora", "blood_moon", "galaxy", "moonlight", "nebula", "starlight"]],
-      ["Peaceful", ["emerald_isle", "frosty_dawn", "icy_glow", "lake_mist", "mountain_breeze", "ocean_dawn", "sailing_away", "spring_blossom", "sunday_morning"]],
-      ["Sunrise", ["beginnings", "first_light", "horizon", "sunflare", "valley_dawn"]],
-      ["Luxurious", ["emerald_flutter", "memento", "resplendent", "scarlet_dream"]],
-      ["Pure", ["amethyst_valley", "autumn_gold", "hazy_days", "midsummer_sun", "midwinter", "misty_ridge", "spring_lake", "winter_mountain"]],
-      ["Lush", ["amber_bloom", "blue_planet", "forest_adventure", "lily", "meriete", "orange_fields", "painted_sky", "winter_beauty"]],
-      ["Summer Glow", ["cancun", "dreamy_dusk", "lily", "malibu_pink", "midsummer_sun", "painted_sky", "palm_beach", "rio", "savanna_sunset", "tropical_twilight"]],
-      ["Futuristic", ["disturbia", "hal", "magneto", "soho", "tyrell", "vapor_wave"]],
-      ["Dreamy", ["adrift", "blue_lagoon", "fuchsia_frost", "lake_placid", "majestic_morning", "november_haze", "palm_beach", "pensive", "snow_capped", "still_waters", "sundown"]],
-      ["Race Day", ["bahrain", "miami", "sao_paulo", "silverstone", "singapore", "suzuka", "zandvoort"]],
-      ["Halloween", ["glowing_grins", "hocus_pocus", "pandemonium", "phantom", "spellbound", "toil_and_trouble", "trick_or_treat", "witching_hour"]],
+      ["Harvest Hues", ["arise", "autumn_gold", "fall_harvest", "nighttime", "pumpkin_spice", "shine", "sleepy", "storybook", "unwind"]],
+      ["Cosy", ["dreamy_dusk", "golden_pond", "rolling_hills", "ruby_glow", "savanna_sunset", "tropical_twilight"]],
+      ["Refreshing", ["babys_breath", "blossom"]],
+      ["Wanderlust", ["santorini"]],
+      ["Vibrant", ["summer_splash"]],
+      ["Party Vibes", ["chinatown", "tokyo"]],
+      ["Rustic", ["fall_harvest", "pumpkin_spice"]],
+      ["Romantic", ["sunset_allure"]],
+      ["Serenity", ["arctic_aurora", "galaxy", "moonlight", "nebula"]],
+      ["Peaceful", ["ocean_dawn", "spring_blossom"]],
+      ["Sunrise", ["first_light"]],
+      ["Luxurious", ["emerald_flutter"]],
+      ["Pure", ["autumn_gold"]],
+      ["Lush", ["amber_bloom", "blue_planet"]],
+      ["Summer Glow", ["dreamy_dusk", "savanna_sunset", "tropical_twilight"]],
+      ["Futuristic", ["soho", "vapor_wave"]],
+      ["Dreamy", ["blue_lagoon", "pensive", "snow_capped"]],
+      ["Race Day", ["miami"]],
+      ["Halloween", ["witching_hour"]],
       ["Sports Live", ["stadium"]],
     ];
     const EFFECT_CATEGORIES = [
@@ -664,7 +654,6 @@
     const zones = isEmpty ? [] : [
       {
         zone_id: "56722",
-        unique_id: "dd92",
         is_group: true,
         umbrella: true,
         name: "Whole House",
@@ -677,23 +666,21 @@
         area_icon: null,
         floor_level: null,
         has_color: true,
-        has_dynamic: true,
         has_signify: true,
         ct_min_kelvin: 2000,
         ct_max_kelvin: 6500,
         lamps: [
-          { entity_id: "light.living_room_ceiling", ieee: "00:17:88:01:00:00:00:01", name: "Ceiling Lamp", area_id: "living_room", kind: "dynamic", signify: true, hue_effects: true },
-          { entity_id: "light.living_room_floor", ieee: "00:17:88:01:00:00:00:02", name: "Floor Lamp", area_id: "living_room", kind: "dynamic", signify: true, hue_effects: true },
-          { entity_id: "light.living_room_plug", ieee: "00:17:88:01:00:00:00:06", name: "Lamp Relay", area_id: "living_room", kind: "on_off", signify: false, hue_effects: false },
-          { entity_id: "light.upstairs_hall", ieee: "00:17:88:01:00:00:00:03", name: "Upstairs", area_id: "upstairs", kind: "color_temp", signify: false, hue_effects: false },
-          { entity_id: "light.bedroom", ieee: "00:17:88:01:00:00:00:04", name: "Bedroom", area_id: "bedroom", kind: "color_temp", signify: true, hue_effects: true },
-          { entity_id: "light.office", ieee: "00:17:88:01:00:00:00:05", name: "Office", area_id: "office", kind: "dynamic", signify: true, hue_effects: true },
+          { entity_id: "light.living_room_ceiling", name: "Ceiling Lamp", kind: "dynamic", signify: true, hue_effects: true },
+          { entity_id: "light.living_room_floor", name: "Floor Lamp", kind: "dynamic", signify: true, hue_effects: true },
+          { entity_id: "light.living_room_plug", name: "Lamp Relay", kind: "on_off", signify: false, hue_effects: false },
+          { entity_id: "light.upstairs_hall", name: "Upstairs", kind: "color_temp", signify: false, hue_effects: false },
+          { entity_id: "light.bedroom", name: "Bedroom", kind: "color_temp", signify: true, hue_effects: true },
+          { entity_id: "light.office", name: "Office", kind: "dynamic", signify: true, hue_effects: true },
         ],
         scenes: makeScenes("whole_house", true),
       },
       {
         zone_id: "1001",
-        unique_id: "lr01",
         is_group: true,
         umbrella: false,
         name: "Living Room Group",
@@ -706,14 +693,13 @@
         area_icon: "mdi:sofa",
         floor_level: 0,
         has_color: true,
-        has_dynamic: true,
         has_signify: true,
         ct_min_kelvin: 1000,
         ct_max_kelvin: 20000,
         lamps: [
-          { entity_id: "light.living_room_ceiling", ieee: "00:17:88:01:00:00:00:01", name: "Ceiling Lamp", area_id: "living_room", kind: "dynamic", signify: true, hue_effects: true },
-          { entity_id: "light.living_room_floor", ieee: "00:17:88:01:00:00:00:02", name: "Floor Lamp", area_id: "living_room", kind: "dynamic", signify: true, hue_effects: true },
-          { entity_id: "light.living_room_plug", ieee: "00:17:88:01:00:00:00:06", name: "Lamp Relay", area_id: "living_room", kind: "on_off", signify: false, hue_effects: false },
+          { entity_id: "light.living_room_ceiling", name: "Ceiling Lamp", kind: "dynamic", signify: true, hue_effects: true },
+          { entity_id: "light.living_room_floor", name: "Floor Lamp", kind: "dynamic", signify: true, hue_effects: true },
+          { entity_id: "light.living_room_plug", name: "Lamp Relay", kind: "on_off", signify: false, hue_effects: false },
         ],
         plugs: [
           { entity_id: "switch.accent_plug", name: "Accent Plug" },
@@ -723,7 +709,6 @@
       },
       {
         zone_id: "1002",
-        unique_id: "up02",
         is_group: false,
         umbrella: false,
         name: "Upstairs",
@@ -736,18 +721,16 @@
         area_icon: "mdi:stairs",
         floor_level: 1,
         has_color: false,
-        has_dynamic: false,
         has_signify: false,
         ct_min_kelvin: 2000,
         ct_max_kelvin: 6500,
         lamps: [
-          { entity_id: "light.upstairs_hall", ieee: "00:17:88:01:00:00:00:03", name: "Upstairs", area_id: "upstairs", kind: "color_temp", signify: false, hue_effects: false },
+          { entity_id: "light.upstairs_hall", name: "Upstairs", kind: "color_temp", signify: false, hue_effects: false },
         ],
         scenes: makeScenes("upstairs", false),
       },
       {
         zone_id: "1003",
-        unique_id: "bd03",
         is_group: false,
         umbrella: false,
         name: "Bedroom",
@@ -760,12 +743,11 @@
         area_icon: "mdi:bed",
         floor_level: 1,
         has_color: false,
-        has_dynamic: false,
         has_signify: true,
         ct_min_kelvin: 1000,
         ct_max_kelvin: 20000,
         lamps: [
-          { entity_id: "light.bedroom", ieee: "00:17:88:01:00:00:00:04", name: "Bedroom", area_id: "bedroom", kind: "color_temp", signify: true, hue_effects: true },
+          { entity_id: "light.bedroom", name: "Bedroom", kind: "color_temp", signify: true, hue_effects: true },
         ],
         plugs: [
           { entity_id: "switch.bedroom_plug", name: "Bedroom Plug" },
@@ -774,7 +756,6 @@
       },
       {
         zone_id: "1004",
-        unique_id: "of04",
         is_group: false,
         umbrella: false,
         name: "Office",
@@ -787,12 +768,11 @@
         area_icon: "mdi:desk",
         floor_level: 1,
         has_color: true,
-        has_dynamic: false,
         has_signify: true,
         ct_min_kelvin: 2000,
         ct_max_kelvin: 6500,
         lamps: [
-          { entity_id: "light.office", ieee: "00:17:88:01:00:00:00:05", name: "Office", area_id: "office", kind: "dynamic", signify: true, hue_effects: true },
+          { entity_id: "light.office", name: "Office", kind: "dynamic", signify: true, hue_effects: true },
         ],
         scenes: makeScenes("office", true),
       },
@@ -1009,6 +989,13 @@
       if (!zone) throw { code: "not_found", message: "Room not found" };
       return zone;
     };
+    const pushHass = () => {
+      window.hass = { ...window.hass, states };
+      for (const el of document.querySelectorAll?.("scenic-zha-app, scenic-zha-light-card, home-assistant") || []) {
+        el.hass = window.hass;
+      }
+    };
+
     const isDynamicScene = (zoneId, sceneKey) => {
       const sc = zones.find((z) => String(z.zone_id) === String(zoneId))?.scenes?.find((s) => s.key === sceneKey);
       return Boolean(sc && sc.kind === "palette" && (sc.rgb_colors?.length ?? 0) >= 2);
@@ -1270,9 +1257,7 @@
             max_speed: baseDef[5],
           };
           customEffects.set(effectKey, JSON.parse(JSON.stringify(baseEntry)));
-          const targetZones = msg.apply_to_all_zones
-            ? zones
-            : zones.filter((z) => ((msg.add_to_zone || !msg.effect_key) && String(z.zone_id) === String(zone.zone_id)) || z.scenes.some((s) => s.key === effectKey));
+          const targetZones = zones.filter((z) => ((msg.add_to_zone || !msg.effect_key) && String(z.zone_id) === String(zone.zone_id)) || z.scenes.some((s) => s.key === effectKey));
           for (const tz of targetZones) {
             const idx = tz.scenes.findIndex((s) => s.key === effectKey);
             const copy = { ...JSON.parse(JSON.stringify(baseEntry)), scene_entity_id: `scene.${slugify(tz.name)}_${slugify(name)}` };
@@ -1322,8 +1307,7 @@
           if (!name || name.length > 50 || !Array.isArray(msg.colors) || msg.colors.length < 1 || msg.colors.length > 9) {
             throw { code: "invalid", message: "Invalid palette payload" };
           }
-          const targetZones = msg.apply_to_all_zones ? zones : [zone];
-          const dup = targetZones.some((z) => z.scenes.some((s) => s.key !== msg.palette_id && s.name.toLowerCase() === name.toLowerCase()))
+          const dup = zone.scenes.some((s) => s.key !== msg.palette_id && s.name.toLowerCase() === name.toLowerCase())
             || makeLibrary(zone).some((s) => s.key !== msg.palette_id && s.name.toLowerCase() === name.toLowerCase());
           if (dup) throw { code: "name_taken", message: "A scene with that name already exists" };
           const rgb_colors = msg.colors.map((c) => [...c.rgb]);
@@ -1343,44 +1327,42 @@
             if (customCount >= (window.maxPalettes ?? 50)) throw { code: "too_many", message: "Scene limit reached. Delete one first." };
             paletteId = `custom_${Math.random().toString(16).slice(2, 8)}`;
           }
-          for (const targetZone of targetZones) {
-            const existing = targetZone.scenes.find((s) => s.key === paletteId && s.kind === "palette" && s.source === "custom");
-            if (existing) {
-              existing.name = name;
-              existing.rgb_colors = JSON.parse(JSON.stringify(rgb_colors));
-              existing.xy_colors = JSON.parse(JSON.stringify(xy_colors));
-              existing.brightness = [...brightness];
-              existing.speed = speed;
-              if ("color_temperature" in msg) {
-                if (color_temperature) existing.color_temperature = { ...color_temperature };
-                else delete existing.color_temperature;
-              }
-            } else {
-              targetZone.scenes.push({
-                key: paletteId,
-                kind: "palette",
-                source: "custom",
-                name,
-                icon: "mdi:palette",
-                scene_entity_id: `scene.${slugify(targetZone.name)}_${slugify(name)}`,
-                rgb_colors: JSON.parse(JSON.stringify(rgb_colors)),
-                xy_colors: JSON.parse(JSON.stringify(xy_colors)),
-                brightness: [...brightness],
-                speed,
-                ...(color_temperature ? { color_temperature: { ...color_temperature } } : {}),
-              });
+          const existing = zone.scenes.find((s) => s.key === paletteId && s.kind === "palette" && s.source === "custom");
+          if (existing) {
+            existing.name = name;
+            existing.rgb_colors = JSON.parse(JSON.stringify(rgb_colors));
+            existing.xy_colors = JSON.parse(JSON.stringify(xy_colors));
+            existing.brightness = [...brightness];
+            existing.speed = speed;
+            if ("color_temperature" in msg) {
+              if (color_temperature) existing.color_temperature = { ...color_temperature };
+              else delete existing.color_temperature;
             }
-            const zoneCustoms = customPalettesByZone.get(String(targetZone.zone_id)) || [];
-            const savedScene = targetZone.scenes.find((s) => s.key === paletteId);
-            if (savedScene) {
-              const cIdx = zoneCustoms.findIndex((p) => p.key === paletteId);
-              const clone = JSON.parse(JSON.stringify(savedScene));
-              if (cIdx >= 0) zoneCustoms[cIdx] = clone;
-              else zoneCustoms.push(clone);
-              customPalettesByZone.set(String(targetZone.zone_id), zoneCustoms);
-            }
-            syncZoneScenes(targetZone);
+          } else {
+            zone.scenes.push({
+              key: paletteId,
+              kind: "palette",
+              source: "custom",
+              name,
+              icon: "mdi:palette",
+              scene_entity_id: `scene.${slugify(zone.name)}_${slugify(name)}`,
+              rgb_colors: JSON.parse(JSON.stringify(rgb_colors)),
+              xy_colors: JSON.parse(JSON.stringify(xy_colors)),
+              brightness: [...brightness],
+              speed,
+              ...(color_temperature ? { color_temperature: { ...color_temperature } } : {}),
+            });
           }
+          const zoneCustoms = customPalettesByZone.get(String(zone.zone_id)) || [];
+          const savedScene = zone.scenes.find((s) => s.key === paletteId);
+          if (savedScene) {
+            const cIdx = zoneCustoms.findIndex((p) => p.key === paletteId);
+            const clone = JSON.parse(JSON.stringify(savedScene));
+            if (cIdx >= 0) zoneCustoms[cIdx] = clone;
+            else zoneCustoms.push(clone);
+            customPalettesByZone.set(String(zone.zone_id), zoneCustoms);
+          }
+          syncZoneScenes(zone);
           setTimeout(window.publishShared, 0);
           return { palette_id: paletteId };
         }
@@ -1444,9 +1426,8 @@
             }
           }
           const nameLower = name.toLowerCase();
-          const zonesToCheck = msg.apply_to_all_zones ? zones : [zone];
           const dup = makeLibrary(zone).some((s) => s.key !== msg.scene_key && s.name.toLowerCase() === nameLower)
-            || zonesToCheck.some((z) => z.scenes.some((s) => s.key !== msg.scene_key && s.name.toLowerCase() === nameLower));
+            || zone.scenes.some((s) => s.key !== msg.scene_key && s.name.toLowerCase() === nameLower);
           if (dup) throw { code: "name_taken", message: "A scene with that name already exists" };
           let sceneKey = msg.scene_key;
           if (sceneKey) {
@@ -1478,9 +1459,7 @@
             slots: normalizedSlots,
           };
           customSmartScenes.set(sceneKey, JSON.parse(JSON.stringify(baseEntry)));
-          const targetZones = msg.apply_to_all_zones
-            ? zones
-            : zones.filter((z) => ((msg.add_to_zone || !msg.scene_key) && String(z.zone_id) === String(zone.zone_id)) || z.scenes.some((s) => s.key === sceneKey));
+          const targetZones = zones.filter((z) => ((msg.add_to_zone || !msg.scene_key) && String(z.zone_id) === String(zone.zone_id)) || z.scenes.some((s) => s.key === sceneKey));
           for (const targetZone of targetZones) {
             const idx = targetZone.scenes.findIndex((s) => s.key === sceneKey);
             const zoneCopy = {
@@ -1517,17 +1496,28 @@
           return null;
         }
         if (msg.type === "scenic_zha/delete_palette") {
-          const zone = zoneFor(msg, { write: true });
-          const idx = zone.scenes.findIndex((s) => s.key === msg.palette_id && s.kind === "palette" && s.source === "custom");
-          if (idx < 0) throw { code: "not_found", message: "Scene not found" };
+          zoneFor(msg, { write: true });
+          const exists = [...customPalettesByZone.values()].some((list) => list.some((p) => p.key === msg.palette_id))
+            || zones.some((z) => z.scenes.some((s) => s.key === msg.palette_id && s.kind === "palette" && s.source === "custom"));
+          if (!exists) throw { code: "not_found", message: "Scene not found" };
           if (isSceneInUse(msg.palette_id)) throw { code: "scene_in_use", message: "This scene is used in a 24hr scene" };
-          zone.scenes.splice(idx, 1);
-          const zoneCustoms = customPalettesByZone.get(String(zone.zone_id));
-          if (zoneCustoms) {
-            customPalettesByZone.set(String(zone.zone_id), zoneCustoms.filter((p) => p.key !== msg.palette_id));
+          for (const z of zones) {
+            const idx = z.scenes.findIndex((s) => s.key === msg.palette_id && s.kind === "palette" && s.source === "custom");
+            if (idx >= 0) {
+              const removed = z.scenes[idx];
+              z.scenes.splice(idx, 1);
+              forgetFromLayout(z.zone_id, msg.palette_id);
+              const sel = z.select_entity_id ? states[z.select_entity_id] : null;
+              if (sel && (sel.state === removed.name || sel.state === removed.key)) {
+                states[z.select_entity_id] = { ...sel, state: "unknown" };
+              }
+              syncZoneScenes(z);
+            }
+            const zoneCustoms = customPalettesByZone.get(String(z.zone_id));
+            if (zoneCustoms) {
+              customPalettesByZone.set(String(z.zone_id), zoneCustoms.filter((p) => p.key !== msg.palette_id));
+            }
           }
-          forgetFromLayout(zone.zone_id, msg.palette_id);
-          syncZoneScenes(zone);
           setTimeout(window.publishShared, 0);
           return null;
         }
@@ -1647,10 +1637,7 @@
                 attrs.color_mode = "color_temp";
               }
               states[entityId] = { ...cur, state: "on", attributes: attrs };
-              window.hass = { ...window.hass, states };
-              for (const el of document.querySelectorAll?.("scenic-zha-app, scenic-zha-light-card, home-assistant") || []) {
-                el.hass = window.hass;
-              }
+              pushHass();
             }
           }
           setTimeout(window.publishShared, 0);
@@ -1781,9 +1768,6 @@
             if (service === "turn_on" || service === "turn_off") {
               states[id] = { ...cur, state: service === "turn_on" ? "on" : "off" };
               stateMutated = true;
-            } else if (service === "toggle") {
-              states[id] = { ...cur, state: cur.state === "on" ? "off" : "on" };
-              stateMutated = true;
             } else if (service === "trigger") {
               states[id] = {
                 ...cur,
@@ -1798,9 +1782,6 @@
             if (!cur || cur.state === "unavailable") continue;
             if (service === "turn_on" || service === "turn_off") {
               states[id] = { ...cur, state: service === "turn_on" ? "on" : "off" };
-              stateMutated = true;
-            } else if (service === "toggle") {
-              states[id] = { ...cur, state: cur.state === "on" ? "off" : "on" };
               stateMutated = true;
             }
           }
@@ -1823,7 +1804,7 @@
               stateMutated = true;
             }
           }
-        } else if ((domain === "input_number" || domain === "number") && service === "set_value") {
+        } else if (domain === "input_number" && service === "set_value") {
           for (const id of targetIds) {
             const cur = states[id];
             if (!cur || cur.state === "unavailable") continue;
@@ -1877,12 +1858,7 @@
           }
         }
 
-        if (stateMutated) {
-          window.hass = { ...window.hass, states };
-          for (const el of document.querySelectorAll?.("scenic-zha-app, scenic-zha-light-card, home-assistant") || []) {
-            el.hass = window.hass;
-          }
-        }
+        if (stateMutated) pushHass();
         return Promise.resolve();
       },
     };

@@ -257,7 +257,7 @@ variables:
   nightlight_minutes_helper: !input nightlight_minutes_helper
   only_when_home: !input only_when_home
   presence_entity: !input presence_entity
-  auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'scenic_zha' }}"
+  auto_slug: "{{ ((this.attributes.friendly_name | default(this.object_id, true) | slugify)[:56] | regex_replace('_+$', '')) or 'scenic_zha' }}"
   start_event_raw: !input start_event
   start_event_name: >-
     {{ '' if start_event_raw in ['', 'off', false, none] else (auto_slug ~ '_started' if start_event_raw == 'auto' else (start_event_raw | string | trim)) }}
@@ -274,9 +274,10 @@ actions:
   - variables:
       run_reason: >-
         {{ 'schedule' if trigger is defined and trigger.id is defined and trigger.id == 'schedule' else 'manual' }}
-      lights_list: "{{ [lights_input] if lights_input is string else (lights_input or []) }}"
+      lights_list: >-
+        {{ ([lights_input] if lights_input else []) if lights_input is string else (lights_input or []) }}
       nl_zones_list: >-
-        {{ [nightlight_zones_input] if nightlight_zones_input is string else (nightlight_zones_input or []) }}
+        {{ ([nightlight_zones_input] if nightlight_zones_input else []) if nightlight_zones_input is string else (nightlight_zones_input or []) }}
       switches_list: >-
         {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
       req_nl_scene: "{{ (nightlight_scene or '') | string | trim }}"
@@ -320,6 +321,7 @@ actions:
         {%- endif -%}
         {{ ns.items }}
       started_keys: {}
+      failed_nl: []
   - event: scenic_zha_routine
     event_data:
       routine: bedtime
@@ -356,6 +358,14 @@ actions:
     then:
       - delay:
           seconds: 1
+      - variables:
+          prev_keys: >-
+            {%- set ns = namespace(map={}) -%}
+            {%- for z in active_nl -%}
+              {%- set sk = state_attr(z, 'scene_key') | default('', true) | string -%}
+              {%- set ns.map = dict(ns.map, **{z: sk}) -%}
+            {%- endfor -%}
+            {{ ns.map }}
       - action: scenic_zha.activate_scene
         continue_on_error: true
         target:
@@ -371,6 +381,22 @@ actions:
               {%- set ns.map = dict(ns.map, **{z: sk}) -%}
             {%- endfor -%}
             {{ ns.map }}
+          failed_nl: >-
+            {%- set ns = namespace(items=[]) -%}
+            {%- set prev = prev_keys if prev_keys is mapping else {} -%}
+            {%- set want = req_nl_scene | lower -%}
+            {%- for z in active_nl -%}
+              {%- set pk = prev.get(z, '') | default('', true) | string -%}
+              {%- set cur_key = state_attr(z, 'scene_key') | default('', true) | string -%}
+              {%- set cur_active = state_attr(z, 'active_scene') | default('', true) | string -%}
+              {%- set nl_target_match = (cur_key | lower) == want
+                or (cur_active | lower) == want
+                or (want in ['nightlight', 'natural light', 'dimmed'] and (cur_key | lower) == want.replace(' ', '_')) -%}
+              {%- if pk != '' and cur_key == pk and not nl_target_match -%}
+                {%- set ns.items = ns.items + [z] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.items }}
   - if:
       - condition: template
         value_template: "{{ fade_minutes | int(15) > 0 }}"
@@ -417,16 +443,19 @@ actions:
           still_nl_lights: >-
             {%- set ns = namespace(items=[]) -%}
             {%- set keys = started_keys if started_keys is mapping else {} -%}
+            {%- set failed = failed_nl if failed_nl is iterable and failed_nl is not string else [] -%}
             {%- set want = req_nl_scene | lower -%}
             {%- for z in active_nl -%}
               {%- set light_id = state_attr(z, 'light_entity_id') -%}
               {%- set sk = keys.get(z, '') | default('', true) | string -%}
               {%- set cur_key = state_attr(z, 'scene_key') | default('', true) | string -%}
+              {%- set cur_active = state_attr(z, 'active_scene') | default('', true) | string -%}
               {%- set nl_match = (cur_key == sk) if sk != '' else (
                 (cur_key | lower) == want
-                or (state_attr(z, 'active_scene') | default('', true) | string | lower) == want
+                or (cur_active | lower) == want
+                or (want in ['nightlight', 'natural light', 'dimmed'] and (cur_key | lower) == want.replace(' ', '_'))
               ) -%}
-              {%- if light_id is not none and is_state(light_id, 'on') and nl_match -%}
+              {%- if z not in failed and light_id is not none and is_state(light_id, 'on') and nl_match -%}
                 {%- set ns.items = ns.items + [light_id] -%}
               {%- endif -%}
             {%- endfor -%}

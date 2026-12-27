@@ -24,11 +24,18 @@ from custom_components.scenic_zha.protocol import (
     recall_scene_payload,
 )
 
-from .common import BLUE, GREEN, RED, SELECT, FakeTransport, lamp, register_zha_lamps
-from .conftest import GROUP
+from .common import (
+    BLUE,
+    GROUP,
+    PALETTE_COLORS,
+    RED,
+    SELECT,
+    FakeTransport,
+    lamp,
+    register_zha_lamps,
+)
 
 IEEE = lamp(1).ieee
-COLORS = [RED.xy, GREEN.xy, BLUE.xy]
 GROUP_ZONE = {
     "group_id": GROUP,
     "entity_id": "light.zone_group",
@@ -115,7 +122,7 @@ async def test_scene_starts_the_palette_with_a_unicast(
     for _ in range(2):
         await hass.services.async_call("scene", "turn_on", scene, blocking=True)
 
-    payload = dynamic_palette_payload(0, 0x80, COLORS, speed=0.5)
+    payload = dynamic_palette_payload(0, 0x80, PALETTE_COLORS, speed=0.5)
     assert transport.unicasts == [(IEEE, payload), (IEEE, payload)]
     assert transport.groupcasts == []
     write = (
@@ -138,7 +145,9 @@ async def test_scene_starts_the_palette_with_a_unicast(
     await hass.services.async_call(
         "scene", "turn_on", {ATTR_ENTITY_ID: "scene.zone_group_custom_a"}, blocking=True
     )
-    assert transport.groupcasts == [(GROUP, dynamic_palette_payload(0, 0x81, COLORS, speed=0.5))]
+    assert transport.groupcasts == [
+        (GROUP, dynamic_palette_payload(0, 0x81, PALETTE_COLORS, speed=0.5))
+    ]
     await loaded.runtime_data.async_save()
     slots = hass_storage[DOMAIN]["data"]["slots"]
     assert {zone: palettes["custom:a"]["scene_id"] for zone, palettes in slots.items()} == {

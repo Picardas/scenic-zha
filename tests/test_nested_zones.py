@@ -22,8 +22,15 @@ from custom_components.scenic_zha.const import (
 from custom_components.scenic_zha.manager import STORE_KEY_ZONES, ScenicZhaManager
 from custom_components.scenic_zha.models import Lamp, LampKind, StandardSceneSettings
 
-from .common import FakeTransport, capture_signal, lamp, stored_data
-from .conftest import GROUP, ZONE_ID
+from .common import (
+    GROUP,
+    ZONE_ID,
+    FakeTransport,
+    capture_signal,
+    lamp,
+    register_zha_lamps,
+    stored_data,
+)
 
 # rooms of lamp 3 and of lamp 4, inside the Whole House group of lamps 1-4
 ROOMS = (lamp(3).ieee, lamp(4).ieee)
@@ -55,22 +62,11 @@ def entry(
     lamps: list[Lamp],
 ) -> MockConfigEntry:
     """Return the entry with the Whole House and the rooms of lamp 3 and lamp 4."""
-    zha_entry = MockConfigEntry(domain="zha")
-    zha_entry.add_to_hass(hass)
-    rooms = []
-    for item in lamps[2:]:
-        device = device_registry.async_get_or_create(
-            config_entry_id=zha_entry.entry_id, identifiers={("zha", item.ieee)}
-        )
-        light = entity_registry.async_get_or_create(
-            "light",
-            "zha",
-            f"{item.ieee}-11",
-            suggested_object_id=item.entity_id.removeprefix("light."),
-            config_entry=zha_entry,
-            device_id=device.id,
-        )
-        rooms.append({**ZONE, "group_id": None, "entity_id": light.id, "ieee": item.ieee})
+    lights = register_zha_lamps(hass, device_registry, entity_registry, lamps[2:])
+    rooms = [
+        {**ZONE, "group_id": None, "entity_id": light.id, "ieee": item.ieee}
+        for item, light in zip(lamps[2:], lights, strict=True)
+    ]
     return make_entry(zones=[ZONE, *rooms])
 
 

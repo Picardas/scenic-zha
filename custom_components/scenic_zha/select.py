@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 
 from homeassistant.components.light import ATTR_BRIGHTNESS, ATTR_TRANSITION, DOMAIN as LIGHT_DOMAIN
 from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN
@@ -40,13 +40,13 @@ from .models import SceneKind, ZoneConfig
 
 PARALLEL_UPDATES = 0
 
-ATTR_PREVIOUS_OPTION = "previous_option"
+ATTR_PREVIOUS_OPTION: Final = "previous_option"
 # set even when the active scene is not offered in the select's options
-ATTR_ACTIVE_SCENE = "active_scene"
-ATTR_SMART_SCENE_SLOT = "smart_scene_slot"
-ATTR_LIGHT_ENTITY_ID = "light_entity_id"
-ATTR_SCENE_ENTITIES = "scene_entities"
-ATTR_SCENE_ENTITIES_BY_NAME = "scene_entities_by_name"
+ATTR_ACTIVE_SCENE: Final = "active_scene"
+ATTR_SMART_SCENE_SLOT: Final = "smart_scene_slot"
+ATTR_LIGHT_ENTITY_ID: Final = "light_entity_id"
+ATTR_SCENE_ENTITIES: Final = "scene_entities"
+ATTR_SCENE_ENTITIES_BY_NAME: Final = "scene_entities_by_name"
 
 
 async def async_setup_entry(
@@ -61,7 +61,7 @@ async def async_setup_entry(
     for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
         if entity.domain == SELECT_DOMAIN and entity.unique_id not in zones:
             registry.async_remove(entity.entity_id)
-    async_add_entities(ZoneSceneSelect(hass, manager, zone) for zone in manager.zones.values())
+    async_add_entities(ZoneSceneSelect(manager, zone) for zone in manager.zones.values())
 
 
 class ZoneSceneSelect(SelectEntity):
@@ -78,7 +78,7 @@ class ZoneSceneSelect(SelectEntity):
     _attr_should_poll = False
     _unrecorded_attributes = frozenset({ATTR_SCENE_ENTITIES, ATTR_SCENE_ENTITIES_BY_NAME})
 
-    def __init__(self, hass: HomeAssistant, manager: ScenicZhaManager, zone: ZoneConfig) -> None:
+    def __init__(self, manager: ScenicZhaManager, zone: ZoneConfig) -> None:
         """Initialize the entity on the device of the zone's ZHA group or light."""
         self._manager = manager
         self._zone = zone
@@ -258,7 +258,11 @@ class ZoneSceneSelect(SelectEntity):
                 continue
             scene_entities[key] = entity_id
             scene_entities_by_name[label] = entity_id
-        for key, alias in (("natural_light", "Natural light"), ("nightlight", "Nightlight")):
+        for key, alias in (
+            ("natural_light", "Natural light"),
+            ("nightlight", "Nightlight"),
+            ("dimmed", "Dimmed"),
+        ):
             if key in scene_entities:
                 scene_entities_by_name.setdefault(alias, scene_entities[key])
         self._scene_entity_ids = set(scene_entities.values())

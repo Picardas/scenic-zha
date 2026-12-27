@@ -89,7 +89,7 @@ variables:
   turn_off_lights_input: !input turn_off_lights
   switches_input: !input switches
   transition: !input transition
-  auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'scenic_zha' }}"
+  auto_slug: "{{ ((this.attributes.friendly_name | default(this.object_id, true) | slugify)[:56] | regex_replace('_+$', '')) or 'scenic_zha' }}"
   start_event_raw: !input start_event
   start_event_name: >-
     {{ '' if start_event_raw in ['', 'off', false, none] else (auto_slug ~ '_started' if start_event_raw == 'auto' else (start_event_raw | string | trim)) }}
@@ -97,7 +97,7 @@ variables:
 actions:
   - variables:
       lights_list: >-
-        {{ [turn_off_lights_input] if turn_off_lights_input is string else (turn_off_lights_input or []) }}
+        {{ ([turn_off_lights_input] if turn_off_lights_input else []) if turn_off_lights_input is string else (turn_off_lights_input or []) }}
       switches_list: >-
         {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
       reason: >-

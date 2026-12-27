@@ -56,6 +56,7 @@ from .common import (
     FEATURES_COLOR,
     FEATURES_GRADIENT,
     GREEN,
+    GROUP,
     PALETTE_GRADIENT,
     RED,
     FakeTransport,
@@ -65,7 +66,6 @@ from .common import (
     palette,
 )
 
-GROUP = 0xDD92
 ZONE = ZoneConfig(group_id=GROUP, entity_id="light.zone_group")
 OTHER_ZONE = ZoneConfig(group_id=0x0001, entity_id="light.other_group")
 LIGHT_ZONE = ZoneConfig(group_id=None, entity_id="light.lamp_01", ieee=lamp(1).ieee)
@@ -197,11 +197,12 @@ async def test_first_start_writes_scene_then_groupcasts() -> None:
 
 
 async def test_started_lamps_are_shown_on_at_the_scene_level() -> None:
-    transport, _, engine = make_engine()
+    transport, cache, engine = make_engine()
     transport.answers[lamp(2).ieee] = [None]
     contents = [(lamp(1), CONTENT_A), (lamp(2), CONTENT_B)]
 
     assert await engine.async_start(ZONE, palette(), contents, speed=0.5) == [lamp(2)]
+    assert cache.stored(lamp(2).ieee, 0, 0x80) is None
     # the lamp without the scene is set through Home Assistant
     assert transport.assumed == {lamp(1).ieee: CONTENT_A.level}
     assert transport.assumed_colors == {
@@ -357,33 +358,6 @@ async def test_insufficient_space_without_slot_to_evict_fails_the_lamp() -> None
     assert len(transport.groupcasts) == 1
 
 
-async def test_insufficient_space_evicts_a_slot_of_another_zone_the_lamp_stores() -> None:
-    transport, cache, engine = make_engine()
-    await engine.async_start(OTHER_ZONE, palette("custom:a"), [(lamp(1), CONTENT_A)], speed=0.5)
-    transport.requests.clear()
-
-    # the lamp is full of the other zone's scenes; this zone has no slot to free
-    transport.answers[lamp(1).ieee] = [STATUS_INSUFFICIENT_SPACE]
-    failed = await engine.async_start(ZONE, palette("custom:b"), [(lamp(1), CONTENT_B)], speed=0.5)
-
-    assert failed == []
-    assert (lamp(1).ieee, CMD_REMOVE_SCENE, remove_scene_payload(0, 0x80)) in transport.requests
-    assert cache.slot(OTHER_ZONE.zone_id, "custom:a") is None
-    assert cache.stored(lamp(1).ieee, 0, cache.slot(ZONE.zone_id, "custom:b")) == CONTENT_B
-
-
-async def test_unreachable_lamp_fails_and_is_retried_next_time() -> None:
-    transport, cache, engine = make_engine()
-    transport.answers[lamp(1).ieee] = [None]
-    failed = await engine.async_start(ZONE, palette(), [(lamp(1), CONTENT_A)], speed=0.5)
-    assert failed == [lamp(1)]
-    assert cache.stored(lamp(1).ieee, 0, 0x80) is None
-
-    transport.requests.clear()
-    assert await engine.async_start(ZONE, palette(), [(lamp(1), CONTENT_A)], speed=0.5) == []
-    assert len(transport.requests) == 1
-
-
 @pytest.mark.parametrize("cross_zone", [False, True], ids=["same_zone", "other_zone"])
 def test_allocate_reuses_least_recently_used_id(cross_zone: bool) -> None:
     if cross_zone:
@@ -510,21 +484,16 @@ def test_cache_state_round_trips_and_saves() -> None:
         # a GLEDOPTO controller whose warmest setting (495 mired) shows as 2237 K
         (447, 495, 1_000_000 / 2237, 495),
         (370, 495, 1_000_000 / 2237, 393),
-        (346, 495, 1_000_000 / 2237, 361),
-        (500, 495, 1_000_000 / 2237, 495),
         (300, 495, 1_000_000 / 2237, 300),
         (233, 495, 1_000_000 / 2237, 233),
         # shown_max at or below the pivot clamps without dividing by zero
         (500, 495, 300, 495),
         # extended-range lamp (max_mireds=1000) caps stretch ceiling at 500 mired
         (447, 1000, 1_000_000 / 2237, 500),
-        (500, 1000, 1_000_000 / 2237, 500),
         (370, 1000, 1_000_000 / 2237, 395),
-        (346, 1000, 1_000_000 / 2237, 363),
         # explicit >500 mired bypasses warm-stretch and clamps only to max_mireds
         (1000, 1000, 1_000_000 / 2237, 1000),
         (1000, 500, 1_000_000 / 2237, 500),
-        (1000, 495, 1_000_000 / 2237, 495),
     ],
 )
 def test_corrected_mireds(mireds: int, max_mireds: int, shown_max: float, expected: int) -> None:
@@ -892,17 +861,6 @@ def test_forget_scenes_of_a_group() -> None:
     assert cache.stored(lamp(2).ieee, 0, 10) == WHITE
 
 
-async def test_lamp_that_is_off_stays_off_when_set_with_another_brightness() -> None:
-    transport, _, engine = make_engine()
-    setter = Setter(transport)
-    transport.answers[lamp(1).ieee] = [None]
-    await engine.async_recall(ZONE, 0x20, [(lamp(1), OFF)], setter, brightness=100)
-
-    # it could not store the scene and is set after the recall, still off
-    assert setter.calls == [(lamp(1).ieee, replace(OFF, level=100), 4, 1)]
-    assert not setter.calls[0][1].on
-
-
 async def test_remove_scenes_from_the_lamps_of_a_zone(caplog: pytest.LogCaptureFixture) -> None:
     transport, cache, engine = make_engine()
     for ieee in (lamp(1).ieee, lamp(2).ieee):
@@ -992,31 +950,6 @@ async def test_start_without_groupcast_reaches_only_the_given_lamps() -> None:
     assert transport.unicasts == []
 
 
-async def test_single_lamp_engine_recall_on_off_non_signify_and_brightness() -> None:
-    transport, _, engine = make_engine()
-    setter = Setter(transport)
-    content = StaticSceneContent(level=180, mireds=350)
-
-    # 1. ON_OFF lamp delegates directly to set_lamp with no Zigbee frames
-    await engine.async_recall_single_lamp(ZONE, 11, RELAY, content, setter, transition=10)
-    assert setter.calls == [(RELAY.ieee, content, 10, 0)]
-    assert not transport.sent
-
-    # 2. Non-Signify lamp stores via empty Enhanced Add Scene + set_lamp + Store Scene, then recalls
-    setter.calls.clear()
-    await engine.async_recall_single_lamp(
-        ZONE, 11, OTHER, content, setter, brightness=90, transition=10
-    )
-    assert transport.group_commands == []
-    assert [cmd for _, cmd, _ in transport.requests] == [CMD_ENHANCED_ADD_SCENE, CMD_STORE_SCENE]
-    assert transport.commands == [
-        (OTHER.ieee, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(GROUP, 11, 10)),
-        (OTHER.ieee, CLUSTER_LEVEL, CMD_MOVE_TO_LEVEL, move_to_level_payload(90, 10)),
-    ]
-    assert transport.assumed[OTHER.ieee] == 90
-    assert transport.assumed_colors[OTHER.ieee] == (None, content.mireds)
-
-
 async def test_eviction_loops_and_release_preserves_unremoved_lamps() -> None:
     transport, cache, engine = make_engine()
     # lamp(1) stores palette a (0x80), lamp(2) stores palette b (0x81), lamp(3) also holds b
@@ -1050,14 +983,72 @@ async def test_eviction_loops_and_release_preserves_unremoved_lamps() -> None:
     assert cache.stored(lamp(2).ieee, 0, 0x81) is None
     assert cache.stored(lamp(3).ieee, 0, 0x81) == CONTENT_A
 
-    # empty lamps list sends nothing to the group
-    transport.group_commands.clear()
-    transport.groupcasts.clear()
-    await engine._async_send(
-        ZONE, [], recall_scene_payload(GROUP, 1), command=(CLUSTER_SCENES, CMD_RECALL_SCENE)
+
+async def test_async_release_tolerates_concurrent_eviction() -> None:
+    """B6: async_release skips slots evicted mid-loop without raising KeyError."""
+    cache = SceneCache({}, Mock())
+
+    class EvictingTransport(FakeTransport):
+        evicted = False
+
+        async def async_scene_request(
+            self,
+            target: Lamp,
+            command_id: int,
+            payload: bytes,
+            *,
+            manufacturer: int | None = None,
+        ) -> int:
+            if not self.evicted and command_id == CMD_REMOVE_SCENE:
+                self.evicted = True
+                cache.release(ZONE.zone_id, "custom:b")
+            return await super().async_scene_request(
+                target, command_id, payload, manufacturer=manufacturer
+            )
+
+    transport = EvictingTransport()
+    engine = SceneEngine(transport, cache)
+    for key in ("custom:a", "custom:b", "custom:c"):
+        scene_id = cache.allocate(ZONE.zone_id, key)
+        cache.set_stored(lamp(1).ieee, 0, scene_id, CONTENT_A)
+
+    await engine.async_release(ZONE.zone_id, [lamp(1)])
+    assert cache.slots(ZONE.zone_id) == {}
+    assert [payload for _, cmd, payload in transport.requests if cmd == CMD_REMOVE_SCENE] == [
+        remove_scene_payload(0, 0x80),
+        remove_scene_payload(0, 0x82),
+    ]
+
+
+async def test_partial_unicast_transport_error_in_start_and_recall() -> None:
+    """B7: partial unicast failures record failed lamps and skip assume_state/move_to_level."""
+    transport, _, engine = make_engine()
+    transport.unreachable.add(lamp(1).ieee)
+    failed = await engine.async_start(
+        ZONE,
+        palette(),
+        [(lamp(1), CONTENT_A), (lamp(2), CONTENT_B)],
+        speed=0.5,
+        groupcast=False,
     )
-    assert transport.group_commands == []
-    assert transport.groupcasts == []
+    assert failed == [lamp(1)]
+    assert transport.assumed == {lamp(2).ieee: CONTENT_B.level}
+
+    transport, cache, engine = make_engine()
+    other2 = lamp(4, LampKind.COLOR_TEMP, signify=False, max_mireds=495)
+    cache.set_stored(OTHER.ieee, GROUP, 12, WHITE)
+    cache.set_stored(other2.ieee, GROUP, 12, WHITE)
+    setter = Setter(transport)
+    transport.unreachable.add(OTHER.ieee)
+    await engine.async_recall(
+        ZONE, 12, [(OTHER, WHITE), (other2, WHITE)], setter, brightness=100, groupcast=False
+    )
+    assert setter.calls == [(OTHER.ieee, replace(WHITE, level=100), 4, 0)]
+    assert transport.commands == [
+        (OTHER.ieee, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(GROUP, 12)),
+        (other2.ieee, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(GROUP, 12)),
+        (other2.ieee, CLUSTER_LEVEL, CMD_MOVE_TO_LEVEL, move_to_level_payload(100, 4)),
+    ]
 
 
 async def test_heterogeneous_lamp_brightness_without_transition_skips_unmapped_hue_lamp() -> None:

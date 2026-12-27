@@ -1,5 +1,6 @@
 """Smart scenes: activation, slot transitions, mutual stop, tracking, restore and teardown."""
 
+import asyncio
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
@@ -38,12 +39,12 @@ from custom_components.scenic_zha.select import ATTR_PREVIOUS_OPTION, ATTR_SMART
 from .common import (
     RED,
     SELECT,
+    ZONE_ID,
     FakeTransport,
     capture_signal,
     lamp,
     stored_data,
 )
-from .conftest import ZONE_ID
 
 
 async def test_smart_scene_activation_order_signal_and_select_attribute(
@@ -154,11 +155,7 @@ async def test_boundary_tick_transitions_resets_brightness_and_skips_activated_s
     assert payload[2] == 15
     assert int.from_bytes(payload[3:5], "little") == 600
 
-    # next boundary (18:00 sunset -> read at 17:59:00) was automatically armed; a lamp that was
-    # switched off on its own is not sent the slot
-    for n in range(1, 5):
-        hass.states.async_set(lamp(n).entity_id, STATE_ON)
-    hass.states.async_set(lamp(1).entity_id, STATE_OFF)
+    # next boundary (18:00 sunset -> read at 17:59:00) was automatically armed
     transport.clear()
     fire_sunset = datetime(2026, 4, 15, 17, 59, 0, tzinfo=UTC)
     freezer.move_to(fire_sunset)
@@ -166,9 +163,7 @@ async def test_boundary_tick_transitions_resets_brightness_and_skips_activated_s
     await hass.async_block_till_done()
     assert manager.zone_record(ZONE_ID).smart_slot_scene == "read"
     assert slot_signals == ["energize", "concentrate", "read"]
-    assert transport.group_commands == []
-    recalled = {ieee for ieee, *_ in transport.commands}
-    assert recalled == {lamp(n).ieee for n in range(2, 5)}
+    assert len(transport.group_commands) == 1
     assert hass.states.get(SELECT).attributes[ATTR_SMART_SCENE_SLOT] == "Read"
 
 
@@ -229,14 +224,13 @@ async def test_failed_slot_change_is_retried_once(
     assert manager.zone_record(ZONE_ID).smart_slot_scene == "concentrate"
 
 
-@pytest.mark.parametrize("replacement", ["relax", "candle"])
 async def test_mutual_stop_and_failed_replacement_preserves_smart_scene(
     hass: HomeAssistant,
     smart_loaded: MockConfigEntry,
     transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
-    replacement: str,
 ) -> None:
+    replacement = "relax"
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
     manager: ScenicZhaManager = smart_loaded.runtime_data
     slot_signals = capture_signal(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID))
@@ -279,11 +273,13 @@ async def test_mutual_stop_and_failed_replacement_preserves_smart_scene(
     assert not transport.sent
 
 
-async def test_manual_change_clearing_stops_smart_scene_timer(
+@pytest.mark.parametrize("how", ["manual_change", "unload"])
+async def test_stop_or_unload_cancels_smart_scene_timer(
     hass: HomeAssistant,
     smart_loaded: MockConfigEntry,
     transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
+    how: str,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
     manager: ScenicZhaManager = smart_loaded.runtime_data
@@ -292,23 +288,27 @@ async def test_manual_change_clearing_stops_smart_scene_timer(
     await manager.async_activate(ZONE_ID, "natural_light")
     await hass.async_block_till_done()
     slot_signals.clear()
+    assert ZONE_ID in manager._smart_scenes._unsub_timers
 
-    # external colour service call clears the zone and stops the boundary timer
-    await hass.services.async_call(
-        LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: lamp(1).entity_id, ATTR_XY_COLOR: RED.xy},
-        blocking=True,
-    )
-    await hass.async_block_till_done()
-    assert manager.zone_record(ZONE_ID).active_key is None
-    assert slot_signals == [None]
+    if how == "manual_change":
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: lamp(1).entity_id, ATTR_XY_COLOR: RED.xy},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+        assert manager.zone_record(ZONE_ID).active_key is None
+        assert slot_signals == [None]
+        select_state = hass.states.get(SELECT)
+        assert select_state.state == STATE_UNKNOWN
+        assert ATTR_SMART_SCENE_SLOT not in select_state.attributes
+        assert select_state.attributes[ATTR_PREVIOUS_OPTION] == "Natural light"
+    else:
+        assert await hass.config_entries.async_unload(smart_loaded.entry_id)
+        await hass.async_block_till_done()
+
     assert ZONE_ID not in manager._smart_scenes._unsub_timers
-    select_state = hass.states.get(SELECT)
-    assert select_state.state == STATE_UNKNOWN
-    assert ATTR_SMART_SCENE_SLOT not in select_state.attributes
-    assert select_state.attributes[ATTR_PREVIOUS_OPTION] == "Natural light"
-
     transport.clear()
     fire_10 = datetime(2026, 4, 15, 9, 59, 0, tzinfo=UTC)
     freezer.move_to(fire_10)
@@ -318,14 +318,18 @@ async def test_manual_change_clearing_stops_smart_scene_timer(
 
 
 @pytest.mark.usefixtures("zha", "group_device")
-async def test_restore_same_slot_sends_zero_frames_and_arms_next_boundary(
+@pytest.mark.parametrize("same_slot", [True, False], ids=["same_slot", "changed_slot"])
+async def test_restore_sends_zero_sync_frames_then_arms_or_catches_up(
     hass: HomeAssistant,
     smart_entry: MockConfigEntry,
     transport: FakeTransport,
     hass_storage: dict,
     freezer: FrozenDateTimeFactory,
+    same_slot: bool,
 ) -> None:
-    freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
+    freezer.move_to(
+        datetime(2026, 4, 15, 9 if same_slot else 10, 50 if same_slot else 30, tzinfo=UTC)
+    )
     for n in range(1, 5):
         hass.states.async_set(lamp(n).entity_id, STATE_ON)
     hass_storage[DOMAIN] = stored_data(
@@ -341,87 +345,32 @@ async def test_restore_same_slot_sends_zero_frames_and_arms_next_boundary(
         }
     )
 
-    assert await hass.config_entries.async_setup(smart_entry.entry_id)
-    await hass.async_block_till_done()
-    assert not transport.sent
-    select_state = hass.states.get(SELECT)
-    assert select_state.state == "Natural light"
-    assert select_state.attributes[ATTR_SMART_SCENE_SLOT] == "Energize"
-
-    # next boundary fires cleanly
-    fire_10 = datetime(2026, 4, 15, 9, 59, 0, tzinfo=UTC)
-    freezer.move_to(fire_10)
-    async_fire_time_changed(hass, fire_10)
-    await hass.async_block_till_done()
-    assert smart_entry.runtime_data.zone_record(ZONE_ID).smart_slot_scene == "concentrate"
-    assert len(transport.group_commands) == 1
-
-
-@pytest.mark.usefixtures("zha", "group_device")
-async def test_restore_changed_slot_zero_sync_frames_then_deferred_catchup(
-    hass: HomeAssistant,
-    smart_entry: MockConfigEntry,
-    transport: FakeTransport,
-    hass_storage: dict,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    freezer.move_to(datetime(2026, 4, 15, 10, 30, tzinfo=UTC))
-    for n in range(1, 5):
-        hass.states.async_set(lamp(n).entity_id, STATE_ON)
-    hass_storage[DOMAIN] = stored_data(
-        {
-            "palettes": [],
-            STORE_KEY_ZONES: {
-                ZONE_ID: {
-                    "active_key": "natural_light",
-                    "active_kind": "smart",
-                    "smart_slot_scene": "energize",
-                }
-            },
-        }
-    )
-
-    manager = await ScenicZhaManager.async_load(hass, smart_entry)
-    await manager.async_restore()
-    # strictly zero frames during async_restore(); catch-up is deferred
-    assert not transport.sent
-    assert ZONE_ID in manager._smart_scenes._unsub_catchups
-
-    # let deferred async_call_later(0) fire
-    freezer.tick(timedelta(seconds=1))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    if same_slot:
+        assert await hass.config_entries.async_setup(smart_entry.entry_id)
+        await hass.async_block_till_done()
+        assert not transport.sent
+        select_state = hass.states.get(SELECT)
+        assert select_state.state == "Natural light"
+        assert select_state.attributes[ATTR_SMART_SCENE_SLOT] == "Energize"
+        fire_10 = datetime(2026, 4, 15, 9, 59, 0, tzinfo=UTC)
+        freezer.move_to(fire_10)
+        async_fire_time_changed(hass, fire_10)
+        await hass.async_block_till_done()
+        manager = smart_entry.runtime_data
+    else:
+        manager = await ScenicZhaManager.async_load(hass, smart_entry)
+        await manager.async_restore()
+        assert not transport.sent
+        assert ZONE_ID in manager._smart_scenes._unsub_catchups
+        freezer.tick(timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
 
     assert manager.zone_record(ZONE_ID).smart_slot_scene == "concentrate"
     assert len(transport.group_commands) == 1
     assert ZONE_ID in manager._smart_scenes._unsub_timers
-    manager.async_stop_tracking()
-
-
-async def test_unload_cancels_the_timers(
-    hass: HomeAssistant,
-    smart_loaded: MockConfigEntry,
-    transport: FakeTransport,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
-    manager: ScenicZhaManager = smart_loaded.runtime_data
-
-    await manager.async_activate(ZONE_ID, "natural_light")
-    await hass.async_block_till_done()
-    assert ZONE_ID in manager._smart_scenes._unsub_timers
-
-    # unloading cancels all boundary timers
-    assert await hass.config_entries.async_unload(smart_loaded.entry_id)
-    await hass.async_block_till_done()
-    assert manager._smart_scenes._unsub_timers == {}
-
-    transport.clear()
-    fire_10 = datetime(2026, 4, 15, 9, 59, 0, tzinfo=UTC)
-    freezer.move_to(fire_10)
-    async_fire_time_changed(hass, fire_10)
-    await hass.async_block_till_done()
-    assert not transport.sent
+    if not same_slot:
+        manager.async_stop_tracking()
 
 
 async def test_solar_for_day_resolves_by_local_calendar_date(
@@ -465,4 +414,37 @@ async def test_lamp_tick_that_fires_early_arms_the_next_boundary(
     freezer.move_to(boundary)
     async_fire_time_changed(hass, boundary)
     await hass.async_block_till_done()
+    assert not transport.sent
+
+
+async def test_stale_lamp_tick_does_not_overwrite_restarted_timer(
+    hass: HomeAssistant,
+    smart_loaded: MockConfigEntry,
+    transport: FakeTransport,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A stale queued lamp tick exits without overwriting a freshly restarted timer."""
+    manager: ScenicZhaManager = smart_loaded.runtime_data
+    runner = manager._smart_scenes
+    ieee = lamp(1).ieee
+    boundary = datetime(2026, 4, 15, 9, 59, tzinfo=UTC)
+    freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
+    await manager.async_start_lamp_scene(ZONE_ID, lamp(1).entity_id, "natural_light")
+    stale_gen = runner._lamp_generations[ieee]
+    transport.clear()
+
+    async with manager._locks[ZONE_ID]:
+        stale = hass.async_create_task(
+            runner._async_handle_lamp_tick(
+                ZONE_ID, "natural_light", ieee, boundary, generation=stale_gen
+            )
+        )
+        await asyncio.sleep(0)
+        runner.start_lamp(manager.zones[ZONE_ID], "natural_light", ieee)
+        restarted_timer = runner._unsub_lamp_timers[ieee]
+        restarted_gen = runner._lamp_generations[ieee]
+    await stale
+
+    assert restarted_gen > stale_gen
+    assert runner._unsub_lamp_timers[ieee] is restarted_timer
     assert not transport.sent

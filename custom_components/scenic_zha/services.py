@@ -95,9 +95,7 @@ _ACTIVATE_OVERRIDE_SCHEMA: Final[dict[Any, Any]] = {
     probatio.Optional(ATTR_SPEED): probatio.All(
         probatio.Coerce(float), probatio.Range(min=0, max=1)
     ),
-    probatio.Optional(ATTR_BRIGHTNESS): probatio.All(
-        probatio.Coerce(int), probatio.Range(min=1, max=255)
-    ),
+    probatio.Optional(ATTR_BRIGHTNESS): probatio.All(_strict_int, probatio.Range(min=1, max=255)),
     probatio.Optional(ATTR_BRIGHTNESS_SCALE): probatio.All(
         probatio.Coerce(float), probatio.Range(min=0.01, max=1.0)
     ),

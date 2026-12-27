@@ -11,8 +11,7 @@ from custom_components.scenic_zha.const import DOMAIN
 from custom_components.scenic_zha.manager import STORE_KEY_ZONES, ScenicZhaManager
 from custom_components.scenic_zha.models import ZoneConfig
 
-from .common import GROUP, GROUP_TWO, INTEGRATION, ZONE_TWO_ID, lamp, stored_data
-from .conftest import ZONE_ID
+from .common import GROUP, GROUP_TWO, INTEGRATION, ZONE_ID, ZONE_TWO_ID, lamp, stored_data
 
 IEEE = lamp(1).ieee
 GROUP_ZONE = {

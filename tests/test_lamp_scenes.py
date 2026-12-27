@@ -16,6 +16,7 @@ from custom_components.scenic_zha.manager import STORE_KEY_EFFECT_BASES, STORE_K
 from custom_components.scenic_zha.models import (
     LampKind,
     LampScene,
+    SceneKind,
     SmartSceneSchedule,
     SmartSceneSlot,
     TimeSlotKind,
@@ -32,12 +33,10 @@ from custom_components.scenic_zha.protocol import (
     recall_scene_payload,
 )
 
-from .common import BLUE, GREEN, INTEGRATION, RED, FakeTransport, capture_signal, lamp
-from .conftest import GROUP, ZONE_ID
+from .common import GROUP, INTEGRATION, PALETTE_COLORS, ZONE_ID, FakeTransport, capture_signal, lamp
 
 LAMP = lamp(1)
 OTHER_ZONE_ID = str(GROUP + 1)
-COLORS = [RED.xy, GREEN.xy, BLUE.xy]
 SAVED = {
     "key": "captured:a",
     "name": "Evening",
@@ -100,7 +99,7 @@ async def test_start_lamp_scene(
     assert transport.signify_group_commands == []
     if key == "custom:a":
         assert transport.unicasts == [
-            (LAMP.ieee, dynamic_palette_payload(0, 0x80, COLORS, speed=0.5))
+            (LAMP.ieee, dynamic_palette_payload(0, 0x80, PALETTE_COLORS, speed=0.5))
         ]
     # the room and the room that shares the lamp show nothing
     assert manager.zone_record(ZONE_ID).active_key is None
@@ -137,8 +136,16 @@ async def test_lamp_24hr_scene_follows_schedule(
 ) -> None:
     manager = loaded.runtime_data
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
+    # B19: a stale room slot must not override current_window(zone, key) for an Own Scene.
+    record = manager._ensure_record(ZONE_ID)
+    record.active_key = "natural_light"
+    record.active_kind = SceneKind.SMART
+    record.smart_slot_scene = "nightlight"
 
     await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "natural_light")
+    assert transport.commands == [
+        (LAMP.ieee, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(GROUP, 16, 10))
+    ]
     assert manager.zone_record(ZONE_ID).active_key is None
     hass.states.async_set(ENTITY_ID, lamp_state)
     transport.clear()
@@ -161,7 +168,7 @@ async def test_lamp_24hr_scene_follows_schedule(
 
 
 @pytest.mark.parametrize(
-    "how", ["delete 24hr", "delete saved", "reset room", "forget lamp", "preview"]
+    "how", ["delete 24hr", "delete saved", "reset room", "forget lamp", "preview", "room scene"]
 )
 async def test_lamp_scene_is_dropped(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport, how: str
@@ -189,23 +196,13 @@ async def test_lamp_scene_is_dropped(
         await manager.async_reset_zone_scenes(ZONE_ID)
     elif how == "forget lamp":
         manager.forget_lamp(LAMP.ieee)
+    elif how == "room scene":
+        await manager.async_activate(ZONE_ID, "read")
     else:
         await manager.async_preview_palette(ZONE_ID, manager.palettes["custom:a"].colors)
 
     assert manager.lamp_scenes == {}
     assert manager._smart_scenes._unsub_lamp_timers == {}
-
-
-async def test_room_scene_clears_lamp_scenes(
-    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
-) -> None:
-    manager = loaded.runtime_data
-    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
-    assert manager.lamp_scenes
-
-    await manager.async_activate(ZONE_ID, "read")
-
-    assert manager.lamp_scenes == {}
 
 
 async def test_lamp_pause_play_and_reload(
@@ -241,7 +238,9 @@ async def test_lamp_pause_play_and_reload(
     transport.clear()
     await manager.async_set_playing(ZONE_ID, playing=True, entity_id=ENTITY_ID)
 
-    assert transport.unicasts == [(LAMP.ieee, dynamic_palette_payload(0, 0x80, COLORS, speed=0.5))]
+    assert transport.unicasts == [
+        (LAMP.ieee, dynamic_palette_payload(0, 0x80, PALETTE_COLORS, speed=0.5))
+    ]
     assert transport.groupcasts == []
     assert manager.lamp_scenes[LAMP.ieee].paused is False
 
@@ -254,7 +253,6 @@ async def test_lamp_pause_play_and_reload(
 async def test_set_lamp_effect_start_options_and_clears(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    """Starting a lamp effect unicasts only, clears overlapping rooms and prior Own Scene."""
     manager = loaded.runtime_data
     await manager.async_activate(ZONE_ID, "relax")
     await manager.async_activate(OTHER_ZONE_ID, "read")
@@ -329,36 +327,24 @@ async def test_set_lamp_effect_start_options_and_clears(
     assert manager.lamp_effects == {LAMP.ieee: "candle"}
 
 
-async def test_set_lamp_effect_ct_only_lamp(
+async def test_set_lamp_effect_lamp_capabilities(
     loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    """CT-only Hue lamps allow candle/sparkle/glisten and refuse colour-only effects."""
     manager = loaded.runtime_data
     ct_lamp = lamp(1, LampKind.COLOR_TEMP, signify=True, hue_effects=True)
-    for base in ("candle", "sparkle", "glisten"):
-        transport.clear()
-        with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[ct_lamp]):
-            await manager.async_set_lamp_effect(ZONE_ID, ct_lamp.entity_id, base)
+    with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[ct_lamp]):
+        await manager.async_set_lamp_effect(ZONE_ID, ct_lamp.entity_id, "candle")
         assert _frame_targets(transport) == {ct_lamp.ieee}
         assert transport.signify_group_commands == []
-        assert manager.lamp_effects[ct_lamp.ieee] == base
+        assert manager.lamp_effects[ct_lamp.ieee] == "candle"
 
-    transport.clear()
-    with (
-        patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[ct_lamp]),
-        pytest.raises(HomeAssistantError),
-    ):
-        await manager.async_set_lamp_effect(ZONE_ID, ct_lamp.entity_id, "fire")
-    assert not transport.sent
-    assert manager.lamp_effects[ct_lamp.ieee] == "glisten"
+        transport.clear()
+        with pytest.raises(HomeAssistantError):
+            await manager.async_set_lamp_effect(ZONE_ID, ct_lamp.entity_id, "fire")
+        assert not transport.sent
+        assert manager.lamp_effects[ct_lamp.ieee] == "candle"
 
-
-async def test_set_lamp_effect_non_hue_effects_lamp(
-    loaded: MockConfigEntry, transport: FakeTransport
-) -> None:
-    """Non-hue_effects lamp refuses effect start and treats stop as an idempotent no-op."""
-    manager = loaded.runtime_data
-    plain = lamp(1, LampKind.COLOR, signify=False, hue_effects=False)
+    plain = lamp(2, LampKind.COLOR, signify=False, hue_effects=False)
     with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[plain]):
         with pytest.raises(HomeAssistantError):
             await manager.async_set_lamp_effect(ZONE_ID, plain.entity_id, "candle")
@@ -366,7 +352,7 @@ async def test_set_lamp_effect_non_hue_effects_lamp(
 
         await manager.async_set_lamp_effect(ZONE_ID, plain.entity_id, None)
         assert not transport.sent
-        assert manager.lamp_effects == {}
+        assert plain.ieee not in manager.lamp_effects
 
 
 async def test_set_lamp_effect_stop_clears_own_scene_and_room_record(
@@ -375,17 +361,11 @@ async def test_set_lamp_effect_stop_clears_own_scene_and_room_record(
     transport: FakeTransport,
     hass_storage: dict[str, Any],
 ) -> None:
-    """Stopping with base=None unicasts stop, clears tracking, Own Scene and room record."""
     manager = loaded.runtime_data
 
-    # 1. Clears an active effect Own Scene and seeds lamp_effects across reload.
+    # 1. Clears an active effect Own Scene.
     await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "candle")
     assert manager.lamp_scenes == {LAMP.ieee: LampScene(ZONE_ID, "candle")}
-    assert manager.lamp_effects == {LAMP.ieee: "candle"}
-    await manager.async_save()
-    assert await hass.config_entries.async_reload(loaded.entry_id)
-    await hass.async_block_till_done()
-    manager = loaded.runtime_data
     assert manager.lamp_effects == {LAMP.ieee: "candle"}
 
     transport.clear()

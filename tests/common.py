@@ -11,15 +11,24 @@ from unittest.mock import Mock, patch
 
 from homeassistant.auth.models import Credentials
 from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
+from homeassistant.components.light import (
+    DOMAIN as LIGHT_DOMAIN,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
+)
+from homeassistant.components.zha.helpers import get_zha_data
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant.common import MockConfigEntry, MockUser
+from pytest_homeassistant.common import MockConfigEntry, MockUser, async_mock_service
+from zhaquirks.philips import PhilipsRwlRemoteCluster
+from zhaquirks.philips.rdm002 import PhilipsRDM002
 
 from custom_components.scenic_zha import dashboard
-from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN
+from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN, SERVICE_ACTIVATE_SCENE
 from custom_components.scenic_zha.engine import SceneCache, SceneEngine, TransportError
 from custom_components.scenic_zha.models import (
     ColorTemperature,
@@ -37,13 +46,18 @@ from custom_components.scenic_zha.protocol import (
     StaticSceneContent,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
-AUTO_BP_DIR = ROOT / "blueprints" / "automation" / DOMAIN
+AUTO_BP_DIR = Path(__file__).resolve().parents[1] / "blueprints" / "automation" / DOMAIN
 SELECT = "select.zone_group_scene"
 INTEGRATION = "custom_components.scenic_zha"
 GROUP = 0xDD92
+ZONE_ID = str(GROUP)
 GROUP_TWO = 0xDD93
 ZONE_TWO_ID = str(GROUP_TWO)
+TAP_DIAL_PATH = f"{DOMAIN}/tap_dial.yaml"
+TAP_DIAL_IEEE = "00:17:88:01:0b:00:00:01"
+TAP_DIAL_TRIGGERS = PhilipsRDM002.device_automation_triggers
+DIMMER_IEEE = "00:17:88:01:00:aa:bb:cc"
+DIMMER_SELECT = "select.living_room_light_scene"
 
 BASIC_SLOTS = [
     {"kind": "time", "scene_key": "relax", "hour": 8, "minute": 0},
@@ -58,6 +72,7 @@ COLORS_TWO = [
 RED = PaletteColor(0.68, 0.31, 80.0)
 GREEN = PaletteColor(0.17, 0.70, 70.0)
 BLUE = PaletteColor(0.15, 0.06, 60.0)
+PALETTE_COLORS = [RED.xy, GREEN.xy, BLUE.xy]
 # the gradient a gradient lamp gets from `palette()`
 PALETTE_GRADIENT = Gradient(points=(RED.xy, BLUE.xy, GREEN.xy))
 
@@ -228,6 +243,109 @@ async def setup_blueprint_automations(
             }
         )
     assert await async_setup_component(hass, AUTOMATION_DOMAIN, {AUTOMATION_DOMAIN: configs})
+    await hass.async_block_till_done()
+
+
+async def setup_tap_dial_automation(
+    hass: HomeAssistant,
+    inputs: dict[str, Any],
+    *,
+    automation_id: str = "tap_dial_test",
+    alias: str = "Tap Dial",
+    extra: Sequence[tuple[str, str, dict[str, Any]]] = (),
+) -> str:
+    """Register a mocked Tap Dial, set up its blueprint automation(s), and return its device id."""
+    hass.config.components.add("zha")
+    zha_entry = MockConfigEntry(domain="zha", state=ConfigEntryState.LOADED)
+    zha_entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=zha_entry.entry_id,
+        identifiers={("zha", TAP_DIAL_IEEE)},
+        model="RDM002",
+    )
+    entries = [(automation_id, alias, inputs), *extra]
+    specs = [
+        (
+            "tap_dial.yaml",
+            TAP_DIAL_PATH,
+            auto_id,
+            auto_alias,
+            {"tap_dial": device.id, **auto_inputs},
+        )
+        for auto_id, auto_alias, auto_inputs in entries
+    ]
+    with patch(
+        "homeassistant.components.zha.device_trigger._get_device_trigger_data",
+        return_value=(TAP_DIAL_IEEE, TAP_DIAL_TRIGGERS),
+    ):
+        await setup_blueprint_automations(hass, specs)
+    return device.id
+
+
+async def fire_tap_dial(
+    hass: HomeAssistant,
+    button: str,
+    press: str = "remote_button_short_press",
+) -> None:
+    """Fire a synthetic ZHA Tap Dial event and wait for queued automation actions."""
+    hass.bus.async_fire(
+        "zha_event",
+        {"device_ieee": TAP_DIAL_IEEE, **TAP_DIAL_TRIGGERS[(press, button)]},
+    )
+    await hass.async_block_till_done()
+
+
+async def setup_dimmer_automation(
+    hass: HomeAssistant,
+    extra_inputs: dict[str, Any] | None = None,
+    *,
+    scene_select: str = DIMMER_SELECT,
+    mock_activate: bool = True,
+) -> dict[str, list[ServiceCall]]:
+    """Validate and set up the Hue Dimmer blueprint automation with mocked ZHA triggers."""
+    zha_entry = MockConfigEntry(domain="zha")
+    zha_entry.add_to_hass(hass)
+    dimmer_device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=zha_entry.entry_id,
+        identifiers={("zha", DIMMER_IEEE)},
+        manufacturer="Philips",
+        model="RWL021",
+        name="Living Room Dimmer",
+    )
+    get_zha_data(hass).device_trigger_cache[dimmer_device.id] = (
+        DIMMER_IEEE,
+        PhilipsRwlRemoteCluster.generate_device_automation_triggers(),
+    )
+
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "dimmer_switch.yaml",
+                f"{DOMAIN}/dimmer_switch.yaml",
+                "hue_dimmer_test",
+                "Living Room Dimmer",
+                {
+                    "dimmer": dimmer_device.id,
+                    "scene_select": scene_select,
+                    **(extra_inputs or {}),
+                },
+            )
+        ],
+    )
+
+    calls: dict[str, list[ServiceCall]] = {
+        "on": async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON),
+        "off": async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF),
+    }
+    if mock_activate:
+        calls["activate_scene"] = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
+    return calls
+
+
+async def fire_dimmer(hass: HomeAssistant, command: str) -> None:
+    """Fire a synthetic ZHA dimmer event and wait for queued automation actions."""
+    hass.bus.async_fire("zha_event", {"device_ieee": DIMMER_IEEE, "command": command})
     await hass.async_block_till_done()
 
 
@@ -508,14 +626,11 @@ def make_engine(
     return transport, cache, SceneEngine(transport, cache)
 
 
-GATE_TIMEOUT = 10
-
-
 class TimedEvent(asyncio.Event):
     """An event whose wait times out, so a mis-gated test fails instead of hanging."""
 
     async def wait(self) -> Literal[True]:
-        async with asyncio.timeout(GATE_TIMEOUT):
+        async with asyncio.timeout(10):
             return await super().wait()
 
 

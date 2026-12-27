@@ -240,7 +240,7 @@ variables:
   off_after_helper: !input off_after_helper
   only_when_home: !input only_when_home
   presence_entity: !input presence_entity
-  auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'scenic_zha' }}"
+  auto_slug: "{{ ((this.attributes.friendly_name | default(this.object_id, true) | slugify)[:56] | regex_replace('_+$', '')) or 'scenic_zha' }}"
   start_event_raw: !input start_event
   start_event_name: >-
     {{ '' if start_event_raw in ['', 'off', false, none] else (auto_slug ~ '_started' if start_event_raw == 'auto' else (start_event_raw | string | trim)) }}
@@ -255,7 +255,8 @@ conditions:
 
 actions:
   - variables:
-      zones_list: "{{ [zones_input] if zones_input is string else (zones_input or []) }}"
+      zones_list: >-
+        {{ ([zones_input] if zones_input else []) if zones_input is string else (zones_input or []) }}
       reason: >-
         {{ 'schedule' if trigger is defined and trigger.id is defined and trigger.id != 'manual' else 'manual' }}
       eligible: >-

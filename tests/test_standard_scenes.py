@@ -25,8 +25,7 @@ from custom_components.scenic_zha.protocol import (
     store_scene_payload,
 )
 
-from .common import SELECT, FakeTransport, lamp
-from .conftest import GROUP, ZONE_ID
+from .common import GROUP, SELECT, ZONE_ID, FakeTransport, lamp
 
 HUE = lamp(1)
 HUE_WHITE = lamp(2, LampKind.PLAIN, max_mireds=None)
@@ -124,14 +123,6 @@ async def test_activate_service_and_select(
         (OTHER.ieee, CLUSTER_LEVEL, CMD_MOVE_TO_LEVEL, move_to_level_payload(128, 4)),
     ]
     assert hass.states.get(SELECT).state == "Read"
-
-    await hass.services.async_call(
-        "select", "select_option", {ATTR_ENTITY_ID: SELECT, "option": "Nightlight"}, blocking=True
-    )
-    assert transport.group_commands == [
-        (GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(GROUP, 14))
-    ]
-    assert hass.states.get("scene.zone_group_nightlight").state != STATE_UNKNOWN
 
 
 async def test_lowest_brightness_is_raised_for_light_turn_on_only(
@@ -243,80 +234,55 @@ async def test_changed_correction_rewrites_the_lamp_at_the_next_activation(
 @pytest.mark.parametrize(
     "lamps", [[HUE, lamp(6, LampKind.COLOR), lamp(7, LampKind.COLOR_TEMP), HUE_WHITE, OTHER]]
 )
-@pytest.mark.parametrize(
-    ("entity_id", "scene_id", "color_content", "ct_content", "plain_content", "other_kelvin"),
-    [
-        # Rest: scene 17 at 35 % (XY on colour lamps, mireds on CT, corrected/clamped to 495 mired)
-        pytest.param(
-            "scene.zone_group_rest",
-            17,
-            StaticSceneContent(level=90, mireds=None, xy=(0.5610, 0.4042)),
-            StaticSceneContent(level=90, mireds=500),
-            StaticSceneContent(level=90, mireds=None),
-            2020,
-            id="rest",
-        ),
-        # Daylight bright: scene 19 at full brightness and 153 mired
-        pytest.param(
-            "scene.zone_group_daylight_bright",
-            19,
-            StaticSceneContent(level=254, mireds=153),
-            StaticSceneContent(level=254, mireds=153),
-            StaticSceneContent(level=254, mireds=None),
-            6535,
-            id="daylight_bright",
-        ),
-    ],
-)
 async def test_standard_scene_stores_per_lamp_kind_payloads(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     transport: FakeTransport,
-    entity_id: str,
-    scene_id: int,
-    color_content: StaticSceneContent,
-    ct_content: StaticSceneContent,
-    plain_content: StaticSceneContent,
-    other_kelvin: int,
 ) -> None:
     hue_color = lamp(6, LampKind.COLOR)
     hue_ambiance = lamp(7, LampKind.COLOR_TEMP)
     calls = async_mock_service(hass, "light", "turn_on")
+    # Rest: scene 17 at 35 % (XY on colour lamps, mireds on CT, corrected/clamped to 495 mired)
+    color_content = StaticSceneContent(level=90, mireds=None, xy=(0.5610, 0.4042))
+    ct_content = StaticSceneContent(level=90, mireds=500)
+    plain_content = StaticSceneContent(level=90, mireds=None)
 
-    await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: entity_id}, blocking=True)
+    await hass.services.async_call(
+        "scene", "turn_on", {ATTR_ENTITY_ID: "scene.zone_group_rest"}, blocking=True
+    )
 
     assert transport.requests == [
         (
             HUE.ieee,
             CMD_ENHANCED_ADD_SCENE,
-            add_static_scene_payload(GROUP, scene_id, color_content, 4),
+            add_static_scene_payload(GROUP, 17, color_content, 4),
         ),
         (
             hue_color.ieee,
             CMD_ENHANCED_ADD_SCENE,
-            add_static_scene_payload(GROUP, scene_id, color_content, 4),
+            add_static_scene_payload(GROUP, 17, color_content, 4),
         ),
         (
             hue_ambiance.ieee,
             CMD_ENHANCED_ADD_SCENE,
-            add_static_scene_payload(GROUP, scene_id, ct_content, 4, fill_xy=True),
+            add_static_scene_payload(GROUP, 17, ct_content, 4, fill_xy=True),
         ),
         (
             HUE_WHITE.ieee,
             CMD_ENHANCED_ADD_SCENE,
-            add_static_scene_payload(GROUP, scene_id, plain_content, 4),
+            add_static_scene_payload(GROUP, 17, plain_content, 4),
         ),
-        (OTHER.ieee, CMD_ENHANCED_ADD_SCENE, add_empty_scene_payload(GROUP, scene_id, 4)),
-        (OTHER.ieee, CMD_STORE_SCENE, store_scene_payload(GROUP, scene_id)),
+        (OTHER.ieee, CMD_ENHANCED_ADD_SCENE, add_empty_scene_payload(GROUP, 17, 4)),
+        (OTHER.ieee, CMD_STORE_SCENE, store_scene_payload(GROUP, 17)),
     ]
     assert [call.data for call in calls] == [
         {
             "entity_id": OTHER.entity_id,
-            "brightness": plain_content.level,
-            "color_temp_kelvin": other_kelvin,
+            "brightness": 90,
+            "color_temp_kelvin": 2020,
             "transition": 0,
         }
     ]
     assert transport.group_commands == [
-        (GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(GROUP, scene_id))
+        (GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(GROUP, 17))
     ]

@@ -44,7 +44,6 @@ async def test_catalog_and_library_sensors_update_live(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Catalog and library enum sensors register as diagnostics and update live."""
     entry, _z1, _z2 = await setup_two_zones(hass, device_registry, entity_registry, FakeTransport())
     manager = entry.runtime_data
     zone_one_id = str(GROUP)
@@ -143,7 +142,6 @@ async def test_catalog_and_library_sensors_update_live(
 
 
 async def test_sensors_when_empty(hass: HomeAssistant, empty_entry: MockConfigEntry) -> None:
-    """With no zones, catalog lists default scenes and library lists the full built-in library."""
     manager = empty_entry.runtime_data
     cat_state = hass.states.get(CATALOG_ENTITY)
     lib_state = hass.states.get(LIBRARY_ENTITY)

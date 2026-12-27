@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 import logging
 from typing import TYPE_CHECKING
@@ -11,11 +11,12 @@ from typing import TYPE_CHECKING
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
-from .const import DEFAULT_SPEED, DOMAIN
+from .const import DEFAULT_SPEED
 from .engine import SCENE_TRANSITION, TransportError, assign_targets
 from .models import (
     ColorTemperature,
     EffectScene,
+    Lamp,
     LampKind,
     LampState,
     Palette,
@@ -25,20 +26,12 @@ from .models import (
     ZoneConfig,
 )
 from .protocol import MAX_LEVEL, StaticSceneContent
+from .zigbee import send_failed
 
 if TYPE_CHECKING:
     from .manager import ScenicZhaManager
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _send_failed(err: Exception) -> HomeAssistantError:
-    """Return the translated error for a preview command that could not be sent."""
-    return HomeAssistantError(
-        translation_domain=DOMAIN,
-        translation_key="send_failed",
-        translation_placeholders={"error": str(err)},
-    )
 
 
 def captured_content(state: LampState) -> StaticSceneContent:
@@ -50,7 +43,7 @@ def captured_content(state: LampState) -> StaticSceneContent:
 
 @dataclass(frozen=True, slots=True)
 class _PreviewSnapshot:
-    """Zone state captured before palette previewing began, for restore on cancel."""
+    """Zone state captured before palette or effect previewing began, for restore on cancel."""
 
     active_key: str | None
     brightness: int | None
@@ -106,6 +99,26 @@ class PreviewRunner:
             self.snapshots[zone_id] = replace(existing, owner=owner)
         return False
 
+    @callback
+    def _prepare_preview(
+        self,
+        zone_id: str,
+        owner: object | None,
+        context: Context | None,
+    ) -> tuple[ZoneConfig, list[Lamp], bool]:
+        """Capture a snapshot once, clear the zone and overlapping zones, and stop fades."""
+        manager = self._manager
+        if (zone := manager.zones.get(zone_id)) is None:
+            raise HomeAssistantError(f"Unknown zone {zone_id}")
+        lamps = manager.zone_lamps(zone)
+        first_preview = self._capture_snapshot(zone, owner)
+        manager.async_clear_zone(zone_id, context)
+        for other in manager.zones_sharing_lamps(zone):
+            manager.async_clear_zone(other.zone_id, context)
+        manager._fade_poller.stop_lamps(lamp.ieee for lamp in lamps)  # noqa: SLF001
+        manager._clear_lamp_scenes(lamp.ieee for lamp in lamps)  # noqa: SLF001
+        return zone, lamps, first_preview
+
     async def async_preview_palette(
         self,
         zone_id: str,
@@ -124,19 +137,11 @@ class PreviewRunner:
         async with manager._locks[zone_id]:  # noqa: SLF001
             if manager.is_closed:
                 return
-            if (zone := manager.zones.get(zone_id)) is None:
-                raise HomeAssistantError(f"Unknown zone {zone_id}")
-            lamps = manager.zone_lamps(zone)
-            first_preview = self._capture_snapshot(zone, owner)
-            manager.async_clear_zone(zone_id, context)
-            manager._fade_poller.stop_zone(zone_id)  # noqa: SLF001
-            manager._fade_poller.stop_lamps(lamp.ieee for lamp in lamps)  # noqa: SLF001
-            manager._clear_lamp_scenes(lamp.ieee for lamp in lamps)  # noqa: SLF001
-            if first_preview:
-                try:
-                    await manager._async_stop_tracked_effect_lamps(zone_id, lamps)  # noqa: SLF001
-                except TransportError as err:
-                    raise _send_failed(err) from err
+            zone, lamps, _ = self._prepare_preview(zone_id, owner, context)
+            try:
+                await manager._async_stop_tracked_effect_lamps(zone_id, lamps)  # noqa: SLF001
+            except TransportError as err:
+                raise send_failed(err) from err
             preview_palette = Palette(
                 palette_id="_preview",
                 name="Preview",
@@ -186,16 +191,8 @@ class PreviewRunner:
         async with manager._locks[zone_id]:  # noqa: SLF001
             if manager.is_closed:
                 return
-            if (zone := manager.zones.get(zone_id)) is None:
-                raise HomeAssistantError(f"Unknown zone {zone_id}")
-            lamps = manager.zone_lamps(zone)
-            first_preview = self._capture_snapshot(zone, owner)
-            manager.async_clear_zone(zone_id, context)
-            manager._fade_poller.stop_zone(zone_id)  # noqa: SLF001
-            manager._fade_poller.stop_lamps(lamp.ieee for lamp in lamps)  # noqa: SLF001
-            manager._clear_lamp_scenes(lamp.ieee for lamp in lamps)  # noqa: SLF001
+            zone, lamps, first_preview = self._prepare_preview(zone_id, owner, context)
             preview_context = Context() if context is None else context
-            manager._tracker.begin_activation(zone_id, preview_context.id)  # noqa: SLF001
             try:
                 if first_preview:
                     await manager._async_stop_tracked_effect_lamps(zone_id, lamps)  # noqa: SLF001
@@ -212,9 +209,7 @@ class PreviewRunner:
                 if not manager.is_closed:
                     manager._notify_playback_updated()  # noqa: SLF001
             except TransportError as err:
-                raise _send_failed(err) from err
-            finally:
-                manager._tracker.end_activation(zone_id, preview_context.id)  # noqa: SLF001
+                raise send_failed(err) from err
 
     async def async_end_preview(
         self,
@@ -244,16 +239,18 @@ class PreviewRunner:
                 return
             try:
                 lamps = manager.zone_lamps(zone)
-            except HomeAssistantError:
-                lamps = []
+            except HomeAssistantError as err:
+                _LOGGER.warning(
+                    "Could not resolve lamps for zone %s after preview: %s", zone.zone_id, err
+                )
+                return
             try:
                 await manager._async_stop_tracked_effect_lamps(zone_id, lamps)  # noqa: SLF001
             except TransportError as err:
-                # the lamps stay tracked, so the next start stops the effect again
                 _LOGGER.warning(
                     "Could not stop the effect on zone %s after preview: %s", zone_id, err
                 )
-            await self._async_restore_lamp_states(zone, snapshot.lamp_states, context)
+            await self._async_restore_lamp_states(lamps, snapshot.lamp_states, context)
 
     async def _async_restore_preview_scene(
         self,
@@ -291,19 +288,12 @@ class PreviewRunner:
 
     async def _async_restore_lamp_states(
         self,
-        zone: ZoneConfig,
+        lamps: Sequence[Lamp],
         lamp_states: Mapping[str, LampState],
         context: Context | None,
     ) -> None:
-        """Best-effort restore captured per-lamp states on `zone`."""
+        """Best-effort restore captured per-lamp states on `lamps`."""
         manager = self._manager
-        try:
-            lamps = manager.zone_lamps(zone)
-        except HomeAssistantError as err:
-            _LOGGER.warning(
-                "Could not resolve lamps for zone %s after preview: %s", zone.zone_id, err
-            )
-            return
         await asyncio.gather(
             *(
                 manager._async_set_lamp(  # noqa: SLF001

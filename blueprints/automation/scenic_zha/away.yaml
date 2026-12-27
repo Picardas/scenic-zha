@@ -157,9 +157,20 @@ variables:
   away_min_minutes: !input away_min_minutes
   away_max_minutes: !input away_max_minutes
   sunset_offset: !input sunset_offset
+  offset_sec: >-
+    {%- if sunset_offset is mapping -%}
+      {{ (sunset_offset.get('days', 0) | float(0)) * 86400
+        + (sunset_offset.get('hours', 0) | float(0)) * 3600
+        + (sunset_offset.get('minutes', 0) | float(0)) * 60
+        + (sunset_offset.get('seconds', 0) | float(0))
+        + (sunset_offset.get('milliseconds', 0) | float(0)) / 1000 }}
+    {%- else -%}
+      {%- set offset_td = as_timedelta(sunset_offset | string) or timedelta(0) -%}
+      {{ offset_td.days * 86400 + offset_td.seconds + offset_td.microseconds / 1000000 }}
+    {%- endif -%}
   stop_time: !input stop_time
   stop_time_helper: !input stop_time_helper
-  auto_slug: "{{ (this.attributes.friendly_name | default(this.object_id, true) | slugify) or 'scenic_zha' }}"
+  auto_slug: "{{ ((this.attributes.friendly_name | default(this.object_id, true) | slugify)[:56] | regex_replace('_+$', '')) or 'scenic_zha' }}"
   start_event_raw: !input start_event
   start_event_name: >-
     {{ '' if start_event_raw in ['', 'off', false, none] else (auto_slug ~ '_started' if start_event_raw == 'auto' else (start_event_raw | string | trim)) }}
@@ -174,11 +185,11 @@ conditions:
 actions:
   - variables:
       away_zones_list: >-
-        {{ [away_zones_input] if away_zones_input is string else (away_zones_input or []) }}
+        {{ ([away_zones_input] if away_zones_input else []) if away_zones_input is string else (away_zones_input or []) }}
       req_scene: "{{ (away_scene or '') | string | trim }}"
       trig_id: "{{ trigger.id if trigger is defined and trigger.id is defined else 'manual' }}"
-      low_m: "{{ [away_min_minutes | int(20), away_max_minutes | int(60)] | min }}"
-      high_m: "{{ [away_min_minutes | int(20), away_max_minutes | int(60)] | max }}"
+      low_m: "{{ [[away_min_minutes | int(20), away_max_minutes | int(60)] | min, 1] | max }}"
+      high_m: "{{ [[away_min_minutes | int(20), away_max_minutes | int(60)] | max, 1] | max }}"
   - variables:
       reason: >-
         {%- if trig_id == 'away_delay' -%}
@@ -221,6 +232,10 @@ actions:
         then:
           - stop: Someone returned before away delay elapsed
   - variables:
+      # Sun's next_setting is an absolute instant; −86400 s is DST-safe (wall-clock −1 day would be
+      # ±1 h wrong on clock-change eves). Error = daily sunset drift (≈2 min at 51°N, ≤5 min below
+      # ~70°N near equinox). A 5 s buffer covers trigger/state jitter against today's sunset; 300 s
+      # covers lengthening-day drift when estimating from tomorrow's sunset.
       in_evening_window: &evening_window >-
         {%- set now_dt = now() -%}
         {%- set next_set = state_attr('sun.sun', 'next_setting') -%}
@@ -240,23 +255,10 @@ actions:
             {%- set bed_hhmm = '%02d:%02d' | format(bhh, bmm) -%}
             {%- set next_set_dt = as_datetime(next_set) -%}
             {%- set set_local = next_set_dt | as_local -%}
-            {#- next_setting is an absolute instant; −86400 s is DST-safe (wall-clock −1 day would be ±1 h wrong
-                on clock-change eves). Error = daily sunset drift (≈2 min at 51°N, ≤5 min below ~70°N near equinox). -#}
             {%- set today_sunset_ts = as_timestamp(next_set_dt)
               if set_local.date() == now_dt.date()
               else (as_timestamp(next_set_dt) - 86400) -%}
-            {%- if sunset_offset is mapping -%}
-              {%- set offset_sec = (sunset_offset.get('days', 0) | float(0)) * 86400
-                + (sunset_offset.get('hours', 0) | float(0)) * 3600
-                + (sunset_offset.get('minutes', 0) | float(0)) * 60
-                + (sunset_offset.get('seconds', 0) | float(0))
-                + (sunset_offset.get('milliseconds', 0) | float(0)) / 1000 -%}
-            {%- else -%}
-              {%- set offset_td = as_timedelta(sunset_offset | string) or timedelta(0) -%}
-              {%- set offset_sec = offset_td.days * 86400 + offset_td.seconds + offset_td.microseconds / 1000000 -%}
-            {%- endif -%}
-            {#- 5 s covers trigger/state jitter against today's sunset; 300 s covers lengthening-day drift when estimating from tomorrow's sunset. -#}
-            {%- set start_ts = today_sunset_ts + offset_sec - (5 if set_local.date() == now_dt.date() else 300) -%}
+            {%- set start_ts = today_sunset_ts + (offset_sec | float(0)) - (5 if set_local.date() == now_dt.date() else 300) -%}
             {%- set bed_ts = as_timestamp(today_at(bed_hhmm)) -%}
             {%- set now_ts = as_timestamp(now_dt) -%}
             {%- if bhh < 5 -%}
@@ -407,17 +409,7 @@ actions:
                             {%- set today_sunset_ts = as_timestamp(next_set_dt)
                               if set_local.date() == now_dt.date()
                               else (as_timestamp(next_set_dt) - 86400) -%}
-                            {%- if sunset_offset is mapping -%}
-                              {%- set offset_sec = (sunset_offset.get('days', 0) | float(0)) * 86400
-                                + (sunset_offset.get('hours', 0) | float(0)) * 3600
-                                + (sunset_offset.get('minutes', 0) | float(0)) * 60
-                                + (sunset_offset.get('seconds', 0) | float(0))
-                                + (sunset_offset.get('milliseconds', 0) | float(0)) / 1000 -%}
-                            {%- else -%}
-                              {%- set offset_td = as_timedelta(sunset_offset | string) or timedelta(0) -%}
-                              {%- set offset_sec = offset_td.days * 86400 + offset_td.seconds + offset_td.microseconds / 1000000 -%}
-                            {%- endif -%}
-                            {%- set start_ts = today_sunset_ts + offset_sec - (5 if set_local.date() == now_dt.date() else 300) -%}
+                            {%- set start_ts = today_sunset_ts + (offset_sec | float(0)) - (5 if set_local.date() == now_dt.date() else 300) -%}
                             {%- set bed_ts = as_timestamp(today_at(bed_hhmm)) -%}
                             {%- set now_ts = as_timestamp(now_dt) -%}
                             {%- if bhh < 5 -%}

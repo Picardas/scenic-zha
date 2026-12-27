@@ -7,7 +7,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Sequence
 from datetime import date, datetime, timedelta, tzinfo
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from homeassistant.const import (
     ATTR_RESTORED,
@@ -38,7 +38,6 @@ from homeassistant.util import dt as dt_util
 from .const import DOMAIN, SIGNAL_SMART_SCENE_SLOT
 from .engine import ActivationOutcome
 from .models import (
-    ActivationSource,
     Lamp,
     SceneKind,
     SmartSceneSchedule,
@@ -56,17 +55,17 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 # closed union of scene kinds a smart scene slot may target
-ALLOWED_SMART_SLOT_KINDS = frozenset({SceneKind.STANDARD, SceneKind.PALETTE})
+ALLOWED_SMART_SLOT_KINDS: Final = frozenset({SceneKind.STANDARD, SceneKind.PALETTE})
 
 # single-lamp power-recovery tuning during an active smart scene
-CATCHUP_TRANSITION_SECONDS = 1.0
-CATCHUP_DEBOUNCE_SECONDS = 10.0
-CATCHUP_SUPPRESS_SECONDS = 5.0
-CATCHUP_RETRY_DELAY = 3.0
+CATCHUP_TRANSITION_SECONDS: Final = 1.0
+CATCHUP_DEBOUNCE_SECONDS: Final = 10.0
+CATCHUP_SUPPRESS_SECONDS: Final = 5.0
+CATCHUP_RETRY_DELAY: Final = 3.0
 # delay before a scheduled slot change that failed is tried once more
-SLOT_RETRY_DELAY = 30.0
+SLOT_RETRY_DELAY: Final = 30.0
 # max cached local-day sunrise/sunset lookups
-_SOLAR_CACHE_MAX_SIZE = 16
+_SOLAR_CACHE_MAX_SIZE: Final = 16
 
 
 class SmartSceneRunner:
@@ -90,6 +89,7 @@ class SmartSceneRunner:
         self._tick_tasks: set[asyncio.Task[None]] = set()
         self._recovery_debounce: dict[tuple[str, str], datetime] = {}
         self._generations: dict[str, int] = {}
+        self._lamp_generations: dict[str, int] = {}
         self._recovery_generations: dict[str, int] = {}
         self._stop_epoch = 0
         self._solar_cache: OrderedDict[
@@ -173,7 +173,6 @@ class SmartSceneRunner:
             transition=transition,
             dynamic=False,
             context=context,
-            source=ActivationSource.SMART,
             owner_key=smart_key,
             owner_kind=SceneKind.SMART,
             emit_activated=emit_activated,
@@ -310,6 +309,7 @@ class SmartSceneRunner:
         self._tick_tasks.clear()
         self._recovery_debounce.clear()
         self._generations.clear()
+        self._lamp_generations.clear()
         self._recovery_generations.clear()
 
     @callback
@@ -624,6 +624,13 @@ class SmartSceneRunner:
         )
 
     @callback
+    def _bump_lamp_generation(self, ieee: str) -> int:
+        """Advance and return the per-lamp callback generation token."""
+        generation = self._lamp_generations.get(ieee, 0) + 1
+        self._lamp_generations[ieee] = generation
+        return generation
+
+    @callback
     def start_lamp(
         self, zone: ZoneConfig, smart_key: str, ieee: str, now: datetime | None = None
     ) -> None:
@@ -641,17 +648,25 @@ class SmartSceneRunner:
         if (fire_utc := window.next_fire_utc) is None:
             return
         epoch = self._stop_epoch
+        generation = self._bump_lamp_generation(ieee)
         transition = window.transition
 
         @callback
         def _on_lamp_boundary(_now: datetime) -> None:
+            if self._stop_epoch != epoch or self._lamp_generations.get(ieee) != generation:
+                return
             self._unsub_lamp_timers.pop(ieee, None)
-            if self._stop_epoch == epoch:
-                self._spawn_tick_task(
-                    self._async_handle_lamp_tick(
-                        zone.zone_id, smart_key, ieee, fire_utc, transition=transition, epoch=epoch
-                    )
+            self._spawn_tick_task(
+                self._async_handle_lamp_tick(
+                    zone.zone_id,
+                    smart_key,
+                    ieee,
+                    fire_utc,
+                    transition=transition,
+                    epoch=epoch,
+                    generation=generation,
                 )
+            )
 
         self._unsub_lamp_timers[ieee] = async_track_point_in_utc_time(
             self._hass, _on_lamp_boundary, fire_utc
@@ -660,6 +675,7 @@ class SmartSceneRunner:
     @callback
     def stop_lamp(self, ieee: str) -> None:
         """Cancel the slot boundary timer of lamp `ieee`."""
+        self._bump_lamp_generation(ieee)
         if (unsub := self._unsub_lamp_timers.pop(ieee, None)) is not None:
             unsub()
 
@@ -672,12 +688,18 @@ class SmartSceneRunner:
         *,
         transition: float = CATCHUP_TRANSITION_SECONDS,
         epoch: int | None = None,
+        generation: int | None = None,
     ) -> None:
         """Move one lamp to its new slot under the zone lock and arm the following boundary."""
         manager = self._manager
         tick_epoch = self._stop_epoch if epoch is None else epoch
+        tick_generation = self._lamp_generations.get(ieee) if generation is None else generation
         async with manager._locks[zone_id]:  # noqa: SLF001
-            if self._stop_epoch != tick_epoch or manager.is_closed:
+            if (
+                self._stop_epoch != tick_epoch
+                or self._lamp_generations.get(ieee) != tick_generation
+                or manager.is_closed
+            ):
                 return
             own = manager.lamp_scenes.get(ieee)
             if (
@@ -707,6 +729,7 @@ class SmartSceneRunner:
             finally:
                 if (
                     self._stop_epoch == tick_epoch
+                    and self._lamp_generations.get(ieee) == tick_generation
                     and not manager.is_closed
                     and manager.lamp_scenes.get(ieee) == own
                 ):

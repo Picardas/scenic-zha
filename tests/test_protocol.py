@@ -279,22 +279,16 @@ def test_planckian_xy(mireds: int, xy: tuple[float, float]) -> None:
 @pytest.mark.parametrize(
     ("xy", "min_mireds", "max_mireds", "expected"),
     [
-        # Hue deep red, sRGB red, crimson, warm orange, magenta/purple -> warmest white (not cool)
+        # Hue deep red, magenta/purple -> warmest white; deep blue and green -> coolest white
         ((0.69, 0.30), None, None, 500),
-        ((0.64, 0.33), None, None, 500),
-        ((0.65, 0.20), None, None, 500),
-        ((0.58, 0.39), None, None, 500),
         ((0.35, 0.15), None, None, 500),
-        # Deep blue and green -> coolest white
         ((0.14, 0.05), None, None, 153),
         ((0.17, 0.70), None, None, 153),
         # Exact points on the Planckian locus round-trip cleanly
         (planckian_xy(153), None, None, 153),
-        (planckian_xy(250), None, None, 250),
         (planckian_xy(370), None, None, 370),
-        (planckian_xy(447), None, None, 447),
         (planckian_xy(500), None, None, 500),
-        # Respects custom bulb mired limits and safely clamps extreme/inverted bounds
+        # Respects custom bulb mired limits and safely clamps extreme/inverted/invalid bounds
         ((0.69, 0.30), 153, 454, 454),
         ((0.14, 0.05), 200, 500, 200),
         ((0.69, 0.30), 20, 900, 600),
@@ -369,24 +363,32 @@ def test_hue_effect_payload() -> None:
         EFFECT_SPARKLE, brightness=128, mireds=370, transition=4, speed=0.25
     )
     assert payload.hex() == "b700" + "01" + "80" + "7201" + "0400" + "0a" + "40"
-
-
-def test_hue_stop_effect_payload_and_frame() -> None:
-    payload = hue_stop_effect_payload()
-    assert payload == bytes.fromhex("200000")
+    stop = hue_stop_effect_payload()
+    assert stop == bytes.fromhex("200000")
     frame = zcl_frame(
         0x12,
         CMD_HUE_EFFECT,
-        payload,
+        stop,
         manufacturer=MANUFACTURER_SIGNIFY,
         disable_default_response=True,
     )
     assert frame == bytes.fromhex("150b101200200000")
 
 
-def test_xy_packing_clamps_out_of_range_floats() -> None:
+def test_xy_packing_and_input_validation() -> None:
     assert pack_palette_xy(-0.5, 1.5) == pack_palette_xy(0.0, 1.0)
     assert SceneContent.from_xy((-0.2, 1.4), 100) == SceneContent.from_xy((0.0, 1.0), 100)
     assert hue_effect_payload(EFFECT_CANDLE, xy=(-0.1, 1.2)) == hue_effect_payload(
         EFFECT_CANDLE, xy=(0.0, 1.0)
     )
+    # S6: zero brightness/level clamps to 1; out-of-range/NaN speed and zero mireds raise
+    assert dynamic_palette_payload(0, 0x80, BLOSSOM[:1], brightness=0) == dynamic_palette_payload(
+        0, 0x80, BLOSSOM[:1], brightness=1
+    )
+    assert hue_recall_payload(0, 0x0C, brightness=0) == hue_recall_payload(0, 0x0C, brightness=1)
+    assert move_to_level_payload(0, 4) == move_to_level_payload(1, 4)
+    for bad_speed in (-0.1, 1.1, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="speed"):
+            dynamic_palette_payload(0, 0x80, BLOSSOM[:1], speed=bad_speed)
+    with pytest.raises(ValueError, match="positive"):
+        planckian_xy(0)

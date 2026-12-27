@@ -8,13 +8,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
     # a hung test ends the run here instead of at GitHub's 6-hour limit
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: JS syntax
         run: |
           node --check custom_components/scenic_zha/frontend/scenic-zha.js
@@ -34,7 +38,7 @@ jobs:
           '
       - name: JS tests
         run: node tests/js/test_frontend.js
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           python-version: "3.14"
       - name: Install

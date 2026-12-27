@@ -1,9 +1,9 @@
 blueprint:
   name: "Scenic-ZHA: Dimmer Switch"
   description: >-
-    Press On to step through a room's scenes (or up to 10 chosen scenes from your rooms'
-    Scenic-ZHA scenes); hold On to go back to the first. Bind the dimmer to the room's ZHA group
-    for Off and dimming.
+    Press the Scene cycle button (On by default, or the Off / Hue button on a bound RWL022) to step
+    through a room's scenes (or up to 10 chosen scenes from your rooms' Scenic-ZHA scenes); hold it
+    to go back to the first. Bind the dimmer to the room's ZHA group for Off and dimming.
   domain: automation
   source_url: https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/dimmer_switch.yaml
   homeassistant:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from homeassistant.config_entries import (
     ConfigEntry,
@@ -53,13 +53,13 @@ from .zigbee import async_color_temperature_lights, async_zha_ready
 if TYPE_CHECKING:
     from .manager import ScenicZhaManager
 
-CONF_LIGHT = "light"
-CONF_LIGHTS = "lights"
-CONF_ROOM = "room"
-CONF_SCENES = "scenes"
-CONF_WARMEST_WHITE = "warmest_white"
+CONF_LIGHT: Final = "light"
+CONF_LIGHTS: Final = "lights"
+CONF_ROOM: Final = "room"
+CONF_SCENES: Final = "scenes"
+CONF_WARMEST_WHITE: Final = "warmest_white"
 
-MIN_CLUSTER_LIGHTS = 2
+MIN_CLUSTER_LIGHTS: Final = 2
 
 
 class ScenicZhaConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -99,7 +99,12 @@ def _warmest_white_bounds(lamp: Lamp) -> tuple[int, int] | None:
 
 
 class ScenicZhaOptionsFlow(OptionsFlow):
-    """Edit default scenes, matched lights, light corrections and add the dashboard."""
+    """
+    Configure Scenic-ZHA options and maintenance actions.
+
+    Covers default scenes, global built-in override resets, matched lights, light corrections,
+    Home Assistant UI options, and adding the dashboard.
+    """
 
     def __init__(self) -> None:
         """Initialize the flow."""
@@ -339,8 +344,9 @@ class ScenicZhaOptionsFlow(OptionsFlow):
         ieee_by_entity = {lamp.entity_id: lamp.ieee for lamp in lamps}
         errors: dict[str, str] = {}
         if user_input is not None:
-            chosen = [ieee_by_entity[e] for e in user_input[CONF_LIGHTS] if e in ieee_by_entity]
-            if len(chosen) != len(user_input[CONF_LIGHTS]):
+            raw_lights = list(dict.fromkeys(user_input[CONF_LIGHTS]))
+            chosen = [ieee_by_entity[e] for e in raw_lights if e in ieee_by_entity]
+            if len(chosen) != len(raw_lights):
                 errors[CONF_LIGHTS] = "invalid_light"
             elif 0 < len(chosen) < MIN_CLUSTER_LIGHTS:
                 errors[CONF_LIGHTS] = "cluster_too_small"
@@ -424,8 +430,8 @@ class ScenicZhaOptionsFlow(OptionsFlow):
             else:
                 errors[CONF_WARMEST_WHITE] = "invalid_warmest_white"
             if not errors:
-                self._update_options(**{CONF_CORRECTIONS: corrections})
-                return self.async_create_entry(title="", data=dict(self.config_entry.options))
+                options = {**self.config_entry.options, CONF_CORRECTIONS: corrections}
+                return self.async_create_entry(title="", data=options)
         schema = probatio.Schema(
             {
                 probatio.Optional(CONF_WARMEST_WHITE): NumberSelector(

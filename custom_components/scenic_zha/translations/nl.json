@@ -30,7 +30,7 @@
           "edit_default_scenes": "Standaardscènes bewerken",
           "reset_room": "Een kamer herstellen",
           "reset_default_scenes": "Herstellen naar app-standaarden",
-          "reset_builtin_overrides": "Overschrijvingen van standaardscènes herstellen",
+          "reset_builtin_overrides": "Overschrijvingen van ingebouwde scènes herstellen",
           "init": "Terug"
         }
       },
@@ -63,10 +63,10 @@
         }
       },
       "reset_builtin_overrides": {
-        "title": "Overschrijvingen van standaardscènes herstellen",
-        "description": "Selecteer de algemene overschrijvingen van standaardscènes die je wilt terugzetten naar de ingebouwde waarden. Kamers met een eigen overschrijving behouden deze.",
+        "title": "Overschrijvingen van ingebouwde scènes herstellen",
+        "description": "Selecteer de algemene overschrijvingen van ingebouwde scènes die je wilt terugzetten naar de ingebouwde waarden. Kamers met een eigen overschrijving behouden deze.",
         "data": {
-          "scenes": "Overschrijvingen van standaardscènes"
+          "scenes": "Overschrijvingen van ingebouwde scènes"
         }
       },
       "matched_lights": {
@@ -102,13 +102,13 @@
         "data": {
           "recolour_light_cards": "Home Assistant-lichtkaarten herkleuren",
           "redirect_overview_lights": "Verlichting op Overzicht openen in Scenic-ZHA",
-          "automations_label": "Label voor automatiseringen",
+          "automations_label": "Dashboardlabel",
           "scene_images_path": "Map met scèneafbeeldingen"
         },
         "data_description": {
           "recolour_light_cards": "Toon de kleuren van Scenic-ZHA op Home Assistant-tegelkaarten en helderheidsschuifregelaars.",
           "redirect_overview_lights": "Open het Scenic-ZHA-verlichtingsdashboard wanneer je op het standaard Verlichting-overzicht tikt.",
-          "automations_label": "Toon automatiseringen en scripts met dit Home Assistant-label op het Verlichtingsdashboard. Laat leeg om ze te verbergen.",
+          "automations_label": "Toon automatiseringen, scripts en losse slimme stekkers met dit Home Assistant-label op het Verlichtingsdashboard. Laat leeg om ze te verbergen.",
           "scene_images_path": "Submap onder /config/www met afbeeldingen met de scènesleutel als bestandsnaam (.webp, .avif, .jpg, .jpeg, .png) die het ronde medaillon van elke scène vullen (de actieve gloed blijft gegenereerd). Laat leeg voor gegenereerde tegels."
         }
       },

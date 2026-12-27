@@ -7,10 +7,11 @@ Scenic-ZHA stores scenes directly in your Zigbee lamps:
 - **Single command per recall:** Starting a scene sends one Zigbee group command to the room so every lamp changes together. (First start, edited scenes, and lamps that cannot store scenes take extra commands.)
 - **On-lamp animation:** Dynamic scenes animate on Hue colour lamps without ongoing Zigbee traffic from Home Assistant.
 - **Regular entities:** Each scene is a standard `scene.*` entity usable in dashboards, automations, and voice assistants.
+- **First start on other brands:** Non-Hue lights switch to a scene without a transition the first time it starts.
 
 ## Actions
 
-Every scene works with `scene.turn_on`. Hue effects run at the room's saved speed, or `0.5` (built-in colour presets are separate scenes).
+Every scene works with `scene.turn_on`. Hue effects resolve speed from the room's override, falling back to the global **All rooms** override (for built-in effects) and then the custom scene's saved speed or default `0.5`. Built-in colour presets are separate scenes.
 
 ### `scenic_zha.activate`
 
@@ -31,7 +32,7 @@ data:
 
 ### `scenic_zha.activate_scene`
 
-Start any library or room scene by name on a room's `select` entity, even if it is not added to that room:
+Start any library or room scene by name on a room's `select` entity, even if it is not added to that room. It accepts the same optional override fields as `scenic_zha.activate` (`speed`, `brightness`, `brightness_scale`, `transition`, `dynamic`, `color_preset`):
 
 ```yaml
 action: scenic_zha.activate_scene
@@ -70,7 +71,3 @@ data:
 ```
 
 Remotes bound directly to a lamp or group act without Home Assistant; scenes recalled directly by a remote are not known to Scenic-ZHA.
-
-## Good to know
-
-- Lights of other brands switch to a scene without a transition the first time it starts.

@@ -213,36 +213,16 @@ def _clamp_solar_start(
     next_day_first: datetime | None,
 ) -> datetime:
     """Clamp a solar slot's UTC start against its surrounding fixed boundaries."""
-    lower = _nearest_preceding(fixed_utc, index)
-    if lower is None:
-        lower = prev_day_last
-    upper = _nearest_following(fixed_utc, index)
-    if upper is None:
-        upper = next_day_first
+    prev_idx = max((i for i in fixed_utc if i < index), default=None)
+    lower = prev_day_last if prev_idx is None else fixed_utc[prev_idx]
+    next_idx = min((i for i in fixed_utc if i > index), default=None)
+    upper = next_day_first if next_idx is None else fixed_utc[next_idx]
     if lower is None or upper is None or lower <= upper:
         if lower is not None and start_utc < lower:
             start_utc = lower
         if upper is not None and start_utc > upper:
             start_utc = upper
     return start_utc
-
-
-def _nearest_preceding(fixed_utc: dict[int, datetime], index: int) -> datetime | None:
-    """Return the UTC start time of the nearest fixed slot before `index`."""
-    for candidate in range(index - 1, -1, -1):
-        if candidate in fixed_utc:
-            return fixed_utc[candidate]
-    return None
-
-
-def _nearest_following(fixed_utc: dict[int, datetime], index: int) -> datetime | None:
-    """Return the UTC start time of the nearest fixed slot after `index`."""
-    if not fixed_utc:
-        return None
-    for candidate in range(index + 1, max(fixed_utc) + 1):
-        if candidate in fixed_utc:
-            return fixed_utc[candidate]
-    return None
 
 
 def _resolve_local_time(day: date, hour: int, minute: int, tz: tzinfo) -> datetime:

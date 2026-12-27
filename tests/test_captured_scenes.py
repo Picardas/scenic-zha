@@ -1,6 +1,5 @@
 """Saved scenes: the current state of a zone's lamps, captured in the options and recalled."""
 
-import struct
 from typing import Any
 
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN
@@ -24,14 +23,12 @@ from custom_components.scenic_zha.protocol import (
     add_static_scene_payload,
     hue_recall_payload,
     move_to_level_payload,
-    planckian_xy,
     recall_scene_payload,
     remove_scene_payload,
     store_scene_payload,
 )
 
-from .common import SELECT, FakeTransport, lamp
-from .conftest import GROUP, ZONE_ID
+from .common import GROUP, SELECT, ZONE_ID, FakeTransport, lamp
 
 HUE_COLOR = lamp(1)
 HUE_AMBIANCE = lamp(2, LampKind.COLOR_TEMP)
@@ -156,15 +153,6 @@ async def test_first_activation_stores_the_scene_then_recalls_it(
         (OTHER.ieee, CMD_ENHANCED_ADD_SCENE, add_empty_scene_payload(GROUP, 0x20, 4)),
         (OTHER.ieee, CMD_STORE_SCENE, store_scene_payload(GROUP, 0x20)),
     ]
-    payloads = {ieee: payload for ieee, _, payload in transport.requests}
-    # the colour lamp stores its xy, the white ambiance lamp its colour temperature with the
-    # point on the Planckian locus
-    assert payloads[HUE_COLOR.ieee][-7:] == struct.pack("<HBHH", 0x0300, 4, 32768, 26214)
-    x, y = planckian_xy(447)
-    assert struct.unpack("<HH", payloads[HUE_AMBIANCE.ieee][-13:-9]) == (
-        round(x * 65536),
-        round(y * 65536),
-    )
     # the GLEDOPTO controller is set to its state and stores it, the relay is switched on
     assert [call.data for call in calls] == [
         {
@@ -236,7 +224,7 @@ async def test_replaced_state_keeps_the_scene_id(
 
     hass.states.async_set(HUE_COLOR.entity_id, "on", {**STATES[HUE_COLOR][1], "brightness": 50})
     hass.states.async_set(HUE_WHITE.entity_id, "unavailable")
-    await _edit(hass, loaded, "Evening", {"name": "Evening", "replace": True})
+    await _edit(hass, loaded, "Evening")
 
     (scene,) = loaded.options[CONF_ZONES][0]["captured_scenes"]
     assert scene["scene_id"] == 0x20
@@ -257,22 +245,6 @@ async def test_replaced_state_keeps_the_scene_id(
     assert [call.data["entity_id"] for call in calls] == [OTHER.entity_id, RELAY.entity_id]
 
 
-async def test_rename_keeps_the_entity(
-    hass: HomeAssistant, loaded: MockConfigEntry, entity_registry: er.EntityRegistry
-) -> None:
-    await _capture(hass, loaded, "Evening")
-    unique_id = entity_registry.async_get(SCENE).unique_id
-    lamps = loaded.options[CONF_ZONES][0]["captured_scenes"][0]["lamps"]
-
-    await _edit(hass, loaded, "Evening", {"name": "Night"})
-
-    (scene,) = loaded.options[CONF_ZONES][0]["captured_scenes"]
-    assert (scene["name"], scene["lamps"]) == ("Night", lamps)
-    assert entity_registry.async_get(SCENE).unique_id == unique_id
-    assert hass.states.get(SCENE).name == "Zone group Night"
-    assert "Night" in hass.states.get(SELECT).attributes["options"]
-
-
 async def test_delete_removes_the_scene_from_the_lamps(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
@@ -284,7 +256,7 @@ async def test_delete_removes_the_scene_from_the_lamps(
     transport.requests.clear()
 
     transport.answers[HUE_WHITE.ieee] = [None]  # misses the removal
-    await _edit(hass, loaded, "Evening", {"name": "Evening", "delete": True})
+    await _edit(hass, loaded, "Evening", delete=True)
 
     assert loaded.options[CONF_ZONES][0]["captured_scenes"] == []
     assert entity_registry.async_get(SCENE) is None
@@ -320,7 +292,7 @@ async def test_saved_scenes_get_the_lowest_free_id(
 ) -> None:
     for name in ("One", "Two", "Three"):
         await _capture(hass, loaded, name)
-    await _edit(hass, loaded, "Two", {"name": "Two", "delete": True})
+    await _edit(hass, loaded, "Two", delete=True)
     await _capture(hass, loaded, "Four")
 
     scenes = loaded.options[CONF_ZONES][0]["captured_scenes"]
@@ -341,17 +313,16 @@ async def _capture(hass: HomeAssistant, entry: MockConfigEntry, name: str) -> No
 
 
 async def _edit(
-    hass: HomeAssistant, entry: MockConfigEntry, name: str, user_input: dict[str, Any]
+    hass: HomeAssistant, entry: MockConfigEntry, name: str, *, delete: bool = False
 ) -> None:
-    """Rename, replace the state of, or delete a saved scene of the zone."""
+    """Replace the state of or delete a saved scene of the zone."""
     manager = entry.runtime_data
     zone = manager.zones[ZONE_ID]
     existing = next(scene for scene in zone.captured_scenes if scene.name == name)
-    if user_input.get("delete"):
+    if delete:
         await manager.async_delete_captured_scene(ZONE_ID, existing.key)
     else:
-        replace = user_input.get("replace", False)
-        scene = manager.build_captured_scene(zone, existing, user_input["name"], replace=replace)
+        scene = manager.build_captured_scene(zone, existing, name, replace=True)
         assert scene is not None
-        manager.async_save_captured_scene(ZONE_ID, scene, is_new=False, replaced=replace)
+        manager.async_save_captured_scene(ZONE_ID, scene, is_new=False, replaced=True)
     await hass.async_block_till_done()

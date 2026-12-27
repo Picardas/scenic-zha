@@ -55,24 +55,34 @@ from custom_components.scenic_zha.select import (
 )
 
 from .common import (
+    GROUP,
     GROUP_TWO,
     INTEGRATION,
     SELECT,
+    ZONE_ID,
     ZONE_TWO_ID,
     FakeTransport,
     palette,
     setup_two_zones,
 )
-from .conftest import GROUP, ZONE_ID
 
 GROUP_LIGHT = "light.zone_group"
+
+
+async def _activate_scene(
+    hass: HomeAssistant, scene: str, entity_id: str = SELECT, **extra: object
+) -> None:
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_ACTIVATE_SCENE,
+        {ATTR_ENTITY_ID: entity_id, ATTR_SCENE: scene, **extra},
+        blocking=True,
+    )
 
 
 async def test_select_exposes_light_scene_key_and_scene_entities(
     hass: HomeAssistant, loaded: MockConfigEntry
 ) -> None:
-    """Select exposes light_entity_id, scene_entities, and language-independent scene_key."""
-
     assert ATTR_SCENE_ENTITIES in ZoneSceneSelect._unrecorded_attributes
     assert ATTR_SCENE_ENTITIES_BY_NAME in ZoneSceneSelect._unrecorded_attributes
 
@@ -129,7 +139,6 @@ async def test_select_exposes_light_scene_key_and_scene_entities(
 async def test_scene_key_stays_canonical_under_non_english_locale(
     hass: HomeAssistant, loaded: MockConfigEntry
 ) -> None:
-    """scene_key exposes the canonical key even when the select option is translated."""
     hass.config.language = "nl"
     assert await hass.config_entries.async_reload(loaded.entry_id)
     await hass.async_block_till_done()
@@ -165,7 +174,6 @@ async def test_scene_registry_rename_and_new_scene_sync(
     loaded: MockConfigEntry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Renaming, adding, or removing scene entities keeps scene_entities in sync."""
     # Renaming an existing scene entity updates scene_entities immediately.
     entity_registry.async_update_entity(
         "scene.zone_group_relax", new_entity_id="scene.living_room_cozy"
@@ -204,7 +212,6 @@ async def test_light_entity_rename_and_removal_updates_attribute(
     make_entry: Callable[..., MockConfigEntry],
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Renaming or removing the zone's light entity updates light_entity_id."""
     light_entry = entity_registry.async_get(GROUP_LIGHT)
     assert light_entry is not None
 
@@ -254,39 +261,27 @@ async def test_unrelated_registry_updates_do_not_write_select_state(
     loaded: MockConfigEntry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Registry events for unrelated domains or other zones' scenes do not write state."""
+    cases = (
+        ("sensor", "test", "unrelated_temp", None, "sensor.unrelated_renamed"),
+        ("scene", "hue", "other_bridge_scene", "other_bridge_scene", "scene.other_bridge_renamed"),
+        (
+            "scene",
+            DOMAIN,
+            "other_zone_uid_relax",
+            "other_zone_relax",
+            "scene.other_zone_relax_renamed",
+        ),
+    )
     with patch.object(ZoneSceneSelect, "async_write_ha_state") as mock_write:
-        entity_registry.async_get_or_create("sensor", "test", "unrelated_temp")
-        await hass.async_block_till_done()
-        entity_registry.async_update_entity(
-            "sensor.test_unrelated_temp", new_entity_id="sensor.unrelated_renamed"
-        )
-        await hass.async_block_till_done()
-        entity_registry.async_remove("sensor.unrelated_renamed")
-        await hass.async_block_till_done()
-
-        # Other-integration scenes and other-zone scenic_zha scenes are ignored too.
-        other_plat = entity_registry.async_get_or_create(
-            "scene", "hue", "other_bridge_scene", suggested_object_id="other_bridge_scene"
-        )
-        await hass.async_block_till_done()
-        entity_registry.async_update_entity(
-            other_plat.entity_id, new_entity_id="scene.other_bridge_renamed"
-        )
-        await hass.async_block_till_done()
-        entity_registry.async_remove("scene.other_bridge_renamed")
-        await hass.async_block_till_done()
-
-        other_zone = entity_registry.async_get_or_create(
-            "scene", DOMAIN, "other_zone_uid_relax", suggested_object_id="other_zone_relax"
-        )
-        await hass.async_block_till_done()
-        entity_registry.async_update_entity(
-            other_zone.entity_id, new_entity_id="scene.other_zone_relax_renamed"
-        )
-        await hass.async_block_till_done()
-        entity_registry.async_remove("scene.other_zone_relax_renamed")
-        await hass.async_block_till_done()
+        for domain, platform, unique_id, object_id, renamed in cases:
+            reg_entry = entity_registry.async_get_or_create(
+                domain, platform, unique_id, suggested_object_id=object_id
+            )
+            await hass.async_block_till_done()
+            entity_registry.async_update_entity(reg_entry.entity_id, new_entity_id=renamed)
+            await hass.async_block_till_done()
+            entity_registry.async_remove(renamed)
+            await hass.async_block_till_done()
 
     mock_write.assert_not_called()
 
@@ -294,21 +289,8 @@ async def test_unrelated_registry_updates_do_not_write_select_state(
 async def test_activate_scene_service_plays_unoffered_and_offered_scenes(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    """activate_scene plays any library scene on a room even when not offered in its options."""
-
     # Unoffered built-in palette by display name with dynamic=False and brightness/transition.
-    await hass.services.async_call(
-        DOMAIN,
-        SERVICE_ACTIVATE_SCENE,
-        {
-            ATTR_ENTITY_ID: SELECT,
-            ATTR_SCENE: "Blossom",
-            "brightness": 120,
-            "transition": 2,
-            ATTR_DYNAMIC: False,
-        },
-        blocking=True,
-    )
+    await _activate_scene(hass, "Blossom", brightness=120, transition=2, **{ATTR_DYNAMIC: False})
     state = hass.states.get(SELECT)
     assert state is not None
     assert state.state == STATE_UNKNOWN
@@ -319,17 +301,7 @@ async def test_activate_scene_service_plays_unoffered_and_offered_scenes(
     ]
 
     # Unoffered Hue effect by canonical key with speed and colour preset overrides.
-    await hass.services.async_call(
-        DOMAIN,
-        SERVICE_ACTIVATE_SCENE,
-        {
-            ATTR_ENTITY_ID: SELECT,
-            ATTR_SCENE: "candle",
-            ATTR_SPEED: 0.4,
-            ATTR_COLOR_PRESET: 2,
-        },
-        blocking=True,
-    )
+    await _activate_scene(hass, "candle", **{ATTR_SPEED: 0.4, ATTR_COLOR_PRESET: 2})
     state = hass.states.get(SELECT)
     assert state is not None
     assert state.state == STATE_UNKNOWN
@@ -337,12 +309,7 @@ async def test_activate_scene_service_plays_unoffered_and_offered_scenes(
     assert state.attributes[ATTR_ACTIVE_SCENE] == "Candle"
 
     # Case-insensitive and whitespace-trimmed library name lookup.
-    await hass.services.async_call(
-        DOMAIN,
-        SERVICE_ACTIVATE_SCENE,
-        {ATTR_ENTITY_ID: SELECT, ATTR_SCENE: "  savanna sunset  "},
-        blocking=True,
-    )
+    await _activate_scene(hass, "  savanna sunset  ")
     state = hass.states.get(SELECT)
     assert state is not None
     assert state.state == STATE_UNKNOWN
@@ -350,12 +317,7 @@ async def test_activate_scene_service_plays_unoffered_and_offered_scenes(
     assert state.attributes[ATTR_ACTIVE_SCENE] == "Savanna sunset"
 
     # Offered scene updates both select state and active_scene.
-    await hass.services.async_call(
-        DOMAIN,
-        SERVICE_ACTIVATE_SCENE,
-        {ATTR_ENTITY_ID: SELECT, ATTR_SCENE: "custom:a"},
-        blocking=True,
-    )
+    await _activate_scene(hass, "custom:a")
     state = hass.states.get(SELECT)
     assert state is not None
     assert state.state == "custom:a"
@@ -363,12 +325,7 @@ async def test_activate_scene_service_plays_unoffered_and_offered_scenes(
     assert state.attributes[ATTR_ACTIVE_SCENE] == "custom:a"
 
     with pytest.raises(ServiceValidationError):
-        await hass.services.async_call(
-            DOMAIN,
-            SERVICE_ACTIVATE_SCENE,
-            {ATTR_ENTITY_ID: SELECT, ATTR_SCENE: "Missing Scene"},
-            blocking=True,
-        )
+        await _activate_scene(hass, "Missing Scene")
 
 
 async def test_activate_scene_service_locale_aliases_and_saved_scene_scoping(
@@ -376,7 +333,6 @@ async def test_activate_scene_service_locale_aliases_and_saved_scene_scoping(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """activate_scene resolves translated names, English aliases, and zone-scoped saved scenes."""
     hass.config.language = "nl"
     entry, z1, z2 = await setup_two_zones(hass, device_registry, entity_registry, FakeTransport())
     manager = entry.runtime_data
@@ -397,67 +353,39 @@ async def test_activate_scene_service_locale_aliases_and_saved_scene_scoping(
     assert zone_one_select is not None
     assert zone_two_select is not None
 
-    with (
-        patch(
-            f"{INTEGRATION}.manager.async_zone_lamps",
-            side_effect=lambda _hass, zone, **_kwargs: z1 if zone.group_id == GROUP else z2,
-        ),
+    with patch(
+        f"{INTEGRATION}.manager.async_zone_lamps",
+        side_effect=lambda _hass, zone, **_kwargs: z1 if zone.group_id == GROUP else z2,
     ):
-        await hass.services.async_call(
-            DOMAIN,
-            SERVICE_ACTIVATE_SCENE,
-            {ATTR_ENTITY_ID: zone_one_select, ATTR_SCENE: "Ontspannen"},
-            blocking=True,
-        )
+        await _activate_scene(hass, "Ontspannen", zone_one_select)
         state = hass.states.get(zone_one_select)
         assert state is not None
         assert state.attributes[ATTR_SCENE_KEY] == "relax"
         assert state.attributes[ATTR_ACTIVE_SCENE] == "Ontspannen"
 
-        await hass.services.async_call(
-            DOMAIN,
-            SERVICE_ACTIVATE_SCENE,
-            {ATTR_ENTITY_ID: zone_one_select, ATTR_SCENE: "Natural light"},
-            blocking=True,
-        )
+        await _activate_scene(hass, "Natural light", zone_one_select)
         state = hass.states.get(zone_one_select)
         assert state is not None
         assert state.attributes[ATTR_SCENE_KEY] == "natural_light"
         assert state.attributes[ATTR_ACTIVE_SCENE] == "Natuurlijk licht"
 
         # A saved scene belongs to its own zone and is rejected on another room.
-        await hass.services.async_call(
-            DOMAIN,
-            SERVICE_ACTIVATE_SCENE,
-            {ATTR_ENTITY_ID: zone_two_select, ATTR_SCENE: "Zone Two Look"},
-            blocking=True,
-        )
+        await _activate_scene(hass, "Zone Two Look", zone_two_select)
         assert hass.states.get(zone_two_select).attributes[ATTR_SCENE_KEY] == "captured:01Z2"
 
         with pytest.raises(ServiceValidationError):
-            await hass.services.async_call(
-                DOMAIN,
-                SERVICE_ACTIVATE_SCENE,
-                {ATTR_ENTITY_ID: zone_one_select, ATTR_SCENE: "Zone Two Look"},
-                blocking=True,
-            )
+            await _activate_scene(hass, "Zone Two Look", zone_one_select)
 
 
 async def test_brightness_scale_across_scene_types_and_precedence(
     hass: HomeAssistant, loaded: MockConfigEntry, lamps: list[Lamp], transport: FakeTransport
 ) -> None:
-    """brightness_scale scales each scene kind without overwriting caches or pinning brightness."""
     manager = loaded.runtime_data
     relax_level = level_from_percent(STANDARD_SCENES["relax"].brightness)
     assert relax_level == 143
 
     # Standard scene via activate_scene: half of Relax (72), record.brightness stays None.
-    await hass.services.async_call(
-        DOMAIN,
-        SERVICE_ACTIVATE_SCENE,
-        {ATTR_ENTITY_ID: SELECT, ATTR_SCENE: "Relax", ATTR_BRIGHTNESS_SCALE: 0.5, "transition": 5},
-        blocking=True,
-    )
+    await _activate_scene(hass, "Relax", transition=5, **{ATTR_BRIGHTNESS_SCALE: 0.5})
     assert manager.zone_record(ZONE_ID).brightness is None
     assert (
         GROUP,
@@ -490,12 +418,7 @@ async def test_brightness_scale_across_scene_types_and_precedence(
     # brightness_scale=1.0 takes the unscaled recall path.
     transport.groupcasts.clear()
     transport.group_commands.clear()
-    await hass.services.async_call(
-        DOMAIN,
-        SERVICE_ACTIVATE_SCENE,
-        {ATTR_ENTITY_ID: SELECT, ATTR_SCENE: "Relax", ATTR_BRIGHTNESS_SCALE: 1.0},
-        blocking=True,
-    )
+    await _activate_scene(hass, "Relax", **{ATTR_BRIGHTNESS_SCALE: 1.0})
     assert transport.groupcasts == []
     assert transport.group_commands == [
         (
@@ -508,17 +431,7 @@ async def test_brightness_scale_across_scene_types_and_precedence(
 
     # Smart scene: scales active slot without pinning record.brightness.
     transport.groupcasts.clear()
-    await hass.services.async_call(
-        DOMAIN,
-        SERVICE_ACTIVATE_SCENE,
-        {
-            ATTR_ENTITY_ID: SELECT,
-            ATTR_SCENE: "Natural light",
-            ATTR_BRIGHTNESS_SCALE: 0.5,
-            "transition": 5,
-        },
-        blocking=True,
-    )
+    await _activate_scene(hass, "Natural light", transition=5, **{ATTR_BRIGHTNESS_SCALE: 0.5})
     assert manager.zone_record(ZONE_ID).brightness is None
     slot_key = manager.zone_record(ZONE_ID).smart_slot_scene
     assert slot_key is not None
@@ -534,17 +447,11 @@ async def test_brightness_scale_across_scene_types_and_precedence(
     light_calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
     transport.groupcasts.clear()
     blossom = manager.palettes["blossom"]
-    await hass.services.async_call(
-        DOMAIN,
-        SERVICE_ACTIVATE_SCENE,
-        {
-            ATTR_ENTITY_ID: SELECT,
-            ATTR_SCENE: "Blossom",
-            ATTR_DYNAMIC: False,
-            ATTR_BRIGHTNESS_SCALE: 0.5,
-            "transition": 3,
-        },
-        blocking=True,
+    await _activate_scene(
+        hass,
+        "Blossom",
+        transition=3,
+        **{ATTR_DYNAMIC: False, ATTR_BRIGHTNESS_SCALE: 0.5},
     )
     assert manager.zone_record(ZONE_ID).brightness is None
     ct_lamp = next(item for item in lamps if item.kind is LampKind.COLOR_TEMP)
@@ -560,12 +467,7 @@ async def test_brightness_scale_across_scene_types_and_precedence(
     # Subsequent unscaled palette recall uses unscaled stored scene (no brightness byte override).
     transport.groupcasts.clear()
     transport.group_commands.clear()
-    await hass.services.async_call(
-        DOMAIN,
-        SERVICE_ACTIVATE_SCENE,
-        {ATTR_ENTITY_ID: SELECT, ATTR_SCENE: "Blossom", ATTR_DYNAMIC: False},
-        blocking=True,
-    )
+    await _activate_scene(hass, "Blossom", **{ATTR_DYNAMIC: False})
     assert transport.groupcasts == []
     assert transport.group_commands == [
         (GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(0, 0x80))
@@ -573,12 +475,7 @@ async def test_brightness_scale_across_scene_types_and_precedence(
 
     # Hue effect: scales effect.brightness (mixed lamp kinds -> unicast per lamp).
     transport.signify_commands.clear()
-    await hass.services.async_call(
-        DOMAIN,
-        SERVICE_ACTIVATE_SCENE,
-        {ATTR_ENTITY_ID: SELECT, ATTR_SCENE: "candle", ATTR_BRIGHTNESS_SCALE: 0.5},
-        blocking=True,
-    )
+    await _activate_scene(hass, "candle", **{ATTR_BRIGHTNESS_SCALE: 0.5})
     candle = HUE_EFFECTS["candle"]
     expected_effect = round(level_from_percent(candle.default_brightness) * 0.5)
     assert (
@@ -607,7 +504,6 @@ async def test_brightness_scale_across_scene_types_and_precedence(
 async def test_brightness_scale_saved_scenes_and_validation(
     hass: HomeAssistant, loaded: MockConfigEntry, lamps: list[Lamp], transport: FakeTransport
 ) -> None:
-    """Mixed Saved scenes scale via unicast, uniform via groupcast, and bad scales fail."""
     manager = loaded.runtime_data
     # Mixed Saved scene uses unicast per lamp so distinct levels scale proportionally.
     manager.async_save_captured_scene(
@@ -628,12 +524,7 @@ async def test_brightness_scale_saved_scenes_and_validation(
     await hass.async_block_till_done()
     transport.groupcasts.clear()
     transport.unicasts.clear()
-    await hass.services.async_call(
-        DOMAIN,
-        SERVICE_ACTIVATE_SCENE,
-        {ATTR_ENTITY_ID: SELECT, ATTR_SCENE: "Mixed", ATTR_BRIGHTNESS_SCALE: 0.5, "transition": 4},
-        blocking=True,
-    )
+    await _activate_scene(hass, "Mixed", transition=4, **{ATTR_BRIGHTNESS_SCALE: 0.5})
     assert transport.groupcasts == []
     unicast_by_ieee = dict(transport.unicasts)
     assert unicast_by_ieee[lamps[0].ieee] == hue_recall_payload(
@@ -657,17 +548,7 @@ async def test_brightness_scale_saved_scenes_and_validation(
     await hass.async_block_till_done()
     transport.groupcasts.clear()
     transport.unicasts.clear()
-    await hass.services.async_call(
-        DOMAIN,
-        SERVICE_ACTIVATE_SCENE,
-        {
-            ATTR_ENTITY_ID: SELECT,
-            ATTR_SCENE: "Uniform",
-            ATTR_BRIGHTNESS_SCALE: 0.5,
-            "transition": 4,
-        },
-        blocking=True,
-    )
+    await _activate_scene(hass, "Uniform", transition=4, **{ATTR_BRIGHTNESS_SCALE: 0.5})
     assert transport.groupcasts == [
         (GROUP, hue_recall_payload(GROUP, 33, brightness=100, transition=40))
     ]
@@ -676,18 +557,12 @@ async def test_brightness_scale_saved_scenes_and_validation(
     # Out-of-range brightness_scale values are rejected by service schema.
     for bad in (0, 1.5):
         with pytest.raises(probatio.Invalid):
-            await hass.services.async_call(
-                DOMAIN,
-                SERVICE_ACTIVATE_SCENE,
-                {ATTR_ENTITY_ID: SELECT, ATTR_SCENE: "Relax", ATTR_BRIGHTNESS_SCALE: bad},
-                blocking=True,
-            )
+            await _activate_scene(hass, "Relax", **{ATTR_BRIGHTNESS_SCALE: bad})
 
 
 async def test_select_off_option_state_transitions_and_turn_off(
     hass: HomeAssistant, loaded: MockConfigEntry, lamps: list[Lamp]
 ) -> None:
-    """Scene select shows off when light is off, turns off on select, and keeps unknown on."""
     manager = loaded.runtime_data
     off_calls = async_mock_service(hass, "light", SERVICE_TURN_OFF)
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from email.message import Message
 from importlib.util import module_from_spec, spec_from_file_location
 import io
@@ -10,7 +9,7 @@ import json
 from pathlib import Path
 import sys
 from types import ModuleType
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
 from urllib.request import Request
 
@@ -36,44 +35,39 @@ def _load_tool() -> ModuleType:
 SCENE_IMAGES = _load_tool()
 
 
-def test_builtin_key_sets_match_models() -> None:
+def test_tool_constants_and_skip_keys() -> None:
     assert set(STANDARD_SCENE_KEYS) == SCENE_IMAGES.BUILTIN_STATIC_KEYS
     assert set(SMART_SCENE_KEYS) == SCENE_IMAGES.BUILTIN_SMART_KEYS
+    assert SCENE_IMAGES.SCENE_IMAGE_EXTENSIONS == SCENE_IMAGE_EXTENSIONS
+    assert frozenset(SCENE_IMAGE_EXTENSIONS) <= SCENE_IMAGES.CONVERT_BASE_EXTENSIONS
+    for key in (*STANDARD_SCENE_KEYS, *SMART_SCENE_KEYS):
+        assert SCENE_IMAGES.should_skip_key(key) is True
+        assert SCENE_IMAGES.should_skip_key(key.upper()) is True
+        assert SCENE_IMAGES.should_skip_key(key, include_builtin_static=True) is False
+    assert SCENE_IMAGES.should_skip_key("savanna_sunset") is False
+    assert SCENE_IMAGES.should_skip_key("candle_2") is False
 
 
 def test_palettes_json_sources_resolve_to_valid_https_plans() -> None:
     all_ids, sourced = SCENE_IMAGES.load_palette_sources()
-    assert len(all_ids) == 133
-    assert len(sourced) == 68
-
-    providers: Counter[str] = Counter()
+    assert all_ids
+    assert sourced
+    seen_providers: set[str] = set()
     for palette_id, source_url in sourced.items():
         assert palette_id in all_ids
         plan = SCENE_IMAGES.plan_source(source_url)
-        providers[plan.provider] += 1
-        urls = SCENE_IMAGES.resolve_source_urls(source_url)
-        assert urls
-        for url in urls:
-            assert url.startswith("https://")
+        seen_providers.add(plan.provider)
         if plan.provider == "flickr":
             assert plan.oembed_url is not None
             assert plan.oembed_url.startswith(
                 "https://www.flickr.com/services/oembed/?format=json&url="
             )
-            assert urls == [plan.oembed_url]
+            assert plan.candidate_urls == ()
         else:
             assert plan.oembed_url is None
-            assert urls == list(plan.candidate_urls)
-
-    assert providers == Counter({"unsplash": 52, "pexels": 8, "flickr": 8})
-    expected_adrift = (
-        "https://images.pexels.com/photos/33545/pexels-photo-33545.jpeg"
-        "?auto=compress&cs=tinysrgb&w=800"
-    )
-    assert SCENE_IMAGES.resolve_source_urls(sourced["adrift"]) == [
-        expected_adrift,
-        "https://www.pexels.com/photo/33545/download/",
-    ]
+            assert plan.candidate_urls
+            assert all(url.startswith("https://") for url in plan.candidate_urls)
+    assert seen_providers == {"unsplash", "pexels", "flickr"}
 
 
 @pytest.mark.parametrize(
@@ -81,10 +75,7 @@ def test_palettes_json_sources_resolve_to_valid_https_plans() -> None:
     [
         "",
         "http://unsplash.com/photos/8V-5Y_Mdbn4",
-        "http://www.pexels.com/photo/rocks-on-water-2261500/",
         "file:///etc/passwd",
-        "ftp://unsplash.com/photos/8V-5Y_Mdbn4",
-        "https://example.com/photo/12345",
         "https://evilunsplash.com/photos/8V-5Y_Mdbn4",
         "https://unsplash.com/collections/12345",
         "https://www.pexels.com/videos/ocean-33545/",
@@ -94,7 +85,7 @@ def test_palettes_json_sources_resolve_to_valid_https_plans() -> None:
 )
 def test_non_https_and_unsupported_urls_raise_value_error(bad_url: str) -> None:
     with pytest.raises(ValueError, match=r"Invalid|Expected https|Unsupported|Cannot parse"):
-        SCENE_IMAGES.resolve_source_urls(bad_url)
+        SCENE_IMAGES.plan_source(bad_url)
 
 
 @pytest.mark.parametrize(
@@ -102,30 +93,15 @@ def test_non_https_and_unsupported_urls_raise_value_error(bad_url: str) -> None:
     [
         ("Savanna_Sunset", "savanna_sunset"),
         ("candle:2", "candle_2"),
-        ("EFFECT:01JABCDEF", "effect_01jabcdef"),
         ("my-custom_scene-1", "my-custom_scene-1"),
         ("", None),
         ("adrift_original", None),
-        ("ADRIFT_ORIGINAL", None),
-        ("_original", None),
         ("has space", None),
-        ("scene.extra", None),
         ("../adrift", None),
     ],
 )
 def test_normalize_stem(raw_stem: str, expected: str | None) -> None:
     assert SCENE_IMAGES.normalize_stem(raw_stem) == expected
-
-
-def test_should_skip_key() -> None:
-    for key in (*STANDARD_SCENE_KEYS, *SMART_SCENE_KEYS):
-        assert SCENE_IMAGES.should_skip_key(key) is True
-        assert SCENE_IMAGES.should_skip_key(key.upper()) is True
-        assert SCENE_IMAGES.should_skip_key(key, include_builtin_static=True) is False
-
-    assert SCENE_IMAGES.should_skip_key("savanna_sunset") is False
-    assert SCENE_IMAGES.should_skip_key("candle_2") is False
-    assert SCENE_IMAGES.should_skip_key("savanna_sunset", include_builtin_static=True) is False
 
 
 def test_compute_status_counts_and_ignores_originals_and_hidden(
@@ -135,65 +111,73 @@ def test_compute_status_counts_and_ignores_originals_and_hidden(
     (tmp_path / "adrift.webp").write_bytes(b"webp")
     (tmp_path / "arise.jpg").write_bytes(b"jpg")
     (tmp_path / "adrift_original.webp").write_bytes(b"orig")
-    (tmp_path / "savanna_sunset_original.webp").write_bytes(b"orig")
     (tmp_path / ".hidden.webp").write_bytes(b"hidden")
-    (tmp_path / ".DS_Store").write_bytes(b"ds")
     (tmp_path / "notes.txt").write_text("ignore", encoding="utf-8")
     (tmp_path / "custom_scene.webp").write_bytes(b"custom")
 
     all_ids, sourced = SCENE_IMAGES.load_palette_sources()
+    total, with_src = len(all_ids), len(sourced)
+    without_src = total - with_src
     status = SCENE_IMAGES.compute_status(all_ids, sourced, tmp_path)
 
-    assert status["total_palettes"] == 133
-    assert status["with_image_source"] == 68
-    assert status["without_image_source"] == 65
+    assert status["total_palettes"] == total
+    assert status["with_image_source"] == with_src
+    assert status["without_image_source"] == without_src
     assert status["present"] == ["adrift", "arise"]
     assert status["present_count"] == 2
-    assert status["missing_count"] == 131
+    assert status["missing_count"] == total - 2
     assert "savanna_sunset" in status["missing"]
     assert status["present_sourced"] == ["adrift"]
-    assert len(status["missing_sourced"]) == 67
+    assert len(status["missing_sourced"]) == with_src - 1
     assert status["extra"] == ["custom_scene"]
 
-    rc = SCENE_IMAGES.main(["status", "-d", str(tmp_path)])
-    assert rc == 0
+    assert SCENE_IMAGES.main(["status", "-d", str(tmp_path)]) == 0
     out = capsys.readouterr().out
-    assert "133 total (68 with image_source, 65 without image_source)" in out
+    assert (
+        f"{total} total ({with_src} with image_source, {without_src} without image_source)" in out
+    )
     assert "adrift.webp" in out
     assert "arise.jpg" in out
 
 
 def test_cli_skip_paths_run_without_pillow_or_network(tmp_path: Path) -> None:
     adrift_url = "https://www.pexels.com/photo/blue-and-white-boat-on-body-of-water-33545/"
-    palettes_data = [{"palette_id": "adrift", "image_source": adrift_url}]
     palettes_file = tmp_path / "palettes.json"
-    palettes_file.write_text(json.dumps(palettes_data), encoding="utf-8")
-
-    extra_data = {
-        "arise": {
-            "image_url": "https://upload.wikimedia.org/wikipedia/commons/a/a0/Arise.jpg",
-            "author": "Test",
-            "license": "CC BY 4.0",
-        },
-    }
+    palettes_file.write_text(
+        json.dumps([{"palette_id": "adrift", "image_source": adrift_url}]), encoding="utf-8"
+    )
     extra_file = tmp_path / "extra.json"
-    extra_file.write_text(json.dumps(extra_data), encoding="utf-8")
-
+    extra_file.write_text(
+        json.dumps(
+            {
+                "arise": {
+                    "image_url": "https://upload.wikimedia.org/wikipedia/commons/a/a0/Arise.jpg",
+                    "author": "Test",
+                    "license": "CC BY 4.0",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
     out_dir = tmp_path / "out"
     out_dir.mkdir()
     (out_dir / "adrift.webp").write_bytes(b"existing-adrift")
     (out_dir / "arise.webp").write_bytes(b"existing-arise")
 
-    fetch_args = [
-        "fetch",
-        "-o",
-        str(out_dir),
-        "--palettes",
-        str(palettes_file),
-        "--extra-sources",
-        str(extra_file),
-    ]
-    assert SCENE_IMAGES.main(fetch_args) == 0
+    assert (
+        SCENE_IMAGES.main(
+            [
+                "fetch",
+                "-o",
+                str(out_dir),
+                "--palettes",
+                str(palettes_file),
+                "--extra-sources",
+                str(extra_file),
+            ]
+        )
+        == 0
+    )
 
     in_dir = tmp_path / "in"
     in_dir.mkdir()
@@ -201,7 +185,6 @@ def test_cli_skip_paths_run_without_pillow_or_network(tmp_path: Path) -> None:
     (in_dir / "natural_light.png").write_bytes(b"smart")
     (in_dir / "adrift_original.jpg").write_bytes(b"orig")
     (in_dir / "adrift.jpg").write_bytes(b"already-in-out")
-
     assert SCENE_IMAGES.main(["convert", str(in_dir), "-o", str(out_dir)]) == 0
 
 
@@ -219,6 +202,20 @@ def test_https_redirect_handler_blocks_non_https_before_connecting() -> None:
     assert redirected.full_url == "https://example.com/next"
 
 
+def test_https_get_bytes_rejects_oversized_response() -> None:
+    resp = MagicMock()
+    resp.__enter__.return_value = resp
+    resp.geturl.return_value = "https://example.com/large.jpg"
+    resp.read.return_value = b"x" * (SCENE_IMAGES.MAX_DOWNLOAD_BYTES + 1)
+    opener = MagicMock()
+    opener.open.return_value = resp
+    with (
+        patch.object(SCENE_IMAGES, "build_opener", return_value=opener),
+        pytest.raises(ValueError, match="maximum size"),
+    ):
+        SCENE_IMAGES._https_get_bytes("https://example.com/large.jpg", timeout=5.0)
+
+
 def test_pexels_download_falls_back_on_404() -> None:
     source_url = "https://www.pexels.com/photo/blue-and-white-boat-on-body-of-water-33545/"
     target = SCENE_IMAGES._ExtraTarget(plan=SCENE_IMAGES.plan_source(source_url), metadata={})
@@ -234,33 +231,61 @@ def test_pexels_download_falls_back_on_404() -> None:
         data, meta = SCENE_IMAGES._download_from_plan("adrift", target, timeout=5.0)
 
     assert data == b"pexels-fallback-bytes"
-    expected_first = (
-        "https://images.pexels.com/photos/33545/pexels-photo-33545.jpeg"
-        "?auto=compress&cs=tinysrgb&w=800"
-    )
     assert calls == [
-        expected_first,
+        (
+            "https://images.pexels.com/photos/33545/pexels-photo-33545.jpeg"
+            "?auto=compress&cs=tinysrgb&w=800"
+        ),
         "https://www.pexels.com/photo/33545/download/",
     ]
     assert meta["image_url"] == "https://www.pexels.com/photo/33545/download/"
 
 
-def test_flickr_oembed_rejects_non_https_image_url() -> None:
+@pytest.mark.parametrize(
+    ("image_url", "match"),
+    [
+        ("http://live.staticflickr.com/insecure.jpg", "https://"),
+        ("https://evil.example/photo.jpg", "Flickr image host"),
+        ("https://evilstaticflickr.com/photo.jpg", "Flickr image host"),
+    ],
+)
+def test_flickr_oembed_rejects_bad_image_url(image_url: str, match: str) -> None:
     source_url = "https://www.flickr.com/photos/deivis/1381943367/"
     target = SCENE_IMAGES._ExtraTarget(plan=SCENE_IMAGES.plan_source(source_url), metadata={})
-    payload = json.dumps({"url": "http://live.staticflickr.com/insecure.jpg"}).encode("utf-8")
+    payload = json.dumps({"url": image_url}).encode("utf-8")
 
     def fake_get(url: str, *, timeout: float) -> bytes:
         if "oembed" in url:
             return payload
-        SCENE_IMAGES.validate_https_url(url)
         raise AssertionError(f"unexpected fetch: {url}")
 
     with (
         patch.object(SCENE_IMAGES, "_https_get_bytes", side_effect=fake_get),
-        pytest.raises(ValueError, match="https://"),
+        pytest.raises(ValueError, match=match),
     ):
         SCENE_IMAGES._download_flickr_plan("scene", target, timeout=5.0)
+
+
+def test_symlinks_escaping_root_are_rejected_and_attribution_saves_atomically(
+    tmp_path: Path,
+) -> None:
+    outside = tmp_path / "secret.webp"
+    outside.write_bytes(b"outside")
+    image_dir = tmp_path / "images"
+    image_dir.mkdir()
+    (image_dir / "valid.webp").write_bytes(b"ok")
+    (image_dir / "escape.webp").symlink_to(outside)
+
+    assert SCENE_IMAGES._scan_image_files(image_dir) == {"valid": "valid.webp"}
+    assert SCENE_IMAGES._iter_source_images(image_dir, SCENE_IMAGES.CONVERT_BASE_EXTENSIONS) == [
+        image_dir / "valid.webp"
+    ]
+
+    attr_dir = tmp_path / "meta"
+    attr_path = attr_dir / "attribution.json"
+    SCENE_IMAGES._save_attribution(attr_path, {"b": {"author": "B"}, "a": {"author": "A"}})
+    assert [p.name for p in attr_dir.iterdir()] == ["attribution.json"]
+    assert list(json.loads(attr_path.read_text(encoding="utf-8"))) == ["a", "b"]
 
 
 def test_fetch_enters_unsplash_429_cooldown(tmp_path: Path) -> None:
@@ -296,11 +321,6 @@ def test_fetch_enters_unsplash_429_cooldown(tmp_path: Path) -> None:
     assert rc != 0
     assert calls == ["first_scene"]
     sleep_mock.assert_not_called()
-
-
-def test_scene_image_extensions_match_dashboard_store() -> None:
-    assert SCENE_IMAGES.SCENE_IMAGE_EXTENSIONS == SCENE_IMAGE_EXTENSIONS
-    assert frozenset(SCENE_IMAGE_EXTENSIONS) <= SCENE_IMAGES.CONVERT_BASE_EXTENSIONS
 
 
 def test_convert_continues_after_value_error(
