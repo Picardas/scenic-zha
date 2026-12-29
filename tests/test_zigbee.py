@@ -275,7 +275,8 @@ async def test_assume_state_ends_a_running_fade(
     on_off = OnOff(zigpy_endpoint, is_server=True)
     level = LevelControl(zigpy_endpoint, is_server=True)
     endpoint.in_clusters = {CLUSTER_ON_OFF: on_off, CLUSTER_LEVEL: level}
-    # a light of ZHA itself, fading out
+    old_timer = MagicMock()
+    # a light of ZHA itself, fading out with a stale buffered level and active timer
     light = Light.__new__(Light)
     light.__dict__.update(
         _state=False,
@@ -284,8 +285,9 @@ async def test_assume_state_ends_a_running_fade(
         _off_brightness=200,
         _transitioning_individual=not group_fade,
         _transitioning_group=group_fade,
-        _transition_listener=None,
-        _transition_brightness_buffer=0,
+        _transition_listener=old_timer,
+        _transition_brightness_buffer=42,
+        _tracked_handles=[],
         debug=MagicMock(),
         maybe_emit_state_changed_event=MagicMock(),
     )
@@ -294,11 +296,90 @@ async def test_assume_state_ends_a_running_fade(
     proxy = zigbee.get_zha_gateway_proxy(hass)
     proxy.get_entity_reference.return_value.entity_data.entity = light
 
-    ZhaSceneTransport(hass).assume_state(lamp(1), 120)
+    try:
+        with patch.object(
+            light, "async_transition_start_timer", wraps=light.async_transition_start_timer
+        ) as start_timer:
+            ZhaSceneTransport(hass).assume_state(lamp(1), 120)
 
-    assert light._state is True
-    assert light._brightness == 120
-    assert not light.is_transitioning
+        old_timer.cancel.assert_called_once()
+        assert light._state is True
+        assert light._brightness == 120
+        assert light._transition_brightness_buffer is None
+        # stale buffered 42 never emitted before level and on_off applied
+        assert light.maybe_emit_state_changed_event.call_count == 2
+        start_timer.assert_called_once_with(pytest.approx(2.4))
+        assert light.is_transitioning
+        assert light._transition_listener is not None
+        assert not light._transition_listener.cancelled()
+    finally:
+        light._async_unsub_transition_listener()
+
+
+async def test_guard_transition_buffers_mid_fade_skips_long_and_cleans_up_on_error(
+    hass: HomeAssistant, endpoint: MagicMock
+) -> None:
+    zigpy_endpoint = MagicMock(endpoint_id=lamp(1).endpoint_id)
+    on_off = OnOff(zigpy_endpoint, is_server=True)
+    level = LevelControl(zigpy_endpoint, is_server=True)
+    endpoint.in_clusters = {CLUSTER_ON_OFF: on_off, CLUSTER_LEVEL: level}
+    light = Light.__new__(Light)
+    light.__dict__.update(
+        _state=True,
+        _brightness=200,
+        _off_with_transition=False,
+        _off_brightness=None,
+        _transitioning_individual=False,
+        _transitioning_group=False,
+        _transition_listener=None,
+        _transition_brightness_buffer=None,
+        _tracked_handles=[],
+        debug=MagicMock(),
+        maybe_emit_state_changed_event=MagicMock(),
+    )
+    on_off.on_event(AttributeUpdatedEvent.event_type, light.handle_attribute_updated)
+    level.on_event(AttributeUpdatedEvent.event_type, light.handle_level_attribute_updated)
+    proxy = zigbee.get_zha_gateway_proxy(hass)
+    proxy.get_entity_reference.return_value.entity_data.entity = light
+    transport = ZhaSceneTransport(hass)
+
+    try:
+        # 1. Mid-fade reports during send and after assume_state are buffered instead of flashing.
+        with transport.guard_transition([lamp(1)], transition=0.4):
+            assert light.is_transitioning
+            level.update_attribute(0x0000, 42)
+            assert light._brightness == 200
+            assert light._transition_brightness_buffer == 42
+            transport.assume_state(lamp(1), 150, transition=0.4)
+        assert light._brightness == 150
+        assert light.is_transitioning
+        assert light._transition_listener is not None
+        level.update_attribute(0x0000, 110)
+        assert light._brightness == 150
+        level.update_attribute(0x0000, 150)
+        light.async_transition_complete()
+        assert light._brightness == 150
+        assert not light.is_transitioning
+
+        # 2. Long fades (>= 30 s) are left unguarded so FadePoller reads flow through.
+        with transport.guard_transition([lamp(1)], transition=30.0):
+            assert not light.is_transitioning
+            transport.assume_state(lamp(1), 180, transition=30.0)
+        assert light._brightness == 180
+        assert not light.is_transitioning
+        assert light._transition_listener is None
+
+        # 3. Exceptions before assume_state release the transitioning flag.
+        def _fail_under_guard() -> None:
+            with transport.guard_transition([lamp(1)], transition=0.4):
+                assert light.is_transitioning
+                raise RuntimeError("boom")
+
+        with pytest.raises(RuntimeError, match="boom"):
+            _fail_under_guard()
+        assert not light.is_transitioning
+    finally:
+        light._async_unsub_transition_listener()
 
 
 async def test_assume_state_updates_light_color_cache(
@@ -316,48 +397,53 @@ async def test_assume_state_updates_light_color_cache(
         _transitioning_group=False,
         _transition_listener=None,
         _transition_brightness_buffer=0,
+        _tracked_handles=[],
         _supported_color_modes={ColorMode.XY, ColorMode.COLOR_TEMP},
         _color_mode=ColorMode.XY,
         _xy_color=(0.2694, 0.1039),
         _color_temp=None,
         _min_mireds=153,
         _max_mireds=500,
+        debug=MagicMock(),
         maybe_emit_state_changed_event=MagicMock(),
     )
     proxy = zigbee.get_zha_gateway_proxy(hass)
     proxy.get_entity_reference.return_value.entity_data.entity = light
     transport = ZhaSceneTransport(hass)
 
-    # 1. Switching to colour temperature clears stale xy and clamps to bulb range.
-    transport.assume_state(lamp(1), 200, mireds=700)
-    assert light._color_mode == ColorMode.COLOR_TEMP
-    assert light._color_temp == 500
-    assert light._xy_color is None
-    light.maybe_emit_state_changed_event.assert_called_once()
+    try:
+        # 1. Switching to colour temperature clears stale xy and clamps to bulb range.
+        transport.assume_state(lamp(1), 200, mireds=700)
+        assert light._color_mode == ColorMode.COLOR_TEMP
+        assert light._color_temp == 500
+        assert light._xy_color is None
+        light.maybe_emit_state_changed_event.assert_called_once()
 
-    # 2. Switching to xy updates xy_color and clears color_temp.
-    light.maybe_emit_state_changed_event.reset_mock()
-    transport.assume_state(lamp(1), 200, xy=(0.561, 0.4042))
-    assert light._color_mode == ColorMode.XY
-    assert light._xy_color == (0.561, 0.4042)
-    assert light._color_temp is None
-    light.maybe_emit_state_changed_event.assert_called_once()
+        # 2. Switching to xy updates xy_color and clears color_temp.
+        light.maybe_emit_state_changed_event.reset_mock()
+        transport.assume_state(lamp(1), 200, xy=(0.561, 0.4042))
+        assert light._color_mode == ColorMode.XY
+        assert light._xy_color == (0.561, 0.4042)
+        assert light._color_temp is None
+        light.maybe_emit_state_changed_event.assert_called_once()
 
-    # 3. Unsupported colour mode or turning off does not mutate colour or emit extra events.
-    light.maybe_emit_state_changed_event.reset_mock()
-    light._supported_color_modes = {ColorMode.COLOR_TEMP}
-    transport.assume_state(lamp(1), 200, xy=(0.15, 0.05))
-    assert light._xy_color == (0.561, 0.4042)
-    light.maybe_emit_state_changed_event.assert_not_called()
+        # 3. Unsupported colour mode or turning off does not mutate colour or emit extra events.
+        light.maybe_emit_state_changed_event.reset_mock()
+        light._supported_color_modes = {ColorMode.COLOR_TEMP}
+        transport.assume_state(lamp(1), 200, xy=(0.15, 0.05))
+        assert light._xy_color == (0.561, 0.4042)
+        light.maybe_emit_state_changed_event.assert_not_called()
 
-    transport.assume_state(lamp(1), None, mireds=350)
-    light.maybe_emit_state_changed_event.assert_not_called()
+        transport.assume_state(lamp(1), None, mireds=350)
+        light.maybe_emit_state_changed_event.assert_not_called()
 
-    # Inverted mired bounds never clamp out-of-band.
-    light._min_mireds = 500
-    light._max_mireds = 153
-    transport.assume_state(lamp(1), 150, mireds=350)
-    assert light._color_temp == 350
+        # Inverted mired bounds never clamp out-of-band.
+        light._min_mireds = 500
+        light._max_mireds = 153
+        transport.assume_state(lamp(1), 150, mireds=350)
+        assert light._color_temp == 350
+    finally:
+        light._async_unsub_transition_listener()
 
 
 @pytest.mark.parametrize("missing", ["device", "endpoint", "group", "cluster"])

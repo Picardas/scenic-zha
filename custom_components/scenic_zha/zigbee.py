@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Collection, Iterable, Iterator, Set as AbstractSet
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence, Set as AbstractSet
 from contextlib import contextmanager
 import functools
 import logging
@@ -40,7 +40,7 @@ from zigpy.zcl.clusters.general import LevelControl, OnOff
 from zigpy.zcl.foundation import ReadAttributesResponse, Status
 
 from .const import DOMAIN
-from .engine import TransportError
+from .engine import SCENE_TRANSITION, TransportError
 from .models import Lamp, LampKind, ZoneConfig
 from .protocol import (
     ATTR_HUE_FEATURES,
@@ -86,6 +86,10 @@ NARROW_GAMUT_MODELS: Final = (
 # retries of a failed send and the seconds between them, long enough for a busy channel to clear
 SEND_RETRIES: Final = 2
 SEND_RETRY_DELAY: Final = 0.5
+# extra seconds after a fade to cover ZHA's 1 s current_level min_interval and mesh jitter
+_ASSUME_TRANSITION_BUFFER: Final = 2.0
+# fades of at least this duration (seconds) are polled by FadePoller rather than suppressed
+_MAX_GUARDED_TRANSITION: Final = 30.0
 
 
 class ZhaSceneTransport:
@@ -291,6 +295,39 @@ class ZhaSceneTransport:
                 else:
                     return
 
+    @contextmanager
+    def guard_transition(
+        self, lamps: Sequence[Lamp], *, transition: float | None = None
+    ) -> Iterator[None]:
+        """
+        Suppress mid-fade level reports on `lamps` while a scene dispatch is in flight.
+
+        :param lamps: Lamps about to receive raw ZCL scene or effect frames.
+        :param transition: Expected fade duration in seconds, or None for the default fade.
+        """
+        fade_s = SCENE_TRANSITION / 10 if transition is None else transition
+        if fade_s < 0 or fade_s >= _MAX_GUARDED_TRANSITION:
+            yield
+            return
+        guarded: list[Light] = []
+        for lamp in lamps:
+            light = _resolve_light(self._hass, lamp.entity_id)
+            if light is not None and hasattr(light, "async_transition_set_flag"):
+                if hasattr(light, "_transition_brightness_buffer"):
+                    light._transition_brightness_buffer = None  # noqa: SLF001
+                light.async_transition_set_flag()
+                guarded.append(light)
+        try:
+            yield
+        finally:
+            for light in guarded:
+                if (
+                    light.is_transitioning
+                    and getattr(light, "_transition_listener", None) is None
+                    and hasattr(light, "async_transition_complete")
+                ):
+                    light.async_transition_complete()
+
     def assume_state(
         self,
         lamp: Lamp,
@@ -298,6 +335,7 @@ class ZhaSceneTransport:
         *,
         xy: tuple[float, float] | None = None,
         mireds: int | None = None,
+        transition: float | None = None,
     ) -> None:
         """
         Show a lamp in Home Assistant in the state it was started in; sends nothing.
@@ -305,19 +343,12 @@ class ZhaSceneTransport:
         :param level: Level 1..254 of a lamp that is on; None for a lamp that is off.
         :param xy: Colour as CIE xy when the scene sets a colour.
         :param mireds: Colour temperature in mired when the scene sets a white shade.
+        :param transition: Expected fade duration in seconds, or None for the default fade.
         """
-        try:
-            proxy = _gateway_proxy(self._hass)
-        except HomeAssistantError as err:
-            _LOGGER.debug("Skipping assumed state for %s: %s", lamp.entity_id, err)
-            return
-        ref = proxy.get_entity_reference(lamp.entity_id)
-        raw_light = ref.entity_data.entity if ref is not None else None
-        light = raw_light if isinstance(raw_light, Light) else None
+        light = _resolve_light(self._hass, lamp.entity_id)
         if light is not None and light.is_transitioning:
             # ZHA ignores state updates of a light that is still fading
-            light.transition_off()  # type: ignore[no-untyped-call]
-            light.async_transition_complete()
+            _clear_transition(light)
         try:
             endpoint, on_off = self._cluster(lamp, CLUSTER_ON_OFF)
         except TransportError as err:
@@ -332,6 +363,45 @@ class ZhaSceneTransport:
         on_off.update_attribute(OnOff.AttributeDefs.on_off.id, level is not None)
         if color_updated and light is not None:
             light.maybe_emit_state_changed_event()
+        if light is not None:
+            fade_s = SCENE_TRANSITION / 10 if transition is None else transition
+            if 0 <= fade_s < _MAX_GUARDED_TRANSITION:
+                _arm_transition(light, fade_s + _ASSUME_TRANSITION_BUFFER)
+
+
+def _resolve_light(hass: HomeAssistant, entity_id: str) -> Light | None:
+    """Return the ZHA `Light` entity for `entity_id`, or None when unavailable."""
+    try:
+        proxy = _gateway_proxy(hass)
+    except HomeAssistantError:
+        return None
+    ref = proxy.get_entity_reference(entity_id)
+    raw_light = ref.entity_data.entity if ref is not None else None
+    return raw_light if isinstance(raw_light, Light) else None
+
+
+def _clear_transition(light: Light) -> None:
+    """Clear an in-progress transition on `light` without flushing a stale brightness buffer."""
+    if hasattr(light, "_transition_brightness_buffer"):
+        light._transition_brightness_buffer = None  # noqa: SLF001
+    if hasattr(light, "transition_off"):
+        light.transition_off()  # type: ignore[no-untyped-call]
+    if hasattr(light, "_transitioning_individual") and hasattr(
+        light, "_async_unsub_transition_listener"
+    ):
+        light._transitioning_individual = False  # noqa: SLF001
+        light._async_unsub_transition_listener()  # noqa: SLF001
+    elif hasattr(light, "async_transition_complete"):
+        light.async_transition_complete()
+
+
+def _arm_transition(light: Light, duration: float) -> None:
+    """Arm ZHA's transition guard on `light` for `duration` seconds."""
+    if hasattr(light, "async_transition_set_flag") and hasattr(
+        light, "async_transition_start_timer"
+    ):
+        light.async_transition_set_flag()
+        light.async_transition_start_timer(duration)
 
 
 def _assume_light_color(

@@ -224,6 +224,21 @@ def _resolve_scene_images_dir(www_root: Path, rel_path: str) -> Path | None:
     return target
 
 
+def _scene_image_mtime(entry: os.DirEntry[str], root: Path) -> int | None:
+    """Return `entry`'s mtime in nanoseconds if it is a file within `root`, else None."""
+    try:
+        if entry.is_symlink():
+            resolved = Path(entry.path).resolve()
+            if not resolved.is_relative_to(root) or not resolved.is_file():
+                return None
+            return entry.stat().st_mtime_ns
+        if not entry.is_file(follow_symlinks=False):
+            return None
+        return entry.stat(follow_symlinks=False).st_mtime_ns
+    except OSError:
+        return None
+
+
 def scan_scene_images(www_root: Path, rel_path: str) -> dict[str, str]:
     """
     Scan `www_root / rel_path` for `<scene_key>.<ext>` images (executor thread only).
@@ -250,12 +265,7 @@ def scan_scene_images(www_root: Path, rel_path: str) -> dict[str, str]:
                     or not _IMAGE_STEM.fullmatch(stem)
                 ):
                     continue
-                try:
-                    resolved = Path(entry.path).resolve()
-                    if not resolved.is_relative_to(root) or not resolved.is_file():
-                        continue
-                    mtime_ns = entry.stat().st_mtime_ns
-                except OSError:
+                if (mtime_ns := _scene_image_mtime(entry, root)) is None:
                     continue
                 rank = SCENE_IMAGE_EXTENSIONS.index(ext_low)
                 priority = (rank, entry.name != entry.name.lower(), entry.name)

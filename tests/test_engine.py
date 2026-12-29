@@ -1075,3 +1075,71 @@ async def test_heterogeneous_lamp_brightness_without_transition_skips_unmapped_h
     assert transport.commands == [
         (lamp(3).ieee, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(GROUP, 0x20))
     ]
+
+
+async def test_engine_guards_transitions_and_passes_transition_to_assume_state() -> None:
+    transport, _, engine = make_engine()
+    observed_guards: list[list[str] | None] = []
+    real_start_dynamic = transport.async_start_dynamic
+    real_group_command = transport.async_group_command
+    real_assume_state = transport.assume_state
+
+    async def _start_dynamic(group_id: int, payload: bytes) -> None:
+        observed_guards.append(transport.active_guard)
+        await real_start_dynamic(group_id, payload)
+
+    async def _group_command(
+        group_id: int,
+        cluster_id: int,
+        command_id: int,
+        payload: bytes,
+        *,
+        manufacturer: int | None = None,
+    ) -> None:
+        observed_guards.append(transport.active_guard)
+        await real_group_command(
+            group_id, cluster_id, command_id, payload, manufacturer=manufacturer
+        )
+
+    def _assume_state(
+        target: Lamp,
+        level: int | None,
+        *,
+        xy: tuple[float, float] | None = None,
+        mireds: int | None = None,
+        transition: float | None = None,
+    ) -> None:
+        observed_guards.append(transport.active_guard)
+        real_assume_state(target, level, xy=xy, mireds=mireds, transition=transition)
+
+    transport.async_start_dynamic = _start_dynamic  # type: ignore[method-assign]
+    transport.async_group_command = _group_command  # type: ignore[method-assign]
+    transport.assume_state = _assume_state  # type: ignore[method-assign]
+
+    await engine.async_start(ZONE, palette(), [(lamp(1), CONTENT_A)], speed=0.5, transition=15)
+    assert transport.guard_calls == [([lamp(1).ieee], 1.5)]
+    assert transport.assumed_transitions == {lamp(1).ieee: 1.5}
+    assert observed_guards == [[lamp(1).ieee], [lamp(1).ieee]]
+    assert transport.active_guard is None
+
+    observed_guards.clear()
+    await engine.async_recall(
+        ZONE, 11, [(lamp(1), WHITE), (RELAY, WHITE)], Setter(transport), transition=20
+    )
+    assert transport.guard_calls[-1] == ([lamp(1).ieee], 2.0)
+    assert transport.assumed_transitions == {lamp(1).ieee: 2.0}
+    assert observed_guards == [[lamp(1).ieee], [lamp(1).ieee]]
+    assert transport.active_guard is None
+
+    observed_guards.clear()
+    await engine.async_start_effect(
+        ZONE, [(lamp(1), b"\x01")], {lamp(1).ieee: 150}, transition=None
+    )
+    assert transport.guard_calls[-1] == ([lamp(1).ieee], 0.4)
+    assert transport.assumed_transitions == {lamp(1).ieee: 0.4}
+    assert observed_guards == [[lamp(1).ieee], [lamp(1).ieee]]
+    assert transport.active_guard is None
+
+    await engine.async_start_effect(ZONE, [(lamp(1), b"\x01")], {lamp(1).ieee: 150}, transition=25)
+    assert transport.guard_calls[-1] == ([lamp(1).ieee], 2.5)
+    assert transport.assumed_transitions == {lamp(1).ieee: 2.5}

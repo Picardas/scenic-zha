@@ -383,6 +383,7 @@
       setupAsked = hass.callWS({ type: `${DOMAIN}/config` }).then((setup) => {
         const fresh = Boolean(lastSetup);
         lastSetup = setup;
+        preloadSceneImages((setup?.zones || []).flatMap((z) => z.scenes || []));
         roomNames = setupNames(hass, setup);
         if (revBefore != null && lastConfigRevision == null) lastConfigRevision = revBefore;
         if (fresh) notifySharedCards(); // the open cards take the new setup
@@ -1643,6 +1644,36 @@
       : null;
   }
 
+  const SCENE_IMAGE_CACHE_MAX = 200;
+  const sceneImageCache = new Map();
+  const decodedSceneImages = new Set();
+
+  function preloadSceneImages(scenesIterable) {
+    if (typeof Image !== "function" || !scenesIterable) return;
+    for (const s of scenesIterable) {
+      const url = sceneImageUrl(s);
+      if (!url || sceneImageCache.has(url)) continue;
+      if (sceneImageCache.size >= SCENE_IMAGE_CACHE_MAX) {
+        const oldest = sceneImageCache.keys().next().value;
+        sceneImageCache.delete(oldest);
+        decodedSceneImages.delete(oldest);
+      }
+      const img = new Image();
+      img.decoding = "async";
+      sceneImageCache.set(url, img);
+      const markDecoded = () => {
+        if (sceneImageCache.get(url) === img) decodedSceneImages.add(url);
+      };
+      img.addEventListener?.("load", markDecoded, { once: true });
+      img.addEventListener?.("error", () => {
+        if (sceneImageCache.get(url) === img) sceneImageCache.delete(url);
+      }, { once: true });
+      img.src = url;
+      if (img.complete && img.naturalWidth > 0) decodedSceneImages.add(url);
+      img.decode?.()?.then(markDecoded, () => {});
+    }
+  }
+
   // ---- Scene tile ----------------------------------------------------------
 
   class ScenicZhaSceneTile extends ScenicZhaCard {
@@ -1694,6 +1725,10 @@
     }
 
     _render() {
+      if (this._card) {
+        this._syncStatic();
+        return;
+      }
       this._root.innerHTML = `
         <style>
           ${TACTILE_CSS}
@@ -1729,8 +1764,10 @@
                  background: var(--swatch, var(--wash, none)), var(--card-bg);
                  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.16);
                  transition: width 140ms, height 140ms, box-shadow 160ms; }
+          .t.img .med { background: var(--card-bg); }
           .t.run .med { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.26), 0 0 0 2px rgba(255, 255, 255, 0.5); }
-          .photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+          .photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; opacity: 0; }
+          .photo.ready { opacity: 1; }
           .icon { --mdc-icon-size: 26px; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center;
                   color: var(--ink); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2)); }
           .t.img .icon { display: none; }
@@ -1776,48 +1813,81 @@
         </style>
         <div class="t">
           <button type="button" class="t-main">
-            <div class="med"><img class="photo" alt="" loading="lazy" decoding="async" hidden><ha-icon class="icon"></ha-icon></div>
+            <div class="med"><img class="photo" alt="" width="56" height="56" hidden><ha-icon class="icon"></ha-icon></div>
             <div class="meta"><span class="name"></span><span class="now"></span></div>
           </button>
           <button type="button" class="pp"><ha-icon></ha-icon></button>
           <slot></slot>
         </div>`;
-      // Scene names and icons are user-supplied text: never HTML.
-      this._root.querySelector(".icon").setAttribute("icon", this._scene.icon);
-      this._root.querySelector(".name").textContent = this._scene.name;
+      this._iconEl = this._root.querySelector(".icon");
+      this._nameEl = this._root.querySelector(".name");
+      this._nowEl = this._root.querySelector(".now");
       this._card = this._root.querySelector(".t");
       this._main = this._root.querySelector(".t-main");
       this._photo = this._root.querySelector(".photo");
+      this._pp = this._root.querySelector(".pp");
+      this._ppIcon = this._pp.querySelector("ha-icon");
+      this._photo.addEventListener("load", () => {
+        if (this._imgUrl) {
+          decodedSceneImages.add(this._imgUrl);
+          this._photo.classList.add("ready");
+        }
+      });
       this._photo.addEventListener("error", () => {
+        if (!this._imgUrl) return;
         this._photo.hidden = true;
+        this._photo.classList.remove("ready");
         this._card?.classList.remove("img");
+        this._syncIcon();
       });
       this._imgUrl = undefined;
       this._colours = null;
-      this._syncImage();
       this._main.addEventListener("click", (ev) => { ev.stopPropagation(); this._press(); });
       this._card.addEventListener("click", (ev) => {
         if (ev.target.closest(".pp")) return;
         ev.stopPropagation();
         this._press();
       });
-      this._pp = this._root.querySelector(".pp");
       this._pp.addEventListener("click", (ev) => { ev.stopPropagation(); this._pause(); });
+      this._syncStatic();
+    }
+
+    _syncStatic() {
+      // Scene names and icons are user-supplied text: never HTML.
+      this._nameEl.textContent = this._scene.name;
+      this._syncImage();
+    }
+
+    _syncIcon() {
+      if (!this._iconEl || !this._card || this._card.classList.contains("img")) return;
+      const icon = this._scene.icon;
+      if (this._iconEl.getAttribute("icon") !== icon) this._iconEl.setAttribute("icon", icon);
     }
 
     _syncImage() {
       if (!this._photo || !this._card) return;
       const url = sceneImageUrl(this._scene);
-      if (url === this._imgUrl) return;
+      if (url === this._imgUrl) {
+        if (!this._card.classList.contains("img")) this._syncIcon();
+        return;
+      }
       this._imgUrl = url;
       if (url) {
-        this._photo.src = url;
-        this._photo.hidden = false;
         this._card.classList.add("img");
+        this._photo.hidden = false;
+        this._photo.src = url;
+        if (decodedSceneImages.has(url) || (this._photo.complete && this._photo.naturalWidth > 0)) {
+          decodedSceneImages.add(url);
+          this._photo.classList.add("ready");
+        } else {
+          this._photo.classList.remove("ready");
+        }
       } else {
         this._photo.hidden = true;
+        this._photo.classList.remove("ready");
         this._photo.removeAttribute("src");
         this._card.classList.remove("img");
+        this._syncIcon();
       }
     }
 
@@ -1837,7 +1907,7 @@
     _pause() {
       const paused = this._paused();
       if (paused === null) return;
-      this._pp.querySelector("ha-icon").setAttribute("icon", paused ? "mdi:pause" : "mdi:play");
+      this._ppIcon.setAttribute("icon", paused ? "mdi:pause" : "mdi:play");
       const lamp = this._lamp;
       const done = lamp
         ? this._hass.callWS({ type: `${DOMAIN}/set_playing`, zone_id: this._config.zone_id, entity_id: lamp, playing: paused })
@@ -1904,10 +1974,12 @@
       if (!this._card) return;
       this._syncImage();
       const rgbs = sceneColours(this._scene, this._config.zone_id);
-      const colourKey = JSON.stringify(rgbs || null);
+      const raw = this._scene.kind === "effect";
+      const bri = sceneBri(this._scene);
+      const colourKey = JSON.stringify([rgbs || null, raw, bri]);
       if (colourKey !== this._colours) {
         this._colours = colourKey;
-        for (const [name, value] of Object.entries(sceneLook(rgbs, { raw: this._scene.kind === "effect", bri: sceneBri(this._scene) }))) this._card.style.setProperty(name, value);
+        for (const [name, value] of Object.entries(sceneLook(rgbs, { raw, bri }))) this._card.style.setProperty(name, value);
       }
       if (!this._hass) return;
       const actual = this._marked();
@@ -1922,13 +1994,13 @@
         const st = id && this._hass.states[id];
         step = slot ? slot.slot_label || "" : (actual && st?.attributes?.smart_scene_slot) || this._scene.slot_label || "";
       }
-      this._root.querySelector(".now").textContent = step;
+      this._nowEl.textContent = step;
       this._card.classList.toggle("step", Boolean(step));
       const paused = this._paused();
       this._card.classList.toggle("dyn", paused !== null);
       if (paused !== null) {
         const label = paused ? "Play" : "Pause";
-        this._pp.querySelector("ha-icon").setAttribute("icon", paused ? "mdi:play" : "mdi:pause");
+        this._ppIcon.setAttribute("icon", paused ? "mdi:play" : "mdi:pause");
         this._pp.setAttribute("aria-label", label);
         this._pp.title = label;
       }
@@ -2118,6 +2190,7 @@
     connection.subscribeMessage((data) => {
       if (!current()) return;
       shared.data = data;
+      preloadSceneImages(Object.values(data?.zone_scenes || {}).flat());
       notifySharedCards();
       checkRooms();
       for (const fn of [...shared.listeners]) fn(data);
@@ -2448,13 +2521,15 @@
           target: this.target,
         };
         const tile = known.get(scene.key);
+        const sceneJson = JSON.stringify(scene);
         if (!tile) {
           const card = this.holder._card(config);
           card.dataset.id = scene.key;
-          return { id: scene.key, config, card, controls: null };
+          return { id: scene.key, config, sceneJson, card, controls: null };
         }
-        if (JSON.stringify(scene) !== JSON.stringify(tile.config.scene)) {
+        if (sceneJson !== tile.sceneJson) {
           tile.config = config;
+          tile.sceneJson = sceneJson;
           tile.card.setConfig(config);
           tile.controls = null;
         }
@@ -4339,7 +4414,7 @@
         @media (max-width: 600px) { .topbar { padding-top: 6px; } .gstrip { --gcw: 154px; } }
         .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
         .row { position: relative; display: block; width: 100%; aspect-ratio: 16 / 10; padding: 0; border: 0; border-radius: 14px;
-               overflow: hidden; text-align: left; cursor: pointer; font: inherit;
+               overflow: hidden; contain: layout paint style; text-align: left; cursor: pointer; font: inherit;
                background: var(--wash, none), var(--ha-card-background, var(--card-background-color, #fff));
                box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 2px 8px rgba(0, 0, 0, 0.16);
                transition: scale 100ms, box-shadow 140ms; -webkit-tap-highlight-color: transparent; }
@@ -4351,6 +4426,7 @@
         .smart-strips > span + span { border-left: 1.5px solid rgba(255, 255, 255, 0.3); }
         .card-scrim { display: none; position: absolute; inset: 0; pointer-events: none;
                       background: linear-gradient(180deg, rgba(0, 0, 0, 0.04) 0%, rgba(0, 0, 0, 0.18) 52%, rgba(0, 0, 0, 0.72) 100%); }
+        .row.has-photo { background: var(--ha-card-background, var(--card-background-color, #fff)); }
         .row.has-photo .card-scrim { display: block; }
         .row.has-strips { background: var(--ha-card-background, var(--card-background-color, #fff)); }
         .row.has-strips .card-scrim { display: block; background: linear-gradient(180deg, transparent 48%, rgba(0, 0, 0, 0.50) 100%); }
@@ -4501,27 +4577,53 @@
       );
     };
 
-    const makeSceneCard = (scene, { backState, showPresets = false, sceneByKey = null } = {}) => {
+    const currentBackState = () => ({
+      view, rootView, chip, subChip, fxFrom, effectChip,
+      query: input.value, searchOpen, libRes,
+      scrollTop: body.parentElement?.scrollTop || 0,
+    });
+
+    const cardCache = new Map();
+
+    const makeSceneCard = (scene, { showPresets = false, sceneByKey = null } = {}) => {
       const row = mk("button", { type: "button", className: "row" });
       row.dataset.key = scene.key;
-      row.innerHTML = `<span class="card-scrim"></span><span class="card-med"><ha-icon class="card-ic"></ha-icon></span><span class="lbl"></span>`;
-      row.querySelector(".card-ic").setAttribute("icon", scene.icon || "mdi:palette");
       const imgUrl = sceneImageUrl(scene);
       if (imgUrl) {
-        const img = mk("img", { className: "sw-img", alt: "", loading: "lazy", decoding: "async", src: imgUrl });
+        row.innerHTML = `<span class="card-scrim"></span><span class="lbl"></span>`;
+        const imgProps = { className: "sw-img", alt: "" };
+        if (!decodedSceneImages.has(imgUrl)) {
+          imgProps.loading = "lazy";
+          imgProps.decoding = "async";
+        }
+        const img = mk("img", imgProps);
         row.classList.add("has-photo");
-        img.addEventListener("error", () => { img.remove(); row.classList.remove("has-photo"); });
+        img.addEventListener("load", () => decodedSceneImages.add(imgUrl), { once: true });
+        img.addEventListener("error", () => {
+          img.remove();
+          row.classList.remove("has-photo");
+          if (!row.querySelector(".card-med")) {
+            const ic = haIcon(scene.icon || "mdi:palette");
+            ic.className = "card-ic";
+            row.insertBefore(mk("span", { className: "card-med" }, ic), row.querySelector(".lbl"));
+          }
+        }, { once: true });
+        img.src = imgUrl;
         row.prepend(img);
-      } else if (scene.kind === "smart" && sceneByKey) {
-        const stops = smartCardSlotStops(scene, sceneByKey);
-        if (stops.length >= 2) {
-          row.classList.add("has-strips");
-          const strips = mk("span", { className: "smart-strips" }, ...stops.map((stop) => {
-            const pane = mk("span");
-            pane.style.background = `${sceneLook(stop.colours, { bri: stop.bri })["--wash"]}, var(--ha-card-background, var(--card-background-color, #fff))`;
-            return pane;
-          }));
-          row.prepend(strips);
+      } else {
+        row.innerHTML = `<span class="card-scrim"></span><span class="card-med"><ha-icon class="card-ic"></ha-icon></span><span class="lbl"></span>`;
+        row.querySelector(".card-ic").setAttribute("icon", scene.icon || "mdi:palette");
+        if (scene.kind === "smart" && sceneByKey) {
+          const stops = smartCardSlotStops(scene, sceneByKey);
+          if (stops.length >= 2) {
+            row.classList.add("has-strips");
+            const strips = mk("span", { className: "smart-strips" }, ...stops.map((stop) => {
+              const pane = mk("span");
+              pane.style.background = `${sceneLook(stop.colours, { bri: stop.bri })["--wash"]}, var(--ha-card-background, var(--card-background-color, #fff))`;
+              return pane;
+            }));
+            row.prepend(strips);
+          }
         }
       }
       if (scene.kind === "smart") row.append(mk("span", { className: "badge-24h", textContent: "24H" }));
@@ -4537,7 +4639,7 @@
         row.style.setProperty(name, value);
       }
       row.addEventListener("click", () => {
-        const savedState = { ...backState(), onSheet, isAlive };
+        const savedState = { ...currentBackState(), onSheet, isAlive };
         sheet.close();
         openSceneEditor(hass, room, {
           scene,
@@ -4548,6 +4650,22 @@
           back: () => addSceneSheet(hass, room, savedState),
         });
       });
+      return row;
+    };
+
+    const getSceneCard = (scene, opts = {}, used = null) => {
+      const baseKey = `${scene.key}:${opts.showPresets ? 1 : 0}`;
+      let cacheKey = baseKey;
+      if (used) {
+        let n = 0;
+        while (used.has(cacheKey)) cacheKey = `${baseKey}#${++n}`;
+        used.add(cacheKey);
+      }
+      let row = cardCache.get(cacheKey);
+      if (!row) {
+        row = makeSceneCard(scene, opts);
+        cardCache.set(cacheKey, row);
+      }
       return row;
     };
 
@@ -4566,10 +4684,7 @@
         if (el.dataset.chip !== "effects") el.setAttribute("aria-pressed", String(el.dataset.chip === chip));
       });
 
-      const backState = () => ({
-        view: "gallery", rootView, chip, subChip, query: input.value, searchOpen, libRes,
-        scrollTop: body.parentElement?.scrollTop || 0,
-      });
+      const used = new Set();
       const flatMode = Boolean(q) || (chip === "dynamic" && subChip !== "all");
       if (flatMode) {
         galleryCarousels = [];
@@ -4585,7 +4700,7 @@
           galContent.innerHTML = `<div class="empty">No matching scenes</div>`;
           return;
         }
-        galContent.replaceChildren(mk("div", { className: "grid-2" }, ...found.map((s) => makeSceneCard(s, { backState, sceneByKey }))));
+        galContent.replaceChildren(mk("div", { className: "grid-2" }, ...found.map((s) => getSceneCard(s, { sceneByKey }, used))));
         return;
       }
 
@@ -4602,7 +4717,7 @@
       }
       const carousels = [];
       galContent.replaceChildren(...sections.map((section) => {
-        const cards = section.scenes.map((s) => makeSceneCard(s, { backState, sceneByKey }));
+        const cards = section.scenes.map((s) => getSceneCard(s, { sceneByKey }, used));
         const { wrap, strip } = gallerySection(section.title, cards, { carousel: section.carousel });
         if (strip) carousels.push(strip);
         return wrap;
@@ -4625,10 +4740,7 @@
       const filtered = effectChip === "all"
         ? allSections
         : allSections.filter((sec) => sec.key === effectChip);
-      const backState = () => ({
-        view: "effects", rootView, fxFrom, effectChip, libRes,
-        scrollTop: body.parentElement?.scrollTop || 0,
-      });
+      const used = new Set();
       const nodes = [];
       if (scenes && !filtered.length) {
         nodes.push(mk("div", {
@@ -4637,7 +4749,7 @@
         }));
       } else {
         for (const section of filtered) {
-          const cards = section.scenes.map((s) => makeSceneCard(s, { backState, showPresets: true }));
+          const cards = section.scenes.map((s) => getSceneCard(s, { showPresets: true }, used));
           nodes.push(gallerySection(section.title, cards).wrap);
         }
       }
@@ -4699,12 +4811,24 @@
     searchBtn.addEventListener("click", () => {
       if (qWrap.hidden) {
         searchOpen = true;
-        renderGallery();
+        if (!input.value.trim()) {
+          qWrap.hidden = false;
+          searchBtn.setAttribute("aria-pressed", "true");
+        } else {
+          renderGallery();
+        }
         input.focus();
       } else {
+        const hadQuery = Boolean(input.value.trim());
         searchOpen = false;
         input.value = "";
-        renderGallery();
+        clearTimeout(searchTimer);
+        if (hadQuery) {
+          renderGallery();
+        } else {
+          qWrap.hidden = true;
+          searchBtn.setAttribute("aria-pressed", "false");
+        }
       }
     });
     input.addEventListener("input", () => {
@@ -4726,6 +4850,7 @@
         if (closed) return;
         libRes = res;
         scenes = Array.isArray(res?.scenes) ? res.scenes : [];
+        cardCache.clear();
         paletteCategories = Array.isArray(res?.palette_categories) ? res.palette_categories : [];
         effectCategories = Array.isArray(res?.effect_categories) ? res.effect_categories : [];
         if (view === "hub") renderHub();
@@ -6751,9 +6876,9 @@
       const sig = JSON.stringify([target, ordered]);
       if (sig !== this._scenesSig) {
         this._scenesSig = sig;
+        const existing = new Map((this._sceneTiles || []).map((t) => [t.scene?.key ?? t._sceneKey, t]));
         this._sceneTiles = ordered.map((scene) => {
-          const tile = document.createElement("scenic-zha-scene-tile");
-          tile.setConfig({
+          const config = {
             type: "custom:scenic-zha-scene-tile",
             zone_id: this.zid,
             scene,
@@ -6761,11 +6886,16 @@
             room_light: this.zone?.light_entity_id || null,
             dynamic_switch: this.zone?.dynamic_switch_entity_id || null,
             target,
-          });
+          };
+          const tile = existing.get(scene.key) || document.createElement("scenic-zha-scene-tile");
+          tile._sceneKey = scene.key;
+          tile.setConfig(config);
           if (this.hass) tile.hass = this.hass;
           return tile;
         });
-        scenesGrid.replaceChildren(...this._sceneTiles);
+        if (this._sceneTiles.length !== scenesGrid.children.length || this._sceneTiles.some((el, i) => el !== scenesGrid.children[i])) {
+          scenesGrid.replaceChildren(...this._sceneTiles);
+        }
       }
       scenesGrid.setAttribute("aria-disabled", String(unavailable));
     }
@@ -8541,7 +8671,7 @@
     rgbToHsv, hsvToRgb, shownColour, sceneLook, effectStops, controlWidgetKind, SceneEditor, ScenicZhaStrategy,
     DYNAMIC_SPEED_STEPS, DEFAULT_SPEED, nearestDynamicSpeedStep, dynamicSpeedFromStep,
     groupLibraryScenes, subCategoriesForSplit, matchesSubCategory,
-    matchesLibrarySearch, sceneImageUrl, stripRows, stripSizes,
+    matchesLibrarySearch, sceneImageUrl, preloadSceneImages, stripRows, stripSizes,
     gallerySectionRows, buildGallerySections, buildEffectSections,
     createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, applyEntityOrder, roomAutomationsFor, mergeAutomationOrder, formatClockTime, formatSolarOffset, formatWeekdays, formatRoutineSummary, summaryHelperIds, automationIcon, sceneOrder, sortable, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
     pctToBri, scaleBrightnessProportional, ScenicZhaLightBar, changeShared, waitForZoneScene, normalizeSmartSlot, parseSlotTime, smartFixedMinGapSeconds, smartSlotNominalMinutes, sortSmartSlots,

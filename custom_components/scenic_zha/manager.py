@@ -3978,6 +3978,7 @@ class ScenicZhaManager:
                 payloads,
                 assume_levels,
                 assume_colors=assume_colors,
+                transition=transition_tenths,
                 # Do not groupcast if a skipped Hue effects lamp (e.g. CT-only) shares the group.
                 groupcast=groupcast and not any(lamp.hue_effects for lamp in fallback_lamps),
             )

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from functools import partial
 import itertools
@@ -147,6 +148,16 @@ class SceneTransport(Protocol):
         :raises TransportError: The frame could not be sent.
         """
 
+    def guard_transition(
+        self, lamps: Sequence[Lamp], *, transition: float | None = None
+    ) -> AbstractContextManager[None]:
+        """
+        Suppress mid-fade level reports on `lamps` while a scene dispatch is in flight.
+
+        :param lamps: Lamps about to receive raw ZCL scene or effect frames.
+        :param transition: Expected fade duration in seconds, or None for the default fade.
+        """
+
     def assume_state(
         self,
         lamp: Lamp,
@@ -154,6 +165,7 @@ class SceneTransport(Protocol):
         *,
         xy: tuple[float, float] | None = None,
         mireds: int | None = None,
+        transition: float | None = None,
     ) -> None:
         """
         Show a lamp in Home Assistant in the state it was started in; sends nothing.
@@ -161,6 +173,7 @@ class SceneTransport(Protocol):
         :param level: Level 1..254 of a lamp that is on; None for a lamp that is off.
         :param xy: Colour as CIE xy when the scene sets a colour.
         :param mireds: Colour temperature in mired when the scene sets a white shade.
+        :param transition: Expected fade duration in seconds, or None for the default fade.
         """
 
 
@@ -567,44 +580,47 @@ class SceneEngine:
             if not groupcast or zone.group_id is None:
                 # a lamp without the scene would start an empty or stale slot
                 lamps = [lamp for lamp in lamps if lamp not in failed]
-            if dynamic:
-                send_failed = await self._async_start_dynamic(
-                    zone,
-                    palette,
-                    lamps,
-                    scene_id,
-                    speed=speed,
-                    brightness=brightness,
-                    transition=transition,
-                    groupcast=groupcast,
-                )
-            elif brightness is not None or (
-                transition is not None and any(lamp.zll for lamp in lamps)
-            ):
-                payload = hue_recall_payload(
-                    SCENE_GROUP, scene_id, brightness=brightness, transition=transition
-                )
-                send_failed = await self._async_send(zone, lamps, payload, groupcast=groupcast)
-            else:
-                payload = recall_scene_payload(SCENE_GROUP, scene_id, transition=transition)
-                send_failed = await self._async_send(
-                    zone,
-                    lamps,
-                    payload,
-                    command=(CLUSTER_SCENES, CMD_RECALL_SCENE),
-                    groupcast=groupcast,
-                )
-            for lamp in send_failed:
-                if lamp not in failed:
-                    failed.append(lamp)
-            # the groupcast is not answered and lamps can report late
-            for lamp, content in contents:
-                if lamp not in failed:
-                    self._transport.assume_state(
-                        lamp,
-                        content.level if brightness is None else brightness,
-                        xy=_palette_content_xy(content),
+            fade_s = (SCENE_TRANSITION if transition is None else transition) / 10
+            with self._transport.guard_transition(lamps, transition=fade_s):
+                if dynamic:
+                    send_failed = await self._async_start_dynamic(
+                        zone,
+                        palette,
+                        lamps,
+                        scene_id,
+                        speed=speed,
+                        brightness=brightness,
+                        transition=transition,
+                        groupcast=groupcast,
                     )
+                elif brightness is not None or (
+                    transition is not None and any(lamp.zll for lamp in lamps)
+                ):
+                    payload = hue_recall_payload(
+                        SCENE_GROUP, scene_id, brightness=brightness, transition=transition
+                    )
+                    send_failed = await self._async_send(zone, lamps, payload, groupcast=groupcast)
+                else:
+                    payload = recall_scene_payload(SCENE_GROUP, scene_id, transition=transition)
+                    send_failed = await self._async_send(
+                        zone,
+                        lamps,
+                        payload,
+                        command=(CLUSTER_SCENES, CMD_RECALL_SCENE),
+                        groupcast=groupcast,
+                    )
+                for lamp in send_failed:
+                    if lamp not in failed:
+                        failed.append(lamp)
+                # the groupcast is not answered and lamps can report late
+                for lamp, content in contents:
+                    if lamp not in failed:
+                        self._transport.assume_state(
+                            lamp,
+                            content.level if brightness is None else brightness,
+                            xy=_palette_content_xy(content),
+                            transition=fade_s,
+                        )
             return failed
 
     async def async_start_single_lamp(
@@ -693,6 +709,7 @@ class SceneEngine:
         """
         group_id = zone.scene_group
         fade = SCENE_TRANSITION if transition is None else transition
+        fade_s = fade / 10
         has_absent_dimmable = any(lamp.kind is not LampKind.ON_OFF for lamp in absent)
         unicast = not groupcast or zone.group_id is None or has_absent_dimmable
         on_off = [(lamp, content) for lamp, content in contents if lamp.kind is LampKind.ON_OFF]
@@ -732,27 +749,31 @@ class SceneEngine:
                 ):
                     missing.append((lamp, content))
             missing += await self._async_store_state(zone, group_id, scene_id, to_store, set_lamp)
-            missing += await self._async_dispatch_recall(
-                zone,
-                group_id,
-                scene_id,
-                dimmable,
-                {lamp.ieee for lamp, _ in missing},
-                unicast=unicast,
-                brightness=brightness,
-                lamp_brightness=lamp_brightness,
-                transition=transition,
-                fade=fade,
-            )
-            unset = {lamp.ieee for lamp, _ in missing}
-            for lamp, content in dimmable:
-                if lamp.ieee not in unset:
-                    _assume_static_state(
-                        self._transport,
-                        lamp,
-                        content,
-                        _level_for(lamp, brightness, lamp_brightness),
-                    )
+            with self._transport.guard_transition(
+                [lamp for lamp, _ in dimmable], transition=fade_s
+            ):
+                missing += await self._async_dispatch_recall(
+                    zone,
+                    group_id,
+                    scene_id,
+                    dimmable,
+                    {lamp.ieee for lamp, _ in missing},
+                    unicast=unicast,
+                    brightness=brightness,
+                    lamp_brightness=lamp_brightness,
+                    transition=transition,
+                    fade=fade,
+                )
+                unset = {lamp.ieee for lamp, _ in missing}
+                for lamp, content in dimmable:
+                    if lamp.ieee not in unset:
+                        _assume_static_state(
+                            self._transport,
+                            lamp,
+                            content,
+                            _level_for(lamp, brightness, lamp_brightness),
+                            transition=fade_s,
+                        )
             fallback = [
                 *(
                     (
@@ -929,6 +950,7 @@ class SceneEngine:
         assume_levels: Mapping[str, int],
         *,
         assume_colors: Mapping[str, tuple[tuple[float, float] | None, int | None]] | None = None,
+        transition: int | None = None,
         groupcast: bool = True,
     ) -> list[Lamp]:
         """
@@ -942,6 +964,7 @@ class SceneEngine:
         :param payloads: Lamps with the `0xFC03` cluster and their encoded effect payloads.
         :param assume_levels: Level 1..254 to show per lamp IEEE.
         :param assume_colors: Optional `(xy, mireds)` colour tuple per lamp IEEE.
+        :param transition: Optional transition time in 1/10 s.
         :param groupcast: Whether to groupcast to the zone's group when eligible.
         :return: Lamps whose unicast effect command failed.
         :raises TransportError: The groupcast failed, or every unicast failed.
@@ -949,39 +972,50 @@ class SceneEngine:
         if not payloads:
             return []
         distinct = {payload for _, payload in payloads}
+        fade_s = (SCENE_TRANSITION if transition is None else transition) / 10
         async with self._locks[zone.zone_id]:
-            if groupcast and zone.group_id is not None and len(distinct) == 1:
-                await self._transport.async_group_command(
-                    zone.group_id,
-                    CLUSTER_HUE_EFFECTS,
-                    CMD_HUE_EFFECT,
-                    payloads[0][1],
-                    manufacturer=MANUFACTURER_SIGNIFY,
+            with self._transport.guard_transition(
+                [lamp for lamp, _ in payloads], transition=fade_s
+            ):
+                if groupcast and zone.group_id is not None and len(distinct) == 1:
+                    await self._transport.async_group_command(
+                        zone.group_id,
+                        CLUSTER_HUE_EFFECTS,
+                        CMD_HUE_EFFECT,
+                        payloads[0][1],
+                        manufacturer=MANUFACTURER_SIGNIFY,
+                    )
+                    _assume_effect_lamps(
+                        self._transport,
+                        [lamp for lamp, _ in payloads],
+                        assume_levels,
+                        assume_colors,
+                        transition=fade_s,
+                    )
+                    return []
+                errors = await asyncio.gather(
+                    *(
+                        self._async_effect_lamp(zone.zone_id, lamp, payload, verb="start")
+                        for lamp, payload in payloads
+                    )
                 )
+                succeeded = [
+                    lamp for (lamp, _), err in zip(payloads, errors, strict=True) if err is None
+                ]
+                failed = [
+                    lamp for (lamp, _), err in zip(payloads, errors, strict=True) if err is not None
+                ]
+                if not succeeded:
+                    first_error = next(err for err in errors if err is not None)
+                    raise first_error
                 _assume_effect_lamps(
                     self._transport,
-                    [lamp for lamp, _ in payloads],
+                    succeeded,
                     assume_levels,
                     assume_colors,
+                    transition=fade_s,
                 )
-                return []
-            errors = await asyncio.gather(
-                *(
-                    self._async_effect_lamp(zone.zone_id, lamp, payload, verb="start")
-                    for lamp, payload in payloads
-                )
-            )
-            succeeded = [
-                lamp for (lamp, _), err in zip(payloads, errors, strict=True) if err is None
-            ]
-            failed = [
-                lamp for (lamp, _), err in zip(payloads, errors, strict=True) if err is not None
-            ]
-            if not succeeded:
-                first_error = next(err for err in errors if err is not None)
-                raise first_error
-            _assume_effect_lamps(self._transport, succeeded, assume_levels, assume_colors)
-            return failed
+                return failed
 
     async def async_stop_effect(self, zone_id: str, lamps: Sequence[Lamp]) -> None:
         """
@@ -1409,11 +1443,15 @@ def _assume_effect_lamps(
     lamps: Sequence[Lamp],
     assume_levels: Mapping[str, int],
     assume_colors: Mapping[str, tuple[tuple[float, float] | None, int | None]] | None,
+    *,
+    transition: float | None = None,
 ) -> None:
     """Update Home Assistant's assumed level and colour for each started effect lamp."""
     for lamp in lamps:
         xy, mireds = assume_colors.get(lamp.ieee, (None, None)) if assume_colors else (None, None)
-        transport.assume_state(lamp, assume_levels[lamp.ieee], xy=xy, mireds=mireds)
+        transport.assume_state(
+            lamp, assume_levels[lamp.ieee], xy=xy, mireds=mireds, transition=transition
+        )
 
 
 def _assume_static_state(
@@ -1421,16 +1459,19 @@ def _assume_static_state(
     lamp: Lamp,
     content: StaticSceneContent,
     brightness: int | None,
+    *,
+    transition: float | None = None,
 ) -> None:
     """Update Home Assistant's assumed on/off, level and colour for a static scene lamp."""
     if not content.on:
-        transport.assume_state(lamp, None)
+        transport.assume_state(lamp, None, transition=transition)
         return
     transport.assume_state(
         lamp,
         content.level if brightness is None else brightness,
         xy=content.xy,
         mireds=content.mireds,
+        transition=transition,
     )
 
 

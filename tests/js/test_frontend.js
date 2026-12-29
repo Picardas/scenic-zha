@@ -1699,6 +1699,79 @@ test("ScenicZhaSceneTile toggles dynamic playback via .pp without re-activating 
   equal(calls, [["switch", "turn_on", {}, { entity_id: "switch.living_dynamic" }]], "resumes playback");
 });
 
+test("ScenicZhaSceneTile updates in place on setConfig, skips icon for images, and falls back on error", () => {
+  const card = makeDomNode("div");
+  const icon = makeDomNode("ha-icon");
+  const name = makeDomNode("span");
+  const photo = makeDomNode("img");
+  const ppIcon = makeDomNode("ha-icon");
+  const pp = makeDomNode("button");
+  pp.querySelector = (sel) => (sel === "ha-icon" ? ppIcon : null);
+  let htmlWrites = 0;
+  const baseRoot = mockShadowRoot({ ".icon": icon, ".name": name, ".t": card, ".t-main": makeDomNode("button"), ".photo": photo, ".now": makeDomNode("span"), ".pp": pp });
+  const root = {
+    querySelector: baseRoot.querySelector,
+    get innerHTML() { return baseRoot.html; },
+    set innerHTML(v) { htmlWrites += 1; baseRoot.html = v; },
+  };
+  const tile = Object.create(T.ScenicZhaSceneTile.prototype);
+  Object.assign(tile, { hasAttribute: () => false, attachShadow: () => root });
+  const scene = { key: "sunset", name: "Sunset", icon: "mdi:weather-sunset", image: "/local/scenic_zha/scenes/sunset.webp" };
+  tile.setConfig({ zone_id: "1", scene });
+
+  equal(htmlWrites, 1, "renders shadow DOM once");
+  check(!root.innerHTML.includes('loading="lazy"') && !root.innerHTML.includes('decoding="async"'), "tile photo omits lazy/async attributes");
+  equal([card.classList.contains("img"), photo.hidden, photo.src, icon.getAttribute("icon")], [true, false, scene.image, null], "image shown without loading ha-icon");
+
+  tile.setConfig({ zone_id: "1", scene: { ...scene, name: "Warm Sunset" } });
+  equal([htmlWrites, tile._photo === photo, name.textContent, icon.getAttribute("icon")], [1, true, "Warm Sunset", null], "setConfig updates in place without rebuilding img");
+
+  photo.dispatchEvent({ type: "error" });
+  equal([photo.hidden, photo.classList.contains("ready"), card.classList.contains("img"), icon.getAttribute("icon")], [true, false, false, "mdi:weather-sunset"], "error falls back to ha-icon");
+});
+
+test("preloadSceneImages marks decoded images ready immediately on ScenicZhaSceneTile", async () => {
+  const prevImage = globalThis.Image;
+  const created = [];
+  globalThis.Image = class {
+    constructor() { created.push(this); }
+    addEventListener() {}
+    decode() { return Promise.resolve(); }
+  };
+  try {
+    const url = "/local/scenic_zha/scenes/preloaded_test.webp";
+    T.preloadSceneImages([{ image: url }, { image: url }, { image: "https://bad.example/x.png" }]);
+    equal(created.map((i) => [i.src, i.decoding]), [[url, "async"]], "preloads unique safe URLs once");
+    await flush();
+
+    const makeTile = (scene, photoProps = {}) => {
+      const card = makeDomNode("div");
+      const photo = Object.assign(makeDomNode("img"), photoProps);
+      const pp = makeDomNode("button");
+      pp.querySelector = () => makeDomNode("ha-icon");
+      const root = mockShadowRoot({ ".icon": makeDomNode("ha-icon"), ".name": makeDomNode("span"), ".t": card, ".t-main": makeDomNode("button"), ".photo": photo, ".now": makeDomNode("span"), ".pp": pp });
+      const tile = Object.create(T.ScenicZhaSceneTile.prototype);
+      Object.assign(tile, { hasAttribute: () => false, attachShadow: () => root });
+      tile.setConfig({ zone_id: "1", scene });
+      return { tile, photo };
+    };
+
+    const preloaded = makeTile({ key: "p", name: "Preloaded", image: url });
+    equal(preloaded.photo.classList.contains("ready"), true, "preloaded image is immediately .ready");
+
+    const coldUrl = "/local/scenic_zha/scenes/cold_test.webp";
+    const cold = makeTile({ key: "c", name: "Cold", image: coldUrl });
+    equal(cold.photo.classList.contains("ready"), false, "cold image waits for load");
+    cold.photo.dispatchEvent({ type: "load" });
+    equal(cold.photo.classList.contains("ready"), true, "cold image becomes .ready on load");
+
+    const complete = makeTile({ key: "k", name: "Complete", image: "/local/scenic_zha/scenes/complete_test.webp" }, { complete: true, naturalWidth: 56 });
+    equal(complete.photo.classList.contains("ready"), true, "already-complete image is immediately .ready");
+  } finally {
+    globalThis.Image = prevImage;
+  }
+});
+
 test("SceneEditor supports scope switching, Reset, and live previewed reset (B5)", async () => {
   await withDomMocks(async () => {
     const globalScene = {

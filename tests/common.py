@@ -480,6 +480,11 @@ class FakeTransport:
         self.assumed: dict[str, int | None] = {}
         # ieee -> (xy, mireds) colour a lamp is shown in
         self.assumed_colors: dict[str, tuple[tuple[float, float] | None, int | None]] = {}
+        # ieee -> transition duration in seconds passed to assume_state
+        self.assumed_transitions: dict[str, float | None] = {}
+        # (ieees, transition_s) recorded for each guard_transition entry
+        self.guard_calls: list[tuple[list[str], float | None]] = []
+        self.active_guard: list[str] | None = None
         # lamps a command to one lamp cannot be sent to
         self.unreachable: set[str] = set()
 
@@ -558,6 +563,20 @@ class FakeTransport:
             assert manufacturer == MANUFACTURER_SIGNIFY
             self.signify_group_commands.append((group_id, cluster_id, command_id, payload))
 
+    @contextmanager
+    def guard_transition(
+        self, lamps: Sequence[Lamp], *, transition: float | None = None
+    ) -> Generator[None]:
+        """Record a transition-guard window around a scene dispatch."""
+        ieees = [item.ieee for item in lamps]
+        self.guard_calls.append((ieees, transition))
+        previous = self.active_guard
+        self.active_guard = ieees
+        try:
+            yield
+        finally:
+            self.active_guard = previous
+
     def assume_state(
         self,
         lamp: Lamp,
@@ -565,9 +584,11 @@ class FakeTransport:
         *,
         xy: tuple[float, float] | None = None,
         mireds: int | None = None,
+        transition: float | None = None,
     ) -> None:
         """Record the state a lamp is shown in."""
         self.assumed[lamp.ieee] = level
+        self.assumed_transitions[lamp.ieee] = transition
         if level is not None and (xy is not None or mireds is not None):
             self.assumed_colors[lamp.ieee] = (xy, mireds)
         else:
@@ -599,6 +620,8 @@ class FakeTransport:
         self.signify_group_commands.clear()
         self.assumed.clear()
         self.assumed_colors.clear()
+        self.assumed_transitions.clear()
+        self.guard_calls.clear()
         self.level_reads.clear()
 
 
