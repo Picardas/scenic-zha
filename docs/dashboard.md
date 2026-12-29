@@ -1,6 +1,6 @@
 # Lights dashboard & configuration
 
-Scenic-ZHA adds a **Lights** dashboard to the sidebar for all users (`/lights`, or `/scenic-zha-lights` if taken). Phones show one page at a time (back arrow or swipe right); wider screens split overview and room.
+Scenic-ZHA adds a **Lights** dashboard to the sidebar for all users (`/lights`, or `/scenic-zha-lights` if taken). Phones show one page at a time (back arrow or swipe right, and drag sheets down to dismiss); wider screens split overview and room.
 
 Deleted dashboards stay deleted until restored via **Configure > Add Lights Dashboard**.
 

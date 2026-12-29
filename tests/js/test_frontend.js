@@ -117,6 +117,7 @@ function makeDomNode(tag) {
     textContent: "",
     value: "",
     title: "",
+    scrollTop: 0,
     parentNode: null,
     style: {
       cssText: "",
@@ -141,15 +142,37 @@ function makeDomNode(tag) {
       const on = force === undefined ? !attrs.has(k) : Boolean(force);
       if (on) attrs.set(k, ""); else attrs.delete(k);
     },
-    addEventListener: (type, fn) => {
+    addEventListener: (type, fn, opts) => {
       if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
+      if (opts?.once) {
+        const entry = (ev) => {
+          node.removeEventListener(type, fn);
+          fn(ev);
+        };
+        entry._orig = fn;
+        listeners.get(type).push(entry);
+      } else {
+        listeners.get(type).push(fn);
+      }
+    },
+    removeEventListener: (type, fn) => {
+      const list = listeners.get(type);
+      if (!list) return;
+      listeners.set(type, list.filter((entry) => entry !== fn && entry._orig !== fn));
     },
     dispatchEvent: (ev) => {
-      const event = { bubbles: false, composed: false, preventDefault() {}, stopPropagation() {}, ...ev };
-      for (const fn of listeners.get(event.type) || []) fn(event);
+      const event = {
+        bubbles: false,
+        composed: false,
+        defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
+        stopPropagation() {},
+        ...ev,
+      };
+      for (const fn of [...(listeners.get(event.type) || [])]) fn(event);
       return true;
     },
+    remove() {},
     click() { this.dispatchEvent({ type: "click" }); },
     append(...kids) {
       for (const kid of kids.flat()) {
@@ -1847,6 +1870,484 @@ test("ScenicZhaLightTile plug toggles on icon click and opens more-info on card 
   els[".meta"].dispatchEvent({ type: "click" });
   els[".lt"].dispatchEvent({ type: "click", target: { closest: () => null } });
   equal([toggles, events.length], [1, 2], "ignored while editing");
+});
+
+// ---- Sheet pull-tab & drag-down-to-dismiss -----------------------------------
+
+const matchesSheetSkipSelector = (el, sel) => {
+  if (!el || typeof el !== "object") return false;
+  return sel.split(",").map((s) => s.trim()).filter(Boolean).some((part) => {
+    const attrMatch = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(part);
+    if (attrMatch) {
+      const val = el.getAttribute?.(attrMatch[1]) ?? null;
+      return attrMatch[2] === undefined ? val !== null : val === attrMatch[2];
+    }
+    if (part.startsWith(".")) return Boolean(el.classList?.contains(part.slice(1)));
+    return String(el.localName || "").toLowerCase() === part.toLowerCase();
+  });
+};
+
+function makeSheetControl(tag, { cls = "", attrs = {}, scrollTop = 0 } = {}) {
+  const el = makeDomNode(tag);
+  el.tagName = tag.toUpperCase();
+  el.scrollTop = scrollTop;
+  if (cls) el.classList.add(...cls.split(/\s+/).filter(Boolean));
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  el.matches = (sel) => matchesSheetSkipSelector(el, sel);
+  return el;
+}
+
+const makePointerEv = (type, target, { pointerId = 1, button = 0, isPrimary = true, clientX = 50, clientY = 100, timeStamp = 0 } = {}) => ({
+  type,
+  target,
+  currentTarget: target,
+  pointerId,
+  button,
+  isPrimary,
+  clientX,
+  clientY,
+  timeStamp,
+  defaultPrevented: false,
+  preventDefault() { this.defaultPrevented = true; },
+  stopPropagation() {},
+});
+
+const makeTouchEv = (type, target, { touches = [], changedTouches = touches, path = [target], timeStamp = 0, cancelable = true } = {}) => {
+  const ev = {
+    type,
+    target,
+    touches,
+    changedTouches,
+    timeStamp,
+    cancelable,
+    defaultPrevented: false,
+    composedPath: () => path,
+    stopPropagation() {},
+  };
+  ev.preventDefault = function () {
+    ev.defaultPrevented = true;
+    this.defaultPrevented = true;
+  };
+  return ev;
+};
+
+const touchPt = (clientX, clientY, identifier = 1) => ({ clientX, clientY, identifier });
+
+async function withSheetEnv(fn, { mobile = true, reduced = false, height = 400 } = {}) {
+  const prevAttachShadow = HTMLElement.prototype.attachShadow;
+  const prevDispatch = HTMLElement.prototype.dispatchEvent;
+  const prevRemove = HTMLElement.prototype.remove;
+  const prevMatchMedia = window.matchMedia;
+  const prevWinAdd = window.addEventListener;
+  const prevWinRemove = window.removeEventListener;
+  const prevSetTimeout = globalThis.setTimeout;
+  const prevClearTimeout = globalThis.clearTimeout;
+
+  const dialog = makeDomNode("dialog");
+  const grab = makeDomNode("div");
+  grab.classList.add("grab");
+  const title = makeDomNode("h2");
+  const body = makeDomNode("div");
+  body.classList.add("body");
+  const foot = makeDomNode("div");
+  foot.classList.add("foot");
+  dialog.append(grab, title, body, foot);
+  dialog.open = false;
+  dialog.style.transform = "";
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; dialog.dispatchEvent({ type: "close" }); };
+  dialog.getBoundingClientRect = () => ({ height });
+  const captures = { set: [], release: [] };
+  grab.setPointerCapture = (id) => captures.set.push(id);
+  grab.releasePointerCapture = (id) => captures.release.push(id);
+  title.setPointerCapture = (id) => captures.set.push(id);
+  title.releasePointerCapture = (id) => captures.release.push(id);
+
+  const root = mockShadowRoot({ dialog, ".grab": grab, h2: title, ".body": body, ".foot": foot });
+  const winListeners = new Map();
+  const timers = new Map();
+  let nextTimer = 1;
+
+  HTMLElement.prototype.attachShadow = function () {
+    this.shadowRoot = root;
+    return root;
+  };
+  HTMLElement.prototype.dispatchEvent = () => true;
+  HTMLElement.prototype.remove = function () { this._removed = true; };
+  window.matchMedia = (query) => ({
+    matches: query.includes("600px") ? mobile : query.includes("reduce") ? reduced : false,
+  });
+  window.addEventListener = (type, fn, opts) => {
+    if (!winListeners.has(type)) winListeners.set(type, []);
+    if (opts?.once) {
+      const entry = (ev) => {
+        window.removeEventListener(type, fn);
+        fn(ev);
+      };
+      entry._orig = fn;
+      winListeners.get(type).push(entry);
+    } else {
+      winListeners.get(type).push(fn);
+    }
+  };
+  window.removeEventListener = (type, fn) => {
+    const list = winListeners.get(type);
+    if (!list) return;
+    winListeners.set(type, list.filter((entry) => entry !== fn && entry._orig !== fn));
+  };
+  globalThis.setTimeout = (cb, ms = 0) => {
+    const id = nextTimer++;
+    timers.set(id, { cb, ms });
+    return id;
+  };
+  globalThis.clearTimeout = (id) => { timers.delete(id); };
+
+  const dispatchWin = (ev) => {
+    for (const handler of [...(winListeners.get(ev.type) || [])]) handler(ev);
+  };
+  const activeWinListeners = () => {
+    let count = 0;
+    for (const list of winListeners.values()) count += list.length;
+    return count;
+  };
+  const activeTimers = () => timers.size;
+  const runTimers = (pred = () => true) => {
+    const entries = [...timers.entries()].filter(([, t]) => pred(t));
+    for (const [id, t] of entries) {
+      if (timers.delete(id)) t.cb();
+    }
+  };
+
+  const sheet = new T.ScenicZhaSheet();
+  try {
+    return await fn({
+      sheet,
+      dialog,
+      grab,
+      title,
+      body,
+      foot,
+      winListeners,
+      dispatchWin,
+      activeWinListeners,
+      activeTimers,
+      runTimers,
+      captures,
+    });
+  } finally {
+    if (prevAttachShadow === undefined) delete HTMLElement.prototype.attachShadow;
+    else HTMLElement.prototype.attachShadow = prevAttachShadow;
+    if (prevDispatch === undefined) delete HTMLElement.prototype.dispatchEvent;
+    else HTMLElement.prototype.dispatchEvent = prevDispatch;
+    if (prevRemove === undefined) delete HTMLElement.prototype.remove;
+    else HTMLElement.prototype.remove = prevRemove;
+    if (prevMatchMedia === undefined) delete window.matchMedia;
+    else window.matchMedia = prevMatchMedia;
+    if (prevWinAdd === undefined) delete window.addEventListener;
+    else window.addEventListener = prevWinAdd;
+    if (prevWinRemove === undefined) delete window.removeEventListener;
+    else window.removeEventListener = prevWinRemove;
+    globalThis.setTimeout = prevSetTimeout;
+    globalThis.clearTimeout = prevClearTimeout;
+  }
+}
+
+function dragPointer({ target, dispatchWin, startY = 100, lockY = 110, endY = 240, moveTs = 400, endTs = moveTs + 10 }) {
+  target.dispatchEvent(makePointerEv("pointerdown", target, { clientY: startY, timeStamp: 0 }));
+  dispatchWin(makePointerEv("pointermove", target, { clientY: lockY, timeStamp: 10 }));
+  const moveEv = makePointerEv("pointermove", target, { clientY: endY, timeStamp: moveTs });
+  dispatchWin(moveEv);
+  dispatchWin(makePointerEv("pointerup", target, { clientY: endY, timeStamp: endTs }));
+  return moveEv;
+}
+
+function dragTouch({ body, path = [body], startX = 50, startY = 100, lockX = 50, lockY = 110, endX = 50, endY = 240, moveTs = 400, endTs = moveTs + 10, release = true }) {
+  const target = path[0];
+  body.dispatchEvent(makeTouchEv("touchstart", target, { touches: [touchPt(startX, startY)], path, timeStamp: 0 }));
+  const lockEv = makeTouchEv("touchmove", target, { touches: [touchPt(lockX, lockY)], path, timeStamp: 10 });
+  body.dispatchEvent(lockEv);
+  const moveEv = makeTouchEv("touchmove", target, { touches: [touchPt(endX, endY)], path, timeStamp: moveTs });
+  body.dispatchEvent(moveEv);
+  if (release) {
+    body.dispatchEvent(makeTouchEv("touchend", target, { touches: [], changedTouches: [touchPt(endX, endY)], path, timeStamp: endTs }));
+  }
+  return { lockEv, moveEv };
+}
+
+test("shouldDismissSheetDrag enforces height-clamped thresholds and flick velocity", () => {
+  equal([
+    T.shouldDismissSheetDrag(0, 2, 400),
+    T.shouldDismissSheetDrag(-10, 2, 400),
+  ], [false, false], "non-positive dy");
+  equal([
+    T.shouldDismissSheetDrag(119, 0.1, 700),
+    T.shouldDismissSheetDrag(120, 0.1, 700),
+  ], [false, true], "tall sheet clamped at 120");
+  equal([
+    T.shouldDismissSheetDrag(66, 0.1, 240),
+    T.shouldDismissSheetDrag(67, 0.1, 240),
+  ], [false, true], "short sheet uses 0.28 height");
+  equal([
+    T.shouldDismissSheetDrag(47, 0.1, 100),
+    T.shouldDismissSheetDrag(48, 0.1, 100),
+  ], [false, true], "very short sheet clamped at 48");
+  equal([
+    T.shouldDismissSheetDrag(24, 0.51, 700),
+    T.shouldDismissSheetDrag(24, 0.5, 700),
+    T.shouldDismissSheetDrag(23, 1.5, 700),
+    T.shouldDismissSheetDrag(80, 0.1, 700),
+  ], [true, false, false, false], "flick velocity and slow drag");
+  equal([
+    T.shouldDismissSheetDrag(111, 0.1, 0),
+    T.shouldDismissSheetDrag(112, 0.1, 0),
+  ], [false, true], "fallback height 400");
+});
+
+test("ScenicZhaSheet grab handle and h2 pointer drags dismiss, snap back, and suppress stray backdrop click", async () => {
+  await withSheetEnv(({ sheet, dialog, grab, dispatchWin, activeWinListeners, activeTimers }) => {
+    sheet.open({ title: "Demo", dragDismiss: true });
+    check(dialog.classList.contains("draggable"), "draggable class added");
+    dragPointer({ target: grab, dispatchWin, endY: 240, moveTs: 400 });
+    equal([dialog.open, sheet._dismissedByUser, dialog.classList.contains("dismissing"), activeWinListeners(), activeTimers()], [false, true, false, 0, 0], "reduced motion closes immediately");
+  }, { mobile: true, reduced: true, height: 400 });
+
+  await withSheetEnv(({ sheet, dialog, grab, dispatchWin, activeWinListeners, activeTimers, captures }) => {
+    sheet.open({ title: "Demo" });
+    grab.dispatchEvent(makePointerEv("pointerdown", grab, { clientY: 100, timeStamp: 0 }));
+    dispatchWin(makePointerEv("pointermove", grab, { clientY: 110, timeStamp: 10 }));
+    dispatchWin(makePointerEv("pointermove", grab, { clientY: 240, timeStamp: 400 }));
+    check(dialog.classList.contains("dragging"), "dragging class active");
+    equal(captures.set, [1], "captures pointer during drag");
+    equal(dialog.style.transform, "translateY(136px)", "translates during drag");
+    const midAlpha = Number(dialog.style.getPropertyValue("--sheet-backdrop-alpha"));
+    check(midAlpha > 0 && midAlpha < 1, `unexpected backdrop alpha ${midAlpha}`);
+
+    dispatchWin(makePointerEv("pointerup", grab, { clientY: 240, timeStamp: 410 }));
+    equal(captures.release, [1], "releases pointer on pointerup");
+    check(dialog.classList.contains("dismissing"), "dismissing class added");
+    equal([dialog.open, dialog.style.transform, dialog.style.getPropertyValue("--sheet-backdrop-alpha")], [true, "translateY(100%)", "0"], "animates out before closing");
+
+    dialog.dispatchEvent({ type: "transitionend", target: dialog, propertyName: "opacity" });
+    dialog.dispatchEvent({ type: "transitionend", target: grab, propertyName: "transform" });
+    check(dialog.open, "ignores non-transform and wrong-target transitionend");
+
+    dialog.dispatchEvent({ type: "transitionend", target: dialog, propertyName: "transform" });
+    equal([dialog.open, sheet._dismissedByUser, dialog.classList.contains("dragging"), dialog.classList.contains("dismissing"), dialog.style.transform, dialog.style.getPropertyValue("--sheet-backdrop-alpha"), activeWinListeners(), activeTimers()], [false, true, false, false, "", "", 0, 0], "closes on transform transitionend");
+  }, { mobile: true, reduced: false, height: 400 });
+
+  await withSheetEnv(({ sheet, dialog, grab, dispatchWin, runTimers, activeWinListeners, activeTimers }) => {
+    sheet.open({ title: "Demo" });
+    dragPointer({ target: grab, dispatchWin, endY: 240, moveTs: 400 });
+    check(dialog.open && dialog.classList.contains("dismissing"), "waits for transitionend or fallback timer");
+    runTimers((t) => t.ms >= 200);
+    equal([dialog.open, sheet._dismissedByUser, activeWinListeners(), activeTimers()], [false, true, 0, 0], "fallback timer closes sheet");
+  }, { mobile: true, reduced: false, height: 400 });
+
+  await withSheetEnv(({ sheet, dialog, grab, dispatchWin, runTimers, activeTimers }) => {
+    sheet.open({ title: "Demo" });
+    dragPointer({ target: grab, dispatchWin, endY: 160, moveTs: 310 });
+    equal([dialog.open, sheet._dismissedByUser, dialog.classList.contains("settling"), dialog.style.transform, dialog.style.getPropertyValue("--sheet-backdrop-alpha")], [true, false, true, "translateY(0)", ""], "short drag snaps back");
+
+    dialog.dispatchEvent({ type: "click", target: dialog });
+    equal([dialog.open, sheet._dismissedByUser], [true, false], "suppresses stray backdrop click");
+
+    runTimers((t) => t.ms === 0);
+    dialog.dispatchEvent({ type: "transitionend", target: dialog, propertyName: "transform" });
+    equal([dialog.classList.contains("settling"), dialog.style.transform, activeTimers()], [false, "", 0], "settling resets cleanly");
+
+    dialog.dispatchEvent({ type: "click", target: dialog });
+    equal([dialog.open, sheet._dismissedByUser], [false, true], "subsequent real backdrop click dismisses");
+  }, { mobile: true, reduced: false, height: 400 });
+
+  await withSheetEnv(({ sheet, dialog, title, dispatchWin }) => {
+    sheet.open({ title: "Header Drag" });
+    dragPointer({ target: title, dispatchWin, endY: 240, moveTs: 400 });
+    equal([dialog.open, sheet._dismissedByUser], [false, true], "h2 drag dismisses sheet");
+  }, { mobile: true, reduced: true, height: 400 });
+
+  await withSheetEnv(({ sheet, dialog, grab, dispatchWin }) => {
+    sheet.open({ title: "QuickFlick" });
+    grab.dispatchEvent(makePointerEv("pointerdown", grab, { clientY: 100, timeStamp: 0 }));
+    dispatchWin(makePointerEv("pointermove", grab, { clientY: 170, timeStamp: 16 }));
+    dispatchWin(makePointerEv("pointerup", grab, { clientY: 170, timeStamp: 20 }));
+    equal([dialog.open, sheet._dismissedByUser], [false, true], "1-frame fast flick on grab dismisses");
+  }, { mobile: true, reduced: true, height: 400 });
+
+  await withSheetEnv(({ sheet, dialog, grab, dispatchWin, captures }) => {
+    sheet.open({ title: "UpwardGrab" });
+    grab.dispatchEvent(makePointerEv("pointerdown", grab, { clientY: 100, timeStamp: 0 }));
+    dispatchWin(makePointerEv("pointermove", grab, { clientY: 80, timeStamp: 20 }));
+    check(!dialog.classList.contains("dragging"), "upward grab drag does not enter dragging");
+    equal(captures.set, [], "upward grab drag does not capture pointer");
+    dispatchWin(makePointerEv("pointerup", grab, { clientY: 80, timeStamp: 30 }));
+    equal(captures.set, [], "upward grab release leaves pointer uncaptured");
+    dialog.dispatchEvent({ type: "click", target: dialog });
+    equal([dialog.open, sheet._dismissedByUser], [false, true], "upward grab drag does not suppress backdrop click");
+  }, { mobile: true, reduced: false, height: 400 });
+});
+
+test("ScenicZhaSheet body touch drag dismisses from scrollTop 0 and respects scroll/control conflicts", async () => {
+  await withSheetEnv(({ sheet, dialog, body }) => {
+    sheet.open({ title: "Touch" });
+    const { moveEv } = dragTouch({ body, endY: 240, moveTs: 400, release: false });
+    check(moveEv.defaultPrevented, "prevents default while dragging body");
+    check(dialog.classList.contains("dragging"), "locks body touch drag");
+    equal(dialog.style.transform, "translateY(132px)", "translates dialog on touch drag");
+    check(Number(dialog.style.getPropertyValue("--sheet-backdrop-alpha")) < 1, "fades backdrop on touch drag");
+    body.dispatchEvent(makeTouchEv("touchend", body, { touches: [], changedTouches: [touchPt(50, 240)], path: [body], timeStamp: 410 }));
+    equal([dialog.open, sheet._dismissedByUser], [false, true], "threshold touch drag dismisses");
+  }, { mobile: true, reduced: true, height: 400 });
+
+  await withSheetEnv(({ sheet, dialog, body }) => {
+    sheet.open({ title: "Flick" });
+    dragTouch({ body, endY: 150, moveTs: 40, endTs: 45 });
+    equal([dialog.open, sheet._dismissedByUser], [false, true], "fast downward touch flick dismisses");
+  }, { mobile: true, reduced: true, height: 400 });
+
+  await withSheetEnv(({ sheet, dialog, body }) => {
+    sheet.open({ title: "QuickTouchFlick" });
+    body.dispatchEvent(makeTouchEv("touchstart", body, { touches: [touchPt(50, 100)], path: [body], timeStamp: 0 }));
+    body.dispatchEvent(makeTouchEv("touchmove", body, { touches: [touchPt(50, 170)], path: [body], timeStamp: 16 }));
+    body.dispatchEvent(makeTouchEv("touchend", body, { touches: [], changedTouches: [touchPt(50, 170)], path: [body], timeStamp: 20 }));
+    equal([dialog.open, sheet._dismissedByUser], [false, true], "1-frame fast flick on body dismisses");
+  }, { mobile: true, reduced: true, height: 400 });
+
+  await withSheetEnv(({ sheet, dialog, body }) => {
+    body.scrollTop = 25;
+    sheet.open({ title: "Scrolled" });
+    const { moveEv } = dragTouch({ body, endY: 260, moveTs: 400 });
+    equal([moveEv.defaultPrevented, dialog.open, dialog.classList.contains("dragging"), dialog.style.transform], [false, true, false, ""], "ignores drag when body.scrollTop > 0");
+  }, { mobile: true, reduced: true, height: 400 });
+
+  await withSheetEnv(({ sheet, dialog, body }) => {
+    const inner = makeSheetControl("div", { scrollTop: 40 });
+    sheet.open({ title: "Nested Scroll" });
+    const { moveEv } = dragTouch({ body, path: [inner, body, dialog], endY: 260, moveTs: 400 });
+    equal([moveEv.defaultPrevented, dialog.open, dialog.classList.contains("dragging")], [false, true, false], "ignores drag when nested scroller has scrollTop > 0");
+  }, { mobile: true, reduced: true, height: 400 });
+
+  const skipCases = [
+    ["input", () => makeSheetControl("input")],
+    [".lp-wheel", () => makeSheetControl("div", { cls: "lp-wheel" })],
+    [".lp-ct-disc", () => makeSheetControl("div", { cls: "lp-ct-disc" })],
+    ['[role="slider"]', () => makeSheetControl("div", { attrs: { role: "slider" } })],
+    ["ha-switch", () => makeSheetControl("ha-switch")],
+  ];
+  for (const [label, makeTarget] of skipCases) {
+    await withSheetEnv(({ sheet, dialog, body }) => {
+      const control = makeTarget();
+      const shadowBoundary = { host: makeSheetControl("custom-control") };
+      sheet.open({ title: label });
+      const { moveEv } = dragTouch({ body, path: [control, shadowBoundary, body, dialog], endY: 260, moveTs: 400 });
+      equal([moveEv.defaultPrevented, dialog.open, dialog.classList.contains("dragging")], [false, true, false], `ignores touch on ${label}`);
+    }, { mobile: true, reduced: true, height: 400 });
+  }
+
+  await withSheetEnv(({ sheet, dialog, body }) => {
+    sheet.open({ title: "Upward" });
+    const { moveEv } = dragTouch({ body, lockY: 85, endY: 20, moveTs: 120 });
+    equal([moveEv.defaultPrevented, dialog.open, dialog.classList.contains("dragging")], [false, true, false], "ignores upward vertical scroll");
+  }, { mobile: true, reduced: true, height: 400 });
+
+  await withSheetEnv(({ sheet, dialog, body }) => {
+    sheet.open({ title: "Horizontal" });
+    const { moveEv } = dragTouch({ body, lockX: 80, lockY: 110, endX: 140, endY: 125, moveTs: 120 });
+    equal([moveEv.defaultPrevented, dialog.open, dialog.classList.contains("dragging")], [false, true, false], "ignores horizontal carousel swipe");
+  }, { mobile: true, reduced: true, height: 400 });
+
+  await withSheetEnv(({ sheet, dialog, body }) => {
+    sheet.open({ title: "MultiTouch" });
+    body.dispatchEvent(makeTouchEv("touchstart", body, { touches: [touchPt(50, 100, 1), touchPt(90, 100, 2)], path: [body], timeStamp: 0 }));
+    const moveEv = makeTouchEv("touchmove", body, { touches: [touchPt(50, 240, 1), touchPt(90, 240, 2)], path: [body], timeStamp: 100 });
+    body.dispatchEvent(moveEv);
+    body.dispatchEvent(makeTouchEv("touchend", body, { touches: [], changedTouches: [touchPt(50, 240, 1)], path: [body], timeStamp: 110 }));
+    equal([moveEv.defaultPrevented, dialog.open, dialog.classList.contains("dragging")], [false, true, false], "ignores multi-touch gesture");
+  }, { mobile: true, reduced: true, height: 400 });
+
+  await withSheetEnv(({ sheet, dialog, body }) => {
+    sheet.open({ title: "MidDragMultiTouch" });
+    dragTouch({ body, endY: 240, moveTs: 400, release: false });
+    check(dialog.classList.contains("dragging"), "started dragging before second finger");
+    body.dispatchEvent(makeTouchEv("touchmove", body, { touches: [touchPt(50, 240, 1), touchPt(90, 240, 2)], path: [body], timeStamp: 410 }));
+    equal([dialog.open, sheet._dismissedByUser, dialog.classList.contains("dragging"), dialog.style.transform], [true, false, false, ""], "mid-drag second finger cancels cleanly without closing");
+  }, { mobile: true, reduced: true, height: 400 });
+
+  await withSheetEnv(({ sheet, dialog, body }) => {
+    sheet.open({ title: "Cancel" });
+    dragTouch({ body, endY: 240, moveTs: 400, release: false });
+    check(dialog.classList.contains("dragging"), "started dragging before cancel");
+    body.dispatchEvent(makeTouchEv("touchcancel", body, { touches: [], path: [body], timeStamp: 410 }));
+    equal([dialog.open, sheet._dismissedByUser, dialog.classList.contains("dragging"), dialog.style.transform], [true, false, false, ""], "touchcancel resets drag state without closing");
+  }, { mobile: true, reduced: true, height: 400 });
+});
+
+test("ScenicZhaSheet drag honors beforeClose, dragDismiss opt-out, and desktop width", async () => {
+  await withSheetEnv(async ({ sheet, dialog, grab, dispatchWin }) => {
+    const reasons = [];
+    sheet.open({ title: "Guard", beforeClose: (reason) => { reasons.push(reason); return false; } });
+    dragPointer({ target: grab, dispatchWin, endY: 240, moveTs: 400 });
+    await flush();
+    equal([reasons, dialog.open, sheet._dismissedByUser, dialog.classList.contains("dragging"), dialog.style.transform], [["drag"], true, false, false, ""], "beforeClose false keeps sheet open and resets style");
+  }, { mobile: true, reduced: false, height: 400 });
+
+  await withSheetEnv(async ({ sheet, dialog, grab, dispatchWin }) => {
+    const reasons = [];
+    sheet.open({ title: "Guard", beforeClose: async (reason) => { reasons.push(reason); return true; } });
+    dragPointer({ target: grab, dispatchWin, endY: 240, moveTs: 400 });
+    await flush();
+    equal([reasons, dialog.open, sheet._dismissedByUser], [["drag"], false, true], "beforeClose true closes sheet");
+  }, { mobile: true, reduced: false, height: 400 });
+
+  await withSheetEnv(({ sheet, dialog, grab, body, dispatchWin, activeWinListeners }) => {
+    sheet.open({ title: "NoDrag", dragDismiss: false });
+    check(!dialog.classList.contains("draggable"), "draggable class omitted when dragDismiss is false");
+    dragPointer({ target: grab, dispatchWin, endY: 260, moveTs: 400 });
+    const { moveEv } = dragTouch({ body, endY: 260, moveTs: 400 });
+    equal([dialog.open, dialog.classList.contains("dragging"), moveEv.defaultPrevented, activeWinListeners()], [true, false, false, 0], "dragDismiss false ignores grab and body drags");
+  }, { mobile: true, reduced: true, height: 400 });
+
+  await withSheetEnv(({ sheet, dialog, grab, body, dispatchWin, activeWinListeners }) => {
+    sheet.open({ title: "Desktop" });
+    dragPointer({ target: grab, dispatchWin, endY: 260, moveTs: 400 });
+    const { moveEv } = dragTouch({ body, endY: 260, moveTs: 400 });
+    equal([dialog.open, dialog.classList.contains("dragging"), moveEv.defaultPrevented, activeWinListeners()], [true, false, false, 0], "desktop width ignores grab and body drags");
+  }, { mobile: false, reduced: true, height: 400 });
+});
+
+test("ScenicZhaSheet cleans up active drag listeners and timers on close and disconnectedCallback", async () => {
+  await withSheetEnv(({ sheet, dialog, grab, dispatchWin, activeWinListeners, activeTimers }) => {
+    sheet.open({ title: "CloseMidDrag" });
+    grab.dispatchEvent(makePointerEv("pointerdown", grab, { clientY: 100, timeStamp: 0 }));
+    dispatchWin(makePointerEv("pointermove", grab, { clientY: 240, timeStamp: 400 }));
+    check(activeWinListeners() > 0, "window pointer listeners attached during drag");
+
+    sheet.close();
+    equal([dialog.open, activeWinListeners(), activeTimers()], [false, 0, 0], "close removes listeners and timers");
+
+    dispatchWin(makePointerEv("pointermove", grab, { clientY: 320, timeStamp: 500 }));
+    dispatchWin(makePointerEv("pointerup", grab, { clientY: 320, timeStamp: 510 }));
+    equal([sheet._dismissedByUser, activeTimers()], [false, 0], "stale window pointer events ignored after close");
+  }, { mobile: true, reduced: false, height: 400 });
+
+  await withSheetEnv(({ sheet, dialog, grab, dispatchWin, activeWinListeners, activeTimers }) => {
+    sheet.open({ title: "DisconnectMidDrag" });
+    grab.dispatchEvent(makePointerEv("pointerdown", grab, { clientY: 100, timeStamp: 0 }));
+    dispatchWin(makePointerEv("pointermove", grab, { clientY: 240, timeStamp: 400 }));
+    check(activeWinListeners() > 0, "window pointer listeners attached during drag");
+
+    sheet.disconnectedCallback();
+    equal([activeWinListeners(), activeTimers()], [0, 0], "disconnectedCallback clears active window listeners");
+    check(dialog.open, "disconnectedCallback does not run dismiss transition");
+  }, { mobile: true, reduced: false, height: 400 });
+
+  await withSheetEnv(({ sheet, grab, dispatchWin, activeWinListeners, activeTimers }) => {
+    sheet.open({ title: "DisconnectDuringTimer" });
+    dragPointer({ target: grab, dispatchWin, endY: 240, moveTs: 400 });
+    check(activeTimers() > 0, "dismiss fallback timer active");
+
+    sheet.disconnectedCallback();
+    equal([activeWinListeners(), activeTimers()], [0, 0], "disconnectedCallback clears pending transition timer");
+  }, { mobile: true, reduced: false, height: 400 });
 });
 
 // ---- Run ---------------------------------------------------------------------

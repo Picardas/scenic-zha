@@ -3781,6 +3781,15 @@
     for (const sheet of [...openSheets]) sheet.close();
   }
 
+  const SHEET_DRAG_SKIP = 'input, textarea, select, [role="slider"], ha-slider, ha-switch, .lp-wheel, .lp-ct-disc, .handle';
+
+  function shouldDismissSheetDrag(dy, vy, height) {
+    if (!(dy > 0)) return false;
+    const h = Number(height) > 0 ? Number(height) : 400;
+    const threshold = Math.min(120, Math.max(48, Math.round(h * 0.28)));
+    return dy >= threshold || (dy >= 24 && vy > 0.5);
+  }
+
   // One native <dialog>: a bottom sheet at 600px wide or less, a dialog above.
   // Escape and a tap on the backdrop close it; closing removes it.
   class ScenicZhaSheet extends HTMLElement {
@@ -3792,75 +3801,319 @@
           dialog { border: none; padding: 0; width: 440px; max-width: 92vw;
                    max-height: 82vh; max-height: calc(82dvh - var(--safe-area-inset-top, 0px));
                    flex-direction: column;
-                   overflow: hidden; box-sizing: border-box; border-radius: var(--ha-dialog-border-radius, 24px);
+                   overflow: hidden; overscroll-behavior-y: contain; box-sizing: border-box; border-radius: var(--ha-dialog-border-radius, 24px);
                    background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color);
                    font-family: var(--paper-font-body1_-_font-family, inherit); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3); }
           dialog.wide { width: 560px; max-height: 88vh; max-height: calc(88dvh - var(--safe-area-inset-top, 0px)); }
           dialog[open] { display: flex; }
-          dialog::backdrop { background: rgba(0, 0, 0, 0.42); }
+          dialog::backdrop { background: rgba(0, 0, 0, var(--sheet-backdrop-alpha, 0.42)); }
+          .grab { display: none; }
+          .grab-pill { width: 36px; height: 4px; border-radius: 999px;
+                       background: color-mix(in srgb, var(--primary-text-color) 24%, transparent); }
+          dialog.settling { transition: transform 200ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+          dialog.dismissing { transition: transform 180ms ease-in; }
+          @media (prefers-reduced-motion: reduce) { dialog.settling, dialog.dismissing { transition: none !important; } }
           @media (max-width: 600px) {
             dialog, dialog.wide { width: 100%; max-width: 100%;
                      max-height: 86vh; max-height: calc(86dvh - var(--safe-area-inset-top, 0px));
                      margin: auto 0 0; border-radius: 24px 24px 0 0; }
             dialog.wide { max-height: 92vh; max-height: calc(92dvh - var(--safe-area-inset-top, 0px)); }
+            dialog.draggable .grab { display: flex; flex: none; justify-content: center; align-items: center;
+                                     height: 22px; padding-top: 4px; box-sizing: border-box; touch-action: none;
+                                     cursor: grab; user-select: none; -webkit-user-select: none;
+                                     -webkit-tap-highlight-color: transparent; }
+            dialog.draggable.dragging .grab { cursor: grabbing; }
+            dialog.draggable h2 { padding-top: 8px; touch-action: none; user-select: none; -webkit-user-select: none; }
             dialog .foot { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
             .body:has(+ .foot:empty) { padding-bottom: env(safe-area-inset-bottom, 0px); }
           }
           h2 { margin: 0; padding: 22px 24px 10px; font-size: 22px; font-weight: 500; line-height: 28px; letter-spacing: -0.01em; }
           h2:empty { display: none; }
-          .body { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; }
+          .body { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; }
           .foot { display: flex; justify-content: flex-end; align-items: center; gap: 4px; padding: 12px 16px 16px; }
           .foot:empty { display: none; }
           .foot > button { min-height: 40px; -webkit-tap-highlight-color: transparent; }
         </style>
-        <dialog aria-labelledby="title"><h2 id="title"></h2><div class="body"></div><div class="foot"></div></dialog>`;
+        <dialog aria-labelledby="title"><div class="grab" aria-hidden="true"><span class="grab-pill"></span></div><h2 id="title"></h2><div class="body"></div><div class="foot"></div></dialog>`;
       this._dialog = root.querySelector("dialog");
+      this._grab = root.querySelector(".grab");
+      this._title = root.querySelector("h2");
+      this._body = root.querySelector(".body");
       this._beforeClose = null;
       this._closingGuard = false;
       this._dismissedByUser = false;
-      const attemptDismiss = async (reason) => {
-        if (!this._beforeClose) {
-          this._dismissedByUser = true;
-          this.close();
+      this._dragDismiss = true;
+      this._animating = false;
+      this._dragTimer = null;
+      this._onTransEnd = null;
+      this._cancelHandleDrag = null;
+      this._bodyDrag = null;
+      this._suppressBackdropClick = false;
+      this._suppressClickTimer = null;
+      this._dialog.addEventListener("click", (ev) => {
+        if (this._suppressBackdropClick) {
+          this._suppressBackdropClick = false;
           return;
         }
-        if (this._closingGuard) return;
-        this._closingGuard = true;
-        try {
-          const ok = await this._beforeClose(reason);
-          if (ok !== false) {
-            this._dismissedByUser = true;
-            this.close();
-          }
-        } finally {
-          this._closingGuard = false;
-        }
-      };
-      this._dialog.addEventListener("click", (ev) => {
-        if (ev.target === this._dialog) attemptDismiss("backdrop");
+        if (ev.target === this._dialog) this._attemptDismiss("backdrop");
       });
       this._dialog.addEventListener("cancel", (ev) => {
         if (this._beforeClose) {
           ev.preventDefault();
-          attemptDismiss("escape");
+          this._attemptDismiss("escape");
         }
       });
       this._dialog.addEventListener("close", () => {
+        this._cleanupDrag();
         openSheets.delete(this);
         this.dispatchEvent(new CustomEvent("close"));
         this.remove();
       });
+
+      const onHandleDown = (ev) => {
+        if (!this._isBottomSheetDragEnabled() || ev.isPrimary === false || (ev.pointerType === "mouse" && ev.button !== 0) || this._cancelHandleDrag) return;
+        const drag = { id: ev.pointerId, target: ev.currentTarget, y: ev.clientY, ly: ev.clientY, lt: ev.timeStamp, vy: 0, moved: false };
+        const onMove = (me) => {
+          if (me.pointerId !== drag.id) return;
+          if (!drag.moved) {
+            if (me.clientY - drag.y <= 4) return;
+            drag.moved = true;
+            drag.y = Math.min(me.clientY, drag.y + 4);
+            try { drag.target?.setPointerCapture?.(me.pointerId); } catch {}
+          }
+          const dt = me.timeStamp - drag.lt;
+          if (dt > 0) {
+            drag.vy = 0.7 * ((me.clientY - drag.ly) / dt) + 0.3 * drag.vy;
+            drag.ly = me.clientY;
+            drag.lt = me.timeStamp;
+          }
+          this._applyDrag(Math.max(0, me.clientY - drag.y));
+        };
+        const onEnd = (ee) => {
+          if (ee.pointerId !== drag.id) return;
+          this._cancelHandleDrag?.();
+          if (!drag.moved) return;
+          this._suppressNextBackdropClick();
+          const dy = Math.max(0, ee.clientY - drag.y);
+          const vy = ee.timeStamp - drag.lt > 100 ? 0 : drag.vy;
+          this._finishDrag(dy, vy, ee.type === "pointercancel");
+        };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onEnd);
+        window.addEventListener("pointercancel", onEnd);
+        this._cancelHandleDrag = () => {
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onEnd);
+          window.removeEventListener("pointercancel", onEnd);
+          this._cancelHandleDrag = null;
+          if (drag.moved) {
+            try { drag.target?.releasePointerCapture?.(drag.id); } catch {}
+          }
+        };
+      };
+      this._grab.addEventListener("pointerdown", onHandleDown);
+      this._title.addEventListener("pointerdown", onHandleDown);
+
+      this._body.addEventListener("touchstart", (ev) => {
+        this._bodyDrag = null;
+        if (!this._isBottomSheetDragEnabled() || ev.touches.length !== 1 || this._body.scrollTop > 0) return;
+        const path = ev.composedPath?.() ?? (ev.target ? [ev.target] : []);
+        if (path.some((n) => n?.matches?.(SHEET_DRAG_SKIP))) return;
+        for (const n of path) {
+          if (n === this._body) break;
+          if (typeof n?.scrollTop === "number" && n.scrollTop > 0) return;
+        }
+        const t = ev.touches[0];
+        this._bodyDrag = { id: t.identifier, x: t.clientX, y: t.clientY, ly: t.clientY, lt: ev.timeStamp, vy: 0, state: "pending" };
+      }, { passive: true });
+      this._body.addEventListener("touchmove", (ev) => {
+        const d = this._bodyDrag;
+        if (!d || d.state === "ignored") return;
+        if (ev.touches.length !== 1) {
+          if (d.state === "dragging") {
+            this._finishDrag(0, 0, true);
+            this._bodyDrag = null;
+          } else {
+            d.state = "ignored";
+          }
+          return;
+        }
+        const t = [...ev.touches].find((item) => item.identifier === d.id) || ev.touches[0];
+        const dx = t.clientX - d.x;
+        const dy = t.clientY - d.y;
+        if (d.state === "pending") {
+          if (this._body.scrollTop > 0) {
+            d.state = "ignored";
+            return;
+          }
+          if (Math.hypot(dx, dy) < 8) return;
+          if (dy > 0 && dy > Math.abs(dx) * 1.2) {
+            d.state = "dragging";
+            d.y = Math.min(t.clientY, d.y + 8);
+          } else {
+            d.state = "ignored";
+            return;
+          }
+        }
+        ev.preventDefault();
+        const dt = ev.timeStamp - d.lt;
+        if (dt > 0) {
+          d.vy = 0.7 * ((t.clientY - d.ly) / dt) + 0.3 * d.vy;
+          d.ly = t.clientY;
+          d.lt = ev.timeStamp;
+        }
+        this._applyDrag(Math.max(0, t.clientY - d.y));
+      }, { passive: false });
+      const onBodyTouchEnd = (ev) => {
+        const d = this._bodyDrag;
+        if (!d) return;
+        this._bodyDrag = null;
+        if (d.state !== "dragging") return;
+        const t = [...(ev.changedTouches || [])].find((item) => item.identifier === d.id) || { clientY: d.ly };
+        const dy = Math.max(0, t.clientY - d.y);
+        const vy = ev.timeStamp - d.lt > 100 ? 0 : d.vy;
+        if (dy > 0) this._suppressNextBackdropClick();
+        this._finishDrag(dy, vy, ev.type === "touchcancel");
+      };
+      this._body.addEventListener("touchend", onBodyTouchEnd, { passive: true });
+      this._body.addEventListener("touchcancel", onBodyTouchEnd, { passive: true });
+    }
+
+    disconnectedCallback() {
+      this._cleanupDrag();
+    }
+
+    async _attemptDismiss(reason) {
+      if (!this._beforeClose) {
+        this._dismissedByUser = true;
+        this.close();
+        return;
+      }
+      if (this._closingGuard) return;
+      this._closingGuard = true;
+      try {
+        const ok = await this._beforeClose(reason);
+        if (ok !== false) {
+          this._dismissedByUser = true;
+          this.close();
+        }
+      } finally {
+        this._closingGuard = false;
+      }
+    }
+
+    _suppressNextBackdropClick() {
+      if (this._suppressClickTimer != null) clearTimeout(this._suppressClickTimer);
+      this._suppressBackdropClick = true;
+      this._suppressClickTimer = setTimeout(() => {
+        this._suppressBackdropClick = false;
+        this._suppressClickTimer = null;
+      }, 0);
+    }
+
+    _isBottomSheetDragEnabled() {
+      return Boolean(this._dragDismiss && this._dialog.open && !this._closingGuard && !this._animating && window.matchMedia?.("(max-width: 600px)")?.matches);
+    }
+
+    _clearTransition() {
+      if (this._dragTimer != null) {
+        clearTimeout(this._dragTimer);
+        this._dragTimer = null;
+      }
+      if (this._onTransEnd) {
+        this._dialog.removeEventListener?.("transitionend", this._onTransEnd);
+        this._onTransEnd = null;
+      }
+      this._animating = false;
+    }
+
+    _resetDragStyle() {
+      this._clearTransition();
+      this._dialog.classList.remove("dragging", "settling", "dismissing");
+      this._dialog.style.transform = "";
+      this._dialog.style.removeProperty?.("--sheet-backdrop-alpha");
+    }
+
+    _applyDrag(dy) {
+      const y = Math.max(0, dy);
+      this._clearTransition();
+      this._dialog.classList.remove("settling", "dismissing");
+      this._dialog.classList.add("dragging");
+      this._dialog.style.transform = `translateY(${y}px)`;
+      const h = this._dialog.getBoundingClientRect?.().height || 400;
+      const alpha = Math.max(0, 0.42 * (1 - y / h));
+      this._dialog.style.setProperty?.("--sheet-backdrop-alpha", alpha.toFixed(3));
+    }
+
+    _runTransition(cls, transform, backdropAlpha, fallbackMs, done) {
+      this._animating = true;
+      this._dialog.classList.add(cls);
+      this._dialog.style.transform = transform;
+      if (backdropAlpha === null) this._dialog.style.removeProperty?.("--sheet-backdrop-alpha");
+      else this._dialog.style.setProperty?.("--sheet-backdrop-alpha", String(backdropAlpha));
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        this._clearTransition();
+        done();
+      };
+      this._onTransEnd = (ev) => {
+        if (ev.target === this._dialog && ev.propertyName === "transform") finish();
+      };
+      this._dialog.addEventListener("transitionend", this._onTransEnd);
+      this._dragTimer = setTimeout(finish, fallbackMs);
+    }
+
+    _finishDrag(dy, vy, cancelled) {
+      this._dialog.classList.remove("dragging");
+      const h = this._dialog.getBoundingClientRect?.().height || 400;
+      const dismiss = !cancelled && shouldDismissSheetDrag(dy, vy, h);
+      const reduced = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+      if (!dismiss) {
+        if (dy <= 0 || reduced) {
+          this._resetDragStyle();
+          return;
+        }
+        this._runTransition("settling", "translateY(0)", null, 240, () => this._resetDragStyle());
+      } else if (this._beforeClose) {
+        this._resetDragStyle();
+        this._attemptDismiss("drag");
+      } else {
+        if (reduced) {
+          this._resetDragStyle();
+          this._attemptDismiss("drag");
+          return;
+        }
+        this._runTransition("dismissing", "translateY(100%)", "0", 220, () => {
+          this._resetDragStyle();
+          this._attemptDismiss("drag");
+        });
+      }
+    }
+
+    _cleanupDrag() {
+      this._cancelHandleDrag?.();
+      this._bodyDrag = null;
+      if (this._suppressClickTimer != null) {
+        clearTimeout(this._suppressClickTimer);
+        this._suppressClickTimer = null;
+      }
+      this._suppressBackdropClick = false;
+      this._resetDragStyle();
     }
 
     setWide(on) {
       this._dialog.classList.toggle("wide", Boolean(on));
     }
 
-    open({ title = "", label = "", body = null, footer = null, wide = false, beforeClose = null }) {
+    open({ title = "", label = "", body = null, footer = null, wide = false, beforeClose = null, dragDismiss = true }) {
       const root = this.shadowRoot;
       this._beforeClose = beforeClose;
+      this._dragDismiss = Boolean(dragDismiss);
+      this._dialog.classList.toggle("draggable", this._dragDismiss);
       this.setWide(wide);
-      root.querySelector("h2").textContent = title;
+      this._title.textContent = title;
       if (!title && label) {
         this._dialog.removeAttribute("aria-labelledby");
         this._dialog.setAttribute("aria-label", label);
@@ -3868,7 +4121,7 @@
         this._dialog.removeAttribute("aria-label");
         this._dialog.setAttribute("aria-labelledby", "title");
       }
-      if (body) root.querySelector(".body").append(body);
+      if (body) this._body.append(body);
       if (footer) root.querySelector(".foot").append(footer);
       openSheets.add(this);
       this._dialog.showModal();
@@ -3877,14 +4130,17 @@
     close() {
       openSheets.delete(this);
       if (this._dialog.open) this._dialog.close();
-      else this.remove();
+      else {
+        this._cleanupDrag();
+        this.remove();
+      }
     }
   }
 
-  function openSheet({ title = "", label = "", body = null, footer = null, wide = false, beforeClose = null }) {
+  function openSheet({ title = "", label = "", body = null, footer = null, wide = false, beforeClose = null, dragDismiss = true }) {
     const sheet = document.createElement("scenic-zha-sheet");
     document.body.appendChild(sheet);
-    sheet.open({ title, label, body, footer, wide, beforeClose });
+    sheet.open({ title, label, body, footer, wide, beforeClose, dragDismiss });
     return sheet;
   }
 
@@ -3950,7 +4206,7 @@
         () => { resolve(answer); sheet.close(); },
         answer ? "var(--error-color, #db4437)" : undefined,
       )));
-      sheet = openSheet({ title: "", body: q, footer });
+      sheet = openSheet({ title: "", body: q, footer, dragDismiss: false });
       sheet.addEventListener("close", () => resolve(false));
     });
   }
@@ -4080,7 +4336,7 @@
         .gstrip-scroll::-webkit-scrollbar { display: none; }
         .gstrip { display: inline-grid; grid-auto-flow: column; grid-template-rows: repeat(var(--grows, 1), auto);
                   grid-auto-columns: var(--gcw, 178px); gap: 10px; padding: 2px 24px 8px; box-sizing: border-box; }
-        @media (max-width: 600px) { .gstrip { --gcw: 154px; } }
+        @media (max-width: 600px) { .topbar { padding-top: 6px; } .gstrip { --gcw: 154px; } }
         .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
         .row { position: relative; display: block; width: 100%; aspect-ratio: 16 / 10; padding: 0; border: 0; border-radius: 14px;
                overflow: hidden; text-align: left; cursor: pointer; font: inherit;
@@ -5613,6 +5869,7 @@
     /* Scenes */
     .lp-scenes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
     .lp-scenes > scenic-zha-scene-tile { height: 118px; min-width: 0; }
+    @media (max-width: 600px) { .lp-head { padding-top: 10px; } }
     @media (prefers-reduced-motion: reduce) { .lp-head, .lp-tab, .lp-sw { transition: none !important; } }
   `;
 
@@ -8292,7 +8549,7 @@
     CT_ONLY_EFFECTS, ALL_EFFECT_KEYS, wheelPointToHs, hsToWheelPct,
     ctSliderFractionToKelvin, kelvinToCtSliderFraction, ctDiscPointToKelvin, lampCapabilities, initialPickerTab, kelvinQuickChips,
     zoneHead, mergeZonePlugs, indexLibraryEffects, filterEffectPresets,
-    LightPickerSheet, ScenicZhaRoutine, ScenicZhaSheet,
+    LightPickerSheet, ScenicZhaRoutine, ScenicZhaSheet, shouldDismissSheetDrag,
     ScenicZhaRoomTile, ScenicZhaSceneTile,
   };
   if (globalThis.__scenicZhaTest) Object.assign(globalThis.__scenicZhaTest, testExports);
