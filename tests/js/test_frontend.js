@@ -157,6 +157,34 @@ function makeDomNode(tag) {
         this.children.push(kid);
       }
     },
+    get nextSibling() {
+      if (!this.parentNode) return null;
+      const idx = this.parentNode.children.indexOf(this);
+      return idx >= 0 && idx + 1 < this.parentNode.children.length ? this.parentNode.children[idx + 1] : null;
+    },
+    insertBefore(child, ref) {
+      if (child && typeof child === "object" && child.parentNode) {
+        const oldIdx = child.parentNode.children.indexOf(child);
+        if (oldIdx >= 0) child.parentNode.children.splice(oldIdx, 1);
+      }
+      if (ref == null) {
+        this.children.push(child);
+      } else {
+        const idx = this.children.indexOf(ref);
+        if (idx >= 0) this.children.splice(idx, 0, child);
+        else this.children.push(child);
+      }
+      if (child && typeof child === "object") child.parentNode = this;
+      return child;
+    },
+    contains(other) {
+      let cur = other;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentNode ?? null;
+      }
+      return false;
+    },
     before(...kids) {
       if (!this.parentNode) return;
       const idx = this.parentNode.children.indexOf(this);
@@ -1072,6 +1100,167 @@ test("smartFixedMinGapSeconds, parseSlotTime, and normalizeSmartSlot handle wrap
   equal(T.smartFixedMinGapSeconds([{ kind: "time", hour: 8, minute: 0 }, { kind: "sunrise", offset_minutes: 0 }]), null, "<2 fixed slots");
   equal(T.smartFixedMinGapSeconds([{ kind: "time", hour: 8, minute: 0 }, { kind: "time", hour: 8, minute: 45 }, { kind: "time", hour: 20, minute: 0 }]), 45 * 60, "daytime gap");
   equal(T.smartFixedMinGapSeconds([{ kind: "time", hour: 0, minute: 5 }, { kind: "time", hour: 23, minute: 50 }]), 15 * 60, "midnight wraparound");
+});
+
+test("smartSlotNominalMinutes and sortSmartSlots sort clock and solar slots stably", () => {
+  equal(
+    [
+      T.smartSlotNominalMinutes({ kind: "time", hour: 7, minute: 15 }),
+      T.smartSlotNominalMinutes({ kind: "sunrise", offset_minutes: -30 }),
+      T.smartSlotNominalMinutes({ kind: "sunrise", offset_minutes: 0 }),
+      T.smartSlotNominalMinutes({ kind: "sunset", offset_minutes: -60 }),
+      T.smartSlotNominalMinutes({ kind: "sunset", offset_minutes: 45 }),
+    ],
+    [435, 330, 360, 1020, 1125],
+    "nominal minutes",
+  );
+  const slots = [
+    { kind: "sunset", scene_key: "relax", offset_minutes: 0 },
+    { kind: "time", scene_key: "first", hour: 6, minute: 0 },
+    { kind: "sunrise", scene_key: "second", offset_minutes: 0 },
+    { kind: "time", scene_key: "night", hour: 22, minute: 30 },
+    { kind: "time", scene_key: "morning", hour: 5, minute: 15 },
+  ];
+  equal(
+    T.sortSmartSlots(slots).map((s) => s.scene_key),
+    ["morning", "first", "second", "relax", "night"],
+    "sorted and tie-stable",
+  );
+});
+
+test("SceneEditor 24hr slots auto-order live, preserve focus, sync DOM on focusout, and avoid stale indexes", async () => {
+  await withDomMocks(async () => {
+    const library = [
+      { key: "energize", kind: "standard", name: "Energize" },
+      { key: "concentrate", kind: "standard", name: "Concentrate" },
+      { key: "relax", kind: "standard", name: "Relax" },
+    ];
+    const unsortedScene = {
+      key: "smart:1",
+      source: "custom",
+      kind: "smart",
+      name: "My Day",
+      transition: 60,
+      slots: [
+        { kind: "sunset", scene_key: "relax", offset_minutes: 0 },
+        { kind: "time", scene_key: "energize", hour: 7, minute: 0 },
+      ],
+    };
+    const ed = new T.SceneEditor({}, { zone_id: "9" }, unsortedScene, null, null, { mode: "edit", library });
+    await ed.open();
+    equal(
+      ed.f.slots.map((s) => `${s.kind}:${s.hour ?? s.offset_minutes}`),
+      ["time:7", "sunset:0"],
+      "sorts on open",
+    );
+    equal(ed._isDirty(), false, "clean after sorting on open");
+
+    const slotsWrap = () => findAll(ed.body, (n) => n.className === "slots")[0];
+    const slotRows = () => slotsWrap().children;
+    const rowLabels = () => slotRows().map((r) => {
+      const timeInp = findAll(r, (n) => n.localName === "input" && n.type === "time")[0];
+      const offInp = findAll(r, (n) => n.localName === "input" && n.type === "number")[0];
+      return timeInp ? `time:${timeInp.value}` : `solar:${offInp.value}`;
+    });
+
+    // Adding a time inserts 12:00 between 07:00 and Sunset 0.
+    const addBtn = findAll(ed.body, (n) => n.localName === "button" && n.textContent === "Add time")[0];
+    addBtn.onclick();
+    equal(
+      ed.f.slots.map((s) => `${s.kind}:${s.hour ?? s.offset_minutes}`),
+      ["time:7", "time:12", "sunset:0"],
+      "Add time places 12:00 in sorted position",
+    );
+    equal(rowLabels(), ["time:07:00", "time:12:00", "solar:0"], "DOM rows sorted after Add time");
+
+    // Live edit 12:00 -> 21:30 reorders via style.order without replacing input node.
+    const wrap = slotsWrap();
+    const origMidRow = slotRows()[1];
+    const origMidInput = findAll(origMidRow, (n) => n.localName === "input" && n.type === "time")[0];
+    origMidInput.value = "21:30";
+    origMidInput.oninput({ target: origMidInput });
+    equal(
+      ed.f.slots.map((s) => `${s.kind}:${s.hour ?? s.offset_minutes}`),
+      ["time:7", "sunset:0", "time:21"],
+      "21:30 sorted to end",
+    );
+    equal(wrap.children.map((r) => r.style.order), ["0", "2", "1"], "style.order updated for 21:30");
+    equal(findAll(origMidRow, (n) => n.localName === "input" && n.type === "time")[0] === origMidInput, true, "same input element kept");
+
+    // Edit further 21:30 -> 05:30 moves style.order to 0 while keeping same input element.
+    origMidInput.value = "05:30";
+    origMidInput.oninput({ target: origMidInput });
+    equal(
+      ed.f.slots.map((s) => `${s.kind}:${s.hour ?? s.offset_minutes}`),
+      ["time:5", "time:7", "sunset:0"],
+      "05:30 sorted to start",
+    );
+    equal(wrap.children.map((r) => r.style.order), ["1", "0", "2"], "style.order updated for 05:30");
+    equal(findAll(origMidRow, (n) => n.localName === "input" && n.type === "time")[0] === origMidInput, true, "same input element still kept");
+
+    // Clearing a time input restores the last valid value on blur.
+    origMidInput.value = "";
+    origMidInput.onblur({ target: origMidInput });
+    equal(origMidInput.value, "05:30", "invalid empty time restored on blur");
+
+    // Track insertBefore calls to verify focusout behavior.
+    const movedNodes = [];
+    const origInsertBefore = wrap.insertBefore.bind(wrap);
+    wrap.insertBefore = (child, ref) => {
+      movedNodes.push(child);
+      return origInsertBefore(child, ref);
+    };
+
+    // focusout with relatedTarget inside same row or null does not reorder DOM.
+    const midSceneSelect = findAll(origMidRow, (n) => n.localName === "select" && n.className === "sc")[0];
+    origMidRow.dispatchEvent({ type: "focusout", relatedTarget: midSceneSelect });
+    origMidRow.dispatchEvent({ type: "focusout", relatedTarget: null });
+    equal(movedNodes.length, 0, "no DOM move for internal or null relatedTarget");
+    equal(rowLabels(), ["time:07:00", "time:05:30", "solar:0"], "DOM order unchanged before leaving row");
+
+    // focusout to a sibling row moves only the edited row and clears style.order.
+    const siblingRow = wrap.children[0];
+    origMidRow.dispatchEvent({ type: "focusout", relatedTarget: siblingRow });
+    equal(movedNodes.length, 1, "only edited row moved on focusout");
+    equal(movedNodes[0] === origMidRow, true, "moved node is edited row");
+    equal(rowLabels(), ["time:05:30", "time:07:00", "solar:0"], "DOM order synced on focusout");
+    equal(wrap.children.map((r) => r.style.order), ["", "", ""], "style.order cleared after DOM sync");
+
+    // Editing solar offset: empty oninput does not jump; -720 moves before 07:00; empty onchange resets to 0.
+    const solarRow = wrap.children[2];
+    const solarInput = findAll(solarRow, (n) => n.localName === "input" && n.type === "number")[0];
+    solarInput.value = "";
+    solarInput.oninput({ target: solarInput });
+    equal(ed.f.slots.map((s) => `${s.kind}:${s.hour ?? s.offset_minutes}`), ["time:5", "time:7", "sunset:0"], "empty offset oninput ignored");
+    solarInput.value = "-720";
+    solarInput.oninput({ target: solarInput });
+    equal(ed.f.slots.map((s) => `${s.kind}:${s.hour ?? s.offset_minutes}`), ["time:5", "sunset:-720", "time:7"], "-720 offset moves sunset before 07:00");
+    solarInput.value = "";
+    solarInput.onchange({ target: solarInput });
+    equal([solarInput.value, ed.f.slots.map((s) => `${s.kind}:${s.hour ?? s.offset_minutes}`)], ["0", ["time:5", "time:7", "sunset:0"]], "empty offset commits as 0 and re-sorts");
+
+    // After live-reordering a row (stale original render index), kind switch mutates the moved slot.
+    const row0700 = slotRows()[1];
+    const input0700 = findAll(row0700, (n) => n.localName === "input" && n.type === "time")[0];
+    input0700.value = "02:00";
+    input0700.oninput({ target: input0700 });
+    equal(ed.f.slots.map((s) => `${s.kind}:${s.hour ?? s.offset_minutes}`), ["time:2", "time:5", "sunset:0"], "07:00 moved to 02:00 at index 0");
+    const kindSelect0700 = findAll(row0700, (n) => n.localName === "select" && n.className !== "sc")[0];
+    kindSelect0700.onchange({ target: { value: "sunrise" } });
+    equal(ed.f.slots.map((s) => `${s.kind}:${s.hour ?? s.offset_minutes}`), ["time:5", "sunrise:0", "sunset:0"], "kind switch acted on moved slot (energize)");
+    equal(ed.f.slots[1].scene_key, "energize", "sunrise slot kept moved slot's scene_key");
+    equal(rowLabels(), ["time:05:30", "solar:0", "solar:0"], "DOM sorted after kind switch");
+
+    // After live-reordering a row again, Remove time removes the moved slot (not stale index).
+    const row0530 = slotRows()[0];
+    const input0530 = findAll(row0530, (n) => n.localName === "input" && n.type === "time")[0];
+    input0530.value = "23:00";
+    input0530.oninput({ target: input0530 });
+    equal(ed.f.slots.map((s) => `${s.kind}:${s.hour ?? s.offset_minutes}`), ["sunrise:0", "sunset:0", "time:23"], "05:30 moved to 23:00 at index 2");
+    const removeBtn0530 = findAll(row0530, (n) => n.localName === "button" && n.ariaLabel === "Remove time")[0];
+    removeBtn0530.onclick();
+    equal(ed.f.slots.map((s) => `${s.kind}:${s.hour ?? s.offset_minutes}`), ["sunrise:0", "sunset:0"], "Remove time deleted moved 23:00 slot");
+  }, { create: makeSheetDom });
 });
 
 // ---- Overview subtitle, 24hr 4-strip cards & gallery custom delete -----------

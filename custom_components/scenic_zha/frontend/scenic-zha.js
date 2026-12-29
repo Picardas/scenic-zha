@@ -3485,9 +3485,19 @@
     return { kind, scene_key, offset_minutes };
   }
 
+  function smartSlotNominalMinutes(slot) {
+    return slot.kind === "time"
+      ? slot.hour * 60 + slot.minute
+      : (slot.kind === "sunrise" ? 360 : 1080) + (slot.offset_minutes || 0);
+  }
+
+  function sortSmartSlots(slots) {
+    return slots.sort((a, b) => smartSlotNominalMinutes(a) - smartSlotNominalMinutes(b));
+  }
+
   function smartSlotsFromScene(scene) {
     if (Array.isArray(scene?.slots) && scene.slots.length >= 2) {
-      return scene.slots.slice(0, 24).map(normalizeSmartSlot);
+      return sortSmartSlots(scene.slots.slice(0, 24).map(normalizeSmartSlot));
     }
     return defaultSmartSlots();
   }
@@ -4555,6 +4565,7 @@
                 display: grid; place-items: center; }
     .stop-btn:disabled { opacity: 0.35; cursor: default; }
     .val-lbl { flex: none; min-width: 52px; text-align: right; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+    .slots { display: flex; flex-direction: column; gap: 12px; }
     .slot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
     .slot .sc { flex: 1 1 130px; }
     .slot input[type="number"] { width: 72px; }
@@ -5058,14 +5069,14 @@
 
     _preparedSlots() {
       const { f } = this;
-      const nominal = (slot) => (slot.kind === "time" ? slot.hour * 60 + slot.minute : (slot.kind === "sunrise" ? 360 : 1080) + slot.offset_minutes);
-      const slots = f.slots.map(normalizeSmartSlot).sort((a, b) => nominal(a) - nominal(b));
+      const slots = sortSmartSlots(f.slots.map(normalizeSmartSlot));
       const gap = smartFixedMinGapSeconds(slots);
       return { slots, transition: gap == null ? f.transition : Math.min(f.transition, Math.max(0, gap - 1)) };
     }
 
     _renderSlots(rows, select) {
       const { slots } = this.f;
+      sortSmartSlots(slots);
       const fmtTransition = (sec) => {
         if (sec <= 0) return "Instant";
         if (sec < 60) return `${sec} s`;
@@ -5100,28 +5111,106 @@
       };
       rows.push(mk("label", { className: "r" }, mk("span", { textContent: "Transition" }), tSlider, tReadout));
       rows.push(mk("div", { className: "r" }, mk("span", { textContent: "Times" })));
-      slots.forEach((slot, i) => {
+      const slotsWrap = mk("div", { className: "slots" });
+      const rowEntries = [];
+      const syncSlotOrder = (syncDom = false, movedEl = null) => {
+        sortSmartSlots(slots);
+        rowEntries.sort((a, b) => slots.indexOf(a.slot) - slots.indexOf(b.slot));
+        if (syncDom && slotsWrap.insertBefore) {
+          const place = (idx) => {
+            const { el } = rowEntries[idx];
+            const expectedNext = rowEntries[idx + 1]?.el ?? null;
+            if (el.nextSibling !== expectedNext) slotsWrap.insertBefore(el, expectedNext);
+          };
+          if (movedEl) {
+            const movedIdx = rowEntries.findIndex((r) => r.el === movedEl);
+            if (movedIdx >= 0) place(movedIdx);
+          }
+          for (let i = rowEntries.length - 1; i >= 0; i--) place(i);
+          for (const { el } of rowEntries) {
+            if (el.style) el.style.order = "";
+          }
+        } else {
+          rowEntries.forEach(({ el }, idx) => {
+            if (el.style) el.style.order = String(idx);
+          });
+        }
+      };
+      slots.forEach((slot) => {
         const items = this.options.some(([key]) => key === slot.scene_key) ? this.options : [...this.options, [slot.scene_key, slot.scene_key]];
         const when = select([["time", "Clock"], ["sunrise", "Sunrise"], ["sunset", "Sunset"]], slot.kind, (kind) => {
-          slots[i] = normalizeSmartSlot({ hour: 12, ...slot, kind });
+          const idx = slots.indexOf(slot);
+          if (idx < 0) return;
+          slots[idx] = normalizeSmartSlot({ hour: 12, ...slot, kind });
           this.render();
         });
+        const onTime = (e) => {
+          const t = parseSlotTime(e.target.value);
+          if (t && (t.hour !== slot.hour || t.minute !== slot.minute)) {
+            Object.assign(slot, t);
+            syncTransitionBounds();
+            syncSlotOrder();
+          }
+        };
+        const commitOffset = (e) => {
+          const raw = String(e.target.value ?? "").trim();
+          const num = raw === "" ? 0 : Number(raw);
+          const next = Number.isFinite(num) ? Math.max(-720, Math.min(720, Math.trunc(num))) : slot.offset_minutes;
+          e.target.value = String(next);
+          if (next !== slot.offset_minutes) {
+            slot.offset_minutes = next;
+            syncSlotOrder();
+          }
+        };
         const at = slot.kind === "time"
-          ? mk("input", { type: "time", value: formatSlotTime(slot.hour, slot.minute), ariaLabel: "Time", oninput: (e) => {
-            const t = parseSlotTime(e.target.value);
-            if (t) {
-              Object.assign(slot, t);
-              syncTransitionBounds();
-            }
-          } })
-          : [mk("input", { type: "number", step: 5, min: -720, max: 720, value: slot.offset_minutes, ariaLabel: "Offset in minutes",
-            oninput: (e) => { slot.offset_minutes = Math.max(-720, Math.min(720, Math.trunc(Number(e.target.value) || 0))); } }),
+          ? mk("input", {
+            type: "time",
+            value: formatSlotTime(slot.hour, slot.minute),
+            ariaLabel: "Time",
+            oninput: onTime,
+            onchange: onTime,
+            onblur: (e) => {
+              if (!parseSlotTime(e.target.value)) e.target.value = formatSlotTime(slot.hour, slot.minute);
+            },
+          })
+          : [mk("input", {
+            type: "number",
+            step: 5,
+            min: -720,
+            max: 720,
+            value: slot.offset_minutes,
+            ariaLabel: "Offset in minutes",
+            oninput: (e) => {
+              const raw = String(e.target.value ?? "").trim();
+              if (raw === "") return;
+              const num = Number(raw);
+              if (!Number.isFinite(num)) return;
+              const next = Math.max(-720, Math.min(720, Math.trunc(num)));
+              if (next !== slot.offset_minutes) {
+                slot.offset_minutes = next;
+                syncSlotOrder();
+              }
+            },
+            onchange: commitOffset,
+            onblur: commitOffset,
+          }),
           mk("span", { textContent: "min" })];
-        rows.push(mk("div", { className: "slot" }, when, ...[at].flat(),
+        const rowEl = mk("div", { className: "slot" }, when, ...[at].flat(),
           select(items, slot.scene_key, (key) => { slot.scene_key = key; }, "sc"),
           ...(slots.length > 2 ? [mk("button", { type: "button", title: "Remove time", ariaLabel: "Remove time",
-            innerHTML: `<ha-icon icon="mdi:close"></ha-icon>`, onclick: () => { slots.splice(i, 1); this.render(); } })] : [])));
+            innerHTML: `<ha-icon icon="mdi:close"></ha-icon>`, onclick: () => {
+              const idx = slots.indexOf(slot);
+              if (idx >= 0) slots.splice(idx, 1);
+              this.render();
+            } })] : []));
+        rowEl.addEventListener("focusout", (e) => {
+          if (!e.relatedTarget || rowEl.contains?.(e.relatedTarget)) return;
+          syncSlotOrder(true, rowEl);
+        });
+        rowEntries.push({ slot, el: rowEl });
+        slotsWrap.append(rowEl);
       });
+      rows.push(slotsWrap);
       if (slots.length < 24) {
         rows.push(mk("div", {}, textButton("Add time", () => {
           const used = new Set(slots.filter(isValidFixedSlotTime).map((s) => s.hour));
@@ -8198,7 +8287,7 @@
     matchesLibrarySearch, sceneImageUrl, stripRows, stripSizes,
     gallerySectionRows, buildGallerySections, buildEffectSections,
     createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, applyEntityOrder, roomAutomationsFor, mergeAutomationOrder, formatClockTime, formatSolarOffset, formatWeekdays, formatRoutineSummary, summaryHelperIds, automationIcon, sceneOrder, sortable, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
-    pctToBri, scaleBrightnessProportional, ScenicZhaLightBar, changeShared, waitForZoneScene, normalizeSmartSlot, parseSlotTime, smartFixedMinGapSeconds,
+    pctToBri, scaleBrightnessProportional, ScenicZhaLightBar, changeShared, waitForZoneScene, normalizeSmartSlot, parseSlotTime, smartFixedMinGapSeconds, smartSlotNominalMinutes, sortSmartSlots,
     roomTileSubtitle, smartCardSlotStops,
     CT_ONLY_EFFECTS, ALL_EFFECT_KEYS, wheelPointToHs, hsToWheelPct,
     ctSliderFractionToKelvin, kelvinToCtSliderFraction, ctDiscPointToKelvin, lampCapabilities, initialPickerTab, kelvinQuickChips,
