@@ -1,8 +1,9 @@
 blueprint:
   name: "Scenic-ZHA: Detached Switch"
   description: >-
-    Toggle a room off when on, or activate a chosen Scenic-ZHA scene when off, from any smart wall
-    switch in detached mode. Keep the switch relay outside the room's ZHA light group.
+    Toggle a room (or specific light(s) in it) off when on, or activate a chosen Scenic-ZHA scene
+    when off, from any smart wall switch in detached mode. Keep the switch relay outside the room's
+    ZHA light group.
   domain: automation
   source_url: https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/detached_switch.yaml
   homeassistant:
@@ -23,10 +24,21 @@ blueprint:
           filter:
             - integration: scenic_zha
               domain: select
+    lights:
+      name: Lights (optional)
+      description: >-
+        Specific light(s) in this room to toggle (e.g. the main ceiling light, leaving lamps
+        untouched). Leave empty to control the whole room.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
     scene:
       name: Scene
       description: >-
-        Scene to start when turning the room on. Leave empty to turn the room on to its last state.
+        Scene to start when turning on. Leave empty to turn on to the last state.
       default: Natural light
       selector:
         state:
@@ -42,6 +54,7 @@ triggers: !input switch_trigger
 
 variables:
   scene_select: !input scene_select
+  lights_input: !input lights
   scene: !input scene
 
 conditions:
@@ -57,16 +70,30 @@ conditions:
 
 actions:
   - variables:
-      light_entity: "{{ state_attr(scene_select, 'light_entity_id') | default('', true) | string }}"
+      room_light: "{{ state_attr(scene_select, 'light_entity_id') | default('', true) | string }}"
+      specific_lights: >-
+        {{ ([lights_input] if lights_input else []) if lights_input is string else (lights_input or []) }}
+      target_lights: >-
+        {{ specific_lights if specific_lights | length > 0 else ([room_light] if room_light else []) }}
       req_scene: "{{ (scene | default('', true)) | string | trim }}"
   - choose:
       - conditions:
           - condition: template
-            value_template: "{{ light_entity != '' and is_state(light_entity, 'on') }}"
+            value_template: "{{ target_lights | select('is_state', 'on') | list | length > 0 }}"
         sequence:
           - action: light.turn_off
             target:
-              entity_id: "{{ light_entity }}"
+              entity_id: "{{ target_lights }}"
+      - conditions:
+          - condition: template
+            value_template: "{{ req_scene != '' and specific_lights | length > 0 }}"
+        sequence:
+          - action: scenic_zha.activate_scene
+            target:
+              entity_id: "{{ scene_select }}"
+            data:
+              scene: "{{ req_scene }}"
+              lights: "{{ specific_lights }}"
       - conditions:
           - condition: template
             value_template: "{{ req_scene != '' }}"
@@ -78,8 +105,8 @@ actions:
               scene: "{{ req_scene }}"
       - conditions:
           - condition: template
-            value_template: "{{ light_entity != '' }}"
+            value_template: "{{ target_lights | length > 0 }}"
         sequence:
           - action: light.turn_on
             target:
-              entity_id: "{{ light_entity }}"
+              entity_id: "{{ target_lights }}"

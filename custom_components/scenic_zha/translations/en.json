@@ -776,6 +776,10 @@
           "name": "Scene",
           "description": "Scene name or key from the Scenic-ZHA library or this room."
         },
+        "lights": {
+          "name": "Lights",
+          "description": "Specific light(s) in this room to apply the scene to, leaving other lights in the room untouched."
+        },
         "speed": {
           "name": "Speed",
           "description": "Animation speed, 0–1. Dynamic scenes and effects only."

@@ -16,6 +16,17 @@ blueprint:
           filter:
             - integration: scenic_zha
               domain: select
+    lights:
+      name: Lights (optional)
+      description: >-
+        Limit selected room(s) to specific light(s) (e.g. floor or table lamps, leaving ceiling
+        lights off). Rooms with no light listed here still turn on as whole rooms.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
     scene:
       name: Scene
       description: Scene for each room.
@@ -146,6 +157,7 @@ triggers:
 
 variables:
   zones_input: !input zones
+  lights_input: !input lights
   scene_key: !input scene
   switches_input: !input switches
   sunset_minutes_helper: !input sunset_minutes_helper
@@ -183,20 +195,43 @@ actions:
   - variables:
       zones_list: >-
         {{ ([zones_input] if zones_input else []) if zones_input is string else (zones_input or []) }}
+      lights_list: >-
+        {{ ([lights_input] if lights_input else []) if lights_input is string else (lights_input or []) }}
       switches_list: >-
         {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
       reason: >-
         {{ 'sunset' if trigger is defined and trigger.id is defined and trigger.id in ['sunset', 'sunset_zero', 'sunset_helper'] else 'manual' }}
       req_scene: "{{ (scene_key or '') | string | trim }}"
-      target_zones: >-
-        {%- set ns = namespace(items=[]) -%}
+      target_plan: >-
+        {%- set ns = namespace(zones=[], lamps=[]) -%}
         {%- for z in zones_list -%}
-          {%- set light_id = state_attr(z, 'light_entity_id') -%}
-          {%- if light_id is not none and is_state(light_id, 'off') and req_scene != '' -%}
-            {%- set ns.items = ns.items + [z] -%}
+          {%- set room_lamps = state_attr(z, 'lamp_entity_ids') -%}
+          {%- if lights_list | length > 0 -%}
+            {%- if room_lamps is iterable and room_lamps is not string -%}
+              {%- set chosen = lights_list | select('in', room_lamps) | list -%}
+            {%- elif zones_list | length == 1 -%}
+              {%- set chosen = lights_list -%}
+            {%- else -%}
+              {%- set chosen = [] -%}
+            {%- endif -%}
+          {%- else -%}
+            {%- set chosen = [] -%}
+          {%- endif -%}
+          {%- if chosen | length > 0 -%}
+            {%- set off_chosen = chosen | select('is_state', 'off') | list -%}
+            {%- if off_chosen | length > 0 and req_scene != '' -%}
+              {%- set ns.lamps = ns.lamps + [{'zone': z, 'lights': off_chosen}] -%}
+            {%- endif -%}
+          {%- else -%}
+            {%- set light_id = state_attr(z, 'light_entity_id') -%}
+            {%- if light_id is not none and is_state(light_id, 'off') and req_scene != '' -%}
+              {%- set ns.zones = ns.zones + [z] -%}
+            {%- endif -%}
           {%- endif -%}
         {%- endfor -%}
-        {{ ns.items }}
+        {{ {'zones': ns.zones, 'lamps': ns.lamps} }}
+      target_zones: "{{ target_plan.zones }}"
+      target_lamp_entries: "{{ target_plan.lamps }}"
       off_switches: "{{ switches_list | select('is_state', 'off') | list }}"
   - if:
       - condition: template
@@ -209,6 +244,21 @@ actions:
         data:
           scene: "{{ req_scene }}"
           transition: "{{ transition | float(1800) }}"
+  - if:
+      - condition: template
+        value_template: "{{ target_lamp_entries | length > 0 }}"
+    then:
+      - repeat:
+          for_each: "{{ target_lamp_entries }}"
+          sequence:
+            - action: scenic_zha.activate_scene
+              continue_on_error: true
+              target:
+                entity_id: "{{ repeat.item.zone }}"
+              data:
+                scene: "{{ req_scene }}"
+                lights: "{{ repeat.item.lights }}"
+                transition: "{{ transition | float(1800) }}"
   - if:
       - condition: template
         value_template: "{{ off_switches | length > 0 }}"

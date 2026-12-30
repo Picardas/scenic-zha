@@ -58,7 +58,7 @@ _ROUTINE_SCENES: Final[dict[str, tuple[str, str, str]]] = {
     "evening_lights.yaml": ("zones_input", "scene_key", "Natural light"),
     "coming_home.yaml": ("zones_input", "scene_key", "Natural light"),
     "away.yaml": ("away_zones_input", "away_scene", "Natural light"),
-    "bedtime.yaml": ("nightlight_zones_input", "nightlight_scene", "Nightlight"),
+    "nightlight.yaml": ("zones_input", "scene_key", "Nightlight"),
 }
 type SwitchKind = Literal["hue_dimmer", "tap_dial", "detached_switch"]
 
@@ -74,12 +74,8 @@ _HELPER_DOMAINS: Final = ("input_datetime", "time", "input_number", "input_selec
 _BLUEPRINT_HELPER_INPUTS: Final = {
     "wake_up.yaml": ("wake_time_helper", "auto_off_helper", "off_after_helper"),
     "evening_lights.yaml": ("sunset_minutes_helper", "fade_in_helper"),
-    "bedtime.yaml": (
-        "bedtime_helper",
-        "use_nightlights_helper",
-        "nightlight_auto_off_helper",
-        "nightlight_minutes_helper",
-    ),
+    "bedtime.yaml": ("bedtime_helper",),
+    "nightlight.yaml": ("auto_off_helper", "auto_off_minutes_helper"),
     "coming_home.yaml": ("sunset_minutes_helper", "fade_in_helper", "late_start_helper"),
     "away.yaml": ("stop_time_helper",),
 }
@@ -102,6 +98,7 @@ _ROUTINE_BLUEPRINTS: Final[frozenset[str]] = frozenset(
         "evening_lights.yaml",
         "coming_home.yaml",
         "bedtime.yaml",
+        "nightlight.yaml",
         "leaving_home.yaml",
         "away.yaml",
     }
@@ -112,6 +109,7 @@ _DEFAULT_SORT_TIER: Final[dict[str, int]] = {
     "wake_up": 0,
     "evening_lights": 1,
     "bedtime": 2,
+    "nightlight": 2,
     "schedule": 3,
     "coming_home": 4,
     "leaving_home": 5,
@@ -1063,19 +1061,11 @@ def _summary_wake_up(raw_config: Mapping[str, Any], bp: Mapping[str, Any]) -> di
     }
 
 
-def _summary_bedtime(
-    raw_config: Mapping[str, Any],
-    bp: Mapping[str, Any],
-    *,
-    targets: Sequence[RoomTarget],
-    entities: er.EntityRegistry,
-    manager: ScenicZhaManager | None,
-) -> dict[str, Any]:
+def _summary_bedtime(raw_config: Mapping[str, Any], bp: Mapping[str, Any]) -> dict[str, Any]:
     """Build the compact summary descriptor for a Bedtime routine."""
     tv_map = _submap(raw_config, "trigger_variables")
-    vars_map = _submap(raw_config, "variables")
     weekdays = _normalize_weekdays(_pick(tv_map, "weekdays", bp))
-    out: dict[str, Any] = {
+    return {
         "kind": "bedtime",
         "time": _descriptor(
             _parse_hhmm(_pick(tv_map, "bedtime", bp)) or "23:00",
@@ -1084,32 +1074,55 @@ def _summary_bedtime(
         ),
         "weekdays": list(_WEEKDAY_ORDER) if weekdays is None else weekdays,
     }
-    raw_nl_zones = _pick(vars_map, "nightlight_zones_input", bp, "nightlight_zones")
+
+
+def _summary_nightlight(
+    raw_config: Mapping[str, Any],
+    bp: Mapping[str, Any],
+    *,
+    targets: Sequence[RoomTarget],
+    entities: er.EntityRegistry,
+    manager: ScenicZhaManager | None,
+) -> dict[str, Any]:
+    """Build the compact summary descriptor for a Nightlight routine."""
+    vars_map = _submap(raw_config, "variables")
+    raw_zones = _pick(vars_map, "zones_input", bp, "zones")
     select_to_zone_id: dict[str, str] = (
         {eid: zone.zone_id for eid, zone in _select_to_zone_map(entities, manager).items()}
         if manager is not None
         else {eid: t.zone_id for t in targets for eid in t.entity_ids if eid.startswith("select.")}
     )
-    nl_ids = list(
+    zone_ids = list(
         dict.fromkeys(
             mapped
-            for select_id in _normalize_entity_ids(raw_nl_zones)
+            for select_id in _normalize_entity_ids(raw_zones)
             if (mapped := select_to_zone_id.get(select_id)) is not None
         )
     )
-    if nl_ids:
-        raw_scene = vars_map.get("nightlight_scene") or bp.get("nightlight_scene") or "Nightlight"
-        scene_str = (
-            raw_scene.strip() if isinstance(raw_scene, str) and raw_scene.strip() else "Nightlight"
-        )
-        out["nightlight_zone_ids"] = nl_ids
-        out["use_nightlights"] = _descriptor(
-            value=True,
-            raw_helper=vars_map.get("use_nightlights_helper") or bp.get("use_nightlights_helper"),
+    raw_scene = vars_map.get("scene_key") or bp.get("scene") or "Nightlight"
+    scene_str = (
+        raw_scene.strip() if isinstance(raw_scene, str) and raw_scene.strip() else "Nightlight"
+    )
+    raw_auto_off = _pick(vars_map, "auto_off", bp)
+    auto_off_val = True if raw_auto_off is None else bool(raw_auto_off)
+    raw_minutes = _pick(vars_map, "auto_off_minutes_typed", bp, "auto_off_minutes")
+    minutes_val = 30
+    if isinstance(raw_minutes, (int, float)) and not isinstance(raw_minutes, bool):
+        minutes_val = max(0, int(raw_minutes))
+    return {
+        "kind": "nightlight",
+        "scene": _resolve_scene_ref(manager, scene_str, zone_ids),
+        "auto_off": _descriptor(
+            value=auto_off_val,
+            raw_helper=vars_map.get("auto_off_helper") or bp.get("auto_off_helper"),
             domains=("input_boolean",),
-        )
-        out["nightlight_scene"] = _resolve_scene_ref(manager, scene_str, nl_ids)
-    return out
+        ),
+        "auto_off_minutes": _descriptor(
+            value=minutes_val,
+            raw_helper=vars_map.get("auto_off_minutes_helper") or bp.get("auto_off_minutes_helper"),
+            domains=("input_number",),
+        ),
+    }
 
 
 def _summary_evening_or_coming(
@@ -1167,13 +1180,15 @@ def _extract_blueprint_summary(
     entities: er.EntityRegistry,
     manager: ScenicZhaManager | None,
 ) -> dict[str, Any] | None:
-    """Extract a compact summary descriptor for one of the 6 Scenic-ZHA routine blueprints."""
+    """Extract a compact summary descriptor for one of the Scenic-ZHA routine blueprints."""
     bp = _bp_input(raw_config)
     result: dict[str, Any] | None = None
     if bp_name == "wake_up.yaml":
         result = _summary_wake_up(raw_config, bp)
     elif bp_name == "bedtime.yaml":
-        result = _summary_bedtime(
+        result = _summary_bedtime(raw_config, bp)
+    elif bp_name == "nightlight.yaml":
+        result = _summary_nightlight(
             raw_config, bp, targets=targets, entities=entities, manager=manager
         )
     elif bp_name == "evening_lights.yaml":

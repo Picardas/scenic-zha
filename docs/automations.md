@@ -32,7 +32,7 @@ data:
 
 ### `scenic_zha.activate_scene`
 
-Start any library or room scene by name on a room's `select` entity, even if it is not added to that room. It accepts the same optional override fields as `scenic_zha.activate` (`speed`, `brightness`, `brightness_scale`, `transition`, `dynamic`, `color_preset`):
+Start any library or room scene by name on a room's `select` entity, even if it is not added to that room. It accepts the same optional override fields as `scenic_zha.activate` (`speed`, `brightness`, `brightness_scale`, `transition`, `dynamic`, `color_preset`), plus an optional `lights` list to apply the scene by unicast to specific light(s) in that room while leaving other lamps untouched:
 
 ```yaml
 action: scenic_zha.activate_scene
@@ -40,6 +40,8 @@ target:
   entity_id: select.living_room_scene
 data:
   scene: Savanna sunset
+  lights: # optional: only affect chosen light(s) in this room
+    - light.living_room_ceiling
   transition: 2
 ```
 

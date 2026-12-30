@@ -776,6 +776,10 @@
           "name": "Scène",
           "description": "Naam of sleutel van de scène uit de Scenic-ZHA-bibliotheek of deze kamer."
         },
+        "lights": {
+          "name": "Lampen",
+          "description": "Specifieke lamp(en) in deze kamer waarop de scène wordt toegepast; andere lampen in de kamer blijven ongewijzigd."
+        },
         "speed": {
           "name": "Snelheid",
           "description": "Animatiesnelheid, 0–1. Alleen voor dynamische scènes en effecten."

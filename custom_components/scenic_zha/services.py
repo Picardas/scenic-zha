@@ -17,6 +17,7 @@ from .const import (
     ATTR_BRIGHTNESS_SCALE,
     ATTR_COLOR_PRESET,
     ATTR_DYNAMIC,
+    ATTR_LIGHTS,
     ATTR_SCENE,
     ATTR_SPEED,
     DOMAIN,
@@ -126,6 +127,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         entity_domain=SELECT_DOMAIN,
         schema={
             probatio.Required(ATTR_SCENE): cv.string,
+            probatio.Optional(ATTR_LIGHTS): cv.entity_ids,
             **_ACTIVATE_OVERRIDE_SCHEMA,
         },
         func="async_activate_scene",

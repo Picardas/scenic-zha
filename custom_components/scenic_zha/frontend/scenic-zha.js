@@ -2614,6 +2614,7 @@
     wake_up: "mdi:weather-sunset-up",
     evening_lights: "mdi:weather-sunset",
     bedtime: "mdi:weather-night",
+    nightlight: "mdi:weather-night",
     coming_home: "mdi:home-import-outline",
     leaving_home: "mdi:home-export-outline",
     away: "mdi:shield-home-outline",
@@ -2726,7 +2727,7 @@
   function summaryHelperIds(summary) {
     if (!summary || typeof summary !== "object") return [];
     const ids = [];
-    for (const key of ["time", "offset_sec", "stop_time", "use_nightlights"]) {
+    for (const key of ["time", "offset_sec", "stop_time", "auto_off", "auto_off_minutes"]) {
       if (summary[key]?.helper) ids.push(summary[key].helper);
     }
     if (Array.isArray(summary.triggers)) {
@@ -2779,15 +2780,17 @@
     }
     if (s.kind === "bedtime") {
       const t = formatClockTime(_resolveSummaryTime(s.time, states), hass);
-      const days = formatWeekdays(s.weekdays);
-      const isNl = zid != null
-        && Array.isArray(s.nightlight_zone_ids)
-        && s.nightlight_zone_ids.map(String).includes(zid)
-        && _resolveSummaryBool(s.use_nightlights, states);
-      const nlLabel = isNl && s.nightlight_scene?.label
-        ? (s.nightlight_scene.by_zone?.[zid] || s.nightlight_scene.label)
-        : "";
-      return [t, nlLabel, days].filter(Boolean).join(" · ");
+      return [t, formatWeekdays(s.weekdays)].filter(Boolean).join(" · ");
+    }
+    if (s.kind === "nightlight") {
+      const sceneLabel = s.scene?.label
+        ? ((zid != null && s.scene.by_zone?.[zid]) || s.scene.label)
+        : "Nightlight";
+      const autoOff = _resolveSummaryBool(s.auto_off, states);
+      if (!autoOff) return sceneLabel;
+      const liveMins = s.auto_off_minutes?.helper ? parseNumState(states[s.auto_off_minutes.helper]) : null;
+      const mins = Math.max(0, Math.round(liveMins != null ? liveMins : (Number(s.auto_off_minutes?.value) || 0)));
+      return mins > 0 ? `${sceneLabel} · ${mins} min` : sceneLabel;
     }
     if (s.kind === "evening_lights") {
       return `${formatSolarOffset("sunset", _resolveSummarySunsetOffset(s.offset_sec, states))} · Every day`;

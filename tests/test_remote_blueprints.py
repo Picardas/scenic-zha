@@ -26,6 +26,7 @@ from pytest_homeassistant.common import (
 )
 
 from custom_components.scenic_zha.const import (
+    ATTR_LIGHTS,
     ATTR_SCENE,
     ATTR_SCENE_KEY,
     DOMAIN,
@@ -475,6 +476,78 @@ async def test_detached_switch_ignores_startup_state_transitions(hass: HomeAssis
     await hass.async_block_till_done()
     assert len(activate_calls) == 1
     assert activate_calls[0].data == {ATTR_ENTITY_ID: [SELECT], ATTR_SCENE: "Relax"}
+
+
+async def test_detached_switch_with_specific_lights(hass: HomeAssistant) -> None:
+    """When lights is set, Detached Switch checks and toggles only those light(s)."""
+    activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
+    turn_on_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
+    turn_off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+    # Room group is on (e.g. a bedside lamp is lit), while the main ceiling light is off.
+    hass.states.async_set("light.living", STATE_ON)
+    hass.states.async_set("light.living_ceiling", STATE_OFF)
+    hass.states.async_set(SELECT, STATE_ON, {"light_entity_id": "light.living"})
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "detached_switch.yaml",
+                f"{DOMAIN}/detached_switch.yaml",
+                "detached_main_scene",
+                "Main Ceiling Switch",
+                {
+                    "switch_trigger": {
+                        "trigger": "event",
+                        "event_type": "zha_event",
+                        "event_data": {"command": "toggle", "device_ieee": "aa:bb"},
+                    },
+                    "scene_select": SELECT,
+                    "lights": ["light.living_ceiling"],
+                },
+            ),
+            (
+                "detached_switch.yaml",
+                f"{DOMAIN}/detached_switch.yaml",
+                "detached_main_plain",
+                "Main Ceiling Plain Switch",
+                {
+                    "switch_trigger": {
+                        "trigger": "event",
+                        "event_type": "zha_event",
+                        "event_data": {"command": "plain", "device_ieee": "aa:bb"},
+                    },
+                    "scene_select": SELECT,
+                    "lights": ["light.living_ceiling"],
+                    "scene": "",
+                },
+            ),
+        ],
+    )
+
+    # Ceiling light is off -> starts the scene only on light.living_ceiling (ignores room on state).
+    hass.bus.async_fire("zha_event", {"command": "toggle", "device_ieee": "aa:bb"})
+    await hass.async_block_till_done()
+    assert turn_off_calls == []
+    assert len(activate_calls) == 1
+    assert activate_calls[0].data == {
+        ATTR_ENTITY_ID: [SELECT],
+        ATTR_SCENE: "Natural light",
+        ATTR_LIGHTS: ["light.living_ceiling"],
+    }
+
+    # Ceiling light is on -> turns off only light.living_ceiling, leaving other lamps alone.
+    hass.states.async_set("light.living_ceiling", STATE_ON)
+    hass.bus.async_fire("zha_event", {"command": "toggle", "device_ieee": "aa:bb"})
+    await hass.async_block_till_done()
+    assert len(turn_off_calls) == 1
+    assert turn_off_calls[0].data == {ATTR_ENTITY_ID: ["light.living_ceiling"]}
+
+    # Empty scene with specific lights turns on only light.living_ceiling.
+    hass.states.async_set("light.living_ceiling", STATE_OFF)
+    hass.bus.async_fire("zha_event", {"command": "plain", "device_ieee": "aa:bb"})
+    await hass.async_block_till_done()
+    assert len(turn_on_calls) == 1
+    assert turn_on_calls[0].data == {ATTR_ENTITY_ID: ["light.living_ceiling"]}
 
 
 # ---------------------------------------------------------------------------

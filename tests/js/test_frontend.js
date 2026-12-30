@@ -1873,8 +1873,9 @@ test("mergeAutomationOrder, formatClockTime, formatSolarOffset, formatWeekdays, 
   const summaryCases = [
     [{ kind: "wake_up", time: { value: "07:00", helper: "input_datetime.wake" }, weekdays: ["mon", "tue", "wed", "thu", "fri"] }, undefined, "06:45 \u00b7 Weekdays"],
     [{ kind: "wake_up", time: { value: "07:00", helper: "input_datetime.bad" }, weekdays: ["sat", "sun"] }, undefined, "07:00 \u00b7 Weekends"],
-    [{ kind: "bedtime", time: { value: "23:00" }, weekdays: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], nightlight_zone_ids: ["1003"], use_nightlights: { value: true }, nightlight_scene: { label: "Nightlight", by_zone: { 1003: "Soft Glow" } } }, "1003", "23:00 \u00b7 Soft Glow \u00b7 Every day"],
-    [{ kind: "bedtime", time: { value: "23:00" }, weekdays: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], nightlight_zone_ids: ["1003"], use_nightlights: { value: true, helper: "input_boolean.use_nl" }, nightlight_scene: { label: "Nightlight" } }, "1003", "23:00 \u00b7 Every day"],
+    [{ kind: "bedtime", time: { value: "23:00" }, weekdays: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] }, "1003", "23:00 \u00b7 Every day"],
+    [{ kind: "nightlight", scene: { label: "Nightlight", by_zone: { 1003: "Soft Glow" } }, auto_off: { value: true }, auto_off_minutes: { value: 30 } }, "1003", "Soft Glow \u00b7 30 min"],
+    [{ kind: "nightlight", scene: { label: "Nightlight" }, auto_off: { value: true, helper: "input_boolean.use_nl" }, auto_off_minutes: { value: 30 } }, "1003", "Nightlight"],
     [{ kind: "evening_lights", offset_sec: { value: -3600, helper: "input_number.sunset_min" } }, undefined, "Sunset \u221230m \u00b7 Every day"],
     [{ kind: "coming_home", offset_sec: { value: -3600 } }, undefined, "After sunset \u22121h"],
     [{ kind: "coming_home", offset_sec: { value: 0 } }, undefined, "After sunset"],
@@ -1888,8 +1889,9 @@ test("mergeAutomationOrder, formatClockTime, formatSolarOffset, formatWeekdays, 
     equal(T.formatRoutineSummary({ summary }, { hass: hass24, zoneId }), want, `${summary.kind}: ${want}`);
   }
 
-  equal(T.summaryHelperIds({ kind: "bedtime", time: { value: "23:00", helper: "input_datetime.bed" }, use_nightlights: { value: true, helper: "input_boolean.nl" } }), ["input_datetime.bed", "input_boolean.nl"], "summaryHelperIds");
+  equal(T.summaryHelperIds({ kind: "nightlight", auto_off: { value: true, helper: "input_boolean.nl" }, auto_off_minutes: { value: 30, helper: "input_number.nl_min" } }), ["input_boolean.nl", "input_number.nl_min"], "summaryHelperIds");
   equal(T.automationIcon("automation.custom_nl_name", { attributes: {} }, { kind: "wake_up" }), "mdi:weather-sunset-up", "summary kind icon");
+  equal(T.automationIcon("automation.custom_nl_name", { attributes: {} }, { kind: "nightlight" }), "mdi:weather-night", "nightlight kind icon");
   equal(T.automationIcon("automation.wake_up", { attributes: { icon: "mdi:alarm" } }, { kind: "wake_up" }), "mdi:alarm", "explicit icon wins");
 });
 

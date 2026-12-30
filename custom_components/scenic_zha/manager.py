@@ -368,6 +368,10 @@ class ScenicZhaManager:
         self._lamp_scenes: dict[str, LampScene] = parse_lamp_scenes(
             data.get(STORE_KEY_LAMP_SCENES), set(self.zones)
         )
+        # in-memory last scene key per lamp IEEE (includes unoffered scenes for routine tracking)
+        self._lamp_active_keys: dict[str, tuple[str, str]] = {
+            ieee: (own.zone_id, own.key) for ieee, own in self._lamp_scenes.items()
+        }
         self._seed_active_effect_bases()
         self._dashboard = DashboardState(
             hass,
@@ -2371,6 +2375,35 @@ class ScenicZhaManager:
         except KeyError, ValueError:
             return None
 
+    @callback
+    def zone_lamp_entity_ids(self, zone: ZoneConfig) -> list[str]:
+        """Return all lamp entity ids currently belonging to `zone`, or `[]` if unavailable."""
+        try:
+            lamps = self.zone_lamps(zone, include_unavailable=True)
+        except HomeAssistantError:
+            return []
+        return [lamp.entity_id for lamp in lamps]
+
+    @callback
+    def lamp_active_scene_keys(self, zone: ZoneConfig) -> dict[str, str]:
+        """Return `{light_entity_id: scene_key}` for lamps in `zone` with an active lamp scene."""
+        if not self._lamp_active_keys and not self._lamp_scenes:
+            return {}
+        try:
+            lamps = self.zone_lamps(zone, include_unavailable=True)
+        except HomeAssistantError:
+            return {}
+        result: dict[str, str] = {}
+        for lamp in lamps:
+            if (active := self._lamp_active_keys.get(lamp.ieee)) is not None:
+                if active[0] == zone.zone_id:
+                    result[lamp.entity_id] = active[1]
+            elif (
+                own := self._lamp_scenes.get(lamp.ieee)
+            ) is not None and own.zone_id == zone.zone_id:
+                result[lamp.entity_id] = own.key
+        return result
+
     async def async_start_lamp_scene(
         self, zone_id: str, entity_id: str, key: str, *, context: Context | None = None
     ) -> None:
@@ -2395,35 +2428,342 @@ class ScenicZhaManager:
             lamp = self._resolve_zone_lamp(all_lamps, entity_id)
             if not any(scene.key == key for scene in self.zone_ordered_scenes(zone)):
                 raise KeyError(key)
-            kind = self.resolve_scene_kind(zone, key)
-            # a saved scene without the lamp, or a 24hr scene without a current slot, sends nothing
-            if (
-                kind is SceneKind.SAVED
-                and not any(
-                    scene.key == key and lamp.ieee in scene.lamps for scene in zone.captured_scenes
-                )
-            ) or (kind is SceneKind.SMART and self._live_smart_slot_key(zone, key) is None):
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN,
-                    translation_key="nothing_for_light",
-                    translation_placeholders={"scene": self.scene_label(zone, key) or key},
-                )
+            key, kind, _ = self._validate_lamps_activation(zone, [lamp], key, None)
             activation_context = context or Context()
+            await self._async_run_lamps_activation(
+                zone,
+                [lamp],
+                activation_context,
+                send=lambda: self._async_send_lamps_scene(
+                    zone,
+                    [lamp],
+                    all_lamps,
+                    key,
+                    kind,
+                    speed=None,
+                    brightness=None,
+                    brightness_scale=None,
+                    transition=None,
+                    dynamic=None,
+                    color_preset=None,
+                    context=activation_context,
+                ),
+                on_committed=lambda: self._commit_lamps_scene(
+                    zone, [lamp], key, kind, offered=True, dynamic=None
+                ),
+            )
 
-            def _commit() -> None:
-                self._lamp_scenes[lamp.ieee] = LampScene(zone_id, key)
+    async def async_activate_lamps(
+        self,
+        zone_id: str,
+        entity_ids: Sequence[str],
+        key: str,
+        *,
+        speed: float | None = None,
+        brightness: int | None = None,
+        brightness_scale: float | None = None,
+        transition: float | None = None,
+        dynamic: bool | None = None,
+        color_preset: int | None = None,
+        context: Context | None = None,
+    ) -> None:
+        """
+        Start a library or room scene on specific light(s) of a zone by unicast.
+
+        Leaves every other light in the zone untouched, clears active scene records on rooms
+        holding any targeted light, and records Own Scene state (plus 24hr lamp timers) when
+        the scene is offered by the zone.
+
+        :param zone_id: `ZoneConfig.zone_id` of the zone holding `entity_ids`.
+        :param entity_ids: Light entity ids in the zone to activate.
+        :param key: Key of a smart scene, standard scene, saved scene, effect, or palette.
+        :raises HomeAssistantError: Any light is not in the zone, `color_preset` is invalid,
+            the scene has nothing for the targeted lights, or sending failed.
+        """
+        async with self._locks[zone_id]:
+            if self.is_closed:
+                return
+            zone = self.zones[zone_id]
+            all_lamps = self.zone_lamps(zone)
+            target_lamps = [
+                self._resolve_zone_lamp(all_lamps, eid) for eid in dict.fromkeys(entity_ids)
+            ]
+            if not target_lamps:
+                return
+            key, kind, color_preset = self._validate_lamps_activation(
+                zone, target_lamps, key, color_preset
+            )
+            offered = any(scene.key == key for scene in self.zone_ordered_scenes(zone))
+            activation_context = context or Context()
+            await self._async_run_lamps_activation(
+                zone,
+                target_lamps,
+                activation_context,
+                send=lambda: self._async_send_lamps_scene(
+                    zone,
+                    target_lamps,
+                    all_lamps,
+                    key,
+                    kind,
+                    speed=speed,
+                    brightness=brightness,
+                    brightness_scale=brightness_scale,
+                    transition=transition,
+                    dynamic=dynamic,
+                    color_preset=color_preset,
+                    context=activation_context,
+                ),
+                on_committed=lambda: self._commit_lamps_scene(
+                    zone, target_lamps, key, kind, offered=offered, dynamic=dynamic
+                ),
+            )
+
+    def _validate_lamps_activation(
+        self,
+        zone: ZoneConfig,
+        target_lamps: Sequence[Lamp],
+        key: str,
+        color_preset: int | None,
+    ) -> tuple[str, SceneKind, int | None]:
+        """Validate target lamps, effect colour preset, and saved/smart availability."""
+        kind = self.resolve_scene_kind(zone, key)
+        if kind is None:
+            raise KeyError(key)
+        if kind is SceneKind.EFFECT and color_preset is not None:
+            effect = self.effects[key]
+            if effect.source is PaletteSource.CUSTOM or not 1 <= color_preset <= len(
+                HUE_EFFECTS[effect.base].chips
+            ):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="invalid_color_preset"
+                )
+            target_key = effect.base if color_preset == 1 else f"{effect.base}:{color_preset}"
+            if target_key in zone.effects:
+                key = target_key
+                color_preset = None
+        if (
+            kind is SceneKind.SAVED
+            and not any(
+                scene.key == key and any(lamp.ieee in scene.lamps for lamp in target_lamps)
+                for scene in zone.captured_scenes
+            )
+        ) or (kind is SceneKind.SMART and self._live_smart_slot_key(zone, key) is None):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="nothing_for_light",
+                translation_placeholders={"scene": self.scene_label(zone, key) or key},
+            )
+        return key, kind, color_preset
+
+    async def _async_run_lamps_activation(
+        self,
+        zone: ZoneConfig,
+        target_lamps: Sequence[Lamp],
+        context: Context,
+        *,
+        send: Callable[[], Awaitable[None]],
+        on_committed: Callable[[], None],
+    ) -> None:
+        """Run a multi-lamp unicast activation with effect teardown, clearing, and tracking."""
+        zone_id = zone.zone_id
+        target_ieees = {lamp.ieee for lamp in target_lamps}
+        overlapping = [
+            other.zone_id
+            for other in self.zones.values()
+            if other is not zone and bool(target_ieees & self._zone_ieees(other))
+        ]
+        self._starting.add(zone_id)
+        self._tracker.begin_activation(zone_id, context.id, nested=overlapping)
+        try:
+            stopped_prior = False
+            for lamp in target_lamps:
+                if await self._async_stop_prior_lamp_effect(zone_id, lamp):
+                    stopped_prior = True
+            try:
+                await send()
+            except TransportError as err:
+                self._finish_aborted_lamp_stop(stopped_prior)
+                raise send_failed(err) from err
+            except HomeAssistantError:
+                self._finish_aborted_lamp_stop(stopped_prior)
+                raise
+            if self._closed:
+                self._finish_aborted_lamp_stop(stopped_prior)
+                return
+            for cleared_id in (zone_id, *overlapping):
+                self.async_clear_zone(cleared_id, context)
+            on_committed()
+            self._schedule_save()
+            self._notify_playback_updated()
+        finally:
+            self._starting.discard(zone_id)
+            unmarked = self._tracker.end_activation(zone_id, context.id)
+            for zid in unmarked:
+                self._tracker.check_zone_off(zid)
+
+    @callback
+    def _commit_lamps_scene(
+        self,
+        zone: ZoneConfig,
+        target_lamps: Sequence[Lamp],
+        key: str,
+        kind: SceneKind,
+        *,
+        offered: bool,
+        dynamic: bool | None,
+    ) -> None:
+        """Update Own Scene tracking and 24hr lamp timers after a targeted unicast activation."""
+        paused = (
+            kind is SceneKind.PALETTE
+            and len(self.zone_palette(zone, self.palettes[key]).colors) >= _MIN_ANIMATED_COLORS
+            and dynamic is False
+        )
+        for lamp in target_lamps:
+            self._smart_scenes.stop_lamp(lamp.ieee)
+            self._lamp_active_keys[lamp.ieee] = (zone.zone_id, key)
+            if offered:
+                self._lamp_scenes[lamp.ieee] = LampScene(zone.zone_id, key, paused=paused)
                 if kind is SceneKind.SMART:
                     self._smart_scenes.start_lamp(zone, key, lamp.ieee)
+            else:
+                self._lamp_scenes.pop(lamp.ieee, None)
 
-            await self._async_run_lamp_activation(
+    def _scaled_slot_lamp_brightness(
+        self,
+        zone: ZoneConfig,
+        slot_key: str,
+        lamp: Lamp,
+        all_lamps: Sequence[Lamp],
+        *,
+        brightness_scale: float,
+    ) -> int | None:
+        """Compute scaled brightness `1..MAX_LEVEL` for one lamp on a smart scene slot."""
+        if self.resolve_scene_kind(zone, slot_key) is SceneKind.PALETTE:
+            palette = self.zone_palette(zone, self.palettes[slot_key])
+            target = assign_targets(all_lamps, zone.clusters, palette)[lamp.ieee]
+            return _static_target_brightness(lamp, target, None, brightness_scale)
+        recall = self._static_contents(zone, [lamp], slot_key)
+        if recall is not None and recall[1]:
+            _, content = recall[1][0]
+            if lamp.kind is not LampKind.ON_OFF and content.on:
+                return _scale_level(content.level, brightness_scale)
+        return None
+
+    async def _async_recall_lamps_static(
+        self,
+        zone: ZoneConfig,
+        target_lamps: list[Lamp],
+        key: str,
+        *,
+        brightness: int | None,
+        brightness_scale: float | None,
+        transition: float | None,
+        context: Context,
+    ) -> None:
+        """Recall a standard or saved scene by unicast to `target_lamps` with optional overrides."""
+        recall = self._static_contents(zone, target_lamps, key)
+        if recall is None or not recall[1]:
+            return
+        scene_id, target_contents = recall
+        fade = None if transition is None else deciseconds(transition)
+        for lamp, content in target_contents:
+            if brightness is not None:
+                level: int | None = min(MAX_LEVEL, brightness)
+            elif brightness_scale is not None and lamp.kind is not LampKind.ON_OFF and content.on:
+                level = _scale_level(content.level, brightness_scale)
+            else:
+                level = None
+            await self._engine.async_recall_single_lamp(
                 zone,
+                scene_id,
                 lamp,
-                activation_context,
-                send=lambda: self._async_send_lamp_scene(
-                    zone, lamp, all_lamps, key, activation_context
-                ),
-                on_committed=_commit,
+                content,
+                partial(self._async_set_lamp, context=context),
+                brightness=level,
+                transition=fade,
             )
+
+    async def _async_send_lamps_scene(
+        self,
+        zone: ZoneConfig,
+        target_lamps: list[Lamp],
+        all_lamps: list[Lamp],
+        key: str,
+        kind: SceneKind,
+        *,
+        speed: float | None,
+        brightness: int | None,
+        brightness_scale: float | None,
+        transition: float | None,
+        dynamic: bool | None,
+        color_preset: int | None,
+        context: Context,
+    ) -> None:
+        """Send a scene by unicast only to `target_lamps`, honoring optional overrides."""
+        if kind in (SceneKind.STANDARD, SceneKind.SAVED):
+            await self._async_recall_lamps_static(
+                zone,
+                target_lamps,
+                key,
+                brightness=brightness,
+                brightness_scale=brightness_scale,
+                transition=transition,
+                context=context,
+            )
+        elif kind is SceneKind.EFFECT:
+            await self._async_start_effect(
+                zone,
+                all_lamps,
+                self.zone_effect(zone, self.effects[key]),
+                speed=speed,
+                brightness=brightness,
+                brightness_scale=brightness_scale,
+                transition=transition,
+                color_preset=color_preset,
+                context=context,
+                only=target_lamps,
+                groupcast=False,
+            )
+        elif kind is SceneKind.PALETTE:
+            palette = self.zone_palette(zone, self.palettes[key])
+            play_dynamic = (
+                len(palette.colors) >= _MIN_ANIMATED_COLORS if dynamic is None else dynamic
+            )
+            await self._async_start(
+                zone,
+                all_lamps,
+                palette,
+                speed=speed,
+                brightness=brightness,
+                brightness_scale=brightness_scale,
+                transition=transition,
+                dynamic=play_dynamic,
+                context=context,
+                only=target_lamps,
+                groupcast=False,
+            )
+        elif (
+            kind is SceneKind.SMART
+            and (slot_key := self._live_smart_slot_key(zone, key)) is not None
+        ):
+            fade_s = CATCHUP_TRANSITION_SECONDS if transition is None else transition
+            for lamp in target_lamps:
+                slot_brightness = (
+                    self._scaled_slot_lamp_brightness(
+                        zone, slot_key, lamp, all_lamps, brightness_scale=brightness_scale
+                    )
+                    if brightness is None and brightness_scale is not None
+                    else brightness
+                )
+                await self.async_catchup_lamp_locked(
+                    zone,
+                    slot_key,
+                    lamp,
+                    all_lamps,
+                    brightness=slot_brightness,
+                    transition=fade_s,
+                    context=context,
+                )
 
     async def async_set_lamp_effect(
         self,
@@ -2507,6 +2847,14 @@ class ScenicZhaManager:
                 self.zones.get(own.zone_id), own.key
             ) is SceneKind.EFFECT:
                 self._lamp_scenes.pop(lamp.ieee, None)
+                self._lamp_active_keys.pop(lamp.ieee, None)
+                changed = True
+            elif (
+                active := self._lamp_active_keys.get(lamp.ieee)
+            ) is not None and self.resolve_scene_kind(
+                self.zones.get(active[0]), active[1]
+            ) is SceneKind.EFFECT:
+                self._lamp_active_keys.pop(lamp.ieee, None)
                 changed = True
             if lamp.hue_effects or changed:
                 for cleared_id in (zone_id, *overlapping):
@@ -2537,46 +2885,6 @@ class ScenicZhaManager:
         self._schedule_save()
         if not self._closed:
             self._notify_playback_updated()
-
-    async def _async_run_lamp_activation(
-        self,
-        zone: ZoneConfig,
-        lamp: Lamp,
-        context: Context,
-        *,
-        send: Callable[[], Awaitable[None]],
-        on_committed: Callable[[], None],
-    ) -> None:
-        """Run a single-lamp activation with effect teardown, clearing, save, and tracking."""
-        zone_id = zone.zone_id
-        overlapping = [
-            other.zone_id
-            for other in self.zones.values()
-            if other is not zone and lamp.ieee in self._zone_ieees(other)
-        ]
-        self._starting.add(zone_id)
-        self._tracker.begin_activation(zone_id, context.id, nested=overlapping)
-        try:
-            stopped_prior = await self._async_stop_prior_lamp_effect(zone_id, lamp)
-            try:
-                await send()
-            except TransportError as err:
-                self._finish_aborted_lamp_stop(stopped_prior)
-                raise send_failed(err) from err
-            if self._closed:
-                self._finish_aborted_lamp_stop(stopped_prior)
-                return
-            for cleared_id in (zone_id, *overlapping):
-                self.async_clear_zone(cleared_id, context)
-            self._smart_scenes.stop_lamp(lamp.ieee)
-            on_committed()
-            self._schedule_save()
-            self._notify_playback_updated()
-        finally:
-            self._starting.discard(zone_id)
-            unmarked = self._tracker.end_activation(zone_id, context.id)
-            for zid in unmarked:
-                self._tracker.check_zone_off(zid)
 
     async def _async_start_lamp_effect_locked(
         self,
@@ -2611,70 +2919,13 @@ class ScenicZhaManager:
             )
 
         def _commit() -> None:
+            self._smart_scenes.stop_lamp(lamp.ieee)
             self._lamp_scenes.pop(lamp.ieee, None)
+            self._lamp_active_keys.pop(lamp.ieee, None)
 
-        await self._async_run_lamp_activation(zone, lamp, context, send=_send, on_committed=_commit)
-
-    async def _async_send_lamp_scene(
-        self,
-        zone: ZoneConfig,
-        lamp: Lamp,
-        all_lamps: list[Lamp],
-        key: str,
-        context: Context,
-    ) -> None:
-        """
-        Send a scene to one lamp by unicast, leaving its siblings alone.
-
-        :raises TransportError: The command could not be sent.
-        """
-        kind = self.resolve_scene_kind(zone, key)
-        if kind in (SceneKind.STANDARD, SceneKind.SAVED):
-            recall = self._static_contents(zone, [lamp], key)
-            if recall is not None and recall[1]:
-                scene_id, ((_, content),) = recall
-                await self._engine.async_recall_single_lamp(
-                    zone,
-                    scene_id,
-                    lamp,
-                    content,
-                    partial(self._async_set_lamp, context=context),
-                )
-        elif kind is SceneKind.EFFECT:
-            await self._async_start_effect(
-                zone,
-                [lamp],
-                self.zone_effect(zone, self.effects[key]),
-                speed=None,
-                brightness=None,
-                transition=None,
-                color_preset=None,
-                context=context,
-                groupcast=False,
-            )
-        elif kind is SceneKind.PALETTE:
-            palette = self.zone_palette(zone, self.palettes[key])
-            if lamp.kind is LampKind.DYNAMIC:
-                await self._async_start(
-                    zone,
-                    all_lamps,
-                    palette,
-                    speed=None,
-                    brightness=None,
-                    transition=None,
-                    dynamic=len(palette.colors) >= _MIN_ANIMATED_COLORS,
-                    context=context,
-                    only=[lamp],
-                    groupcast=False,
-                )
-            else:
-                target = assign_targets(all_lamps, zone.clusters, palette)[lamp.ieee]
-                await self._async_turn_on(lamp, target, None, None, context)
-        elif (
-            kind is SceneKind.SMART
-            and (slot_key := self._live_smart_slot_key(zone, key)) is not None
-        ):
-            await self.async_catchup_lamp_locked(zone, slot_key, lamp, all_lamps, context=context)
+        await self._async_run_lamps_activation(
+            zone, [lamp], context, send=_send, on_committed=_commit
+        )
 
     @callback
     def _drop_stale_lamp_scenes(self) -> None:
@@ -2701,11 +2952,14 @@ class ScenicZhaManager:
     @callback
     def _clear_lamp_scenes(self, ieees: Iterable[str]) -> None:
         """Forget the Own Scenes of the lamps and tell the subscribers."""
-        popped = []
+        changed = False
         for ieee in ieees:
-            popped.append(self._lamp_scenes.pop(ieee, None))
+            if self._lamp_scenes.pop(ieee, None) is not None:
+                changed = True
+            if self._lamp_active_keys.pop(ieee, None) is not None:
+                changed = True
             self._smart_scenes.stop_lamp(ieee)
-        if any(popped):
+        if changed:
             self._schedule_save()
             self.bump_subscribe_cache()
             async_dispatcher_send(self.hass, SIGNAL_PLAYBACK_UPDATED)
