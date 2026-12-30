@@ -326,24 +326,30 @@ async def test_color_temp_lamp_without_palette_ct_uses_planckian_kelvin(
     }
 
     calls.clear()
-    await manager.async_preview_palette(ZONE_ID, [PaletteColor(*deep_red, 80.0)])
+    with patch.object(manager._transport, "settle_transition") as settle:
+        await manager.async_preview_palette(ZONE_ID, [PaletteColor(*deep_red, 80.0)])
     auto_ct = {call.data["entity_id"]: call.data for call in calls}[ct_lamp.entity_id]
     assert auto_ct[ATTR_COLOR_TEMP_KELVIN] == color_temperature_mired_to_kelvin(454)
+    assert {
+        (call.args[0].entity_id, call.kwargs["transition"]) for call in settle.call_args_list
+    } == {(color_lamp.entity_id, 0.4), (ct_lamp.entity_id, 0.4)}
     await manager.async_end_preview(ZONE_ID, restore=False)
 
     calls.clear()
-    await manager._async_set_lamp(
-        ct_lamp,
-        StaticSceneContent(level=180, mireds=None, xy=deep_red),
-        4,
-        context=None,
-    )
+    with patch.object(manager._transport, "settle_transition") as settle:
+        await manager._async_set_lamp(
+            ct_lamp,
+            StaticSceneContent(level=180, mireds=None, xy=deep_red),
+            4,
+            context=None,
+        )
     assert calls[0].data == {
         "entity_id": ct_lamp.entity_id,
         "brightness": 180,
         "transition": 0.4,
         ATTR_COLOR_TEMP_KELVIN: color_temperature_mired_to_kelvin(454),
     }
+    settle.assert_called_once_with(ct_lamp, transition=0.4)
 
 
 @pytest.mark.usefixtures("zha")

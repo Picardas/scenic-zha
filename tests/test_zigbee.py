@@ -297,10 +297,7 @@ async def test_assume_state_ends_a_running_fade(
     proxy.get_entity_reference.return_value.entity_data.entity = light
 
     try:
-        with patch.object(
-            light, "async_transition_start_timer", wraps=light.async_transition_start_timer
-        ) as start_timer:
-            ZhaSceneTransport(hass).assume_state(lamp(1), 120)
+        ZhaSceneTransport(hass).assume_state(lamp(1), 120)
 
         old_timer.cancel.assert_called_once()
         assert light._state is True
@@ -308,17 +305,18 @@ async def test_assume_state_ends_a_running_fade(
         assert light._transition_brightness_buffer is None
         # stale buffered 42 never emitted before level and on_off applied
         assert light.maybe_emit_state_changed_event.call_count == 2
-        start_timer.assert_called_once_with(pytest.approx(2.4))
         assert light.is_transitioning
         assert light._transition_listener is not None
         assert not light._transition_listener.cancelled()
+        assert light._transition_listener in light._tracked_handles
     finally:
         light._async_unsub_transition_listener()
 
 
-async def test_guard_transition_buffers_mid_fade_skips_long_and_cleans_up_on_error(
+def _zha_light_with_clusters(
     hass: HomeAssistant, endpoint: MagicMock
-) -> None:
+) -> tuple[Light, OnOff, LevelControl]:
+    """Attach a real ZHA Light instance to fake `endpoint` with OnOff and LevelControl clusters."""
     zigpy_endpoint = MagicMock(endpoint_id=lamp(1).endpoint_id)
     on_off = OnOff(zigpy_endpoint, is_server=True)
     level = LevelControl(zigpy_endpoint, is_server=True)
@@ -341,43 +339,92 @@ async def test_guard_transition_buffers_mid_fade_skips_long_and_cleans_up_on_err
     level.on_event(AttributeUpdatedEvent.event_type, light.handle_level_attribute_updated)
     proxy = zigbee.get_zha_gateway_proxy(hass)
     proxy.get_entity_reference.return_value.entity_data.entity = light
+    return light, on_off, level
+
+
+async def test_guard_transition_discards_stale_mid_fade_and_honors_off(
+    hass: HomeAssistant, endpoint: MagicMock
+) -> None:
+    light, on_off, level = _zha_light_with_clusters(hass, endpoint)
     transport = ZhaSceneTransport(hass)
 
     try:
-        # 1. Mid-fade reports during send and after assume_state are buffered instead of flashing.
+        # 1. Mid-fade reports buffered during send or fade are discarded when the guard expires.
         with transport.guard_transition([lamp(1)], transition=0.4):
-            assert light.is_transitioning
             level.update_attribute(0x0000, 42)
             assert light._brightness == 200
-            assert light._transition_brightness_buffer == 42
             transport.assume_state(lamp(1), 150, transition=0.4)
-        assert light._brightness == 150
-        assert light.is_transitioning
-        assert light._transition_listener is not None
+        handle = light._transition_listener
+        assert handle is not None
         level.update_attribute(0x0000, 110)
+        assert light._transition_brightness_buffer == 110
+        handle._run()
         assert light._brightness == 150
-        level.update_attribute(0x0000, 150)
-        light.async_transition_complete()
-        assert light._brightness == 150
+        assert light._state is True
         assert not light.is_transitioning
+        assert handle not in light._tracked_handles
 
-        # 2. Long fades (>= 30 s) are left unguarded so FadePoller reads flow through.
+        # 2. A real on_off=False report while guarded (buffered 0) is honoured on expiry.
+        light.maybe_emit_state_changed_event.reset_mock()
+        transport.assume_state(lamp(1), 150, transition=0.4)
+        on_off.update_attribute(0x0000, 0)
+        assert light._transition_brightness_buffer == 0
+        off_handle = light._transition_listener
+        assert off_handle is not None
+        off_handle._run()
+        assert light._state is False
+        light.maybe_emit_state_changed_event.assert_called()
+
+        # 3. Long fades (>= 30 s) stay unguarded; errors release without flushing stale buffer.
         with transport.guard_transition([lamp(1)], transition=30.0):
             assert not light.is_transitioning
             transport.assume_state(lamp(1), 180, transition=30.0)
-        assert light._brightness == 180
         assert not light.is_transitioning
-        assert light._transition_listener is None
 
-        # 3. Exceptions before assume_state release the transitioning flag.
         def _fail_under_guard() -> None:
             with transport.guard_transition([lamp(1)], transition=0.4):
-                assert light.is_transitioning
+                level.update_attribute(0x0000, 55)
                 raise RuntimeError("boom")
 
         with pytest.raises(RuntimeError, match="boom"):
             _fail_under_guard()
         assert not light.is_transitioning
+        assert light._brightness == 180
+    finally:
+        light._async_unsub_transition_listener()
+
+
+async def test_settle_transition_replaces_zha_timer_and_discards_mid_fade(
+    hass: HomeAssistant, endpoint: MagicMock
+) -> None:
+    light, _, level = _zha_light_with_clusters(hass, endpoint)
+    transport = ZhaSceneTransport(hass)
+
+    try:
+        light._brightness = 158
+        zha_timer = MagicMock()
+        light._transitioning_individual = True
+        light._transition_listener = zha_timer
+        light._transition_brightness_buffer = 90
+        light._tracked_handles = [zha_timer]
+
+        transport.settle_transition(lamp(1), transition=0.4)
+        zha_timer.cancel.assert_called_once()
+        assert zha_timer not in light._tracked_handles
+        assert light._transition_brightness_buffer is None
+        handle = light._transition_listener
+        assert handle is not None
+        level.update_attribute(0x0000, 107)
+        handle._run()
+        assert light._brightness == 158
+        assert not light.is_transitioning
+
+        # Inactive lights or long fades are left alone.
+        transport.settle_transition(lamp(1), transition=0.4)
+        assert not light.is_transitioning
+        light._transitioning_individual = True
+        transport.settle_transition(lamp(1), transition=30.0)
+        assert light._transition_listener is None
     finally:
         light._async_unsub_transition_listener()
 

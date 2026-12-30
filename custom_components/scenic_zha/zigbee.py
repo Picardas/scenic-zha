@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence, Set as AbstractSet
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import functools
 import logging
 from typing import TYPE_CHECKING, Any, Final, Protocol
@@ -313,6 +313,7 @@ class ZhaSceneTransport:
         for lamp in lamps:
             light = _resolve_light(self._hass, lamp.entity_id)
             if light is not None and hasattr(light, "async_transition_set_flag"):
+                _cancel_transition_listener(light)
                 if hasattr(light, "_transition_brightness_buffer"):
                     light._transition_brightness_buffer = None  # noqa: SLF001
                 light.async_transition_set_flag()
@@ -321,12 +322,26 @@ class ZhaSceneTransport:
             yield
         finally:
             for light in guarded:
-                if (
-                    light.is_transitioning
-                    and getattr(light, "_transition_listener", None) is None
-                    and hasattr(light, "async_transition_complete")
-                ):
-                    light.async_transition_complete()
+                if light.is_transitioning and getattr(light, "_transition_listener", None) is None:
+                    _finish_transition(light)
+
+    def settle_transition(self, lamp: Lamp, *, transition: float | None = None) -> None:
+        """
+        Extend ZHA's active transition guard on `lamp` without flushing stale mid-fade levels.
+
+        Replaces ZHA's short `async_transition_complete` timer after a `light.turn_on` call so
+        mid-fade `current_level` reports buffered during the fade are discarded on expiry instead
+        of overwriting the commanded brightness.
+
+        :param lamp: Lamp that just finished a `light.turn_on` call.
+        :param transition: Expected fade duration in seconds, or None for the default fade.
+        """
+        fade_s = SCENE_TRANSITION / 10 if transition is None else transition
+        if fade_s < 0 or fade_s >= _MAX_GUARDED_TRANSITION:
+            return
+        light = _resolve_light(self._hass, lamp.entity_id)
+        if light is not None and light.is_transitioning:
+            _arm_transition(light, fade_s + _ASSUME_TRANSITION_BUFFER)
 
     def assume_state(
         self,
@@ -380,6 +395,22 @@ def _resolve_light(hass: HomeAssistant, entity_id: str) -> Light | None:
     return raw_light if isinstance(raw_light, Light) else None
 
 
+def _cancel_transition_listener(light: Light) -> None:
+    """Cancel any pending transition timer on `light` and drop it from ZHA's handle list."""
+    old_handle = getattr(light, "_transition_listener", None)
+    if hasattr(light, "_async_unsub_transition_listener"):
+        light._async_unsub_transition_listener()  # noqa: SLF001
+    elif old_handle is not None and hasattr(old_handle, "cancel"):
+        old_handle.cancel()
+        if hasattr(light, "_transition_listener"):
+            light._transition_listener = None  # noqa: SLF001
+    if old_handle is not None and isinstance(
+        tracked := getattr(light, "_tracked_handles", None), list
+    ):
+        with suppress(ValueError):
+            tracked.remove(old_handle)
+
+
 def _clear_transition(light: Light) -> None:
     """Clear an in-progress transition on `light` without flushing a stale brightness buffer."""
     if hasattr(light, "_transition_brightness_buffer"):
@@ -390,17 +421,57 @@ def _clear_transition(light: Light) -> None:
         light, "_async_unsub_transition_listener"
     ):
         light._transitioning_individual = False  # noqa: SLF001
-        light._async_unsub_transition_listener()  # noqa: SLF001
+        _cancel_transition_listener(light)
     elif hasattr(light, "async_transition_complete"):
         light.async_transition_complete()
 
 
+def _finish_transition(light: Light, handle: asyncio.TimerHandle | None = None) -> None:
+    """
+    End a guarded transition on `light`, discarding non-zero buffered mid-fade brightness.
+
+    Honours a buffered 0 (meaning the lamp reported `on_off = False` while guarded) so a light
+    that actually turned off is not left optimistically on.
+    """
+    buffered = getattr(light, "_transition_brightness_buffer", None)
+    _clear_transition(light)
+    if handle is not None and isinstance(tracked := getattr(light, "_tracked_handles", None), list):
+        with suppress(ValueError):
+            tracked.remove(handle)
+    if buffered == 0:
+        if hasattr(light, "_state"):
+            light._state = False  # noqa: SLF001
+        if hasattr(light, "maybe_emit_state_changed_event"):
+            light.maybe_emit_state_changed_event()
+
+
 def _arm_transition(light: Light, duration: float) -> None:
-    """Arm ZHA's transition guard on `light` for `duration` seconds."""
-    if hasattr(light, "async_transition_set_flag") and hasattr(
-        light, "async_transition_start_timer"
+    """Arm a transition guard on `light` for `duration` seconds without flushing mid-fade levels."""
+    if not hasattr(light, "async_transition_set_flag"):
+        return
+    _cancel_transition_listener(light)
+    light.async_transition_set_flag()
+    if (
+        hasattr(light, "_transition_listener")
+        and hasattr(light, "_transitioning_individual")
+        and hasattr(light, "_async_unsub_transition_listener")
     ):
-        light.async_transition_set_flag()
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            _clear_transition(light)
+            return
+        handle_box: list[asyncio.TimerHandle] = []
+
+        def _on_complete() -> None:
+            _finish_transition(light, handle_box[0] if handle_box else None)
+
+        handle = loop.call_later(duration, _on_complete)
+        handle_box.append(handle)
+        light._transition_listener = handle  # noqa: SLF001
+        if isinstance(tracked := getattr(light, "_tracked_handles", None), list):
+            tracked.append(handle)
+    elif hasattr(light, "async_transition_start_timer"):
         light.async_transition_start_timer(duration)
 
 

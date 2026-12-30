@@ -196,6 +196,8 @@ SAVE_DELAY: Final = 5
 SHUTDOWN_DRAIN: Final = 10
 # lowest brightness sent through `light.turn_on` (see `_ha_brightness`)
 MIN_LIGHT_TURN_ON_BRIGHTNESS: Final = 2
+# cap concurrent `light.turn_on`/`turn_off` calls so previews and fallbacks do not flood ZHA
+_MAX_CONCURRENT_TURN_ON: Final = 4
 # ids of the standard and saved scenes, stored under the zone's group
 ZONE_SCENE_IDS: Final[list[int]] = [
     *(scene.scene_id for scene in STANDARD_SCENES.values()),
@@ -338,6 +340,7 @@ class ScenicZhaManager:
         self._transport = ZhaSceneTransport(hass)
         self._engine = SceneEngine(self._transport, self._cache)
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._turn_on_sem = asyncio.Semaphore(_MAX_CONCURRENT_TURN_ON)
         # records of deleted zones are dropped; malformed entries load as defaults
         self._zone_records: dict[str, ZoneStateRecord] = parse_zone_records(
             data.get(STORE_KEY_ZONES), set(self.zones)
@@ -3089,13 +3092,14 @@ class ScenicZhaManager:
     ) -> None:
         """Set a lamp that does not animate to its start state."""
         if lamp.kind is LampKind.ON_OFF:
-            await self.hass.services.async_call(
-                LIGHT_DOMAIN,
-                SERVICE_TURN_ON,
-                {ATTR_ENTITY_ID: lamp.entity_id},
-                blocking=True,
-                context=context,
-            )
+            async with self._turn_on_sem:
+                await self.hass.services.async_call(
+                    LIGHT_DOMAIN,
+                    SERVICE_TURN_ON,
+                    {ATTR_ENTITY_ID: lamp.entity_id},
+                    blocking=True,
+                    context=context,
+                )
             return
         white = lamp.kind in (LampKind.COLOR_TEMP, LampKind.PLAIN)
         if brightness is not None:
@@ -3105,15 +3109,18 @@ class ScenicZhaManager:
             level = level_from_percent(target.ct_brightness)
         else:
             level = level_from_percent(target.brightness)
+        fade_s = SCENE_TRANSITION / 10 if transition is None else transition
         data: dict[str, Any] = {
             ATTR_ENTITY_ID: lamp.entity_id,
             ATTR_BRIGHTNESS: _ha_brightness(level),
-            ATTR_TRANSITION: SCENE_TRANSITION / 10 if transition is None else transition,
+            ATTR_TRANSITION: fade_s,
         }
         data.update(_light_color_attrs(lamp, xy=target.xy, mireds=target.mirek or None))
-        await self.hass.services.async_call(
-            LIGHT_DOMAIN, SERVICE_TURN_ON, data, blocking=True, context=context
-        )
+        async with self._turn_on_sem:
+            await self.hass.services.async_call(
+                LIGHT_DOMAIN, SERVICE_TURN_ON, data, blocking=True, context=context
+            )
+            self._transport.settle_transition(lamp, transition=fade_s)
 
     async def async_save(self) -> None:
         """Save the custom library, scene cache, zone records, overrides and dashboard state now."""
@@ -4035,9 +4042,12 @@ class ScenicZhaManager:
             )
             if transition is not None:
                 data[ATTR_TRANSITION] = transition
-        await self.hass.services.async_call(
-            LIGHT_DOMAIN, SERVICE_TURN_ON, data, blocking=True, context=context
-        )
+        async with self._turn_on_sem:
+            await self.hass.services.async_call(
+                LIGHT_DOMAIN, SERVICE_TURN_ON, data, blocking=True, context=context
+            )
+            if lamp.kind is not LampKind.ON_OFF:
+                self._transport.settle_transition(lamp, transition=transition)
 
     async def _async_set_lamp(
         self,
@@ -4055,14 +4065,16 @@ class ScenicZhaManager:
         """
         service = SERVICE_TURN_ON
         data: dict[str, Any] = {ATTR_ENTITY_ID: lamp.entity_id}
+        fade_s: float | None = None
         if not content.on:
             service = SERVICE_TURN_OFF
         elif lamp.kind is LampKind.ON_OFF:
             if content.level < MAX_LEVEL:
                 service = SERVICE_TURN_OFF
         else:
+            fade_s = transition / 10
             data[ATTR_BRIGHTNESS] = _ha_brightness(content.level)
-            data[ATTR_TRANSITION] = transition / 10
+            data[ATTR_TRANSITION] = fade_s
             data.update(
                 _light_color_attrs(
                     lamp,
@@ -4071,9 +4083,12 @@ class ScenicZhaManager:
                 )
             )
         try:
-            await self.hass.services.async_call(
-                LIGHT_DOMAIN, service, data, blocking=True, context=context
-            )
+            async with self._turn_on_sem:
+                await self.hass.services.async_call(
+                    LIGHT_DOMAIN, service, data, blocking=True, context=context
+                )
+                if fade_s is not None:
+                    self._transport.settle_transition(lamp, transition=fade_s)
         except HomeAssistantError as err:
             _LOGGER.warning("Could not set %s to the scene: %s", lamp.entity_id, err)
             return False

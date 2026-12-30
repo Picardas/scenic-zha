@@ -482,6 +482,8 @@ class FakeTransport:
         self.assumed_colors: dict[str, tuple[tuple[float, float] | None, int | None]] = {}
         # ieee -> transition duration in seconds passed to assume_state
         self.assumed_transitions: dict[str, float | None] = {}
+        # ieee -> transition duration in seconds passed to settle_transition
+        self.settled_transitions: dict[str, float | None] = {}
         # (ieees, transition_s) recorded for each guard_transition entry
         self.guard_calls: list[tuple[list[str], float | None]] = []
         self.active_guard: list[str] | None = None
@@ -576,6 +578,10 @@ class FakeTransport:
             yield
         finally:
             self.active_guard = previous
+
+    def settle_transition(self, lamp: Lamp, *, transition: float | None = None) -> None:
+        """Record a post-`light.turn_on` transition settle guard."""
+        self.settled_transitions[lamp.ieee] = transition
 
     def assume_state(
         self,
