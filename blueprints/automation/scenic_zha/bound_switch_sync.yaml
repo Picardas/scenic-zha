@@ -1,0 +1,81 @@
+blueprint:
+  name: "Scenic-ZHA: Bound Switch Sync"
+  description: >-
+    Poll directly bound ZHA lights shortly after a wall switch or remote is used, keeping Home
+    Assistant and the Scenic-ZHA dashboard in sync for bulbs that do not support Zigbee attribute
+    reporting (such as older Philips Hue ZLL bulbs like LCT015).
+  domain: automation
+  source_url: https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/bound_switch_sync.yaml
+  homeassistant:
+    min_version: 2026.11.0
+  input:
+    switch_trigger:
+      name: Switch trigger
+      description: >-
+        Any trigger fired by your bound switch or remote (ZHA device trigger, zha_event, event
+        entity, or binary sensor state change). Add multiple triggers for multi-way switches or
+        extra buttons.
+      selector:
+        trigger: {}
+    lights:
+      name: Bound lights
+      description: >-
+        Individual light entities controlled by the bound switch. Pick the bulbs themselves rather
+        than a ZHA light group so ZHA reads each bulb's state over Zigbee.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
+    delay:
+      name: Poll delay
+      description: >-
+        Seconds to wait after the switch fires before polling the lights, so each bulb finishes
+        switching or fading before ZHA reads its state.
+      default: 1
+      selector:
+        number:
+          min: 0
+          max: 10
+          step: 0.5
+          unit_of_measurement: s
+          mode: slider
+
+# Rapid flips restart the wait so only one poll runs after the final toggle
+mode: restart
+
+triggers: !input switch_trigger
+
+variables:
+  lights_input: !input lights
+  delay_input: !input delay
+
+conditions:
+  - condition: template
+    value_template: >-
+      {{ not (trigger is defined and trigger.platform is defined and trigger.platform == 'state')
+         or (
+           trigger.from_state is not none
+           and trigger.to_state is not none
+           and trigger.from_state.state not in ['unknown', 'unavailable']
+           and trigger.to_state.state not in ['unknown', 'unavailable']
+         ) }}
+
+actions:
+  - variables:
+      lights_list: >-
+        {{ ([lights_input] if lights_input else []) if lights_input is string else (lights_input or []) }}
+      delay_ms: "{{ ([delay_input | float(1), 0] | max * 1000) | round | int }}"
+  - if:
+      - condition: template
+        value_template: "{{ lights_list | length > 0 }}"
+    then:
+      - if:
+          - condition: template
+            value_template: "{{ delay_ms > 0 }}"
+        then:
+          - delay:
+              milliseconds: "{{ delay_ms }}"
+      - action: homeassistant.update_entity
+        target:
+          entity_id: "{{ lights_list }}"

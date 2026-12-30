@@ -1,6 +1,6 @@
 # Blueprints
 
-Nine automation blueprints are included for remotes, detached switches, and lighting routines.
+Ten automation blueprints are included for remotes, detached and bound switches, and lighting routines.
 
 ## Installing blueprints
 
@@ -37,6 +37,15 @@ Dimmer Switch, Tap Dial, and Detached Switch automations appear under their room
 - Keep the relay switch out of the room's ZHA light group so Scenic-ZHA does not treat it as a plug and cut mains power to smart bulbs.
 
 [![Import Scenic-ZHA: Detached Switch](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/detached_switch.yaml)
+
+### Scenic-ZHA: Bound Switch Sync (`bound_switch_sync.yaml`)
+
+- Polls directly bound ZHA lights (`homeassistant.update_entity`) after a short configurable delay (default `1 s`) whenever the bound switch or remote fires, keeping Home Assistant and the Scenic-ZHA dashboard in sync for bulbs that do not support Zigbee attribute reporting (such as older Hue ZLL bulbs like `LCT015`).
+- Uses Home Assistant's trigger picker (ZHA device trigger, `zha_event`, `event.*`, or `binary_sensor.*` state change) and ignores `unknown`/`unavailable` startup or reconnect transitions on state triggers.
+- Pick the individual bulb `light.*` entities rather than a ZHA light group so ZHA reads each bulb's state over Zigbee; any parent group and Scenic-ZHA room update automatically.
+- Uses `mode: restart` so rapid flips wait once and poll after the final toggle.
+
+[![Import Scenic-ZHA: Bound Switch Sync](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/bound_switch_sync.yaml)
 
 ## Routine blueprints
 
