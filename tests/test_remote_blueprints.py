@@ -1,11 +1,15 @@
-"""Tests for remote-control automation blueprints (Tap Dial & Hue Dimmer)."""
+"""Tests for remote-control and switch automation blueprints."""
 
 from __future__ import annotations
 
+import asyncio
+from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
 
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components.automation.config import async_validate_config_item
+from homeassistant.components.homeassistant import SERVICE_UPDATE_ENTITY
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     DOMAIN as LIGHT_DOMAIN,
@@ -13,9 +17,13 @@ from homeassistant.components.light import (
     SERVICE_TURN_ON,
 )
 from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HA_DOMAIN, HomeAssistant
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_mock_service
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed_exact,
+    async_mock_service,
+)
 
 from custom_components.scenic_zha.const import (
     ATTR_SCENE,
@@ -467,3 +475,137 @@ async def test_detached_switch_ignores_startup_state_transitions(hass: HomeAssis
     await hass.async_block_till_done()
     assert len(activate_calls) == 1
     assert activate_calls[0].data == {ATTR_ENTITY_ID: [SELECT], ATTR_SCENE: "Relax"}
+
+
+# ---------------------------------------------------------------------------
+# 4. Bound Switch Sync blueprint (bound_switch_sync.yaml)
+# ---------------------------------------------------------------------------
+
+
+async def _settle() -> None:
+    """Run queued event-loop turns without blocking on paused script delays."""
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+
+async def test_bound_switch_sync_polls_lights_after_delay(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Bound Switch Sync waits the configured delay, restarts on rapid flips, and polls lights."""
+    update_calls = async_mock_service(hass, HA_DOMAIN, SERVICE_UPDATE_ENTITY)
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "bound_switch_sync.yaml",
+                f"{DOMAIN}/bound_switch_sync.yaml",
+                "bound_sync_delayed",
+                "Bedroom Bound Switch Sync",
+                {
+                    "switch_trigger": {
+                        "trigger": "event",
+                        "event_type": "zha_event",
+                        "event_data": {"cluster_id": 6, "device_ieee": "aa:bb"},
+                    },
+                    "lights": ["light.bedroom_light", "light.office_light"],
+                },
+            ),
+            (
+                "bound_switch_sync.yaml",
+                f"{DOMAIN}/bound_switch_sync.yaml",
+                "bound_sync_immediate",
+                "Hall Bound Switch Sync",
+                {
+                    "switch_trigger": {
+                        "trigger": "event",
+                        "event_type": "zha_event",
+                        "event_data": {"cluster_id": 6, "device_ieee": "cc:dd"},
+                    },
+                    "lights": "light.hall_light",
+                    "delay": 0,
+                },
+            ),
+            (
+                "bound_switch_sync.yaml",
+                f"{DOMAIN}/bound_switch_sync.yaml",
+                "bound_sync_empty",
+                "Empty Bound Switch Sync",
+                {
+                    "switch_trigger": {
+                        "trigger": "event",
+                        "event_type": "zha_event",
+                        "event_data": {"cluster_id": 6, "device_ieee": "ee:ff"},
+                    },
+                    "lights": [],
+                    "delay": 0,
+                },
+            ),
+        ],
+    )
+
+    # First flip starts the 1 s timer; a second flip at +0.5 s restarts it so only one poll fires.
+    hass.bus.async_fire("zha_event", {"cluster_id": 6, "device_ieee": "aa:bb"})
+    await _settle()
+    freezer.tick(timedelta(milliseconds=500))
+    async_fire_time_changed_exact(hass)
+    await _settle()
+    assert update_calls == []
+
+    hass.bus.async_fire("zha_event", {"cluster_id": 6, "device_ieee": "aa:bb"})
+    await _settle()
+    freezer.tick(timedelta(milliseconds=600))
+    async_fire_time_changed_exact(hass)
+    await _settle()
+    assert update_calls == []
+
+    freezer.tick(timedelta(milliseconds=500))
+    async_fire_time_changed_exact(hass)
+    await hass.async_block_till_done()
+    assert len(update_calls) == 1
+    assert update_calls[0].data == {ATTR_ENTITY_ID: ["light.bedroom_light", "light.office_light"]}
+
+    # delay=0 polls a single string light immediately without waiting.
+    hass.bus.async_fire("zha_event", {"cluster_id": 6, "device_ieee": "cc:dd"})
+    await hass.async_block_till_done()
+    assert len(update_calls) == 2
+    assert update_calls[1].data == {ATTR_ENTITY_ID: ["light.hall_light"]}
+
+    # Empty light list is a safe no-op.
+    hass.bus.async_fire("zha_event", {"cluster_id": 6, "device_ieee": "ee:ff"})
+    await hass.async_block_till_done()
+    assert len(update_calls) == 2
+
+
+async def test_bound_switch_sync_ignores_startup_state_transitions(hass: HomeAssistant) -> None:
+    """State triggers skip unknown/unavailable transitions and poll on real state changes."""
+    update_calls = async_mock_service(hass, HA_DOMAIN, SERVICE_UPDATE_ENTITY)
+    hass.states.async_set("binary_sensor.wall_switch_opening", "unavailable")
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "bound_switch_sync.yaml",
+                f"{DOMAIN}/bound_switch_sync.yaml",
+                "bound_sync_state",
+                "Wall Switch State Sync",
+                {
+                    "switch_trigger": {
+                        "trigger": "state",
+                        "entity_id": "binary_sensor.wall_switch_opening",
+                    },
+                    "lights": ["light.bedroom_light"],
+                    "delay": 0,
+                },
+            )
+        ],
+    )
+
+    for state in (STATE_OFF, "unavailable", STATE_ON):
+        hass.states.async_set("binary_sensor.wall_switch_opening", state)
+        await hass.async_block_till_done()
+    assert update_calls == []
+
+    hass.states.async_set("binary_sensor.wall_switch_opening", STATE_OFF)
+    await hass.async_block_till_done()
+    assert len(update_calls) == 1
+    assert update_calls[0].data == {ATTR_ENTITY_ID: ["light.bedroom_light"]}

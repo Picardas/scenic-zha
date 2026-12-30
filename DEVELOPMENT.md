@@ -71,8 +71,8 @@ custom_components/scenic_zha/
   dashboard.py        static frontend registration, umbrella detection, 25 WS commands (manager TYPE_CHECKING-only)
   frontend/           scenic-zha-loader.js (ES module) and scenic-zha.js (classic IIFE dashboard)
 blueprints/automation/scenic_zha/
-  dimmer_switch.yaml, tap_dial.yaml, detached_switch.yaml, wake_up.yaml, evening_lights.yaml,
-  coming_home.yaml, bedtime.yaml, leaving_home.yaml, away.yaml
+  dimmer_switch.yaml, tap_dial.yaml, detached_switch.yaml, bound_switch_sync.yaml, wake_up.yaml,
+  evening_lights.yaml, coming_home.yaml, bedtime.yaml, leaving_home.yaml, away.yaml
 tools/
   scene_images.py     standalone PEP-723 CLI (fetch, convert, status) for 512×320 WebP scene tiles
 ```
