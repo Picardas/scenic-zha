@@ -49,11 +49,15 @@ async def _setup_scene_user(
             hass,
             [
                 (
-                    "bedtime.yaml",
-                    f"{DOMAIN}/bedtime.yaml",
+                    "nightlight.yaml",
+                    f"{DOMAIN}/nightlight.yaml",
                     "bedtime",
                     "Bedtime",
-                    {"nightlight_zones": [SELECT], "nightlight_scene": "custom:a"},
+                    {
+                        "start_trigger": {"trigger": "event", "event_type": "bedtime_started"},
+                        "zones": [SELECT],
+                        "scene": "custom:a",
+                    },
                 )
             ],
         )
@@ -209,13 +213,14 @@ async def test_builtin_room_custom_name_routine_refusals(
         hass,
         [
             (
-                "bedtime.yaml",
-                f"{DOMAIN}/bedtime.yaml",
+                "nightlight.yaml",
+                f"{DOMAIN}/nightlight.yaml",
                 "bedtime",
                 "Bedtime",
                 {
-                    "nightlight_zones": [select_one if target_zone == "same" else select_two],
-                    "nightlight_scene": scene_ref,
+                    "start_trigger": {"trigger": "event", "event_type": "bedtime_started"},
+                    "zones": [select_one if target_zone == "same" else select_two],
+                    "scene": scene_ref,
                 },
             )
         ],
@@ -413,21 +418,28 @@ async def test_tap_dial_turn_off_subscribe_and_scoping(
             "bedtime",
             "Bedtime",
             {
-                "nightlight_zones": [SELECT],
-                "nightlight_minutes_helper": "input_number.nightlight_minutes",
-                "nightlight_auto_off_helper": "input_boolean.nightlight_auto_off",
-                "use_nightlights_helper": "input_boolean.use_nightlights",
+                "lights": ["light.living_room"],
                 "bedtime_helper": "input_datetime.bedtime",
             },
+            ("input_datetime.bedtime",),
+        ),
+        (
+            "nightlight.yaml",
+            "nightlight",
+            "Nightlight",
+            {
+                "start_trigger": {"trigger": "event", "event_type": "bedtime_started"},
+                "zones": [SELECT],
+                "auto_off_minutes_helper": "input_number.nightlight_minutes",
+                "auto_off_helper": "input_boolean.nightlight_auto_off",
+            },
             (
-                "input_datetime.bedtime",
-                "input_boolean.use_nightlights",
                 "input_boolean.nightlight_auto_off",
                 "input_number.nightlight_minutes",
             ),
         ),
     ],
-    ids=["wake_time", "bedtime"],
+    ids=["wake_time", "bedtime", "nightlight"],
 )
 async def test_room_automation_helpers_order(
     hass: HomeAssistant,
@@ -449,7 +461,7 @@ async def test_room_automation_helpers_order(
         is_group=True,
         umbrella=False,
         area_id=None,
-        entity_ids=(SELECT,),
+        entity_ids=(SELECT, "light.living_room"),
         lamp_entity_ids=(),
         plug_entity_ids=(),
         inner_zone_ids=(),

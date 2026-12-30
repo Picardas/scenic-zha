@@ -57,6 +57,12 @@ activate_scene:
           hide_states:
             - unavailable
             - unknown
+    lights:
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
     speed:
       selector:
         number:

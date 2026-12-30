@@ -32,7 +32,7 @@ from custom_components.scenic_zha.routines import (
     _extract_schedule_day_filter,
     _parse_duration_sec,
     _parse_time_at_entry,
-    _summary_bedtime,
+    _summary_nightlight,
 )
 
 from .common import (
@@ -904,10 +904,18 @@ async def test_room_automation_summaries_and_default_order(
                 "bedtime_helper": "input_datetime.bedtime",
                 "weekdays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
             },
+            variables={"lights_input": [zone_light]},
+        ),
+        _bp(
+            "automation.bp_nightlight",
+            "scenic_zha/nightlight.yaml",
             variables={
-                "nightlight_zones_input": [select_id],
-                "nightlight_scene": "Nightlight",
-                "use_nightlights_helper": "input_boolean.use_nl",
+                "zones_input": [select_id],
+                "scene_key": "Nightlight",
+                "auto_off": True,
+                "auto_off_minutes_typed": 30,
+                "auto_off_helper": "input_boolean.nl_off",
+                "auto_off_minutes_helper": "input_number.nl_min",
             },
         ),
         _bp(
@@ -998,6 +1006,7 @@ async def test_room_automation_summaries_and_default_order(
         "automation.bp_wake",
         "automation.bp_evening",
         "automation.bp_bedtime",
+        "automation.bp_nightlight",
         "automation.generic_sched",
         "automation.bp_coming",
         "automation.bp_leaving_one",
@@ -1021,9 +1030,12 @@ async def test_room_automation_summaries_and_default_order(
             "kind": "bedtime",
             "time": {"value": "23:00", "helper": "input_datetime.bedtime"},
             "weekdays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
-            "nightlight_zone_ids": [ZONE_ID],
-            "use_nightlights": {"value": True, "helper": "input_boolean.use_nl"},
-            "nightlight_scene": {"label": "Nightlight"},
+        },
+        "automation.bp_nightlight": {
+            "kind": "nightlight",
+            "scene": {"label": "Nightlight"},
+            "auto_off": {"value": True, "helper": "input_boolean.nl_off"},
+            "auto_off_minutes": {"value": 30, "helper": "input_number.nl_min"},
         },
         "automation.generic_sched": {
             "kind": "schedule",
@@ -1054,7 +1066,7 @@ async def test_room_automation_summaries_and_default_order(
 async def test_routine_summary_edge_cases_b15(
     loaded: MockConfigEntry, entity_registry: er.EntityRegistry
 ) -> None:
-    """B15: reject bad offsets/durations, clear day filters on or/not, and strip nl_zones."""
+    """B15: reject bad offsets/durations, clear day filters on or/not, check nightlight summary."""
     for bad_offset in ("{{ bad }}", "00:05:00"):
         assert (
             _parse_time_at_entry({"entity_id": "input_datetime.wake", "offset": bad_offset}) is None
@@ -1092,14 +1104,26 @@ async def test_routine_summary_edge_cases_b15(
         "select", DOMAIN, manager.zones[ZONE_ID].unique_id
     )
     assert select_id is not None
-    summary = _summary_bedtime(
-        {"variables": {"nightlight_zones_input": [f"  {select_id}  ", "  "]}},
+    summary = _summary_nightlight(
+        {
+            "variables": {
+                "zones_input": [f"  {select_id}  ", "  "],
+                "scene_key": "  Nightlight  ",
+                "auto_off": True,
+                "auto_off_minutes_typed": 45,
+            }
+        },
         {},
         targets=(),
         entities=entity_registry,
         manager=manager,
     )
-    assert summary["nightlight_zone_ids"] == [ZONE_ID]
+    assert summary == {
+        "kind": "nightlight",
+        "scene": {"label": "Nightlight"},
+        "auto_off": {"value": True},
+        "auto_off_minutes": {"value": 45},
+    }
 
 
 def _register_plug_fixtures(

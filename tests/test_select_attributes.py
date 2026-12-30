@@ -14,7 +14,7 @@ from homeassistant.const import (
     STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 import probatio
 import pytest
@@ -25,6 +25,7 @@ from custom_components.scenic_zha.const import (
     ATTR_BRIGHTNESS_SCALE,
     ATTR_COLOR_PRESET,
     ATTR_DYNAMIC,
+    ATTR_LIGHTS,
     ATTR_SCENE,
     ATTR_SCENE_KEY,
     ATTR_SPEED,
@@ -33,7 +34,7 @@ from custom_components.scenic_zha.const import (
     SERVICE_ACTIVATE,
     SERVICE_ACTIVATE_SCENE,
 )
-from custom_components.scenic_zha.models import CapturedScene, Lamp, LampKind, LampState
+from custom_components.scenic_zha.models import CapturedScene, Lamp, LampKind, LampScene, LampState
 from custom_components.scenic_zha.protocol import (
     CLUSTER_HUE_EFFECTS,
     CLUSTER_SCENES,
@@ -629,3 +630,94 @@ async def test_select_off_option_state_transitions_and_turn_off(
     options = hass.states.get(SELECT).attributes["options"]
     assert "Off" in options
     assert STATE_OFF not in options
+
+
+async def test_activate_scene_service_with_specific_lights(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    transport: FakeTransport,
+    lamps: list[Lamp],
+) -> None:
+    """activate_scene with lights unicasts only to the chosen lamp(s) and leaves siblings alone."""
+    manager = loaded.runtime_data
+    main_lamp, sibling_lamp = lamps[0], lamps[1]
+
+    def _targeted_ieees() -> set[str]:
+        return {
+            ieee
+            for frames in (
+                transport.requests,
+                transport.signify_requests,
+                transport.unicasts,
+                transport.commands,
+                transport.signify_commands,
+            )
+            for ieee, *_ in frames
+        }
+
+    # Standard scene with overrides -> unicast only to main_lamp, Own Scene recorded.
+    select_state = hass.states.get(SELECT)
+    assert select_state is not None
+    assert select_state.attributes["lamp_entity_ids"] == [lamp.entity_id for lamp in lamps]
+    transport.clear()
+    await _activate_scene(
+        hass,
+        "Relax",
+        transition=2,
+        **{ATTR_LIGHTS: [main_lamp.entity_id], ATTR_BRIGHTNESS_SCALE: 0.5},
+    )
+    assert _targeted_ieees() == {main_lamp.ieee}
+    assert transport.groupcasts == []
+    assert transport.group_commands == []
+    assert transport.signify_group_commands == []
+    assert manager.lamp_scenes == {main_lamp.ieee: LampScene(ZONE_ID, "relax")}
+    assert manager.zone_record(ZONE_ID).active_key is None
+    assert hass.states.get(SELECT).attributes["lamp_scenes"] == {main_lamp.entity_id: "relax"}
+
+    # Offered 24hr smart scene -> unicast only to main_lamp, Own Scene & smart timer tracked.
+    await manager.async_set_zone_scenes(ZONE_ID, ["natural_light", "relax", "custom:a", "custom:b"])
+    transport.clear()
+    await _activate_scene(hass, "Natural light", **{ATTR_LIGHTS: [main_lamp.entity_id]})
+    assert _targeted_ieees() == {main_lamp.ieee}
+    assert transport.groupcasts == []
+    assert manager.lamp_scenes == {main_lamp.ieee: LampScene(ZONE_ID, "natural_light")}
+    assert hass.states.get(SELECT).attributes["lamp_scenes"] == {
+        main_lamp.entity_id: "natural_light"
+    }
+
+    # Unoffered palette on two chosen lamps -> unicast only to both, tracked in select lamp_scenes.
+    transport.clear()
+    await _activate_scene(
+        hass,
+        "Blossom",
+        **{ATTR_LIGHTS: [main_lamp.entity_id, sibling_lamp.entity_id], ATTR_DYNAMIC: False},
+    )
+    assert _targeted_ieees() == {main_lamp.ieee, sibling_lamp.ieee}
+    assert transport.groupcasts == []
+    assert transport.group_commands == []
+    assert main_lamp.ieee not in manager.lamp_scenes
+    assert sibling_lamp.ieee not in manager.lamp_scenes
+    assert hass.states.get(SELECT).attributes["lamp_scenes"] == {
+        main_lamp.entity_id: "blossom",
+        sibling_lamp.entity_id: "blossom",
+    }
+
+    # Hue effect with color_preset -> unicast effect only to main_lamp.
+    transport.clear()
+    await _activate_scene(
+        hass,
+        "candle",
+        **{ATTR_LIGHTS: [main_lamp.entity_id], ATTR_COLOR_PRESET: 2},
+    )
+    assert _targeted_ieees() == {main_lamp.ieee}
+    assert transport.signify_group_commands == []
+
+    # Whole-room activation clears lamp_scenes attribute on the select entity.
+    await _activate_scene(hass, "Relax")
+    assert "lamp_scenes" not in hass.states.get(SELECT).attributes
+
+    # Light outside the room is rejected before sending anything.
+    transport.clear()
+    with pytest.raises(HomeAssistantError):
+        await _activate_scene(hass, "Relax", **{ATTR_LIGHTS: ["light.not_in_room"]})
+    assert _targeted_ieees() == set()

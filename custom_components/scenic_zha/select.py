@@ -27,10 +27,13 @@ from .const import (
     ATTR_BRIGHTNESS_SCALE,
     ATTR_COLOR_PRESET,
     ATTR_DYNAMIC,
+    ATTR_LIGHTS,
     ATTR_SCENE_KEY,
     ATTR_SPEED,
     DOMAIN,
+    SIGNAL_DASHBOARD_UPDATED,
     SIGNAL_LIBRARY_UPDATED,
+    SIGNAL_PLAYBACK_UPDATED,
     SIGNAL_SMART_SCENE_SLOT,
     SIGNAL_ZONE_ACTIVATED,
     SIGNAL_ZONE_CLEARED,
@@ -45,6 +48,8 @@ ATTR_PREVIOUS_OPTION: Final = "previous_option"
 ATTR_ACTIVE_SCENE: Final = "active_scene"
 ATTR_SMART_SCENE_SLOT: Final = "smart_scene_slot"
 ATTR_LIGHT_ENTITY_ID: Final = "light_entity_id"
+ATTR_LAMP_ENTITY_IDS: Final = "lamp_entity_ids"
+ATTR_LAMP_SCENES: Final = "lamp_scenes"
 ATTR_SCENE_ENTITIES: Final = "scene_entities"
 ATTR_SCENE_ENTITIES_BY_NAME: Final = "scene_entities_by_name"
 
@@ -76,7 +81,14 @@ class ZoneSceneSelect(SelectEntity):
     _attr_has_entity_name = True
     _attr_translation_key = "dynamic_scene"
     _attr_should_poll = False
-    _unrecorded_attributes = frozenset({ATTR_SCENE_ENTITIES, ATTR_SCENE_ENTITIES_BY_NAME})
+    _unrecorded_attributes = frozenset(
+        {
+            ATTR_LAMP_ENTITY_IDS,
+            ATTR_LAMP_SCENES,
+            ATTR_SCENE_ENTITIES,
+            ATTR_SCENE_ENTITIES_BY_NAME,
+        }
+    )
 
     def __init__(self, manager: ScenicZhaManager, zone: ZoneConfig) -> None:
         """Initialize the entity on the device of the zone's ZHA group or light."""
@@ -106,6 +118,12 @@ class ZoneSceneSelect(SelectEntity):
             async_dispatcher_connect(
                 self.hass, SIGNAL_LIBRARY_UPDATED, self._handle_library_updated
             )
+        )
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, SIGNAL_PLAYBACK_UPDATED, self.async_write_ha_state)
+        )
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, SIGNAL_DASHBOARD_UPDATED, self.async_write_ha_state)
         )
         self.async_on_remove(
             async_dispatcher_connect(
@@ -153,6 +171,10 @@ class ZoneSceneSelect(SelectEntity):
             attributes[ATTR_SMART_SCENE_SLOT] = slot_label
         if (light_entity_id := self._manager.zone_light_entity_id(self._zone)) is not None:
             attributes[ATTR_LIGHT_ENTITY_ID] = light_entity_id
+        if lamp_entity_ids := self._manager.zone_lamp_entity_ids(self._zone):
+            attributes[ATTR_LAMP_ENTITY_IDS] = lamp_entity_ids
+        if lamp_scenes := self._manager.lamp_active_scene_keys(self._zone):
+            attributes[ATTR_LAMP_SCENES] = lamp_scenes
         if record.active_key is not None:
             attributes[ATTR_SCENE_KEY] = record.active_key
             if (
@@ -187,7 +209,7 @@ class ZoneSceneSelect(SelectEntity):
         )
 
     async def async_activate_scene(self, scene: str, **kwargs: Any) -> None:  # noqa: ANN401
-        """Start any library or zone scene by name or key on this zone."""
+        """Start any library or zone scene by name or key on this zone or chosen lights in it."""
         key = self._keys.get(scene) or self._manager.resolve_scene_key(self._zone, scene)
         if key is None:
             raise ServiceValidationError(
@@ -195,6 +217,21 @@ class ZoneSceneSelect(SelectEntity):
                 translation_key="scene_not_found",
                 translation_placeholders={"scene": scene},
             )
+        lights: list[str] | None = kwargs.get(ATTR_LIGHTS)
+        if lights:
+            await self._manager.async_activate_lamps(
+                self._zone.zone_id,
+                lights,
+                key,
+                speed=kwargs.get(ATTR_SPEED),
+                brightness=kwargs.get(ATTR_BRIGHTNESS),
+                brightness_scale=kwargs.get(ATTR_BRIGHTNESS_SCALE),
+                transition=kwargs.get(ATTR_TRANSITION),
+                dynamic=kwargs.get(ATTR_DYNAMIC),
+                color_preset=kwargs.get(ATTR_COLOR_PRESET),
+                context=self._context,
+            )
+            return
         await self._manager.async_activate(
             self._zone.zone_id,
             key,

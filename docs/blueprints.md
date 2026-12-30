@@ -1,6 +1,6 @@
 # Blueprints
 
-Ten automation blueprints are included for remotes, detached and bound switches, and lighting routines.
+Eleven automation blueprints are included for remotes, detached and bound switches, and lighting routines.
 
 ## Installing blueprints
 
@@ -32,7 +32,7 @@ Dimmer Switch, Tap Dial, and Detached Switch automations appear under their room
 ### Scenic-ZHA: Detached Switch (`detached_switch.yaml`)
 
 - Works with any smart wall switch in detached mode (Sonoff `ZBMINIR2`/`ZBM5`, Aqara, Shelly, Matter, ESPHome, etc.) via Home Assistant's trigger picker—ZHA device trigger, `zha_event`, `event.*`, or `binary_sensor.*` state change—including multiple triggers for multi-way switches.
-- Turns the room off when on, or starts the chosen scene from `sensor.scenic_zha_scenes` when off (default `Natural light`; leave empty to restore the room's last state).
+- Turns the room (or specific **Lights** inside it, leaving other lamps untouched) off when on, or starts the chosen scene from `sensor.scenic_zha_scenes` when off (default `Natural light`; leave empty to restore the last state).
 - Ignores `unknown`/`unavailable` startup or reconnect transitions on state triggers.
 - Keep the relay switch out of the room's ZHA light group so Scenic-ZHA does not treat it as a plug and cut mains power to smart bulbs.
 
@@ -53,7 +53,8 @@ Shared conventions:
 
 - **Leaving Home** and **Bedtime** fade off `light.*` entities.
 - **Wake Up** finishes on one of 6 fixed whites (`Bright`, `Read`, `Cool bright`, `Concentrate`, `Energize`, `Daylight bright`) after `Nightlight` → `Rest` → `Relax` → `Bright`.
-- **Evening Lights**, **Coming Home**, **Bedtime** nightlight, and **Away** pick from `sensor.scenic_zha_scenes` and call `scenic_zha.activate_scene` (room-only Saved scenes apply only to their own room).
+- **Evening Lights**, **Coming Home**, **Nightlight**, and **Away** pick from `sensor.scenic_zha_scenes` and call `scenic_zha.activate_scene` (room-only Saved scenes apply only to their own room).
+- **Wake Up**, **Evening Lights**, **Coming Home**, and **Nightlight** accept an optional **Lights** list to limit selected room(s) to specific bulbs (e.g. table/bedside lamps while leaving ceiling lights off); rooms with no listed light still act as whole rooms.
 - Safe across timezone and DST changes.
 - Optional **Advanced** inputs add dashboard helpers (overriding typed values while set), **Switches / plugs** (Evening Lights, Coming Home, Leaving Home, Bedtime), and **Start event** / **End event** triggers.
 
@@ -91,13 +92,23 @@ Turns unlit rooms and optional plugs on when someone arrives between your sunset
 
 ### Scenic-ZHA: Bedtime (`bedtime.yaml`)
 
-Fades lights off to finish at **Bedtime** (times before `05:00` count as the previous evening's weekday), turns plugs off afterwards, and switches already-on nightlight rooms to your **Nightlight scene**. Create two automations for separate weekday and weekend times.
+Fades lights off to finish at **Bedtime** (times before `05:00` count as the previous evening's weekday) and turns plugs off afterwards. Enable **Start event** or **End event** under **Advanced** to chain one or more **Nightlight** automations. Create two automations for separate weekday and weekend times.
 
-- **Defaults:** `23:00`, Mon–Sun, `15 min` fade-off, `Nightlight`, **Turn off nightlight rooms afterwards** `on` (`30 min`), **Only when someone is home** `on`.
-- **Helpers:** Bedtime, Use nightlights, Turn off nightlight rooms afterwards, Nightlight time.
+- **Defaults:** `23:00`, Mon–Sun, `15 min` fade-off, **Only when someone is home** `on`.
+- **Helpers:** Bedtime.
 - **Routine event:** `bedtime`.
 
 [![Import Scenic-ZHA: Bedtime](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/bedtime.yaml)
+
+### Scenic-ZHA: Nightlight (`nightlight.yaml`)
+
+Starts a dim scene on selected rooms or specific lights from any trigger (such as Bedtime's `bedtime_started` / `bedtime_ended` event, a fixed time, or a switch) and optionally fades them off later if untouched. Create separate Nightlight automations when some lights should auto-turn off (e.g. upstairs landing) and others should stay on (e.g. a bedside lamp).
+
+- **Defaults:** `Nightlight`, `5 s` fade, **Only if already on** `off`, **Turn off afterwards** `on` (`30 min`), **Only when someone is home** `on`.
+- **Helpers:** Turn off afterwards, Nightlight time (minutes).
+- **Routine event:** `nightlight`.
+
+[![Import Scenic-ZHA: Nightlight](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/nightlight.yaml)
 
 ### Scenic-ZHA: Leaving Home (`leaving_home.yaml`)
 

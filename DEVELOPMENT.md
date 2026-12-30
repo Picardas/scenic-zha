@@ -72,7 +72,7 @@ custom_components/scenic_zha/
   frontend/           scenic-zha-loader.js (ES module) and scenic-zha.js (classic IIFE dashboard)
 blueprints/automation/scenic_zha/
   dimmer_switch.yaml, tap_dial.yaml, detached_switch.yaml, bound_switch_sync.yaml, wake_up.yaml,
-  evening_lights.yaml, coming_home.yaml, bedtime.yaml, leaving_home.yaml, away.yaml
+  evening_lights.yaml, coming_home.yaml, bedtime.yaml, nightlight.yaml, leaving_home.yaml, away.yaml
 tools/
   scene_images.py     standalone PEP-723 CLI (fetch, convert, status) for 512×320 WebP scene tiles
 ```
@@ -117,9 +117,10 @@ get their kind appended (e.g. `Evening (saved)`). Removed scenes are deleted fro
   with `invalid_color_preset`), `brightness`, `brightness_scale`, `transition`, `speed`, and `dynamic`.
 - **`ZoneScene` (`scene.py`)**: exposes unrecorded `scene_key` for direct inspection.
 - **`ZoneSceneSelect` (`select.py`)**: exposes read-only `light_entity_id`, `scene_key`, `active_scene`,
-  `previous_option`, `smart_scene_slot`, and unrecorded `scene_entities` / `scene_entities_by_name` maps
-  (omitting disabled entities), refreshed via `entity_registry_updated` scoped to the zone's own scene and
-  light entities.
+  `previous_option`, `smart_scene_slot`, and unrecorded `lamp_entity_ids` / `lamp_scenes` /
+  `scene_entities` / `scene_entities_by_name` maps (omitting disabled entities), refreshed via
+  `SIGNAL_PLAYBACK_UPDATED`, `SIGNAL_DASHBOARD_UPDATED`, and `entity_registry_updated` scoped to the
+  zone's own scene and light entities.
 - **`ZoneDynamicSwitch` (`switch.py`)**: on unless `manager.is_paused` (palette of ≥ 2 colours with
   `ZoneStateRecord.dynamic` False; persisted in storage, no `RestoreEntity`). `async_set_playing` re-applies
   running palettes statically or dynamically (unicasting when only some dynamic lamps are on).
