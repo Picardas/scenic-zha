@@ -1,14 +1,35 @@
 """Own Scenes: a scene started on one lamp, until the next room scene press."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
+from homeassistant.components.light import (
+    ATTR_BRIGHTNESS,
+    ATTR_COLOR_MODE,
+    ATTR_COLOR_TEMP_KELVIN,
+    ATTR_XY_COLOR,
+    DOMAIN as LIGHT_DOMAIN,
+    ColorMode,
+)
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    SERVICE_TURN_ON,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util.color import color_temperature_mired_to_kelvin
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_mock_service,
+)
 
 from custom_components.scenic_zha.builtin import HUE_EFFECTS
 from custom_components.scenic_zha.const import SIGNAL_PLAYBACK_UPDATED
@@ -417,3 +438,272 @@ async def test_set_lamp_effect_stop_clears_own_scene_and_room_record(
         await reloaded.async_set_lamp_effect(ZONE_ID, plain.entity_id, None)
     assert reloaded.zone_record(ZONE_ID).active_key == "candle"
     assert signals == []
+
+
+@pytest.mark.parametrize("key", ["relax", "captured:a", "custom:a", "candle"])
+async def test_lamp_scene_clears_on_off_but_not_unavailable(
+    hass: HomeAssistant, loaded: MockConfigEntry, key: str
+) -> None:
+    manager = loaded.runtime_data
+    hass.states.async_set(ENTITY_ID, STATE_ON)
+    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, key)
+    assert manager.lamp_scenes == {LAMP.ieee: LampScene(ZONE_ID, key)}
+    assert manager._lamp_active_keys == {LAMP.ieee: (ZONE_ID, key)}
+
+    hass.states.async_set(ENTITY_ID, STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    assert LAMP.ieee in manager.lamp_scenes
+    assert LAMP.ieee in manager._lamp_active_keys
+
+    hass.states.async_set(ENTITY_ID, STATE_UNKNOWN)
+    await hass.async_block_till_done()
+    assert LAMP.ieee in manager.lamp_scenes
+    assert LAMP.ieee in manager._lamp_active_keys
+
+    hass.states.async_set(ENTITY_ID, STATE_OFF)
+    await hass.async_block_till_done()
+    assert manager.lamp_scenes == {}
+    assert manager._lamp_active_keys == {}
+    assert "lamp_scenes" not in hass.states.get("select.zone_group_scene").attributes
+
+
+@pytest.mark.parametrize("target", [ENTITY_ID, "light.zone_group"])
+@pytest.mark.parametrize("key", ["relax", "natural_light"])
+async def test_lamp_scene_clears_on_manual_color_call(
+    hass: HomeAssistant, loaded: MockConfigEntry, target: str, key: str
+) -> None:
+    manager = loaded.runtime_data
+    async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
+    hass.states.async_set(ENTITY_ID, STATE_ON)
+    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, key)
+    assert LAMP.ieee in manager.lamp_scenes
+    if key == "natural_light":
+        assert LAMP.ieee in manager._smart_scenes._unsub_lamp_timers
+        # Turning off a 24hr Own Scene lamp keeps it tracked and its timer armed.
+        hass.states.async_set(ENTITY_ID, STATE_OFF)
+        await hass.async_block_till_done()
+        assert LAMP.ieee in manager.lamp_scenes
+        assert LAMP.ieee in manager._smart_scenes._unsub_lamp_timers
+        hass.states.async_set(ENTITY_ID, STATE_ON)
+        await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: target, ATTR_XY_COLOR: (0.2, 0.3)},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert manager.lamp_scenes == {}
+    assert manager._lamp_active_keys == {}
+    assert manager._smart_scenes._unsub_lamp_timers == {}
+
+
+async def test_lamp_scene_colour_drift_and_baseline_adoption(
+    hass: HomeAssistant, loaded: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    manager = loaded.runtime_data
+    hass.states.async_set(
+        ENTITY_ID,
+        STATE_ON,
+        {
+            ATTR_BRIGHTNESS: 128,
+            ATTR_COLOR_MODE: ColorMode.COLOR_TEMP,
+            ATTR_COLOR_TEMP_KELVIN: color_temperature_mired_to_kelvin(447),
+        },
+    )
+    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
+
+    # Drift during grace period is ignored.
+    hass.states.async_set(
+        ENTITY_ID,
+        STATE_ON,
+        {
+            ATTR_BRIGHTNESS: 128,
+            ATTR_COLOR_MODE: ColorMode.COLOR_TEMP,
+            ATTR_COLOR_TEMP_KELVIN: color_temperature_mired_to_kelvin(200),
+        },
+    )
+    await hass.async_block_till_done()
+    assert LAMP.ieee in manager.lamp_scenes
+
+    # After grace: matching CT stays active, drifted CT clears.
+    freezer.tick(timedelta(seconds=5))
+    hass.states.async_set(
+        ENTITY_ID,
+        STATE_ON,
+        {
+            ATTR_BRIGHTNESS: 128,
+            ATTR_COLOR_MODE: ColorMode.COLOR_TEMP,
+            ATTR_COLOR_TEMP_KELVIN: color_temperature_mired_to_kelvin(447),
+        },
+    )
+    await hass.async_block_till_done()
+    assert LAMP.ieee in manager.lamp_scenes
+
+    hass.states.async_set(
+        ENTITY_ID,
+        STATE_ON,
+        {
+            ATTR_BRIGHTNESS: 128,
+            ATTR_COLOR_MODE: ColorMode.COLOR_TEMP,
+            ATTR_COLOR_TEMP_KELVIN: color_temperature_mired_to_kelvin(200),
+        },
+    )
+    await hass.async_block_till_done()
+    assert manager.lamp_scenes == {}
+    assert manager._lamp_active_keys == {}
+
+    # XY baseline adoption: first xy report is adopted, subsequent far report clears.
+    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "captured:a")
+    freezer.tick(timedelta(seconds=5))
+    hass.states.async_set(
+        ENTITY_ID,
+        STATE_ON,
+        {ATTR_BRIGHTNESS: 200, ATTR_COLOR_MODE: ColorMode.XY, ATTR_XY_COLOR: (0.48, 0.39)},
+    )
+    await hass.async_block_till_done()
+    assert LAMP.ieee in manager.lamp_scenes
+
+    hass.states.async_set(
+        ENTITY_ID,
+        STATE_ON,
+        {ATTR_BRIGHTNESS: 200, ATTR_COLOR_MODE: ColorMode.XY, ATTR_XY_COLOR: (0.2, 0.7)},
+    )
+    await hass.async_block_till_done()
+    assert manager.lamp_scenes == {}
+
+
+async def test_lamp_scene_restore_and_pause_play_tracking(
+    hass: HomeAssistant, loaded: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    manager = loaded.runtime_data
+    hass.states.async_set(ENTITY_ID, STATE_ON)
+    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "custom:a")
+
+    # Pausing and resuming updates animating state without false drift invalidation.
+    await manager.async_set_playing(ZONE_ID, playing=False, entity_id=ENTITY_ID)
+    await manager.async_set_playing(ZONE_ID, playing=True, entity_id=ENTITY_ID)
+    freezer.tick(timedelta(seconds=5))
+    hass.states.async_set(
+        ENTITY_ID,
+        STATE_ON,
+        {ATTR_BRIGHTNESS: 200, ATTR_COLOR_MODE: ColorMode.XY, ATTR_XY_COLOR: (0.3, 0.4)},
+    )
+    await hass.async_block_till_done()
+    assert LAMP.ieee in manager.lamp_scenes
+
+    # Reload while lamp is ON restores tracking, then turning off clears it.
+    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
+    await manager.async_save()
+    hass.states.async_set(ENTITY_ID, STATE_ON)
+    assert await hass.config_entries.async_reload(loaded.entry_id)
+    await hass.async_block_till_done()
+    reloaded = loaded.runtime_data
+    assert reloaded.lamp_scenes == {LAMP.ieee: LampScene(ZONE_ID, "relax")}
+    hass.states.async_set(ENTITY_ID, STATE_OFF)
+    await hass.async_block_till_done()
+    assert reloaded.lamp_scenes == {}
+
+    # Reload while lamp is OFF clears the stale non-smart Own Scene on restore.
+    await reloaded.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
+    await reloaded.async_save()
+    hass.states.async_set(ENTITY_ID, STATE_OFF)
+    assert await hass.config_entries.async_reload(loaded.entry_id)
+    await hass.async_block_till_done()
+    assert loaded.runtime_data.lamp_scenes == {}
+
+
+async def test_lamp_24hr_slot_tick_updates_tracking_without_false_clear(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    manager = loaded.runtime_data
+    freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
+    hass.states.async_set(
+        ENTITY_ID,
+        STATE_ON,
+        {
+            ATTR_BRIGHTNESS: 255,
+            ATTR_COLOR_MODE: ColorMode.COLOR_TEMP,
+            ATTR_COLOR_TEMP_KELVIN: color_temperature_mired_to_kelvin(156),
+        },
+    )
+    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "natural_light")
+
+    # 09:59 tick transitions to concentrate (233 mireds) with 60 s transition.
+    fire = datetime(2026, 4, 15, 9, 59, tzinfo=UTC)
+    freezer.move_to(fire)
+    async_fire_time_changed(hass, fire)
+    await hass.async_block_till_done()
+    assert LAMP.ieee in manager.lamp_scenes
+
+    # Past transition + grace: reporting concentrate colour keeps the scene active.
+    freezer.tick(timedelta(seconds=70))
+    hass.states.async_set(
+        ENTITY_ID,
+        STATE_ON,
+        {
+            ATTR_BRIGHTNESS: 255,
+            ATTR_COLOR_MODE: ColorMode.COLOR_TEMP,
+            ATTR_COLOR_TEMP_KELVIN: color_temperature_mired_to_kelvin(233),
+        },
+    )
+    await hass.async_block_till_done()
+    assert LAMP.ieee in manager.lamp_scenes
+
+    # Reporting a far colour clears the 24hr Own Scene and stops its timer.
+    hass.states.async_set(
+        ENTITY_ID,
+        STATE_ON,
+        {
+            ATTR_BRIGHTNESS: 255,
+            ATTR_COLOR_MODE: ColorMode.COLOR_TEMP,
+            ATTR_COLOR_TEMP_KELVIN: color_temperature_mired_to_kelvin(450),
+        },
+    )
+    await hass.async_block_till_done()
+    assert manager.lamp_scenes == {}
+    assert manager._smart_scenes._unsub_lamp_timers == {}
+
+
+async def test_lamp_activation_long_fade_polls_independently(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    transport: FakeTransport,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    manager = loaded.runtime_data
+    zll_one = lamp(1, zll=True)
+    zll_two = lamp(2, zll=True)
+    hass.states.async_set(zll_one.entity_id, STATE_ON)
+    hass.states.async_set(zll_two.entity_id, STATE_ON)
+    with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[zll_one, zll_two]):
+        await manager.async_activate_lamps(ZONE_ID, [zll_one.entity_id], "relax", transition=60.0)
+        await manager.async_activate_lamps(ZONE_ID, [zll_two.entity_id], "relax", transition=60.0)
+
+    assert f"lamp:{zll_one.ieee}" in manager._fade_poller._sessions
+    assert f"lamp:{zll_two.ieee}" in manager._fade_poller._sessions
+    transport.level_reads.clear()
+    freezer.tick(timedelta(seconds=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert set(transport.level_reads) == {zll_one.ieee, zll_two.ieee}
+
+    # Turning off zll_one stops only zll_one's fade session while zll_two keeps polling.
+    hass.states.async_set(zll_one.entity_id, STATE_OFF)
+    await hass.async_block_till_done()
+    assert f"lamp:{zll_one.ieee}" not in manager._fade_poller._sessions
+    assert f"lamp:{zll_two.ieee}" in manager._fade_poller._sessions
+
+
+async def test_drop_stale_lamp_active_keys(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
+    manager = loaded.runtime_data
+    manager._lamp_active_keys[lamp(2).ieee] = ("missing-zone", "relax")
+    manager._lamp_active_keys[lamp(3).ieee] = (ZONE_ID, "nonexistent_scene")
+    manager._lamp_active_keys[LAMP.ieee] = (ZONE_ID, "relax")
+
+    manager._drop_stale_lamp_scenes()
+
+    assert manager._lamp_active_keys == {LAMP.ieee: (ZONE_ID, "relax")}

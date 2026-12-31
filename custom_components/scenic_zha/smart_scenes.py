@@ -715,8 +715,9 @@ class SmartSceneRunner:
                 # a lamp that is off stays off; the next boundary is armed below
                 state = self._hass.states.get(lamp.entity_id) if lamp else None
                 if lamp and (state is None or state.state not in (STATE_OFF, STATE_UNAVAILABLE)):
-                    await manager.async_catchup_lamp_locked(
+                    await manager.async_apply_lamp_smart_slot_locked(
                         zone,
+                        smart_key,
                         slot.current_slot.scene_key,
                         lamp,
                         all_lamps,

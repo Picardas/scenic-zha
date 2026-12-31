@@ -206,12 +206,14 @@ class ActivationOutcome:
     :param static_contents: States of a standard or saved scene, by lamp IEEE.
     :param animating: Entity ids of the lamps that animate a palette or Hue effect.
     :param failed: Entity ids of the lamps whose scene store or effect command failed.
+    :param unreached: Entity ids of the lamps that received no command at all during dispatch.
     """
 
     targets: dict[str, LampTarget] = field(default_factory=dict)
     static_contents: dict[str, StaticSceneContent] = field(default_factory=dict)
     animating: frozenset[str] = frozenset()
     failed: frozenset[str] = frozenset()
+    unreached: frozenset[str] = frozenset()
 
 
 def assign_targets(

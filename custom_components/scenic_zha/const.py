@@ -44,6 +44,8 @@ SIGNAL_ZONE_ACTIVATED: Final = SignalTypeFormat[str, Context | None](
 SIGNAL_ZONE_CLEARED: Final = SignalTypeFormat[Context | None](f"{DOMAIN}_zone_cleared_{{}}")
 # per zone (zone id), with the active smart scene's current slot key, or None when none is active
 SIGNAL_SMART_SCENE_SLOT: Final = SignalTypeFormat[str | None](f"{DOMAIN}_smart_scene_slot_{{}}")
+# per zone (zone id), when its lamp membership or per-lamp active scenes change
+SIGNAL_ZONE_LAMPS_UPDATED: Final = SignalTypeFormat[()](f"{DOMAIN}_zone_lamps_updated_{{}}")
 
 STORAGE_VERSION: Final = 1
 STORAGE_MINOR_VERSION: Final = 2
