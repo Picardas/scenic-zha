@@ -4917,6 +4917,7 @@
       this._presetsByBase = /* @__PURE__ */ new Map();
       this._basesByKey = /* @__PURE__ */ new Map();
       this._selectedEffectBase = null;
+      this._pendingEffect = null;
       this._fxDraft = null;
       this._fxSpeedTouched = false;
       this._sceneTiles = [];
@@ -4995,6 +4996,7 @@
       this._hsCtl.cancel();
       this._ctCtl.cancel();
       this._fxSpeedCtl.cancel();
+      this._clearPendingEffect();
       this._wheelPointer = null;
       this._ctPointer = null;
       this._ctX = null;
@@ -5079,8 +5081,8 @@
         if (!this._closed) this._sync();
       }
     }
-    async _exitEffectIfActive() {
-      if (!this._activeEffect()) return true;
+    async _exitEffectIfActive(force = false) {
+      if (!force && !this._activeEffect()) return true;
       if (!this._clearingEffect) {
         this._clearingEffect = Promise.resolve(
           this.hass.callWS({
@@ -5104,9 +5106,11 @@
     }
     async _sendLightCommand(data) {
       if (this._closed || !this.hass || this._isOffline()) return;
-      this._fxSpeedCtl.cancelThrottle();
+      this._fxSpeedCtl.cancel();
       const seq = ++this._cmdSeq;
-      const ok = await this._exitEffectIfActive();
+      const hadPendingEffect = Boolean(this._pendingEffect?.base);
+      this._clearPendingEffect();
+      const ok = await this._exitEffectIfActive(hadPendingEffect);
       if (!ok || seq !== this._cmdSeq || this._closed || !this.hass) return;
       try {
         await this.hass.callService("light", "turn_on", data, { entity_id: this.entityId });
@@ -5125,11 +5129,53 @@
         }
       );
     }
+    _clearPendingEffect() {
+      clearTimeout(this._pendingEffect?.timer);
+      this._pendingEffect = null;
+    }
+    _effectiveEffect(serverEffect, unavailable = false) {
+      const serverBase = serverEffect || null;
+      if (unavailable) return null;
+      if (this._pendingEffect) {
+        if (serverBase === this._pendingEffect.base) {
+          this._clearPendingEffect();
+        } else {
+          return this._pendingEffect.base;
+        }
+      }
+      return serverBase;
+    }
+    _dispatchEffect(msg, base) {
+      const seq = ++this._cmdSeq;
+      this._clearPendingEffect();
+      this._pendingEffect = { base, seq, timer: null };
+      const req = Promise.resolve(this.hass.callWS(msg)).then(() => {
+        if (this._pendingEffect?.seq !== seq || this._closed) return;
+        const timer = setTimeout(() => {
+          if (this._pendingEffect?.seq !== seq) return;
+          this._pendingEffect = null;
+          if (!this._closed) {
+            this._fxCtlSig = null;
+            this._sync();
+          }
+        }, 1200);
+        timer?.unref?.();
+        this._pendingEffect.timer = timer;
+      });
+      catchToast(req, (err) => {
+        const rolledBack = this._pendingEffect?.seq === seq;
+        if (rolledBack) this._clearPendingEffect();
+        if (isDeliveryError(err)) markLightUnresponsive(this.hass, this.entityId, { report: false });
+        if (rolledBack && !this._closed) {
+          this._fxCtlSig = null;
+          this._sync();
+        }
+      });
+    }
     _sendEffect(draft) {
       if (this._closed || !this.hass || !draft?.base || this._isOffline()) return;
-      ++this._cmdSeq;
       const bri = this._currentBrightnessPct();
-      const msg = {
+      this._dispatchEffect({
         type: `${DOMAIN}/set_lamp_effect`,
         zone_id: this.zid,
         entity_id: this.entityId,
@@ -5137,29 +5183,18 @@
         speed: draft.speed,
         ...bri ? { brightness: bri } : {},
         ...effectColourPayload(draft)
-      };
-      catchToast(
-        this.hass.callWS(msg),
-        (err) => {
-          if (isDeliveryError(err)) markLightUnresponsive(this.hass, this.entityId, { report: false });
-        }
-      );
+      }, draft.base);
     }
     _stopEffect() {
       if (this._closed || !this.hass || this._isOffline()) return;
-      ++this._cmdSeq;
-      this._fxSpeedCtl.cancelThrottle();
-      catchToast(
-        this.hass.callWS({
-          type: `${DOMAIN}/set_lamp_effect`,
-          zone_id: this.zid,
-          entity_id: this.entityId,
-          base: null
-        }),
-        (err) => {
-          if (isDeliveryError(err)) markLightUnresponsive(this.hass, this.entityId, { report: false });
-        }
-      );
+      this._fxSpeedCtl.cancel();
+      this._dispatchEffect({
+        type: `${DOMAIN}/set_lamp_effect`,
+        zone_id: this.zid,
+        entity_id: this.entityId,
+        base: null
+      }, null);
+      this._sync();
     }
     _effectPresets(base) {
       return filterEffectPresets(this._presetsByBase.get(base), base, Boolean(this._caps?.hasColor));
@@ -5452,7 +5487,8 @@
       const unavailable = stUnavailable || unresponsive;
       const actualOn = st?.state === "on";
       const shownOn = !unavailable && (actualOn || this._briCtl.dragging || this._wheelPointer != null || this._ctPointer != null || this._ctCtl.dragging);
-      const activeEffect = shownOn ? this._activeEffect() : null;
+      const serverEffect = shownOn ? this._activeEffect() : null;
+      const activeEffect = this._effectiveEffect(serverEffect, unavailable);
       const rgb = this._liveRgb(st, shownOn);
       const {
         root,
@@ -5623,14 +5659,14 @@
         }
       }
       if (this._tab === "effects") {
-        this._syncEffects(caps, activeEffect, unavailable, fxGrid, fxCtl);
+        this._syncEffects(caps, serverEffect, unavailable, fxGrid, fxCtl);
       }
       if (this._tab === "scenes") {
         this._syncScenes(zoneScenes, unavailable, scenesGrid);
       }
     }
     _syncEffects(caps, activeEffect, unavailable, fxGrid, fxCtl) {
-      const activeBase = activeEffect || null;
+      const activeBase = this._effectiveEffect(activeEffect, unavailable);
       if (activeBase && !this._fxSpeedCtl.dragging && (!this._fxDraft || this._fxDraft.base !== activeBase)) {
         this._selectedEffectBase = activeBase;
         this._fxSpeedTouched = false;
@@ -5651,13 +5687,14 @@
           btn.dataset.base = base;
           btn.addEventListener("click", () => {
             if (this._isOffline()) return;
+            this._fxSpeedCtl.cancel();
             this._selectedEffectBase = base;
             this._fxSpeedTouched = false;
             const presets2 = this._effectPresets(base);
             this._fxDraft = this._draftFromPreset(base, presets2[0] || this._basesByKey.get(base));
             this._fxCtlSig = null;
-            this._sync();
             this._sendEffect(this._fxDraft);
+            this._sync();
           });
           return btn;
         });
@@ -5692,10 +5729,11 @@
             p.chip_name || p.name || "Default",
             () => {
               if (this._isOffline()) return;
+              this._fxSpeedCtl.cancel();
               this._fxDraft = this._draftFromPreset(chosenBase, p);
               this._fxCtlSig = null;
-              this._sync();
               this._sendEffect(this._fxDraft);
+              this._sync();
             },
             { pressed: isEffectPresetActive(p, draft, { hasColor: Boolean(this._caps?.hasColor), base: draft?.base }) }
           );
