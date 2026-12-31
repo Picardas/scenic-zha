@@ -749,6 +749,76 @@ test("Hue 12-step dynamic speed helpers and off-step preservation in SceneEditor
   }
 });
 
+test("SceneEditor renders 12-step dynamic Speed ticks/readout, continuous effect Speed readout, and syncs stop brightness fill", async () => {
+  await withDomMocks(async () => {
+    const dynScene = {
+      key: "festive_fun", source: "builtin", kind: "palette", name: "Festive fun",
+      rgb_colors: [[63, 79, 255], [255, 94, 71]], brightness: [35, 80], speed: T.DEFAULT_SPEED,
+    };
+    const dynEd = renderEditor(new T.SceneEditor({}, { zone_id: "9" }, dynScene, null, null, { mode: "add" }));
+    let dynPreviews = 0;
+    dynEd.queuePreview = () => { dynPreviews++; };
+    let dynSaved = null;
+    dynEd.send = (msg) => (dynSaved = msg);
+
+    const speedWrap = findAll(dynEd.body, (n) => n.className === "rng stepped")[0];
+    check(Boolean(speedWrap), "dynamic Speed uses stepped slider wrapper");
+    const ticks = findAll(speedWrap, (n) => n.className === "rng-tick");
+    equal(ticks.map((t) => t.getAttribute("data-step")), ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"], "renders 12 step ticks");
+    equal(ticks.map((t) => t.getAttribute("data-passed")), ["true", "true", "true", "true", "true", "true", "true", "false", "false", "false", "false", "false"], "initial passed ticks for step 8");
+    equal(ticks.map((t) => t.getAttribute("data-current")), ["false", "false", "false", "false", "false", "false", "false", "true", "false", "false", "false", "false"], "initial current tick for step 8");
+    check(Math.abs(Number(speedWrap.style.getPropertyValue("--frac")) - 7 / 11) < 1e-6, "initial dynamic Speed --frac");
+    const speedRow = findAll(dynEd.body, (n) => n.localName === "label" && n.children.includes(speedWrap))[0];
+    const speedReadout = findAll(speedRow, (n) => n.className === "val-lbl")[0];
+    equal(speedReadout.textContent, "8 / 12", "initial dynamic Speed readout");
+
+    const speedInput = findAll(speedWrap, (n) => n.type === "range" && n.ariaLabel === "Speed")[0];
+    speedInput.oninput({ target: { value: "10" } });
+    equal(speedReadout.textContent, "10 / 12", "updated dynamic Speed readout");
+    equal(ticks[8].getAttribute("data-passed"), "true", "step 9 marked passed");
+    equal(ticks[9].getAttribute("data-current"), "true", "step 10 marked current");
+    equal(ticks[7].getAttribute("data-current"), "false", "step 8 no longer current");
+    check(Math.abs(Number(speedWrap.style.getPropertyValue("--frac")) - 9 / 11) < 1e-6, "updated dynamic Speed --frac");
+    equal(dynPreviews, 0, "dynamic Speed change never queues preview");
+    dynEd.save();
+    equal(dynSaved.speed, T.DYNAMIC_SPEED_STEPS[9], "saves exact Hue step 10 speed");
+
+    const stopWraps = findAll(dynEd.body, (n) => n.className === "stop-wrap");
+    const briInput = findAll(dynEd.body, (n) => n.type === "range" && n.ariaLabel === "Brightness of colour 1")[0];
+    const briWrap = findAll(dynEd.body, (n) => n.className === "rng" && n.children.includes(briInput))[0];
+    const briRow = findAll(dynEd.body, (n) => n.localName === "label" && n.children.includes(briWrap))[0];
+    const briReadout = findAll(briRow, (n) => n.className === "val-lbl")[0];
+    check(Math.abs(Number(briWrap.style.getPropertyValue("--frac")) - 34 / 99) < 1e-6, "initial stop 1 brightness --frac");
+    stopWraps[1].dispatchEvent({ type: "click" });
+    equal([briInput.value, briReadout.textContent], [80, "80%"], "switching to stop 2 updates brightness value and readout");
+    check(Math.abs(Number(briWrap.style.getPropertyValue("--frac")) - 79 / 99) < 1e-6, "switching to stop 2 updates brightness --frac");
+
+    const fxCases = [
+      [{ key: "glisten", kind: "effect", source: "builtin", base: "glisten", preset: 1, chip_name: "Default", name: "Glisten", brightness: [100], speed: 0.5, default_speed: 0.5, min_speed: 0, max_speed: 1 }, "50%", 73],
+      [{ key: "underwater", kind: "effect", source: "builtin", base: "underwater", preset: 1, chip_name: "Blue", name: "Underwater", rgb_colors: [[0, 120, 255]], brightness: [100], speed: 0.5, default_speed: 0.5, min_speed: 0.1984, max_speed: 0.5 }, "100%", 40],
+    ];
+    for (const [fxScene, expectedInitial, nextPct] of fxCases) {
+      const fxEd = new T.SceneEditor({}, { zone_id: "fx" }, { ...fxScene, presets: [fxScene] }, null, null, { mode: "add", library: [fxScene] });
+      Object.assign(fxEd, { hasColor: true, hasCt: true, ctMin: 2000, ctMax: 6500, hasLights: true });
+      fxEd._initEffect();
+      renderEditor(fxEd);
+      let fxPreviews = 0;
+      fxEd.queuePreview = () => { fxPreviews++; };
+
+      equal(findAll(fxEd.body, (n) => n.className === "rng-tick").length, 0, `${fxScene.key} effect Speed has no ticks`);
+      const fxInput = findAll(fxEd.body, (n) => n.type === "range" && n.ariaLabel === "Speed")[0];
+      const fxWrap = findAll(fxEd.body, (n) => n.className === "rng" && n.children.includes(fxInput))[0];
+      const fxRow = findAll(fxEd.body, (n) => n.localName === "label" && n.children.includes(fxWrap))[0];
+      const fxReadout = findAll(fxRow, (n) => n.className === "val-lbl")[0];
+      equal(fxReadout.textContent, expectedInitial, `${fxScene.key} initial effect Speed readout`);
+      fxInput.oninput({ target: { value: String(nextPct) } });
+      const expectedSpeed = T.sliderPctToSpeed(nextPct, fxEd.range());
+      equal([fxReadout.textContent, fxEd.f.speed, fxPreviews], [`${nextPct}%`, expectedSpeed, 1], `${fxScene.key} effect Speed update`);
+      check(Math.abs(Number(fxWrap.style.getPropertyValue("--frac")) - nextPct / 100) < 1e-6, `${fxScene.key} effect Speed --frac`);
+    }
+  });
+});
+
 test("groupLibraryScenes, subCategoriesForSplit, matchesSubCategory, and multi-category search", () => {
   const paletteCats = ["Cozy", "Relax", "Unused"];
   const effectCats = [
