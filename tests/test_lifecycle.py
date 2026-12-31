@@ -12,21 +12,14 @@ from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 import pytest
-from pytest_homeassistant.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-)
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.scenic_zha.builtin import HUE_EFFECTS
 from custom_components.scenic_zha.const import DOMAIN, SIGNAL_ZONE_ACTIVATED
 from custom_components.scenic_zha.dispatcher import gather_per_lamp
 from custom_components.scenic_zha.engine import TransportError
 from custom_components.scenic_zha.library import OfferedScene
-from custom_components.scenic_zha.manager import (
-    SAVE_DELAY,
-    STORE_KEY_ZONES,
-    ScenicZhaManager,
-)
+from custom_components.scenic_zha.manager import SAVE_DELAY, STORE_KEY_ZONES
 from custom_components.scenic_zha.models import (
     CapturedScene,
     EffectScene,
@@ -43,6 +36,7 @@ from .common import (
     capture_signal,
     gated_group_command,
     lamp,
+    open_manager,
     palette,
     set_palettes,
     stored_data,
@@ -57,36 +51,37 @@ async def test_zone_records_are_stored_without_defaults(
         # a zone that was deleted keeps no record
         {"palettes": [], STORE_KEY_ZONES: {"9999": {"active_key": "relax"}}}
     )
-    manager = await ScenicZhaManager.async_load(hass, entry)
-    await manager.async_restore()
-    set_palettes(manager, [palette()])
-    await manager.async_save()
-    # a zone that shows nothing known stores nothing
-    assert STORE_KEY_ZONES not in hass_storage[DOMAIN]["data"]
-    assert manager.zone_record("9999").is_default()
+    async with open_manager(hass, entry, palettes=[palette()], restore=True) as manager:
+        await manager.async_save()
+        # a zone that shows nothing known stores nothing
+        assert STORE_KEY_ZONES not in hass_storage[DOMAIN]["data"]
+        assert manager.zone_record("9999").is_default()
 
-    await manager.async_activate(ZONE_ID, "custom:a", brightness=200)
-    await manager.async_save()
-    assert hass_storage[DOMAIN]["minor_version"] == 2
-    stored = hass_storage[DOMAIN]["data"][STORE_KEY_ZONES]
-    assert list(stored) == [ZONE_ID]
-    assert stored[ZONE_ID] == {
-        "active_key": "custom:a",
-        "active_kind": "palette",
-        "dynamic": True,
-        "brightness": 200,
-        "updated_at": stored[ZONE_ID]["updated_at"],
-    }
+        await manager.async_activate(ZONE_ID, "custom:a", brightness=200)
+        await manager.async_save()
+        assert hass_storage[DOMAIN]["minor_version"] == 2
+        stored = hass_storage[DOMAIN]["data"][STORE_KEY_ZONES]
+        assert list(stored) == [ZONE_ID]
+        assert stored[ZONE_ID] == {
+            "active_key": "custom:a",
+            "active_kind": "palette",
+            "dynamic": True,
+            "brightness": 200,
+            "updated_at": stored[ZONE_ID]["updated_at"],
+        }
 
-    reloaded = await ScenicZhaManager.async_load(hass, entry)
-    assert reloaded.zone_record(ZONE_ID) == manager.zone_record(ZONE_ID)
+        async with open_manager(hass, entry) as reloaded:
+            assert reloaded.zone_record(ZONE_ID) == manager.zone_record(ZONE_ID)
 
-    # a cleared zone keeps only its scene as the previous one
-    manager.async_clear_zone(ZONE_ID)
-    await manager.async_save()
-    assert hass_storage[DOMAIN]["data"][STORE_KEY_ZONES] == {
-        ZONE_ID: {"previous_key": "custom:a", "updated_at": manager.zone_record(ZONE_ID).updated_at}
-    }
+        # a cleared zone keeps only its scene as the previous one
+        manager.async_clear_zone(ZONE_ID)
+        await manager.async_save()
+        assert hass_storage[DOMAIN]["data"][STORE_KEY_ZONES] == {
+            ZONE_ID: {
+                "previous_key": "custom:a",
+                "updated_at": manager.zone_record(ZONE_ID).updated_at,
+            }
+        }
 
 
 @pytest.mark.usefixtures("zha", "group_device")
@@ -112,63 +107,61 @@ async def test_restore_clears_a_scene_that_no_longer_exists(
 
 
 @pytest.mark.usefixtures("zha")
-async def test_owned_start_records_the_owner_without_signal(
+async def test_owned_start_records_the_owner_and_rejects_unknown_key(
     hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    manager = await ScenicZhaManager.async_load(hass, entry)
-    set_palettes(manager, [palette()])
-    signals = capture_signal(hass, SIGNAL_ZONE_ACTIVATED.format(ZONE_ID))
-    transport.answers[lamp(2).ieee] = [None]
+    async with open_manager(hass, entry, palettes=[palette()]) as manager:
+        with pytest.raises(KeyError):
+            await manager.async_activate(ZONE_ID, "custom:gone")
+        assert not transport.sent
+        assert manager._tracker._in_flight == {}
+        assert manager.zone_record(ZONE_ID).is_default()
 
-    async with manager._locks[ZONE_ID]:
-        outcome = await manager.async_activate_locked(
-            ZONE_ID,
-            "custom:a",
-            owner_key="natural_light",
-            owner_kind=SceneKind.SMART,
-            emit_activated=False,
-        )
+        signals = capture_signal(hass, SIGNAL_ZONE_ACTIVATED.format(ZONE_ID))
+        transport.answers[lamp(2).ieee] = [None]
 
-    assert signals == []
-    # the dynamic lamp that could not store the scene does not animate
-    assert outcome.animating == {lamp(1).entity_id}
-    assert outcome.failed == {lamp(2).entity_id}
-    assert set(outcome.targets) == {lamp(n).ieee for n in range(1, 5)}
-    record = manager.zone_record(ZONE_ID)
-    assert record.active_key == "natural_light"
-    assert record.active_kind is SceneKind.SMART
-    assert record.smart_slot_scene == "custom:a"
-    assert record.dynamic is True
+        async with manager._locks[ZONE_ID]:
+            outcome = await manager.async_activate_locked(
+                ZONE_ID,
+                "custom:a",
+                owner_key="natural_light",
+                owner_kind=SceneKind.SMART,
+                emit_activated=False,
+            )
 
-    # a plain start signals its own key, with a context even when none was given
-    await manager.async_activate(ZONE_ID, "custom:a")
-    assert [key for key, _ in signals] == ["custom:a"]
-    assert signals[0][1] is not None
-    assert manager.zone_record(ZONE_ID).smart_slot_scene is None
+        assert signals == []
+        # the dynamic lamp that could not store the scene does not animate
+        assert outcome.animating == {lamp(1).entity_id}
+        assert outcome.failed == {lamp(2).entity_id}
+        assert set(outcome.targets) == {lamp(n).ieee for n in range(1, 5)}
+        record = manager.zone_record(ZONE_ID)
+        assert record.active_key == "natural_light"
+        assert record.active_kind is SceneKind.SMART
+        assert record.smart_slot_scene == "custom:a"
+        assert record.dynamic is True
+
+        # a plain start signals its own key, with a context even when none was given
+        await manager.async_activate(ZONE_ID, "custom:a")
+        assert [key for key, _ in signals] == ["custom:a"]
+        assert signals[0][1] is not None
+        assert manager.zone_record(ZONE_ID).smart_slot_scene is None
 
 
 @pytest.mark.usefixtures("zha")
 async def test_failed_activation_leaves_zone_untouched(
     hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
 ) -> None:
-    manager = await ScenicZhaManager.async_load(hass, entry)
-    with pytest.raises(KeyError):
-        await manager.async_activate(ZONE_ID, "custom:gone")
-    assert not transport.sent
-    assert manager._tracker._in_flight == {}
-    assert manager.zone_record(ZONE_ID).is_default()
+    async with open_manager(hass, entry, palettes=[palette("custom:a"), palette("custom:b")]) as m:
+        await m.async_activate(ZONE_ID, "custom:a")
+        before_record = m.zone_record(ZONE_ID).to_dict()
+        signals = capture_signal(hass, SIGNAL_ZONE_ACTIVATED.format(ZONE_ID))
 
-    set_palettes(manager, [palette("custom:a"), palette("custom:b")])
-    await manager.async_activate(ZONE_ID, "custom:a")
-    before_record = manager.zone_record(ZONE_ID).to_dict()
-    signals = capture_signal(hass, SIGNAL_ZONE_ACTIVATED.format(ZONE_ID))
-
-    # dispatch TransportError emits no activated signal and keeps the zone record untouched
-    transport.async_start_dynamic = AsyncMock(side_effect=TransportError("down"))  # type: ignore[method-assign]
-    with pytest.raises(HomeAssistantError):
-        await manager.async_activate(ZONE_ID, "custom:b")
-    assert signals == []
-    assert manager.zone_record(ZONE_ID).to_dict() == before_record
+        # dispatch TransportError emits no activated signal and keeps the zone record untouched
+        transport.async_start_dynamic = AsyncMock(side_effect=TransportError("down"))  # type: ignore[method-assign]
+        with pytest.raises(HomeAssistantError):
+            await m.async_activate(ZONE_ID, "custom:b")
+        assert signals == []
+        assert m.zone_record(ZONE_ID).to_dict() == before_record
 
 
 async def test_zone_scenes_are_ordered_with_unique_labels(
@@ -214,9 +207,7 @@ async def test_reload_during_a_start_leaves_no_manager_running(
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
     entry = make_entry(smart_scenes=["natural_light"])
-    with (
-        patch(f"{INTEGRATION}.manager.SHUTDOWN_DRAIN", 10 if drained else 0),
-    ):
+    with patch(f"{INTEGRATION}.manager.SHUTDOWN_DRAIN", 10 if drained else 0):
         assert await hass.config_entries.async_setup(entry.entry_id)
         old = entry.runtime_data
         async with gated_group_command(transport) as (entered, gate):
@@ -261,77 +252,76 @@ async def test_gather_per_lamp_propagates_cancelled_error() -> None:
         await gather_per_lamp([lamp(1)], [_cancel()], "failed %s: %s")
 
 
+@pytest.mark.usefixtures("zha")
 async def test_activate_lamps_handles_palette_deleted_mid_send(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
+    hass: HomeAssistant, entry: MockConfigEntry
 ) -> None:
     """Deleting a custom palette while unicast send awaits does not crash with KeyError."""
-    manager = loaded.runtime_data
     custom = palette("custom:gone")
-    set_palettes(manager, [custom])
-    manager.zones[ZONE_ID].palettes = [*manager.zones[ZONE_ID].palettes, custom.palette_id]
-    hass.states.async_set(lamp(1).entity_id, "on")
-    real_send = manager._lamp_controller._async_send_lamps_scene
+    async with open_manager(hass, entry, palettes=[palette("custom:a"), custom]) as manager:
+        manager.zones[ZONE_ID].palettes = [*manager.zones[ZONE_ID].palettes, custom.palette_id]
+        hass.states.async_set(lamp(1).entity_id, "on")
+        real_send = manager._lamp_controller._async_send_lamps_scene
 
-    async def _delete_during_send(*args: object, **kwargs: object) -> object:
-        result = await real_send(*args, **kwargs)  # type: ignore[arg-type]
-        manager.editor.async_delete_custom_palette(custom.palette_id)
-        return result
+        async def _delete_during_send(*args: object, **kwargs: object) -> object:
+            result = await real_send(*args, **kwargs)  # type: ignore[arg-type]
+            manager.editor.async_delete_custom_palette(custom.palette_id)
+            return result
 
-    with patch.object(
-        manager._lamp_controller, "_async_send_lamps_scene", side_effect=_delete_during_send
-    ):
-        await manager.lamp_controller.async_activate_lamps(
-            ZONE_ID, [lamp(1).entity_id], custom.palette_id
-        )
-    assert custom.palette_id not in manager.palettes
-    assert lamp(1).ieee not in manager._lamp_scenes
+        with patch.object(
+            manager._lamp_controller, "_async_send_lamps_scene", side_effect=_delete_during_send
+        ):
+            await manager.lamp_controller.async_activate_lamps(
+                ZONE_ID, [lamp(1).entity_id], custom.palette_id
+            )
+        assert custom.palette_id not in manager.palettes
+        assert lamp(1).ieee not in manager._lamp_scenes
 
 
+@pytest.mark.usefixtures("zha")
 async def test_refresh_active_effects_refreshes_distinct_inner_override_and_empty_set(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
+    hass: HomeAssistant, entry: MockConfigEntry
 ) -> None:
     """Inner zone with a distinct override refreshes after outer zone, and empty sets run."""
-    manager = loaded.runtime_data
-    outer = manager.zones[ZONE_ID]
-    inner_zone = ZoneConfig(
-        group_id=None,
-        entity_id="light.inner_room",
-        ieee=lamp(1).ieee,
-        effects=["candle"],
-    )
-    inner_id = inner_zone.zone_id
-    manager.zones[inner_id] = inner_zone
-    outer_effect = EffectScene(
-        key="candle", base="candle", name="Candle", source=PaletteSource.BUILTIN, brightness=60
-    )
-    inner_effect = EffectScene(
-        key="candle", base="candle", name="Candle", source=PaletteSource.BUILTIN, brightness=95
-    )
-    applied: list[str] = []
-
-    async def _record_apply(zone: ZoneConfig, *_args: object, **_kwargs: object) -> None:
-        applied.append(zone.zone_id)
-
-    assert "candle" in HUE_EFFECTS
-    with patch.object(
-        manager._editor, "_async_apply_updated_effect_locked", side_effect=_record_apply
-    ):
-        await manager._editor._async_refresh_active_effects(
-            {
-                outer.zone_id: {lamp(1).ieee, lamp(2).ieee},
-                inner_id: {lamp(1).ieee},
-            },
-            lambda z: inner_effect if z.zone_id == inner_id else outer_effect,
-            lambda _zid: None,
+    async with open_manager(hass, entry) as manager:
+        outer = manager.zones[ZONE_ID]
+        inner_zone = ZoneConfig(
+            group_id=None,
+            entity_id="light.inner_room",
+            ieee=lamp(1).ieee,
+            effects=["candle"],
         )
-        assert applied == [outer.zone_id, inner_id]
-
-        applied.clear()
-        await manager._editor._async_refresh_active_effects(
-            {outer.zone_id: {lamp(1).ieee}, inner_id: set()},
-            lambda _z: outer_effect,
-            lambda _zid: None,
+        inner_id = inner_zone.zone_id
+        manager.zones[inner_id] = inner_zone
+        outer_effect = EffectScene(
+            key="candle", base="candle", name="Candle", source=PaletteSource.BUILTIN, brightness=60
         )
-        assert applied == [outer.zone_id, inner_id]
+        inner_effect = EffectScene(
+            key="candle", base="candle", name="Candle", source=PaletteSource.BUILTIN, brightness=95
+        )
+        applied: list[str] = []
+
+        async def _record_apply(zone: ZoneConfig, *_args: object, **_kwargs: object) -> None:
+            applied.append(zone.zone_id)
+
+        assert "candle" in HUE_EFFECTS
+        with patch.object(
+            manager._editor, "_async_apply_updated_effect_locked", side_effect=_record_apply
+        ):
+            await manager._editor._async_refresh_active_effects(
+                {
+                    outer.zone_id: {lamp(1).ieee, lamp(2).ieee},
+                    inner_id: {lamp(1).ieee},
+                },
+                lambda z: inner_effect if z.zone_id == inner_id else outer_effect,
+                lambda _zid: None,
+            )
+            assert applied == [outer.zone_id, inner_id]
+
+            applied.clear()
+            await manager._editor._async_refresh_active_effects(
+                {outer.zone_id: {lamp(1).ieee}, inner_id: set()},
+                lambda _z: outer_effect,
+                lambda _zid: None,
+            )
+            assert applied == [outer.zone_id, inner_id]

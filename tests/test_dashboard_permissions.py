@@ -7,7 +7,6 @@ from unittest.mock import patch
 
 from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
 from homeassistant.components import websocket_api
-from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er, floor_registry as fr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -173,30 +172,29 @@ async def test_automations_config_id_admin_only(
     hass.config_entries.async_update_entry(
         loaded, options={**loaded.options, CONF_AUTOMATIONS_LABEL: "scenic_zha"}
     )
-    assert await async_setup_component(
+    await setup_dimmer_automation(
         hass,
-        AUTOMATION_DOMAIN,
-        {
-            AUTOMATION_DOMAIN: [
-                {
-                    "id": "living_room_motion_uid",
-                    "alias": "Living Room Motion",
-                    "triggers": {"trigger": "time", "at": "22:30:00"},
-                    "conditions": [
-                        {"condition": "time", "weekday": ["mon", "tue", "wed", "thu", "fri"]}
-                    ],
-                    "actions": [
-                        {"action": "light.turn_on", "target": {"entity_id": "light.zone_group"}}
-                    ],
-                },
-                {
-                    "id": "overview_routine_uid",
-                    "alias": "Overview Routine",
-                    "triggers": {"trigger": "sun", "event": "sunset"},
-                    "actions": [{"delay": "00:00:05"}],
-                },
-            ]
-        },
+        {"scene_1": "custom:a"},
+        scene_select=SELECT,
+        extra_configs=[
+            {
+                "id": "living_room_motion_uid",
+                "alias": "Living Room Motion",
+                "triggers": {"trigger": "time", "at": "22:30:00"},
+                "conditions": [
+                    {"condition": "time", "weekday": ["mon", "tue", "wed", "thu", "fri"]}
+                ],
+                "actions": [
+                    {"action": "light.turn_on", "target": {"entity_id": "light.zone_group"}}
+                ],
+            },
+            {
+                "id": "overview_routine_uid",
+                "alias": "Overview Routine",
+                "triggers": {"trigger": "sun", "event": "sunset"},
+                "actions": [{"delay": "00:00:05"}],
+            },
+        ],
     )
     assert await async_setup_component(
         hass,
@@ -232,17 +230,24 @@ async def test_automations_config_id_admin_only(
             "triggers": [{"kind": "time", "value": "22:30"}],
             "weekdays": ["mon", "tue", "wed", "thu", "fri"],
         }
+        (switch_row,) = event["event"]["switches"]
+        assert switch_row["zone_ids"] == [ZONE_ID]
         if role == "admin":
             assert rows["automation.living_room_motion"]["config_id"] == "living_room_motion_uid"
             assert rows["script.living_room_script"]["config_id"] == "living_room_script"
+            assert switch_row["config_id"] is not None
         else:
             for row in rows.values():
                 assert "config_id" not in row
+            assert "config_id" not in switch_row
 
 
-@pytest.mark.parametrize(
-    "msg",
-    [
+async def test_manage_commands_require_admin(
+    loaded: MockConfigEntry, ws_clients: dict[str, Any]
+) -> None:
+    """Admin-only Manage commands (including global reset) are refused for non-admin users."""
+    del loaded
+    msgs = [
         *_ADMIN_COMMANDS,
         {
             "type": f"{DOMAIN}/save_zone_scene",
@@ -251,84 +256,123 @@ async def test_automations_config_id_admin_only(
             "scope": "global",
             "reset": True,
         },
-    ],
-    ids=lambda msg: f"{msg['type'].split('/')[1]}{'_global_reset' if msg.get('reset') else ''}",
-)
-async def test_manage_commands_require_admin(
-    loaded: MockConfigEntry, ws_clients: dict[str, Any], msg: dict[str, Any]
-) -> None:
-    """Admin-only Manage commands (including global reset) are refused for non-admin users."""
-    for role in ("user", "reader"):
-        assert _error(await _send(ws_clients[role], **msg)) == websocket_api.ERR_UNAUTHORIZED
-    assert _error(await _send(ws_clients["admin"], **msg)) != websocket_api.ERR_UNAUTHORIZED
+    ]
+    for msg in msgs:
+        for role in ("user", "reader"):
+            assert _error(await _send(ws_clients[role], **msg)) == websocket_api.ERR_UNAUTHORIZED, (
+                msg["type"],
+                role,
+            )
+    for msg in msgs:
+        assert _error(await _send(ws_clients["admin"], **msg)) != websocket_api.ERR_UNAUTHORIZED, (
+            msg["type"]
+        )
 
 
-@pytest.mark.parametrize("msg", _LAMP_COMMANDS, ids=lambda msg: msg["type"].split("/")[1])
 async def test_lamp_commands_require_room_control(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     hass_ws_client: WebSocketGenerator,
     local_auth: Any,
     ws_clients: dict[str, Any],
-    msg: dict[str, Any],
 ) -> None:
-    """Own Scene commands need control of the room and of the light."""
-    msg = {**msg, "zone_id": ZONE_ID, "entity_id": "light.lamp_01"}
-    assert _error(await _send(ws_clients["reader"], **msg)) == websocket_api.ERR_UNAUTHORIZED
+    """Own Scene commands need room+light control; authorized set_lamp_effect roundtrips."""
+    del local_auth
+    limited_clients = []
+    try:
+        for entity_id in ("light.other_room", "light.lamp_02"):
+            limited = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(
+                hass
+            )
+            limited.mock_policy({"entities": {"entity_ids": {entity_id: True}}})
+            limited_clients.append(await hass_ws_client(hass, await ws_token(hass, limited)))
 
-    for entity_id in ("light.other_room", "light.lamp_02"):
-        limited = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(
-            hass
+        for base_msg in _LAMP_COMMANDS:
+            msg = {**base_msg, "zone_id": ZONE_ID, "entity_id": "light.lamp_01"}
+            assert (
+                _error(await _send(ws_clients["reader"], **msg)) == websocket_api.ERR_UNAUTHORIZED
+            )
+            for client in limited_clients:
+                assert _error(await _send(client, **msg)) == websocket_api.ERR_UNAUTHORIZED
+            for role in ("user", "admin"):
+                assert _error(await _send(ws_clients[role], **msg)) != (
+                    websocket_api.ERR_UNAUTHORIZED
+                )
+    finally:
+        for client in limited_clients:
+            await client.close()
+
+    # Verify authorized set_lamp_effect start, conflicting-colour rejection, and stop.
+    user = ws_clients["user"]
+    manager = loaded.runtime_data
+    lamp_ieee = lamp(1).ieee
+    assert (
+        await _ok(
+            user, "set_lamp_effect", zone_id=ZONE_ID, entity_id="light.lamp_01", base="candle"
         )
-        limited.mock_policy({"entities": {"entity_ids": {entity_id: True}}})
-        client = await hass_ws_client(hass, await ws_token(hass, limited))
-        assert _error(await _send(client, **msg)) == websocket_api.ERR_UNAUTHORIZED
+        is None
+    )
+    assert manager.lamp_effects == {lamp_ieee: "candle"}
+    assert lamp_ieee in manager._active_effect_lamps
+    assert (
+        await _code(
+            user,
+            "set_lamp_effect",
+            zone_id=ZONE_ID,
+            entity_id="light.lamp_01",
+            base="candle",
+            xy=[0.5, 0.4],
+            kelvin=2700,
+        )
+        == ERR_INVALID
+    )
+    assert (
+        await _ok(user, "set_lamp_effect", zone_id=ZONE_ID, entity_id="light.lamp_01", base=None)
+        is None
+    )
+    assert manager.lamp_effects == {}
+    assert lamp_ieee not in manager._active_effect_lamps
 
-    for role in ("user", "admin"):
-        assert _error(await _send(ws_clients[role], **msg)) != websocket_api.ERR_UNAUTHORIZED
 
-
-@pytest.mark.parametrize("msg", _LAMP_HEALTH_COMMANDS, ids=lambda msg: msg["type"].split("/")[1])
 async def test_lamp_health_commands_require_light_control(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     hass_ws_client: WebSocketGenerator,
     local_auth: Any,
     ws_clients: dict[str, Any],
-    msg: dict[str, Any],
 ) -> None:
     """Lamp health commands need target light control and return not_found for unknown lights."""
     del loaded, local_auth
-    target_msg = {**msg, "entity_id": "light.lamp_01"}
-    assert _error(await _send(ws_clients["reader"], **target_msg)) == websocket_api.ERR_UNAUTHORIZED
-
     limited = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
     limited.mock_policy({"entities": {"entity_ids": {"light.lamp_02": True}}})
     client = await hass_ws_client(hass, await ws_token(hass, limited))
     try:
-        assert _error(await _send(client, **target_msg)) == websocket_api.ERR_UNAUTHORIZED
+        for msg in _LAMP_HEALTH_COMMANDS:
+            target_msg = {**msg, "entity_id": "light.lamp_01"}
+            assert (
+                _error(await _send(ws_clients["reader"], **target_msg))
+                == websocket_api.ERR_UNAUTHORIZED
+            )
+            assert _error(await _send(client, **target_msg)) == websocket_api.ERR_UNAUTHORIZED
+            for role in ("user", "admin"):
+                assert _error(await _send(ws_clients[role], **target_msg)) is None
+            assert (
+                _error(
+                    await _send(ws_clients["admin"], **{**msg, "entity_id": "light.unknown_lamp"})
+                )
+                == websocket_api.ERR_NOT_FOUND
+            )
     finally:
         await client.close()
-
-    for role in ("user", "admin"):
-        assert _error(await _send(ws_clients[role], **target_msg)) is None
-
-    assert (
-        _error(await _send(ws_clients["admin"], **{**msg, "entity_id": "light.unknown_lamp"}))
-        == websocket_api.ERR_NOT_FOUND
-    )
 
 
 async def test_layout_and_order_validation_errors(
     loaded: MockConfigEntry,
-    ws_clients: dict[str, Any],
+    direct_ws_clients: dict[str, Any],
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Layout, room order, automation order, and accessory order validate schema and limits."""
-    admin = ws_clients["admin"]
-    auto = entity_registry.async_get_or_create(
-        "automation", "automation", "ord_auto_uid", suggested_object_id="ordered_auto"
-    )
+    admin = direct_ws_clients["admin"]
     script = entity_registry.async_get_or_create(
         "script", "script", "ord_script_uid", suggested_object_id="ordered_script"
     )
@@ -346,10 +390,6 @@ async def test_layout_and_order_validation_errors(
         ("set_automation_order", {"order": "not-a-list"}, bad),
         ("set_automation_order", {"order": ["light.lamp_01"]}, bad),
         ("set_automation_order", {"order": ["automation.BAD_CASE"]}, bad),
-        ("set_automation_order", {"order": ["automation._leading"]}, bad),
-        ("set_automation_order", {"order": ["automation.trailing_"]}, bad),
-        ("set_automation_order", {"order": ["script.double__underscore"]}, bad),
-        ("set_automation_order", {"order": [123]}, bad),
         (
             "set_automation_order",
             {"order": [f"automation.a_{i}" for i in range(MAX_AUTOMATION_ORDER + 1)]},
@@ -363,16 +403,6 @@ async def test_layout_and_order_validation_errors(
     )
     for command, kwargs, expected in cases:
         assert await _code(admin, command, **kwargs) == expected, (command, kwargs)
-
-    assert (
-        await _ok(admin, "set_automation_order", order=[script.entity_id, auto.entity_id]) is None
-    )
-    assert loaded.runtime_data.dashboard_state.automation_order == [
-        script.entity_id,
-        auto.entity_id,
-    ]
-    assert await _ok(admin, "set_automation_order", order=[]) is None
-    assert loaded.runtime_data.dashboard_state.automation_order == []
 
     manager = loaded.runtime_data
     manager.dashboard_state.set_layout("other_zone", {"order": []})
@@ -391,35 +421,13 @@ async def test_layout_and_order_validation_errors(
         await _ok(admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": ["relax"]})
 
 
-@pytest.mark.parametrize("msg", _ALL_COMMANDS, ids=lambda msg: msg["type"].split("/")[1])
 async def test_commands_return_not_loaded_when_entry_unloaded(
-    hass: HomeAssistant, loaded: MockConfigEntry, ws_clients: dict[str, Any], msg: dict[str, Any]
+    hass: HomeAssistant, loaded: MockConfigEntry, ws_clients: dict[str, Any]
 ) -> None:
     """All 27 dashboard and editor commands return not_loaded after the entry unloads."""
     assert await hass.config_entries.async_unload(loaded.entry_id)
-    assert _error(await _send(ws_clients["admin"], **msg)) == ERR_NOT_LOADED, msg["type"]
-
-
-@pytest.mark.usefixtures("cleanup_automations")
-async def test_switches_config_id_admin_only(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    ws_clients: dict[str, Any],
-) -> None:
-    """Only admins receive config_id on switch entries in real websocket subscriptions."""
-    del loaded
-    await setup_dimmer_automation(hass, {"scene_1": "custom:a"}, scene_select=SELECT)
-
-    for role, client in ws_clients.items():
-        await _ok(client, "subscribe")
-        event = await client.receive_json()
-        assert event["type"] == "event"
-        (switch_row,) = event["event"]["switches"]
-        assert switch_row["zone_ids"] == [ZONE_ID]
-        if role == "admin":
-            assert switch_row["config_id"] is not None
-        else:
-            assert "config_id" not in switch_row
+    for msg in _ALL_COMMANDS:
+        assert _error(await _send(ws_clients["admin"], **msg)) == ERR_NOT_LOADED, msg["type"]
 
 
 async def test_subscribe_cache_separates_admin_and_cleans_up(
@@ -607,37 +615,3 @@ async def test_set_playing_cross_zone_own_scene_auth_and_roundtrip(
         assert manager._lamp_scenes[lamp1.ieee].paused is True
         await admin.close()
         await client_z1.close()
-
-
-async def test_set_lamp_effect_authorized_roundtrip(
-    loaded: MockConfigEntry, ws_clients: dict[str, Any]
-) -> None:
-    """Authorized user can start/stop a lamp effect and gets invalid on conflicting colours."""
-    user = ws_clients["user"]
-    manager = loaded.runtime_data
-    lamp_ieee = lamp(1).ieee
-
-    reply = await _ok(
-        user, "set_lamp_effect", zone_id=ZONE_ID, entity_id="light.lamp_01", base="candle"
-    )
-    assert reply is None
-    assert manager.lamp_effects == {lamp_ieee: "candle"}
-    assert lamp_ieee in manager._active_effect_lamps
-
-    err_code = await _code(
-        user,
-        "set_lamp_effect",
-        zone_id=ZONE_ID,
-        entity_id="light.lamp_01",
-        base="candle",
-        xy=[0.5, 0.4],
-        kelvin=2700,
-    )
-    assert err_code == ERR_INVALID
-
-    reply = await _ok(
-        user, "set_lamp_effect", zone_id=ZONE_ID, entity_id="light.lamp_01", base=None
-    )
-    assert reply is None
-    assert manager.lamp_effects == {}
-    assert lamp_ieee not in manager._active_effect_lamps

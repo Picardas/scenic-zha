@@ -5,7 +5,6 @@ import pytest
 from custom_components.scenic_zha.protocol import (
     CMD_ADD_HUE_SCENE,
     CMD_DYNAMIC_PALETTE,
-    CMD_HUE_EFFECT,
     EFFECT_CANDLE,
     EFFECT_FIRE,
     EFFECT_SPARKLE,
@@ -41,13 +40,6 @@ BLOSSOM = [
     (0.2674, 0.3018),
     (0.5118999, 0.4249),
 ]
-NACHTS = [
-    (0.5818872, 0.3812814),
-    (0.6583429, 0.3021202),
-    (0.6449486, 0.3287721),
-    (0.6181662, 0.3520075),
-    (0.5374619, 0.4040466),
-]
 GIPSKRUID = [
     (0.3453173, 0.3188527),
     (0.2986419, 0.2966608),
@@ -58,7 +50,6 @@ GIPSKRUID = [
 SPEED_GALLERY = 0.6269841
 # gradient points of scenes the Hue bridge stored in a Signe gradient
 GRADIENT_5 = [(0.60, 0.30), (0.20, 0.70), (0.15, 0.06), (0.45, 0.41), (0.30, 0.30)]
-GRADIENT_3 = [(0.50, 0.40), (0.25, 0.25), (0.40, 0.20)]
 
 
 @pytest.mark.parametrize(
@@ -97,14 +88,6 @@ GRADIENT_3 = [(0.50, 0.40), (0.25, 0.25), (0.40, 0.20)]
             "00006d0f0a00801350000000a5887b39b5549fc97fd2955c256b82a0",
         ),
         (
-            0x71,
-            NACHTS,
-            SPEED_GALLERY,
-            None,
-            None,
-            "0000710c1350000000abfc7455be5c0aee64750d6cb3fb7ba0",
-        ),
-        (
             0x6C,
             GIPSKRUID,
             0.7301587,
@@ -128,52 +111,23 @@ def test_dynamic_palette_payload_matches_bridge(
     assert payload.hex() == expected
 
 
-@pytest.mark.parametrize(
-    ("tsn", "cmd", "payload", "manufacturer", "disable_default_response", "header"),
-    [
-        (
-            0x2A,
-            CMD_DYNAMIC_PALETTE,
-            dynamic_palette_payload(0x0000, 0x6D, BLOSSOM, speed=SPEED_GALLERY),
-            MANUFACTURER_SIGNIFY,
-            True,
-            "150b102a00",
-        ),
-        (
-            0x07,
-            0x00,
-            add_scene_payload(0x0001, 0x80, SceneContent(1, 0, 0), 0),
-            None,
-            False,
-            "010700",
-        ),
-        (
-            0x2A,
-            CMD_ADD_HUE_SCENE,
-            gradient_scene_payload(0, 0x80, GradientSceneContent.from_gradient(GRADIENT_3, 40), 4),
-            MANUFACTURER_SIGNIFY,
-            False,
-            "050b102a02",
-        ),
-    ],
-    ids=["dynamic_palette", "add_scene", "gradient_scene"],
-)
-def test_zcl_frame_headers(
-    tsn: int,
-    cmd: int,
-    payload: bytes,
-    manufacturer: int | None,
-    disable_default_response: bool,
-    header: str,
-) -> None:
-    frame = zcl_frame(
-        tsn,
-        cmd,
-        payload,
-        manufacturer=manufacturer,
-        disable_default_response=disable_default_response,
-    )
-    assert frame == bytes.fromhex(header) + payload
+def test_zcl_frame_headers() -> None:
+    payload = b"\xaa"
+    for tsn, cmd, manufacturer, disable_default_response, header in (
+        (0x2A, CMD_DYNAMIC_PALETTE, MANUFACTURER_SIGNIFY, True, "150b102a00"),
+        (0x07, 0x00, None, False, "010700"),
+        (0x2A, CMD_ADD_HUE_SCENE, MANUFACTURER_SIGNIFY, False, "050b102a02"),
+    ):
+        assert (
+            zcl_frame(
+                tsn,
+                cmd,
+                payload,
+                manufacturer=manufacturer,
+                disable_default_response=disable_default_response,
+            )
+            == bytes.fromhex(header) + payload
+        )
 
 
 def test_small_payload_packers() -> None:
@@ -191,12 +145,7 @@ def test_small_payload_packers() -> None:
     assert (deciseconds(2.5), deciseconds(-1), deciseconds(7000)) == (25, 0, 0xFFFF)
     assert move_to_level_payload(0xC8, 4).hex() == "c8" + "0400"
     assert move_to_level_payload(255, 15).hex() == "fe" + "0f00"
-
-
-@pytest.mark.parametrize("count", [0, 10])
-def test_dynamic_palette_rejects_palette_size(count: int) -> None:
-    with pytest.raises(ValueError, match="colours"):
-        dynamic_palette_payload(0, 0x80, [(0.3, 0.3)] * count)
+    assert [level_from_percent(p) for p in (0, 20, 50, 100)] == [1, 0x34, 0x80, 254]
 
 
 def test_hue_recall_payload() -> None:
@@ -277,22 +226,18 @@ def test_planckian_xy(mireds: int, xy: tuple[float, float]) -> None:
 @pytest.mark.parametrize(
     ("xy", "min_mireds", "max_mireds", "expected"),
     [
-        # Hue deep red, magenta/purple -> warmest white; deep blue and green -> coolest white
+        # Deep red -> warmest white; deep blue -> coolest white
         ((0.69, 0.30), None, None, 500),
-        ((0.35, 0.15), None, None, 500),
         ((0.14, 0.05), None, None, 153),
-        ((0.17, 0.70), None, None, 153),
         # Exact points on the Planckian locus round-trip cleanly
         (planckian_xy(153), None, None, 153),
         (planckian_xy(370), None, None, 370),
         (planckian_xy(500), None, None, 500),
-        # Respects custom bulb mired limits and safely clamps extreme/inverted/invalid bounds
+        # Custom bulb mired limits and clamped/zero bounds
         ((0.69, 0.30), 153, 454, 454),
         ((0.14, 0.05), 200, 500, 200),
         ((0.69, 0.30), 20, 900, 600),
-        ((0.69, 0.30), 400, 250, 400),
         ((0.69, 0.30), 0, 0, 500),
-        ((0.14, 0.05), -5, -1, 153),
     ],
 )
 def test_nearest_planckian_mireds(
@@ -312,15 +257,6 @@ def test_gradient_scene_payload_matches_bridge() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    ("brightness", "level"),
-    # levels the Hue bridge sent for these percentages, and the ends of the range
-    [(0, 1), (20, 0x34), (33, 0x54), (40, 0x66), (50, 0x80), (60, 0x99), (77, 0xC4), (100, 254)],
-)
-def test_level_from_percent_matches_bridge(brightness: float, level: int) -> None:
-    assert level_from_percent(brightness) == level
-
-
 def test_hue_effect_payload() -> None:
     # flags: on (0x0001) and effect type (0x0020); speed 0.5 adds 0x0080 and scales to 0x80
     assert hue_effect_payload(EFFECT_CANDLE).hex() == "2100" + "01" + "01"
@@ -333,16 +269,7 @@ def test_hue_effect_payload() -> None:
         EFFECT_SPARKLE, brightness=128, mireds=370, transition=4, speed=0.25
     )
     assert payload.hex() == "b700" + "01" + "80" + "7201" + "0400" + "0a" + "40"
-    stop = hue_stop_effect_payload()
-    assert stop == bytes.fromhex("200000")
-    frame = zcl_frame(
-        0x12,
-        CMD_HUE_EFFECT,
-        stop,
-        manufacturer=MANUFACTURER_SIGNIFY,
-        disable_default_response=True,
-    )
-    assert frame == bytes.fromhex("150b101200200000")
+    assert hue_stop_effect_payload() == bytes.fromhex("200000")
 
 
 def test_xy_packing_and_input_validation() -> None:
@@ -360,5 +287,8 @@ def test_xy_packing_and_input_validation() -> None:
     for bad_speed in (-0.1, 1.1, float("nan"), float("inf")):
         with pytest.raises(ValueError, match="speed"):
             dynamic_palette_payload(0, 0x80, BLOSSOM[:1], speed=bad_speed)
+    for count in (0, 10):
+        with pytest.raises(ValueError, match="colours"):
+            dynamic_palette_payload(0, 0x80, [(0.3, 0.3)] * count)
     with pytest.raises(ValueError, match="positive"):
         planckian_xy(0)

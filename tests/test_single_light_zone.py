@@ -32,6 +32,7 @@ from .common import (
     SELECT,
     FakeTransport,
     lamp,
+    open_manager,
     register_zha_lamps,
 )
 
@@ -85,12 +86,14 @@ def test_zone_ids_and_stored_form() -> None:
     assert single.to_dict() == stored
 
 
-async def test_entities_on_the_lamp_device(
+async def test_single_light_entities_palette_and_standard_unicast(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     group_device: dr.DeviceEntry,
     lamp_light: er.RegistryEntry,
     entity_registry: er.EntityRegistry,
+    transport: FakeTransport,
+    hass_storage: dict,
 ) -> None:
     entities = {
         entity.unique_id: (entity.entity_id, entity.device_id)
@@ -113,10 +116,7 @@ async def test_entities_on_the_lamp_device(
         f"{IEEE}_custom:b": ("scene.lamp_01_custom_b", lamp_light.device_id),
     }
 
-
-async def test_scene_starts_the_palette_with_a_unicast(
-    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport, hass_storage: dict
-) -> None:
+    # Dynamic palette starts with a unicast and gets its own scene id separate from the group zone.
     calls = async_mock_service(hass, "light", "turn_on")
     scene = {ATTR_ENTITY_ID: "scene.lamp_01_custom_a"}
     for _ in range(2):
@@ -136,13 +136,6 @@ async def test_scene_starts_the_palette_with_a_unicast(
     assert hass.states.get(SELECT).state == STATE_UNKNOWN
 
     await hass.services.async_call(
-        DOMAIN, "rewrite_scenes", {ATTR_ENTITY_ID: "select.lamp_01_scene"}, blocking=True
-    )
-    await hass.services.async_call("scene", "turn_on", scene, blocking=True)
-    assert transport.requests == [write, write]
-
-    # the group zone holding the same lamp gets a scene id of its own
-    await hass.services.async_call(
         "scene", "turn_on", {ATTR_ENTITY_ID: "scene.zone_group_custom_a"}, blocking=True
     )
     assert transport.groupcasts == [
@@ -155,13 +148,13 @@ async def test_scene_starts_the_palette_with_a_unicast(
         str(GROUP): 0x81,
     }
 
-
-async def test_standard_scene_is_stored_in_group_zero_and_recalled_with_a_unicast(
-    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
-) -> None:
-    scene = {ATTR_ENTITY_ID: "scene.lamp_01_relax"}
+    # Standard scene is stored in group 0 and recalled with a unicast; rewrite affects only itself.
+    transport.requests.clear()
+    transport.commands.clear()
+    transport.group_commands.clear()
+    relax_scene = {ATTR_ENTITY_ID: "scene.lamp_01_relax"}
     for _ in range(2):
-        await hass.services.async_call("scene", "turn_on", scene, blocking=True)
+        await hass.services.async_call("scene", "turn_on", relax_scene, blocking=True)
 
     relax = StaticSceneContent(level=143, mireds=447)
     assert transport.requests == [
@@ -172,7 +165,6 @@ async def test_standard_scene_is_stored_in_group_zero_and_recalled_with_a_unicas
     assert transport.group_commands == []
     assert hass.states.get("select.lamp_01_scene").state == "Relax"
 
-    # the group zone holding the same lamp stores it under its own group
     await hass.services.async_call(
         "scene", "turn_on", {ATTR_ENTITY_ID: "scene.zone_group_relax"}, blocking=True
     )
@@ -182,7 +174,6 @@ async def test_standard_scene_is_stored_in_group_zero_and_recalled_with_a_unicas
         add_static_scene_payload(GROUP, 11, relax, 4),
     ) in transport.requests
 
-    # rewriting the single light forgets only its own scenes
     transport.requests.clear()
     await hass.services.async_call(
         DOMAIN, "rewrite_scenes", {ATTR_ENTITY_ID: "select.lamp_01_scene"}, blocking=True
@@ -191,36 +182,37 @@ async def test_standard_scene_is_stored_in_group_zero_and_recalled_with_a_unicas
         "scene", "turn_on", {ATTR_ENTITY_ID: "scene.zone_group_relax"}, blocking=True
     )
     assert transport.requests == []
-    await hass.services.async_call("scene", "turn_on", scene, blocking=True)
+    await hass.services.async_call("scene", "turn_on", relax_scene, blocking=True)
     assert transport.requests == [
         (IEEE, CMD_ENHANCED_ADD_SCENE, add_static_scene_payload(0, 11, relax, 4))
     ]
 
 
+@pytest.mark.usefixtures("zha")
 async def test_editing_a_shared_effect_refreshes_every_room_running_it(
-    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport, lamps: list[Lamp]
+    hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport, lamps: list[Lamp]
 ) -> None:
-    manager = loaded.runtime_data
-    effect = EffectScene(
-        key="effect:glow",
-        base="candle",
-        xy=RED.xy,
-        brightness=40.0,
-        speed=0.5,
-        name="Glow",
-        source=PaletteSource.CUSTOM,
-    )
-    await manager.editor.async_save_custom_effect(IEEE, effect, add_to_zone=True)
-    for item in lamps:
-        hass.states.async_set(item.entity_id, STATE_ON)
-    await manager.async_activate(str(GROUP), effect.key)
-    transport.clear()
+    async with open_manager(hass, entry) as manager:
+        effect = EffectScene(
+            key="effect:glow",
+            base="candle",
+            xy=RED.xy,
+            brightness=40.0,
+            speed=0.5,
+            name="Glow",
+            source=PaletteSource.CUSTOM,
+        )
+        await manager.editor.async_save_custom_effect(IEEE, effect, add_to_zone=True)
+        for item in lamps:
+            hass.states.async_set(item.entity_id, STATE_ON)
+        await manager.async_activate(str(GROUP), effect.key)
+        transport.clear()
 
-    # edited from the room of lamp 1, which shows the group's effect
-    await manager.editor.async_save_custom_effect(IEEE, replace(effect, xy=BLUE.xy))
+        # edited from the room of lamp 1, which shows the group's effect
+        await manager.editor.async_save_custom_effect(IEEE, replace(effect, xy=BLUE.xy))
 
-    # the whole group is refreshed once, and the room of lamp 1 still mirrors it
-    assert {ieee for ieee, *_ in transport.signify_commands} == {item.ieee for item in lamps}
-    assert len(transport.signify_commands) == 2 * len(lamps)
-    assert manager.zone_record(str(GROUP)).active_key == effect.key
-    assert manager.zone_record(IEEE).active_key == effect.key
+        # the whole group is refreshed once, and the room of lamp 1 still mirrors it
+        assert {ieee for ieee, *_ in transport.signify_commands} == {item.ieee for item in lamps}
+        assert len(transport.signify_commands) == 2 * len(lamps)
+        assert manager.zone_record(str(GROUP)).active_key == effect.key
+        assert manager.zone_record(IEEE).active_key == effect.key

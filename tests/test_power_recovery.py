@@ -1,7 +1,7 @@
 """Smart scene power recovery: ZDO announce, unavailable->on fallback, suppression and retry."""
 
 import asyncio
-from collections.abc import Callable, Collection, Coroutine, Generator
+from collections.abc import AsyncIterator, Callable, Collection, Coroutine, Generator
 from datetime import UTC, datetime, timedelta
 import logging
 from typing import Any
@@ -37,7 +37,6 @@ from custom_components.scenic_zha.const import (
 )
 from custom_components.scenic_zha.manager import STORE_KEY_ZONES, ScenicZhaManager
 from custom_components.scenic_zha.models import (
-    Lamp,
     SmartSceneSchedule,
     SmartSceneSlot,
     TimeSlotKind,
@@ -70,6 +69,8 @@ from .common import (
     TimedEvent,
     capture_signal,
     lamp,
+    open_manager,
+    palette,
     stored_data,
 )
 
@@ -143,6 +144,19 @@ def _report_ct(hass: HomeAssistant, n: int, mireds: int, brightness: int = 200) 
     )
 
 
+async def _activate_natural_light(
+    hass: HomeAssistant,
+    manager: ScenicZhaManager,
+    freezer: FrozenDateTimeFactory,
+    tick: timedelta,
+) -> None:
+    for n in range(1, 5):
+        _report_ct(hass, n, 156)
+    await manager.async_activate(ZONE_ID, "natural_light")
+    await hass.async_block_till_done()
+    freezer.tick(tick)
+
+
 @pytest.fixture
 def announce_bus() -> Generator[AnnounceBus]:
     """Patch smart_scenes.async_listen_device_announces with a controllable AnnounceBus."""
@@ -154,16 +168,27 @@ def announce_bus() -> Generator[AnnounceBus]:
         yield bus
 
 
+@pytest.fixture
+async def smart_manager(
+    hass: HomeAssistant, smart_entry: MockConfigEntry, zha: None
+) -> AsyncIterator[ScenicZhaManager]:
+    """Open `smart_entry`'s manager directly without setting up HA entity platforms."""
+    async with open_manager(
+        hass, smart_entry, palettes=[palette("custom:a")], restore=True
+    ) as manager:
+        yield manager
+
+
 async def test_power_recovery_triggers_reload_rebind_and_brightness_override(
     hass: HomeAssistant,
     announce_bus: AnnounceBus,
-    smart_loaded: MockConfigEntry,
+    smart_manager: ScenicZhaManager,
     transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
     turn_on_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
-    manager: ScenicZhaManager = smart_loaded.runtime_data
+    manager = smart_manager
     for n in range(1, 5):
         _report_ct(hass, n, 156)
     await hass.async_block_till_done()
@@ -217,126 +242,87 @@ async def test_power_recovery_triggers_reload_rebind_and_brightness_override(
     assert [ieee for ieee, _ in transport.unicasts] == [lamp(3).ieee]
 
 
-async def test_debounce_coalesces_announce_and_state_change_while_refreshing_suppression(
+async def test_debounce_and_synchronous_suppression_guard_power_recovery(
     hass: HomeAssistant,
     announce_bus: AnnounceBus,
-    smart_loaded: MockConfigEntry,
+    smart_manager: ScenicZhaManager,
     transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
-    manager: ScenicZhaManager = smart_loaded.runtime_data
     hass.states.async_set(lamp(1).entity_id, STATE_UNAVAILABLE)
-    await hass.async_block_till_done()
-
-    await manager.async_activate(ZONE_ID, "natural_light")
-    await hass.async_block_till_done()
-
-    freezer.tick(SETTLED)
-    transport.clear()
-
-    # ZDO announce fires first -> schedules 1 catch-up and suppresses for 5 s
-    announce_bus.announce(lamp(1).ieee)
-    await hass.async_block_till_done()
-    assert len(transport.commands) == 1
-    state = manager._tracker._active[ZONE_ID]
-    first_deadline = state.suppressed_until[lamp(1).entity_id]
-
-    # 3 s later (within 10 s debounce), unavailable -> on arrives
-    freezer.tick(timedelta(seconds=3))
-    hass.states.async_set(lamp(1).entity_id, STATE_ON)
-    await hass.async_block_till_done()
-
-    # coalesced: still only 1 catch-up command, but suppression deadline refreshed by 3 s
-    assert len(transport.commands) == 1
-    assert state.suppressed_until[lamp(1).entity_id] == first_deadline + timedelta(seconds=3)
-
-    # once past 10 s debounce window, a new announce triggers another catch-up
-    freezer.tick(timedelta(seconds=CATCHUP_DEBOUNCE_SECONDS))
-    announce_bus.announce(lamp(1).ieee)
-    await hass.async_block_till_done()
-    assert len(transport.commands) == 2
-
-
-async def test_synchronous_suppression_blocks_safety_power_on_drift_while_off_still_clears(
-    hass: HomeAssistant,
-    announce_bus: AnnounceBus,
-    smart_loaded: MockConfigEntry,
-    transport: FakeTransport,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
-    manager: ScenicZhaManager = smart_loaded.runtime_data
-    for n in range(1, 5):
+    for n in range(2, 5):
         _report_ct(hass, n, 156)
     await hass.async_block_till_done()
 
     cleared = capture_signal(hass, SIGNAL_ZONE_CLEARED.format(ZONE_ID))
-
-    await manager.async_activate(ZONE_ID, "natural_light")
+    await smart_manager.async_activate(ZONE_ID, "natural_light")
     await hass.async_block_till_done()
     freezer.tick(SETTLED)
+    transport.clear()
 
-    # Hold the zone lock so catch-up cannot run manager.py's finally block; trigger-level
-    # synchronous suppress_lamp alone must ignore the immediate safety CT report.
-    async with manager._locks[ZONE_ID]:
+    # ZDO announce schedules 1 catch-up and suppresses for 5 s; 3 s later state change refreshes.
+    announce_bus.announce(lamp(1).ieee)
+    await hass.async_block_till_done()
+    state = smart_manager._tracker._active[ZONE_ID]
+    first_deadline = state.suppressed_until[lamp(1).entity_id]
+    freezer.tick(timedelta(seconds=3))
+    hass.states.async_set(lamp(1).entity_id, STATE_ON)
+    await hass.async_block_till_done()
+    assert len(transport.commands) == 1
+    assert state.suppressed_until[lamp(1).entity_id] == first_deadline + timedelta(seconds=3)
+
+    # Holding the zone lock verifies trigger-level suppression blocks immediate safety CT report.
+    await _activate_natural_light(
+        hass, smart_manager, freezer, timedelta(seconds=CATCHUP_DEBOUNCE_SECONDS)
+    )
+    async with smart_manager._locks[ZONE_ID]:
         announce_bus.announce(lamp(1).ieee)
         _report_ct(hass, 1, 370)
-        assert cleared == []
-        assert manager.zone_record(ZONE_ID).active_key == "natural_light"
+        assert (cleared, smart_manager.zone_record(ZONE_ID).active_key) == ([], "natural_light")
     await hass.async_block_till_done()
+    assert len(transport.commands) == 2
 
-    # after 5 s suppression expires, a real manual colour-temperature drift clears the zone
+    # After suppression expires, manual colour-temperature drift clears the zone.
     freezer.tick(timedelta(seconds=CATCHUP_SUPPRESS_SECONDS))
     _report_ct(hass, 1, 450)
     await hass.async_block_till_done()
-    assert len(cleared) == 1
-    assert manager.zone_record(ZONE_ID).active_key is None
+    assert (len(cleared), smart_manager.zone_record(ZONE_ID).active_key) == (1, None)
 
-    # re-activate and verify STATE_OFF while catch-up holds _in_flight clears via check_zone_off
+    # STATE_OFF while catch-up holds _in_flight clears via check_zone_off.
     cleared.clear()
-    for n in range(1, 5):
-        _report_ct(hass, n, 156)
-    await manager.async_activate(ZONE_ID, "natural_light")
-    await hass.async_block_till_done()
-    freezer.tick(SETTLED)
+    await _activate_natural_light(hass, smart_manager, freezer, SETTLED)
 
-    cmd_started = TimedEvent()
-    release_cmd = TimedEvent()
+    cmd_started, release_cmd = TimedEvent(), TimedEvent()
     orig_command = transport.async_command
 
-    async def _paused_command(
-        target: Lamp, cluster_id: int, command_id: int, payload: bytes, **kwargs: Any
-    ) -> None:
+    async def _paused_command(*args: Any, **kwargs: Any) -> None:
         cmd_started.set()
         await release_cmd.wait()
-        await orig_command(target, cluster_id, command_id, payload, **kwargs)
+        await orig_command(*args, **kwargs)
 
     with patch.object(transport, "async_command", side_effect=_paused_command):
         announce_bus.announce(lamp(1).ieee)
         await cmd_started.wait()
-        assert ZONE_ID in manager._tracker._in_flight
+        assert ZONE_ID in smart_manager._tracker._in_flight
         for n in range(1, 5):
             hass.states.async_set(lamp(n).entity_id, STATE_OFF)
-        assert cleared == []
-        assert manager.zone_record(ZONE_ID).active_key == "natural_light"
+        assert (cleared, smart_manager.zone_record(ZONE_ID).active_key) == ([], "natural_light")
         release_cmd.set()
         await hass.async_block_till_done()
-
-    assert len(cleared) == 1
-    assert manager.zone_record(ZONE_ID).active_key is None
+    assert (len(cleared), smart_manager.zone_record(ZONE_ID).active_key) == (1, None)
 
 
 async def test_palette_slot_recovery_uses_full_zone_targets_and_static_unicast(
     hass: HomeAssistant,
     announce_bus: AnnounceBus,
-    smart_loaded: MockConfigEntry,
+    smart_manager: ScenicZhaManager,
     transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
     turn_on_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
-    manager: ScenicZhaManager = smart_loaded.runtime_data
+    manager = smart_manager
     runner = manager._smart_scenes
     # custom schedule using palette("custom:a") = [RED, GREEN, BLUE], ct=(400 mired, 50%)
     schedule = SmartSceneSchedule(
@@ -352,7 +338,6 @@ async def test_palette_slot_recovery_uses_full_zone_targets_and_static_unicast(
         # seed a sibling cache slot to verify single-lamp INSUFFICIENT_SPACE skips eviction
         sibling_slot = manager._cache.allocate(ZONE_ID, "custom:b")
 
-        # mark lamp 1 unavailable while lamp 2, 3, 4 recover one by one
         hass.states.async_set(lamp(1).entity_id, STATE_UNAVAILABLE)
         await hass.async_block_till_done()
         transport.clear()
@@ -368,7 +353,6 @@ async def test_palette_slot_recovery_uses_full_zone_targets_and_static_unicast(
         assert transport.commands[0][0] == lamp(2).ieee
         assert transport.commands[0][1] == CLUSTER_SCENES
         assert transport.commands[0][2] == CMD_RECALL_SCENE
-        # GREEN brightness is 70%, NOT RED's 80% (proves full-zone include_unavailable=True)
         assert transport.assumed[lamp(2).ieee] == level_from_percent(GREEN.brightness)
         assert turn_on_calls == []
 
@@ -416,21 +400,19 @@ async def test_palette_slot_recovery_uses_full_zone_targets_and_static_unicast(
 async def test_retry_after_failure_releases_lock_and_picks_up_boundary_slot_change(
     hass: HomeAssistant,
     announce_bus: AnnounceBus,
-    smart_loaded: MockConfigEntry,
+    smart_manager: ScenicZhaManager,
     transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 58, 58, tzinfo=UTC))
-    manager: ScenicZhaManager = smart_loaded.runtime_data
+    manager = smart_manager
 
     await manager.async_activate(ZONE_ID, "natural_light")
     await hass.async_block_till_done()
     assert manager.zone_record(ZONE_ID).smart_slot_scene == "energize"
     transport.clear()
 
-    # first attempt fails because lamp 1 is still booting
     transport.unreachable.add(lamp(1).ieee)
-
     sleep_started = TimedEvent()
     release_sleep = TimedEvent()
 
@@ -441,11 +423,9 @@ async def test_retry_after_failure_releases_lock_and_picks_up_boundary_slot_chan
         announce_bus.announce(lamp(1).ieee)
         await sleep_started.wait()
 
-        # lock and tracker _in_flight MUST be free during the 3 s retry wait
         assert not manager._locks[ZONE_ID].locked()
         assert ZONE_ID not in manager._tracker._in_flight
 
-        # boundary tick at 09:59:00 (energize -> concentrate, scene 15) runs unblocked!
         transport.clear()
         slot_updated = TimedEvent()
         capture_signal(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), event=slot_updated)
@@ -455,13 +435,11 @@ async def test_retry_after_failure_releases_lock_and_picks_up_boundary_slot_chan
         await slot_updated.wait()
         assert manager.zone_record(ZONE_ID).smart_slot_scene == "concentrate"
 
-        # lamp 1 finishes booting; release retry sleep
         transport.clear()
         transport.unreachable.discard(lamp(1).ieee)
         release_sleep.set()
         await hass.async_block_till_done()
 
-    # second attempt read the latest slot (concentrate = scene 15) and unicast it to lamp 1
     assert transport.group_commands == []
     assert transport.commands == [
         (
@@ -476,13 +454,13 @@ async def test_retry_after_failure_releases_lock_and_picks_up_boundary_slot_chan
 async def test_double_failure_clears_lamp_expectation_without_affecting_siblings(
     hass: HomeAssistant,
     announce_bus: AnnounceBus,
-    smart_loaded: MockConfigEntry,
+    smart_manager: ScenicZhaManager,
     transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
-    manager: ScenicZhaManager = smart_loaded.runtime_data
+    manager = smart_manager
     for n in range(1, 5):
         _report_ct(hass, n, 156)
     await hass.async_block_till_done()
@@ -501,13 +479,11 @@ async def test_double_failure_clears_lamp_expectation_without_affecting_siblings
 
     assert "could not recover lamp light.lamp_01" in caplog.text
 
-    # lamp 1's unrecovered safety CT report cannot clear the zone even after suppression window
     freezer.tick(timedelta(seconds=CATCHUP_SUPPRESS_SECONDS + 1))
     _report_ct(hass, 1, 370)
     await hass.async_block_till_done()
     assert manager.zone_record(ZONE_ID).active_key == "natural_light"
 
-    # sibling lamp 2 is still tracked and clears the zone on manual drift
     _report_ct(hass, 2, 370)
     await hass.async_block_till_done()
     assert manager.zone_record(ZONE_ID).active_key is None
@@ -554,7 +530,7 @@ async def test_teardown_on_stop_clear_and_unload_cancels_tasks_and_listeners(
         assert runner._recovery_tasks == {}
 
 
-@pytest.mark.usefixtures("zha", "group_device")
+@pytest.mark.usefixtures("zha")
 async def test_power_recovery_works_after_async_restore_on_restart(
     hass: HomeAssistant,
     smart_entry: MockConfigEntry,
@@ -579,23 +555,21 @@ async def test_power_recovery_works_after_async_restore_on_restart(
         }
     )
 
-    assert await hass.config_entries.async_setup(smart_entry.entry_id)
-    await hass.async_block_till_done()
+    async with open_manager(hass, smart_entry, restore=True):
+        # zero sync frames on restore, yet recovery listeners are attached
+        assert not transport.sent
+        assert len(announce_bus.subscriptions) == 1
 
-    # zero sync frames on restore, yet recovery listeners are attached
-    assert not transport.sent
-    assert len(announce_bus.subscriptions) == 1
-
-    # lamp 1 announces -> writes missing scene 16 to lamp 1 only & unicast recalls it
-    announce_bus.announce(lamp(1).ieee)
-    await hass.async_block_till_done()
-    assert transport.group_commands == []
-    assert [ieee for ieee, _, _ in transport.requests] == [lamp(1).ieee]
-    assert transport.commands == [
-        (
-            lamp(1).ieee,
-            CLUSTER_SCENES,
-            CMD_RECALL_SCENE,
-            recall_scene_payload(GROUP, 16, round(CATCHUP_TRANSITION_SECONDS * 10)),
-        )
-    ]
+        # lamp 1 announces -> writes missing scene 16 to lamp 1 only & unicast recalls it
+        announce_bus.announce(lamp(1).ieee)
+        await hass.async_block_till_done()
+        assert transport.group_commands == []
+        assert [ieee for ieee, _, _ in transport.requests] == [lamp(1).ieee]
+        assert transport.commands == [
+            (
+                lamp(1).ieee,
+                CLUSTER_SCENES,
+                CMD_RECALL_SCENE,
+                recall_scene_payload(GROUP, 16, round(CATCHUP_TRANSITION_SECONDS * 10)),
+            )
+        ]

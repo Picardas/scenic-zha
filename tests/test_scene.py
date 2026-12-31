@@ -1,5 +1,6 @@
 """The scene entities of the zones' palettes and the activate service."""
 
+from collections.abc import Callable
 import logging
 from unittest.mock import AsyncMock
 
@@ -11,7 +12,7 @@ import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 
-from custom_components.scenic_zha.builtin import STANDARD_SCENES
+from custom_components.scenic_zha.builtin import STANDARD_SCENES, async_scene_names
 from custom_components.scenic_zha.const import ATTR_SCENE_KEY, CONF_ZONES, DOMAIN
 from custom_components.scenic_zha.engine import TransportError
 from custom_components.scenic_zha.models import (
@@ -41,11 +42,18 @@ SCENE_COOL_BRIGHT = "scene.zone_group_cool_bright"
 SCENE_RELAX = "scene.zone_group_relax"
 
 
-async def test_zone_without_palettes(
+async def test_zone_without_palettes_and_removes_unoffered_scenes(
     hass: HomeAssistant, loaded: MockConfigEntry, entity_registry: er.EntityRegistry
 ) -> None:
-    await _offer(hass, loaded, [])
+    kept = {entity_id: entity_registry.async_get(entity_id).id for entity_id in (SCENE_A, SELECT)}
+    await _offer(hass, loaded, ["custom:a"])
+    assert entity_registry.async_get(SCENE_B) is None
+    # neither platform removed the other's entities
+    assert {
+        entity_id: entity_registry.async_get(entity_id).id for entity_id in (SCENE_A, SELECT)
+    } == kept
 
+    await _offer(hass, loaded, [])
     scenes = [
         entity.unique_id
         for entity in er.async_entries_for_config_entry(entity_registry, loaded.entry_id)
@@ -90,39 +98,38 @@ async def test_builtin_palette_names_are_translated(
     ]
     manager = loaded.runtime_data
     assert manager.resolve_scene_key(manager.zones[ZONE_ID], "Dimmed") == "dimmed"
+    # a language without translations gets the English names
+    german = await async_scene_names(hass, "de")
+    assert german["rolling_hills"] == "Rolling hills"
+    assert german["natures_colours"] == "Nature's colours"
 
 
-async def test_turn_on_starts_the_palette(
+async def test_turn_on_activate_service_and_failed_start(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
     calls = async_mock_service(hass, "light", "turn_on")
     await hass.services.async_call(
         "scene", "turn_on", {ATTR_ENTITY_ID: SCENE_B, "transition": 2.5}, blocking=True
     )
-
     assert transport.groupcasts == [
         (GROUP, dynamic_palette_payload(0, 0x80, PALETTE_COLORS, speed=0.5, transition=25))
     ]
     assert [call.data["transition"] for call in calls] == [2.5, 2.5]
     assert hass.states.get(SCENE_B).state != STATE_UNKNOWN
 
-
-async def test_activate_service(
-    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
-) -> None:
-    calls = async_mock_service(hass, "light", "turn_on")
+    transport.groupcasts.clear()
+    calls.clear()
     await hass.services.async_call(
         DOMAIN,
         "activate",
         {ATTR_ENTITY_ID: SCENE_A, "speed": 0.25, "brightness": 50, "transition": 1.5},
         blocking=True,
     )
-
     assert transport.groupcasts == [
         (
             GROUP,
             dynamic_palette_payload(
-                0, 0x80, PALETTE_COLORS, speed=0.25, brightness=50, transition=15
+                0, 0x81, PALETTE_COLORS, speed=0.25, brightness=50, transition=15
             ),
         )
     ]
@@ -138,11 +145,32 @@ async def test_activate_service(
                 DOMAIN, "activate", {ATTR_ENTITY_ID: SCENE_A, **bad}, blocking=True
             )
 
+    # pins the `_async_activate` override: failed start must not record a new state
+    before = hass.states.get(SCENE_A).state
+    transport.async_start_dynamic = AsyncMock(side_effect=TransportError("down"))  # type: ignore[method-assign]
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE_A}, blocking=True)
+    assert hass.states.get(SCENE_A).state == before
 
-async def test_scene_and_select_sync_and_context(
-    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
+
+@pytest.mark.usefixtures("zha", "group_device")
+async def test_scene_select_sync_context_and_scene_key(
+    hass: HomeAssistant,
+    make_entry: Callable[..., MockConfigEntry],
+    transport: FakeTransport,
+    entity_registry: er.EntityRegistry,
 ) -> None:
-    await _offer(hass, loaded, ["custom:a", "custom:b", "blossom"])
+    """ZoneScene syncs with select/context and exposes unrecorded scene_key across all kinds."""
+    assert ZoneScene._unrecorded_attributes == frozenset({ATTR_SCENE_KEY})
+    entry = make_entry(palettes=["custom:a", "custom:b", "blossom"])
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    set_palettes(entry.runtime_data, [palette("custom:a"), palette("custom:b")])
+    await hass.async_block_till_done()
+
+    assert hass.states.get(SCENE_RELAX).attributes[ATTR_SCENE_KEY] == "relax"
+    assert hass.states.get(SCENE_BLOSSOM).attributes[ATTR_SCENE_KEY] == "blossom"
+    assert hass.states.get(SCENE_A).attributes[ATTR_SCENE_KEY] == "custom:a"
+
     await hass.services.async_call(
         "scene", "turn_on", {ATTR_ENTITY_ID: SCENE_BLOSSOM}, blocking=True
     )
@@ -170,16 +198,24 @@ async def test_scene_and_select_sync_and_context(
     assert hass.states.get(SCENE_B).context.id == select_ctx.id
     assert hass.states.get(SCENE_A).state == scene_a_state
 
-
-async def test_failed_start_is_not_recorded(
-    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
-) -> None:
-    # pins the `_async_activate` override: if `scene.turn_on` stopped calling it, Home Assistant
-    # would record the start before it fails
-    transport.async_start_dynamic = AsyncMock(side_effect=TransportError("down"))  # type: ignore[method-assign]
-    with pytest.raises(HomeAssistantError):
-        await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE_A}, blocking=True)
-    assert hass.states.get(SCENE_A).state == STATE_UNKNOWN
+    schedule = SmartSceneSchedule(
+        key="smart:test_24hr",
+        slots=(
+            SmartSceneSlot(TimeSlotKind.TIME, "relax", 8, 0),
+            SmartSceneSlot(TimeSlotKind.TIME, "nightlight", 22, 0),
+        ),
+        transition=60,
+        name="My 24hr",
+    )
+    await entry.runtime_data.editor.async_save_custom_smart_scene(
+        ZONE_ID, schedule, add_to_zone=True
+    )
+    await hass.async_block_till_done()
+    smart_entity = entity_registry.async_get_entity_id(
+        "scene", DOMAIN, f"{GROUP:04x}_smart:test_24hr"
+    )
+    assert smart_entity is not None
+    assert hass.states.get(smart_entity).attributes[ATTR_SCENE_KEY] == "smart:test_24hr"
 
 
 async def test_scenes_follow_the_library(
@@ -202,19 +238,6 @@ async def test_scenes_follow_the_library(
     set_palettes(manager, [palette("custom:a")])
     await hass.async_block_till_done()
     assert hass.states.get(SCENE_A) is not None
-
-
-async def test_setup_removes_scenes_no_longer_offered(
-    hass: HomeAssistant, loaded: MockConfigEntry, entity_registry: er.EntityRegistry
-) -> None:
-    kept = {entity_id: entity_registry.async_get(entity_id).id for entity_id in (SCENE_A, SELECT)}
-    await _offer(hass, loaded, ["custom:a"])
-
-    assert entity_registry.async_get(SCENE_B) is None
-    # neither platform removed the other's entities
-    assert {
-        entity_id: entity_registry.async_get(entity_id).id for entity_id in (SCENE_A, SELECT)
-    } == kept
 
 
 async def test_scene_area_sync_and_manual_override(
@@ -274,39 +297,6 @@ async def test_scene_area_sync_and_manual_override(
     entity_registry.async_update_entity("light.zone_group", area_id=living.id)
     await hass.async_block_till_done()
     assert entity_registry.async_get("scene.zone_group_relax").area_id is None
-
-
-async def test_scene_exposes_unrecorded_scene_key(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """ZoneScene exposes unrecorded scene_key on built-in, custom, and 24hr scenes."""
-    assert ZoneScene._unrecorded_attributes == frozenset({ATTR_SCENE_KEY})
-
-    await _offer(hass, loaded, ["custom:a", "blossom"])
-    assert hass.states.get(SCENE_RELAX).attributes[ATTR_SCENE_KEY] == "relax"
-    assert hass.states.get(SCENE_BLOSSOM).attributes[ATTR_SCENE_KEY] == "blossom"
-    assert hass.states.get(SCENE_A).attributes[ATTR_SCENE_KEY] == "custom:a"
-
-    schedule = SmartSceneSchedule(
-        key="smart:test_24hr",
-        slots=(
-            SmartSceneSlot(TimeSlotKind.TIME, "relax", 8, 0),
-            SmartSceneSlot(TimeSlotKind.TIME, "nightlight", 22, 0),
-        ),
-        transition=60,
-        name="My 24hr",
-    )
-    await loaded.runtime_data.editor.async_save_custom_smart_scene(
-        ZONE_ID, schedule, add_to_zone=True
-    )
-    await hass.async_block_till_done()
-    smart_entity = entity_registry.async_get_entity_id(
-        "scene", DOMAIN, f"{GROUP:04x}_smart:test_24hr"
-    )
-    assert smart_entity is not None
-    assert hass.states.get(smart_entity).attributes[ATTR_SCENE_KEY] == "smart:test_24hr"
 
 
 async def _offer(hass: HomeAssistant, entry: MockConfigEntry, palettes: list[str]) -> None:

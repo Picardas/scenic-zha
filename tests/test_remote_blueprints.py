@@ -16,14 +16,18 @@ from homeassistant.components.light import (
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
 )
+from homeassistant.components.zha.helpers import get_zha_data
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, STATE_UNKNOWN
 from homeassistant.core import DOMAIN as HA_DOMAIN, HomeAssistant
+from homeassistant.helpers import device_registry as dr
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed_exact,
     async_mock_service,
 )
+from zhaquirks.philips import PhilipsRwlRemoteCluster
 
 from custom_components.scenic_zha.const import (
     ATTR_LIGHTS,
@@ -41,10 +45,8 @@ from .common import (
     TAP_DIAL_PATH,
     TAP_DIAL_TRIGGERS,
     fire_dimmer,
-    fire_tap_dial,
     setup_blueprint_automations,
     setup_dimmer_automation,
-    setup_tap_dial_automation,
 )
 
 pytestmark = pytest.mark.usefixtures("cleanup_automations")
@@ -65,155 +67,195 @@ TAP_DIAL_INPUTS: dict[str, Any] = {
 }
 
 
-async def test_automation_config_is_valid(hass: HomeAssistant) -> None:
-    device_id = await setup_tap_dial_automation(hass, TAP_DIAL_INPUTS)
+def _register_tap_dial(hass: HomeAssistant, ieee: str) -> str:
+    """Register a mocked Tap Dial device with `ieee` and return its device id."""
+    hass.config.components.add("zha")
+    zha_entry = MockConfigEntry(domain="zha", state=ConfigEntryState.LOADED)
+    zha_entry.add_to_hass(hass)
+    return (
+        dr.async_get(hass)
+        .async_get_or_create(
+            config_entry_id=zha_entry.entry_id,
+            identifiers={("zha", ieee)},
+            model="RDM002",
+        )
+        .id
+    )
+
+
+async def _fire_dial(
+    hass: HomeAssistant, ieee: str, button: str, press: str = "remote_button_short_press"
+) -> None:
+    hass.bus.async_fire("zha_event", {"device_ieee": ieee, **TAP_DIAL_TRIGGERS[(press, button)]})
+    await hass.async_block_till_done()
+
+
+async def test_tap_dial_default_and_blank_transition(hass: HomeAssistant) -> None:
+    """Tap Dial config is valid and handles presses, empty/blank transition, and turn-off."""
+    ieee_main, ieee_off = TAP_DIAL_IEEE, "00:17:88:01:20:00:00:02"
+    dev_main = _register_tap_dial(hass, ieee_main)
+    dev_off = _register_tap_dial(hass, ieee_off)
+    activate = async_mock_service(hass, "scenic_zha", "activate")
+    light_off = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+    switch_off = async_mock_service(hass, "switch", SERVICE_TURN_OFF)
+
+    def _trigger_data(dev_id: str) -> tuple[str, dict[Any, Any]]:
+        return (ieee_main if dev_id == dev_main else ieee_off, TAP_DIAL_TRIGGERS)
+
     item = {
         "use_blueprint": {
             "path": TAP_DIAL_PATH,
-            "input": {"tap_dial": device_id, **TAP_DIAL_INPUTS},
+            "input": {"tap_dial": dev_main, **TAP_DIAL_INPUTS},
         }
     }
     with patch(
         "homeassistant.components.zha.device_trigger._get_device_trigger_data",
-        return_value=(TAP_DIAL_IEEE, TAP_DIAL_TRIGGERS),
+        side_effect=lambda _h, dev_id: _trigger_data(dev_id),
     ):
+        await setup_blueprint_automations(
+            hass,
+            [
+                (
+                    "tap_dial.yaml",
+                    TAP_DIAL_PATH,
+                    "dial_main",
+                    "Dial Main",
+                    {"tap_dial": dev_main, **TAP_DIAL_INPUTS, "transition": ""},
+                ),
+                (
+                    "tap_dial.yaml",
+                    TAP_DIAL_PATH,
+                    "dial_off",
+                    "Dial Off",
+                    {
+                        "tap_dial": dev_off,
+                        "button_1_turn_off": ["light.bedroom_ceiling"],
+                        "transition": "",
+                    },
+                ),
+            ],
+        )
         config = await async_validate_config_item(hass, "tap_dial", item)
 
     assert config is not None
-    short, double, triple = (
+    presses = (
         "remote_button_short_press",
         "remote_button_double_press",
         "remote_button_triple_press",
     )
-    assert [(trigger["type"], trigger["subtype"]) for trigger in config["triggers"]] == [
-        (press, f"button_{n}") for n in (1, 2, 3, 4) for press in (short, double, triple)
+    assert [(t["type"], t["subtype"]) for t in config["triggers"]] == [
+        (press, f"button_{n}") for n in (1, 2, 3, 4) for press in presses
     ]
 
-
-@pytest.mark.parametrize(
-    ("press", "transition", "button", "expected"),
-    [
+    for ieee, button, press, expected in (
         (
-            "remote_button_short_press",
-            None,
+            ieee_main,
             "button_1",
-            ("activate", {"entity_id": [TAP_DIAL_SCENES["button_1"]], "brightness": 120}),
+            "remote_button_short_press",
+            {"entity_id": [TAP_DIAL_SCENES["button_1"]], "brightness": 120},
         ),
         (
-            "remote_button_short_press",
-            None,
+            ieee_main,
             "button_2",
-            ("activate", {"entity_id": [TAP_DIAL_SCENES["button_2"]]}),
-        ),
-        (
             "remote_button_short_press",
-            1.5,
-            "button_3",
-            (
-                "activate",
-                {"entity_id": [TAP_DIAL_SCENES["button_3"]], "brightness": 255, "transition": 1.5},
-            ),
+            {"entity_id": [TAP_DIAL_SCENES["button_2"]]},
         ),
         (
-            "remote_button_short_press",
-            1.5,
-            "button_2",
-            ("activate", {"entity_id": [TAP_DIAL_SCENES["button_2"]], "transition": 1.5}),
-        ),
-        (
-            "remote_button_double_press",
-            None,
+            ieee_main,
             "button_4",
-            ("activate", {"entity_id": [TAP_DIAL_SCENES["button_4"]], "brightness": 64}),
+            "remote_button_double_press",
+            {"entity_id": [TAP_DIAL_SCENES["button_4"]], "brightness": 64},
         ),
         (
+            ieee_main,
+            "button_2",
             "remote_button_triple_press",
-            None,
-            "button_2",
-            ("activate", {"entity_id": [TAP_DIAL_SCENES["button_2"]]}),
+            {"entity_id": [TAP_DIAL_SCENES["button_2"]]},
         ),
-    ],
-)
-async def test_tap_dial_button_press(
-    hass: HomeAssistant,
-    press: str,
-    transition: float | None,
-    button: str,
-    expected: tuple[str, dict[str, Any]],
-) -> None:
-    """Short, double, and triple presses activate the button's scene once with optional extras."""
-    activate = async_mock_service(hass, "scenic_zha", "activate")
-    inputs = {**TAP_DIAL_INPUTS, **({"transition": transition} if transition is not None else {})}
-    await setup_tap_dial_automation(hass, inputs)
-    await fire_tap_dial(hass, button, press)
-    assert [(c.service, c.data) for c in activate] == [expected]
+    ):
+        activate.clear()
+        await _fire_dial(hass, ieee, button, press)
+        assert [c.data for c in activate] == [expected]
+
+    activate.clear()
+    await _fire_dial(hass, ieee_off, "button_2")
+    assert (activate, light_off, switch_off) == ([], [], [])
+
+    await _fire_dial(hass, ieee_off, "button_1")
+    assert [c.data for c in light_off] == [{"entity_id": ["light.bedroom_ceiling"]}]
 
 
-@pytest.mark.parametrize(
-    ("inputs", "button", "exp_activate", "exp_light_off", "exp_switch_off"),
-    [
-        (
-            {"button_1_scene": TAP_DIAL_SCENES["button_1"], "transition": ""},
-            "button_2",
-            [],
-            [],
-            [],
-        ),
-        (
-            {"button_1_scene": TAP_DIAL_SCENES["button_1"], "transition": ""},
-            "button_1",
-            [{"entity_id": [TAP_DIAL_SCENES["button_1"]]}],
-            [],
-            [],
-        ),
-        (
-            {"button_1_turn_off": ["light.bedroom_ceiling"]},
-            "button_1",
-            [],
-            [{"entity_id": ["light.bedroom_ceiling"]}],
-            [],
-        ),
-        (
-            {
-                "button_2_turn_off": ["light.kitchen", "light.bedroom_ceiling", "switch.hall_plug"],
-                "transition": 2.0,
-            },
-            "button_2",
-            [],
-            [{"entity_id": ["light.kitchen", "light.bedroom_ceiling"], "transition": 2.0}],
-            [{"entity_id": ["switch.hall_plug"]}],
-        ),
-        (
-            {
-                "button_3_scene": TAP_DIAL_SCENES["button_3"],
-                "button_3_brightness": 100,
-                "button_3_turn_off": ["light.bedroom_ceiling", "switch.hall_plug"],
-            },
-            "button_3",
-            [{"entity_id": [TAP_DIAL_SCENES["button_3"]], "brightness": 100}],
-            [{"entity_id": ["light.bedroom_ceiling"]}],
-            [{"entity_id": ["switch.hall_plug"]}],
-        ),
-    ],
-    ids=["empty_button", "blank_transition", "turn_off_only", "mixed_turn_off", "scene_and_off"],
-)
-async def test_tap_dial_turn_off_and_empty_inputs(
-    hass: HomeAssistant,
-    inputs: dict[str, Any],
-    button: str,
-    exp_activate: list[dict[str, Any]],
-    exp_light_off: list[dict[str, Any]],
-    exp_switch_off: list[dict[str, Any]],
-) -> None:
-    """Tap Dial handles empty buttons, blank transitions, turn-off splits, and combined buttons."""
+async def test_tap_dial_with_transition_and_mixed_turn_off(hass: HomeAssistant) -> None:
+    """Tap Dial forwards transition to scenes/lights and splits mixed light/switch turn-off."""
+    ieee_scene, ieee_mix = TAP_DIAL_IEEE, "00:17:88:01:20:00:00:03"
+    dev_scene = _register_tap_dial(hass, ieee_scene)
+    dev_mix = _register_tap_dial(hass, ieee_mix)
     activate = async_mock_service(hass, "scenic_zha", "activate")
     light_off = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
     switch_off = async_mock_service(hass, "switch", SERVICE_TURN_OFF)
-    await setup_tap_dial_automation(hass, inputs)
-    await fire_tap_dial(hass, button)
-    assert [c.data for c in activate] == exp_activate
-    assert [c.data for c in light_off] == exp_light_off
-    assert [c.data for c in switch_off] == exp_switch_off
+
+    with patch(
+        "homeassistant.components.zha.device_trigger._get_device_trigger_data",
+        side_effect=lambda _h, dev_id: (
+            ieee_scene if dev_id == dev_scene else ieee_mix,
+            TAP_DIAL_TRIGGERS,
+        ),
+    ):
+        await setup_blueprint_automations(
+            hass,
+            [
+                (
+                    "tap_dial.yaml",
+                    TAP_DIAL_PATH,
+                    "dial_transition",
+                    "Dial Transition",
+                    {"tap_dial": dev_scene, **TAP_DIAL_INPUTS, "transition": 1.5},
+                ),
+                (
+                    "tap_dial.yaml",
+                    TAP_DIAL_PATH,
+                    "dial_mixed",
+                    "Dial Mixed",
+                    {
+                        "tap_dial": dev_mix,
+                        "button_2_turn_off": [
+                            "light.kitchen",
+                            "light.bedroom_ceiling",
+                            "switch.hall_plug",
+                        ],
+                        "button_3_scene": TAP_DIAL_SCENES["button_3"],
+                        "button_3_brightness": 100,
+                        "button_3_turn_off": ["light.bedroom_ceiling", "switch.hall_plug"],
+                        "transition": 2.0,
+                    },
+                ),
+            ],
+        )
+
+    await _fire_dial(hass, ieee_scene, "button_3")
+    await _fire_dial(hass, ieee_scene, "button_2")
+    assert [c.data for c in activate] == [
+        {"entity_id": [TAP_DIAL_SCENES["button_3"]], "brightness": 255, "transition": 1.5},
+        {"entity_id": [TAP_DIAL_SCENES["button_2"]], "transition": 1.5},
+    ]
+
+    activate.clear()
+    await _fire_dial(hass, ieee_mix, "button_2")
+    assert [c.data for c in light_off] == [
+        {"entity_id": ["light.kitchen", "light.bedroom_ceiling"], "transition": 2.0}
+    ]
+    assert [c.data for c in switch_off] == [{"entity_id": ["switch.hall_plug"]}]
+
+    light_off.clear()
+    switch_off.clear()
+    await _fire_dial(hass, ieee_mix, "button_3")
+    assert [c.data for c in activate] == [
+        {"entity_id": [TAP_DIAL_SCENES["button_3"]], "brightness": 100, "transition": 2.0}
+    ]
+    assert [c.data for c in light_off] == [
+        {"entity_id": ["light.bedroom_ceiling"], "transition": 2.0}
+    ]
+    assert [c.data for c in switch_off] == [{"entity_id": ["switch.hall_plug"]}]
 
 
 # ---------------------------------------------------------------------------
@@ -243,11 +285,29 @@ def _set_select(
     hass.states.async_set(DIMMER_SELECT, state, attrs)
 
 
-async def test_hue_dimmer_blueprint_cycles_and_resets_after_off(hass: HomeAssistant) -> None:
-    """On cycles zone scenes, skips `off`, resets after off, and hold jumps back to scene 1."""
+def _register_dimmer(hass: HomeAssistant, ieee: str, name: str) -> str:
+    zha_entry = MockConfigEntry(domain="zha")
+    zha_entry.add_to_hass(hass)
+    dev = dr.async_get(hass).async_get_or_create(
+        config_entry_id=zha_entry.entry_id,
+        identifiers={("zha", ieee)},
+        manufacturer="Philips",
+        model="RWL021",
+        name=name,
+    )
+    get_zha_data(hass).device_trigger_cache[dev.id] = (
+        ieee,
+        PhilipsRwlRemoteCluster.generate_device_automation_triggers(),
+    )
+    return dev.id
+
+
+async def test_hue_dimmer_blueprint_cycles_resets_and_ignores_dim_buttons(
+    hass: HomeAssistant,
+) -> None:
+    """On cycles zone scenes, skips `off`, resets after off, and ignores Off/Up/Down presses."""
     calls = await setup_dimmer_automation(hass)
 
-    # Off + On -> starts at option 0 rather than advancing from old/off state.
     _set_select(hass, STATE_OFF, light_state=STATE_OFF)
     await fire_dimmer(hass, "on_short_release")
     assert calls["activate_scene"][-1].data == {
@@ -255,7 +315,6 @@ async def test_hue_dimmer_blueprint_cycles_and_resets_after_off(hass: HomeAssist
         ATTR_SCENE: "Natural light",
     }
 
-    # Steps through scenes and wraps from Prism past `off` straight to Natural light.
     for state, cmd, expected in (
         ("Natural light", "on_short_release", "Nature's colours"),
         ("Nature's colours", "on_double_press", "Prism"),
@@ -266,12 +325,10 @@ async def test_hue_dimmer_blueprint_cycles_and_resets_after_off(hass: HomeAssist
         await fire_dimmer(hass, cmd)
         assert calls["activate_scene"][-1].data[ATTR_SCENE] == expected
 
-    # Light switched off externally -> next On restarts from index 0.
     _set_select(hass, "Cool bright", light_state=STATE_OFF)
     await fire_dimmer(hass, "on_short_release")
     assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Natural light"
 
-    # Missing light_entity_id and unknown select state still start at index 0 and cycle.
     _set_select(hass, STATE_UNKNOWN, light_state=None)
     await fire_dimmer(hass, "on_short_release")
     assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Natural light"
@@ -280,12 +337,9 @@ async def test_hue_dimmer_blueprint_cycles_and_resets_after_off(hass: HomeAssist
     assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Nature's colours"
     assert all(c.data[ATTR_SCENE] != STATE_OFF for c in calls["activate_scene"])
 
-
-async def test_hue_dimmer_blueprint_ignores_off_and_dim_buttons(hass: HomeAssistant) -> None:
-    """Off and Up/Down presses do not trigger HA light calls (left for ZHA hardware binding)."""
-    calls = await setup_dimmer_automation(hass)
+    # Off and Up/Down presses do not trigger HA light calls (left for ZHA hardware binding).
+    calls["activate_scene"].clear()
     _set_select(hass, "Natural light")
-
     for cmd in (
         "off_short_release",
         "off_double_press",
@@ -296,33 +350,63 @@ async def test_hue_dimmer_blueprint_ignores_off_and_dim_buttons(hass: HomeAssist
         "down_hold",
     ):
         await fire_dimmer(hass, cmd)
-
-    assert calls["activate_scene"] == []
-    assert calls["on"] == []
-    assert calls["off"] == []
+    assert (calls["activate_scene"], calls["on"], calls["off"]) == ([], [], [])
 
 
-@pytest.mark.parametrize("with_blank", [False, True], ids=["dedup", "stops_at_blank"])
-async def test_hue_dimmer_blueprint_progressive_library_slots(
-    hass: HomeAssistant, with_blank: bool
-) -> None:
-    """Library slots cycle unoffered scenes, deduplicate case-insensitively, and stop at blank."""
-    inputs = (
-        {"scene_1": "Relax", "scene_2": "", "scene_3": "Energize"}
-        if with_blank
-        else {
-            "scene_1": "Savanna sunset",
-            "scene_2": "Relax",
-            "scene_3": "blossom",
-            "scene_4": "RELAX",
-        }
+async def test_hue_dimmer_progressive_slots_and_cycle_turn_off(hass: HomeAssistant) -> None:
+    """Library slots dedup case-insensitively, stop at blank, and cycle_button=turn_off works."""
+    ieee_dedup, ieee_blank, ieee_off = (
+        "00:17:88:01:30:00:00:01",
+        "00:17:88:01:30:00:00:02",
+        "00:17:88:01:30:00:00:03",
     )
-    calls = await setup_dimmer_automation(hass, inputs)
-    if with_blank:
-        _set_select(hass, "Relax", **{ATTR_ACTIVE_SCENE: "Relax"})
-        await fire_dimmer(hass, "on_short_release")
-        assert calls["activate_scene"][-1].data[ATTR_SCENE] == "Relax"
-        return
+    dev_dedup = _register_dimmer(hass, ieee_dedup, "Dimmer Dedup")
+    dev_blank = _register_dimmer(hass, ieee_blank, "Dimmer Blank")
+    dev_off = _register_dimmer(hass, ieee_off, "Dimmer Turn Off")
+    activate = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
+    await setup_blueprint_automations(
+        hass,
+        [
+            (
+                "dimmer_switch.yaml",
+                f"{DOMAIN}/dimmer_switch.yaml",
+                "dimmer_dedup",
+                "Dimmer Dedup",
+                {
+                    "dimmer": dev_dedup,
+                    "scene_select": DIMMER_SELECT,
+                    "scene_1": "Savanna sunset",
+                    "scene_2": "Relax",
+                    "scene_3": "blossom",
+                    "scene_4": "RELAX",
+                },
+            ),
+            (
+                "dimmer_switch.yaml",
+                f"{DOMAIN}/dimmer_switch.yaml",
+                "dimmer_blank",
+                "Dimmer Blank",
+                {
+                    "dimmer": dev_blank,
+                    "scene_select": DIMMER_SELECT,
+                    "scene_1": "Relax",
+                    "scene_2": "",
+                    "scene_3": "Energize",
+                },
+            ),
+            (
+                "dimmer_switch.yaml",
+                f"{DOMAIN}/dimmer_switch.yaml",
+                "dimmer_off",
+                "Dimmer Turn Off",
+                {
+                    "dimmer": dev_off,
+                    "scene_select": DIMMER_SELECT,
+                    "cycle_button": "turn_off",
+                },
+            ),
+        ],
+    )
 
     for active, key, cmd, expected in (
         ("Savanna sunset", "savanna_sunset", "on_short_release", "Relax"),
@@ -331,14 +415,33 @@ async def test_hue_dimmer_blueprint_progressive_library_slots(
         ("Blossom", "blossom", "on_long_release", "Savanna sunset"),
     ):
         _set_select(hass, STATE_UNKNOWN, **{ATTR_ACTIVE_SCENE: active, ATTR_SCENE_KEY: key})
-        await fire_dimmer(hass, cmd)
-        assert calls["activate_scene"][-1].data[ATTR_SCENE] == expected
+        hass.bus.async_fire("zha_event", {"device_ieee": ieee_dedup, "command": cmd})
+        await hass.async_block_till_done()
+        assert activate[-1].data[ATTR_SCENE] == expected
+
+    _set_select(hass, "Relax", **{ATTR_ACTIVE_SCENE: "Relax"})
+    hass.bus.async_fire("zha_event", {"device_ieee": ieee_blank, "command": "on_short_release"})
+    await hass.async_block_till_done()
+    assert activate[-1].data[ATTR_SCENE] == "Relax"
+
+    activate.clear()
+    _set_select(hass, "Natural light")
+    hass.bus.async_fire("zha_event", {"device_ieee": ieee_off, "command": "on_short_release"})
+    await hass.async_block_till_done()
+    assert activate == []
+    hass.bus.async_fire("zha_event", {"device_ieee": ieee_off, "command": "off_short_release"})
+    await hass.async_block_till_done()
+    assert activate[-1].data == {ATTR_ENTITY_ID: [DIMMER_SELECT], ATTR_SCENE: "Nature's colours"}
+    hass.bus.async_fire("zha_event", {"device_ieee": ieee_off, "command": "off_long_release"})
+    await hass.async_block_till_done()
+    assert activate[-1].data == {ATTR_ENTITY_ID: [DIMMER_SELECT], ATTR_SCENE: "Natural light"}
 
 
 async def test_hue_dimmer_blueprint_end_to_end_with_unoffered_library_scenes(
     hass: HomeAssistant, loaded: MockConfigEntry
 ) -> None:
     """Real loaded zone cycles between offered and unoffered library scenes end-to-end."""
+    del loaded
     calls = await setup_dimmer_automation(
         hass,
         {"scene_1": "Relax", "scene_2": "Blossom"},
@@ -363,34 +466,22 @@ async def test_hue_dimmer_blueprint_end_to_end_with_unoffered_library_scenes(
         assert state.attributes[ATTR_SCENE_KEY] == exp_key
 
 
-async def test_hue_dimmer_blueprint_cycle_button_turn_off(hass: HomeAssistant) -> None:
-    """cycle_button=turn_off cycles on Off / Hue presses and ignores On presses."""
-    calls = await setup_dimmer_automation(hass, {"cycle_button": "turn_off"})
-    _set_select(hass, "Natural light")
-
-    await fire_dimmer(hass, "on_short_release")
-    assert calls["activate_scene"] == []
-
-    await fire_dimmer(hass, "off_short_release")
-    assert calls["activate_scene"][-1].data == {
-        ATTR_ENTITY_ID: [DIMMER_SELECT],
-        ATTR_SCENE: "Nature's colours",
-    }
-
-    await fire_dimmer(hass, "off_long_release")
-    assert calls["activate_scene"][-1].data == {
-        ATTR_ENTITY_ID: [DIMMER_SELECT],
-        ATTR_SCENE: "Natural light",
-    }
+# ---------------------------------------------------------------------------
+# 3. Detached Switch blueprint (detached_switch.yaml)
+# ---------------------------------------------------------------------------
 
 
-async def test_detached_switch_toggles_scene_and_off(hass: HomeAssistant) -> None:
-    """Detached switch starts the chosen scene when off, turns off when on, or restores last."""
+async def test_detached_switch_toggles_startup_guard_and_specific_lights(
+    hass: HomeAssistant,
+) -> None:
+    """Detached switch toggles scenes/lights, skips startup transitions, and targets lights."""
     activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
     turn_on_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
     turn_off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
     hass.states.async_set("light.living", STATE_OFF)
+    hass.states.async_set("light.living_ceiling", STATE_OFF)
     hass.states.async_set(SELECT, STATE_OFF, {"light_entity_id": "light.living"})
+    hass.states.async_set("event.wall_switch", "unavailable")
     await setup_blueprint_automations(
         hass,
         [
@@ -423,36 +514,6 @@ async def test_detached_switch_toggles_scene_and_off(hass: HomeAssistant) -> Non
                     "scene": "",
                 },
             ),
-        ],
-    )
-
-    hass.bus.async_fire("zha_event", {"command": "toggle", "device_ieee": "aa:bb"})
-    await hass.async_block_till_done()
-    assert len(activate_calls) == 1
-    assert activate_calls[0].data == {ATTR_ENTITY_ID: [SELECT], ATTR_SCENE: "Natural light"}
-
-    hass.states.async_set("light.living", STATE_ON)
-    hass.bus.async_fire("zha_event", {"command": "toggle", "device_ieee": "aa:bb"})
-    await hass.async_block_till_done()
-    assert len(turn_off_calls) == 1
-    assert turn_off_calls[0].data == {ATTR_ENTITY_ID: ["light.living"]}
-
-    hass.states.async_set("light.living", STATE_OFF)
-    hass.bus.async_fire("zha_event", {"command": "plain", "device_ieee": "aa:bb"})
-    await hass.async_block_till_done()
-    assert len(turn_on_calls) == 1
-    assert turn_on_calls[0].data == {ATTR_ENTITY_ID: ["light.living"]}
-
-
-async def test_detached_switch_ignores_startup_state_transitions(hass: HomeAssistant) -> None:
-    """State triggers skip unknown/unavailable transitions and fire on real state changes."""
-    activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
-    hass.states.async_set("light.living", STATE_OFF)
-    hass.states.async_set(SELECT, STATE_OFF, {"light_entity_id": "light.living"})
-    hass.states.async_set("event.wall_switch", "unavailable")
-    await setup_blueprint_automations(
-        hass,
-        [
             (
                 "detached_switch.yaml",
                 f"{DOMAIN}/detached_switch.yaml",
@@ -463,33 +524,7 @@ async def test_detached_switch_ignores_startup_state_transitions(hass: HomeAssis
                     "scene_select": SELECT,
                     "scene": "Relax",
                 },
-            )
-        ],
-    )
-
-    for state in ("2026-12-27T19:00:00+00:00", "unavailable", "2026-12-27T19:01:00+00:00"):
-        hass.states.async_set("event.wall_switch", state)
-        await hass.async_block_till_done()
-    assert activate_calls == []
-
-    hass.states.async_set("event.wall_switch", "2026-12-27T19:02:00+00:00")
-    await hass.async_block_till_done()
-    assert len(activate_calls) == 1
-    assert activate_calls[0].data == {ATTR_ENTITY_ID: [SELECT], ATTR_SCENE: "Relax"}
-
-
-async def test_detached_switch_with_specific_lights(hass: HomeAssistant) -> None:
-    """When lights is set, Detached Switch checks and toggles only those light(s)."""
-    activate_calls = async_mock_service(hass, DOMAIN, SERVICE_ACTIVATE_SCENE)
-    turn_on_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
-    turn_off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
-    # Room group is on (e.g. a bedside lamp is lit), while the main ceiling light is off.
-    hass.states.async_set("light.living", STATE_ON)
-    hass.states.async_set("light.living_ceiling", STATE_OFF)
-    hass.states.async_set(SELECT, STATE_ON, {"light_entity_id": "light.living"})
-    await setup_blueprint_automations(
-        hass,
-        [
+            ),
             (
                 "detached_switch.yaml",
                 f"{DOMAIN}/detached_switch.yaml",
@@ -499,7 +534,7 @@ async def test_detached_switch_with_specific_lights(hass: HomeAssistant) -> None
                     "switch_trigger": {
                         "trigger": "event",
                         "event_type": "zha_event",
-                        "event_data": {"command": "toggle", "device_ieee": "aa:bb"},
+                        "event_data": {"command": "main_toggle", "device_ieee": "aa:bb"},
                     },
                     "scene_select": SELECT,
                     "lights": ["light.living_ceiling"],
@@ -514,7 +549,7 @@ async def test_detached_switch_with_specific_lights(hass: HomeAssistant) -> None
                     "switch_trigger": {
                         "trigger": "event",
                         "event_type": "zha_event",
-                        "event_data": {"command": "plain", "device_ieee": "aa:bb"},
+                        "event_data": {"command": "main_plain", "device_ieee": "aa:bb"},
                     },
                     "scene_select": SELECT,
                     "lights": ["light.living_ceiling"],
@@ -524,30 +559,55 @@ async def test_detached_switch_with_specific_lights(hass: HomeAssistant) -> None
         ],
     )
 
-    # Ceiling light is off -> starts the scene only on light.living_ceiling (ignores room on state).
     hass.bus.async_fire("zha_event", {"command": "toggle", "device_ieee": "aa:bb"})
     await hass.async_block_till_done()
-    assert turn_off_calls == []
-    assert len(activate_calls) == 1
-    assert activate_calls[0].data == {
-        ATTR_ENTITY_ID: [SELECT],
-        ATTR_SCENE: "Natural light",
-        ATTR_LIGHTS: ["light.living_ceiling"],
-    }
+    assert [c.data for c in activate_calls] == [
+        {ATTR_ENTITY_ID: [SELECT], ATTR_SCENE: "Natural light"}
+    ]
 
-    # Ceiling light is on -> turns off only light.living_ceiling, leaving other lamps alone.
-    hass.states.async_set("light.living_ceiling", STATE_ON)
+    hass.states.async_set("light.living", STATE_ON)
     hass.bus.async_fire("zha_event", {"command": "toggle", "device_ieee": "aa:bb"})
     await hass.async_block_till_done()
-    assert len(turn_off_calls) == 1
-    assert turn_off_calls[0].data == {ATTR_ENTITY_ID: ["light.living_ceiling"]}
+    assert [c.data for c in turn_off_calls] == [{ATTR_ENTITY_ID: ["light.living"]}]
 
-    # Empty scene with specific lights turns on only light.living_ceiling.
-    hass.states.async_set("light.living_ceiling", STATE_OFF)
+    hass.states.async_set("light.living", STATE_OFF)
     hass.bus.async_fire("zha_event", {"command": "plain", "device_ieee": "aa:bb"})
     await hass.async_block_till_done()
-    assert len(turn_on_calls) == 1
-    assert turn_on_calls[0].data == {ATTR_ENTITY_ID: ["light.living_ceiling"]}
+    assert [c.data for c in turn_on_calls] == [{ATTR_ENTITY_ID: ["light.living"]}]
+
+    # State triggers skip unknown/unavailable transitions and fire on real state changes.
+    activate_calls.clear()
+    for state in ("2026-12-27T19:00:00+00:00", "unavailable", "2026-12-27T19:01:00+00:00"):
+        hass.states.async_set("event.wall_switch", state)
+        await hass.async_block_till_done()
+    assert activate_calls == []
+    hass.states.async_set("event.wall_switch", "2026-12-27T19:02:00+00:00")
+    await hass.async_block_till_done()
+    assert [c.data for c in activate_calls] == [{ATTR_ENTITY_ID: [SELECT], ATTR_SCENE: "Relax"}]
+
+    # Specific lights check and toggle only light.living_ceiling while room group is on.
+    activate_calls.clear()
+    turn_on_calls.clear()
+    turn_off_calls.clear()
+    hass.states.async_set("light.living", STATE_ON)
+    hass.states.async_set("light.living_ceiling", STATE_OFF)
+    hass.bus.async_fire("zha_event", {"command": "main_toggle", "device_ieee": "aa:bb"})
+    await hass.async_block_till_done()
+    assert [c.data for c in activate_calls] == [
+        {
+            ATTR_ENTITY_ID: [SELECT],
+            ATTR_SCENE: "Natural light",
+            ATTR_LIGHTS: ["light.living_ceiling"],
+        }
+    ]
+    hass.states.async_set("light.living_ceiling", STATE_ON)
+    hass.bus.async_fire("zha_event", {"command": "main_toggle", "device_ieee": "aa:bb"})
+    await hass.async_block_till_done()
+    assert [c.data for c in turn_off_calls] == [{ATTR_ENTITY_ID: ["light.living_ceiling"]}]
+    hass.states.async_set("light.living_ceiling", STATE_OFF)
+    hass.bus.async_fire("zha_event", {"command": "main_plain", "device_ieee": "aa:bb"})
+    await hass.async_block_till_done()
+    assert [c.data for c in turn_on_calls] == [{ATTR_ENTITY_ID: ["light.living_ceiling"]}]
 
 
 # ---------------------------------------------------------------------------
@@ -561,11 +621,12 @@ async def _settle() -> None:
         await asyncio.sleep(0)
 
 
-async def test_bound_switch_sync_polls_lights_after_delay(
+async def test_bound_switch_sync_delay_and_startup_guard(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Bound Switch Sync waits the configured delay, restarts on rapid flips, and polls lights."""
+    """Bound Switch Sync debounces delays, handles delay=0/empty, and skips startup transitions."""
     update_calls = async_mock_service(hass, HA_DOMAIN, SERVICE_UPDATE_ENTITY)
+    hass.states.async_set("binary_sensor.wall_switch_opening", "unavailable")
     await setup_blueprint_automations(
         hass,
         [
@@ -613,6 +674,20 @@ async def test_bound_switch_sync_polls_lights_after_delay(
                     "delay": 0,
                 },
             ),
+            (
+                "bound_switch_sync.yaml",
+                f"{DOMAIN}/bound_switch_sync.yaml",
+                "bound_sync_state",
+                "Wall Switch State Sync",
+                {
+                    "switch_trigger": {
+                        "trigger": "state",
+                        "entity_id": "binary_sensor.wall_switch_opening",
+                    },
+                    "lights": ["light.bedroom_light"],
+                    "delay": 0,
+                },
+            ),
         ],
     )
 
@@ -634,51 +709,26 @@ async def test_bound_switch_sync_polls_lights_after_delay(
     freezer.tick(timedelta(milliseconds=500))
     async_fire_time_changed_exact(hass)
     await hass.async_block_till_done()
-    assert len(update_calls) == 1
-    assert update_calls[0].data == {ATTR_ENTITY_ID: ["light.bedroom_light", "light.office_light"]}
+    assert [c.data for c in update_calls] == [
+        {ATTR_ENTITY_ID: ["light.bedroom_light", "light.office_light"]}
+    ]
 
-    # delay=0 polls a single string light immediately without waiting.
+    # delay=0 polls a single string light immediately; empty light list is a safe no-op.
     hass.bus.async_fire("zha_event", {"cluster_id": 6, "device_ieee": "cc:dd"})
     await hass.async_block_till_done()
-    assert len(update_calls) == 2
-    assert update_calls[1].data == {ATTR_ENTITY_ID: ["light.hall_light"]}
-
-    # Empty light list is a safe no-op.
     hass.bus.async_fire("zha_event", {"cluster_id": 6, "device_ieee": "ee:ff"})
     await hass.async_block_till_done()
-    assert len(update_calls) == 2
+    assert [c.data for c in update_calls] == [
+        {ATTR_ENTITY_ID: ["light.bedroom_light", "light.office_light"]},
+        {ATTR_ENTITY_ID: ["light.hall_light"]},
+    ]
 
-
-async def test_bound_switch_sync_ignores_startup_state_transitions(hass: HomeAssistant) -> None:
-    """State triggers skip unknown/unavailable transitions and poll on real state changes."""
-    update_calls = async_mock_service(hass, HA_DOMAIN, SERVICE_UPDATE_ENTITY)
-    hass.states.async_set("binary_sensor.wall_switch_opening", "unavailable")
-    await setup_blueprint_automations(
-        hass,
-        [
-            (
-                "bound_switch_sync.yaml",
-                f"{DOMAIN}/bound_switch_sync.yaml",
-                "bound_sync_state",
-                "Wall Switch State Sync",
-                {
-                    "switch_trigger": {
-                        "trigger": "state",
-                        "entity_id": "binary_sensor.wall_switch_opening",
-                    },
-                    "lights": ["light.bedroom_light"],
-                    "delay": 0,
-                },
-            )
-        ],
-    )
-
+    # State triggers skip unknown/unavailable transitions and poll on real state changes.
+    update_calls.clear()
     for state in (STATE_OFF, "unavailable", STATE_ON):
         hass.states.async_set("binary_sensor.wall_switch_opening", state)
         await hass.async_block_till_done()
     assert update_calls == []
-
     hass.states.async_set("binary_sensor.wall_switch_opening", STATE_OFF)
     await hass.async_block_till_done()
-    assert len(update_calls) == 1
-    assert update_calls[0].data == {ATTR_ENTITY_ID: ["light.bedroom_light"]}
+    assert [c.data for c in update_calls] == [{ATTR_ENTITY_ID: ["light.bedroom_light"]}]

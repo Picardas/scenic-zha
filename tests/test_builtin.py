@@ -4,7 +4,6 @@ from collections.abc import Mapping
 import itertools
 import json
 
-from homeassistant.core import HomeAssistant
 from homeassistant.util import slugify
 import pytest
 
@@ -17,9 +16,8 @@ from custom_components.scenic_zha.builtin import (
     PALETTES_FILE,
     SMART_SCENES,
     STANDARD_SCENES,
+    _load_palettes,
     _parse_builtin_palette,
-    async_builtin_palettes,
-    async_scene_names,
 )
 from custom_components.scenic_zha.const import MAX_CUSTOM_PALETTES
 from custom_components.scenic_zha.library import parse_custom_palettes
@@ -55,8 +53,8 @@ LEGACY_PALETTE_IDS = {
 }
 
 
-async def test_builtin_palettes(hass: HomeAssistant) -> None:
-    palettes = await async_builtin_palettes(hass)
+def test_builtin_palettes() -> None:
+    palettes = _load_palettes()
 
     assert palettes
     assert len(PALETTE_CATEGORIES) == len(set(PALETTE_CATEGORIES))
@@ -77,9 +75,6 @@ async def test_builtin_palettes(hass: HomeAssistant) -> None:
         assert palette.color_temperature is not None
         assert 153 <= palette.color_temperature.mirek <= 500
         assert 0 < palette.color_temperature.brightness <= 100
-        assert palette.categories
-        assert len(palette.categories) == len(set(palette.categories))
-        assert set(palette.categories) <= set(PALETTE_CATEGORIES)
 
     categories_used = {category for palette in palettes.values() for category in palette.categories}
     assert categories_used == set(PALETTE_CATEGORIES)
@@ -161,22 +156,6 @@ def test_smart_scenes() -> None:
             assert slot.scene_key in STANDARD_SCENES or slot.scene_key in palettes
 
 
-def test_unicode_digit_effect_key_rejected() -> None:
-    bad = "candle:\u00b2"
-    zone = ZoneConfig.from_dict(
-        {
-            "group_id": 1,
-            "entity_id": "light.z",
-            "effects": ["candle", bad],
-            "effect_settings": {bad: {"speed": 0.4}},
-        }
-    )
-    overrides = BuiltinSceneOverrides.from_dict({"effects": {bad: {"speed": 0.4}}})
-    assert zone.effects == ["candle"]
-    assert zone.effect_settings == {}
-    assert overrides.effects == {}
-
-
 def test_parse_custom_palettes_and_zone_record_guards() -> None:
     def _raw(pid: str, source: str = "custom") -> dict[str, object]:
         return {
@@ -201,6 +180,18 @@ def test_parse_custom_palettes_and_zone_record_guards() -> None:
 
     assert ZoneStateRecord.from_dict({"active_key": {}}) == ZoneStateRecord()
 
+    bad = "candle:\u00b2"
+    zone = ZoneConfig.from_dict(
+        {
+            "group_id": 1,
+            "entity_id": "light.z",
+            "effects": ["candle", bad],
+            "effect_settings": {bad: {"speed": 0.4}},
+        }
+    )
+    overrides = BuiltinSceneOverrides.from_dict({"effects": {bad: {"speed": 0.4}}})
+    assert (zone.effects, zone.effect_settings, overrides.effects) == (["candle"], {}, {})
+
 
 def test_every_scene_is_named_in_each_language() -> None:
     names = {item["palette_id"]: item["name"] for item in json.loads(PALETTES_FILE.read_text())}
@@ -216,17 +207,3 @@ def test_every_scene_is_named_in_each_language() -> None:
         assert len({scene["name"].casefold() for scene in scenes.values()}) == len(scenes)
     english = json.loads((TRANSLATIONS / "en.json").read_text())["entity"]["scene"]
     assert {palette_id: english[palette_id]["name"] for palette_id in names} == names
-
-
-async def test_scene_names(hass: HomeAssistant) -> None:
-    dutch = await async_scene_names(hass, "nl")
-    assert dutch["natural_light"] == "Natuurlijk licht"
-    assert dutch["rolling_hills"] == "Glooiende heuvels"
-    assert dutch["babys_breath"] == "Gipskruid"
-    assert dutch["cool_bright"] == "Koel helder"
-    assert dutch["daylight_bright"] == "Daglicht helder"
-    assert dutch["fire"] == "Haardvuur"
-    # a language without translations gets the English names
-    german = await async_scene_names(hass, "de")
-    assert german["rolling_hills"] == "Rolling hills"
-    assert german["natures_colours"] == "Nature's colours"

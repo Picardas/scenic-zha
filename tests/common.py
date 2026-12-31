@@ -4,18 +4,22 @@ import asyncio
 from collections.abc import AsyncIterator, Generator, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, date, datetime
+import json
+import logging
 from pathlib import Path
 import shutil
 from typing import Any, Literal
 from unittest.mock import Mock, patch
 
-from homeassistant.auth.models import Credentials
+from homeassistant.auth.models import Credentials, User
+from homeassistant.components import websocket_api
 from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
 )
+from homeassistant.components.websocket_api import commands as ws_commands
 from homeassistant.components.zha.helpers import get_zha_data
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
@@ -222,10 +226,12 @@ def schema_field(schema: Any, key: str) -> Any:
 async def setup_blueprint_automations(
     hass: HomeAssistant,
     specs: Sequence[tuple[str | Path, str, str, str, dict[str, Any]]],
+    *,
+    extra_configs: Sequence[dict[str, Any]] = (),
 ) -> None:
     """Copy blueprint YAML files into hass's config dir and set up their automations."""
     bp_root = Path(hass.config.path("blueprints", "automation"))
-    configs: list[dict[str, Any]] = []
+    configs: list[dict[str, Any]] = list(extra_configs)
     for source, bp_ref, automation_id, alias, inputs_data in specs:
         target = bp_root / bp_ref
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -301,6 +307,7 @@ async def setup_dimmer_automation(
     *,
     scene_select: str = DIMMER_SELECT,
     mock_activate: bool = True,
+    extra_configs: Sequence[dict[str, Any]] = (),
 ) -> dict[str, list[ServiceCall]]:
     """Validate and set up the Hue Dimmer blueprint automation with mocked ZHA triggers."""
     zha_entry = MockConfigEntry(domain="zha")
@@ -332,6 +339,7 @@ async def setup_dimmer_automation(
                 },
             )
         ],
+        extra_configs=extra_configs,
     )
 
     calls: dict[str, list[ServiceCall]] = {
@@ -483,8 +491,6 @@ class FakeTransport:
         self.assumed_colors: dict[str, tuple[tuple[float, float] | None, int | None]] = {}
         # ieee -> transition duration in seconds passed to assume_state
         self.assumed_transitions: dict[str, float | None] = {}
-        # ieee -> transition duration in seconds passed to settle_transition
-        self.settled_transitions: dict[str, float | None] = {}
         # (ieees, transition_s) recorded for each guard_transition entry
         self.guard_calls: list[tuple[list[str], float | None]] = []
         self.active_guard: list[str] | None = None
@@ -587,8 +593,7 @@ class FakeTransport:
             self.active_guard = previous
 
     def settle_transition(self, lamp: Lamp, *, transition: float | None = None) -> None:
-        """Record a post-`light.turn_on` transition settle guard."""
-        self.settled_transitions[lamp.ieee] = transition
+        """No-op stub for post-`light.turn_on` transition settle guard."""
 
     def assume_state(
         self,
@@ -782,3 +787,91 @@ def set_palettes(manager: ScenicZhaManager, palettes: Iterable[Palette]) -> None
     for item in palettes:
         manager.palettes[item.palette_id] = item
     manager.library_updated()
+
+
+async def load_manager(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    *,
+    palettes: Sequence[Palette] = (),
+    restore: bool = False,
+) -> ScenicZhaManager:
+    """Load `ScenicZhaManager` directly without setting up HA entity platforms."""
+    manager = await ScenicZhaManager.async_load(hass, entry)
+    if palettes:
+        set_palettes(manager, palettes)
+    if restore:
+        await manager.async_restore()
+    return manager
+
+
+@asynccontextmanager
+async def open_manager(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    *,
+    palettes: Sequence[Palette] = (),
+    restore: bool = False,
+) -> AsyncIterator[ScenicZhaManager]:
+    """Load `ScenicZhaManager` directly and shut it down on exit without HA entity platforms."""
+    manager = await load_manager(hass, entry, palettes=palettes, restore=restore)
+    try:
+        yield manager
+    finally:
+        await manager.async_shutdown()
+
+
+class DirectWSClient:
+    """In-process websocket client backed by HA's real `ActiveConnection` (no HTTP/TCP)."""
+
+    def __init__(self, hass: HomeAssistant, user: User) -> None:
+        """Create a direct connection for `user` and ensure core WS commands exist."""
+        handlers = hass.data.setdefault(websocket_api.DOMAIN, {})
+        if "ping" not in handlers:
+            websocket_api.async_register_command(hass, ws_commands.handle_ping)
+        if "unsubscribe_events" not in handlers:
+            websocket_api.async_register_command(hass, ws_commands.handle_unsubscribe_events)
+        self._hass = hass
+        self._queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self._next_id = 0
+        self._closed = False
+        self.connection = websocket_api.ActiveConnection(
+            logging.getLogger(__name__),
+            hass,
+            self._enqueue,
+            user,
+            None,
+            None,
+        )
+
+    def _enqueue(self, payload: Any) -> None:
+        """Decode and enqueue outgoing frames, matching aiohttp WS JSON framing."""
+        if self._closed:
+            return
+        if callable(payload):
+            payload = payload()
+        if isinstance(payload, (bytes, bytearray, str)):
+            data: dict[str, Any] = json.loads(payload)
+        else:
+            data = json.loads(json.dumps(payload, default=str))
+        self._queue.put_nowait(data)
+
+    async def send_json_auto_id(self, message: dict[str, Any]) -> None:
+        """Dispatch `message` through `ActiveConnection.async_handle` with an auto id."""
+        if message.get("type") == "ping":
+            await self._hass.async_block_till_done()
+        self._next_id += 1
+        wire = json.loads(json.dumps({**message, "id": self._next_id}, default=str))
+        self.connection.async_handle(wire)
+        await asyncio.sleep(0)
+
+    async def receive_json(self) -> dict[str, Any]:
+        """Return the next queued JSON frame."""
+        return await self._queue.get()
+
+    async def close(self) -> None:
+        """Close the connection idempotently, triggering subscription cleanups."""
+        if self._closed:
+            return
+        self._closed = True
+        self.connection.async_handle_close()
