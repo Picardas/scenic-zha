@@ -31,7 +31,6 @@ from custom_components.scenic_zha.const import (
     ATTR_SCENE,
     ATTR_SCENE_KEY,
     ATTR_SPEED,
-    CONF_ZONES,
     DOMAIN,
     SERVICE_ACTIVATE,
     SERVICE_ACTIVATE_SCENE,
@@ -143,15 +142,16 @@ async def test_select_exposes_light_scene_key_and_scene_entities(
     assert "relax" in state.attributes[ATTR_SCENE_ENTITIES]
 
 
+@pytest.mark.usefixtures("zha", "group_device")
 async def test_scene_key_stays_canonical_under_non_english_locale(
-    hass: HomeAssistant, loaded: MockConfigEntry
+    hass: HomeAssistant, entry: MockConfigEntry
 ) -> None:
     hass.config.language = "nl"
-    assert await hass.config_entries.async_reload(loaded.entry_id)
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
     await hass.services.async_call(
-        "scene", "turn_on", {ATTR_ENTITY_ID: "scene.zone_group_relax"}, blocking=True
+        "scene", "turn_on", {ATTR_ENTITY_ID: "scene.zone_group_ontspannen"}, blocking=True
     )
     state = hass.states.get(SELECT)
     assert state is not None
@@ -160,7 +160,7 @@ async def test_scene_key_stays_canonical_under_non_english_locale(
     assert state.attributes[ATTR_ACTIVE_SCENE] == "Ontspannen"
 
     # Enabling `natural_light` and `nightlight` exposes Dutch labels and English fallback aliases.
-    await loaded.runtime_data.editor.async_set_zone_scenes(
+    await entry.runtime_data.editor.async_set_zone_scenes(
         ZONE_ID, ["natural_light", "nightlight", "relax"]
     )
     await hass.async_block_till_done()
@@ -176,74 +176,41 @@ async def test_scene_key_stays_canonical_under_non_english_locale(
     assert by_name["Nightlight"] == expected_nightlight_scene
 
 
-async def test_scene_registry_rename_and_new_scene_sync(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    # Renaming an existing scene entity updates scene_entities immediately.
-    entity_registry.async_update_entity(
-        "scene.zone_group_relax", new_entity_id="scene.living_room_cozy"
-    )
-    await hass.async_block_till_done()
-
-    state = hass.states.get(SELECT)
-    assert state is not None
-    assert state.attributes[ATTR_SCENE_ENTITIES]["relax"] == "scene.living_room_cozy"
-    assert state.attributes[ATTR_SCENE_ENTITIES_BY_NAME]["Relax"] == "scene.living_room_cozy"
-
-    # Adding a newly offered palette adds its scene entity to scene_entities.
-    manager = loaded.runtime_data
-    set_palettes(manager, [palette("custom:a"), palette("custom:b"), palette("custom:c")])
-    zone = {**loaded.options[CONF_ZONES][0], "palettes": ["custom:a", "custom:b", "custom:c"]}
-    hass.config_entries.async_update_entry(loaded, options={CONF_ZONES: [zone]})
-    assert await hass.config_entries.async_reload(loaded.entry_id)
-    await hass.async_block_till_done()
-
-    state = hass.states.get(SELECT)
-    assert state is not None
-    assert state.attributes[ATTR_SCENE_ENTITIES]["custom:c"] == "scene.zone_group_custom_c"
-
-    # Removing a scene from the registry drops it from scene_entities.
-    entity_registry.async_remove("scene.zone_group_custom_c")
-    await hass.async_block_till_done()
-
-    state = hass.states.get(SELECT)
-    assert state is not None
-    assert "custom:c" not in state.attributes[ATTR_SCENE_ENTITIES]
-
-
 @pytest.mark.usefixtures("zha", "group_device")
-async def test_light_entity_rename_and_removal_updates_attribute(
+async def test_scene_and_light_registry_sync(
     hass: HomeAssistant,
     make_entry: Callable[..., MockConfigEntry],
     entity_registry: er.EntityRegistry,
 ) -> None:
     light_entry = entity_registry.async_get(GROUP_LIGHT)
     assert light_entry is not None
-
-    # Reference the light by its registry UUID, as the config flow stores it.
-    entry = make_entry(entity_id=light_entry.id, palettes=[])
+    entry = make_entry(entity_id=light_entry.id, palettes=["custom:a", "custom:b"])
     assert await hass.config_entries.async_setup(entry.entry_id)
+    manager = entry.runtime_data
+    set_palettes(manager, [palette("custom:a"), palette("custom:b"), palette("custom:c")])
     await hass.async_block_till_done()
 
-    state = hass.states.get(SELECT)
-    assert state is not None
-    assert state.attributes[ATTR_LIGHT_ENTITY_ID] == GROUP_LIGHT
-
-    entity_registry.async_update_entity(GROUP_LIGHT, new_entity_id="light.lounge_group")
+    # Renaming an existing scene entity updates scene_entities immediately.
+    entity_registry.async_update_entity(
+        "scene.zone_group_relax", new_entity_id="scene.living_room_cozy"
+    )
     await hass.async_block_till_done()
-
     state = hass.states.get(SELECT)
-    assert state is not None
-    assert state.attributes[ATTR_LIGHT_ENTITY_ID] == "light.lounge_group"
+    assert state.attributes[ATTR_SCENE_ENTITIES]["relax"] == "scene.living_room_cozy"
+    assert state.attributes[ATTR_SCENE_ENTITIES_BY_NAME]["Relax"] == "scene.living_room_cozy"
 
-    entity_registry.async_remove("light.lounge_group")
+    # Adding a newly offered palette adds its scene entity without reloading; removing drops it.
+    await manager.editor.async_set_zone_scenes(
+        ZONE_ID, ["relax", "read", "custom:a", "custom:b", "custom:c"]
+    )
     await hass.async_block_till_done()
-
-    state = hass.states.get(SELECT)
-    assert state is not None
-    assert ATTR_LIGHT_ENTITY_ID not in state.attributes
+    assert (
+        hass.states.get(SELECT).attributes[ATTR_SCENE_ENTITIES]["custom:c"]
+        == "scene.zone_group_custom_c"
+    )
+    entity_registry.async_remove("scene.zone_group_custom_c")
+    await hass.async_block_till_done()
+    assert "custom:c" not in hass.states.get(SELECT).attributes[ATTR_SCENE_ENTITIES]
 
     # Disabling a scene removes it from scene_entities; re-enabling restores it.
     entity_registry.async_update_entity(
@@ -251,16 +218,22 @@ async def test_light_entity_rename_and_removal_updates_attribute(
     )
     await hass.async_block_till_done()
     state = hass.states.get(SELECT)
-    assert state is not None
     assert "read" not in state.attributes[ATTR_SCENE_ENTITIES]
     assert "Read" not in state.attributes[ATTR_SCENE_ENTITIES_BY_NAME]
-
     entity_registry.async_update_entity("scene.zone_group_read", disabled_by=None)
     await hass.async_block_till_done()
     state = hass.states.get(SELECT)
-    assert state is not None
     assert state.attributes[ATTR_SCENE_ENTITIES]["read"] == "scene.zone_group_read"
     assert state.attributes[ATTR_SCENE_ENTITIES_BY_NAME]["Read"] == "scene.zone_group_read"
+
+    # Light entity rename and removal update light_entity_id.
+    assert hass.states.get(SELECT).attributes[ATTR_LIGHT_ENTITY_ID] == GROUP_LIGHT
+    entity_registry.async_update_entity(GROUP_LIGHT, new_entity_id="light.lounge_group")
+    await hass.async_block_till_done()
+    assert hass.states.get(SELECT).attributes[ATTR_LIGHT_ENTITY_ID] == "light.lounge_group"
+    entity_registry.async_remove("light.lounge_group")
+    await hass.async_block_till_done()
+    assert ATTR_LIGHT_ENTITY_ID not in hass.states.get(SELECT).attributes
 
 
 async def test_unrelated_registry_updates_do_not_write_select_state(
@@ -388,8 +361,7 @@ async def test_brightness_scale_across_scene_types_and_precedence(
     hass: HomeAssistant, loaded: MockConfigEntry, lamps: list[Lamp], transport: FakeTransport
 ) -> None:
     manager = loaded.runtime_data
-    relax_level = level_from_percent(STANDARD_SCENES["relax"].brightness)
-    assert relax_level == 143
+    assert level_from_percent(STANDARD_SCENES["relax"].brightness) == 143
 
     # Standard scene via activate_scene: half of Relax (72), record.brightness stays None.
     await _activate_scene(hass, "Relax", transition=5, **{ATTR_BRIGHTNESS_SCALE: 0.5})
@@ -399,8 +371,8 @@ async def test_brightness_scale_across_scene_types_and_precedence(
         hue_recall_payload(GROUP, STANDARD_SCENES["relax"].scene_id, brightness=72, transition=50),
     ) in transport.groupcasts
 
-    # Standard scene via activate service: explicit brightness overrides brightness_scale.
-    transport.groupcasts.clear()
+    # Explicit brightness overrides brightness_scale.
+    transport.clear()
     await hass.services.async_call(
         DOMAIN,
         SERVICE_ACTIVATE,
@@ -423,24 +395,25 @@ async def test_brightness_scale_across_scene_types_and_precedence(
     assert manager.zone_record(ZONE_ID).brightness == 200
 
     # brightness_scale=1.0 takes the unscaled recall path.
-    transport.groupcasts.clear()
-    transport.group_commands.clear()
+    transport.clear()
     await _activate_scene(hass, "Relax", **{ATTR_BRIGHTNESS_SCALE: 1.0})
-    assert transport.groupcasts == []
-    assert transport.group_commands == [
-        (
-            GROUP,
-            CLUSTER_SCENES,
-            CMD_RECALL_SCENE,
-            recall_scene_payload(GROUP, STANDARD_SCENES["relax"].scene_id),
-        )
-    ]
+    assert (transport.groupcasts, transport.group_commands) == (
+        [],
+        [
+            (
+                GROUP,
+                CLUSTER_SCENES,
+                CMD_RECALL_SCENE,
+                recall_scene_payload(GROUP, STANDARD_SCENES["relax"].scene_id),
+            )
+        ],
+    )
 
-    # Smart scene: scales active slot without pinning record.brightness.
-    transport.groupcasts.clear()
+    # Smart scene scales active slot without pinning record.brightness.
+    transport.clear()
     await _activate_scene(hass, "Natural light", transition=5, **{ATTR_BRIGHTNESS_SCALE: 0.5})
-    assert manager.zone_record(ZONE_ID).brightness is None
     slot_key = manager.zone_record(ZONE_ID).smart_slot_scene
+    assert (manager.zone_record(ZONE_ID).brightness, slot_key is not None) == (None, True)
     assert slot_key is not None
     expected_slot = round(level_from_percent(STANDARD_SCENES[slot_key].brightness) * 0.5)
     assert (
@@ -450,118 +423,92 @@ async def test_brightness_scale_across_scene_types_and_precedence(
         ),
     ) in transport.groupcasts
 
-    # Palette (dynamic + static lamps): scales dynamic recall and static light.turn_on.
+    # Palette scales dynamic recall and static light.turn_on; unscaled recall sends raw command.
     light_calls = async_mock_service(hass, "light", SERVICE_TURN_ON)
-    transport.groupcasts.clear()
+    transport.clear()
     blossom = manager.palettes["blossom"]
     await _activate_scene(
-        hass,
-        "Blossom",
-        transition=3,
-        **{ATTR_DYNAMIC: False, ATTR_BRIGHTNESS_SCALE: 0.5},
+        hass, "Blossom", transition=3, **{ATTR_DYNAMIC: False, ATTR_BRIGHTNESS_SCALE: 0.5}
     )
-    assert manager.zone_record(ZONE_ID).brightness is None
     ct_lamp = next(item for item in lamps if item.kind is LampKind.COLOR_TEMP)
     ct_call = next(c for c in light_calls if c.data[ATTR_ENTITY_ID] == ct_lamp.entity_id)
     assert blossom.color_temperature is not None
-    assert ct_call.data["brightness"] == round(
-        level_from_percent(blossom.color_temperature.brightness) * 0.5
+    assert (manager.zone_record(ZONE_ID).brightness, ct_call.data["brightness"]) == (
+        None,
+        round(level_from_percent(blossom.color_temperature.brightness) * 0.5),
     )
     expected_dyn = round(level_from_percent(blossom.colors[0].brightness) * 0.5)
     assert transport.groupcasts == [
         (GROUP, hue_recall_payload(0, 0x80, brightness=expected_dyn, transition=30))
     ]
-    # Subsequent unscaled palette recall uses unscaled stored scene (no brightness byte override).
-    transport.groupcasts.clear()
-    transport.group_commands.clear()
+    transport.clear()
     await _activate_scene(hass, "Blossom", **{ATTR_DYNAMIC: False})
-    assert transport.groupcasts == []
-    assert transport.group_commands == [
-        (GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(0, 0x80))
-    ]
+    assert (transport.groupcasts, transport.group_commands) == (
+        [],
+        [(GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(0, 0x80))],
+    )
 
-    # Hue effect: scales effect.brightness (mixed lamp kinds -> unicast per lamp).
-    transport.signify_commands.clear()
+    # Hue effect scales effect.brightness (mixed lamp kinds -> unicast per lamp).
+    transport.clear()
     await _activate_scene(hass, "candle", **{ATTR_BRIGHTNESS_SCALE: 0.5})
     candle = HUE_EFFECTS["candle"]
     expected_effect = round(level_from_percent(candle.default_brightness) * 0.5)
-    assert (
-        lamps[0].ieee,
-        CLUSTER_HUE_EFFECTS,
-        CMD_HUE_EFFECT,
-        hue_effect_payload(
-            EFFECT_CANDLE,
-            brightness=expected_effect,
-            xy=candle.chips[0].xy,
-            speed=candle.default_speed,
+    assert {
+        (
+            lamps[0].ieee,
+            CLUSTER_HUE_EFFECTS,
+            CMD_HUE_EFFECT,
+            hue_effect_payload(
+                EFFECT_CANDLE,
+                brightness=expected_effect,
+                xy=candle.chips[0].xy,
+                speed=candle.default_speed,
+            ),
         ),
-    ) in transport.signify_commands
-    assert (
-        lamps[2].ieee,
-        CLUSTER_HUE_EFFECTS,
-        CMD_HUE_EFFECT,
-        hue_effect_payload(
-            EFFECT_CANDLE,
-            brightness=expected_effect,
-            speed=candle.default_speed,
+        (
+            lamps[2].ieee,
+            CLUSTER_HUE_EFFECTS,
+            CMD_HUE_EFFECT,
+            hue_effect_payload(
+                EFFECT_CANDLE, brightness=expected_effect, speed=candle.default_speed
+            ),
         ),
-    ) in transport.signify_commands
+    } <= set(transport.signify_commands)
 
-
-async def test_brightness_scale_saved_scenes_and_validation(
-    hass: HomeAssistant, loaded: MockConfigEntry, lamps: list[Lamp], transport: FakeTransport
-) -> None:
-    manager = loaded.runtime_data
-    # Mixed Saved scene uses unicast per lamp so distinct levels scale proportionally.
-    manager.editor.async_save_captured_scene(
-        ZONE_ID,
-        CapturedScene(
-            key="captured:01MIX",
-            name="Mixed",
-            scene_id=32,
-            lamps={
-                lamps[0].ieee: LampState(on=True, level=200, mireds=370),
-                lamps[1].ieee: LampState(on=True, level=200, mireds=370),
-                lamps[2].ieee: LampState(on=True, level=100, mireds=370),
-                lamps[3].ieee: LampState(on=True, level=100, mireds=370),
-            },
-        ),
-        is_new=True,
-    )
+    # Mixed Saved scene unicasts per lamp; uniform Saved scene uses one groupcast.
+    for key, name, sid, levels in (
+        ("captured:01MIX", "Mixed", 32, (200, 200, 100, 100)),
+        ("captured:01UNI", "Uniform", 33, (200, 200, 200, 200)),
+    ):
+        manager.editor.async_save_captured_scene(
+            ZONE_ID,
+            CapturedScene(
+                key=key,
+                name=name,
+                scene_id=sid,
+                lamps={
+                    item.ieee: LampState(on=True, level=lvl, mireds=370)
+                    for item, lvl in zip(lamps, levels, strict=True)
+                },
+            ),
+            is_new=True,
+        )
     await hass.async_block_till_done()
-    transport.groupcasts.clear()
-    transport.unicasts.clear()
+    transport.clear()
     await _activate_scene(hass, "Mixed", transition=4, **{ATTR_BRIGHTNESS_SCALE: 0.5})
     assert transport.groupcasts == []
     unicast_by_ieee = dict(transport.unicasts)
-    assert unicast_by_ieee[lamps[0].ieee] == hue_recall_payload(
-        GROUP, 32, brightness=100, transition=40
+    assert (unicast_by_ieee[lamps[0].ieee], unicast_by_ieee[lamps[2].ieee]) == (
+        hue_recall_payload(GROUP, 32, brightness=100, transition=40),
+        hue_recall_payload(GROUP, 32, brightness=50, transition=40),
     )
-    assert unicast_by_ieee[lamps[2].ieee] == hue_recall_payload(
-        GROUP, 32, brightness=50, transition=40
-    )
-
-    # Uniform Saved scene still uses a single groupcast.
-    manager.editor.async_save_captured_scene(
-        ZONE_ID,
-        CapturedScene(
-            key="captured:01UNI",
-            name="Uniform",
-            scene_id=33,
-            lamps={lamp.ieee: LampState(on=True, level=200, mireds=370) for lamp in lamps},
-        ),
-        is_new=True,
-    )
-    await hass.async_block_till_done()
-    transport.groupcasts.clear()
-    transport.unicasts.clear()
+    transport.clear()
     await _activate_scene(hass, "Uniform", transition=4, **{ATTR_BRIGHTNESS_SCALE: 0.5})
-    assert transport.groupcasts == [
-        (GROUP, hue_recall_payload(GROUP, 33, brightness=100, transition=40))
-    ]
-    assert transport.unicasts == []
+    assert (transport.groupcasts, transport.unicasts) == (
+        [(GROUP, hue_recall_payload(GROUP, 33, brightness=100, transition=40))],
+        [],
+    )
 
-    # Out-of-range brightness_scale values are rejected by service schema.
     for bad in (0, 1.5):
         with pytest.raises(probatio.Invalid):
             await _activate_scene(hass, "Relax", **{ATTR_BRIGHTNESS_SCALE: bad})
@@ -672,13 +619,23 @@ async def test_activate_scene_service_with_specific_lights(
         transition=2,
         **{ATTR_LIGHTS: [main_lamp.entity_id], ATTR_BRIGHTNESS_SCALE: 0.5},
     )
-    assert _targeted_ieees() == {main_lamp.ieee}
-    assert transport.groupcasts == []
-    assert transport.group_commands == []
-    assert transport.signify_group_commands == []
-    assert manager.lamp_scenes == {main_lamp.ieee: LampScene(ZONE_ID, "relax")}
-    assert manager.zone_record(ZONE_ID).active_key is None
-    assert hass.states.get(SELECT).attributes["lamp_scenes"] == {main_lamp.entity_id: "relax"}
+    assert (
+        _targeted_ieees(),
+        transport.groupcasts,
+        transport.group_commands,
+        transport.signify_group_commands,
+        manager.lamp_scenes,
+        manager.zone_record(ZONE_ID).active_key,
+        hass.states.get(SELECT).attributes["lamp_scenes"],
+    ) == (
+        {main_lamp.ieee},
+        [],
+        [],
+        [],
+        {main_lamp.ieee: LampScene(ZONE_ID, "relax")},
+        None,
+        {main_lamp.entity_id: "relax"},
+    )
 
     # Offered 24hr smart scene -> unicast only to main_lamp, Own Scene & smart timer tracked.
     await manager.editor.async_set_zone_scenes(
@@ -686,12 +643,17 @@ async def test_activate_scene_service_with_specific_lights(
     )
     transport.clear()
     await _activate_scene(hass, "Natural light", **{ATTR_LIGHTS: [main_lamp.entity_id]})
-    assert _targeted_ieees() == {main_lamp.ieee}
-    assert transport.groupcasts == []
-    assert manager.lamp_scenes == {main_lamp.ieee: LampScene(ZONE_ID, "natural_light")}
-    assert hass.states.get(SELECT).attributes["lamp_scenes"] == {
-        main_lamp.entity_id: "natural_light"
-    }
+    assert (
+        _targeted_ieees(),
+        transport.groupcasts,
+        manager.lamp_scenes,
+        hass.states.get(SELECT).attributes["lamp_scenes"],
+    ) == (
+        {main_lamp.ieee},
+        [],
+        {main_lamp.ieee: LampScene(ZONE_ID, "natural_light")},
+        {main_lamp.entity_id: "natural_light"},
+    )
 
     # Unoffered palette on two chosen lamps -> unicast only to both, tracked in select lamp_scenes.
     transport.clear()
@@ -700,133 +662,75 @@ async def test_activate_scene_service_with_specific_lights(
         "Blossom",
         **{ATTR_LIGHTS: [main_lamp.entity_id, sibling_lamp.entity_id], ATTR_DYNAMIC: False},
     )
-    assert _targeted_ieees() == {main_lamp.ieee, sibling_lamp.ieee}
-    assert transport.groupcasts == []
-    assert transport.group_commands == []
-    assert main_lamp.ieee not in manager.lamp_scenes
-    assert sibling_lamp.ieee not in manager.lamp_scenes
-    assert hass.states.get(SELECT).attributes["lamp_scenes"] == {
-        main_lamp.entity_id: "blossom",
-        sibling_lamp.entity_id: "blossom",
-    }
+    assert (
+        _targeted_ieees(),
+        transport.groupcasts,
+        transport.group_commands,
+        main_lamp.ieee in manager.lamp_scenes or sibling_lamp.ieee in manager.lamp_scenes,
+        hass.states.get(SELECT).attributes["lamp_scenes"],
+    ) == (
+        {main_lamp.ieee, sibling_lamp.ieee},
+        [],
+        [],
+        False,
+        {main_lamp.entity_id: "blossom", sibling_lamp.entity_id: "blossom"},
+    )
 
     # Hue effect with color_preset -> unicast effect only to main_lamp.
     transport.clear()
     await _activate_scene(
-        hass,
-        "candle",
-        **{ATTR_LIGHTS: [main_lamp.entity_id], ATTR_COLOR_PRESET: 2},
+        hass, "candle", **{ATTR_LIGHTS: [main_lamp.entity_id], ATTR_COLOR_PRESET: 2}
     )
-    assert _targeted_ieees() == {main_lamp.ieee}
-    assert transport.signify_group_commands == []
+    assert (_targeted_ieees(), transport.signify_group_commands) == ({main_lamp.ieee}, [])
 
     # Whole-room activation clears lamp_scenes attribute on the select entity.
     await _activate_scene(hass, "Relax")
     assert "lamp_scenes" not in hass.states.get(SELECT).attributes
 
-    # Light outside the room is rejected before sending anything.
-    transport.clear()
-    with pytest.raises(HomeAssistantError):
-        await _activate_scene(hass, "Relax", **{ATTR_LIGHTS: ["light.not_in_room"]})
-    assert _targeted_ieees() == set()
-
-
-async def test_activate_scene_with_specific_lights_skips_unavailable_and_rejects_unknown(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    transport: FakeTransport,
-    lamps: list[Lamp],
-) -> None:
-    """Unavailable lamps are skipped when siblings remain, while unknown lights still error."""
-    manager = loaded.runtime_data
-    main_lamp, offline_lamp = lamps[0], lamps[1]
+    # Unavailable lamps are skipped when siblings remain, while unknown lights still error.
     await manager.async_activate(ZONE_ID, "energize")
-    transport.clear()
 
     def _zone_lamps(_hass: HomeAssistant, _zone: Any, *, include_unavailable: bool = False) -> Any:
         return lamps if include_unavailable else [main_lamp, *lamps[2:]]
 
     with patch(f"{INTEGRATION}.manager.async_zone_lamps", side_effect=_zone_lamps):
-        # One target available, one unavailable -> activates only main_lamp without raising.
         await _activate_scene(
-            hass, "Relax", **{ATTR_LIGHTS: [main_lamp.entity_id, offline_lamp.entity_id]}
+            hass, "Relax", **{ATTR_LIGHTS: [main_lamp.entity_id, sibling_lamp.entity_id]}
         )
-        assert manager.lamp_scenes == {main_lamp.ieee: LampScene(ZONE_ID, "relax")}
-        assert offline_lamp.ieee not in manager.lamp_scenes
+        assert (
+            manager.lamp_scenes,
+            sibling_lamp.ieee in manager.lamp_scenes,
+        ) == ({main_lamp.ieee: LampScene(ZONE_ID, "relax")}, False)
 
-        # All targeted lamps unavailable -> returns cleanly without clearing active room scene.
         await manager.async_activate(ZONE_ID, "read")
         transport.clear()
-        await _activate_scene(hass, "Relax", **{ATTR_LIGHTS: [offline_lamp.entity_id]})
-        assert manager.zone_record(ZONE_ID).active_key == "read"
-        assert not transport.sent
+        await _activate_scene(hass, "Relax", **{ATTR_LIGHTS: [sibling_lamp.entity_id]})
+        assert (manager.zone_record(ZONE_ID).active_key, transport.sent) == ("read", False)
 
-        # Unknown light outside the room still raises HomeAssistantError.
+        transport.clear()
         with pytest.raises(HomeAssistantError):
             await _activate_scene(hass, "Relax", **{ATTR_LIGHTS: ["light.not_in_room"]})
+        assert _targeted_ieees() == set()
 
 
-@pytest.mark.parametrize("scene_kind", ["standard", "palette", "effect", "effect_mixed", "smart"])
 async def test_activate_scene_with_specific_lights_tolerates_partial_delivery_failure(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     transport: FakeTransport,
     lamps: list[Lamp],
-    scene_kind: str,
 ) -> None:
     """A single lamp delivery failure does not abort siblings; total failure raises."""
     manager = loaded.runtime_data
-    if scene_kind == "smart":
-        await manager.editor.async_set_zone_scenes(ZONE_ID, ["natural_light", "relax"])
-        scene_name = "Natural light"
-        expected_key = "natural_light"
-    elif scene_kind == "palette":
-        scene_name = "custom:a"
-        expected_key = "custom:a"
-    elif scene_kind in ("effect", "effect_mixed"):
-        await manager.editor.async_set_zone_scenes(ZONE_ID, ["candle", "relax"])
-        scene_name = "candle"
-        expected_key = "candle"
-    else:
-        scene_name = "Relax"
-        expected_key = "relax"
-
-    # Build lamps so failures hit per-lamp calls (including mixed native + fallback effects).
-    lamp_one = Lamp(
-        lamps[0].ieee,
-        lamps[0].endpoint_id,
-        lamps[0].entity_id,
-        LampKind.COLOR_TEMP if scene_kind == "palette" else lamps[0].kind,
-        signify=lamps[0].signify,
-        hue_effects=True if scene_kind in ("effect", "effect_mixed") else lamps[0].hue_effects,
-        min_mireds=153,
-        max_mireds=500,
+    await manager.editor.async_set_zone_scenes(
+        ZONE_ID, ["natural_light", "relax", "candle", "custom:a"]
     )
-    lamp_two = Lamp(
-        lamps[1].ieee,
-        lamps[1].endpoint_id,
-        lamps[1].entity_id,
-        LampKind.COLOR_TEMP if scene_kind in ("palette", "effect_mixed") else lamps[1].kind,
-        signify=lamps[1].signify,
-        hue_effects=(
-            False
-            if scene_kind == "effect_mixed"
-            else (True if scene_kind == "effect" else lamps[1].hue_effects)
-        ),
-        min_mireds=153,
-        max_mireds=500,
-    )
-    target_ids = [lamp_one.entity_id, lamp_two.entity_id]
-    fail_entities = {lamp_one.entity_id}
+    orig_async_command = transport.async_command
+    orig_async_catchup = manager.async_catchup_lamp_locked
+    fail_entities: set[str] = set()
 
     async def _fake_turn_on(call: Any) -> None:
         if call.data.get(ATTR_ENTITY_ID) in fail_entities:
             raise HomeAssistantError("delivery failed")
-
-    hass.services.async_register("light", SERVICE_TURN_ON, _fake_turn_on)
-
-    orig_async_command = transport.async_command
-    orig_async_catchup = manager.async_catchup_lamp_locked
 
     async def _maybe_fail_command(
         target: Lamp, cluster_id: int, command_id: int, payload: bytes, **kwargs: Any
@@ -842,27 +746,64 @@ async def test_activate_scene_with_specific_lights_tolerates_partial_delivery_fa
             raise HomeAssistantError("no ack")
         await orig_async_catchup(zone, key, target, all_lamps, **kwargs)
 
+    hass.services.async_register("light", SERVICE_TURN_ON, _fake_turn_on)
+    cases = (
+        ("standard", "Relax", "relax"),
+        ("palette", "custom:a", "custom:a"),
+        ("effect", "candle", "candle"),
+        ("effect_mixed", "candle", "candle"),
+        ("smart", "Natural light", "natural_light"),
+    )
     with (
-        patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[lamp_one, lamp_two]),
         patch.object(transport, "async_command", side_effect=_maybe_fail_command),
         patch.object(manager, "async_catchup_lamp_locked", side_effect=_maybe_fail_catchup),
     ):
-        # Partial failure: lamp_two still activates and commits; lamp_one does not.
-        await _activate_scene(hass, scene_name, **{ATTR_LIGHTS: target_ids})
-        assert lamp_one.ieee not in manager.lamp_scenes
-        assert lamp_one.ieee not in manager._lamp_active_keys
-        assert manager.lamp_scenes == {lamp_two.ieee: LampScene(ZONE_ID, expected_key)}
-        assert hass.states.get(SELECT).attributes["lamp_scenes"] == {
-            lamp_two.entity_id: expected_key
-        }
+        for scene_kind, scene_name, expected_key in cases:
+            lamp_one = Lamp(
+                lamps[0].ieee,
+                lamps[0].endpoint_id,
+                lamps[0].entity_id,
+                LampKind.COLOR_TEMP if scene_kind == "palette" else lamps[0].kind,
+                signify=lamps[0].signify,
+                hue_effects=(
+                    True if scene_kind in ("effect", "effect_mixed") else lamps[0].hue_effects
+                ),
+                min_mireds=153,
+                max_mireds=500,
+            )
+            lamp_two = Lamp(
+                lamps[1].ieee,
+                lamps[1].endpoint_id,
+                lamps[1].entity_id,
+                LampKind.COLOR_TEMP if scene_kind in ("palette", "effect_mixed") else lamps[1].kind,
+                signify=lamps[1].signify,
+                hue_effects=(
+                    False
+                    if scene_kind == "effect_mixed"
+                    else (True if scene_kind == "effect" else lamps[1].hue_effects)
+                ),
+                min_mireds=153,
+                max_mireds=500,
+            )
+            target_ids = [lamp_one.entity_id, lamp_two.entity_id]
+            fail_entities = {lamp_one.entity_id}
+            with patch(
+                f"{INTEGRATION}.manager.async_zone_lamps", return_value=[lamp_one, lamp_two]
+            ):
+                await _activate_scene(hass, scene_name, **{ATTR_LIGHTS: target_ids})
+                assert lamp_one.ieee not in manager.lamp_scenes
+                assert lamp_one.ieee not in manager._lamp_active_keys
+                assert manager.lamp_scenes == {lamp_two.ieee: LampScene(ZONE_ID, expected_key)}
+                assert hass.states.get(SELECT).attributes["lamp_scenes"] == {
+                    lamp_two.entity_id: expected_key
+                }
 
-        # Total failure: raises HomeAssistantError and leaves nothing newly committed.
-        manager._lamp_controller.clear((lamp_two.ieee,))
-        fail_entities = {lamp_one.entity_id, lamp_two.entity_id}
-        with pytest.raises(HomeAssistantError):
-            await _activate_scene(hass, scene_name, **{ATTR_LIGHTS: target_ids})
-        assert manager.lamp_scenes == {}
-        assert manager._lamp_active_keys == {}
+                manager._lamp_controller.clear((lamp_two.ieee,))
+                fail_entities = {lamp_one.entity_id, lamp_two.entity_id}
+                with pytest.raises(HomeAssistantError):
+                    await _activate_scene(hass, scene_name, **{ATTR_LIGHTS: target_ids})
+                assert manager.lamp_scenes == {}
+                assert manager._lamp_active_keys == {}
 
 
 async def test_select_refresh_is_scoped_to_zone_lamps_signal(

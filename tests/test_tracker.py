@@ -1,10 +1,10 @@
 """Whether zones still show their scene: switching off, manual colours, overlaps and restarts."""
 
 import asyncio
-from collections.abc import Callable, Generator
+from collections.abc import AsyncIterator, Callable, Generator
 from datetime import timedelta
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components.light import (
@@ -29,7 +29,6 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
     config_validation as cv,
-    device_registry as dr,
     entity_registry as er,
 )
 from homeassistant.util.color import color_temperature_mired_to_kelvin
@@ -58,14 +57,15 @@ from .common import (
     BLUE,
     GREEN,
     GROUP,
+    INTEGRATION,
     RED,
     SELECT,
     ZONE_ID,
     FakeTransport,
     capture_signal,
     lamp,
+    open_manager,
     palette,
-    set_palettes,
     stored_data,
 )
 
@@ -203,65 +203,74 @@ async def test_all_expected_lamps_off_clears_the_zone(
     assert not manager.tracker.expected_on(ZONE_ID)
 
 
-@pytest.mark.parametrize("key", ["relax", "custom:a"])
-async def test_stale_colour_and_dimming_keep_the_scene(
-    hass: HomeAssistant, manager: ScenicZhaManager, freezer: FrozenDateTimeFactory, key: str
+@pytest.mark.usefixtures("zha")
+async def test_stale_colour_dimming_and_animating_ct_clear(
+    hass: HomeAssistant, entry: MockConfigEntry, freezer: FrozenDateTimeFactory
 ) -> None:
-    # the lamps showed something else before the scene
-    _report(hass, 1, xy=BLUE.xy, brightness=200)
-    _report(hass, 3, mireds=250, brightness=200)
-    await hass.async_block_till_done()
-    await manager.async_activate(ZONE_ID, key)
-    freezer.tick(SETTLED)
+    _fake_lights(hass)
+    async with open_manager(hass, entry, palettes=[palette()]) as manager:
+        for key in ("relax", "custom:a"):
+            _report(hass, 1, xy=BLUE.xy, brightness=200)
+            _report(hass, 3, mireds=250, brightness=200)
+            await hass.async_block_till_done()
+            await manager.async_activate(ZONE_ID, key)
+            freezer.tick(SETTLED)
 
-    # right after a recall ZHA reports the new brightness with the colours of before
-    _report(hass, 1, xy=BLUE.xy, brightness=90)
-    if key == "relax":
-        _report(hass, 3, mireds=250, brightness=90)
-    await hass.async_block_till_done()
-    # dimming from a remote or the app leaves the colours alone
-    _report(hass, 1, xy=BLUE.xy, brightness=10)
-    await hass.async_block_till_done()
-    assert manager.zone_record(ZONE_ID).active_key == key
+            # right after a recall ZHA reports the new brightness with the colours of before
+            _report(hass, 1, xy=BLUE.xy, brightness=90)
+            if key == "relax":
+                _report(hass, 3, mireds=250, brightness=90)
+            await hass.async_block_till_done()
+            # dimming from a remote or the app leaves the colours alone
+            _report(hass, 1, xy=BLUE.xy, brightness=10)
+            await hass.async_block_till_done()
+            assert manager.zone_record(ZONE_ID).active_key == key
+
+        # Animating palette ignores xy moves but clears on a colour-temperature report.
+        _report(hass, 1, xy=RED.xy)
+        await hass.async_block_till_done()
+        await manager.async_activate(ZONE_ID, "custom:a")
+        freezer.tick(SETTLED)
+        _report(hass, 1, xy=GREEN.xy)
+        _report(hass, 1, xy=BLUE.xy)
+        await hass.async_block_till_done()
+        assert manager.zone_record(ZONE_ID).active_key == "custom:a"
+        _report(hass, 1, mireds=366)
+        await hass.async_block_till_done()
+        assert manager.zone_record(ZONE_ID).active_key is None
 
 
-@pytest.mark.parametrize(
-    ("target_mireds", "min_mireds", "max_mireds", "keep_mireds", "clear_mireds"),
-    [
-        pytest.param(153, 153, 500, 163, 170, id="classic_153_floor"),
-        pytest.param(500, 50, 1000, 485, 484, id="wide_500_floor"),
-        pytest.param(1000, 50, 1000, 977, 900, id="wide_1000_relative"),
-    ],
-)
 async def test_colour_temperature_tolerance(
     hass: HomeAssistant,
     tracker: ZoneStateTracker,
     cleared: list[tuple[str, Context | None]],
     freezer: FrozenDateTimeFactory,
-    target_mireds: int,
-    min_mireds: int,
-    max_mireds: int,
-    keep_mireds: int,
-    clear_mireds: int,
 ) -> None:
-    lamps = [lamp(3, LampKind.COLOR_TEMP, min_mireds=min_mireds, max_mireds=max_mireds)]
-    _report(hass, 3, mireds=330)
-    await hass.async_block_till_done()
-    tracker.record_activation(
-        ZONE_ID,
-        lamps,
-        _static(lamps, StaticSceneContent(128, target_mireds)),
-        transition=None,
-        context=Context(),
+    cases = (
+        (153, 153, 500, 163, 170),
+        (500, 50, 1000, 485, 484),
+        (1000, 50, 1000, 977, 900),
     )
-    freezer.tick(SETTLED)
-    _report(hass, 3, mireds=keep_mireds)
-    await hass.async_block_till_done()
-    assert cleared == []
+    for target_mireds, min_mireds, max_mireds, keep_mireds, clear_mireds in cases:
+        cleared.clear()
+        lamps = [lamp(3, LampKind.COLOR_TEMP, min_mireds=min_mireds, max_mireds=max_mireds)]
+        _report(hass, 3, mireds=330)
+        await hass.async_block_till_done()
+        tracker.record_activation(
+            ZONE_ID,
+            lamps,
+            _static(lamps, StaticSceneContent(128, target_mireds)),
+            transition=None,
+            context=Context(),
+        )
+        freezer.tick(SETTLED)
+        _report(hass, 3, mireds=keep_mireds)
+        await hass.async_block_till_done()
+        assert cleared == []
 
-    _report(hass, 3, mireds=clear_mireds)
-    await hass.async_block_till_done()
-    assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
+        _report(hass, 3, mireds=clear_mireds)
+        await hass.async_block_till_done()
+        assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
 
 
 async def test_out_of_gamut_colour_is_adopted_from_the_first_report(
@@ -323,25 +332,6 @@ async def test_long_transition_has_a_long_grace_period(
     _report(hass, 3, mireds=200)
     await hass.async_block_till_done()
     assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
-
-
-async def test_animating_lamp_clears_only_on_colour_temperature(
-    hass: HomeAssistant, manager: ScenicZhaManager, freezer: FrozenDateTimeFactory
-) -> None:
-    _report(hass, 1, xy=RED.xy)
-    await hass.async_block_till_done()
-    await manager.async_activate(ZONE_ID, "custom:a")
-    freezer.tick(SETTLED)
-    # the palette moves on
-    _report(hass, 1, xy=GREEN.xy)
-    await hass.async_block_till_done()
-    _report(hass, 1, xy=BLUE.xy)
-    await hass.async_block_till_done()
-    assert manager.zone_record(ZONE_ID).active_key == "custom:a"
-
-    _report(hass, 1, mireds=366)
-    await hass.async_block_till_done()
-    assert manager.zone_record(ZONE_ID).active_key is None
 
 
 async def test_switching_scenes_does_not_clear(
@@ -435,8 +425,7 @@ async def overlapping(
     hass: HomeAssistant,
     make_entry: Callable[..., MockConfigEntry],
     zha: None,
-    group_device: dr.DeviceEntry,
-) -> ScenicZhaManager:
+) -> AsyncIterator[ScenicZhaManager]:
     """Set up two groups of the same lamps and a zone of lamp 4 alone."""
     entry = make_entry(
         zones=[
@@ -445,12 +434,9 @@ async def overlapping(
             {"group_id": None, "entity_id": _entity(4), "ieee": MEMBER_ZONE_ID},
         ]
     )
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    manager: ScenicZhaManager = entry.runtime_data
-    set_palettes(manager, [palette("custom:a")])
-    await hass.async_block_till_done()
-    _fake_lights(hass)
-    return manager
+    async with open_manager(hass, entry, palettes=[palette("custom:a")]) as manager:
+        _fake_lights(hass)
+        yield manager
 
 
 async def test_overlapping_zones_clear_each_other(
@@ -483,36 +469,29 @@ async def test_overlapping_zones_clear_each_other(
     assert len(second_signals) == 1
 
 
-@pytest.mark.parametrize(
-    ("service", "data", "clears"),
-    [
-        (SERVICE_TURN_ON, {ATTR_ENTITY_ID: "light.lamp_04", ATTR_XY_COLOR: [0.3, 0.3]}, True),
-        (SERVICE_TURN_ON, {"area_id": "living_room", "rgb_color": [255, 0, 0]}, True),
-        (SERVICE_TURN_ON, {ATTR_ENTITY_ID: "light.lamp_04", ATTR_BRIGHTNESS: 10}, False),
-    ],
-)
 async def test_light_service_calls(
     hass: HomeAssistant,
     manager: ScenicZhaManager,
     area_registry: ar.AreaRegistry,
     entity_registry: er.EntityRegistry,
-    service: str,
-    data: dict[str, Any],
-    clears: bool,
 ) -> None:
     area = area_registry.async_create("Living room")
     assert area.id == "living_room"
     entity_registry.async_get_or_create("light", "zha", "lamp-02", suggested_object_id="lamp_02")
     entity_registry.async_update_entity(_entity(2), area_id=area.id)
-    await manager.async_activate(ZONE_ID, "relax")
-
-    # a call from the UI: no user or parent in the context of a test
-    call = Context()
-    await hass.services.async_call(LIGHT_DOMAIN, service, data, blocking=True, context=call)
-    await hass.async_block_till_done()
-    assert (manager.zone_record(ZONE_ID).active_key is None) is clears
-    if clears:
-        assert hass.states.get(SELECT).context.id == call.id
+    cases = (
+        (SERVICE_TURN_ON, {ATTR_ENTITY_ID: "light.lamp_04", ATTR_XY_COLOR: [0.3, 0.3]}, True),
+        (SERVICE_TURN_ON, {"area_id": "living_room", "rgb_color": [255, 0, 0]}, True),
+        (SERVICE_TURN_ON, {ATTR_ENTITY_ID: "light.lamp_04", ATTR_BRIGHTNESS: 10}, False),
+    )
+    for service, data, clears in cases:
+        await manager.async_activate(ZONE_ID, "relax")
+        call = Context()
+        await hass.services.async_call(LIGHT_DOMAIN, service, data, blocking=True, context=call)
+        await hass.async_block_till_done()
+        assert (manager.zone_record(ZONE_ID).active_key is None) is clears
+        if clears:
+            assert hass.states.get(SELECT).context.id == call.id
 
 
 async def test_shutdown_stops_watching(
@@ -594,59 +573,53 @@ async def test_restore_watches_a_zone_that_is_on(
     assert manager.zone_record(ZONE_ID).active_key is None
 
 
-@pytest.mark.parametrize("captured", [False, True], ids=["palette_no_ct", "captured_xy"])
+@pytest.mark.usefixtures("zha")
 async def test_color_temp_lamp_tracks_planckian_mireds(
     hass: HomeAssistant,
-    manager: ScenicZhaManager,
+    entry: MockConfigEntry,
     tracker: ZoneStateTracker,
     cleared: list[tuple[str, Any]],
     freezer: FrozenDateTimeFactory,
-    captured: bool,
 ) -> None:
     deep_red = (0.69, 0.30)
-    if captured:
-        ct_lamp = lamp(3, LampKind.COLOR_TEMP, max_mireds=454)
-        _report(hass, 3, mireds=250)
-        await hass.async_block_till_done()
-        tracker.record_activation(
-            ZONE_ID,
-            [ct_lamp],
-            _static([ct_lamp], StaticSceneContent(180, None, xy=deep_red)),
-            transition=None,
-            context=Context(),
-        )
-        freezer.tick(SETTLED)
-        _report(hass, 3, mireds=454)
-        await hass.async_block_till_done()
-        assert cleared == []
-        _report(hass, 3, mireds=250)
-        await hass.async_block_till_done()
-        assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
-        return
-
-    set_palettes(
-        manager,
-        [
-            Palette(
-                palette_id="custom:red",
-                name="Deep Red",
-                source=PaletteSource.CUSTOM,
-                colors=[PaletteColor(*deep_red, 80.0)],
-                speed=0.5,
-                color_temperature=None,
-            )
-        ],
+    ct_lamp = lamp(3, LampKind.COLOR_TEMP, max_mireds=454)
+    _report(hass, 3, mireds=250)
+    await hass.async_block_till_done()
+    tracker.record_activation(
+        ZONE_ID,
+        [ct_lamp],
+        _static([ct_lamp], StaticSceneContent(180, None, xy=deep_red)),
+        transition=None,
+        context=Context(),
     )
-    _report(hass, 3, mireds=250)
-    await hass.async_block_till_done()
-    await manager.async_activate(ZONE_ID, "custom:red")
     freezer.tick(SETTLED)
-    _report(hass, 3, mireds=500)
+    _report(hass, 3, mireds=454)
     await hass.async_block_till_done()
-    assert manager.zone_record(ZONE_ID).active_key == "custom:red"
+    assert cleared == []
     _report(hass, 3, mireds=250)
     await hass.async_block_till_done()
-    assert manager.zone_record(ZONE_ID).active_key is None
+    assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
+
+    _fake_lights(hass)
+    deep_red_pal = Palette(
+        palette_id="custom:red",
+        name="Deep Red",
+        source=PaletteSource.CUSTOM,
+        colors=[PaletteColor(*deep_red, 80.0)],
+        speed=0.5,
+        color_temperature=None,
+    )
+    async with open_manager(hass, entry, palettes=[deep_red_pal]) as manager:
+        _report(hass, 3, mireds=250)
+        await hass.async_block_till_done()
+        await manager.async_activate(ZONE_ID, "custom:red")
+        freezer.tick(SETTLED)
+        _report(hass, 3, mireds=500)
+        await hass.async_block_till_done()
+        assert manager.zone_record(ZONE_ID).active_key == "custom:red"
+        _report(hass, 3, mireds=250)
+        await hass.async_block_till_done()
+        assert manager.zone_record(ZONE_ID).active_key is None
 
 
 @pytest.mark.parametrize(
@@ -664,108 +637,75 @@ def test_fade_poll_offsets(transition: float, expected: list[float]) -> None:
     assert fade_poll_offsets(transition) == expected
 
 
-@pytest.mark.parametrize(
-    ("lamps", "is_zll"),
-    [
-        pytest.param(
-            [lamp(1), lamp(2), lamp(3, LampKind.COLOR_TEMP), lamp(4, LampKind.COLOR)],
-            False,
-            id="zb3_skip",
-        ),
-        pytest.param(
-            [
-                lamp(1, zll=True),
-                lamp(2, zll=True),
-                lamp(3, LampKind.COLOR_TEMP),
-                lamp(4, LampKind.COLOR),
-            ],
-            True,
-            id="zll_poll",
-        ),
-    ],
-)
-async def test_fade_poll_lifecycle_and_listener_cleanup(
+@pytest.mark.usefixtures("zha")
+async def test_fade_poll_lifecycle_manual_touch_and_listener_cleanup(
     hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    transport: FakeTransport,
-    freezer: FrozenDateTimeFactory,
-    is_zll: bool,
-) -> None:
-    manager: ScenicZhaManager = loaded.runtime_data
-    base_listeners = hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0)
-
-    if not is_zll:
-        await manager.async_activate(ZONE_ID, "read", transition=30.0)
-        # Only ZoneStateTracker attaches a listener; FadePoller stays idle for Zigbee 3.0 rooms.
-        assert hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0) == base_listeners + 1
-        for delta in (2, 13, 17):
-            await _advance(hass, freezer, delta)
-        assert transport.level_reads == []
-        return
-
-    # Short fades (< 30 s) do not poll or attach a FadePoller listener
-    await manager.async_activate(ZONE_ID, "read", transition=29.9)
-    assert hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0) == base_listeners + 1
-    await _advance(hass, freezer, 40)
-    assert transport.level_reads == []
-
-    # 30 s fade polls only the ZLL lamps at +2 s, +15 s, +32 s and then detaches its listener
-    for n in (1, 2):
-        transport.levels[lamp(n).ieee] = [20, 128, 254]
-    await manager.async_activate(ZONE_ID, "read", transition=30.0)
-    assert hass.bus.async_listeners()[EVENT_CALL_SERVICE] == base_listeners + 2
-
-    for delta, expected_rounds in ((2, 1), (13, 2), (17, 3)):
-        await _advance(hass, freezer, delta)
-        assert len(transport.level_reads) == 2 * expected_rounds
-        assert set(transport.level_reads) == {lamp(1).ieee, lamp(2).ieee}
-
-    assert hass.bus.async_listeners()[EVENT_CALL_SERVICE] == base_listeners + 1
-    await _advance(hass, freezer, 60)
-    assert len(transport.level_reads) == 6
-
-
-@pytest.mark.parametrize(
-    "lamps",
-    [[lamp(1, zll=True), lamp(2, zll=True), lamp(3, LampKind.COLOR_TEMP), lamp(4, LampKind.COLOR)]],
-)
-async def test_fade_poll_stops_on_manual_touch_and_keeps_scene_active(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
+    entry: MockConfigEntry,
     transport: FakeTransport,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    manager: ScenicZhaManager = loaded.runtime_data
+    zb3_lamps = [lamp(1), lamp(2), lamp(3, LampKind.COLOR_TEMP), lamp(4, LampKind.COLOR)]
+    zll_lamps = [
+        lamp(1, zll=True),
+        lamp(2, zll=True),
+        lamp(3, LampKind.COLOR_TEMP),
+        lamp(4, LampKind.COLOR),
+    ]
+    async with open_manager(hass, entry) as manager:
+        base_listeners = hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0)
 
-    # Brightness call on a single bulb drops only that bulb; ZB3 siblings are already skipped
-    await manager.async_activate(ZONE_ID, "read", transition=60.0)
-    await hass.services.async_call(
-        LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: lamp(1).entity_id, ATTR_BRIGHTNESS: 90},
-        blocking=True,
-    )
-    await _advance(hass, freezer, 2)
-    assert transport.level_reads == [lamp(2).ieee]
-    assert manager.zone_record(ZONE_ID).active_key == "read"
+        with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=zb3_lamps):
+            await manager.async_activate(ZONE_ID, "read", transition=30.0)
+            assert hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0) == base_listeners + 1
+            for delta in (2, 13, 17):
+                await _advance(hass, freezer, delta)
+            assert transport.level_reads == []
 
-    # Brightness call on the zone light stops the whole zone poll while keeping the scene active
-    transport.level_reads.clear()
-    await hass.services.async_call(
-        LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "light.zone_group", ATTR_BRIGHTNESS: 120},
-        blocking=True,
-    )
-    await _advance(hass, freezer, 15)
-    assert transport.level_reads == []
-    assert manager.zone_record(ZONE_ID).active_key == "read"
+        with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=zll_lamps):
+            await manager.async_activate(ZONE_ID, "read", transition=29.9)
+            assert hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0) == base_listeners + 1
+            await _advance(hass, freezer, 40)
+            assert transport.level_reads == []
 
-    # async_clear_zone cancels polling too
-    await manager.async_activate(ZONE_ID, "read", transition=60.0)
-    manager.async_clear_zone(ZONE_ID)
-    await _advance(hass, freezer, 10)
-    assert transport.level_reads == []
+            for n in (1, 2):
+                transport.levels[lamp(n).ieee] = [20, 128, 254]
+            await manager.async_activate(ZONE_ID, "read", transition=30.0)
+            assert hass.bus.async_listeners()[EVENT_CALL_SERVICE] == base_listeners + 2
+            for delta, expected_rounds in ((2, 1), (13, 2), (17, 3)):
+                await _advance(hass, freezer, delta)
+                assert len(transport.level_reads) == 2 * expected_rounds
+                assert set(transport.level_reads) == {lamp(1).ieee, lamp(2).ieee}
+            assert hass.bus.async_listeners()[EVENT_CALL_SERVICE] == base_listeners + 1
+            await _advance(hass, freezer, 60)
+            assert len(transport.level_reads) == 6
+
+            transport.level_reads.clear()
+            await manager.async_activate(ZONE_ID, "read", transition=60.0)
+            await hass.services.async_call(
+                LIGHT_DOMAIN,
+                SERVICE_TURN_ON,
+                {ATTR_ENTITY_ID: lamp(1).entity_id, ATTR_BRIGHTNESS: 90},
+                blocking=True,
+            )
+            await _advance(hass, freezer, 2)
+            assert transport.level_reads == [lamp(2).ieee]
+            assert manager.zone_record(ZONE_ID).active_key == "read"
+
+            transport.level_reads.clear()
+            await hass.services.async_call(
+                LIGHT_DOMAIN,
+                SERVICE_TURN_ON,
+                {ATTR_ENTITY_ID: "light.zone_group", ATTR_BRIGHTNESS: 120},
+                blocking=True,
+            )
+            await _advance(hass, freezer, 15)
+            assert transport.level_reads == []
+            assert manager.zone_record(ZONE_ID).active_key == "read"
+
+            await manager.async_activate(ZONE_ID, "read", transition=60.0)
+            manager.async_clear_zone(ZONE_ID)
+            await _advance(hass, freezer, 10)
+            assert transport.level_reads == []
 
 
 @pytest.mark.parametrize(

@@ -805,6 +805,22 @@ async def load_manager(
     return manager
 
 
+@asynccontextmanager
+async def open_manager(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    *,
+    palettes: Sequence[Palette] = (),
+    restore: bool = False,
+) -> AsyncIterator[ScenicZhaManager]:
+    """Load `ScenicZhaManager` directly and shut it down on exit without HA entity platforms."""
+    manager = await load_manager(hass, entry, palettes=palettes, restore=restore)
+    try:
+        yield manager
+    finally:
+        await manager.async_shutdown()
+
+
 class DirectWSClient:
     """In-process websocket client backed by HA's real `ActiveConnection` (no HTTP/TCP)."""
 

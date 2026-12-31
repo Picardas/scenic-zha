@@ -1,7 +1,7 @@
 """Activation of palettes on zones and the palette library."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 from unittest.mock import patch
 
@@ -47,16 +47,18 @@ from .common import (
     FakeTransport,
     capture_signal,
     lamp,
+    open_manager,
     palette,
     set_palettes,
 )
 
 
 @pytest.fixture
-async def manager(hass: HomeAssistant, entry: MockConfigEntry, zha: None) -> ScenicZhaManager:
-    loaded = await ScenicZhaManager.async_load(hass, entry)
-    set_palettes(loaded, [palette()])
-    return loaded
+async def manager(
+    hass: HomeAssistant, entry: MockConfigEntry, zha: None
+) -> AsyncIterator[ScenicZhaManager]:
+    async with open_manager(hass, entry, palettes=[palette()]) as loaded:
+        yield loaded
 
 
 async def test_activate_mixed_zone(
@@ -72,8 +74,6 @@ async def test_activate_mixed_zone(
 
     # the room's plugs that are off are switched on
     assert [call.data for call in plug_calls] == [{"entity_id": ["switch.plug_off"]}]
-    # start colours by entity id: lamp 1 red, 2 green, 4 blue; the colour temperature lamp 3
-    # takes no colour and shows the palette's white at its brightness
     assert sorted(transport.requests) == sorted(
         [
             (
@@ -103,7 +103,7 @@ async def test_activate_mixed_zone(
     assert transport.signify_requests == []
 
 
-async def test_activate_gradient_lamp(
+async def test_activate_gradient_lamp_and_fallback(
     hass: HomeAssistant, manager: ScenicZhaManager, transport: FakeTransport, hass_storage: dict
 ) -> None:
     calls = async_mock_service(hass, "light", "turn_on")
@@ -131,17 +131,12 @@ async def test_activate_gradient_lamp(
     await manager.async_save()
     assert hass_storage[DOMAIN]["data"]["gradient"] == {lamp(1).ieee: True, lamp(2).ieee: False}
 
-
-async def test_failed_gradient_lamp_gets_its_first_gradient_point(
-    hass: HomeAssistant, manager: ScenicZhaManager, transport: FakeTransport
-) -> None:
-    calls = async_mock_service(hass, "light", "turn_on")
+    # A failed gradient lamp falls back to the first point of its gradient (RED, not GREEN).
+    calls.clear()
+    manager._cache.forget_lamp(lamp(2).ieee)
     transport.features[lamp(2).ieee] = FEATURES_GRADIENT
     transport.answers[lamp(2).ieee] = [None]
-
     await manager.async_activate(ZONE_ID, "custom:a")
-
-    # its start colour is green; its gradient is the palette, which starts red
     assert {call.data["entity_id"]: call.data for call in calls}["light.lamp_02"] == {
         "entity_id": "light.lamp_02",
         "brightness": 178,
@@ -150,8 +145,12 @@ async def test_failed_gradient_lamp_gets_its_first_gradient_point(
     }
 
 
-async def test_activate_overrides_and_failed_lamp_fallback(
-    hass: HomeAssistant, manager: ScenicZhaManager, transport: FakeTransport
+async def test_activate_overrides_fallback_and_storage(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    manager: ScenicZhaManager,
+    transport: FakeTransport,
+    hass_storage: dict,
 ) -> None:
     calls = async_mock_service(hass, "light", "turn_on")
     transport.answers[lamp(2).ieee] = [None]
@@ -171,7 +170,6 @@ async def test_activate_overrides_and_failed_lamp_fallback(
             ),
         )
     ]
-    # the dynamic lamp that could not store the scene gets its start colour statically
     assert {call.data["entity_id"]: call.data for call in calls}["light.lamp_02"] == {
         "entity_id": "light.lamp_02",
         "brightness": 255,
@@ -183,6 +181,17 @@ async def test_activate_overrides_and_failed_lamp_fallback(
     calls.clear()
     await manager.async_activate(ZONE_ID, "custom:a", transition=0)
     assert all(call.data["transition"] == 0 for call in calls)
+
+    # Built-in palettes are not stored; custom palettes and cache survive reload.
+    await manager.async_save()
+    data = hass_storage[DOMAIN]["data"]
+    assert manager.palettes["rolling_hills"].source is PaletteSource.BUILTIN
+    assert [p["palette_id"] for p in data["palettes"]] == ["custom:a"]
+    assert data["slots"][str(GROUP)]["custom:a"]["scene_id"] == 0x80
+    assert set(data["scenes"]) == {lamp(1).ieee, lamp(2).ieee}
+
+    async with open_manager(hass, entry) as reloaded:
+        assert reloaded.palettes == manager.palettes
 
 
 async def test_failing_light_does_not_stop_the_activation(
@@ -271,23 +280,6 @@ async def test_deleting_palette_frees_its_slot_and_removes_its_scene(
     )
 
 
-async def test_library_and_cache_are_stored(
-    hass: HomeAssistant, entry: MockConfigEntry, manager: ScenicZhaManager, hass_storage: dict
-) -> None:
-    await manager.async_activate(ZONE_ID, "custom:a")
-    await manager.async_save()
-
-    data = hass_storage[DOMAIN]["data"]
-    # the built-in palettes are not stored
-    assert manager.palettes["rolling_hills"].source is PaletteSource.BUILTIN
-    assert [p["palette_id"] for p in data["palettes"]] == ["custom:a"]
-    assert data["slots"][str(GROUP)]["custom:a"]["scene_id"] == 0x80
-    assert set(data["scenes"]) == {lamp(1).ieee, lamp(2).ieee}
-
-    reloaded = await ScenicZhaManager.async_load(hass, entry)
-    assert reloaded.palettes == manager.palettes
-
-
 @pytest.mark.parametrize(
     "lamps", [[lamp(1, LampKind.COLOR), lamp(3, LampKind.COLOR_TEMP, max_mireds=454)]]
 )
@@ -352,5 +344,5 @@ async def test_new_room_inherits_default_scenes_layout_order(
     cfg = make_entry(zones=[], options={CONF_DEFAULT_SCENES: custom_default})
     found = ({ZONE_ID: ZoneConfig(group_id=GROUP, entity_id="light.zone_group")}, frozenset())
     with patch(f"{INTEGRATION}.manager.async_find_rooms", return_value=found):
-        loaded = await ScenicZhaManager.async_load(hass, cfg)
-    assert loaded.dashboard_state.layouts[ZONE_ID] == {"order": custom_default}
+        async with open_manager(hass, cfg) as loaded:
+            assert loaded.dashboard_state.layouts[ZONE_ID] == {"order": custom_default}

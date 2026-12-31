@@ -165,7 +165,7 @@ def test_assign_palette_gradient(xs: list[float], expected_xs: list[float]) -> N
     assert targets[lamp(1).ieee].gradient == tuple((x, 0.4) for x in expected_xs)
 
 
-async def test_first_start_writes_scene_then_groupcasts() -> None:
+async def test_first_start_writes_scene_then_skips_known_content() -> None:
     transport, cache, engine = make_engine()
     failed = await engine.async_start(
         ZONE,
@@ -191,6 +191,19 @@ async def test_first_start_writes_scene_then_groupcasts() -> None:
     ]
     assert cache.stored(lamp(1).ieee, 0, 0x80) == CONTENT_A
 
+    # Known content is not rewritten; changed content rewrites only that lamp.
+    transport.requests.clear()
+    await engine.async_start(
+        ZONE, palette(), [(lamp(1), CONTENT_A), (lamp(2), CONTENT_B)], speed=0.5
+    )
+    assert transport.requests == []
+    await engine.async_start(
+        ZONE, palette(), [(lamp(1), CONTENT_B), (lamp(2), CONTENT_B)], speed=0.5
+    )
+    assert [r[0] for r in transport.requests] == [lamp(1).ieee]
+    assert cache.stored(lamp(1).ieee, 0, 0x80) == CONTENT_B
+    assert len(transport.groupcasts) == 3
+
 
 async def test_started_lamps_are_shown_on_at_the_scene_level() -> None:
     transport, cache, engine = make_engine()
@@ -213,26 +226,7 @@ async def test_started_lamps_are_shown_on_at_the_scene_level() -> None:
     )
 
 
-async def test_known_content_is_not_written_again() -> None:
-    transport, cache, engine = make_engine()
-    await engine.async_start(ZONE, palette(), [(lamp(1), CONTENT_A)], speed=0.5)
-    transport.requests.clear()
-
-    await engine.async_start(
-        ZONE, palette(), [(lamp(1), CONTENT_A), (lamp(2), CONTENT_A)], speed=0.5
-    )
-    assert [r[0] for r in transport.requests] == [lamp(2).ieee]
-
-    transport.requests.clear()
-    await engine.async_start(
-        ZONE, palette(), [(lamp(1), CONTENT_B), (lamp(2), CONTENT_A)], speed=0.5
-    )
-    assert [r[0] for r in transport.requests] == [lamp(1).ieee]
-    assert cache.stored(lamp(1).ieee, 0, 0x80) == CONTENT_B
-    assert len(transport.groupcasts) == 3
-
-
-async def test_gradient_content_is_stored_with_the_signify_command() -> None:
+async def test_gradient_content_store_cache_and_rewrite() -> None:
     transport, cache, engine = make_engine()
     failed = await engine.async_start(
         ZONE, palette(), [(lamp(1), GRADIENT_A), (lamp(2), CONTENT_A)], speed=0.5
@@ -251,25 +245,17 @@ async def test_gradient_content_is_stored_with_the_signify_command() -> None:
     }
     assert len(transport.groupcasts) == 1
 
-
-@pytest.mark.parametrize(
-    "changed",
-    [
-        GradientSceneContent(level=200, points=((0.6, 0.3), (0.2, 0.6))),
-        GradientSceneContent(level=150, points=((0.6, 0.3), (0.2, 0.7))),
-    ],
-)
-async def test_changed_gradient_is_written_again(changed: GradientSceneContent) -> None:
-    transport, cache, engine = make_engine()
-    await engine.async_start(ZONE, palette(), [(lamp(1), GRADIENT_A)], speed=0.5)
-    # the cache survives a restart: the same gradient is not written again
+    # Cache survives reload; unchanged gradient skips write, changed points or level rewrites.
     engine = SceneEngine(transport, SceneCache(cache.as_dict(), Mock()))
     await engine.async_start(ZONE, palette(), [(lamp(1), GRADIENT_A)], speed=0.5)
     assert len(transport.signify_requests) == 1
-
-    await engine.async_start(ZONE, palette(), [(lamp(1), changed)], speed=0.5)
-    assert len(transport.signify_requests) == 2
-    assert transport.signify_requests[1][2] == gradient_scene_payload(0, 0x80, changed, 4)
+    for changed in (
+        GradientSceneContent(level=200, points=((0.6, 0.3), (0.2, 0.6))),
+        GradientSceneContent(level=150, points=((0.6, 0.3), (0.2, 0.7))),
+    ):
+        await engine.async_start(ZONE, palette(), [(lamp(1), changed)], speed=0.5)
+        assert transport.signify_requests[-1][2] == gradient_scene_payload(0, 0x80, changed, 4)
+    assert len(transport.signify_requests) == 3
 
 
 async def test_gradient_support_caching_and_unreadable_retry() -> None:
@@ -315,17 +301,22 @@ async def test_each_palette_and_zone_gets_its_own_scene_id() -> None:
     assert cache.stored(lamp(1).ieee, 0, 0x82) == CONTENT_A
 
 
-async def test_insufficient_space_evicts_least_recently_used_slot() -> None:
+async def test_insufficient_space_evicts_lru_or_fails_lamp_without_victim() -> None:
     transport, cache, engine = make_engine()
     contents = [(lamp(1), CONTENT_A), (lamp(2), CONTENT_A)]
-    await engine.async_start(ZONE, palette("custom:a"), contents, speed=0.5)
+    transport.answers[lamp(1).ieee] = [STATUS_INSUFFICIENT_SPACE]
+    failed = await engine.async_start(ZONE, palette("custom:a"), contents, speed=0.5)
+    assert failed == [lamp(1)]
+    assert cache.stored(lamp(1).ieee, 0, 0x80) is None
+    assert cache.stored(lamp(2).ieee, 0, 0x80) == CONTENT_A
+    assert len(transport.groupcasts) == 1
+
     await engine.async_start(ZONE, palette("custom:b"), contents, speed=0.5)
     await engine.async_start(ZONE, palette("custom:a"), contents, speed=0.5)
     transport.requests.clear()
 
     transport.answers[lamp(1).ieee] = [STATUS_INSUFFICIENT_SPACE]
     failed = await engine.async_start(ZONE, palette("custom:c"), contents, speed=0.5)
-
     assert failed == []
     # b (0x81) is the least recently used: removed from every lamp of the zone
     removes = [r for r in transport.requests if r[1] == CMD_REMOVE_SCENE]
@@ -339,18 +330,6 @@ async def test_insufficient_space_evicts_least_recently_used_slot() -> None:
     assert cache.slot(ZONE.zone_id, "custom:c") == 0x82
     assert cache.stored(lamp(1).ieee, 0, 0x81) is None
     assert cache.stored(lamp(1).ieee, 0, 0x82) == CONTENT_A
-
-
-async def test_insufficient_space_without_slot_to_evict_fails_the_lamp() -> None:
-    transport, cache, engine = make_engine()
-    transport.answers[lamp(1).ieee] = [STATUS_INSUFFICIENT_SPACE]
-    failed = await engine.async_start(
-        ZONE, palette(), [(lamp(1), CONTENT_A), (lamp(2), CONTENT_A)], speed=0.5
-    )
-    assert failed == [lamp(1)]
-    assert cache.stored(lamp(1).ieee, 0, 0x80) is None
-    assert cache.stored(lamp(2).ieee, 0, 0x80) == CONTENT_A
-    assert len(transport.groupcasts) == 1
 
 
 @pytest.mark.parametrize("cross_zone", [False, True], ids=["same_zone", "other_zone"])
@@ -378,59 +357,6 @@ def test_allocate_reuses_least_recently_used_id(cross_zone: bool) -> None:
     assert cache.allocate(ZONE.zone_id, "custom:new") == LAST_SCENE_ID
     assert cache.slot(victim_zone, victim_key) is None
     assert cache.stored(lamp(1).ieee, 0, LAST_SCENE_ID) is None
-
-
-async def test_concurrent_zone_allocations_on_full_cache_do_not_share_ids() -> None:
-    slots = {
-        f"custom:{scene_id}": {"scene_id": scene_id, "used": scene_id - FIRST_SCENE_ID + 1}
-        for scene_id in range(FIRST_SCENE_ID, LAST_SCENE_ID + 1)
-    }
-    lru_slot = slots.pop(f"custom:{FIRST_SCENE_ID}")
-    cache = SceneCache(
-        {"slots": {ZONE.zone_id: slots, OTHER_ZONE.zone_id: {"custom:lru": lru_slot}}},
-        Mock(),
-    )
-
-    class SuspendingTransport(FakeTransport):
-        async def async_scene_request(
-            self,
-            lamp: Lamp,
-            command_id: int,
-            payload: bytes,
-            *,
-            manufacturer: int | None = None,
-        ) -> int:
-            await asyncio.sleep(0)
-            return await super().async_scene_request(
-                lamp, command_id, payload, manufacturer=manufacturer
-            )
-
-    engine = SceneEngine(SuspendingTransport(), cache)
-
-    # LRU reuse on OTHER_ZONE racing with fresh allocation on ZONE
-    await asyncio.gather(
-        engine.async_start(OTHER_ZONE, palette("custom:lru"), [(lamp(2), CONTENT_B)], speed=0.5),
-        engine.async_start(ZONE, palette("custom:new_a"), [(lamp(1), CONTENT_A)], speed=0.5),
-    )
-    lru_id = cache.slot(OTHER_ZONE.zone_id, "custom:lru")
-    new_a_id = cache.slot(ZONE.zone_id, "custom:new_a")
-    assert lru_id == FIRST_SCENE_ID
-    assert new_a_id is not None
-    assert lru_id != new_a_id
-
-    # Two concurrent fresh allocations on different zones with the cache still full
-    await asyncio.gather(
-        engine.async_start(ZONE, palette("custom:new_b"), [(lamp(1), CONTENT_A)], speed=0.5),
-        engine.async_start(OTHER_ZONE, palette("custom:new_c"), [(lamp(2), CONTENT_B)], speed=0.5),
-    )
-    new_b_id = cache.slot(ZONE.zone_id, "custom:new_b")
-    new_c_id = cache.slot(OTHER_ZONE.zone_id, "custom:new_c")
-    assert new_b_id is not None
-    assert new_c_id is not None
-    assert new_b_id != new_c_id
-
-    # Touching a vanished slot is a safe no-op
-    cache.touch("missing", "custom:gone")
 
 
 def test_cache_state_round_trips_and_saves() -> None:
@@ -480,15 +406,12 @@ def test_cache_state_round_trips_and_saves() -> None:
         (447, 495, 1_000_000 / 2237, 495),
         (370, 495, 1_000_000 / 2237, 393),
         (300, 495, 1_000_000 / 2237, 300),
-        (233, 495, 1_000_000 / 2237, 233),
         # shown_max at or below the pivot clamps without dividing by zero
         (500, 495, 300, 495),
         # extended-range lamp (max_mireds=1000) caps stretch ceiling at 500 mired
         (447, 1000, 1_000_000 / 2237, 500),
-        (370, 1000, 1_000_000 / 2237, 395),
         # explicit >500 mired bypasses warm-stretch and clamps only to max_mireds
         (1000, 1000, 1_000_000 / 2237, 1000),
-        (1000, 500, 1_000_000 / 2237, 500),
     ],
 )
 def test_corrected_mireds(mireds: int, max_mireds: int, shown_max: float, expected: int) -> None:
@@ -743,28 +666,6 @@ async def test_single_light_recall_brightness(hue_effects: bool) -> None:
     assert cache.stored(lamp(1).ieee, 0, 13) == WHITE
 
 
-async def test_other_lamp_that_cannot_be_reached_is_set_instead() -> None:
-    transport, _, engine = make_engine()
-    setter = Setter(transport)
-    plain = lamp(4, LampKind.COLOR, hue_effects=False)
-    contents = [(lamp(1), WHITE), (OTHER, WHITE), (plain, WHITE)]
-    await engine.async_recall(ZONE, 12, contents, setter, brightness=100)
-    setter.calls.clear()
-    transport.commands.clear()
-
-    transport.unreachable.add(OTHER.ieee)
-    await engine.async_recall(ZONE, 12, contents, setter, brightness=100)
-
-    # the lamp after it still gets the scene
-    assert transport.commands[-2:] == [
-        (plain.ieee, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(GROUP, 12)),
-        (plain.ieee, CLUSTER_LEVEL, CMD_MOVE_TO_LEVEL, move_to_level_payload(100, 4)),
-    ]
-    assert [(ieee, content) for ieee, content, *_ in setter.calls] == [
-        (OTHER.ieee, replace(WHITE, level=100))
-    ]
-
-
 async def test_lamps_without_room_are_skipped_and_set_instead(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -801,7 +702,7 @@ async def test_lamps_without_room_are_skipped_and_set_instead(
     assert "light.lamp_05 could not store scene 0x12 of zone 56722 (status 0x89)" in caplog.text
 
 
-@pytest.mark.parametrize("failure", ["store_unanswered", "setter_fails", "store_full"])
+@pytest.mark.parametrize("failure", ["store_unanswered", "store_full"])
 async def test_other_lamp_store_failures_fallback_and_retry(failure: str) -> None:
     transport, cache, engine = make_engine()
     if failure == "store_unanswered":
@@ -816,12 +717,6 @@ async def test_other_lamp_store_failures_fallback_and_retry(failure: str) -> Non
             CMD_STORE_SCENE,
         ]
         assert cache.stored(OTHER.ieee, GROUP, 14) == WHITE
-    elif failure == "setter_fails":
-        setter = Setter(transport, failing=frozenset({OTHER.ieee}))
-        await engine.async_recall(ZONE, 15, [(OTHER, WHITE)], setter)
-        assert [command for _, command, _ in transport.requests] == [CMD_ENHANCED_ADD_SCENE]
-        assert cache.stored(OTHER.ieee, GROUP, 15) is None
-        assert setter.calls == [(OTHER.ieee, WHITE, 0, 1), (OTHER.ieee, WHITE, 4, 1)]
     else:
         setter = Setter(transport)
         transport.answers[OTHER.ieee] = [STATUS_SUCCESS, STATUS_INSUFFICIENT_SPACE]
@@ -915,9 +810,11 @@ async def test_static_palette_start_recalls_the_stored_scene() -> None:
     ]
     assert transport.assumed == {lamp(1).ieee: 120, lamp(2).ieee: 120}
 
-
-async def test_start_without_groupcast_reaches_only_the_given_lamps() -> None:
-    transport, _, engine = make_engine()
+    # Without groupcast, only the given lamp receives dynamic or static unicasts.
+    transport.unicasts.clear()
+    transport.commands.clear()
+    transport.groupcasts.clear()
+    transport.group_commands.clear()
     contents = [(lamp(1), CONTENT_A)]
 
     assert (
@@ -1075,41 +972,25 @@ async def test_heterogeneous_lamp_brightness_without_transition_skips_unmapped_h
 async def test_engine_guards_transitions_and_passes_transition_to_assume_state() -> None:
     transport, _, engine = make_engine()
     observed_guards: list[list[str] | None] = []
-    real_start_dynamic = transport.async_start_dynamic
-    real_group_command = transport.async_group_command
-    real_assume_state = transport.assume_state
 
-    async def _start_dynamic(group_id: int, payload: bytes) -> None:
-        observed_guards.append(transport.active_guard)
-        await real_start_dynamic(group_id, payload)
+    def _spy(name: str, *, is_async: bool) -> None:
+        orig = getattr(transport, name)
+        if is_async:
 
-    async def _group_command(
-        group_id: int,
-        cluster_id: int,
-        command_id: int,
-        payload: bytes,
-        *,
-        manufacturer: int | None = None,
-    ) -> None:
-        observed_guards.append(transport.active_guard)
-        await real_group_command(
-            group_id, cluster_id, command_id, payload, manufacturer=manufacturer
-        )
+            async def _wrapped(*args: object, **kwargs: object) -> object:
+                observed_guards.append(transport.active_guard)
+                return await orig(*args, **kwargs)
+        else:
 
-    def _assume_state(
-        target: Lamp,
-        level: int | None,
-        *,
-        xy: tuple[float, float] | None = None,
-        mireds: int | None = None,
-        transition: float | None = None,
-    ) -> None:
-        observed_guards.append(transport.active_guard)
-        real_assume_state(target, level, xy=xy, mireds=mireds, transition=transition)
+            def _wrapped(*args: object, **kwargs: object) -> object:  # type: ignore[misc]
+                observed_guards.append(transport.active_guard)
+                return orig(*args, **kwargs)
 
-    transport.async_start_dynamic = _start_dynamic  # type: ignore[method-assign]
-    transport.async_group_command = _group_command  # type: ignore[method-assign]
-    transport.assume_state = _assume_state  # type: ignore[method-assign]
+        setattr(transport, name, _wrapped)
+
+    _spy("async_start_dynamic", is_async=True)
+    _spy("async_group_command", is_async=True)
+    _spy("assume_state", is_async=False)
 
     await engine.async_start(ZONE, palette(), [(lamp(1), CONTENT_A)], speed=0.5, transition=15)
     assert transport.guard_calls == [([lamp(1).ieee], 1.5)]

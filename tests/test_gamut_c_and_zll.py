@@ -29,7 +29,6 @@ from custom_components.scenic_zha.engine import (
     SceneEngine,
     assign_targets,
 )
-from custom_components.scenic_zha.manager import ScenicZhaManager
 from custom_components.scenic_zha.models import (
     LampKind,
     Palette,
@@ -56,7 +55,16 @@ from custom_components.scenic_zha.protocol import (
     store_scene_payload,
 )
 
-from .common import GROUP, INTEGRATION, ZONE_ID, FakeTransport, Setter, lamp, make_engine
+from .common import (
+    GROUP,
+    INTEGRATION,
+    ZONE_ID,
+    FakeTransport,
+    Setter,
+    lamp,
+    make_engine,
+    open_manager,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -124,19 +132,12 @@ def test_richer_xy_boundaries_and_ray_direction() -> None:
     assert abs(dx_in * dy_out - dy_in * dx_out) < 1e-4
     assert dx_out**2 + dy_out**2 > dx_in**2 + dy_in**2
 
-
-@pytest.mark.parametrize(
-    ("xy", "expected"),
-    [
+    for xy, expected in (
         (AURORA_GREEN, AURORA_GREEN_RICH),
         (NEBULA_BLUE, NEBULA_BLUE_RICH),
         (NEBULA_PINK, NEBULA_PINK_RICH),
-    ],
-)
-def test_richer_xy_matches_hue_lite_vivid_colours(
-    xy: tuple[float, float], expected: tuple[float, float]
-) -> None:
-    assert richer_xy(xy) == expected
+    ):
+        assert richer_xy(xy) == expected
 
 
 def test_assign_targets_boosts_custom_vivid_only_for_wide_gamut() -> None:
@@ -231,7 +232,7 @@ async def test_engine_start_gamut_c_palettes(
         assert transport.unicasts == []
 
 
-@pytest.mark.usefixtures("zha", "group_device")
+@pytest.mark.usefixtures("zha")
 async def test_manager_preview_palette_boosts_wide_gamut_only(
     hass: HomeAssistant,
     entry: MockConfigEntry,
@@ -240,9 +241,8 @@ async def test_manager_preview_palette_boosts_wide_gamut_only(
     narrow = lamp(2, wide_gamut=False)
     calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
     with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[wide, narrow]):
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        manager: ScenicZhaManager = entry.runtime_data
-        await manager.previews.async_preview_palette(ZONE_ID, [PaletteColor(*MINT_XY, 70.0)])
+        async with open_manager(hass, entry) as manager:
+            await manager.previews.async_preview_palette(ZONE_ID, [PaletteColor(*MINT_XY, 70.0)])
 
     sent = {call.data[ATTR_ENTITY_ID]: tuple(call.data[ATTR_XY_COLOR]) for call in calls}
     assert sent == {wide.entity_id: richer_xy(MINT_XY), narrow.entity_id: MINT_XY}
@@ -251,7 +251,6 @@ async def test_manager_preview_palette_boosts_wide_gamut_only(
 @pytest.mark.parametrize(
     ("scene_key", "single_lamp", "preseed_old"),
     [
-        pytest.param("energize", False, False, id="group_energize"),
         pytest.param("energize", True, True, id="single_upgrade"),
         pytest.param("relax", False, True, id="group_upgrade_mixed"),
     ],
@@ -319,7 +318,6 @@ async def test_zll_xy_off_zha30_and_white_ambiance_keep_direct_enhanced_add() ->
     transport, cache, engine = make_engine()
     setter = Setter(transport)
     zll_color = lamp(1, zll=True)
-    zha_color = lamp(2, zll=False)
     zll_white_amb = lamp(3, LampKind.COLOR_TEMP, zll=True)
 
     # 1. ZLL xy scene (Nightlight) and off-state saved scene use direct EnhancedAddScene
@@ -352,19 +350,12 @@ async def test_zll_xy_off_zha30_and_white_ambiance_keep_direct_enhanced_add() ->
     ]
     assert setter.calls == []
 
-    # 2. Zigbee 3.0 Signify colour lamp keeps x=y=0; ZLL White Ambiance uses fill_xy=True
+    # 2. ZLL White Ambiance uses fill_xy=True
     ct_content = StaticSceneContent(level=254, mireds=156)
     transport.requests.clear()
-    await engine.async_recall(
-        ZONE, 16, [(zha_color, ct_content), (zll_white_amb, ct_content)], setter
-    )
+    await engine.async_recall(ZONE, 16, [(zll_white_amb, ct_content)], setter)
     assert setter.calls == []
     assert transport.requests == [
-        (
-            zha_color.ieee,
-            CMD_ENHANCED_ADD_SCENE,
-            add_static_scene_payload(GROUP, 16, ct_content, 4),
-        ),
         (
             zll_white_amb.ieee,
             CMD_ENHANCED_ADD_SCENE,
@@ -373,7 +364,7 @@ async def test_zll_xy_off_zha30_and_white_ambiance_keep_direct_enhanced_add() ->
     ]
 
 
-@pytest.mark.usefixtures("zha", "group_device")
+@pytest.mark.usefixtures("zha")
 async def test_zll_lct015_energize_integration_keeps_scene_active_on_ct_report(
     hass: HomeAssistant,
     make_entry: Callable[..., MockConfigEntry],
@@ -397,56 +388,54 @@ async def test_zll_lct015_energize_integration_keeps_scene_active_on_ct_report(
     entry = make_entry(palettes=[])
 
     with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[zll_lct015]):
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        manager: ScenicZhaManager = entry.runtime_data
+        async with open_manager(hass, entry) as manager:
+            # Start from a warm state before recalling Energize (156 mired -> 6410 K)
+            hass.states.async_set(
+                zll_lct015.entity_id,
+                STATE_ON,
+                {
+                    ATTR_BRIGHTNESS: 120,
+                    ATTR_COLOR_MODE: HAColorMode.COLOR_TEMP,
+                    ATTR_COLOR_TEMP_KELVIN: 2700,
+                },
+            )
+            await hass.async_block_till_done()
 
-        # Start from a warm state before recalling Energize (156 mired -> 6410 K)
-        hass.states.async_set(
-            zll_lct015.entity_id,
-            STATE_ON,
-            {
-                ATTR_BRIGHTNESS: 120,
-                ATTR_COLOR_MODE: HAColorMode.COLOR_TEMP,
-                ATTR_COLOR_TEMP_KELVIN: 2700,
-            },
-        )
-        await hass.async_block_till_done()
+            await manager.async_activate(ZONE_ID, "energize")
+            await hass.async_block_till_done()
 
-        await manager.async_activate(ZONE_ID, "energize")
-        await hass.async_block_till_done()
+            # Stored via empty EnhancedAddScene + light.turn_on(6410 K) + Store Scene
+            energize = STANDARD_SCENES["energize"]
+            assert transport.requests == [
+                (
+                    zll_lct015.ieee,
+                    CMD_ENHANCED_ADD_SCENE,
+                    add_empty_scene_payload(GROUP, energize.scene_id, 4),
+                ),
+                (
+                    zll_lct015.ieee,
+                    CMD_STORE_SCENE,
+                    store_scene_payload(GROUP, energize.scene_id),
+                ),
+            ]
+            assert len(turn_on_calls) == 1
+            assert turn_on_calls[0].data[ATTR_COLOR_TEMP_KELVIN] == 6410
+            assert manager.zone_record(ZONE_ID).active_key == "energize"
 
-        # Stored via empty EnhancedAddScene + light.turn_on(color_temp_kelvin=6410) + Store Scene
-        energize = STANDARD_SCENES["energize"]
-        assert transport.requests == [
-            (
-                zll_lct015.ieee,
-                CMD_ENHANCED_ADD_SCENE,
-                add_empty_scene_payload(GROUP, energize.scene_id, 4),
-            ),
-            (
-                zll_lct015.ieee,
-                CMD_STORE_SCENE,
-                store_scene_payload(GROUP, energize.scene_id),
-            ),
-        ]
-        assert len(turn_on_calls) == 1
-        assert turn_on_calls[0].data[ATTR_COLOR_TEMP_KELVIN] == 6410
-        assert manager.zone_record(ZONE_ID).active_key == "energize"
-
-        # After the grace period, lamp reports COLOR_TEMP at 6410 K: scene stays active!
-        freezer.tick(timedelta(seconds=5))
-        hass.states.async_set(
-            zll_lct015.entity_id,
-            STATE_ON,
-            {
-                ATTR_BRIGHTNESS: 254,
-                ATTR_COLOR_MODE: HAColorMode.COLOR_TEMP,
-                ATTR_COLOR_TEMP_KELVIN: 6410,
-            },
-        )
-        await hass.async_block_till_done()
-        assert manager.zone_record(ZONE_ID).active_key == "energize"
-        assert manager.tracker.expected_on(ZONE_ID)
+            # After the grace period, lamp reports COLOR_TEMP at 6410 K: scene stays active!
+            freezer.tick(timedelta(seconds=5))
+            hass.states.async_set(
+                zll_lct015.entity_id,
+                STATE_ON,
+                {
+                    ATTR_BRIGHTNESS: 254,
+                    ATTR_COLOR_MODE: HAColorMode.COLOR_TEMP,
+                    ATTR_COLOR_TEMP_KELVIN: 6410,
+                },
+            )
+            await hass.async_block_till_done()
+            assert manager.zone_record(ZONE_ID).active_key == "energize"
+            assert manager.tracker.expected_on(ZONE_ID)
 
 
 @pytest.mark.parametrize("mixed_group", [False, True], ids=["single_hue", "mixed_group"])

@@ -2,9 +2,7 @@
 
 from unittest.mock import AsyncMock
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-)
+from homeassistant.components.light import ATTR_BRIGHTNESS
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
@@ -19,10 +17,7 @@ from homeassistant.exceptions import HomeAssistantError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 
-from custom_components.scenic_zha.const import (
-    ATTR_DYNAMIC,
-    DOMAIN,
-)
+from custom_components.scenic_zha.const import ATTR_DYNAMIC, DOMAIN
 from custom_components.scenic_zha.engine import TransportError
 from custom_components.scenic_zha.protocol import (
     CLUSTER_SCENES,
@@ -33,26 +28,40 @@ from custom_components.scenic_zha.protocol import (
     recall_scene_payload,
 )
 
-from .common import GREEN, GROUP, PALETTE_COLORS, RED, SELECT, ZONE_ID, FakeTransport, lamp
+from .common import GREEN, GROUP, PALETTE_COLORS, SELECT, ZONE_ID, FakeTransport, lamp
 
 SCENE_A = "scene.zone_group_custom_a"
 SCENE_RELAX = "scene.zone_group_relax"
 SWITCH = "switch.zone_group_dynamic_playback"
 
 
-async def test_starting_a_palette_after_a_pause_plays_and_turns_the_switch_on(
+async def test_dynamic_playback_switch_lifecycle(
     hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
     manager = loaded.runtime_data
-
     assert hass.states.get(SWITCH).state == STATE_ON
 
-    # a one-shot static recall records dynamic=False, which is a pause
+    # Pausing without an active moving scene (cleared or standard scene) does nothing.
+    hass.states.async_set(lamp(1).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 200})
+    hass.states.async_set(lamp(2).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 200})
     await hass.services.async_call(
-        DOMAIN,
-        "activate",
-        {ATTR_ENTITY_ID: SCENE_A, ATTR_DYNAMIC: False},
-        blocking=True,
+        SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: SWITCH}, blocking=True
+    )
+    assert not transport.sent
+    assert hass.states.get(SWITCH).state == STATE_ON
+
+    await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE_RELAX}, blocking=True)
+    transport.clear()
+    await hass.services.async_call(
+        SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: SWITCH}, blocking=True
+    )
+    assert not transport.sent
+    assert hass.states.get(SWITCH).state == STATE_ON
+
+    # A one-shot static recall records dynamic=False, which turns the switch off.
+    transport.clear()
+    await hass.services.async_call(
+        DOMAIN, "activate", {ATTR_ENTITY_ID: SCENE_A, ATTR_DYNAMIC: False}, blocking=True
     )
     assert transport.group_commands == [
         (GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(0, 0x80))
@@ -60,9 +69,9 @@ async def test_starting_a_palette_after_a_pause_plays_and_turns_the_switch_on(
     assert transport.groupcasts == []
     assert manager.zone_record(ZONE_ID).dynamic is False
     assert hass.states.get(SWITCH).state == STATE_OFF
-    transport.clear()
 
-    # starting the palette again plays it
+    # Starting the palette again plays it and turns the switch back on.
+    transport.clear()
     await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE_A}, blocking=True)
     assert transport.groupcasts == [
         (GROUP, dynamic_palette_payload(0, 0x80, PALETTE_COLORS, speed=0.5))
@@ -70,37 +79,38 @@ async def test_starting_a_palette_after_a_pause_plays_and_turns_the_switch_on(
     assert manager.zone_record(ZONE_ID).dynamic is True
     assert hass.states.get(SWITCH).state == STATE_ON
 
-
-async def test_toggle_keeps_per_stop_levels_and_adopts_a_uniform_dim(
-    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
-) -> None:
-    manager = loaded.runtime_data
-
-    await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE_A}, blocking=True)
-    # palette() gives lamp 1 RED (80%) and lamp 2 GREEN (70%)
-    hass.states.async_set(
-        lamp(1).entity_id, STATE_ON, {ATTR_BRIGHTNESS: level_from_percent(RED.brightness)}
-    )
-    hass.states.async_set(
-        lamp(2).entity_id, STATE_ON, {ATTR_BRIGHTNESS: level_from_percent(GREEN.brightness)}
-    )
-    assert transport.groupcasts == [
-        (GROUP, dynamic_palette_payload(0, 0x80, PALETTE_COLORS, speed=0.5))
-    ]
-    assert manager.zone_record(ZONE_ID).brightness is None
+    # Transport error rolls back toggle state.
+    hass.states.async_set(lamp(1).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 200})
+    hass.states.async_set(lamp(2).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 178})
+    orig_group_command = transport.async_group_command
+    transport.async_group_command = AsyncMock(side_effect=TransportError("busy"))  # type: ignore[method-assign]
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: SWITCH}, blocking=True
+        )
     assert manager.zone_record(ZONE_ID).dynamic is True
+    assert hass.states.get(SWITCH).state == STATE_ON
+    transport.async_group_command = orig_group_command  # type: ignore[method-assign]
 
-    # the user dimmed both lamps alike: the toggle keeps that brightness
+    # When both lamps were dimmed uniformly, toggling off adopts that brightness.
     hass.states.async_set(lamp(1).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 80})
     hass.states.async_set(lamp(2).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 80})
     transport.clear()
-
     await hass.services.async_call(
         SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: SWITCH}, blocking=True
     )
     assert transport.groupcasts == [(GROUP, hue_recall_payload(0, 0x80, brightness=80))]
     assert manager.zone_record(ZONE_ID).brightness == 80
     assert manager.zone_record(ZONE_ID).dynamic is False
+    assert hass.states.get(SWITCH).state == STATE_OFF
+
+    # Paused state survives reload.
+    assert await hass.config_entries.async_reload(loaded.entry_id)
+    await hass.async_block_till_done()
+    assert loaded.state is ConfigEntryState.LOADED
+    assert hass.states.get(SELECT).state == "custom:a"
+    assert hass.states.get(SWITCH).state == STATE_OFF
+    assert loaded.runtime_data.zone_record(ZONE_ID).dynamic is False
 
 
 async def test_partial_on_toggle_unicasts_only_to_on_dynamic_lamp(
@@ -153,62 +163,3 @@ async def test_partial_on_toggle_unicasts_only_to_on_dynamic_lamp(
     assert calls == []
     assert manager.zone_record(ZONE_ID).dynamic is True
     assert manager.zone_record(ZONE_ID).brightness == 90
-
-
-async def test_pausing_without_a_moving_scene_does_nothing(
-    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
-) -> None:
-    hass.states.async_set(lamp(1).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 200})
-    hass.states.async_set(lamp(2).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 200})
-
-    # cleared / no active scene
-    await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: SWITCH}, blocking=True
-    )
-    assert not transport.sent
-    assert hass.states.get(SWITCH).state == STATE_ON
-
-    # standard scene active
-    await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE_RELAX}, blocking=True)
-    transport.clear()
-    await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: SWITCH}, blocking=True
-    )
-    assert not transport.sent
-    assert hass.states.get(SWITCH).state == STATE_ON
-
-
-async def test_toggle_rolls_back_on_transport_error(
-    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
-) -> None:
-    manager = loaded.runtime_data
-
-    await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE_A}, blocking=True)
-    hass.states.async_set(lamp(1).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 200})
-    hass.states.async_set(lamp(2).entity_id, STATE_ON, {ATTR_BRIGHTNESS: 178})
-
-    transport.async_group_command = AsyncMock(side_effect=TransportError("busy"))  # type: ignore[method-assign]
-    with pytest.raises(HomeAssistantError):
-        await hass.services.async_call(
-            SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: SWITCH}, blocking=True
-        )
-
-    assert manager.zone_record(ZONE_ID).dynamic is True
-    assert hass.states.get(SWITCH).state == STATE_ON
-
-
-async def test_paused_scene_keeps_the_switch_off_across_reload(
-    hass: HomeAssistant, loaded: MockConfigEntry
-) -> None:
-    await hass.services.async_call("scene", "turn_on", {ATTR_ENTITY_ID: SCENE_A}, blocking=True)
-    await hass.services.async_call(
-        SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: SWITCH}, blocking=True
-    )
-    assert hass.states.get(SWITCH).state == STATE_OFF
-
-    assert await hass.config_entries.async_reload(loaded.entry_id)
-    await hass.async_block_till_done()
-    assert loaded.state is ConfigEntryState.LOADED
-    assert hass.states.get(SELECT).state == "custom:a"
-    assert hass.states.get(SWITCH).state == STATE_OFF
-    assert loaded.runtime_data.zone_record(ZONE_ID).dynamic is False
