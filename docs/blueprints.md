@@ -56,7 +56,7 @@ Shared conventions:
 - **Evening Lights**, **Coming Home**, **Nightlight**, and **Away** pick from `sensor.scenic_zha_scenes` and call `scenic_zha.activate_scene` (room-only Saved scenes apply only to their own room).
 - **Wake Up**, **Evening Lights**, **Coming Home**, and **Nightlight** accept an optional **Lights** list to limit selected room(s) to specific bulbs (e.g. table/bedside lamps while leaving ceiling lights off); rooms with no listed light still act as whole rooms.
 - Safe across timezone and DST changes.
-- Optional **Advanced** inputs add dashboard helpers (overriding typed values while set), **Switches / plugs** (Evening Lights, Coming Home, Leaving Home, Bedtime), and **Start event** / **End event** triggers.
+- Optional **Advanced** inputs add dashboard helpers (overriding typed values while set) and **Switches / plugs** (Evening Lights, Coming Home, Leaving Home, Bedtime).
 
 ### Scenic-ZHA: Wake Up (`wake_up.yaml`)
 
@@ -92,7 +92,7 @@ Turns unlit rooms and optional plugs on when someone arrives between your sunset
 
 ### Scenic-ZHA: Bedtime (`bedtime.yaml`)
 
-Fades lights off to finish at **Bedtime** (times before `05:00` count as the previous evening's weekday) and turns plugs off afterwards. Enable **Start event** or **End event** under **Advanced** to chain one or more **Nightlight** automations. Create two automations for separate weekday and weekend times.
+Fades lights off to finish at **Bedtime** (times before `05:00` count as the previous evening's weekday) and turns plugs off afterwards. Emits `scenic_zha_routine` events (`routine: bedtime`, `phase: started` after starting the fade and `phase: finished` when done) to chain one or more **Nightlight** automations. Create two automations for separate weekday and weekend times.
 
 - **Defaults:** `23:00`, Mon–Sun, `15 min` fade-off, **Only when someone is home** `on`.
 - **Helpers:** Bedtime.
@@ -102,7 +102,7 @@ Fades lights off to finish at **Bedtime** (times before `05:00` count as the pre
 
 ### Scenic-ZHA: Nightlight (`nightlight.yaml`)
 
-Starts a dim scene on selected rooms or specific lights from any trigger (such as Bedtime's `bedtime_started` / `bedtime_ended` event, a fixed time, or a switch) and optionally fades them off later if untouched. Create separate Nightlight automations when some lights should auto-turn off (e.g. upstairs landing) and others should stay on (e.g. a bedside lamp).
+Starts a dim scene on selected rooms or specific lights from any trigger (such as Bedtime's `scenic_zha_routine` event with `routine: bedtime` and `phase: started` or `finished`, a fixed time, or a switch) and optionally fades them off later if untouched. Create separate Nightlight automations when some lights should auto-turn off (e.g. upstairs landing) and others should stay on (e.g. a bedside lamp).
 
 - **Defaults:** `Nightlight`, `5 s` fade, **Only if already on** `off`, **Turn off afterwards** `on` (`30 min`), **Only when someone is home** `on`.
 - **Helpers:** Turn off afterwards, Nightlight time (minutes).
@@ -131,29 +131,34 @@ Rotates one room at a time at random intervals while nobody is home during the e
 
 ## Routine events
 
-Each **Start event** / **End event** selector supports three modes:
+Every routine blueprint emits `scenic_zha_routine` bus events carrying `{ routine, phase, reason, source, zones }`:
 
-- **Off** (default): no extra custom event is fired.
-- **Auto:** fires `<slug>_started` / `<slug>_ended`, where `<slug>` is the automation name slugified and truncated to 56 characters (capping the full event name at 64 characters).
-- **Custom name:** any lowercase slug (`[a-z0-9][a-z0-9_]*`, max 64 characters).
+- **`routine`:** `wake_up`, `evening_lights`, `coming_home`, `bedtime`, `nightlight`, `leaving_home`, or `away`.
+- **`phase`:** `started`, `finished` (Wake Up, Bedtime, Nightlight, and Away when someone returns), `cancelled` (Wake Up), or `lights_off` (Away at **Stop time**).
+- **`source`:** the automation entity ID (e.g. `automation.bedtime`).
 
-Reserved Home Assistant event names and prefixes (such as `automation_`, `script_`, `user_`, `homeassistant_`) are rejected for both modes. Custom events carry `{ source, automation, phase, reason }` in `event_data`. Every routine also emits internal `scenic_zha_routine` bus events (`routine`, `phase`, `reason`, `source`, `zones`). `scenic_zha.fire_routine_event` is admin-only (automations are allowed; scripts started by non-admin users are refused).
-
-### Example: linking a plug with Auto events
-
-Enable **Auto** for **Start event** on *Evening Lights* and *Leaving Home*, and for **End event** on *Bedtime*:
+### Example: linking a plug with `scenic_zha_routine`
 
 ```yaml
 alias: Accent plug follows lighting routines
 triggers:
   - trigger: event
-    event_type: evening_lights_started
+    event_type: scenic_zha_routine
+    event_data:
+      routine: evening_lights
+      phase: started
     id: turn_on
   - trigger: event
-    event_type: bedtime_ended
+    event_type: scenic_zha_routine
+    event_data:
+      routine: bedtime
+      phase: finished
     id: turn_off
   - trigger: event
-    event_type: leaving_home_started
+    event_type: scenic_zha_routine
+    event_data:
+      routine: leaving_home
+      phase: started
     id: turn_off
 actions:
   - if:

@@ -2,7 +2,7 @@ blueprint:
   name: "Scenic-ZHA: Nightlight"
   description: >-
     Starts a dim nightlight scene on rooms or specific light(s) from any trigger (such as Bedtime's
-    Start/End event, a time, or a switch) and optionally fades them off later if untouched.
+    scenic_zha_routine event, a time, or a switch) and optionally fades them off later if untouched.
   domain: automation
   source_url: https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/nightlight.yaml
   homeassistant:
@@ -11,8 +11,8 @@ blueprint:
     start_trigger:
       name: Trigger
       description: >-
-        What starts the nightlight (e.g. Manual event bedtime_started or bedtime_ended, a fixed
-        time, or a button/sensor).
+        What starts the nightlight (e.g. Manual event scenic_zha_routine with routine: bedtime and
+        phase: started, a fixed time, or a button/sensor).
       selector:
         trigger: {}
     zones:
@@ -122,36 +122,6 @@ blueprint:
             entity:
               filter:
                 - domain: input_number
-        start_event:
-          name: Start event
-          description: >-
-            Fire an event when this starts, for other automations. Auto names it
-            <automation_name>_started.
-          default: "off"
-          selector:
-            select:
-              custom_value: true
-              mode: dropdown
-              options:
-                - label: "Off"
-                  value: "off"
-                - label: Auto
-                  value: auto
-        end_event:
-          name: End event
-          description: >-
-            Fire an event when this ends, for other automations. Auto names it
-            <automation_name>_ended.
-          default: "off"
-          selector:
-            select:
-              custom_value: true
-              mode: dropdown
-              options:
-                - label: "Off"
-                  value: "off"
-                - label: Auto
-                  value: auto
 
 mode: restart
 
@@ -169,13 +139,6 @@ variables:
   transition: !input transition
   only_when_home: !input only_when_home
   presence_entity: !input presence_entity
-  auto_slug: "{{ ((this.attributes.friendly_name | default(this.object_id, true) | slugify)[:56] | regex_replace('_+$', '')) or 'scenic_zha' }}"
-  start_event_raw: !input start_event
-  start_event_name: >-
-    {{ '' if start_event_raw in ['', 'off', false, none] else (auto_slug ~ '_started' if start_event_raw == 'auto' else (start_event_raw | string | trim)) }}
-  end_event_raw: !input end_event
-  end_event_name: >-
-    {{ '' if end_event_raw in ['', 'off', false, none] else (auto_slug ~ '_ended' if end_event_raw == 'auto' else (end_event_raw | string | trim)) }}
 
 conditions:
   - condition: template
@@ -362,19 +325,6 @@ actions:
       zones: "{{ active_all_zones }}"
   - if:
       - condition: template
-        value_template: "{{ start_event_name != '' }}"
-    then:
-      - action: scenic_zha.fire_routine_event
-        continue_on_error: true
-        data:
-          event_type: "{{ start_event_name }}"
-          event_data:
-            source: "{{ this.entity_id }}"
-            automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
-            phase: started
-            reason: "{{ run_reason }}"
-  - if:
-      - condition: template
         value_template: >-
           {%- set helper = auto_off_helper | default('', true) | string | trim -%}
           {%- set helper_state = states(helper) if (helper and '.' in helper) else '' -%}
@@ -458,16 +408,3 @@ actions:
       reason: "{{ run_reason }}"
       source: "{{ this.entity_id }}"
       zones: "{{ active_all_zones }}"
-  - if:
-      - condition: template
-        value_template: "{{ end_event_name != '' }}"
-    then:
-      - action: scenic_zha.fire_routine_event
-        continue_on_error: true
-        data:
-          event_type: "{{ end_event_name }}"
-          event_data:
-            source: "{{ this.entity_id }}"
-            automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
-            phase: ended
-            reason: "{{ run_reason }}"

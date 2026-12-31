@@ -26,7 +26,6 @@ ATTR_SPEED: Final = "speed"
 
 SERVICE_ACTIVATE: Final = "activate"
 SERVICE_ACTIVATE_SCENE: Final = "activate_scene"
-SERVICE_FIRE_ROUTINE_EVENT: Final = "fire_routine_event"
 SERVICE_REWRITE_SCENES: Final = "rewrite_scenes"
 
 EVENT_ROUTINE: Final = "scenic_zha_routine"

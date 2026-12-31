@@ -720,9 +720,6 @@
     "invalid_smart_slot": {
       "message": "{scene} can't be used in a 24hr scene."
     },
-    "invalid_event_type": {
-      "message": "\"{event_type}\" is not a valid custom event name or is reserved by Home Assistant."
-    },
     "scene_not_found": {
       "message": "Scene \"{scene}\" does not exist for this room."
     },
@@ -805,20 +802,6 @@
     "rewrite_scenes": {
       "name": "Rewrite scenes",
       "description": "Re-sends this room's scenes to the bulbs the next time each one is used. Use after resetting or re-pairing a bulb."
-    },
-    "fire_routine_event": {
-      "name": "Fire routine event",
-      "description": "Fires a custom event that other automations can listen for.",
-      "fields": {
-        "event_type": {
-          "name": "Event type",
-          "description": "Custom event name using lowercase letters, digits and underscores (max 64 characters). Reserved Home Assistant event names are rejected."
-        },
-        "event_data": {
-          "name": "Event data",
-          "description": "Extra data to send with the event (optional)."
-        }
-      }
     }
   }
 }

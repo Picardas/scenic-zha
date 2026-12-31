@@ -720,9 +720,6 @@
     "invalid_smart_slot": {
       "message": "{scene} kan niet in een 24-uursscène worden gebruikt."
     },
-    "invalid_event_type": {
-      "message": "\"{event_type}\" is geen geldige eigen gebeurtenisnaam of is gereserveerd door Home Assistant."
-    },
     "scene_not_found": {
       "message": "Scène \"{scene}\" bestaat niet voor deze kamer."
     },
@@ -805,20 +802,6 @@
     "rewrite_scenes": {
       "name": "Scènes opnieuw schrijven",
       "description": "Stuurt de scènes van deze kamer opnieuw naar de lampen bij volgend gebruik. Handig na het resetten of opnieuw koppelen van een lamp."
-    },
-    "fire_routine_event": {
-      "name": "Routinegebeurtenis verzenden",
-      "description": "Verstuurt een eigen gebeurtenis waarop andere automatiseringen kunnen reageren.",
-      "fields": {
-        "event_type": {
-          "name": "Gebeurtenistype",
-          "description": "Eigen gebeurtenisnaam met kleine letters, cijfers en underscores (maximaal 64 tekens). Gereserveerde Home Assistant-gebeurtenisnamen worden geweigerd."
-        },
-        "event_data": {
-          "name": "Gebeurtenisgegevens",
-          "description": "Extra gegevens om mee te sturen met de gebeurtenis (optioneel)."
-        }
-      }
     }
   }
 }

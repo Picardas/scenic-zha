@@ -100,36 +100,6 @@ blueprint:
                 - domain:
                     - input_datetime
                     - time
-        start_event:
-          name: Start event
-          description: >-
-            Fire an event when this starts, for other automations. Auto names it
-            <automation_name>_started.
-          default: "off"
-          selector:
-            select:
-              custom_value: true
-              mode: dropdown
-              options:
-                - label: "Off"
-                  value: "off"
-                - label: Auto
-                  value: auto
-        end_event:
-          name: End event
-          description: >-
-            Fire an event when this ends, for other automations. Auto names it
-            <automation_name>_ended.
-          default: "off"
-          selector:
-            select:
-              custom_value: true
-              mode: dropdown
-              options:
-                - label: "Off"
-                  value: "off"
-                - label: Auto
-                  value: auto
 
 mode: single
 max_exceeded: silent
@@ -170,13 +140,6 @@ variables:
     {%- endif -%}
   stop_time: !input stop_time
   stop_time_helper: !input stop_time_helper
-  auto_slug: "{{ ((this.attributes.friendly_name | default(this.object_id, true) | slugify)[:56] | regex_replace('_+$', '')) or 'scenic_zha' }}"
-  start_event_raw: !input start_event
-  start_event_name: >-
-    {{ '' if start_event_raw in ['', 'off', false, none] else (auto_slug ~ '_started' if start_event_raw == 'auto' else (start_event_raw | string | trim)) }}
-  end_event_raw: !input end_event
-  end_event_name: >-
-    {{ '' if end_event_raw in ['', 'off', false, none] else (auto_slug ~ '_ended' if end_event_raw == 'auto' else (end_event_raw | string | trim)) }}
 
 conditions:
   - condition: template
@@ -289,19 +252,6 @@ actions:
       reason: "{{ reason }}"
       source: "{{ this.entity_id }}"
       zones: "{{ away_zones_list }}"
-  - if:
-      - condition: template
-        value_template: "{{ start_event_name != '' }}"
-    then:
-      - action: scenic_zha.fire_routine_event
-        continue_on_error: true
-        data:
-          event_type: "{{ start_event_name }}"
-          event_data:
-            source: "{{ this.entity_id }}"
-            automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
-            phase: started
-            reason: "{{ reason }}"
   - variables:
       finished_reason: ""
   - repeat:
@@ -473,16 +423,3 @@ actions:
           reason: someone_home
           source: "{{ this.entity_id }}"
           zones: "{{ away_zones_list }}"
-  - if:
-      - condition: template
-        value_template: "{{ end_event_name != '' }}"
-    then:
-      - action: scenic_zha.fire_routine_event
-        continue_on_error: true
-        data:
-          event_type: "{{ end_event_name }}"
-          event_data:
-            source: "{{ this.entity_id }}"
-            automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
-            phase: ended
-            reason: "{{ finished_reason }}"

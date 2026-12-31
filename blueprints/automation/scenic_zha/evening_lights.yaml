@@ -105,21 +105,6 @@ blueprint:
             entity:
               filter:
                 - domain: input_number
-        start_event:
-          name: Start event
-          description: >-
-            Fire an event when this starts, for other automations. Auto names it
-            <automation_name>_started.
-          default: "off"
-          selector:
-            select:
-              custom_value: true
-              mode: dropdown
-              options:
-                - label: "Off"
-                  value: "off"
-                - label: Auto
-                  value: auto
 
 mode: single
 max_exceeded: silent
@@ -173,10 +158,6 @@ variables:
     {%- set helper = fade_in_helper | default('', true) | string | trim -%}
     {%- set has_helper = helper != '' and '.' in helper and is_number(states(helper)) -%}
     {{ ([[states(helper) | float(0), 0] | max * 60, 6553] | min) if has_helper else transition_typed }}
-  auto_slug: "{{ ((this.attributes.friendly_name | default(this.object_id, true) | slugify)[:56] | regex_replace('_+$', '')) or 'scenic_zha' }}"
-  start_event_raw: !input start_event
-  start_event_name: >-
-    {{ '' if start_event_raw in ['', 'off', false, none] else (auto_slug ~ '_started' if start_event_raw == 'auto' else (start_event_raw | string | trim)) }}
 
 conditions:
   # With a helper set the sun trigger stays quiet; the helper's own trigger runs once per evening.
@@ -274,16 +255,3 @@ actions:
       reason: "{{ reason }}"
       source: "{{ this.entity_id }}"
       zones: "{{ zones_list }}"
-  - if:
-      - condition: template
-        value_template: "{{ start_event_name != '' }}"
-    then:
-      - action: scenic_zha.fire_routine_event
-        continue_on_error: true
-        data:
-          event_type: "{{ start_event_name }}"
-          event_data:
-            source: "{{ this.entity_id }}"
-            automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
-            phase: started
-            reason: "{{ reason }}"

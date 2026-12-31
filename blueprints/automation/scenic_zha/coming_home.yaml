@@ -154,21 +154,6 @@ blueprint:
                 - domain:
                     - input_datetime
                     - time
-        start_event:
-          name: Start event
-          description: >-
-            Fire an event when this starts, for other automations. Auto names it
-            <automation_name>_started.
-          default: "off"
-          selector:
-            select:
-              custom_value: true
-              mode: dropdown
-              options:
-                - label: "Off"
-                  value: "off"
-                - label: Auto
-                  value: auto
 
 mode: restart
 
@@ -258,10 +243,6 @@ variables:
     {%- set has_helper = helper != '' and '.' in helper and is_number(states(helper)) -%}
     {%- set eff_min = ([states(helper) | float(0), 0] | max) if has_helper else (fade_in_minutes_typed | float(0)) -%}
     {{ ([eff_min * 60, 6553] | min) if eff_min > 0 else 0 }}
-  auto_slug: "{{ ((this.attributes.friendly_name | default(this.object_id, true) | slugify)[:56] | regex_replace('_+$', '')) or 'scenic_zha' }}"
-  start_event_raw: !input start_event
-  start_event_name: >-
-    {{ '' if start_event_raw in ['', 'off', false, none] else (auto_slug ~ '_started' if start_event_raw == 'auto' else (start_event_raw | string | trim)) }}
 
 conditions:
   - condition: template
@@ -429,19 +410,6 @@ actions:
       reason: "{{ trig_id }}"
       source: "{{ this.entity_id }}"
       zones: "{{ zones_list }}"
-  - if:
-      - condition: template
-        value_template: "{{ start_event_name != '' }}"
-    then:
-      - action: scenic_zha.fire_routine_event
-        continue_on_error: true
-        data:
-          event_type: "{{ start_event_name }}"
-          event_data:
-            source: "{{ this.entity_id }}"
-            automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
-            phase: started
-            reason: "{{ trig_id }}"
   - if:
       - condition: template
         value_template: "{{ (join_fade | bool(false)) and ((target_zones | length > 0) or (target_lamp_entries | length > 0)) }}"
