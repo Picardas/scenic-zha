@@ -51,16 +51,14 @@
       const t = Math.max(0, Math.min(1, (rgb[0] - rgb[2]) / 255 / 0.12));
       return t < 0.35 ? hsvToRgb(205, 0.2 + 0.2 * (0.35 - t) / 0.35, 242) : hsvToRgb(46, 0.18 + 0.3 * t, 245);
     }
-    let hue = h;
     let s = rawS;
     let v = rawV;
     if (s < 0.4) s = 0.4 + (s - 0.1) * 0.35;
     else {
       s = Math.min(1, Math.pow(s, 1.35) + 0.04);
-      if (h <= 60) hue = 30 + 30 * Math.tanh(2 * (h - 30) / 30) / Math.tanh(2);
       v = Math.round(v * (0.95 + 0.05 * (1 - s)));
     }
-    return hsvToRgb((hue + 360) % 360, s, v);
+    return hsvToRgb((h + 360) % 360, s, v);
   }
   function shiftHue(rgb, deg) {
     const base = shownColour(rgb);
@@ -159,14 +157,14 @@
     }
     const live = liveLightStates(entityState, onMembers);
     const rgb = lightsColour(live);
-    const gradient = live.length >= 2 ? distinctShownColours(live.map((m) => m.attributes?.rgb_color)) : [];
+    const gradient = live.length >= 2 ? distinctShownColours(live.map(stateRgb)) : [];
     return { rgb, gradient };
   }
   var average = (rgbs) => [0, 1, 2].map((i) => rgbs.reduce((sum, c) => sum + c[i], 0) / rgbs.length);
   var hex = (rgb) => `#${rgb.map((c) => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, "0")).join("")}`;
   var rgbOf = (value) => [1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16));
   function lightsColour(states) {
-    const rgbs = states.map((s) => s.attributes?.rgb_color).filter(Array.isArray);
+    const rgbs = states.map(stateRgb).filter(Array.isArray);
     return shownColour(rgbs.length ? average(rgbs) : null);
   }
   var rgbLuminance = (rgb) => rgb.reduce((sum, c, i) => sum + [0.2126, 0.7152, 0.0722][i] * (c / 255) ** 2.2, 0);
@@ -231,12 +229,74 @@
   var CT_MAX_KELVIN = 6500;
   var CT_HARD_MIN_KELVIN = 1e3;
   var CT_HARD_MAX_KELVIN = 2e4;
+  var PLANCKIAN_MAX_KELVIN = 25e3;
+  var PLANCKIAN_KANG_MIN_KELVIN = 1667;
+  var LOW_PLANCKIAN_XY = [
+    [1e3, 0.6528, 0.3445],
+    [1100, 0.6383, 0.3567],
+    [1200, 0.625, 0.3675],
+    [1300, 0.6119, 0.3772],
+    [1400, 0.5987, 0.3858],
+    [1500, 0.5857, 0.3931],
+    [1600, 0.5732, 0.3993],
+    [1667, 0.564638, 0.402887]
+  ];
+  function planckianXy(kelvin) {
+    const num = Number(kelvin);
+    const k = Math.min(PLANCKIAN_MAX_KELVIN, Math.max(CT_HARD_MIN_KELVIN, Number.isFinite(num) && num > 0 ? num : 2700));
+    if (k < PLANCKIAN_KANG_MIN_KELVIN) {
+      for (let i = 0; i < LOW_PLANCKIAN_XY.length - 1; i++) {
+        const [k0, x0, y0] = LOW_PLANCKIAN_XY[i];
+        const [k1, x1, y1] = LOW_PLANCKIAN_XY[i + 1];
+        if (k >= k0 && k <= k1) {
+          const frac = (k - k0) / (k1 - k0);
+          return [x0 + (x1 - x0) * frac, y0 + (y1 - y0) * frac];
+        }
+      }
+      return [LOW_PLANCKIAN_XY[0][1], LOW_PLANCKIAN_XY[0][2]];
+    }
+    const t = 1e3 / k;
+    const x = k <= 4e3 ? -0.2661239 * t ** 3 - 0.2343589 * t ** 2 + 0.8776956 * t + 0.17991 : -3.0258469 * t ** 3 + 2.1070379 * t ** 2 + 0.2226347 * t + 0.24039;
+    let y;
+    if (k <= 2222) {
+      y = -1.1063814 * x ** 3 - 1.3481102 * x ** 2 + 2.18555832 * x - 0.20219683;
+    } else if (k <= 4e3) {
+      y = -0.9549476 * x ** 3 - 1.37418593 * x ** 2 + 2.09137015 * x - 0.16748867;
+    } else {
+      y = 3.081758 * x ** 3 - 5.8733867 * x ** 2 + 3.75112997 * x - 0.37001483;
+    }
+    return [x, y];
+  }
+  function xyToRgb(xy) {
+    if (!Array.isArray(xy) || xy.length < 2) return null;
+    const x = Number(xy[0]);
+    const y = Number(xy[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    const vy = Math.max(y, 1e-11);
+    const X = x / vy;
+    const Y = 1;
+    const Z = (1 - x - y) / vy;
+    const r = Math.max(0, 3.2404542 * X - 1.5371385 * Y - 0.4985314 * Z);
+    const g = Math.max(0, -0.969266 * X + 1.8760108 * Y + 0.041556 * Z);
+    const b = Math.max(0, 0.0556434 * X - 0.2040259 * Y + 1.0572252 * Z);
+    const peak = Math.max(r, g, b);
+    if (peak <= 0) return [0, 0, 0];
+    return [fromLin(r / peak), fromLin(g / peak), fromLin(b / peak)];
+  }
   function kelvinToRgb(kelvin) {
-    const k = Math.min(CT_HARD_MAX_KELVIN, Math.max(CT_HARD_MIN_KELVIN, Number(kelvin) || 2700)) / 100;
-    const r = k <= 66 ? 255 : 329.698727446 * (k - 60) ** -0.1332047592;
-    const g = k <= 66 ? 99.4708025861 * Math.log(k) - 161.1195681661 : 288.1221695283 * (k - 60) ** -0.0755148492;
-    const b = k >= 66 ? 255 : k <= 19 ? 0 : 138.5177312231 * Math.log(k - 10) - 305.0447927307;
-    return [r, g, b].map((c) => Math.max(0, Math.min(255, Math.round(c))));
+    return xyToRgb(planckianXy(kelvin));
+  }
+  function stateRgb(state) {
+    const attrs = state?.attributes;
+    if (!attrs) return null;
+    const k = Number(attrs.color_temp_kelvin);
+    const validK = Number.isFinite(k) && k > 0;
+    if (attrs.color_mode === "color_temp" && validK) return kelvinToRgb(k);
+    if (attrs.color_mode === "xy") {
+      const rgb = xyToRgb(attrs.xy_color);
+      if (rgb) return rgb;
+    }
+    return cleanRgb(attrs.rgb_color) || (validK ? kelvinToRgb(k) : null) || xyToRgb(attrs.xy_color);
   }
   function colorTempFromScene(scene) {
     const raw = scene?.color_temperature;
@@ -4933,11 +4993,8 @@
       if (this._hsCtl.value) return hsvToRgb(this._hsCtl.value.h, this._hsCtl.value.s / 100, 255);
       if (this._ctCtl.value != null) return shownColour(kelvinToRgb(this._ctCtl.value));
       if (!shownOn) return AMBER;
-      const attrs = entityState?.attributes;
-      if (Array.isArray(attrs?.rgb_color) && attrs.rgb_color.length >= 3) return shownColour(attrs.rgb_color);
-      if (typeof attrs?.color_temp_kelvin === "number" && Number.isFinite(attrs.color_temp_kelvin)) {
-        return shownColour(kelvinToRgb(attrs.color_temp_kelvin));
-      }
+      const live = stateRgb(entityState);
+      if (live) return shownColour(live);
       const own = lampScene(this.entityId);
       if (own) return barColourState(own, entityState, []).rgb;
       return AMBER;
@@ -5563,13 +5620,20 @@
         let hs = this._hsCtl.value;
         if (!hs) {
           const attrs = st?.attributes;
-          if (Array.isArray(attrs?.hs_color) && attrs.hs_color.length >= 2) {
-            hs = { h: Number(attrs.hs_color[0]) || 0, s: Number(attrs.hs_color[1]) || 0 };
-          } else if (Array.isArray(attrs?.rgb_color) && attrs.rgb_color.length >= 3) {
-            const [h, s] = rgbToHsv(attrs.rgb_color);
+          const live = attrs?.color_mode === "xy" ? stateRgb(st) : null;
+          if (live) {
+            const [h, s] = rgbToHsv(live);
             hs = { h, s: s * 100 };
+          } else if (Array.isArray(attrs?.hs_color) && attrs.hs_color.length >= 2) {
+            hs = { h: Number(attrs.hs_color[0]) || 0, s: Number(attrs.hs_color[1]) || 0 };
           } else {
-            hs = { h: 35, s: 60 };
+            const fallback = stateRgb(st);
+            if (fallback) {
+              const [h, s] = rgbToHsv(fallback);
+              hs = { h, s: s * 100 };
+            } else {
+              hs = { h: 35, s: 60 };
+            }
           }
         }
         const { xPct, yPct } = hsToWheelPct(hs.h, hs.s);
@@ -7987,9 +8051,11 @@
       try {
         if (target.skip(el)) return;
         const node = target.find(el);
-        const rgb = target.stateObj(el)?.attributes?.rgb_color;
+        const stateObj = target.stateObj(el);
+        const rgb = stateObj?.attributes?.rgb_color;
         if (!node || !validRgb(rgb)) return;
         const known = haRule(rgb.slice(0, 3));
+        const sourceRgb = stateRgb(stateObj) || rgb;
         for (const prop of target.props) {
           const current = node.style.getPropertyValue(prop).trim();
           const mine = ours.get(node)?.[prop];
@@ -8003,7 +8069,7 @@
           }
           info.matched += 1;
           missStreak = 0;
-          const hex2 = newHex(rgb);
+          const hex2 = newHex(sourceRgb);
           original.set(node, { ...original.get(node), [prop]: current });
           ours.set(node, { ...ours.get(node), [prop]: hex2 });
           if (!tracked.has(node)) {

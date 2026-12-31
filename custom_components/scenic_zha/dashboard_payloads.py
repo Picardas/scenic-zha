@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence, Set as AbstractSet
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from homeassistant.const import ATTR_RESTORED
 from homeassistant.core import HomeAssistant, callback
@@ -38,7 +38,7 @@ from .models import (
     TimeSlotKind,
     ZoneConfig,
 )
-from .protocol import DEFAULT_MAX_MIREDS, DEFAULT_MIN_MIREDS, MAX_LEVEL
+from .protocol import DEFAULT_MAX_MIREDS, DEFAULT_MIN_MIREDS, MAX_LEVEL, planckian_xy
 from .routines import (
     RoomTarget,
     collect_labelled_plugs,
@@ -62,6 +62,19 @@ MIN_KELVIN = 1000
 MAX_KELVIN = 20000
 _DEFAULT_WARM_MIREDS = 370
 _XY_DECIMALS = 4
+_XY_MIN_Y: Final = 1e-11
+_SRGB_LIN_THRESHOLD: Final = 0.04045
+_SRGB_GAMMA_THRESHOLD: Final = 0.0031308
+_SRGB_SLOPE: Final = 12.92
+_SRGB_OFFSET: Final = 0.055
+_SRGB_SCALE: Final = 1.055
+_SRGB_GAMMA: Final = 2.4
+_SRGB_TO_XYZ_X: Final = (0.4124564, 0.3575761, 0.1804375)
+_SRGB_TO_XYZ_Y: Final = (0.2126729, 0.7151522, 0.0721750)
+_SRGB_TO_XYZ_Z: Final = (0.0193339, 0.1191920, 0.9503041)
+_XYZ_TO_SRGB_R: Final = (3.2404542, -1.5371385, -0.4985314)
+_XYZ_TO_SRGB_G: Final = (-0.9692660, 1.8760108, 0.0415560)
+_XYZ_TO_SRGB_B: Final = (0.0556434, -0.2040259, 1.0572252)
 
 _SMART_ICONS: dict[str, str] = {
     "natural_light": "mdi:sun-clock",
@@ -114,11 +127,19 @@ class _ResolvedZone:
 def rgb_to_xy(
     rgb: Sequence[int], preserve_xy: tuple[float, float] | None = None
 ) -> tuple[float, float]:
-    """Convert `[r, g, b]` to rounded CIE xy, preserving `preserve_xy` when RGB matches."""
+    """Convert `[r, g, b]` to rounded CIE xy (sRGB D65), preserving `preserve_xy` on match."""
     if preserve_xy is not None and xy_to_rgb(preserve_xy) == list(rgb):
         return preserve_xy
-    raw_x, raw_y = color_util.color_RGB_to_xy(rgb[0], rgb[1], rgb[2])
-    return (round(raw_x, _XY_DECIMALS), round(raw_y, _XY_DECIMALS))
+    r_lin = _srgb_to_linear(rgb[0])
+    g_lin = _srgb_to_linear(rgb[1])
+    b_lin = _srgb_to_linear(rgb[2])
+    x_val = _SRGB_TO_XYZ_X[0] * r_lin + _SRGB_TO_XYZ_X[1] * g_lin + _SRGB_TO_XYZ_X[2] * b_lin
+    y_val = _SRGB_TO_XYZ_Y[0] * r_lin + _SRGB_TO_XYZ_Y[1] * g_lin + _SRGB_TO_XYZ_Y[2] * b_lin
+    z_val = _SRGB_TO_XYZ_Z[0] * r_lin + _SRGB_TO_XYZ_Z[1] * g_lin + _SRGB_TO_XYZ_Z[2] * b_lin
+    total = x_val + y_val + z_val
+    if total <= 0.0:
+        return (0.0, 0.0)
+    return (round(x_val / total, _XY_DECIMALS), round(y_val / total, _XY_DECIMALS))
 
 
 def kelvin_to_mired(kelvin: int, preserve_mireds: int | None = None) -> int:
@@ -675,17 +696,53 @@ def clamp_brightness(value: float) -> int:
     return max(MIN_BRIGHTNESS_PCT, min(MAX_BRIGHTNESS_PCT, round(value)))
 
 
+def _srgb_to_linear(channel: int) -> float:
+    """Convert an sRGB byte channel (`0..255`) to linear light (`0..1`)."""
+    norm = max(0.0, min(1.0, channel / MAX_RGB))
+    if norm <= _SRGB_LIN_THRESHOLD:
+        return norm / _SRGB_SLOPE
+    return float(((norm + _SRGB_OFFSET) / _SRGB_SCALE) ** _SRGB_GAMMA)
+
+
+def _linear_to_srgb_byte(linear: float) -> int:
+    """Encode a non-negative linear channel (`0..1`) to an sRGB byte (`0..255`)."""
+    encoded = (
+        _SRGB_SLOPE * linear
+        if linear <= _SRGB_GAMMA_THRESHOLD
+        else _SRGB_SCALE * (linear ** (1.0 / _SRGB_GAMMA)) - _SRGB_OFFSET
+    )
+    return max(0, min(MAX_RGB, round(encoded * MAX_RGB)))
+
+
 def xy_to_rgb(xy: tuple[float, float]) -> list[int]:
-    """Convert CIE xy coordinates to an `[r, g, b]` list in `0..255`."""
-    return [max(0, min(MAX_RGB, int(channel))) for channel in color_util.color_xy_to_RGB(*xy)]
+    """Convert CIE xy coordinates to an `[r, g, b]` list in `0..255` (sRGB D65)."""
+    vy = max(xy[1], _XY_MIN_Y)
+    x_val = xy[0] / vy
+    y_val = 1.0
+    z_val = (1.0 - xy[0] - xy[1]) / vy
+    r_lin = max(
+        0.0, _XYZ_TO_SRGB_R[0] * x_val + _XYZ_TO_SRGB_R[1] * y_val + _XYZ_TO_SRGB_R[2] * z_val
+    )
+    g_lin = max(
+        0.0, _XYZ_TO_SRGB_G[0] * x_val + _XYZ_TO_SRGB_G[1] * y_val + _XYZ_TO_SRGB_G[2] * z_val
+    )
+    b_lin = max(
+        0.0, _XYZ_TO_SRGB_B[0] * x_val + _XYZ_TO_SRGB_B[1] * y_val + _XYZ_TO_SRGB_B[2] * z_val
+    )
+    peak = max(r_lin, g_lin, b_lin)
+    if peak <= 0.0:
+        return [0, 0, 0]
+    return [
+        _linear_to_srgb_byte(r_lin / peak),
+        _linear_to_srgb_byte(g_lin / peak),
+        _linear_to_srgb_byte(b_lin / peak),
+    ]
 
 
 def mireds_to_rgb(mireds: int) -> list[int]:
-    """Convert a mired colour temperature to an `[r, g, b]` list in `0..255`."""
+    """Convert a mired colour temperature to an `[r, g, b]` list via the Planckian locus."""
     effective = mireds if mireds > 0 else _DEFAULT_WARM_MIREDS
-    kelvin = color_util.color_temperature_mired_to_kelvin(effective)
-    hs = color_util.color_temperature_to_hs(kelvin)
-    return [max(0, min(MAX_RGB, int(channel))) for channel in color_util.color_hs_to_RGB(*hs)]
+    return xy_to_rgb(planckian_xy(effective))
 
 
 def _default_swatch() -> tuple[list[list[int]], list[int]]:

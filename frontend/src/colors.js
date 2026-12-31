@@ -32,7 +32,7 @@ function hsvToRgb(h, s, v) {
 
 /**
  * Returns a display-safe RGB triple for UI badges, sliders, and tiles.
- * Tints near-whites by temperature, boosts pale hues, and spreads oranges smoothly.
+ * Tints near-whites by temperature, boosts pale hues, and deepens rich colours.
  */
 function shownColour(rgb) {
   if (!Array.isArray(rgb)) return AMBER;
@@ -42,20 +42,16 @@ function shownColour(rgb) {
     const t = Math.max(0, Math.min(1, ((rgb[0] - rgb[2]) / 255) / 0.12));
     return t < 0.35 ? hsvToRgb(205, 0.2 + 0.2 * (0.35 - t) / 0.35, 242) : hsvToRgb(46, 0.18 + 0.3 * t, 245);
   }
-  let hue = h;
   let s = rawS;
   let v = rawV;
   // Pale colours: stronger tint, soft peach rather than grey.
   if (s < 0.4) s = 0.4 + (s - 0.1) * 0.35;
   else {
-    // Spread similar oranges apart: deeper, richer ones get more saturation and a touch less light,
-    // and hues 0-60 spread around 30 along a tanh curve (twice as steep at 30) that keeps 0 and 60
-    // fixed, so red stays red and yellow stays yellow.
+    // Richer colours get slightly more saturation and a touch less brightness.
     s = Math.min(1, Math.pow(s, 1.35) + 0.04);
-    if (h <= 60) hue = 30 + 30 * Math.tanh((2 * (h - 30)) / 30) / Math.tanh(2);
     v = Math.round(v * (0.95 + 0.05 * (1 - s)));
   }
-  return hsvToRgb((hue + 360) % 360, s, v);
+  return hsvToRgb((h + 360) % 360, s, v);
 }
 
 function shiftHue(rgb, deg) {
@@ -176,7 +172,7 @@ function barColourState(scene, entityState, onMembers) {
   const live = liveLightStates(entityState, onMembers);
   const rgb = lightsColour(live);
   const gradient = live.length >= 2
-    ? distinctShownColours(live.map((m) => m.attributes?.rgb_color))
+    ? distinctShownColours(live.map(stateRgb))
     : [];
   return { rgb, gradient };
 }
@@ -188,7 +184,7 @@ const rgbOf = (value) => [1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16
 
 // The colour of these lights (their average), as shown.
 function lightsColour(states) {
-  const rgbs = states.map((s) => s.attributes?.rgb_color).filter(Array.isArray);
+  const rgbs = states.map(stateRgb).filter(Array.isArray);
   return shownColour(rgbs.length ? average(rgbs) : null);
 }
 
@@ -271,17 +267,80 @@ const CT_MIN_KELVIN = 2000;
 const CT_MAX_KELVIN = 6500;
 const CT_HARD_MIN_KELVIN = 1000;
 const CT_HARD_MAX_KELVIN = 20000;
+const PLANCKIAN_MAX_KELVIN = 25000;
+const PLANCKIAN_KANG_MIN_KELVIN = 1667;
+const LOW_PLANCKIAN_XY = [
+  [1000, 0.6528, 0.3445],
+  [1100, 0.6383, 0.3567],
+  [1200, 0.6250, 0.3675],
+  [1300, 0.6119, 0.3772],
+  [1400, 0.5987, 0.3858],
+  [1500, 0.5857, 0.3931],
+  [1600, 0.5732, 0.3993],
+  [1667, 0.564638, 0.402887],
+];
+
+function planckianXy(kelvin) {
+  const num = Number(kelvin);
+  const k = Math.min(PLANCKIAN_MAX_KELVIN, Math.max(CT_HARD_MIN_KELVIN, Number.isFinite(num) && num > 0 ? num : 2700));
+  if (k < PLANCKIAN_KANG_MIN_KELVIN) {
+    for (let i = 0; i < LOW_PLANCKIAN_XY.length - 1; i++) {
+      const [k0, x0, y0] = LOW_PLANCKIAN_XY[i];
+      const [k1, x1, y1] = LOW_PLANCKIAN_XY[i + 1];
+      if (k >= k0 && k <= k1) {
+        const frac = (k - k0) / (k1 - k0);
+        return [x0 + (x1 - x0) * frac, y0 + (y1 - y0) * frac];
+      }
+    }
+    return [LOW_PLANCKIAN_XY[0][1], LOW_PLANCKIAN_XY[0][2]];
+  }
+  const t = 1000 / k;
+  const x = k <= 4000
+    ? -0.2661239 * (t ** 3) - 0.2343589 * (t ** 2) + 0.8776956 * t + 0.179910
+    : -3.0258469 * (t ** 3) + 2.1070379 * (t ** 2) + 0.2226347 * t + 0.240390;
+  let y;
+  if (k <= 2222) {
+    y = -1.1063814 * (x ** 3) - 1.34811020 * (x ** 2) + 2.18555832 * x - 0.20219683;
+  } else if (k <= 4000) {
+    y = -0.9549476 * (x ** 3) - 1.37418593 * (x ** 2) + 2.09137015 * x - 0.16748867;
+  } else {
+    y = 3.0817580 * (x ** 3) - 5.87338670 * (x ** 2) + 3.75112997 * x - 0.37001483;
+  }
+  return [x, y];
+}
+
+function xyToRgb(xy) {
+  if (!Array.isArray(xy) || xy.length < 2) return null;
+  const x = Number(xy[0]);
+  const y = Number(xy[1]);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const vy = Math.max(y, 1e-11);
+  const X = x / vy;
+  const Y = 1.0;
+  const Z = (1.0 - x - y) / vy;
+  const r = Math.max(0, 3.2404542 * X - 1.5371385 * Y - 0.4985314 * Z);
+  const g = Math.max(0, -0.9692660 * X + 1.8760108 * Y + 0.0415560 * Z);
+  const b = Math.max(0, 0.0556434 * X - 0.2040259 * Y + 1.0572252 * Z);
+  const peak = Math.max(r, g, b);
+  if (peak <= 0) return [0, 0, 0];
+  return [fromLin(r / peak), fromLin(g / peak), fromLin(b / peak)];
+}
 
 function kelvinToRgb(kelvin) {
-  const k = Math.min(CT_HARD_MAX_KELVIN, Math.max(CT_HARD_MIN_KELVIN, Number(kelvin) || 2700)) / 100;
-  const r = k <= 66 ? 255 : 329.698727446 * ((k - 60) ** -0.1332047592);
-  const g = k <= 66
-    ? 99.4708025861 * Math.log(k) - 161.1195681661
-    : 288.1221695283 * ((k - 60) ** -0.0755148492);
-  const b = k >= 66
-    ? 255
-    : (k <= 19 ? 0 : 138.5177312231 * Math.log(k - 10) - 305.0447927307);
-  return [r, g, b].map((c) => Math.max(0, Math.min(255, Math.round(c))));
+  return xyToRgb(planckianXy(kelvin));
+}
+
+function stateRgb(state) {
+  const attrs = state?.attributes;
+  if (!attrs) return null;
+  const k = Number(attrs.color_temp_kelvin);
+  const validK = Number.isFinite(k) && k > 0;
+  if (attrs.color_mode === "color_temp" && validK) return kelvinToRgb(k);
+  if (attrs.color_mode === "xy") {
+    const rgb = xyToRgb(attrs.xy_color);
+    if (rgb) return rgb;
+  }
+  return cleanRgb(attrs.rgb_color) || (validK ? kelvinToRgb(k) : null) || xyToRgb(attrs.xy_color);
 }
 
 function colorTempFromScene(scene) {
@@ -301,4 +360,4 @@ function colorTempFromScene(scene) {
 
 const cloneColorTemp = (ct) => (ct ? { kelvin: ct.kelvin, brightness: ct.brightness } : null);
 
-export { AMBER, CT_HARD_MAX_KELVIN, CT_HARD_MIN_KELVIN, CT_MAX_KELVIN, CT_MIN_KELVIN, barColourState, cleanRgb, cloneColorTemp, colorTempFromScene, effectStops, hex, hsvToRgb, inkFor, kelvinToRgb, rawEffectChip, rgbOf, rgbToHsv, sceneBri, sceneColours, sceneLook, shiftHue, shownColour };
+export { AMBER, CT_HARD_MAX_KELVIN, CT_HARD_MIN_KELVIN, CT_MAX_KELVIN, CT_MIN_KELVIN, barColourState, cleanRgb, cloneColorTemp, colorTempFromScene, effectStops, hex, hsvToRgb, inkFor, kelvinToRgb, planckianXy, rawEffectChip, rgbOf, rgbToHsv, sceneBri, sceneColours, sceneLook, shiftHue, shownColour, stateRgb, xyToRgb };

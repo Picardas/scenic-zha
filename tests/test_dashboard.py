@@ -27,7 +27,12 @@ import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed, async_mock_service
 
-from custom_components.scenic_zha import dashboard, dashboard_editor, dashboard_store
+from custom_components.scenic_zha import (
+    dashboard,
+    dashboard_editor,
+    dashboard_payloads,
+    dashboard_store,
+)
 from custom_components.scenic_zha.builtin import HUE_EFFECTS, STANDARD_SCENES
 from custom_components.scenic_zha.const import (
     CONF_RECOLOUR_LIGHT_CARDS,
@@ -517,11 +522,11 @@ async def test_config_all_five_scene_kinds_and_swatches(
         scenes["relax"]["brightness"],
     ) == (
         SceneKind.STANDARD.value,
-        [[255, 148, 43]],
+        [[255, 152, 51]],
         [round(STANDARD_SCENES["relax"].brightness)],
     )
     assert (scenes["nightlight"]["rgb_colors"], scenes["nightlight"]["brightness"]) == (
-        [[255, 161, 40]],
+        [[255, 119, 0]],
         [10],
     )
 
@@ -529,11 +534,11 @@ async def test_config_all_five_scene_kinds_and_swatches(
     assert (movie["kind"], movie["name"], movie["rgb_colors"], movie["brightness"]) == (
         SceneKind.SAVED.value,
         "Movie night",
-        [[255, 54, 26], [255, 159, 70]],
+        [[255, 0, 0], [255, 164, 74]],
         [50, 100],
     )
     assert (scenes["captured:all_off"]["rgb_colors"], scenes["captured:all_off"]["brightness"]) == (
-        [[255, 167, 88]],
+        [[255, 173, 89]],
         [1],
     )
 
@@ -573,7 +578,7 @@ async def test_config_all_five_scene_kinds_and_swatches(
         0.5,
         [80, 70, 60],
     )
-    assert custom["rgb_colors"] == [[255, 54, 26], [0, 255, 66], [57, 53, 255]]
+    assert custom["rgb_colors"] == [[255, 0, 0], [0, 255, 12], [0, 0, 255]]
     assert (scenes["savanna_sunset"]["source"], scenes["savanna_sunset"]["categories"]) == (
         "builtin",
         ["Cosy", "Summer Glow"],
@@ -592,6 +597,20 @@ async def test_config_all_five_scene_kinds_and_swatches(
             for rgb in scene["rgb_colors"]
         )
         assert all(isinstance(b, int) and 1 <= b <= 100 for b in scene["brightness"])
+
+
+def test_srgb_round_trip_and_planckian_monotonicity() -> None:
+    """Backend xy/rgb/mireds helpers round-trip in sRGB D65 and order temperatures cleanly."""
+    for rgb in ([255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255], [255, 119, 0]):
+        xy = dashboard_payloads.rgb_to_xy(rgb)
+        assert dashboard_payloads.xy_to_rgb(xy) == rgb
+    assert dashboard_payloads.rgb_to_xy([0, 0, 0]) == (0.0, 0.0)
+
+    nl_rgb = dashboard_payloads.xy_to_rgb((0.5610, 0.4042))
+    assert dashboard_payloads.mireds_to_rgb(589) == nl_rgb
+    ramp = [dashboard_payloads.mireds_to_rgb(m) for m in (1000, 600, 589, 500, 447, 370)]
+    assert [rgb[1] for rgb in ramp] == sorted(rgb[1] for rgb in ramp)
+    assert ramp[0][1] < ramp[1][1] < ramp[3][1] < ramp[4][1] < ramp[5][1]
 
 
 async def test_subscribe_initial_and_live_updates(

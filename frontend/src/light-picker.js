@@ -1,4 +1,4 @@
-import { AMBER, CT_HARD_MAX_KELVIN, CT_HARD_MIN_KELVIN, CT_MAX_KELVIN, CT_MIN_KELVIN, barColourState, colorTempFromScene, hsvToRgb, inkFor, kelvinToRgb, rgbToHsv, shownColour } from "./colors.js";
+import { AMBER, CT_HARD_MAX_KELVIN, CT_HARD_MIN_KELVIN, CT_MAX_KELVIN, CT_MIN_KELVIN, barColourState, colorTempFromScene, hsvToRgb, inkFor, kelvinToRgb, rgbToHsv, shownColour, stateRgb } from "./colors.js";
 import { DOMAIN, haIcon, mk } from "./constants.js";
 import { EFFECT_SPEED_STEPS, effectColourPayload, effectSpeedFromStep, effectSpeedRange, filterEffectPresets, indexLibraryEffects, isEffectPresetActive, nearestEffectSpeedStep, sceneOrder } from "./library.js";
 import { SLIDER_CSS, pctToBri } from "./light-bar.js";
@@ -433,11 +433,8 @@ class LightPickerSheet {
     if (this._hsCtl.value) return hsvToRgb(this._hsCtl.value.h, this._hsCtl.value.s / 100, 255);
     if (this._ctCtl.value != null) return shownColour(kelvinToRgb(this._ctCtl.value));
     if (!shownOn) return AMBER;
-    const attrs = entityState?.attributes;
-    if (Array.isArray(attrs?.rgb_color) && attrs.rgb_color.length >= 3) return shownColour(attrs.rgb_color);
-    if (typeof attrs?.color_temp_kelvin === "number" && Number.isFinite(attrs.color_temp_kelvin)) {
-      return shownColour(kelvinToRgb(attrs.color_temp_kelvin));
-    }
+    const live = stateRgb(entityState);
+    if (live) return shownColour(live);
     const own = lampScene(this.entityId);
     if (own) return barColourState(own, entityState, []).rgb;
     return AMBER;
@@ -1073,13 +1070,20 @@ class LightPickerSheet {
       let hs = this._hsCtl.value;
       if (!hs) {
         const attrs = st?.attributes;
-        if (Array.isArray(attrs?.hs_color) && attrs.hs_color.length >= 2) {
-          hs = { h: Number(attrs.hs_color[0]) || 0, s: Number(attrs.hs_color[1]) || 0 };
-        } else if (Array.isArray(attrs?.rgb_color) && attrs.rgb_color.length >= 3) {
-          const [h, s] = rgbToHsv(attrs.rgb_color);
+        const live = attrs?.color_mode === "xy" ? stateRgb(st) : null;
+        if (live) {
+          const [h, s] = rgbToHsv(live);
           hs = { h, s: s * 100 };
+        } else if (Array.isArray(attrs?.hs_color) && attrs.hs_color.length >= 2) {
+          hs = { h: Number(attrs.hs_color[0]) || 0, s: Number(attrs.hs_color[1]) || 0 };
         } else {
-          hs = { h: 35, s: 60 };
+          const fallback = stateRgb(st);
+          if (fallback) {
+            const [h, s] = rgbToHsv(fallback);
+            hs = { h, s: s * 100 };
+          } else {
+            hs = { h: 35, s: 60 };
+          }
         }
       }
       const { xPct, yPct } = hsToWheelPct(hs.h, hs.s);

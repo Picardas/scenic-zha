@@ -217,7 +217,15 @@ def test_add_static_scene_payload(
 
 @pytest.mark.parametrize(
     ("mireds", "xy"),
-    [(153, (0.3129, 0.3231)), (370, (0.4591, 0.4106)), (500, (0.5269, 0.4133))],
+    [
+        (153, (0.3129, 0.3231)),
+        (370, (0.4591, 0.4106)),
+        (500, (0.5269, 0.4133)),
+        (600, (0.5646, 0.4029)),
+        (667, (0.5857, 0.3931)),
+        (1000, (0.6528, 0.3445)),
+        (2000, (0.6528, 0.3445)),
+    ],
 )
 def test_planckian_xy(mireds: int, xy: tuple[float, float]) -> None:
     assert planckian_xy(mireds) == pytest.approx(xy, abs=1e-4)
