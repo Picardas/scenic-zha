@@ -1143,3 +1143,31 @@ async def test_engine_guards_transitions_and_passes_transition_to_assume_state()
     await engine.async_start_effect(ZONE, [(lamp(1), b"\x01")], {lamp(1).ieee: 150}, transition=25)
     assert transport.guard_calls[-1] == ([lamp(1).ieee], 2.5)
     assert transport.assumed_transitions == {lamp(1).ieee: 2.5}
+
+
+async def test_cross_zone_eviction_skips_busy_zone_and_does_not_deadlock() -> None:
+    """Concurrent cross-zone eviction skips locked peers and never deadlocks."""
+    transport, cache, engine = make_engine()
+    await engine.async_start(OTHER_ZONE, palette("custom:a"), [(lamp(1), CONTENT_A)], speed=0.5)
+    await engine.async_start(ZONE, palette("custom:b"), [(lamp(2), CONTENT_A)], speed=0.5)
+    transport.requests.clear()
+
+    # Busy peer OTHER_ZONE holds its lock -> ZONE skips OTHER_ZONE's slot and evicts its own.
+    transport.answers[lamp(1).ieee] = [STATUS_INSUFFICIENT_SPACE]
+    async with engine._locks[OTHER_ZONE.zone_id]:
+        failed = await asyncio.wait_for(
+            engine.async_start(ZONE, palette("custom:c"), [(lamp(1), CONTENT_B)], speed=0.5),
+            timeout=1.0,
+        )
+    assert failed == []
+    assert cache.slot(OTHER_ZONE.zone_id, "custom:a") is not None
+    assert cache.slot(ZONE.zone_id, "custom:b") is None
+
+    # Free peer slot is evicted cleanly under its zone lock when no own slot remains.
+    transport.answers[lamp(1).ieee] = [STATUS_INSUFFICIENT_SPACE, STATUS_SUCCESS, STATUS_SUCCESS]
+    failed = await asyncio.wait_for(
+        engine.async_start(ZONE, palette("custom:d"), [(lamp(1), CONTENT_B)], speed=0.5),
+        timeout=1.0,
+    )
+    assert failed == []
+    assert cache.slot(OTHER_ZONE.zone_id, "custom:a") is None

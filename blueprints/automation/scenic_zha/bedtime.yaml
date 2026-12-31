@@ -148,7 +148,7 @@ triggers:
       {%- set helper = bedtime_helper | default('', true) | string | trim -%}
       {%- set helper_val = (states(helper) | string | trim) if (helper and '.' in helper) else '' -%}
       {%- set raw = helper_val if helper_val not in ['', 'unknown', 'unavailable', 'none'] else (bedtime | default('', true) | string | trim) -%}
-      {%- set time_part = raw.split(' ')[-1] -%}
+      {%- set time_part = raw.replace('T', ' ').split(' ')[-1] -%}
       {%- set parts = time_part.split(':') -%}
       {%- if raw in ['unknown', 'unavailable', 'none', ''] or parts | length < 2 or not (parts[0].isdigit() and parts[1].isdigit()) -%}
         false

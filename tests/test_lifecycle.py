@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import json
 from typing import Literal
@@ -9,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.const import STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 import pytest
 from pytest_homeassistant.common import (
@@ -17,6 +18,7 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
 )
 
+from custom_components.scenic_zha.builtin import HUE_EFFECTS
 from custom_components.scenic_zha.const import DOMAIN, SIGNAL_ZONE_ACTIVATED
 from custom_components.scenic_zha.engine import TransportError
 from custom_components.scenic_zha.manager import (
@@ -27,7 +29,11 @@ from custom_components.scenic_zha.manager import (
 )
 from custom_components.scenic_zha.models import (
     CapturedScene,
+    EffectScene,
+    PaletteColor,
+    PaletteSource,
     SceneKind,
+    ZoneConfig,
 )
 
 from .common import (
@@ -243,3 +249,124 @@ async def test_reload_during_a_start_leaves_no_manager_running(
     # a start that ended while the entry unloaded carries over to the new manager
     assert new.zone_record(ZONE_ID).active_key == ("natural_light" if drained else None)
     assert new._smart_scenes.is_scheduled(ZONE_ID) is drained
+
+
+async def test_cancelled_error_propagates_from_start_effect_and_preview(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+) -> None:
+    """CancelledError from per-lamp gather calls propagates instead of counting as success."""
+    manager = loaded.runtime_data
+    zone = manager.zones[ZONE_ID]
+    lamps = manager.zone_lamps(zone)
+
+    async def _cancel(*_args: object, **_kwargs: object) -> None:
+        raise asyncio.CancelledError
+
+    with (
+        patch.object(manager, "_async_turn_on", side_effect=_cancel),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await manager._async_start(
+            zone,
+            lamps,
+            palette("custom:cancel"),
+            speed=None,
+            brightness=None,
+            transition=None,
+            dynamic=False,
+            context=Context(),
+        )
+
+    effect = EffectScene(key="candle", base="candle", name="Candle", source=PaletteSource.BUILTIN)
+    non_effect_lamp = replace(lamps[0], hue_effects=False)
+    with (
+        patch.object(manager, "_async_turn_on_effect_fallback", side_effect=_cancel),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await manager._async_start_effect(
+            zone,
+            [non_effect_lamp],
+            effect,
+            speed=None,
+            brightness=None,
+            transition=None,
+            color_preset=None,
+            context=Context(),
+        )
+
+    with (
+        patch.object(manager, "_async_turn_on", side_effect=_cancel),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await manager.async_preview_palette(ZONE_ID, [PaletteColor(x=0.3, y=0.3, brightness=80)])
+
+
+async def test_activate_lamps_handles_palette_deleted_mid_send(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+) -> None:
+    """Deleting a custom palette while unicast send awaits does not crash with KeyError."""
+    manager = loaded.runtime_data
+    custom = palette("custom:gone")
+    manager.async_update_palettes([custom])
+    manager.zones[ZONE_ID].palettes = [*manager.zones[ZONE_ID].palettes, custom.palette_id]
+    hass.states.async_set(lamp(1).entity_id, "on")
+    real_send = manager._async_send_lamps_scene
+
+    async def _delete_during_send(*args: object, **kwargs: object) -> object:
+        result = await real_send(*args, **kwargs)  # type: ignore[arg-type]
+        manager.async_delete_custom_palette(custom.palette_id)
+        return result
+
+    with patch.object(manager, "_async_send_lamps_scene", side_effect=_delete_during_send):
+        await manager.async_activate_lamps(ZONE_ID, [lamp(1).entity_id], custom.palette_id)
+    assert custom.palette_id not in manager.palettes
+    assert lamp(1).ieee not in manager._lamp_scenes
+
+
+async def test_refresh_active_effects_refreshes_distinct_inner_override_and_empty_set(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+) -> None:
+    """Inner zone with a distinct override refreshes after outer zone, and empty sets run."""
+    manager = loaded.runtime_data
+    outer = manager.zones[ZONE_ID]
+    inner_zone = ZoneConfig(
+        group_id=None,
+        entity_id="light.inner_room",
+        ieee=lamp(1).ieee,
+        effects=["candle"],
+    )
+    inner_id = inner_zone.zone_id
+    manager.zones[inner_id] = inner_zone
+    outer_effect = EffectScene(
+        key="candle", base="candle", name="Candle", source=PaletteSource.BUILTIN, brightness=60
+    )
+    inner_effect = EffectScene(
+        key="candle", base="candle", name="Candle", source=PaletteSource.BUILTIN, brightness=95
+    )
+    applied: list[str] = []
+
+    async def _record_apply(zone: ZoneConfig, *_args: object, **_kwargs: object) -> None:
+        applied.append(zone.zone_id)
+
+    assert "candle" in HUE_EFFECTS
+    with patch.object(manager, "_async_apply_updated_effect_locked", side_effect=_record_apply):
+        await manager._async_refresh_active_effects(
+            {
+                outer.zone_id: {lamp(1).ieee, lamp(2).ieee},
+                inner_id: {lamp(1).ieee},
+            },
+            lambda z: inner_effect if z.zone_id == inner_id else outer_effect,
+            lambda _zid: None,
+        )
+        assert applied == [outer.zone_id, inner_id]
+
+        applied.clear()
+        await manager._async_refresh_active_effects(
+            {outer.zone_id: {lamp(1).ieee}, inner_id: set()},
+            lambda _z: outer_effect,
+            lambda _zid: None,
+        )
+        assert applied == [outer.zone_id, inner_id]

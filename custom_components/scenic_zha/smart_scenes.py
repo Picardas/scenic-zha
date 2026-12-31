@@ -373,8 +373,21 @@ class SmartSceneRunner:
         )
 
     @callback
+    def refresh_zone_recovery(self, zone: ZoneConfig) -> None:
+        """Re-attach power-recovery listeners for a zone with an active smart scene."""
+        if self._closed:
+            return
+        record = self._manager.zone_record(zone.zone_id)
+        if record.active_kind is not SceneKind.SMART or record.active_key is None:
+            return
+        if zone.zone_id in self._unsub_recovery_states or zone.zone_id in self._unsub_announces:
+            self._attach_recovery(zone, record.active_key)
+
+    @callback
     def _attach_recovery(self, zone: ZoneConfig, smart_key: str) -> None:
         """Listen for ZDO device announces and `unavailable -> on` transitions on zone lamps."""
+        if self._closed:
+            return
         zone_id = zone.zone_id
         self._stop_recovery(zone_id)
         recovery_gen = self._recovery_generations[zone_id]

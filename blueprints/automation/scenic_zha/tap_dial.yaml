@@ -275,8 +275,8 @@ conditions:
 
 actions:
   - variables:
-      off_lights: "{{ off_list | select('match', '^light\\.') | list }}"
-      off_switches: "{{ off_list | select('match', '^switch\\.') | list }}"
+      off_lights: "{{ off_list | select('match', '^light[.]') | list }}"
+      off_switches: "{{ off_list | select('match', '^switch[.]') | list }}"
       tr_val: "{{ transition | float(-1) if transition is not none and (transition | string | trim) != '' else -1 }}"
   - if:
       - condition: template

@@ -123,15 +123,22 @@ class ScenicZhaOptionsFlow(OptionsFlow):
         return manager
 
     @callback
-    def _update_options(self, **changes: object) -> None:
-        """Save changes on top of the current options; None removes a key."""
+    def _merged_options(self, **changes: object) -> dict[str, Any]:
+        """Return current options merged with `changes`; None removes a key."""
         options = dict(self.config_entry.options)
         for key, value in changes.items():
             if value is None:
                 options.pop(key, None)
             else:
                 options[key] = value
-        self.hass.config_entries.async_update_entry(self.config_entry, options=options)
+        return options
+
+    @callback
+    def _update_options(self, **changes: object) -> None:
+        """Save changes on top of the current options; None removes a key."""
+        self.hass.config_entries.async_update_entry(
+            self.config_entry, options=self._merged_options(**changes)
+        )
 
     @callback
     def _zone_name(self, manager: ScenicZhaManager, zone: ZoneConfig) -> str:
@@ -477,7 +484,7 @@ class ScenicZhaOptionsFlow(OptionsFlow):
                 errors[CONF_SCENE_IMAGES_PATH] = "invalid_scene_images_path"
                 images_path = None
             if not errors:
-                self._update_options(
+                new_options = self._merged_options(
                     **{
                         CONF_RECOLOUR_LIGHT_CARDS: True
                         if user_input[CONF_RECOLOUR_LIGHT_CARDS]
@@ -489,8 +496,11 @@ class ScenicZhaOptionsFlow(OptionsFlow):
                         CONF_SCENE_IMAGES_PATH: images_path,
                     }
                 )
-                await manager.async_refresh_scene_images(notify=True)
-                return self.async_create_entry(title="", data=dict(self.config_entry.options))
+                if images_path is not None and images_path == self.config_entry.options.get(
+                    CONF_SCENE_IMAGES_PATH
+                ):
+                    manager.schedule_scene_images_refresh(force=True)
+                return self.async_create_entry(title="", data=new_options)
         schema = probatio.Schema(
             {
                 probatio.Required(CONF_RECOLOUR_LIGHT_CARDS, default=False): BooleanSelector(),

@@ -2860,6 +2860,196 @@ test("ScenicZhaApp._sharedChanged refreshes overview room tiles when room order 
   }
 });
 
+test("changeShared preserves concurrent mutation B when mutation A rejects", async () => {
+  const prevData = T.shared.data;
+  const prevCards = new Set(T.shared.cards);
+  try {
+    let rejA, rejB;
+    T.shared.cards.clear();
+    T.shared.data = { room_order: ["a", "b"], layouts: {} };
+    T.changeShared({ callWS: () => new Promise((_, r) => { rejA = r; }) }, { type: "x" }, (d) => { d.room_order = ["b", "a"]; });
+    T.changeShared({ callWS: () => new Promise((_, r) => { rejB = r; }) }, { type: "y" }, (d) => { d.room_order = ["c", "a"]; });
+    rejA(new Error("fail A"));
+    await flush();
+    equal(T.shared.data.room_order, ["c", "a"], "mutation B is not clobbered by A rejection");
+    rejB(new Error("fail B"));
+    await flush();
+    equal(T.shared.data.room_order, ["b", "a"], "mutation B rolls back to its own snapshot");
+  } finally {
+    T.shared.data = prevData;
+    T.shared.cards.clear(); for (const c of prevCards) T.shared.cards.add(c);
+  }
+});
+
+test("loadSetup ignores stale rejection and checkRooms retries after failure", async () => {
+  const zone = { zone_id: 1, light_entity_id: "light.living", lamps: [], plugs: [] };
+  let calls = 0;
+  let rej1;
+  const hass1 = { states: { "light.living": { attributes: { friendly_name: "Living" } } }, callWS: () => new Promise((_, r) => { calls++; rej1 = r; }) };
+  const hass2 = { states: { "light.living": { attributes: { friendly_name: "Living" } } }, callWS: async () => { calls++; return { zones: [zone] }; } };
+  const p1 = T.loadSetup(hass1, true).catch(() => "rej1");
+  const p2 = T.loadSetup(hass2, true);
+  equal(await p2, { zones: [zone] }, "newer load succeeds");
+  rej1(new Error("stale"));
+  equal(await p1, "rej1", "stale load rejects harmlessly");
+  // Next non-forced loadSetup reuses the newer load instead of nulling setupAsked.
+  await T.loadSetup({ states: {}, callWS: () => { throw new Error("should not refetch"); } });
+  // Failed checkRooms reload restores roomNames so next call retries.
+  let failNext = true;
+  const hassRenamed = {
+    states: { "light.living": { attributes: { friendly_name: "Den" } } },
+    callWS: async () => {
+      calls++;
+      if (failNext) { failNext = false; throw new Error("offline"); }
+      return { zones: [zone] };
+    },
+  };
+  const before = calls;
+  T.checkRooms(hassRenamed);
+  await flush();
+  T.checkRooms(hassRenamed);
+  await flush();
+  equal(calls - before, 2, "checkRooms retries after transient failure");
+});
+
+test("LightPickerSheet.open cleans up when closed synchronously during watchShared", async () => {
+  const prevData = T.shared.data;
+  const prevCards = new Set(T.shared.cards);
+  try {
+    const picker = new T.LightPickerSheet(
+      { states: { "light.lamp": { state: "on", attributes: { supported_color_modes: ["brightness"] } } } },
+      { zone_id: "z1", lamps: [{ entity_id: "light.lamp" }] },
+      { entity_id: "light.lamp" },
+    );
+    picker._buildDom = () => { picker._wrap = fakeElement("div"); };
+    const listeners = {};
+    const makeSheet = (tag) => {
+      const el = fakeElement(tag);
+      if (tag === "scenic-zha-sheet") {
+        el.open = () => {};
+        el.addEventListener = (ev, fn) => { listeners[ev] = fn; };
+        el.close = () => { listeners.close?.(); };
+      }
+      return el;
+    };
+    await withDomMocks(() => {
+      T.shared.data = { zone_scenes: {} };
+      picker.open();
+      equal([picker._closed, T.shared.cards.has(picker)], [true, false], "synchronous close runs _cleanup");
+    }, { create: makeSheet });
+  } finally {
+    T.shared.data = prevData;
+    T.shared.cards.clear(); for (const c of prevCards) T.shared.cards.add(c);
+  }
+});
+
+test("toggleRoutine earlier failure does not clear a newer pending toggle", async () => {
+  let rej1, res2;
+  const hass = {
+    states: { "automation.test": { state: "off", attributes: {} } },
+    callService: (() => {
+      let n = 0;
+      return () => (++n === 1 ? new Promise((_, r) => { rej1 = r; }) : new Promise((r) => { res2 = r; }));
+    })(),
+  };
+  T.toggleRoutine(hass, "automation.test", true);
+  equal(T.routineOn("automation.test", hass.states["automation.test"]), true, "first pending");
+  T.toggleRoutine(hass, "automation.test", false);
+  rej1(new Error("boom"));
+  await flush();
+  // First rejection must not delete the second pending entry (whose value is false).
+  hass.states["automation.test"].state = "on";
+  equal(T.routineOn("automation.test", hass.states["automation.test"]), false, "second pending survives");
+  res2();
+  await flush();
+});
+
+test("subscribeShared recovers on online event after exhausting retries", async () => {
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevConn = T.shared.connection;
+  const prevCards = new Set(T.shared.cards);
+  const origSetTimeout = globalThis.setTimeout;
+  const listeners = new Map();
+  globalThis.window = {
+    addEventListener: (k, fn) => listeners.set(`w:${k}`, fn),
+    removeEventListener: (k, fn) => { if (listeners.get(`w:${k}`) === fn) listeners.delete(`w:${k}`); },
+  };
+  globalThis.document = {
+    visibilityState: "visible",
+    addEventListener: (k, fn) => listeners.set(`d:${k}`, fn),
+    removeEventListener: (k, fn) => { if (listeners.get(`d:${k}`) === fn) listeners.delete(`d:${k}`); },
+  };
+  globalThis.setTimeout = (fn) => { fn(); return 0; };
+  try {
+    let attempts = 0;
+    const conn = {
+      subscribeMessage: () => {
+        attempts++;
+        return attempts <= 2 ? Promise.reject(new Error("down")) : Promise.resolve(() => {});
+      },
+    };
+    T.shared.cards.clear();
+    T.shared.cards.add({ _sharedChanged() {} });
+    T.shared.connection = conn;
+    T.subscribeShared(conn, 35);
+    await flush();
+    check(listeners.has("w:online"), "attaches online wake listener");
+    const before = attempts;
+    listeners.get("w:online")({ type: "online" });
+    await flush();
+    check(attempts > before && !listeners.has("w:online"), "re-subscribes and clears wake listener");
+  } finally {
+    T.dropShared();
+    T.shared.connection = prevConn;
+    T.shared.cards.clear(); for (const c of prevCards) T.shared.cards.add(c);
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+    globalThis.setTimeout = origSetTimeout;
+  }
+});
+
+test("sortable destroy and freeScroll detach clean up without throwing", () => {
+  const prevRaf = globalThis.cancelAnimationFrame;
+  globalThis.cancelAnimationFrame = () => {};
+  const removed = [];
+  const list = {
+    isConnected: true,
+    addEventListener: () => {},
+    removeEventListener: (ev) => removed.push(ev),
+    getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 100 }),
+    scrollLeft: 0,
+  };
+  const s = T.sortable(list, () => [], () => true, () => {}, { autoScroll: true });
+  s.sync();
+  s.destroy();
+  equal(removed, ["touchmove"], "destroy removes touchmove hold listener");
+
+  const winRemoved = [];
+  const prevWin = globalThis.window;
+  const winHandlers = {};
+  globalThis.window = {
+    addEventListener: (k, fn) => { winHandlers[k] = fn; },
+    removeEventListener: (k) => { winRemoved.push(k); },
+  };
+  const elHandlers = {};
+  const scroller = {
+    isConnected: true,
+    scrollLeft: 0,
+    addEventListener: (k, fn) => { elHandlers[k] = fn; },
+  };
+  try {
+    T.freeScroll(scroller);
+    elHandlers.pointerdown({ pointerType: "mouse", button: 0, clientX: 10, timeStamp: 1 });
+    scroller.isConnected = false;
+    winHandlers.pointermove({ clientX: 30, timeStamp: 10 });
+    check(winRemoved.includes("pointermove") && winRemoved.includes("pointerup"), "detach unbinds window listeners");
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.cancelAnimationFrame = prevRaf;
+  }
+});
+
 // ---- Run ---------------------------------------------------------------------
 
 let failed = 0;

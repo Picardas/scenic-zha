@@ -325,6 +325,16 @@
   // too and glides on with friction. The click that ends a drag is swallowed.
   function freeScroll(el, { skip } = {}) {
     let drag = null;
+    const unbind = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
+    const cleanup = () => {
+      drag = null;
+      cancelAnimationFrame(el._glide);
+      unbind();
+    };
     el.addEventListener("pointerdown", (ev) => {
       cancelAnimationFrame(el._glide);
       if (drag || ev.pointerType !== "mouse" || ev.button !== 0 || skip?.(ev)) return;
@@ -334,6 +344,10 @@
       window.addEventListener("pointercancel", end);
     });
     const move = (ev) => {
+      if (!drag || el.isConnected === false) {
+        cleanup();
+        return;
+      }
       const dx = ev.clientX - drag.x;
       if (!drag.moved && Math.abs(dx) > 5) drag.moved = true;
       if (!drag.moved || el._lock) return;
@@ -346,12 +360,11 @@
       }
     };
     const end = (ev) => {
+      if (!drag) return;
       const { moved, v, lt } = drag;
       drag = null;
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
-      if (!moved) return;
+      unbind();
+      if (!moved || el.isConnected === false) return;
       const stop = (e) => e.stopPropagation();
       el.addEventListener("click", stop, { capture: true, once: true });
       setTimeout(() => el.removeEventListener("click", stop, true), 0);
@@ -359,6 +372,7 @@
         let last = performance.now();
         let speed = v;
         const step = (now) => {
+          if (el.isConnected === false) return;
           const dt = Math.min(32, now - last);
           const before = el.scrollLeft;
           last = now;
@@ -375,23 +389,37 @@
 
   let setupAsked = null;
   let lastSetup = null;
+  let setupSeq = 0;
+  let setupPreloaded = false;
+  let preloadWanted = false;
 
-  function loadSetup(hass, force = false) {
+  function loadSetup(hass, force = false, { preload = true } = {}) {
     if (hass) roomsHass = hass;
+    if (preload) preloadWanted = true;
     if (force || !setupAsked) {
+      const seq = ++setupSeq;
+      setupPreloaded = false;
       const revBefore = shared.data?.config_revision ?? null;
-      setupAsked = hass.callWS({ type: `${DOMAIN}/config` }).then((setup) => {
+      const req = hass.callWS({ type: `${DOMAIN}/config` }).then((setup) => {
+        if (seq !== setupSeq) return lastSetup || setup;
         const fresh = Boolean(lastSetup);
         lastSetup = setup;
-        preloadSceneImages((setup?.zones || []).flatMap((z) => z.scenes || []));
+        if (preloadWanted) {
+          setupPreloaded = true;
+          preloadSceneImages((setup?.zones || []).flatMap((z) => z.scenes || []));
+        }
         roomNames = setupNames(hass, setup);
         if (revBefore != null && lastConfigRevision == null) lastConfigRevision = revBefore;
         if (fresh) notifySharedCards(); // the open cards take the new setup
         return setup;
       }).catch((err) => {
-        setupAsked = null;
+        if (setupAsked === req) setupAsked = null;
         throw err;
       });
+      setupAsked = req;
+    } else if (preloadWanted && lastSetup && !setupPreloaded) {
+      setupPreloaded = true;
+      preloadSceneImages((lastSetup?.zones || []).flatMap((z) => z.scenes || []));
     }
     return setupAsked;
   }
@@ -422,10 +450,17 @@
     const revChanged = rev != null && lastConfigRevision != null && rev !== lastConfigRevision;
     const names = setupNames(hass, lastSetup);
     if (!newIds && !revChanged && names === roomNames) return;
+    const prevIds = roomIdsTried;
+    const prevRev = lastConfigRevision;
+    const prevNames = roomNames;
     if (newIds) roomIdsTried = ids;
     if (revChanged) lastConfigRevision = rev;
-    roomNames = names; // asked once, even if the load fails
-    loadSetup(hass, true).catch(() => {});
+    roomNames = names; // asked once per change, restored if the load fails
+    loadSetup(hass, true).catch(() => {
+      if (newIds && roomIdsTried === ids) roomIdsTried = prevIds;
+      if (revChanged && lastConfigRevision === rev) lastConfigRevision = prevRev;
+      if (roomNames === names) roomNames = prevNames;
+    });
   }
 
   // Count non-umbrella zones per non-null area_id.
@@ -1027,6 +1062,7 @@
     }
 
     _render() {
+      this._settle();
       this._clearDragged();
       this._propBase = null;
       this._root.innerHTML = `
@@ -1576,6 +1612,7 @@
     }
 
     _render() {
+      this._settle();
       this._clearDragged();
       this._clearDragTimer();
       this._propBase = null;
@@ -2227,6 +2264,15 @@
    */
   function sortable(list, items, active, moved, { handle = null, autoScroll = false, onDrop = null } = {}) {
     let drag = null;
+    const cancel = () => {
+      if (!drag) return;
+      const { el, timer, raf } = drag;
+      drag = null;
+      clearTimeout(timer);
+      cancelAnimationFrame(raf);
+      el.classList.remove("dragging");
+      el.style.transform = "";
+    };
     const hover = () => {
       const all = items();
       const over = all.find((item) => item !== drag.el && under(item, drag.x, drag.y));
@@ -2234,7 +2280,10 @@
       follow();
     };
     const edge = () => {
-      if (!drag?.dragging) return;
+      if (!drag?.dragging || list.isConnected === false) {
+        cancel();
+        return;
+      }
       const r = list.getBoundingClientRect();
       const d = drag.x > r.right - 56 ? 1 : drag.x < r.left + 56 ? -1 : 0;
       if (d) {
@@ -2251,6 +2300,10 @@
       el.style.transform = `translate(${x - grab.x - at.left}px, ${y - grab.y - at.top}px)`;
     };
     const pickUp = () => {
+      if (!drag || list.isConnected === false) {
+        cancel();
+        return;
+      }
       clearTimeout(drag.timer);
       drag.timer = null;
       drag.dragging = true;
@@ -2324,6 +2377,13 @@
         if (holding) list.addEventListener("touchmove", hold, { passive: false });
         else list.removeEventListener("touchmove", hold);
       },
+      destroy() {
+        cancel();
+        if (holding) {
+          holding = false;
+          list.removeEventListener("touchmove", hold);
+        }
+      },
     };
   }
 
@@ -2341,7 +2401,14 @@
   //   automation_order: [entity_id, ...]
   //   zone_accessory_orders:  { "<zone_id>": [entity_id, ...] }
   //   config_revision:        number
-  const shared = { data: null, cards: new Set(), listeners: new Set(), connection: null, onReady: null, unsub: null, generation: 0, retry: null };
+  const shared = { data: null, cards: new Set(), listeners: new Set(), connection: null, onReady: null, unsub: null, generation: 0, retry: null, onWake: null };
+
+  function clearSharedWake() {
+    if (!shared.onWake) return;
+    if (typeof window !== "undefined") window.removeEventListener?.("online", shared.onWake);
+    if (typeof document !== "undefined") document.removeEventListener?.("visibilitychange", shared.onWake);
+    shared.onWake = null;
+  }
 
   function notifySharedCards() {
     for (const c of [...shared.cards]) {
@@ -2352,6 +2419,7 @@
   // Stops listening: a subscription still on its way unsubscribes itself (its generation is old).
   function dropShared() {
     clearTimeout(shared.retry);
+    clearSharedWake();
     shared.generation += 1;
     if (shared.onReady) shared.connection?.removeEventListener?.("ready", shared.onReady);
     if (shared.unsub) Promise.resolve().then(shared.unsub).catch(() => {});
@@ -2390,6 +2458,7 @@
 
   function subscribeShared(connection, tries = 0) {
     clearTimeout(shared.retry);
+    clearSharedWake();
     const generation = ++shared.generation;
     const current = () => generation === shared.generation;
     connection.subscribeMessage((data) => {
@@ -2407,26 +2476,40 @@
         else shared.unsub = unsubscribe;
       },
       () => {
-        if (current() && tries < SHARED_TRIES) {
+        if (!current()) return;
+        if (tries < SHARED_TRIES) {
           shared.retry = setTimeout(() => subscribeShared(connection, tries + 1), SHARED_RETRY_S * 1000);
+          return;
         }
+        const wake = (ev) => {
+          if (ev?.type === "visibilitychange" && typeof document !== "undefined" && document.visibilityState !== "visible") return;
+          clearSharedWake();
+          if (current() && shared.cards.size && shared.connection === connection) {
+            subscribeShared(connection, 0);
+          }
+        };
+        shared.onWake = wake;
+        if (typeof window !== "undefined") window.addEventListener?.("online", wake);
+        if (typeof document !== "undefined") document.addEventListener?.("visibilitychange", wake);
       },
     );
   }
 
   /**
-   * Optimistically mutates `shared.data` via `apply` and sends a websocket command,
-   * rolling back via `structuredClone` and toasting if the backend rejects it.
+   * Optimistically mutates a cloned `shared.data` snapshot via `apply` and sends a
+   * websocket command, rolling back only if no newer mutation or push replaced it.
    */
   function changeShared(hass, { type, ...message }, apply) {
-    const before = shared.data && { current: shared.data, data: structuredClone(shared.data) };
-    if (shared.data) {
-      apply(shared.data);
+    const prev = shared.data;
+    const next = prev && structuredClone(prev);
+    if (next) {
+      apply(next);
+      shared.data = next;
       notifySharedCards();
     }
     hass.callWS({ type: `${DOMAIN}/${type}`, ...message }).catch((err) => {
-      if (before && shared.data === before.current) {
-        shared.data = before.data;
+      if (next && shared.data === next) {
+        shared.data = prev;
         notifySharedCards();
       }
       toast(`Couldn't save that: ${errorText(err)}`);
@@ -2670,6 +2753,10 @@
       this.grid.toggleAttribute("managing", on);
       this.sorter.sync();
       if (this._last) this.sync(...this._last);
+    }
+
+    destroy() {
+      this.sorter.destroy();
     }
 
     _controls(scene) {
@@ -3124,13 +3211,16 @@
     if (!state || state.state === "unavailable" || state.state === "unknown") return false;
     const on = routineOn(entityId, state);
     const want = typeof next === "boolean" ? next : !on;
+    const entry = { value: want, timer: null };
     const settle = () => {
-      clearTimeout(routinePending.get(entityId)?.timer);
+      if (routinePending.get(entityId) !== entry) return;
+      clearTimeout(entry.timer);
       routinePending.delete(entityId);
       notifySharedCards();
     };
     clearTimeout(routinePending.get(entityId)?.timer);
-    routinePending.set(entityId, { value: want, timer: setTimeout(settle, PENDING_MS) });
+    entry.timer = setTimeout(settle, PENDING_MS);
+    routinePending.set(entityId, entry);
     notifySharedCards();
     catchToast(hass.callService("automation", want ? "turn_on" : "turn_off", {}, { entity_id: entityId }), settle);
     return true;
@@ -3226,6 +3316,7 @@
       const isScript = entityDomain(id) === "script";
       const inSheet = Boolean(this._config?.sheet);
       this.toggleAttribute("sheet", inSheet);
+      for (const node of this._nodes?.values() ?? []) this._cleanupControlNode(node);
       this._nodes = new Map();
       this._root.innerHTML = `
         <style>
@@ -4268,6 +4359,7 @@
     }
 
     disconnectedCallback() {
+      openSheets.delete(this);
       this._cleanupDrag();
     }
 
@@ -4285,6 +4377,8 @@
           this._dismissedByUser = true;
           this.close();
         }
+      } catch (err) {
+        toast(errorText(err));
       } finally {
         this._closingGuard = false;
       }
@@ -6390,9 +6484,10 @@
       }
       this._buildDom();
       this.sheet = openSheet({ title: "", label: this._lampName(), body: this._wrap, wide: false });
+      this.sheet.addEventListener("close", () => this._cleanup(), { once: true });
       openPickers.add(this);
       watchShared(this.hass, this);
-      this.sheet.addEventListener("close", () => this._cleanup(), { once: true });
+      if (this._closed) return;
       this._sync();
       if (this._tab === "effects") this._ensureLibrary();
     }
@@ -6402,6 +6497,7 @@
       this._hsCtl.cancel();
       this._ctCtl.cancel();
       this._fxSpeedCtl.cancel();
+      this._wheelPointer = null;
       this._ctPointer = null;
       this._ctX = null;
     }
@@ -7301,17 +7397,24 @@
       if (this._hass && this._config) watchShared(this._hass, this);
     }
 
+    _destroyBuilt() {
+      for (const strip of this._strips || []) strip.destroy?.();
+      this._acc?.sorter?.destroy?.();
+      this._autos?.sorter?.destroy?.();
+    }
+
     disconnectedCallback() {
       window.removeEventListener("keydown", this._manageEsc);
       unwatchShared(this);
       this._ro?.disconnect();
+      this._destroyBuilt();
       const sheets = [...(this._ownedSheets || [])];
       this._ownedSheets?.clear();
       for (const sheet of sheets) sheet.close?.();
     }
 
     _start() {
-      watchShared(this._hass, this);
+      if (this.isConnected !== false) watchShared(this._hass, this);
       this._load();
     }
 
@@ -7327,6 +7430,7 @@
     }
 
     _render() {
+      this._destroyBuilt();
       this._children = [];
       this._strips = [];
       this._rows = [];
@@ -7469,6 +7573,7 @@
       const zone = this._zone;
       const lamps = Array.isArray(zone.lamps) ? zone.lamps : [];
       const zid = String(zone.zone_id);
+      this._destroyBuilt();
       this._children = [];
       this._strips = [];
       this._rows = [];
@@ -7912,6 +8017,7 @@
   // marks the open room with `sel`.
   class ScenicZhaRoomTile extends ScenicZhaLightBar {
     _render() {
+      this._settle();
       this._clearDragged();
       this._propBase = null;
       this._root.innerHTML = `
@@ -8018,6 +8124,8 @@
   class ScenicZhaApp extends ScenicZhaCard {
     _render() {
       clearTimeout(this._retryTimer);
+      this._overviewSorter?.destroy();
+      this._overviewSorter = null;
       this._tries = 0;
       this._token = null;
       this._setup = null;
@@ -8111,6 +8219,7 @@
     };
 
     connectedCallback() {
+      this._ro?.disconnect();
       this._ro = new ResizeObserver(() => {
         const two = this.clientWidth >= 870;
         if (two === this._two) return;
@@ -8128,6 +8237,8 @@
     disconnectedCallback() {
       clearTimeout(this._retryTimer);
       this._token = null;
+      this._overviewSorter?.destroy();
+      this._overviewSorter = null;
       closeAllSheets();
       unwatchShared(this);
       this._ro?.disconnect();
@@ -8157,7 +8268,7 @@
         this._built = null;
         this._roomsWatchIds = null;
         this._roomsStateTracker = { _seen: null };
-        watchShared(this._hass, this);
+        if (this.isConnected !== false) watchShared(this._hass, this);
         this._build();
         return true;
       }, () => {
@@ -8240,12 +8351,15 @@
           focusable: i >= houseCount,
         }));
       }
+      this._overviewSorter?.destroy();
+      this._overviewSorter = null;
       const rooms = mk("div", { className: "rooms" }, ...tiles.slice(houseCount));
       if (editing) {
-        sortable(rooms, () => [...rooms.children], () => this._editing, (ids) => {
+        this._overviewSorter = sortable(rooms, () => [...rooms.children], () => this._editing, (ids) => {
           const order = [...this._order.slice(0, houseCount).map((z) => String(z.zone_id)), ...ids];
           changeShared(this._hass, { type: "set_room_order", order }, (data) => { data.room_order = order; });
-        }, { handle: ".handle" }).sync();
+        }, { handle: ".handle" });
+        this._overviewSorter.sync();
       }
       const head = mk("div", { className: "head" }, mk("h2", { textContent: "Rooms" }));
       if (admin) {
@@ -8659,6 +8773,7 @@
     const original = new WeakMap(); // node -> { prop: Home Assistant's value }
     const ours = new WeakMap(); // node -> { prop: the value we wrote }
     const touched = new Set(); // WeakRefs, to restore without walking the page
+    let pruneAt = 200;
     const tracked = new WeakSet();
     const memo = new Map();
 
@@ -8707,6 +8822,12 @@
           ours.set(node, { ...ours.get(node), [prop]: hex });
           if (!tracked.has(node)) {
             tracked.add(node);
+            if (touched.size >= pruneAt) {
+              for (const ref of touched) {
+                if (!ref.deref()) touched.delete(ref);
+              }
+              pruneAt = Math.max(200, touched.size * 2);
+            }
             touched.add(new WeakRef(node));
           }
           node.style.setProperty(prop, hex);
@@ -8717,6 +8838,7 @@
     }
 
     function restoreAll() {
+      pruneAt = 200;
       for (const ref of touched) {
         const node = ref.deref();
         if (!node) continue;
@@ -8895,7 +9017,15 @@
       else redirect.disable();
     };
     uiState.applyRedirect = applyRedirect;
+    let onWake = null;
+    const clearWake = () => {
+      if (!onWake) return;
+      if (typeof window !== "undefined") window.removeEventListener?.("online", onWake);
+      if (typeof document !== "undefined") document.removeEventListener?.("visibilitychange", onWake);
+      onWake = null;
+    };
     const subscribe = (tries = 0) => {
+      clearWake();
       const conn = document.querySelector("home-assistant")?.hass?.connection || hass.connection;
       conn.subscribeMessage((msg) => {
         setRecolour(Boolean(msg.recolour_light_cards));
@@ -8905,7 +9035,15 @@
       }, { type: `${DOMAIN}/ui_options` }).catch(() => {
         if (tries < SHARED_TRIES) {
           setTimeout(() => subscribe(tries + 1), SHARED_RETRY_S * 1000);
+          return;
         }
+        onWake = (ev) => {
+          if (ev?.type === "visibilitychange" && typeof document !== "undefined" && document.visibilityState !== "visible") return;
+          clearWake();
+          subscribe(0);
+        };
+        if (typeof window !== "undefined") window.addEventListener?.("online", onWake);
+        if (typeof document !== "undefined") document.addEventListener?.("visibilitychange", onWake);
       });
     };
     subscribe();
@@ -8932,7 +9070,7 @@
     if (!hass?.user.is_admin) return;
     let setup = null;
     for (let i = 0; i < 20 && !setup; i++) {
-      setup = await loadSetup(hass).catch(() => null);
+      setup = await loadSetup(hass, false, { preload: false }).catch(() => null);
       if (!setup) await new Promise((r) => setTimeout(r, 15000));
     }
     if (!setup?.add_dashboard) return;
@@ -8970,13 +9108,13 @@
     groupLibraryScenes, subCategoriesForSplit, matchesSubCategory,
     matchesLibrarySearch, sceneImageUrl, preloadSceneImages, stripRows, stripSizes,
     gallerySectionRows, buildGallerySections, buildEffectSections,
-    createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, applyEntityOrder, roomAutomationsFor, mergeAutomationOrder, formatClockTime, formatSolarOffset, formatWeekdays, formatRoutineSummary, summaryHelperIds, automationIcon, sceneOrder, sortable, shared, watchShared, unwatchShared, loadSetup, checkRooms, attachScrollButtons,
+    createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, applyEntityOrder, roomAutomationsFor, mergeAutomationOrder, formatClockTime, formatSolarOffset, formatWeekdays, formatRoutineSummary, summaryHelperIds, automationIcon, sceneOrder, sortable, freeScroll, shared, watchShared, unwatchShared, subscribeShared, dropShared, loadSetup, checkRooms, attachScrollButtons,
     pctToBri, scaleBrightnessProportional, ScenicZhaLightBar, changeShared, waitForZoneScene, normalizeSmartSlot, parseSlotTime, smartFixedMinGapSeconds, smartSlotNominalMinutes, sortSmartSlots,
     roomTileSubtitle, smartCardSlotStops,
     CT_ONLY_EFFECTS, ALL_EFFECT_KEYS, wheelPointToHs, hsToWheelPct,
     ctSliderFractionToKelvin, kelvinToCtSliderFraction, ctDiscPointToKelvin, lampCapabilities, initialPickerTab, kelvinQuickChips,
     zoneHead, mergeZonePlugs, indexLibraryEffects, filterEffectPresets,
-    LightPickerSheet, ScenicZhaRoutine, ScenicZhaSheet, shouldDismissSheetDrag,
+    LightPickerSheet, ScenicZhaRoutine, ScenicZhaSheet, shouldDismissSheetDrag, toggleRoutine, routineOn,
     ScenicZhaRoomTile, ScenicZhaSceneTile, ScenicZhaLightTile, ScenicZhaApp,
     isStateUnavailable, isLampUnresponsive, isLightOffline, isDeliveryError,
     markLightUnresponsive, clearLocalUnresponsive, reconcileUnresponsive, localUnresponsive,

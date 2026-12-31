@@ -378,19 +378,25 @@ class SceneCache:
         return {palette: slot["scene_id"] for palette, slot in self._slots.get(zone_id, {}).items()}
 
     def _eviction_victim(
-        self, zone_id: str, exclude: str, ieees: Collection[str]
+        self,
+        zone_id: str,
+        exclude: str,
+        ieees: Collection[str],
+        *,
+        skip_zones: Collection[str] = (),
     ) -> tuple[str, str] | None:
         """
         Return the least recently used slot to free for lamps that are out of space.
 
         Takes a slot of any zone that one of the lamps is known to store, else one of the zone's
-        own, never the slot of palette `exclude` in the zone.
+        own, never the slot of palette `exclude` in the zone and never a slot in `skip_zones`.
 
         :return: Zone id and palette id of the slot, or None.
         """
         slots = [
             (zone, palette, slot)
             for zone, palettes in self._slots.items()
+            if zone not in skip_zones
             for palette, slot in palettes.items()
             if (zone, palette) != (zone_id, exclude)
         ]
@@ -1120,12 +1126,10 @@ class SceneEngine:
         for _ in range(max_attempts):
             if not full or lamps is None:
                 break
-            victim = self._cache._eviction_victim(  # noqa: SLF001
-                zone_id, palette_id, {pending[i][0].ieee for i in full}
-            )
-            if victim is None:
+            if not await self._async_evict_one(
+                zone_id, palette_id, {pending[i][0].ieee for i in full}, lamps
+            ):
                 break
-            await self._async_release(*victim, lamps)
             retried = await asyncio.gather(
                 *(self._async_add(pending[i][0], scene_id, pending[i][1]) for i in full)
             )
@@ -1147,6 +1151,28 @@ class SceneEngine:
                 _log_store_failure(lamp, scene_id, zone_id, status)
                 failed.append(lamp)
         return failed
+
+    async def _async_evict_one(
+        self,
+        zone_id: str,
+        palette_id: str,
+        full_ieees: Collection[str],
+        lamps: Sequence[Lamp],
+    ) -> bool:
+        """Free one non-busy victim slot while holding its owning zone's lock."""
+        busy = {z for z, lock in list(self._locks.items()) if z != zone_id and lock.locked()}
+        victim = self._cache._eviction_victim(  # noqa: SLF001
+            zone_id, palette_id, full_ieees, skip_zones=busy
+        )
+        if victim is None:
+            return False
+        victim_zone_id, victim_palette_id = victim
+        if victim_zone_id == zone_id:
+            await self._async_release(victim_zone_id, victim_palette_id, lamps)
+        else:
+            async with self._locks[victim_zone_id]:
+                await self._async_release(victim_zone_id, victim_palette_id, lamps)
+        return True
 
     async def _async_store_state(
         self,
