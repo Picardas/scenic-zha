@@ -35,7 +35,6 @@ from .common import (
     BASIC_SLOTS,
     COLORS_TWO,
     FEATURES_GRADIENT,
-    INTEGRATION,
     SELECT,
     ZONE_ID,
     ZONE_TWO_ID,
@@ -512,35 +511,33 @@ async def test_set_playing_cross_zone_own_scene_auth_and_roundtrip(
     transport: FakeTransport,
 ) -> None:
     """set_playing denies cross-zone Own Scene control and handles real success/not_found."""
-    entry, zone1_lamps, zone2_lamps = await setup_two_zones(
-        hass, device_registry, entity_registry, transport
-    )
-    manager = entry.runtime_data
-    lamp1 = zone1_lamps[0]
-    transport.features[lamp1.ieee] = FEATURES_GRADIENT
+    async with setup_two_zones(hass, device_registry, entity_registry, transport) as (
+        entry,
+        zone1_lamps,
+        _zone2_lamps,
+    ):
+        manager = entry.runtime_data
+        lamp1 = zone1_lamps[0]
+        transport.features[lamp1.ieee] = FEATURES_GRADIENT
 
-    admin = await hass_ws_client(hass, await ws_token(hass, hass_admin_user))
-    zone1_light = manager.zone_light_entity_id(manager.zones[ZONE_ID])
-    assert zone1_light is not None
-    user_z1 = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
-    user_z1.mock_policy(
-        {
-            "entities": {
-                "entity_ids": {
-                    lamp1.entity_id: True,
-                    zone1_light: True,
+        admin = await hass_ws_client(hass, await ws_token(hass, hass_admin_user))
+        zone1_light = manager.zone_light_entity_id(manager.zones[ZONE_ID])
+        assert zone1_light is not None
+        user_z1 = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(
+            hass
+        )
+        user_z1.mock_policy(
+            {
+                "entities": {
+                    "entity_ids": {
+                        lamp1.entity_id: True,
+                        zone1_light: True,
+                    }
                 }
             }
-        }
-    )
-    client_z1 = await hass_ws_client(hass, await ws_token(hass, user_z1))
+        )
+        client_z1 = await hass_ws_client(hass, await ws_token(hass, user_z1))
 
-    with patch(
-        f"{INTEGRATION}.manager.async_zone_lamps",
-        side_effect=lambda _hass, zone, **_kwargs: (
-            zone1_lamps if zone.zone_id == ZONE_ID else zone2_lamps
-        ),
-    ):
         # Unknown zone -> not_found.
         assert (
             await _code(
@@ -589,8 +586,8 @@ async def test_set_playing_cross_zone_own_scene_auth_and_roundtrip(
             is None
         )
         assert manager._lamp_scenes[lamp1.ieee].paused is True
-    await admin.close()
-    await client_z1.close()
+        await admin.close()
+        await client_z1.close()
 
 
 async def test_set_lamp_effect_authorized_roundtrip(

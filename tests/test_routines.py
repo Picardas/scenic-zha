@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import patch
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er, label_registry as lr
@@ -16,7 +15,6 @@ from custom_components.scenic_zha.routines import RoomTarget, collect_room_autom
 
 from .common import (
     COLORS_TWO,
-    INTEGRATION,
     SELECT,
     ZONE_ID,
     ZONE_TWO_ID,
@@ -187,64 +185,66 @@ async def test_builtin_room_custom_name_routine_refusals(
     refusal: str | None,
 ) -> None:
     """Room-local built-in rename and custom-name-only removal respect targeted routines."""
-    entry, _zone1_lamps, _zone2_lamps = await setup_two_zones(
-        hass, device_registry, entity_registry, FakeTransport()
-    )
-    manager = entry.runtime_data
-    select_one = entity_registry.async_get_entity_id(
-        "select", DOMAIN, manager.zones[ZONE_ID].unique_id
-    )
-    select_two = entity_registry.async_get_entity_id(
-        "select", DOMAIN, manager.zones[ZONE_TWO_ID].unique_id
-    )
-    assert select_one is not None
-    assert select_two is not None
+    async with setup_two_zones(hass, device_registry, entity_registry, FakeTransport()) as (
+        entry,
+        _zone1_lamps,
+        _zone2_lamps,
+    ):
+        manager = entry.runtime_data
+        select_one = entity_registry.async_get_entity_id(
+            "select", DOMAIN, manager.zones[ZONE_ID].unique_id
+        )
+        select_two = entity_registry.async_get_entity_id(
+            "select", DOMAIN, manager.zones[ZONE_TWO_ID].unique_id
+        )
+        assert select_one is not None
+        assert select_two is not None
 
-    admin = await hass_ws_client(hass)
-    await ws_ok(
-        admin,
-        "save_zone_scene",
-        zone_id=ZONE_ID,
-        scene_key="savanna_sunset",
-        name="Sleep Glow",
-    )
-
-    await setup_blueprint_automations(
-        hass,
-        [
-            (
-                "nightlight.yaml",
-                f"{DOMAIN}/nightlight.yaml",
-                "bedtime",
-                "Bedtime",
-                {
-                    "start_trigger": {"trigger": "event", "event_type": "bedtime_started"},
-                    "zones": [select_one if target_zone == "same" else select_two],
-                    "scene": scene_ref,
-                },
-            )
-        ],
-    )
-
-    if command == "rename":
-        reply = await ws_send(
+        admin = await hass_ws_client(hass)
+        await ws_ok(
             admin,
-            type=f"{DOMAIN}/save_zone_scene",
+            "save_zone_scene",
             zone_id=ZONE_ID,
             scene_key="savanna_sunset",
-            name="Sunset Renamed",
-        )
-    else:
-        reply = await ws_send(
-            admin,
-            type=f"{DOMAIN}/set_zone_scenes",
-            zone_id=ZONE_ID,
-            scenes=["relax", "bright"],
+            name="Sleep Glow",
         )
 
-    assert ws_error(reply) == (IN_USE if refusal else None)
-    if refusal:
-        assert reply["error"]["message"] == refusal
+        await setup_blueprint_automations(
+            hass,
+            [
+                (
+                    "nightlight.yaml",
+                    f"{DOMAIN}/nightlight.yaml",
+                    "bedtime",
+                    "Bedtime",
+                    {
+                        "start_trigger": {"trigger": "event", "event_type": "bedtime_started"},
+                        "zones": [select_one if target_zone == "same" else select_two],
+                        "scene": scene_ref,
+                    },
+                )
+            ],
+        )
+
+        if command == "rename":
+            reply = await ws_send(
+                admin,
+                type=f"{DOMAIN}/save_zone_scene",
+                zone_id=ZONE_ID,
+                scene_key="savanna_sunset",
+                name="Sunset Renamed",
+            )
+        else:
+            reply = await ws_send(
+                admin,
+                type=f"{DOMAIN}/set_zone_scenes",
+                zone_id=ZONE_ID,
+                scenes=["relax", "bright"],
+            )
+
+        assert ws_error(reply) == (IN_USE if refusal else None)
+        if refusal:
+            assert reply["error"]["message"] == refusal
 
 
 @pytest.mark.parametrize("kind", ["dimmer_list", "dimmer_cycle", "tap_dial", "detached_switch"])
@@ -323,79 +323,74 @@ async def test_tap_dial_turn_off_subscribe_and_scoping(
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Turn-off buttons format labels, keep scene-dial scoping, and discover off-only dials."""
-    entry, zone1_lamps, zone2_lamps = await setup_two_zones(
-        hass, device_registry, entity_registry, FakeTransport()
-    )
-    manager = entry.runtime_data
-    scene_id = entity_registry.async_get_entity_id(
-        "scene", DOMAIN, f"{manager.zones[ZONE_ID].unique_id}_relax"
-    )
-    assert scene_id is not None
-    lamp2 = zone2_lamps[0].entity_id
-    hass.states.async_set(lamp2, "on", {"friendly_name": "Kitchen Ceiling"})
-    hass.states.async_set("light.hall", "on", {"friendly_name": "Hall"})
-    hass.states.async_set("switch.hall_plug", "on", {"friendly_name": "Hall Plug"})
-
-    await setup_tap_dial_automation(
-        hass,
-        {
-            "button_1_scene": scene_id,
-            "button_1_turn_off": [lamp2],
-            "button_2_turn_off": [lamp2, "switch.hall_plug"],
-            "button_3_turn_off": [lamp2, "light.hall", "switch.hall_plug"],
-        },
-        automation_id="dial_mixed",
-        alias="Bedroom Dial",
-        extra=[("dial_off_only", "Off Dial", {"button_1_turn_off": [lamp2]})],
-    )
-
-    lamps_by_zone = {ZONE_ID: zone1_lamps, ZONE_TWO_ID: zone2_lamps}
-    with (
-        patch(
-            f"{INTEGRATION}.manager.async_zone_lamps",
-            side_effect=lambda _hass, zone, **_kw: lamps_by_zone.get(zone.zone_id, []),
-        ),
-        subscribed(hass) as sub,
+    async with setup_two_zones(hass, device_registry, entity_registry, FakeTransport()) as (
+        entry,
+        _zone1_lamps,
+        zone2_lamps,
     ):
-        by_name = {sw["name"]: sw for sw in ws_events(sub)[0]["switches"]}
+        manager = entry.runtime_data
+        scene_id = entity_registry.async_get_entity_id(
+            "scene", DOMAIN, f"{manager.zones[ZONE_ID].unique_id}_relax"
+        )
+        assert scene_id is not None
+        lamp2 = zone2_lamps[0].entity_id
+        hass.states.async_set(lamp2, "on", {"friendly_name": "Kitchen Ceiling"})
+        hass.states.async_set("light.hall", "on", {"friendly_name": "Hall"})
+        hass.states.async_set("switch.hall_plug", "on", {"friendly_name": "Hall Plug"})
 
-    mixed = by_name["Bedroom Dial"]
-    assert mixed["zone_ids"] == [ZONE_ID]
-    assert mixed["scenes"] == [
-        {
-            "zone_id": ZONE_ID,
-            "key": "relax",
-            "name": manager.scene_label(manager.zones[ZONE_ID], "relax"),
-            "off": "Kitchen Ceiling",
-        },
-        {
-            "zone_id": None,
-            "key": None,
-            "kind": "off",
-            "name": "Off · Kitchen Ceiling, Hall Plug",
-        },
-        {
-            "zone_id": None,
-            "key": None,
-            "kind": "off",
-            "name": "Off · Kitchen Ceiling +2 more",
-        },
-        None,
-    ]
+        await setup_tap_dial_automation(
+            hass,
+            {
+                "button_1_scene": scene_id,
+                "button_1_turn_off": [lamp2],
+                "button_2_turn_off": [lamp2, "switch.hall_plug"],
+                "button_3_turn_off": [lamp2, "light.hall", "switch.hall_plug"],
+            },
+            automation_id="dial_mixed",
+            alias="Bedroom Dial",
+            extra=[("dial_off_only", "Off Dial", {"button_1_turn_off": [lamp2]})],
+        )
 
-    off_only = by_name["Off Dial"]
-    assert off_only["zone_ids"] == [ZONE_TWO_ID]
-    assert off_only["scenes"] == [
-        {
-            "zone_id": None,
-            "key": None,
-            "kind": "off",
-            "name": "Off · Kitchen Ceiling",
-        },
-        None,
-        None,
-        None,
-    ]
+        with subscribed(hass) as sub:
+            by_name = {sw["name"]: sw for sw in ws_events(sub)[0]["switches"]}
+
+        mixed = by_name["Bedroom Dial"]
+        assert mixed["zone_ids"] == [ZONE_ID]
+        assert mixed["scenes"] == [
+            {
+                "zone_id": ZONE_ID,
+                "key": "relax",
+                "name": manager.scene_label(manager.zones[ZONE_ID], "relax"),
+                "off": "Kitchen Ceiling",
+            },
+            {
+                "zone_id": None,
+                "key": None,
+                "kind": "off",
+                "name": "Off · Kitchen Ceiling, Hall Plug",
+            },
+            {
+                "zone_id": None,
+                "key": None,
+                "kind": "off",
+                "name": "Off · Kitchen Ceiling +2 more",
+            },
+            None,
+        ]
+
+        off_only = by_name["Off Dial"]
+        assert off_only["zone_ids"] == [ZONE_TWO_ID]
+        assert off_only["scenes"] == [
+            {
+                "zone_id": None,
+                "key": None,
+                "kind": "off",
+                "name": "Off · Kitchen Ceiling",
+            },
+            None,
+            None,
+            None,
+        ]
 
 
 @pytest.mark.parametrize(

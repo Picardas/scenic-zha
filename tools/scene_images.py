@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from http.client import HTTPMessage
 from importlib import import_module
 from importlib.util import find_spec
 import io
@@ -343,7 +344,7 @@ class _HttpsRedirectHandler(HTTPRedirectHandler):
         fp: IO[bytes],
         code: int,
         msg: str,
-        headers: Mapping[str, str],
+        headers: HTTPMessage,
         newurl: str,
     ) -> Request | None:
         validate_https_url(newurl)

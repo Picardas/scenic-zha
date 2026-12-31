@@ -58,6 +58,7 @@ custom_components/scenic_zha/
   preview.py          live palette/effect previewing with owner-scoped snapshot restore
   smart_scenes.py     runtime 24hr scheduler: UTC timers, deferred restore catch-up, power recovery
   tracker.py          active-scene tracking (events, service calls, grace period) and FadePoller
+  health.py           LampHealthTracker: runtime unresponsive lamps and ZDO/state recovery
   manager.py          runtime orchestration, storage, zone records, lifecycle; never imports .dashboard
   config_flow.py      setup and Configure options flow
   scene.py            scene entity per offered smart/standard/saved scene, effect preset, and palette
@@ -68,7 +69,7 @@ custom_components/scenic_zha/
   services.py         activate, activate_scene, rewrite_scenes, fire_routine_event
   dashboard_store.py  stdlib-only store normalization (layouts, orders) and scan_scene_images
   dashboard_state.py  dashboard state, async scene-image refresh (5 s cooldown), registry/routine listeners
-  dashboard.py        static frontend registration, umbrella detection, 25 WS commands (manager TYPE_CHECKING-only)
+  dashboard.py        static frontend registration, umbrella detection, 27 WS commands (manager TYPE_CHECKING-only)
   frontend/           scenic-zha-loader.js (ES module) and scenic-zha.js (classic IIFE dashboard)
 blueprints/automation/scenic_zha/
   dimmer_switch.yaml, tap_dial.yaml, detached_switch.yaml, bound_switch_sync.yaml, wake_up.yaml,
@@ -304,14 +305,15 @@ classic IIFE) with a content-hash `?v=` query string on entry setup and removes 
   for built-ins, Reset, Delete, Replace on saved scenes).
 
 **Shared state, permissions & storage:** one `scenic_zha/subscribe` stream pushes `config_revision`,
-`layouts`, `room_order`, `smart_slots`, `zone_scenes`, `lamp_scenes`, `lamp_effects`, `switches`,
-`room_automations` (with non-admin-safe `summary` descriptors; `config_id` admin-only), `labelled_plugs`, `automation_order`,
-and `zone_accessory_orders`; `scenic_zha/ui_options` streams `recolour_light_cards`,
-`redirect_overview_lights`, and `dashboard_path`. `_zone_payload` exposes `area_id`, `area_name`, `area_icon`,
-`lamps[].hue_effects`, `ct_min_kelvin`/`ct_max_kelvin`/`has_color`, `plugs`, `dynamic_switch_entity_id`,
-`umbrella`, and scene `image` URLs — never `lamp.ieee`, `lamp.area_id`, `zone.unique_id`, or
-`zone.has_dynamic`. Mutations go through optimistic `changeShared` with rollback on error. Manage commands
-require admin; per-lamp commands check `_may_control_zone` and `POLICY_CONTROL`. `DashboardState` serializes `dashboard` (`added`, `layouts`, `room_order`, `automation_order`,
+`layouts`, `room_order`, `smart_slots`, `zone_scenes`, `lamp_scenes`, `lamp_effects`, `unresponsive_lamps`,
+`switches`, `room_automations` (with non-admin-safe `summary` descriptors; `config_id` admin-only),
+`labelled_plugs`, `automation_order`, and `zone_accessory_orders`; `scenic_zha/ui_options` streams
+`recolour_light_cards`, `redirect_overview_lights`, and `dashboard_path`. `_zone_payload` exposes `area_id`,
+`area_name`, `area_icon`, `lamps[].hue_effects`, `ct_min_kelvin`/`ct_max_kelvin`/`has_color`, `plugs`,
+`dynamic_switch_entity_id`, `umbrella`, and scene `image` URLs — never `lamp.ieee`, `lamp.area_id`,
+`zone.unique_id`, or `zone.has_dynamic`. Mutations go through optimistic `changeShared` with rollback on error.
+Manage commands require admin; per-lamp commands check `_may_control_zone` and `POLICY_CONTROL`.
+`DashboardState` serializes `dashboard` (`added`, `layouts`, `room_order`, `automation_order`,
 `zone_accessory_orders`; migrating legacy `zone_automation_orders` on load via `dashboard_store`);
 `builtin_overrides` stores global built-in diffs layered beneath `ZoneConfig.*_settings` without custom
 names. Umbrella zones are groups with ≥ 2 lamps strictly containing another zone's lamps.
@@ -320,11 +322,13 @@ names. Umbrella zones are groups with ≥ 2 lamps strictly containing another zo
 `SIGNAL_LIBRARY_UPDATED`, `SIGNAL_PLAYBACK_UPDATED`, `SIGNAL_CONFIG_ENTRY_CHANGED`, per-zone
 `SIGNAL_SMART_SCENE_SLOT`, and the earliest smart-scene boundary timer (`next_smart_slot_boundary()`). It
 does not subscribe directly to `SIGNAL_ZONE_ACTIVATED`/`SIGNAL_ZONE_CLEARED`. `DashboardState` listens to
-entity/device registry updates (light/switch area changes, switch entity/device label and name updates, routine/select updates), automation reloads,
-script add/remove/`ATTR_RESTORED` transitions, and `EVENT_HOMEASSISTANT_STARTED`, refreshing scene images
-with a 5 s monotonic cooldown (`SCENE_IMAGES_REFRESH_COOLDOWN = 5.0`, bypassed by `force=True` or path change).
+entity/device/area/floor registry updates (light/switch area and `name`/`name_by_user` changes, switch
+entity/device label updates, routine/select updates), `SIGNAL_CONFIG_ENTRY_CHANGED` (coalesced scene-image
+refresh), automation reloads, script add/remove/`ATTR_RESTORED` transitions, and `EVENT_HOMEASSISTANT_STARTED`,
+refreshing scene images with a 5 s monotonic cooldown (`SCENE_IMAGES_REFRESH_COOLDOWN = 5.0`, bypassed by
+`force=True` or path change).
 
-**WebSocket API (`scenic_zha/*`, 25 commands):**
+**WebSocket API (`scenic_zha/*`, 27 commands):**
 
 | Command | Auth | Purpose / key notes |
 |---|---|---|
@@ -335,12 +339,14 @@ with a 5 s monotonic cooldown (`SCENE_IMAGES_REFRESH_COOLDOWN = 5.0`, bypassed b
 | `claim_dashboard` | Admin | Claim/release (`release=True`) one-time dashboard creation |
 | `set_scenes` | Admin | Save normalized zone tile layout (max `MAX_LAYOUTS = 500`) |
 | `set_room_order` | Admin | Save shared `room_order` |
-| `set_automation_order` | Admin | Merge a reordered slice into shared cross-room `automation_order` (max `500`) |
+| `set_automation_order` | Admin | Merge a reordered slice into shared cross-room `automation_order` (max `MAX_LAYOUTS = 500`) |
 | `set_zone_accessory_order` | Admin | Save per-room **Accessories** order |
 | `set_zone_scenes` | Admin | Replace offered library scenes; enforces `scene_in_use`, propagates 1 hop via `zones_sharing_lamps` |
 | `start_lamp_scene` | Room + light | Unicast Own Scene (`lamp_scenes`); clears overlapping rooms and stops effects |
 | `set_playing` | Room + light | Pause/play a lamp's moving Own Scene |
 | `set_lamp_effect` | Room + light | Unicast Hue effect (`base` or `None`) with optional colour, brightness, speed |
+| `report_lamp_unresponsive` | Room + light | Mark a zone lamp unresponsive after a failed dashboard command |
+| `ping_lamp` | Room + light | Probe a zone lamp via Zigbee ping (`reachable`) and update health |
 | `save_zone_scene` | Admin | Save/reset (`reset=True`) built-in override (`scope: "zone" \| "global"`, global forbids `name`) |
 | `save_palette` | Admin | Create/edit custom palette (max `MAX_CUSTOM_PALETTES = 50`) |
 | `delete_palette` | Admin | Delete custom palette; `_resolve_custom_delete_target` checks smart schedules + switch/routine `scene_in_use` |
@@ -379,21 +385,9 @@ for `dashboard._refuse_in_use`.
 ```bash
 uv venv && uv pip install -r requirements_test.txt
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
-.venv/bin/mypy
-.venv/bin/pytest -q
-node --check custom_components/scenic_zha/frontend/scenic-zha.js
-node --check custom_components/scenic_zha/frontend/scenic-zha-loader.js
-node -e '
-  const fs = require("fs");
-  const html = fs.readFileSync("tests/harness/index.html", "utf8");
-  const re = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
-  let m, n = 0;
-  while ((m = re.exec(html)) !== null) {
-    if (/\bsrc\s*=/i.test(m[1]) || /\btype\s*=\s*["\x27]?module\b/i.test(m[1])) continue;
-    new Function(m[2]); n++;
-  }
-  if (n === 0) throw new Error("No inline scripts found in tests/harness/index.html");
-'
+.venv/bin/mypy                 # checks custom_components/scenic_zha and tools/
+.venv/bin/pytest -n auto -q    # omit -n auto for single-file/targeted runs
+node tests/js/check_syntax.js
 node tests/js/test_frontend.js
 ```
 

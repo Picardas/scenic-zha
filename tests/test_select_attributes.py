@@ -340,29 +340,29 @@ async def test_activate_scene_service_locale_aliases_and_saved_scene_scoping(
     entity_registry: er.EntityRegistry,
 ) -> None:
     hass.config.language = "nl"
-    entry, z1, z2 = await setup_two_zones(hass, device_registry, entity_registry, FakeTransport())
-    manager = entry.runtime_data
-    manager.async_save_captured_scene(
-        ZONE_TWO_ID,
-        CapturedScene(
-            key="captured:01Z2",
-            name="Zone Two Look",
-            scene_id=32,
-            lamps={z2[0].ieee: LampState(on=True, level=200, mireds=370)},
-        ),
-        is_new=True,
-    )
-    await hass.async_block_till_done()
-
-    zone_one_select = entity_registry.async_get_entity_id("select", DOMAIN, f"{GROUP:04x}")
-    zone_two_select = entity_registry.async_get_entity_id("select", DOMAIN, f"{GROUP_TWO:04x}")
-    assert zone_one_select is not None
-    assert zone_two_select is not None
-
-    with patch(
-        f"{INTEGRATION}.manager.async_zone_lamps",
-        side_effect=lambda _hass, zone, **_kwargs: z1 if zone.group_id == GROUP else z2,
+    async with setup_two_zones(hass, device_registry, entity_registry, FakeTransport()) as (
+        entry,
+        _z1,
+        z2,
     ):
+        manager = entry.runtime_data
+        manager.async_save_captured_scene(
+            ZONE_TWO_ID,
+            CapturedScene(
+                key="captured:01Z2",
+                name="Zone Two Look",
+                scene_id=32,
+                lamps={z2[0].ieee: LampState(on=True, level=200, mireds=370)},
+            ),
+            is_new=True,
+        )
+        await hass.async_block_till_done()
+
+        zone_one_select = entity_registry.async_get_entity_id("select", DOMAIN, f"{GROUP:04x}")
+        zone_two_select = entity_registry.async_get_entity_id("select", DOMAIN, f"{GROUP_TWO:04x}")
+        assert zone_one_select is not None
+        assert zone_two_select is not None
+
         await _activate_scene(hass, "Ontspannen", zone_one_select)
         state = hass.states.get(zone_one_select)
         assert state is not None
@@ -880,59 +880,59 @@ async def test_select_refresh_is_scoped_to_zone_lamps_signal(
         orig_write(self)
 
     with patch.object(ZoneSceneSelect, "async_write_ha_state", _recording_write):
-        entry, zone1_lamps, zone2_lamps = await setup_two_zones(
-            hass, device_registry, entity_registry, transport
-        )
-        manager = entry.runtime_data
-        writes.clear()
-
-        def _zone_lamps(_hass: HomeAssistant, zone: Any, **_kwargs: Any) -> list[Lamp]:
-            return zone1_lamps if zone.zone_id == ZONE_ID else zone2_lamps
-
-        with (
-            patch(f"{INTEGRATION}.manager.async_zha_ready", return_value=True),
-            patch(f"{INTEGRATION}.manager.async_zone_plugs", return_value=[]),
-            patch(
-                f"{INTEGRATION}.manager.async_find_rooms",
-                return_value=(dict(manager.zones), frozenset(manager.zones)),
-            ),
-            patch(f"{INTEGRATION}.manager.async_zone_lamps", side_effect=_zone_lamps),
+        async with setup_two_zones(hass, device_registry, entity_registry, transport) as (
+            entry,
+            zone1_lamps,
+            zone2_lamps,
         ):
-            manager.async_check_rooms()
-            await hass.async_block_till_done()
+            manager = entry.runtime_data
             writes.clear()
 
-            # Unrelated global dashboard and playback signals trigger zero select writes.
-            async_dispatcher_send(hass, SIGNAL_DASHBOARD_UPDATED)
-            async_dispatcher_send(hass, SIGNAL_PLAYBACK_UPDATED)
-            await hass.async_block_till_done()
-            assert writes == []
-
-            # Lamp scene change in zone two writes zone two only.
-            await manager.async_start_lamp_scene(ZONE_TWO_ID, zone2_lamps[0].entity_id, "relax")
-            await hass.async_block_till_done()
-            assert select_one not in writes
-            assert select_two in writes
-
-            # Zone one membership change refreshes zone one only.
-            writes.clear()
-            extra_lamp = Lamp(
-                "00:17:88:01:00:00:00:99",
-                11,
-                "light.zone_one_extra",
-                LampKind.COLOR,
-                signify=True,
-                hue_effects=True,
-                max_mireds=500,
-            )
-
-            def _fake_zone_lamps(_hass: HomeAssistant, zone: Any, **_kwargs: Any) -> list[Lamp]:
-                return [*zone1_lamps, extra_lamp] if zone.zone_id == ZONE_ID else zone2_lamps
-
-            with patch(f"{INTEGRATION}.manager.async_zone_lamps", side_effect=_fake_zone_lamps):
+            with (
+                patch(f"{INTEGRATION}.manager.async_zha_ready", return_value=True),
+                patch(
+                    f"{INTEGRATION}.manager.async_find_rooms",
+                    return_value=(dict(manager.zones), frozenset(manager.zones)),
+                ),
+            ):
                 manager.async_check_rooms()
                 await hass.async_block_till_done()
+                writes.clear()
 
-            assert select_one in writes
-            assert select_two not in writes
-            assert extra_lamp.entity_id in hass.states.get(select_one).attributes["lamp_entity_ids"]
+                # Unrelated global dashboard and playback signals trigger zero select writes.
+                async_dispatcher_send(hass, SIGNAL_DASHBOARD_UPDATED)
+                async_dispatcher_send(hass, SIGNAL_PLAYBACK_UPDATED)
+                await hass.async_block_till_done()
+                assert writes == []
+
+                # Lamp scene change in zone two writes zone two only.
+                await manager.async_start_lamp_scene(ZONE_TWO_ID, zone2_lamps[0].entity_id, "relax")
+                await hass.async_block_till_done()
+                assert select_one not in writes
+                assert select_two in writes
+
+                # Zone one membership change refreshes zone one only.
+                writes.clear()
+                extra_lamp = Lamp(
+                    "00:17:88:01:00:00:00:99",
+                    11,
+                    "light.zone_one_extra",
+                    LampKind.COLOR,
+                    signify=True,
+                    hue_effects=True,
+                    max_mireds=500,
+                )
+
+                def _fake_zone_lamps(_hass: HomeAssistant, zone: Any, **_kwargs: Any) -> list[Lamp]:
+                    return [*zone1_lamps, extra_lamp] if zone.zone_id == ZONE_ID else zone2_lamps
+
+                with patch(f"{INTEGRATION}.manager.async_zone_lamps", side_effect=_fake_zone_lamps):
+                    manager.async_check_rooms()
+                    await hass.async_block_till_done()
+
+                assert select_one in writes
+                assert select_two not in writes
+                assert (
+                    extra_lamp.entity_id
+                    in hass.states.get(select_one).attributes["lamp_entity_ids"]
+                )

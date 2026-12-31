@@ -43,23 +43,11 @@ def no_settle(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tracker_module, "FADE_POLL_LAMP_GAP", 0)
 
 
-@pytest.fixture(autouse=True)
-async def utc_and_lights(hass: HomeAssistant) -> None:
-    """Run in UTC, with a light.turn_on that only records its calls."""
+@pytest.fixture
+async def hass(hass: HomeAssistant, request: pytest.FixtureRequest) -> HomeAssistant:
+    """Configure UTC, mock light.turn_on, and stub http/frontend whenever `hass` is used."""
     await hass.config.async_set_time_zone("UTC")
     async_mock_service(hass, "light", SERVICE_TURN_ON)
-
-
-@pytest.fixture(autouse=True)
-def fake_sun() -> Generator[None]:
-    """Give every day a 06:00 sunrise and an 18:00 sunset, UTC."""
-    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
-        yield
-
-
-@pytest.fixture(autouse=True)
-async def no_frontend(hass: HomeAssistant, request: pytest.FixtureRequest) -> None:
-    """Stand in for http and frontend unless real websocket clients are requested."""
     if {"ws_clients", "hass_ws_client"} & set(request.fixturenames):
         assert await async_setup_component(hass, "http", {})
         hass.config.components.add("frontend")
@@ -67,6 +55,14 @@ async def no_frontend(hass: HomeAssistant, request: pytest.FixtureRequest) -> No
         hass.config.components.update({"http", "frontend"})
         hass.http = Mock(async_register_static_paths=AsyncMock())
     hass.data[DATA_EXTRA_MODULE_URL] = UrlManager(lambda *_: None, [])
+    return hass
+
+
+@pytest.fixture(autouse=True)
+def fake_sun() -> Generator[None]:
+    """Give every day a 06:00 sunrise and an 18:00 sunset, UTC."""
+    with patch(f"{INTEGRATION}.smart_scenes.get_astral_event_date", side_effect=fake_astral):
+        yield
 
 
 @pytest.fixture

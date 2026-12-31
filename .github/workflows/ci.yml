@@ -20,27 +20,13 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: JS syntax
-        run: |
-          node --check custom_components/scenic_zha/frontend/scenic-zha.js
-          node --check custom_components/scenic_zha/frontend/scenic-zha-loader.js
-          node -e '
-            const fs = require("fs");
-            const html = fs.readFileSync("tests/harness/index.html", "utf8");
-            const re = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
-            let m, n = 0;
-            while ((m = re.exec(html)) !== null) {
-              const attrs = m[1];
-              if (/\bsrc\s*=/i.test(attrs) || /\btype\s*=\s*["\x27]?module\b/i.test(attrs)) continue;
-              new Function(m[2]);
-              n++;
-            }
-            if (n === 0) throw new Error("No inline scripts found in tests/harness/index.html");
-          '
+        run: node tests/js/check_syntax.js
       - name: JS tests
         run: node tests/js/test_frontend.js
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           python-version: "3.14"
+          enable-cache: true
       - name: Install
         run: uv venv && uv pip install -r requirements_test.txt
       - name: Lint
@@ -48,4 +34,4 @@ jobs:
       - name: Types
         run: .venv/bin/mypy
       - name: Tests
-        run: .venv/bin/pytest -q
+        run: .venv/bin/pytest -n auto -q

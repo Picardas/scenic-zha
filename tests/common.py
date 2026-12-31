@@ -691,12 +691,13 @@ async def gated_group_command(
             gate.set()
 
 
+@asynccontextmanager
 async def setup_two_zones(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     transport: FakeTransport,
-) -> tuple[MockConfigEntry, list[Lamp], list[Lamp]]:
+) -> AsyncIterator[tuple[MockConfigEntry, list[Lamp], list[Lamp]]]:
     """Set up an entry with two distinct ZHA group zones and separate member lamps."""
     hass.config.components.add("zha")
     zha_entry = MockConfigEntry(domain="zha")
@@ -766,9 +767,11 @@ async def setup_two_zones(
         patch(f"{INTEGRATION}.async_zha_ready", return_value=True),
         patch(f"{INTEGRATION}.manager.ZhaSceneTransport", return_value=transport),
         patch(f"{INTEGRATION}.manager.async_zone_lamps", side_effect=zone_lamps),
+        patch(f"{INTEGRATION}.manager.async_zone_plugs", return_value=[]),
         patch(f"{INTEGRATION}.async_listen_scene_losses", return_value=lambda: None),
+        patch(f"{INTEGRATION}.async_listen_room_changes", return_value=lambda: None),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         entry.runtime_data.async_update_palettes([palette("custom:a", name="Warm Glow")])
         await hass.async_block_till_done()
-    return entry, zone1_lamps, zone2_lamps
+        yield entry, zone1_lamps, zone2_lamps
