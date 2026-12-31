@@ -1,6 +1,81 @@
-import { hex, hsvToRgb, rgbToHsv, shownColour, stateRgb } from "./colors.js";
-import { DOMAIN, SHARED_RETRY_S, SHARED_TRIES, STRATEGY } from "./constants.js";
-import { listenOnlineWake, loadSetup } from "./store.js";
+import { hex, hsvToRgb, rgbToHsv, shownColour, stateRgb } from "./colors.ts";
+import { DOMAIN, SHARED_RETRY_S, SHARED_TRIES, STRATEGY } from "./constants.ts";
+import { listenOnlineWake, loadSetup } from "./store.ts";
+import type { HassEntity, HomeAssistant, RgbTuple, UiOptionsPayload } from "./types.ts";
+
+interface RecolourableElement extends HTMLElement {
+  _config?: { entity?: string; color?: unknown };
+  hass?: HomeAssistant;
+  stateObj?: HassEntity;
+  updated?: (...args: unknown[]) => unknown;
+  requestUpdate?: () => void;
+}
+
+interface RecolourTarget {
+  tag: string;
+  props: readonly string[];
+  find: (el: RecolourableElement) => HTMLElement | null | undefined;
+  stateObj: (el: RecolourableElement) => HassEntity | undefined;
+  skip: (el: RecolourableElement) => boolean;
+}
+
+interface InstalledPatch {
+  proto: RecolourableElement;
+  wrapper: (this: RecolourableElement, ...args: unknown[]) => unknown;
+  previous: PropertyDescriptor | null;
+}
+
+export interface LightRecolourOptions {
+  colour: (rgb: RgbTuple) => RgbTuple;
+  log?: Pick<Console, "warn">;
+  maxErrors?: number;
+  maxMissStreak?: number;
+}
+
+export interface LightRecolourStatus {
+  active: boolean;
+  backedOff: boolean;
+  reason: string;
+  matched: number;
+  missed: number;
+  errors: number;
+}
+
+export interface LightRecolourController {
+  enable: () => boolean;
+  disable: () => void;
+  status: () => LightRecolourStatus;
+}
+
+export interface OverviewLightsRedirectOptions {
+  win?: Pick<Window, "addEventListener" | "removeEventListener" | "dispatchEvent">;
+  loc?: Pick<Location, "pathname" | "search"> | null;
+  hist?: Pick<History, "replaceState">;
+  makeEvent?: (type: string, detail: unknown) => Event;
+}
+
+export interface OverviewLightsRedirectStatus {
+  active: boolean;
+  target: string | null;
+}
+
+export interface OverviewLightsRedirectController {
+  enable: (targetPath: string) => boolean;
+  disable: () => void;
+  check: () => boolean;
+  status: () => OverviewLightsRedirectStatus;
+}
+
+interface ScenicWindow extends Window {
+  __scenicZhaRecolour?: LightRecolourController;
+  __scenicZhaOverviewRedirect?: OverviewLightsRedirectController;
+  scenicZhaUiOptionsFollowing?: boolean;
+  scenicZhaAddingDashboard?: boolean;
+}
+
+interface HomeAssistantElement extends Element {
+  hass?: HomeAssistant;
+}
 
 // ---- Our colours in Home Assistant's own light cards -----------------------
 //
@@ -20,64 +95,72 @@ import { listenOnlineWake, loadSetup } from "./store.js";
  * `colour()` when the inline CSS variable matches HA's own RGB formula, with
  * automatic back-off and full restoration on mismatch or error.
  */
-function createLightRecolour({ colour, log = console, maxErrors = 3, maxMissStreak = 12 }) {
+export function createLightRecolour({
+  colour,
+  log = console,
+  maxErrors = 3,
+  maxMissStreak = 12,
+}: LightRecolourOptions): LightRecolourController {
   // Home Assistant's rule (hui-tile-card and ha-state-control-light-brightness):
   // in HSV, a saturation under 0.1 sets the value to 225, under 0.4 lifts the saturation to 0.4.
-  const haRule = (rgb) => {
+  const haRule = (rgb: RgbTuple): RgbTuple => {
     let [h, s, v] = rgbToHsv(rgb);
     if (s < 0.1) v = 225;
     else if (s < 0.4) s = 0.4;
     return hsvToRgb(h, s, v);
   };
-  const fromHex = (text) => {
+  const fromHex = (text: string): RgbTuple | null => {
     const m = /^#([0-9a-f]{6})$/i.exec(text);
-    return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : null;
+    return m ? ([0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) as RgbTuple) : null;
   };
-  const close = (a, b) => a.every((n, i) => Math.abs(n - b[i]) <= 2);
-  const validRgb = (v) => Array.isArray(v) && v.length >= 3 && v.slice(0, 3).every((n) => Number.isFinite(n));
+  const close = (a: readonly number[], b: readonly number[]): boolean =>
+    a.every((n, i) => Math.abs(n - b[i]) <= 2);
+  const validRgb = (v: unknown): v is RgbTuple =>
+    Array.isArray(v) && v.length >= 3 && v.slice(0, 3).every((n) => typeof n === "number" && Number.isFinite(n));
 
   // find: the element Home Assistant writes the colour on; props: the variables it writes.
   // skip: the card has a colour of its own set by the user.
-  const TARGETS = [
+  const TARGETS: readonly RecolourTarget[] = [
     {
       tag: "hui-tile-card", // icon, border, ripple and the brightness slider feature all use --tile-color
       props: ["--tile-color"],
-      find: (el) => el.shadowRoot?.querySelector('ha-card[style*="--tile-color"]'),
+      find: (el) => el.shadowRoot?.querySelector<HTMLElement>('ha-card[style*="--tile-color"]'),
       stateObj: (el) => (el._config?.entity ? el.hass?.states?.[el._config.entity] : undefined),
       skip: (el) => Boolean(el._config?.color),
     },
     {
       tag: "ha-state-control-light-brightness", // the big slider in a light's dialog
       props: ["--control-slider-color", "--control-slider-background"],
-      find: (el) => el.shadowRoot?.querySelector('ha-control-slider[style*="--control-slider-color"]'),
+      find: (el) => el.shadowRoot?.querySelector<HTMLElement>('ha-control-slider[style*="--control-slider-color"]'),
       stateObj: (el) => el.stateObj,
       skip: () => false,
     },
   ];
 
-  const info = { active: false, backedOff: false, reason: "", matched: 0, missed: 0, errors: 0 };
+  const info: LightRecolourStatus = { active: false, backedOff: false, reason: "", matched: 0, missed: 0, errors: 0 };
   let missStreak = 0;
-  const installed = new Map(); // tag -> { proto, wrapper, previous }
-  const pending = new Set(); // tags waiting for customElements.whenDefined
-  const original = new WeakMap(); // node -> { prop: Home Assistant's value }
-  const ours = new WeakMap(); // node -> { prop: the value we wrote }
-  const touched = new Set(); // WeakRefs, to restore without walking the page
+  const installed = new Map<string, InstalledPatch>(); // tag -> { proto, wrapper, previous }
+  const pending = new Set<string>(); // tags waiting for customElements.whenDefined
+  const original = new WeakMap<HTMLElement, Record<string, string>>(); // node -> { prop: Home Assistant's value }
+  const ours = new WeakMap<HTMLElement, Record<string, string>>(); // node -> { prop: the value we wrote }
+  const touched = new Set<WeakRef<HTMLElement>>(); // WeakRefs, to restore without walking the page
   let pruneAt = 200;
-  const tracked = new WeakSet();
-  const memo = new Map();
+  const tracked = new WeakSet<HTMLElement>();
+  const memo = new Map<string, string>();
 
-  const newHex = (rgb) => {
+  const newHex = (rgb: RgbTuple): string => {
     const key = rgb.slice(0, 3).join(",");
-    if (!memo.has(key)) {
-      const out = colour(rgb.slice(0, 3));
-      if (!validRgb(out)) throw new Error("colour() didn't return an rgb triple");
-      if (memo.size > 500) memo.clear();
-      memo.set(key, hex(out));
-    }
-    return memo.get(key);
+    const cached = memo.get(key);
+    if (cached !== undefined) return cached;
+    const out = colour(rgb.slice(0, 3) as RgbTuple);
+    if (!validRgb(out)) throw new Error("colour() didn't return an rgb triple");
+    if (memo.size > 500) memo.clear();
+    const formatted = hex(out);
+    memo.set(key, formatted);
+    return formatted;
   };
 
-  function backOff(reason) {
+  function backOff(reason: string): void {
     if (info.backedOff) return;
     info.backedOff = true;
     info.reason = reason;
@@ -85,7 +168,7 @@ function createLightRecolour({ colour, log = console, maxErrors = 3, maxMissStre
     restoreAll();
   }
 
-  function apply(target, el) {
+  function apply(target: RecolourTarget, el: RecolourableElement): void {
     if (!info.active || info.backedOff) return;
     try {
       if (target.skip(el)) return;
@@ -93,7 +176,7 @@ function createLightRecolour({ colour, log = console, maxErrors = 3, maxMissStre
       const stateObj = target.stateObj(el);
       const rgb = stateObj?.attributes?.rgb_color;
       if (!node || !validRgb(rgb)) return; // off, a dimmer-only lamp, or a shape we don't know
-      const known = haRule(rgb.slice(0, 3));
+      const known = haRule(rgb.slice(0, 3) as RgbTuple);
       const sourceRgb = stateRgb(stateObj) || rgb;
       for (const prop of target.props) {
         const current = node.style.getPropertyValue(prop).trim();
@@ -108,9 +191,9 @@ function createLightRecolour({ colour, log = console, maxErrors = 3, maxMissStre
         }
         info.matched += 1;
         missStreak = 0;
-        const hex = newHex(sourceRgb);
+        const nextHex = newHex(sourceRgb);
         original.set(node, { ...original.get(node), [prop]: current });
-        ours.set(node, { ...ours.get(node), [prop]: hex });
+        ours.set(node, { ...ours.get(node), [prop]: nextHex });
         if (!tracked.has(node)) {
           tracked.add(node);
           if (touched.size >= pruneAt) {
@@ -121,14 +204,15 @@ function createLightRecolour({ colour, log = console, maxErrors = 3, maxMissStre
           }
           touched.add(new WeakRef(node));
         }
-        node.style.setProperty(prop, hex);
+        node.style.setProperty(prop, nextHex);
       }
-    } catch (err) {
-      if (++info.errors >= maxErrors) backOff(`errors: ${err?.message ?? err}`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (++info.errors >= maxErrors) backOff(`errors: ${msg}`);
     }
   }
 
-  function restoreAll() {
+  function restoreAll(): void {
     pruneAt = 200;
     for (const ref of touched) {
       const node = ref.deref();
@@ -138,7 +222,9 @@ function createLightRecolour({ colour, log = console, maxErrors = 3, maxMissStre
         const saved = original.get(node);
         for (const [prop, mine] of Object.entries(ours.get(node) ?? {})) {
           // Only undo what is still ours: if Home Assistant wrote since, its value stands.
-          if (node.style.getPropertyValue(prop).trim() === mine) node.style.setProperty(prop, saved[prop]);
+          if (saved && prop in saved && node.style.getPropertyValue(prop).trim() === mine) {
+            node.style.setProperty(prop, saved[prop]);
+          }
         }
         original.delete(node);
         ours.delete(node);
@@ -147,8 +233,8 @@ function createLightRecolour({ colour, log = console, maxErrors = 3, maxMissStre
     touched.clear();
   }
 
-  function wrap(target, ctor) {
-    const proto = ctor?.prototype;
+  function wrap(target: RecolourTarget, ctor: CustomElementConstructor | undefined): void {
+    const proto = ctor?.prototype as RecolourableElement | undefined;
     if (!proto || installed.has(target.tag)) return;
     if (typeof proto.updated !== "function" || typeof proto.requestUpdate !== "function") {
       log.warn?.(`Scenic-ZHA: ${target.tag} isn't what it used to be, so its colours are left alone.`);
@@ -156,7 +242,7 @@ function createLightRecolour({ colour, log = console, maxErrors = 3, maxMissStre
     }
     const previous = Object.getOwnPropertyDescriptor(proto, "updated") ?? null;
     const inherited = proto.updated;
-    const wrapper = function (...args) {
+    const wrapper = function (this: RecolourableElement, ...args: unknown[]): unknown {
       try {
         return inherited.apply(this, args);
       } finally {
@@ -167,7 +253,7 @@ function createLightRecolour({ colour, log = console, maxErrors = 3, maxMissStre
     installed.set(target.tag, { proto, wrapper, previous });
   }
 
-  function unwrap(tag) {
+  function unwrap(tag: string): void {
     const rec = installed.get(tag);
     // Another script wrapped on top of ours: leave ours in place (it does nothing while off) and
     // keep its record, so turning back on reuses it instead of stacking a second wrapper.
@@ -178,19 +264,20 @@ function createLightRecolour({ colour, log = console, maxErrors = 3, maxMissStre
   }
 
   // Re-render the elements already on the page so they take (or drop) our colours at once.
-  function sweep() {
+  function sweep(): void {
     const tags = new Set(TARGETS.map((t) => t.tag));
-    const walk = (root, depth) => {
+    const walk = (root: Document | ShadowRoot, depth: number): void => {
       if (depth > 40) return;
       for (const el of root.querySelectorAll("*")) {
-        if (tags.has(el.localName) && typeof el.requestUpdate === "function") el.requestUpdate();
+        const recolourable = el as RecolourableElement;
+        if (tags.has(el.localName) && typeof recolourable.requestUpdate === "function") recolourable.requestUpdate();
         if (el.shadowRoot) walk(el.shadowRoot, depth + 1);
       }
     };
     try { walk(document, 0); } catch { /* best effort */ }
   }
 
-  function enable() {
+  function enable(): boolean {
     if (!window.customElements || typeof WeakRef !== "function") return false;
     Object.assign(info, { active: true, backedOff: false, reason: "", errors: 0 });
     missStreak = 0;
@@ -201,7 +288,7 @@ function createLightRecolour({ colour, log = console, maxErrors = 3, maxMissStre
       else {
         // Defined late: the dialog's slider only when a light's dialog first opens.
         pending.add(target.tag);
-        customElements.whenDefined(target.tag).then(() => {
+        void customElements.whenDefined(target.tag).then(() => {
           pending.delete(target.tag);
           if (!info.active || info.backedOff) return;
           wrap(target, customElements.get(target.tag));
@@ -213,7 +300,7 @@ function createLightRecolour({ colour, log = console, maxErrors = 3, maxMissStre
     return true;
   }
 
-  function disable() {
+  function disable(): void {
     info.active = false;
     restoreAll();
     for (const tag of [...installed.keys()]) unwrap(tag);
@@ -227,9 +314,9 @@ function createLightRecolour({ colour, log = console, maxErrors = 3, maxMissStre
 
 const OVERVIEW_LIGHTS_RE = /^\/(?:light|(?:home|lovelace)\/lights?)(?:\/|$)/;
 
-function isOverviewLightsPath(pathname, targetPath) {
+export function isOverviewLightsPath(pathname: unknown, targetPath: unknown): boolean {
   if (typeof pathname !== "string" || typeof targetPath !== "string" || !targetPath.trim()) return false;
-  const norm = (p) => p.replace(/\/+$/, "") || "/";
+  const norm = (p: string): string => p.replace(/\/+$/, "") || "/";
   const p = norm(pathname);
   const t = norm(targetPath.trim());
   if (t === "/" || p === "/" || p === t || p.startsWith(`${t}/`)) return false;
@@ -240,16 +327,16 @@ function isOverviewLightsPath(pathname, targetPath) {
  * Intercepts Home Assistant's built-in Overview Lights routes and redirects them
  * to a validated root-relative `targetPath` while preserving query parameters.
  */
-function createOverviewLightsRedirect({
+export function createOverviewLightsRedirect({
   win = window,
   loc = globalThis.location,
   hist = globalThis.history,
-  makeEvent = (type, detail) => new CustomEvent(type, { detail }),
-} = {}) {
+  makeEvent = (type: string, detail: unknown) => new CustomEvent(type, { detail }),
+}: OverviewLightsRedirectOptions = {}): OverviewLightsRedirectController {
   let active = false;
   let redirecting = false;
-  let target = null;
-  const check = () => {
+  let target: string | null = null;
+  const check = (): boolean => {
     if (!active || redirecting || !target || !loc || !isOverviewLightsPath(loc.pathname, target)) {
       return false;
     }
@@ -262,7 +349,7 @@ function createOverviewLightsRedirect({
       redirecting = false;
     }
   };
-  const enable = (targetPath) => {
+  const enable = (targetPath: string): boolean => {
     const clean = typeof targetPath === "string" ? targetPath.trim().replace(/\/+$/, "") : "";
     if (!clean || !clean.startsWith("/") || /^\/[\/\\]/.test(clean)) {
       disable();
@@ -276,7 +363,7 @@ function createOverviewLightsRedirect({
     }
     return check();
   };
-  const disable = () => {
+  const disable = (): void => {
     target = null;
     if (!active) return;
     active = false;
@@ -286,37 +373,44 @@ function createOverviewLightsRedirect({
   return { enable, disable, check, status: () => ({ active, target }) };
 }
 
-const uiState = { dashboardPath: null, redirectEnabled: false, applyRedirect: null };
+const uiState: {
+  dashboardPath: string | null;
+  redirectEnabled: boolean;
+  applyRedirect: (() => void) | null;
+} = { dashboardPath: null, redirectEnabled: false, applyRedirect: null };
 
 // Follows Configure > Home Assistant options live for every page.
-async function followUiOptions() {
+async function followUiOptions(): Promise<void> {
   const hass = await pageHass();
   if (!hass) return;
   const recolour = createLightRecolour({ colour: shownColour });
   const redirect = createOverviewLightsRedirect();
-  window.__scenicZhaRecolour = recolour; // for checking from the browser console
-  window.__scenicZhaOverviewRedirect = redirect;
+  const win = window as ScenicWindow;
+  win.__scenicZhaRecolour = recolour; // for checking from the browser console
+  win.__scenicZhaOverviewRedirect = redirect;
   let recolourOn = false;
-  const setRecolour = (want) => {
+  const setRecolour = (want: boolean): void => {
     if (want === recolourOn) return;
     recolourOn = want;
     if (want) recolour.enable();
     else recolour.disable();
   };
-  const applyRedirect = () => {
+  const applyRedirect = (): void => {
     if (uiState.redirectEnabled && uiState.dashboardPath) redirect.enable(uiState.dashboardPath);
     else redirect.disable();
   };
   uiState.applyRedirect = applyRedirect;
-  let stopWake = null;
-  const clearWake = () => {
+  let stopWake: (() => void) | null = null;
+  const clearWake = (): void => {
     stopWake?.();
     stopWake = null;
   };
-  const subscribe = (tries = 0) => {
+  const subscribe = (tries = 0): void => {
     clearWake();
-    const conn = document.querySelector("home-assistant")?.hass?.connection || hass.connection;
-    conn.subscribeMessage((msg) => {
+    const haEl = document.querySelector("home-assistant") as HomeAssistantElement | null;
+    const conn = haEl?.hass?.connection || hass.connection;
+    if (!conn) return;
+    conn.subscribeMessage<UiOptionsPayload>((msg) => {
       setRecolour(Boolean(msg.recolour_light_cards));
       uiState.redirectEnabled = Boolean(msg.redirect_overview_lights);
       uiState.dashboardPath = msg.dashboard_path || null;
@@ -335,33 +429,37 @@ async function followUiOptions() {
   subscribe();
 }
 
-
 // ---- Adding the dashboard ------------------------------------------------
 
-async function pageHass() {
+async function pageHass(): Promise<HomeAssistant | null> {
   for (let i = 0; i < 120; i++) {
-    const hass = document.querySelector("home-assistant")?.hass;
+    const haEl = document.querySelector("home-assistant") as HomeAssistantElement | null;
+    const hass = haEl?.hass;
     if (hass?.connection && hass.user) return hass;
     await new Promise((r) => setTimeout(r, 1000));
   }
   return null;
 }
 
-async function addDashboard() {
+async function addDashboard(): Promise<void> {
   const hass = await pageHass();
-  if (!hass?.user.is_admin) return;
+  if (!hass?.user?.is_admin) return;
   let setup = null;
   for (let i = 0; i < 20 && !setup; i++) {
     setup = await loadSetup(hass, false, { preload: false }).catch(() => null);
     if (!setup) await new Promise((r) => setTimeout(r, 15000));
   }
   if (!setup?.add_dashboard) return;
-  const { claimed } = await hass.callWS({ type: `${DOMAIN}/claim_dashboard` }).catch(() => ({}));
+  const { claimed } = await hass.callWS<{ claimed?: boolean }>({ type: `${DOMAIN}/claim_dashboard` })
+    .catch(() => ({ claimed: false }));
   if (!claimed) return;
   try {
-    const dashboards = await hass.callWS({ type: "lovelace/dashboards/list" });
+    const dashboards = await hass.callWS<Array<{ url_path: string }>>({ type: "lovelace/dashboards/list" });
     for (const d of dashboards) {
-      const config = await hass.callWS({ type: "lovelace/config", url_path: d.url_path }).catch(() => null);
+      const config = await hass.callWS<{ strategy?: { type?: string } } | null>({
+        type: "lovelace/config",
+        url_path: d.url_path,
+      }).catch(() => null);
       if (config?.strategy?.type === STRATEGY) return;
     }
     const taken = dashboards.some((d) => d.url_path === "lights") || hass.panels?.lights;
@@ -373,22 +471,19 @@ async function addDashboard() {
     await hass.callWS({ type: "lovelace/config/save", url_path: urlPath, config: { strategy: { type: STRATEGY } } });
     uiState.dashboardPath = `/${urlPath}`;
     uiState.applyRedirect?.();
-  } catch (err) {
+  } catch {
     hass.callWS({ type: `${DOMAIN}/claim_dashboard`, release: true }).catch(() => {});
   }
 }
 
-
-function startHaIntegration() {
-  if (!window.scenicZhaUiOptionsFollowing) {
-    window.scenicZhaUiOptionsFollowing = true;
-    followUiOptions();
+export function startHaIntegration(): void {
+  const win = window as ScenicWindow;
+  if (!win.scenicZhaUiOptionsFollowing) {
+    win.scenicZhaUiOptionsFollowing = true;
+    void followUiOptions();
   }
-  if (!window.scenicZhaAddingDashboard) {
-    window.scenicZhaAddingDashboard = true;
-    addDashboard();
+  if (!win.scenicZhaAddingDashboard) {
+    win.scenicZhaAddingDashboard = true;
+    void addDashboard();
   }
-
 }
-
-export { createLightRecolour, createOverviewLightsRedirect, isOverviewLightsPath, startHaIntegration };

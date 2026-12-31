@@ -1,4 +1,4 @@
-// Bundles frontend/src/*.js ES modules into the committed classic IIFE
+// Bundles frontend/src/*.ts ES modules into the committed classic IIFE
 // custom_components/scenic_zha/frontend/scenic-zha.js (zero build for HACS users).
 //
 // Usage:
@@ -12,14 +12,13 @@ import * as esbuild from "esbuild";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const ENTRY = path.join(ROOT, "frontend/src/index.js");
+const ENTRY = path.join(ROOT, "frontend/src/index.ts");
 const OUTFILE = path.join(ROOT, "custom_components/scenic_zha/frontend/scenic-zha.js");
 const CHECK = process.argv.includes("--check");
 
 const BANNER = [
   "// GENERATED FILE — do not edit directly.",
   "// Edit modules under frontend/src/ and run `npm run build:frontend`.",
-  '"use strict";',
 ].join("\n");
 
 const result = await esbuild.build({
@@ -31,6 +30,7 @@ const result = await esbuild.build({
   minify: false,
   charset: "utf8",
   legalComments: "inline",
+  conditions: ["production"],
   write: false,
   banner: { js: BANNER },
 });

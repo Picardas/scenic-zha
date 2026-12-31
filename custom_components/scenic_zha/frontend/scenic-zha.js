@@ -2,229 +2,587 @@
 // Edit modules under frontend/src/ and run `npm run build:frontend`.
 "use strict";
 (() => {
-  // frontend/src/constants.js
-  var DOMAIN = "scenic_zha";
-  var STRATEGY = "custom:scenic-zha";
-  var PENDING_MS = 5e3;
-  var PICK_UP_MS = 250;
-  var SHARED_RETRY_S = 5;
-  var SHARED_TRIES = 36;
-  var CARD_RETRY_S = 5;
-  var CARD_TRIES = 36;
-  var mk = (tag, props = {}, ...kids) => {
-    const node = Object.assign(document.createElement(tag), props);
-    node.append(...kids);
-    return node;
+  // node_modules/@lit/reactive-element/css-tag.js
+  /**
+   * @license
+   * Copyright 2019 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   */
+  var t = globalThis;
+  var e = t.ShadowRoot && (void 0 === t.ShadyCSS || t.ShadyCSS.nativeShadow) && "adoptedStyleSheets" in Document.prototype && "replace" in CSSStyleSheet.prototype;
+  var s = /* @__PURE__ */ Symbol();
+  var o = /* @__PURE__ */ new WeakMap();
+  var n = class {
+    constructor(t5, e5, o6) {
+      if (this._$cssResult$ = true, o6 !== s) throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");
+      this.cssText = t5, this.t = e5;
+    }
+    get styleSheet() {
+      let t5 = this.o;
+      const s4 = this.t;
+      if (e && void 0 === t5) {
+        const e5 = void 0 !== s4 && 1 === s4.length;
+        e5 && (t5 = o.get(s4)), void 0 === t5 && ((this.o = t5 = new CSSStyleSheet()).replaceSync(this.cssText), e5 && o.set(s4, t5));
+      }
+      return t5;
+    }
+    toString() {
+      return this.cssText;
+    }
   };
-  var haIcon = (icon) => {
-    const el = document.createElement("ha-icon");
-    el.setAttribute("icon", icon);
-    return el;
+  var r = (t5) => new n("string" == typeof t5 ? t5 : t5 + "", void 0, s);
+  var i = (t5, ...e5) => {
+    const o6 = 1 === t5.length ? t5[0] : e5.reduce((e6, s4, o7) => e6 + ((t6) => {
+      if (true === t6._$cssResult$) return t6.cssText;
+      if ("number" == typeof t6) return t6;
+      throw Error("Value passed to 'css' function must be a 'css' function result: " + t6 + ". Use 'unsafeCSS' to pass non-literal values, but take care to ensure page security.");
+    })(s4) + t5[o7 + 1], t5[0]);
+    return new n(o6, t5, s);
+  };
+  var S = (s4, o6) => {
+    if (e) s4.adoptedStyleSheets = o6.map((t5) => t5 instanceof CSSStyleSheet ? t5 : t5.styleSheet);
+    else for (const e5 of o6) {
+      const o7 = document.createElement("style"), n5 = t.litNonce;
+      void 0 !== n5 && o7.setAttribute("nonce", n5), o7.textContent = e5.cssText, s4.appendChild(o7);
+    }
+  };
+  var c = e ? (t5) => t5 : (t5) => t5 instanceof CSSStyleSheet ? ((t6) => {
+    let e5 = "";
+    for (const s4 of t6.cssRules) e5 += s4.cssText;
+    return r(e5);
+  })(t5) : t5;
+
+  // node_modules/@lit/reactive-element/reactive-element.js
+  /**
+   * @license
+   * Copyright 2017 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   */
+  var { is: i2, defineProperty: e2, getOwnPropertyDescriptor: h, getOwnPropertyNames: r2, getOwnPropertySymbols: o2, getPrototypeOf: n2 } = Object;
+  var a = globalThis;
+  var c2 = a.trustedTypes;
+  var l = c2 ? c2.emptyScript : "";
+  var p = a.reactiveElementPolyfillSupport;
+  var d = (t5, s4) => t5;
+  var u = { toAttribute(t5, s4) {
+    switch (s4) {
+      case Boolean:
+        t5 = t5 ? l : null;
+        break;
+      case Object:
+      case Array:
+        t5 = null == t5 ? t5 : JSON.stringify(t5);
+    }
+    return t5;
+  }, fromAttribute(t5, s4) {
+    let i7 = t5;
+    switch (s4) {
+      case Boolean:
+        i7 = null !== t5;
+        break;
+      case Number:
+        i7 = null === t5 ? null : Number(t5);
+        break;
+      case Object:
+      case Array:
+        try {
+          i7 = JSON.parse(t5);
+        } catch (t6) {
+          i7 = null;
+        }
+    }
+    return i7;
+  } };
+  var f = (t5, s4) => !i2(t5, s4);
+  var b = { attribute: true, type: String, converter: u, reflect: false, useDefault: false, hasChanged: f };
+  Symbol.metadata ??= /* @__PURE__ */ Symbol("metadata"), a.litPropertyMetadata ??= /* @__PURE__ */ new WeakMap();
+  var y = class extends HTMLElement {
+    static addInitializer(t5) {
+      this._$Ei(), (this.l ??= []).push(t5);
+    }
+    static get observedAttributes() {
+      return this.finalize(), this._$Eh && [...this._$Eh.keys()];
+    }
+    static createProperty(t5, s4 = b) {
+      if (s4.state && (s4.attribute = false), this._$Ei(), this.prototype.hasOwnProperty(t5) && ((s4 = Object.create(s4)).wrapped = true), this.elementProperties.set(t5, s4), !s4.noAccessor) {
+        const i7 = /* @__PURE__ */ Symbol(), h3 = this.getPropertyDescriptor(t5, i7, s4);
+        void 0 !== h3 && e2(this.prototype, t5, h3);
+      }
+    }
+    static getPropertyDescriptor(t5, s4, i7) {
+      const { get: e5, set: r5 } = h(this.prototype, t5) ?? { get() {
+        return this[s4];
+      }, set(t6) {
+        this[s4] = t6;
+      } };
+      return { get: e5, set(s5) {
+        const h3 = e5?.call(this);
+        r5?.call(this, s5), this.requestUpdate(t5, h3, i7);
+      }, configurable: true, enumerable: true };
+    }
+    static getPropertyOptions(t5) {
+      return this.elementProperties.get(t5) ?? b;
+    }
+    static _$Ei() {
+      if (this.hasOwnProperty(d("elementProperties"))) return;
+      const t5 = n2(this);
+      t5.finalize(), void 0 !== t5.l && (this.l = [...t5.l]), this.elementProperties = new Map(t5.elementProperties);
+    }
+    static finalize() {
+      if (this.hasOwnProperty(d("finalized"))) return;
+      if (this.finalized = true, this._$Ei(), this.hasOwnProperty(d("properties"))) {
+        const t6 = this.properties, s4 = [...r2(t6), ...o2(t6)];
+        for (const i7 of s4) this.createProperty(i7, t6[i7]);
+      }
+      const t5 = this[Symbol.metadata];
+      if (null !== t5) {
+        const s4 = litPropertyMetadata.get(t5);
+        if (void 0 !== s4) for (const [t6, i7] of s4) this.elementProperties.set(t6, i7);
+      }
+      this._$Eh = /* @__PURE__ */ new Map();
+      for (const [t6, s4] of this.elementProperties) {
+        const i7 = this._$Eu(t6, s4);
+        void 0 !== i7 && this._$Eh.set(i7, t6);
+      }
+      this.elementStyles = this.finalizeStyles(this.styles);
+    }
+    static finalizeStyles(s4) {
+      const i7 = [];
+      if (Array.isArray(s4)) {
+        const e5 = new Set(s4.flat(1 / 0).reverse());
+        for (const s5 of e5) i7.unshift(c(s5));
+      } else void 0 !== s4 && i7.push(c(s4));
+      return i7;
+    }
+    static _$Eu(t5, s4) {
+      const i7 = s4.attribute;
+      return false === i7 ? void 0 : "string" == typeof i7 ? i7 : "string" == typeof t5 ? t5.toLowerCase() : void 0;
+    }
+    constructor() {
+      super(), this._$Ep = void 0, this.isUpdatePending = false, this.hasUpdated = false, this._$Em = null, this._$Ev();
+    }
+    _$Ev() {
+      this._$ES = new Promise((t5) => this.enableUpdating = t5), this._$AL = /* @__PURE__ */ new Map(), this._$E_(), this.requestUpdate(), this.constructor.l?.forEach((t5) => t5(this));
+    }
+    addController(t5) {
+      (this._$EO ??= /* @__PURE__ */ new Set()).add(t5), void 0 !== this.renderRoot && this.isConnected && t5.hostConnected?.();
+    }
+    removeController(t5) {
+      this._$EO?.delete(t5);
+    }
+    _$E_() {
+      const t5 = /* @__PURE__ */ new Map(), s4 = this.constructor.elementProperties;
+      for (const i7 of s4.keys()) this.hasOwnProperty(i7) && (t5.set(i7, this[i7]), delete this[i7]);
+      t5.size > 0 && (this._$Ep = t5);
+    }
+    createRenderRoot() {
+      const t5 = this.shadowRoot ?? this.attachShadow(this.constructor.shadowRootOptions);
+      return S(t5, this.constructor.elementStyles), t5;
+    }
+    connectedCallback() {
+      this.renderRoot ??= this.createRenderRoot(), this.enableUpdating(true), this._$EO?.forEach((t5) => t5.hostConnected?.());
+    }
+    enableUpdating(t5) {
+    }
+    disconnectedCallback() {
+      this._$EO?.forEach((t5) => t5.hostDisconnected?.());
+    }
+    attributeChangedCallback(t5, s4, i7) {
+      this._$AK(t5, i7);
+    }
+    _$ET(t5, s4) {
+      const i7 = this.constructor.elementProperties.get(t5), e5 = this.constructor._$Eu(t5, i7);
+      if (void 0 !== e5 && true === i7.reflect) {
+        const h3 = (void 0 !== i7.converter?.toAttribute ? i7.converter : u).toAttribute(s4, i7.type);
+        this._$Em = t5, null == h3 ? this.removeAttribute(e5) : this.setAttribute(e5, h3), this._$Em = null;
+      }
+    }
+    _$AK(t5, s4) {
+      const i7 = this.constructor, e5 = i7._$Eh.get(t5);
+      if (void 0 !== e5 && this._$Em !== e5) {
+        const t6 = i7.getPropertyOptions(e5), h3 = "function" == typeof t6.converter ? { fromAttribute: t6.converter } : void 0 !== t6.converter?.fromAttribute ? t6.converter : u;
+        this._$Em = e5;
+        const r5 = h3.fromAttribute(s4, t6.type);
+        this[e5] = r5 ?? this._$Ej?.get(e5) ?? r5, this._$Em = null;
+      }
+    }
+    requestUpdate(t5, s4, i7, e5 = false, h3) {
+      if (void 0 !== t5) {
+        const r5 = this.constructor;
+        if (false === e5 && (h3 = this[t5]), i7 ??= r5.getPropertyOptions(t5), !((i7.hasChanged ?? f)(h3, s4) || i7.useDefault && i7.reflect && h3 === this._$Ej?.get(t5) && !this.hasAttribute(r5._$Eu(t5, i7)))) return;
+        this.C(t5, s4, i7);
+      }
+      false === this.isUpdatePending && (this._$ES = this._$EP());
+    }
+    C(t5, s4, { useDefault: i7, reflect: e5, wrapped: h3 }, r5) {
+      i7 && !(this._$Ej ??= /* @__PURE__ */ new Map()).has(t5) && (this._$Ej.set(t5, r5 ?? s4 ?? this[t5]), true !== h3 || void 0 !== r5) || (this._$AL.has(t5) || (this.hasUpdated || i7 || (s4 = void 0), this._$AL.set(t5, s4)), true === e5 && this._$Em !== t5 && (this._$Eq ??= /* @__PURE__ */ new Set()).add(t5));
+    }
+    async _$EP() {
+      this.isUpdatePending = true;
+      try {
+        await this._$ES;
+      } catch (t6) {
+        Promise.reject(t6);
+      }
+      const t5 = this.scheduleUpdate();
+      return null != t5 && await t5, !this.isUpdatePending;
+    }
+    scheduleUpdate() {
+      return this.performUpdate();
+    }
+    performUpdate() {
+      if (!this.isUpdatePending) return;
+      if (!this.hasUpdated) {
+        if (this.renderRoot ??= this.createRenderRoot(), this._$Ep) {
+          for (const [t7, s5] of this._$Ep) this[t7] = s5;
+          this._$Ep = void 0;
+        }
+        const t6 = this.constructor.elementProperties;
+        if (t6.size > 0) for (const [s5, i7] of t6) {
+          const { wrapped: t7 } = i7, e5 = this[s5];
+          true !== t7 || this._$AL.has(s5) || void 0 === e5 || this.C(s5, void 0, i7, e5);
+        }
+      }
+      let t5 = false;
+      const s4 = this._$AL;
+      try {
+        t5 = this.shouldUpdate(s4), t5 ? (this.willUpdate(s4), this._$EO?.forEach((t6) => t6.hostUpdate?.()), this.update(s4)) : this._$EM();
+      } catch (s5) {
+        throw t5 = false, this._$EM(), s5;
+      }
+      t5 && this._$AE(s4);
+    }
+    willUpdate(t5) {
+    }
+    _$AE(t5) {
+      this._$EO?.forEach((t6) => t6.hostUpdated?.()), this.hasUpdated || (this.hasUpdated = true, this.firstUpdated(t5)), this.updated(t5);
+    }
+    _$EM() {
+      this._$AL = /* @__PURE__ */ new Map(), this.isUpdatePending = false;
+    }
+    get updateComplete() {
+      return this.getUpdateComplete();
+    }
+    getUpdateComplete() {
+      return this._$ES;
+    }
+    shouldUpdate(t5) {
+      return true;
+    }
+    update(t5) {
+      this._$Eq &&= this._$Eq.forEach((t6) => this._$ET(t6, this[t6])), this._$EM();
+    }
+    updated(t5) {
+    }
+    firstUpdated(t5) {
+    }
+  };
+  y.elementStyles = [], y.shadowRootOptions = { mode: "open" }, y[d("elementProperties")] = /* @__PURE__ */ new Map(), y[d("finalized")] = /* @__PURE__ */ new Map(), p?.({ ReactiveElement: y }), (a.reactiveElementVersions ??= []).push("2.1.2");
+
+  // node_modules/lit-html/lit-html.js
+  /**
+   * @license
+   * Copyright 2017 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   */
+  var t2 = globalThis;
+  var i3 = (t5) => t5;
+  var s2 = t2.trustedTypes;
+  var e3 = s2 ? s2.createPolicy("lit-html", { createHTML: (t5) => t5 }) : void 0;
+  var h2 = "$lit$";
+  var o3 = `lit$${Math.random().toFixed(9).slice(2)}$`;
+  var n3 = "?" + o3;
+  var r3 = `<${n3}>`;
+  var l2 = document;
+  var c3 = () => l2.createComment("");
+  var a2 = (t5) => null === t5 || "object" != typeof t5 && "function" != typeof t5;
+  var u2 = Array.isArray;
+  var d2 = (t5) => u2(t5) || "function" == typeof t5?.[Symbol.iterator];
+  var f2 = "[ 	\n\f\r]";
+  var v = /<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g;
+  var _ = /-->/g;
+  var m = />/g;
+  var p2 = RegExp(`>|${f2}(?:([^\\s"'>=/]+)(${f2}*=${f2}*(?:[^ 	
+\f\r"'\`<>=]|("|')|))|$)`, "g");
+  var g = /'/g;
+  var $ = /"/g;
+  var y2 = /^(?:script|style|textarea|title)$/i;
+  var x = (t5) => (i7, ...s4) => ({ _$litType$: t5, strings: i7, values: s4 });
+  var b2 = x(1);
+  var w = x(2);
+  var T = x(3);
+  var E = /* @__PURE__ */ Symbol.for("lit-noChange");
+  var A = /* @__PURE__ */ Symbol.for("lit-nothing");
+  var C = /* @__PURE__ */ new WeakMap();
+  var P = l2.createTreeWalker(l2, 129);
+  function V(t5, i7) {
+    if (!u2(t5) || !t5.hasOwnProperty("raw")) throw Error("invalid template strings array");
+    return void 0 !== e3 ? e3.createHTML(i7) : i7;
+  }
+  var N = (t5, i7) => {
+    const s4 = t5.length - 1, e5 = [];
+    let n5, l4 = 2 === i7 ? "<svg>" : 3 === i7 ? "<math>" : "", c4 = v;
+    for (let i8 = 0; i8 < s4; i8++) {
+      const s5 = t5[i8];
+      let a3, u3, d3 = -1, f3 = 0;
+      for (; f3 < s5.length && (c4.lastIndex = f3, u3 = c4.exec(s5), null !== u3); ) f3 = c4.lastIndex, c4 === v ? "!--" === u3[1] ? c4 = _ : void 0 !== u3[1] ? c4 = m : void 0 !== u3[2] ? (y2.test(u3[2]) && (n5 = RegExp("</" + u3[2], "g")), c4 = p2) : void 0 !== u3[3] && (c4 = p2) : c4 === p2 ? ">" === u3[0] ? (c4 = n5 ?? v, d3 = -1) : void 0 === u3[1] ? d3 = -2 : (d3 = c4.lastIndex - u3[2].length, a3 = u3[1], c4 = void 0 === u3[3] ? p2 : '"' === u3[3] ? $ : g) : c4 === $ || c4 === g ? c4 = p2 : c4 === _ || c4 === m ? c4 = v : (c4 = p2, n5 = void 0);
+      const x2 = c4 === p2 && t5[i8 + 1].startsWith("/>") ? " " : "";
+      l4 += c4 === v ? s5 + r3 : d3 >= 0 ? (e5.push(a3), s5.slice(0, d3) + h2 + s5.slice(d3) + o3 + x2) : s5 + o3 + (-2 === d3 ? i8 : x2);
+    }
+    return [V(t5, l4 + (t5[s4] || "<?>") + (2 === i7 ? "</svg>" : 3 === i7 ? "</math>" : "")), e5];
+  };
+  var S2 = class _S {
+    constructor({ strings: t5, _$litType$: i7 }, e5) {
+      let r5;
+      this.parts = [];
+      let l4 = 0, a3 = 0;
+      const u3 = t5.length - 1, d3 = this.parts, [f3, v2] = N(t5, i7);
+      if (this.el = _S.createElement(f3, e5), P.currentNode = this.el.content, 2 === i7 || 3 === i7) {
+        const t6 = this.el.content.firstChild;
+        t6.replaceWith(...t6.childNodes);
+      }
+      for (; null !== (r5 = P.nextNode()) && d3.length < u3; ) {
+        if (1 === r5.nodeType) {
+          if (r5.hasAttributes()) for (const t6 of r5.getAttributeNames()) if (t6.endsWith(h2)) {
+            const i8 = v2[a3++], s4 = r5.getAttribute(t6).split(o3), e6 = /([.?@])?(.*)/.exec(i8);
+            d3.push({ type: 1, index: l4, name: e6[2], strings: s4, ctor: "." === e6[1] ? I : "?" === e6[1] ? L : "@" === e6[1] ? z : H }), r5.removeAttribute(t6);
+          } else t6.startsWith(o3) && (d3.push({ type: 6, index: l4 }), r5.removeAttribute(t6));
+          if (y2.test(r5.tagName)) {
+            const t6 = r5.textContent.split(o3), i8 = t6.length - 1;
+            if (i8 > 0) {
+              r5.textContent = s2 ? s2.emptyScript : "";
+              for (let s4 = 0; s4 < i8; s4++) r5.append(t6[s4], c3()), P.nextNode(), d3.push({ type: 2, index: ++l4 });
+              r5.append(t6[i8], c3());
+            }
+          }
+        } else if (8 === r5.nodeType) if (r5.data === n3) d3.push({ type: 2, index: l4 });
+        else {
+          let t6 = -1;
+          for (; -1 !== (t6 = r5.data.indexOf(o3, t6 + 1)); ) d3.push({ type: 7, index: l4 }), t6 += o3.length - 1;
+        }
+        l4++;
+      }
+    }
+    static createElement(t5, i7) {
+      const s4 = l2.createElement("template");
+      return s4.innerHTML = t5, s4;
+    }
+  };
+  function M(t5, i7, s4 = t5, e5) {
+    if (i7 === E) return i7;
+    let h3 = void 0 !== e5 ? s4._$Co?.[e5] : s4._$Cl;
+    const o6 = a2(i7) ? void 0 : i7._$litDirective$;
+    return h3?.constructor !== o6 && (h3?._$AO?.(false), void 0 === o6 ? h3 = void 0 : (h3 = new o6(t5), h3._$AT(t5, s4, e5)), void 0 !== e5 ? (s4._$Co ??= [])[e5] = h3 : s4._$Cl = h3), void 0 !== h3 && (i7 = M(t5, h3._$AS(t5, i7.values), h3, e5)), i7;
+  }
+  var R = class {
+    constructor(t5, i7) {
+      this._$AV = [], this._$AN = void 0, this._$AD = t5, this._$AM = i7;
+    }
+    get parentNode() {
+      return this._$AM.parentNode;
+    }
+    get _$AU() {
+      return this._$AM._$AU;
+    }
+    u(t5) {
+      const { el: { content: i7 }, parts: s4 } = this._$AD, e5 = (t5?.creationScope ?? l2).importNode(i7, true);
+      P.currentNode = e5;
+      let h3 = P.nextNode(), o6 = 0, n5 = 0, r5 = s4[0];
+      for (; void 0 !== r5; ) {
+        if (o6 === r5.index) {
+          let i8;
+          2 === r5.type ? i8 = new k(h3, h3.nextSibling, this, t5) : 1 === r5.type ? i8 = new r5.ctor(h3, r5.name, r5.strings, this, t5) : 6 === r5.type && (i8 = new Z(h3, this, t5)), this._$AV.push(i8), r5 = s4[++n5];
+        }
+        o6 !== r5?.index && (h3 = P.nextNode(), o6++);
+      }
+      return P.currentNode = l2, e5;
+    }
+    p(t5) {
+      let i7 = 0;
+      for (const s4 of this._$AV) void 0 !== s4 && (void 0 !== s4.strings ? (s4._$AI(t5, s4, i7), i7 += s4.strings.length - 2) : s4._$AI(t5[i7])), i7++;
+    }
+  };
+  var k = class _k {
+    get _$AU() {
+      return this._$AM?._$AU ?? this._$Cv;
+    }
+    constructor(t5, i7, s4, e5) {
+      this.type = 2, this._$AH = A, this._$AN = void 0, this._$AA = t5, this._$AB = i7, this._$AM = s4, this.options = e5, this._$Cv = e5?.isConnected ?? true;
+    }
+    get parentNode() {
+      let t5 = this._$AA.parentNode;
+      const i7 = this._$AM;
+      return void 0 !== i7 && 11 === t5?.nodeType && (t5 = i7.parentNode), t5;
+    }
+    get startNode() {
+      return this._$AA;
+    }
+    get endNode() {
+      return this._$AB;
+    }
+    _$AI(t5, i7 = this) {
+      t5 = M(this, t5, i7), a2(t5) ? t5 === A || null == t5 || "" === t5 ? (this._$AH !== A && this._$AR(), this._$AH = A) : t5 !== this._$AH && t5 !== E && this._(t5) : void 0 !== t5._$litType$ ? this.$(t5) : void 0 !== t5.nodeType ? this.T(t5) : d2(t5) ? this.k(t5) : this._(t5);
+    }
+    O(t5) {
+      return this._$AA.parentNode.insertBefore(t5, this._$AB);
+    }
+    T(t5) {
+      this._$AH !== t5 && (this._$AR(), this._$AH = this.O(t5));
+    }
+    _(t5) {
+      this._$AH !== A && a2(this._$AH) ? this._$AA.nextSibling.data = t5 : this.T(l2.createTextNode(t5)), this._$AH = t5;
+    }
+    $(t5) {
+      const { values: i7, _$litType$: s4 } = t5, e5 = "number" == typeof s4 ? this._$AC(t5) : (void 0 === s4.el && (s4.el = S2.createElement(V(s4.h, s4.h[0]), this.options)), s4);
+      if (this._$AH?._$AD === e5) this._$AH.p(i7);
+      else {
+        const t6 = new R(e5, this), s5 = t6.u(this.options);
+        t6.p(i7), this.T(s5), this._$AH = t6;
+      }
+    }
+    _$AC(t5) {
+      let i7 = C.get(t5.strings);
+      return void 0 === i7 && C.set(t5.strings, i7 = new S2(t5)), i7;
+    }
+    k(t5) {
+      u2(this._$AH) || (this._$AH = [], this._$AR());
+      const i7 = this._$AH;
+      let s4, e5 = 0;
+      for (const h3 of t5) e5 === i7.length ? i7.push(s4 = new _k(this.O(c3()), this.O(c3()), this, this.options)) : s4 = i7[e5], s4._$AI(h3), e5++;
+      e5 < i7.length && (this._$AR(s4 && s4._$AB.nextSibling, e5), i7.length = e5);
+    }
+    _$AR(t5 = this._$AA.nextSibling, s4) {
+      for (this._$AP?.(false, true, s4); t5 !== this._$AB; ) {
+        const s5 = i3(t5).nextSibling;
+        i3(t5).remove(), t5 = s5;
+      }
+    }
+    setConnected(t5) {
+      void 0 === this._$AM && (this._$Cv = t5, this._$AP?.(t5));
+    }
+  };
+  var H = class {
+    get tagName() {
+      return this.element.tagName;
+    }
+    get _$AU() {
+      return this._$AM._$AU;
+    }
+    constructor(t5, i7, s4, e5, h3) {
+      this.type = 1, this._$AH = A, this._$AN = void 0, this.element = t5, this.name = i7, this._$AM = e5, this.options = h3, s4.length > 2 || "" !== s4[0] || "" !== s4[1] ? (this._$AH = Array(s4.length - 1).fill(new String()), this.strings = s4) : this._$AH = A;
+    }
+    _$AI(t5, i7 = this, s4, e5) {
+      const h3 = this.strings;
+      let o6 = false;
+      if (void 0 === h3) t5 = M(this, t5, i7, 0), o6 = !a2(t5) || t5 !== this._$AH && t5 !== E, o6 && (this._$AH = t5);
+      else {
+        const e6 = t5;
+        let n5, r5;
+        for (t5 = h3[0], n5 = 0; n5 < h3.length - 1; n5++) r5 = M(this, e6[s4 + n5], i7, n5), r5 === E && (r5 = this._$AH[n5]), o6 ||= !a2(r5) || r5 !== this._$AH[n5], r5 === A ? t5 = A : t5 !== A && (t5 += (r5 ?? "") + h3[n5 + 1]), this._$AH[n5] = r5;
+      }
+      o6 && !e5 && this.j(t5);
+    }
+    j(t5) {
+      t5 === A ? this.element.removeAttribute(this.name) : this.element.setAttribute(this.name, t5 ?? "");
+    }
+  };
+  var I = class extends H {
+    constructor() {
+      super(...arguments), this.type = 3;
+    }
+    j(t5) {
+      this.element[this.name] = t5 === A ? void 0 : t5;
+    }
+  };
+  var L = class extends H {
+    constructor() {
+      super(...arguments), this.type = 4;
+    }
+    j(t5) {
+      this.element.toggleAttribute(this.name, !!t5 && t5 !== A);
+    }
+  };
+  var z = class extends H {
+    constructor(t5, i7, s4, e5, h3) {
+      super(t5, i7, s4, e5, h3), this.type = 5;
+    }
+    _$AI(t5, i7 = this) {
+      if ((t5 = M(this, t5, i7, 0) ?? A) === E) return;
+      const s4 = this._$AH, e5 = t5 === A && s4 !== A || t5.capture !== s4.capture || t5.once !== s4.once || t5.passive !== s4.passive, h3 = t5 !== A && (s4 === A || e5);
+      e5 && this.element.removeEventListener(this.name, this, s4), h3 && this.element.addEventListener(this.name, this, t5), this._$AH = t5;
+    }
+    handleEvent(t5) {
+      "function" == typeof this._$AH ? this._$AH.call(this.options?.host ?? this.element, t5) : this._$AH.handleEvent(t5);
+    }
+  };
+  var Z = class {
+    constructor(t5, i7, s4) {
+      this.element = t5, this.type = 6, this._$AN = void 0, this._$AM = i7, this.options = s4;
+    }
+    get _$AU() {
+      return this._$AM._$AU;
+    }
+    _$AI(t5) {
+      M(this, t5);
+    }
+  };
+  var j = { M: h2, P: o3, A: n3, C: 1, L: N, R, D: d2, V: M, I: k, H, N: L, U: z, B: I, F: Z };
+  var B = t2.litHtmlPolyfillSupport;
+  B?.(S2, k), (t2.litHtmlVersions ??= []).push("3.3.3");
+  var D = (t5, i7, s4) => {
+    const e5 = s4?.renderBefore ?? i7;
+    let h3 = e5._$litPart$;
+    if (void 0 === h3) {
+      const t6 = s4?.renderBefore ?? null;
+      e5._$litPart$ = h3 = new k(i7.insertBefore(c3(), t6), t6, void 0, s4 ?? {});
+    }
+    return h3._$AI(t5), h3;
   };
 
-  // frontend/src/colors.js
+  // node_modules/lit-element/lit-element.js
+  /**
+   * @license
+   * Copyright 2017 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   */
+  var s3 = globalThis;
+  var i4 = class extends y {
+    constructor() {
+      super(...arguments), this.renderOptions = { host: this }, this._$Do = void 0;
+    }
+    createRenderRoot() {
+      const t5 = super.createRenderRoot();
+      return this.renderOptions.renderBefore ??= t5.firstChild, t5;
+    }
+    update(t5) {
+      const r5 = this.render();
+      this.hasUpdated || (this.renderOptions.isConnected = this.isConnected), super.update(t5), this._$Do = D(r5, this.renderRoot, this.renderOptions);
+    }
+    connectedCallback() {
+      super.connectedCallback(), this._$Do?.setConnected(true);
+    }
+    disconnectedCallback() {
+      super.disconnectedCallback(), this._$Do?.setConnected(false);
+    }
+    render() {
+      return E;
+    }
+  };
+  i4._$litElement$ = true, i4["finalized"] = true, s3.litElementHydrateSupport?.({ LitElement: i4 });
+  var o4 = s3.litElementPolyfillSupport;
+  o4?.({ LitElement: i4 });
+  (s3.litElementVersions ??= []).push("4.2.2");
+
+  // node_modules/lit-html/is-server.js
+  /**
+   * @license
+   * Copyright 2022 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   */
+
+  // frontend/src/colors.ts
   var AMBER = [255, 193, 7];
-  function cleanRgb(c) {
-    if (!Array.isArray(c) || c.length < 3) return null;
-    const out = [0, 1, 2].map((i) => Number(c[i]));
-    return out.every(Number.isFinite) ? out.map((n) => Math.max(0, Math.min(255, Math.round(n)))) : null;
-  }
-  function rgbToHsv(rgb) {
-    const [r, g, b] = rgb;
-    const v = Math.max(r, g, b);
-    const c = v - Math.min(r, g, b);
-    const sector = c && (v === r ? (g - b) / c : v === g ? 2 + (b - r) / c : 4 + (r - g) / c);
-    return [60 * (sector < 0 ? sector + 6 : sector), v && c / v, v];
-  }
-  function hsvToRgb(h, s, v) {
-    const hue = (h % 360 + 360) % 360;
-    const channel = (n) => {
-      const k = (n + hue / 60) % 6;
-      return Math.round(v - v * s * Math.max(Math.min(k, 4 - k, 1), 0));
-    };
-    return [channel(5), channel(3), channel(1)];
-  }
-  function shownColour(rgb) {
-    if (!Array.isArray(rgb)) return AMBER;
-    const [h, rawS, rawV] = rgbToHsv(rgb);
-    if (rawS < 0.1) {
-      const t = Math.max(0, Math.min(1, (rgb[0] - rgb[2]) / 255 / 0.12));
-      return t < 0.35 ? hsvToRgb(205, 0.2 + 0.2 * (0.35 - t) / 0.35, 242) : hsvToRgb(46, 0.18 + 0.3 * t, 245);
-    }
-    let s = rawS;
-    let v = rawV;
-    if (s < 0.4) s = 0.4 + (s - 0.1) * 0.35;
-    else {
-      s = Math.min(1, Math.pow(s, 1.35) + 0.04);
-      v = Math.round(v * (0.95 + 0.05 * (1 - s)));
-    }
-    return hsvToRgb((h + 360) % 360, s, v);
-  }
-  function shiftHue(rgb, deg) {
-    const base = shownColour(rgb);
-    const [h, s, v] = rgbToHsv(base);
-    return hsvToRgb(h + deg, s > 0.08 ? Math.max(s, 0.25) : s, v);
-  }
-  function rawShiftHue(rgb, deg) {
-    const [h, s, v] = rgbToHsv(rgb);
-    return hsvToRgb(h + deg, s, v);
-  }
-  function coloursDiffer(a, b) {
-    const [ha, sa] = rgbToHsv(a);
-    const [hb, sb] = rgbToHsv(b);
-    const dh = Math.min(Math.abs(ha - hb), 360 - Math.abs(ha - hb));
-    return sa >= 0.15 && sb >= 0.15 && dh >= 24 || Math.abs(sa - sb) >= 0.35;
-  }
-  function paletteColoursDiffer(a, b) {
-    return Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2])) > 18;
-  }
-  function distinctShownColours(rgbs, max = 4, differ = coloursDiffer) {
-    const out = [];
-    for (const raw of rgbs || []) {
-      const rgb = cleanRgb(raw);
-      if (!rgb) continue;
-      const shown = shownColour(rgb);
-      if (out.every((prev) => differ(shown, prev))) {
-        out.push(shown);
-        if (out.length >= max) break;
-      }
-    }
-    return out;
-  }
-  function effectBarGradient(key, preset, chipRgb, rawWhite = false, isCustom = false) {
-    if (key === "prism" && !isCustom) {
-      return Number(preset) === 2 ? [[255, 148, 204], [255, 210, 134], [132, 232, 204], [142, 148, 255]] : [[116, 86, 255], [255, 78, 176], [255, 192, 74], [52, 220, 214]];
-    }
-    const shift = rawWhite ? rawShiftHue : shiftHue;
-    if (key === "opal") {
-      return [shift(chipRgb, -36), chipRgb, shift(chipRgb, 48)];
-    }
-    return [shift(chipRgb, -18), chipRgb, shift(chipRgb, 24)];
-  }
-  function rawEffectChip(scene) {
-    const rgbs = Array.isArray(scene?.rgb_colors) ? scene.rgb_colors.map(cleanRgb).filter(Boolean) : [];
-    if (rgbs.length) return rgbs[0];
-    const ct = colorTempFromScene(scene);
-    if (ct) return kelvinToRgb(ct.kelvin);
-    return AMBER;
-  }
-  function isWhiteEffectChip(chip, scene) {
-    if (scene?.color_temperature) return true;
-    const [, s] = rgbToHsv(chip);
-    return s < 0.15;
-  }
-  var PRISM_DEFAULT_XY = [0.2116, 0.0759];
-  function isPrismCustomized(scene) {
-    if (scene?.customized) return true;
-    if (Number(scene?.preset || 1) === 1) {
-      if (scene?.color_temperature) return true;
-      const xy = scene?.xy_colors?.[0];
-      if (Array.isArray(xy) && xy.length === 2) {
-        return Math.abs(xy[0] - PRISM_DEFAULT_XY[0]) > 2e-3 || Math.abs(xy[1] - PRISM_DEFAULT_XY[1]) > 2e-3;
-      }
-    }
-    return false;
-  }
-  function effectStops(scene) {
-    const raw = rawEffectChip(scene);
-    const white = isWhiteEffectChip(raw, scene);
-    const chip = white ? raw : shownColour(raw);
-    const base = scene?.base || scene?.key || "";
-    const preset = Number(scene?.preset) || 1;
-    const isCustom = scene?.source === "custom" || base === "prism" && isPrismCustomized(scene);
-    return { chip, white, stops: effectBarGradient(base, preset, chip, white, isCustom) };
-  }
-  function liveLightStates(entityState, onMembers) {
-    if (onMembers.length) return onMembers;
-    return entityState?.state === "on" ? [entityState] : [];
-  }
-  function barColourState(scene, entityState, onMembers) {
-    if (scene?.kind === "effect") {
-      const { chip, stops } = effectStops(scene);
-      return { rgb: chip, gradient: stops };
-    }
-    if (scene?.kind === "smart" || scene?.kind === "palette") {
-      const slotKey = scene.kind === "smart" ? scene.slot_key : null;
-      const isCapturedSlot = typeof slotKey === "string" && slotKey.startsWith("captured:");
-      const raw = scene.rgb_colors;
-      const validRaw = Array.isArray(raw) ? raw.map(cleanRgb).filter(Boolean) : [];
-      const stops = distinctShownColours(validRaw, 4, isCapturedSlot ? coloursDiffer : paletteColoursDiffer);
-      if (stops.length >= 2) return { rgb: stops[0], gradient: stops };
-      if (!isCapturedSlot && validRaw.length >= 2 && stops.length) return { rgb: stops[0], gradient: [] };
-    } else if (scene?.kind === "saved") {
-      const stops = distinctShownColours(scene.rgb_colors);
-      if (stops.length >= 2) return { rgb: stops[0], gradient: stops };
-    }
-    const live = liveLightStates(entityState, onMembers);
-    const rgb = lightsColour(live);
-    const gradient = live.length >= 2 ? distinctShownColours(live.map(stateRgb)) : [];
-    return { rgb, gradient };
-  }
-  var average = (rgbs) => [0, 1, 2].map((i) => rgbs.reduce((sum, c) => sum + c[i], 0) / rgbs.length);
-  var hex = (rgb) => `#${rgb.map((c) => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, "0")).join("")}`;
-  var rgbOf = (value) => [1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16));
-  function lightsColour(states) {
-    const rgbs = states.map(stateRgb).filter(Array.isArray);
-    return shownColour(rgbs.length ? average(rgbs) : null);
-  }
-  var rgbLuminance = (rgb) => rgb.reduce((sum, c, i) => sum + [0.2126, 0.7152, 0.0722][i] * (c / 255) ** 2.2, 0);
-  var inkFor = (rgb) => rgbLuminance(rgb) < 0.18 ? "#fff" : "rgba(0, 0, 0, 0.87)";
-  function gradientStops(colours, alpha, upTo = 100) {
-    const last = colours.length - 1;
-    return colours.map((c, i) => `rgba(${c}, ${alpha(i / last).toFixed(2)}) ${Math.round(i / last * upTo)}%`).join(", ");
-  }
-  var SPREAD = 1.5;
-  var toLin = (c) => {
-    c /= 255;
-    return c > 0.04045 ? ((c + 0.055) / 1.055) ** 2.4 : c / 12.92;
-  };
-  var fromLin = (c) => Math.round(255 * Math.max(0, Math.min(1, c <= 31308e-7 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055)));
-  function rgbToOklab([r, g, b]) {
-    r = toLin(r);
-    g = toLin(g);
-    b = toLin(b);
-    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-    return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
-  }
-  function oklabToRgb([L, a, b]) {
-    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
-    const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
-    const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
-    return [fromLin(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s), fromLin(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s), fromLin(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s)];
-  }
-  function sceneContrast(colours, bri) {
-    const labs = colours.map(rgbToOklab);
-    const mean = [0, 1, 2].map((i) => labs.reduce((sum, x) => sum + x[i], 0) / labs.length);
-    const k = labs.length > 1 ? SPREAD : 1;
-    const light = Number.isFinite(bri) ? 0.9 + 0.1 * Math.min(100, Math.max(0, bri)) / 80 : 1;
-    return labs.map(([L, a, b]) => oklabToRgb([L * light, mean[1] + (a - mean[1]) * k, mean[2] + (b - mean[2]) * k]));
-  }
-  var sceneBri = (scene) => {
-    const list = Array.isArray(scene?.brightness) ? scene.brightness.filter(Number.isFinite) : [];
-    return list.length ? list.reduce((a, b) => a + b, 0) / list.length : null;
-  };
-  function sceneLook(rgbs, { raw = false, bri = null } = {}) {
-    const valid = Array.isArray(rgbs) ? rgbs.map(cleanRgb).filter(Boolean) : [];
-    const colours = raw ? valid.length ? valid : [AMBER] : rgbs?.length ? rgbs.map((c) => shownColour(cleanRgb(c))) : [AMBER];
-    const shown = raw ? colours : sceneContrast(colours, bri);
-    colours.splice(0, colours.length, ...shown);
-    if (colours.length === 1) colours.push(colours[0]);
-    const lower = colours.slice(Math.floor(colours.length / 2));
-    return {
-      "--tint": `linear-gradient(115deg, ${gradientStops(colours, (f) => 0.32 - 0.28 * f, 85)})`,
-      "--wash": `linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 45%, rgba(0, 0, 0, 0.1)), linear-gradient(135deg, ${gradientStops(colours, (f) => 0.94 - 0.08 * f, 100)})`,
-      "--c0": `rgb(${colours.reduce((a, c) => rgbToHsv(c)[1] > rgbToHsv(a)[1] ? c : a)})`,
-      "--swatch": `radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.55), transparent 60%),
-      conic-gradient(from 200deg, ${[...colours, colours[0]].map((c) => `rgb(${c})`).join(", ")})`,
-      "--ink": inkFor(average(lower))
-    };
-  }
-  function sceneColours(scene) {
-    if (scene.kind === "effect") return effectStops(scene).stops;
-    return scene.rgb_colors;
-  }
+  var DEFAULT_WARM_MIREDS = 370;
   var CT_MIN_KELVIN = 2e3;
   var CT_MAX_KELVIN = 6500;
   var CT_HARD_MIN_KELVIN = 1e3;
@@ -241,69 +599,337 @@
     [1600, 0.5732, 0.3993],
     [1667, 0.564638, 0.402887]
   ];
+  function cleanRgb(c4) {
+    if (!Array.isArray(c4) || c4.length < 3) return null;
+    const out = [0, 1, 2].map((i7) => Number(c4[i7]));
+    return out.every(Number.isFinite) ? out.map((n5) => Math.max(0, Math.min(255, Math.round(n5)))) : null;
+  }
+  function rgbToHsv(rgb) {
+    const [r5, g2, b3] = rgb;
+    const v2 = Math.max(r5, g2, b3);
+    const c4 = v2 - Math.min(r5, g2, b3);
+    const sector = c4 && (v2 === r5 ? (g2 - b3) / c4 : v2 === g2 ? 2 + (b3 - r5) / c4 : 4 + (r5 - g2) / c4);
+    return [60 * (sector < 0 ? sector + 6 : sector), v2 && c4 / v2, v2];
+  }
+  function hsvToRgb(h3, s4, v2) {
+    const hue = (h3 % 360 + 360) % 360;
+    const channel = (n5) => {
+      const k2 = (n5 + hue / 60) % 6;
+      return Math.round(v2 - v2 * s4 * Math.max(Math.min(k2, 4 - k2, 1), 0));
+    };
+    return [channel(5), channel(3), channel(1)];
+  }
+  function shownColour(rgb) {
+    const clean = cleanRgb(rgb);
+    if (!clean) return AMBER;
+    const [h3, rawS, rawV] = rgbToHsv(clean);
+    if (rawS < 0.1) {
+      const t5 = Math.max(0, Math.min(1, (clean[0] - clean[2]) / 255 / 0.12));
+      return t5 < 0.35 ? hsvToRgb(205, 0.2 + 0.2 * (0.35 - t5) / 0.35, 242) : hsvToRgb(46, 0.18 + 0.3 * t5, 245);
+    }
+    let s4 = rawS;
+    let v2 = rawV;
+    if (s4 < 0.4) s4 = 0.4 + (s4 - 0.1) * 0.35;
+    else {
+      s4 = Math.min(1, Math.pow(s4, 1.35) + 0.04);
+      v2 = Math.round(v2 * (0.95 + 0.05 * (1 - s4)));
+    }
+    return hsvToRgb((h3 + 360) % 360, s4, v2);
+  }
+  function shiftHue(rgb, deg) {
+    const base = shownColour(rgb);
+    const [h3, s4, v2] = rgbToHsv(base);
+    return hsvToRgb(h3 + deg, s4 > 0.08 ? Math.max(s4, 0.25) : s4, v2);
+  }
+  function rawShiftHue(rgb, deg) {
+    const [h3, s4, v2] = rgbToHsv(rgb);
+    return hsvToRgb(h3 + deg, s4, v2);
+  }
+  function coloursDiffer(a3, b3) {
+    const [ha, sa] = rgbToHsv(a3);
+    const [hb, sb] = rgbToHsv(b3);
+    const dh = Math.min(Math.abs(ha - hb), 360 - Math.abs(ha - hb));
+    return sa >= 0.15 && sb >= 0.15 && dh >= 24 || Math.abs(sa - sb) >= 0.35;
+  }
+  function paletteColoursDiffer(a3, b3) {
+    return Math.max(Math.abs(a3[0] - b3[0]), Math.abs(a3[1] - b3[1]), Math.abs(a3[2] - b3[2])) > 18;
+  }
+  function distinctShownColours(rgbs, max = 4, differ = coloursDiffer) {
+    const out = [];
+    for (const raw of rgbs || []) {
+      const rgb = cleanRgb(raw);
+      if (!rgb) continue;
+      const shown = shownColour(rgb);
+      if (out.every((prev) => differ(shown, prev))) {
+        out.push(shown);
+        if (out.length >= max) break;
+      }
+    }
+    return out;
+  }
+  function miredsToRgb(mireds) {
+    const valid = Number.isFinite(mireds) && mireds > 0 ? mireds : DEFAULT_WARM_MIREDS;
+    return kelvinToRgb(1e6 / valid);
+  }
+  function swatchRgbColors(swatch) {
+    if (Array.isArray(swatch?.xy_colors) && swatch.xy_colors.length) {
+      const rgbs = swatch.xy_colors.map((xy) => xyToRgb(xy)).filter((c4) => c4 !== null);
+      if (rgbs.length) return rgbs;
+    }
+    const rawCt = swatch?.color_temperature;
+    if (rawCt && typeof rawCt === "object") {
+      const k2 = Number(rawCt.kelvin);
+      if (Number.isFinite(k2) && k2 > 0) return [kelvinToRgb(k2)];
+    }
+    return [miredsToRgb(DEFAULT_WARM_MIREDS)];
+  }
+  function sceneRgbColors(scene) {
+    if (!scene) return [miredsToRgb(DEFAULT_WARM_MIREDS)];
+    if (scene.kind === "smart") {
+      return scene.slot_swatch ? swatchRgbColors(scene.slot_swatch) : [miredsToRgb(DEFAULT_WARM_MIREDS)];
+    }
+    if (scene.kind === "saved") {
+      const lamps = Array.isArray(scene.lamps) ? scene.lamps : [];
+      if (!lamps.length) return [miredsToRgb(DEFAULT_WARM_MIREDS)];
+      return lamps.map((lamp) => {
+        if (lamp.xy != null) {
+          const rgb = xyToRgb(lamp.xy);
+          if (rgb) return rgb;
+        }
+        if (lamp.mireds != null) return miredsToRgb(lamp.mireds);
+        return miredsToRgb(DEFAULT_WARM_MIREDS);
+      });
+    }
+    return swatchRgbColors(scene);
+  }
+  function sceneBrightness(scene) {
+    if (!scene) return [100];
+    if (scene.kind === "smart") {
+      return scene.slot_swatch?.brightness?.length ? [...scene.slot_swatch.brightness] : [100];
+    }
+    if (scene.kind === "saved") {
+      return scene.lamps?.length ? scene.lamps.map((l4) => l4.brightness) : [1];
+    }
+    return scene.brightness?.length ? [...scene.brightness] : [100];
+  }
+  function isDynamicScene(scene) {
+    return scene.kind === "palette" && (scene.xy_colors?.length ?? 0) >= 2;
+  }
+  function effectBarGradient(key, preset, chipRgb, rawWhite = false, isCustom = false) {
+    if (key === "prism" && !isCustom) {
+      return Number(preset) === 2 ? [[255, 148, 204], [255, 210, 134], [132, 232, 204], [142, 148, 255]] : [[116, 86, 255], [255, 78, 176], [255, 192, 74], [52, 220, 214]];
+    }
+    const shift = rawWhite ? rawShiftHue : shiftHue;
+    if (key === "opal") {
+      return [shift(chipRgb, -36), chipRgb, shift(chipRgb, 48)];
+    }
+    return [shift(chipRgb, -18), chipRgb, shift(chipRgb, 24)];
+  }
+  function rawEffectChip(scene) {
+    const rgbs = sceneRgbColors(scene).map(cleanRgb).filter((c4) => c4 !== null);
+    if (rgbs.length) return rgbs[0];
+    const ct = colorTempFromScene(scene);
+    if (ct) return kelvinToRgb(ct.kelvin);
+    return AMBER;
+  }
+  function isWhiteEffectChip(chip, scene) {
+    if ("color_temperature" in scene && scene.color_temperature) return true;
+    const [, s4] = rgbToHsv(chip);
+    return s4 < 0.15;
+  }
+  var PRISM_DEFAULT_XY = [0.2116, 0.0759];
+  function isPrismCustomized(scene) {
+    if (scene?.customized) return true;
+    const fx = scene.kind === "effect" ? scene : null;
+    if (Number(fx?.preset || 1) === 1) {
+      if (fx?.color_temperature) return true;
+      const xy = fx?.xy_colors?.[0];
+      if (Array.isArray(xy) && xy.length === 2) {
+        return Math.abs(xy[0] - PRISM_DEFAULT_XY[0]) > 2e-3 || Math.abs(xy[1] - PRISM_DEFAULT_XY[1]) > 2e-3;
+      }
+    }
+    return false;
+  }
+  function effectStops(scene) {
+    const raw = rawEffectChip(scene);
+    const white = isWhiteEffectChip(raw, scene);
+    const chip = white ? raw : shownColour(raw);
+    const fx = scene.kind === "effect" ? scene : null;
+    const base = fx?.base || scene?.key || "";
+    const preset = Number(fx?.preset) || 1;
+    const isCustom = scene?.source === "custom" || base === "prism" && isPrismCustomized(scene);
+    return { chip, white, stops: effectBarGradient(base, preset, chip, white, isCustom) };
+  }
+  function liveLightStates(entityState, onMembers) {
+    if (onMembers.length) return [...onMembers];
+    return entityState?.state === "on" ? [entityState] : [];
+  }
+  function barColourState(scene, entityState, onMembers) {
+    if (scene?.kind === "effect") {
+      const { chip, stops } = effectStops(scene);
+      return { rgb: chip, gradient: stops };
+    }
+    if (scene?.kind === "smart" || scene?.kind === "palette") {
+      const slotKey = scene.kind === "smart" ? scene.slot_key : null;
+      const isCapturedSlot = typeof slotKey === "string" && slotKey.startsWith("captured:");
+      const raw = sceneRgbColors(scene);
+      const validRaw = raw.map(cleanRgb).filter((c4) => c4 !== null);
+      const stops = distinctShownColours(validRaw, 4, isCapturedSlot ? coloursDiffer : paletteColoursDiffer);
+      if (stops.length >= 2) return { rgb: stops[0], gradient: stops };
+      if (!isCapturedSlot && validRaw.length >= 2 && stops.length) return { rgb: stops[0], gradient: [] };
+    } else if (scene?.kind === "saved") {
+      const stops = distinctShownColours(sceneRgbColors(scene));
+      if (stops.length >= 2) return { rgb: stops[0], gradient: stops };
+    }
+    const live = liveLightStates(entityState, onMembers);
+    const rgb = lightsColour(live);
+    const gradient = live.length >= 2 ? distinctShownColours(live.map(stateRgb)) : [];
+    return { rgb, gradient };
+  }
+  var average = (rgbs) => [0, 1, 2].map((i7) => rgbs.reduce((sum, c4) => sum + c4[i7], 0) / rgbs.length);
+  var hex = (rgb) => `#${rgb.map((c4) => Math.max(0, Math.min(255, Math.round(c4))).toString(16).padStart(2, "0")).join("")}`;
+  var rgbOf = (value) => [
+    parseInt(value.slice(1, 3), 16),
+    parseInt(value.slice(3, 5), 16),
+    parseInt(value.slice(5, 7), 16)
+  ];
+  function lightsColour(states) {
+    const rgbs = states.map(stateRgb).filter((c4) => Array.isArray(c4));
+    return shownColour(rgbs.length ? average(rgbs) : null);
+  }
+  var rgbLuminance = (rgb) => rgb.reduce((sum, c4, i7) => sum + [0.2126, 0.7152, 0.0722][i7] * (c4 / 255) ** 2.2, 0);
+  var inkFor = (rgb) => rgbLuminance(rgb) < 0.18 ? "#fff" : "rgba(0, 0, 0, 0.87)";
+  function gradientStops(colours, alpha, upTo = 100) {
+    const last = colours.length - 1;
+    return colours.map((c4, i7) => `rgba(${c4}, ${alpha(i7 / last).toFixed(2)}) ${Math.round(i7 / last * upTo)}%`).join(", ");
+  }
+  var SPREAD = 1.5;
+  var toLin = (c4) => {
+    const norm = c4 / 255;
+    return norm > 0.04045 ? ((norm + 0.055) / 1.055) ** 2.4 : norm / 12.92;
+  };
+  var fromLin = (c4) => Math.round(255 * Math.max(0, Math.min(1, c4 <= 31308e-7 ? 12.92 * c4 : 1.055 * c4 ** (1 / 2.4) - 0.055)));
+  function rgbToOklab([r5, g2, b3]) {
+    const rl = toLin(r5);
+    const gl = toLin(g2);
+    const bl = toLin(b3);
+    const l4 = Math.cbrt(0.4122214708 * rl + 0.5363325363 * gl + 0.0514459929 * bl);
+    const m3 = Math.cbrt(0.2119034982 * rl + 0.6806995451 * gl + 0.1073969566 * bl);
+    const s4 = Math.cbrt(0.0883024619 * rl + 0.2817188376 * gl + 0.6299787005 * bl);
+    return [
+      0.2104542553 * l4 + 0.793617785 * m3 - 0.0040720468 * s4,
+      1.9779984951 * l4 - 2.428592205 * m3 + 0.4505937099 * s4,
+      0.0259040371 * l4 + 0.7827717662 * m3 - 0.808675766 * s4
+    ];
+  }
+  function oklabToRgb([L2, a3, b3]) {
+    const l4 = (L2 + 0.3963377774 * a3 + 0.2158037573 * b3) ** 3;
+    const m3 = (L2 - 0.1055613458 * a3 - 0.0638541728 * b3) ** 3;
+    const s4 = (L2 - 0.0894841775 * a3 - 1.291485548 * b3) ** 3;
+    return [
+      fromLin(4.0767416621 * l4 - 3.3077115913 * m3 + 0.2309699292 * s4),
+      fromLin(-1.2684380046 * l4 + 2.6097574011 * m3 - 0.3413193965 * s4),
+      fromLin(-0.0041960863 * l4 - 0.7034186147 * m3 + 1.707614701 * s4)
+    ];
+  }
+  function sceneContrast(colours, bri) {
+    const labs = colours.map(rgbToOklab);
+    const mean = [0, 1, 2].map((i7) => labs.reduce((sum, x2) => sum + x2[i7], 0) / labs.length);
+    const k2 = labs.length > 1 ? SPREAD : 1;
+    const light = typeof bri === "number" && Number.isFinite(bri) ? 0.9 + 0.1 * Math.min(100, Math.max(0, bri)) / 80 : 1;
+    return labs.map(
+      ([L2, a3, b3]) => oklabToRgb([L2 * light, mean[1] + (a3 - mean[1]) * k2, mean[2] + (b3 - mean[2]) * k2])
+    );
+  }
+  var sceneBri = (scene) => {
+    if (!scene) return null;
+    const list = sceneBrightness(scene).filter(Number.isFinite);
+    return list.length ? list.reduce((a3, b3) => a3 + b3, 0) / list.length : null;
+  };
+  function sceneLook(rgbs, { raw = false, bri = null } = {}) {
+    const valid = Array.isArray(rgbs) ? rgbs.map(cleanRgb).filter((c4) => c4 !== null) : [];
+    const colours = raw ? valid.length ? valid : [AMBER] : rgbs?.length ? rgbs.map((c4) => shownColour(cleanRgb(c4))) : [AMBER];
+    const shown = raw ? colours : sceneContrast(colours, bri);
+    colours.splice(0, colours.length, ...shown);
+    if (colours.length === 1) colours.push(colours[0]);
+    const lower = colours.slice(Math.floor(colours.length / 2));
+    return {
+      "--tint": `linear-gradient(115deg, ${gradientStops(colours, (f3) => 0.32 - 0.28 * f3, 85)})`,
+      "--wash": `linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 45%, rgba(0, 0, 0, 0.1)), linear-gradient(135deg, ${gradientStops(colours, (f3) => 0.94 - 0.08 * f3, 100)})`,
+      "--c0": `rgb(${colours.reduce((a3, c4) => rgbToHsv(c4)[1] > rgbToHsv(a3)[1] ? c4 : a3)})`,
+      "--swatch": `radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.55), transparent 60%),
+      conic-gradient(from 200deg, ${[...colours, colours[0]].map((c4) => `rgb(${c4})`).join(", ")})`,
+      "--ink": inkFor(average(lower))
+    };
+  }
+  function sceneColours(scene) {
+    if (scene.kind === "effect") return effectStops(scene).stops;
+    return sceneRgbColors(scene);
+  }
   function planckianXy(kelvin) {
     const num = Number(kelvin);
-    const k = Math.min(PLANCKIAN_MAX_KELVIN, Math.max(CT_HARD_MIN_KELVIN, Number.isFinite(num) && num > 0 ? num : 2700));
-    if (k < PLANCKIAN_KANG_MIN_KELVIN) {
-      for (let i = 0; i < LOW_PLANCKIAN_XY.length - 1; i++) {
-        const [k0, x0, y0] = LOW_PLANCKIAN_XY[i];
-        const [k1, x1, y1] = LOW_PLANCKIAN_XY[i + 1];
-        if (k >= k0 && k <= k1) {
-          const frac = (k - k0) / (k1 - k0);
+    const k2 = Math.min(PLANCKIAN_MAX_KELVIN, Math.max(CT_HARD_MIN_KELVIN, Number.isFinite(num) && num > 0 ? num : 2700));
+    if (k2 < PLANCKIAN_KANG_MIN_KELVIN) {
+      for (let i7 = 0; i7 < LOW_PLANCKIAN_XY.length - 1; i7++) {
+        const [k0, x0, y0] = LOW_PLANCKIAN_XY[i7];
+        const [k1, x1, y1] = LOW_PLANCKIAN_XY[i7 + 1];
+        if (k2 >= k0 && k2 <= k1) {
+          const frac = (k2 - k0) / (k1 - k0);
           return [x0 + (x1 - x0) * frac, y0 + (y1 - y0) * frac];
         }
       }
       return [LOW_PLANCKIAN_XY[0][1], LOW_PLANCKIAN_XY[0][2]];
     }
-    const t = 1e3 / k;
-    const x = k <= 4e3 ? -0.2661239 * t ** 3 - 0.2343589 * t ** 2 + 0.8776956 * t + 0.17991 : -3.0258469 * t ** 3 + 2.1070379 * t ** 2 + 0.2226347 * t + 0.24039;
-    let y;
-    if (k <= 2222) {
-      y = -1.1063814 * x ** 3 - 1.3481102 * x ** 2 + 2.18555832 * x - 0.20219683;
-    } else if (k <= 4e3) {
-      y = -0.9549476 * x ** 3 - 1.37418593 * x ** 2 + 2.09137015 * x - 0.16748867;
+    const t5 = 1e3 / k2;
+    const x2 = k2 <= 4e3 ? -0.2661239 * t5 ** 3 - 0.2343589 * t5 ** 2 + 0.8776956 * t5 + 0.17991 : -3.0258469 * t5 ** 3 + 2.1070379 * t5 ** 2 + 0.2226347 * t5 + 0.24039;
+    let y3;
+    if (k2 <= 2222) {
+      y3 = -1.1063814 * x2 ** 3 - 1.3481102 * x2 ** 2 + 2.18555832 * x2 - 0.20219683;
+    } else if (k2 <= 4e3) {
+      y3 = -0.9549476 * x2 ** 3 - 1.37418593 * x2 ** 2 + 2.09137015 * x2 - 0.16748867;
     } else {
-      y = 3.081758 * x ** 3 - 5.8733867 * x ** 2 + 3.75112997 * x - 0.37001483;
+      y3 = 3.081758 * x2 ** 3 - 5.8733867 * x2 ** 2 + 3.75112997 * x2 - 0.37001483;
     }
-    return [x, y];
+    return [x2, y3];
   }
   function xyToRgb(xy) {
     if (!Array.isArray(xy) || xy.length < 2) return null;
-    const x = Number(xy[0]);
-    const y = Number(xy[1]);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-    const vy = Math.max(y, 1e-11);
-    const X = x / vy;
+    const x2 = Number(xy[0]);
+    const y3 = Number(xy[1]);
+    if (!Number.isFinite(x2) || !Number.isFinite(y3)) return null;
+    const vy = Math.max(y3, 1e-11);
+    const X = x2 / vy;
     const Y = 1;
-    const Z = (1 - x - y) / vy;
-    const r = Math.max(0, 3.2404542 * X - 1.5371385 * Y - 0.4985314 * Z);
-    const g = Math.max(0, -0.969266 * X + 1.8760108 * Y + 0.041556 * Z);
-    const b = Math.max(0, 0.0556434 * X - 0.2040259 * Y + 1.0572252 * Z);
-    const peak = Math.max(r, g, b);
+    const Z2 = (1 - x2 - y3) / vy;
+    const r5 = Math.max(0, 3.2404542 * X - 1.5371385 * Y - 0.4985314 * Z2);
+    const g2 = Math.max(0, -0.969266 * X + 1.8760108 * Y + 0.041556 * Z2);
+    const b3 = Math.max(0, 0.0556434 * X - 0.2040259 * Y + 1.0572252 * Z2);
+    const peak = Math.max(r5, g2, b3);
     if (peak <= 0) return [0, 0, 0];
-    return [fromLin(r / peak), fromLin(g / peak), fromLin(b / peak)];
+    return [fromLin(r5 / peak), fromLin(g2 / peak), fromLin(b3 / peak)];
   }
   function kelvinToRgb(kelvin) {
-    return xyToRgb(planckianXy(kelvin));
+    return xyToRgb(planckianXy(kelvin)) ?? [...AMBER];
   }
   function stateRgb(state) {
     const attrs = state?.attributes;
     if (!attrs) return null;
-    const k = Number(attrs.color_temp_kelvin);
-    const validK = Number.isFinite(k) && k > 0;
-    if (attrs.color_mode === "color_temp" && validK) return kelvinToRgb(k);
+    const k2 = Number(attrs.color_temp_kelvin);
+    const validK = Number.isFinite(k2) && k2 > 0;
+    if (attrs.color_mode === "color_temp" && validK) return kelvinToRgb(k2);
     if (attrs.color_mode === "xy") {
       const rgb = xyToRgb(attrs.xy_color);
       if (rgb) return rgb;
     }
-    return cleanRgb(attrs.rgb_color) || (validK ? kelvinToRgb(k) : null) || xyToRgb(attrs.xy_color);
+    return cleanRgb(attrs.rgb_color) || (validK ? kelvinToRgb(k2) : null) || xyToRgb(attrs.xy_color);
   }
   function colorTempFromScene(scene) {
-    const raw = scene?.color_temperature;
+    const raw = scene && "color_temperature" in scene ? scene.color_temperature : void 0;
     if (!raw || typeof raw !== "object") return null;
     const kelvin = Number(raw.kelvin);
     if (!Number.isFinite(kelvin) || kelvin <= 0) return null;
-    const fallbackBri = Array.isArray(scene?.brightness) && Number.isFinite(Number(scene.brightness[0])) ? Number(scene.brightness[0]) : 70;
+    const briArr = scene && "brightness" in scene ? scene.brightness : void 0;
+    const fallbackBri = Array.isArray(briArr) && Number.isFinite(Number(briArr[0])) ? Number(briArr[0]) : 70;
     const bri = Number.isFinite(Number(raw.brightness)) ? Number(raw.brightness) : fallbackBri;
     return {
       kelvin: Math.min(CT_HARD_MAX_KELVIN, Math.max(CT_HARD_MIN_KELVIN, Math.round(kelvin))),
@@ -312,44 +938,75 @@
   }
   var cloneColorTemp = (ct) => ct ? { kelvin: ct.kelvin, brightness: ct.brightness } : null;
 
-  // frontend/src/images.js
-  function sceneImageUrl(scene) {
-    const s = scene?.image;
-    return typeof s === "string" && s.startsWith("/") && !/^\/[\/\\]/.test(s) && !/[\x00-\x1f\x7f\\]/.test(s) ? s : null;
-  }
-  var SCENE_IMAGE_CACHE_MAX = 200;
-  var sceneImageCache = /* @__PURE__ */ new Map();
-  var decodedSceneImages = /* @__PURE__ */ new Set();
-  function preloadSceneImages(scenesIterable) {
-    if (typeof Image !== "function" || !scenesIterable) return;
-    for (const s of scenesIterable) {
-      const url = sceneImageUrl(s);
-      if (!url || sceneImageCache.has(url)) continue;
-      if (sceneImageCache.size >= SCENE_IMAGE_CACHE_MAX) {
-        const oldest = sceneImageCache.keys().next().value;
-        sceneImageCache.delete(oldest);
-        decodedSceneImages.delete(oldest);
-      }
-      const img = new Image();
-      img.decoding = "async";
-      sceneImageCache.set(url, img);
-      const markDecoded = () => {
-        if (sceneImageCache.get(url) === img) decodedSceneImages.add(url);
-      };
-      img.addEventListener?.("load", markDecoded, { once: true });
-      img.addEventListener?.("error", () => {
-        if (sceneImageCache.get(url) === img) sceneImageCache.delete(url);
-      }, { once: true });
-      img.src = url;
-      if (img.complete && img.naturalWidth > 0) decodedSceneImages.add(url);
-      img.decode?.()?.then(markDecoded, () => {
-      });
+  // frontend/src/constants.ts
+  var DOMAIN = "scenic_zha";
+  var STRATEGY = "custom:scenic-zha";
+  var PENDING_MS = 5e3;
+  var PICK_UP_MS = 250;
+  var SHARED_RETRY_S = 5;
+  var SHARED_TRIES = 36;
+  var CARD_RETRY_S = 5;
+  var CARD_TRIES = 36;
+  var SMART_ICONS = {
+    natural_light: "mdi:sun-clock",
+    golden_hours: "mdi:weather-sunset",
+    natures_colours: "mdi:leaf"
+  };
+  var STANDARD_ICONS = {
+    dimmed: "mdi:brightness-4",
+    relax: "mdi:sofa",
+    read: "mdi:book-open-variant",
+    bright: "mdi:brightness-7",
+    nightlight: "mdi:weather-night",
+    concentrate: "mdi:lightbulb-on",
+    energize: "mdi:lightning-bolt",
+    rest: "mdi:candle",
+    cool_bright: "mdi:white-balance-sunny",
+    daylight_bright: "mdi:weather-sunny"
+  };
+  var EFFECT_ICONS = {
+    candle: "mdi:candle",
+    fire: "mdi:fire",
+    glisten: "mdi:shimmer",
+    sparkle: "mdi:creation",
+    underwater: "mdi:waves",
+    cosmos: "mdi:star-four-points",
+    sunbeam: "mdi:weather-sunny",
+    enchant: "mdi:auto-fix",
+    prism: "mdi:diamond-stone",
+    opal: "mdi:blur"
+  };
+  var KIND_DEFAULT_ICONS = {
+    smart: "mdi:sun-clock",
+    standard: "mdi:lightbulb-outline",
+    saved: "mdi:bookmark-outline",
+    effect: "mdi:shimmer",
+    palette: "mdi:palette"
+  };
+  function sceneIcon(scene) {
+    const { kind, key, base } = scene;
+    if (kind === "smart") return SMART_ICONS[key] ?? KIND_DEFAULT_ICONS.smart;
+    if (kind === "standard") return STANDARD_ICONS[key] ?? KIND_DEFAULT_ICONS.standard;
+    if (kind === "effect") {
+      const effectKey = base || key;
+      return EFFECT_ICONS[effectKey] ?? KIND_DEFAULT_ICONS.effect;
     }
+    return KIND_DEFAULT_ICONS[kind] ?? "mdi:palette";
+  }
+  function mk(tag, props = {}, ...kids) {
+    const node = Object.assign(document.createElement(tag), props);
+    node.append(...kids);
+    return node;
+  }
+  function haIcon(icon) {
+    const el = document.createElement("ha-icon");
+    el.setAttribute("icon", icon);
+    return el;
   }
 
-  // frontend/src/library.js
+  // frontend/src/library.ts
   function effectSpeedRange(scene) {
-    const num = (v, fallback) => typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : fallback;
+    const num = (v2, fallback) => typeof v2 === "number" && Number.isFinite(v2) ? Math.min(1, Math.max(0, v2)) : fallback;
     const min = num(scene?.min_speed, 0);
     const rawMax = num(scene?.max_speed, 1);
     const max = rawMax > min ? rawMax : 1;
@@ -367,9 +1024,9 @@
     return Math.max(1, Math.min(EFFECT_SPEED_STEPS, Math.ceil(pos - 0.5) + 1));
   }
   function effectSpeedFromStep(step, range) {
-    const n = Number(step);
+    const n5 = Number(step);
     const defStep = nearestEffectSpeedStep(range.def, range);
-    const clamped = Math.max(1, Math.min(EFFECT_SPEED_STEPS, Math.round(Number.isFinite(n) ? n : defStep)));
+    const clamped = Math.max(1, Math.min(EFFECT_SPEED_STEPS, Math.round(Number.isFinite(n5) ? n5 : defStep)));
     if (clamped === defStep) return range.def;
     const raw = range.min + (clamped - 1) / (EFFECT_SPEED_STEPS - 1) * (range.max - range.min);
     return Math.round(raw * 1e4) / 1e4;
@@ -390,8 +1047,8 @@
     return { order: [...front, ...rest] };
   }
   function sceneOrder(all, saved) {
-    const s = saved || defaultSceneOrder(all);
-    const savedOrder = Array.isArray(s.order) ? s.order : [];
+    const s4 = saved || defaultSceneOrder(all);
+    const savedOrder = Array.isArray(s4.order) ? s4.order : [];
     const unseen = all.filter((id) => !savedOrder.includes(id));
     const order = [...savedOrder.filter((id) => all.includes(id)), ...unseen];
     return { order };
@@ -425,32 +1082,36 @@
     const val = typeof speed === "number" && Number.isFinite(speed) ? speed : DEFAULT_SPEED;
     let best = 0;
     let bestDist = Math.abs(DYNAMIC_SPEED_STEPS[0] - val);
-    for (let i = 1; i < DYNAMIC_SPEED_STEPS.length; i++) {
-      const dist = Math.abs(DYNAMIC_SPEED_STEPS[i] - val);
+    for (let i7 = 1; i7 < DYNAMIC_SPEED_STEPS.length; i7++) {
+      const dist = Math.abs(DYNAMIC_SPEED_STEPS[i7] - val);
       if (dist < bestDist) {
         bestDist = dist;
-        best = i;
+        best = i7;
       }
     }
     return best + 1;
   }
   function dynamicSpeedFromStep(step) {
-    const n = Number(step);
-    const clamped = Math.max(1, Math.min(12, Math.round(Number.isFinite(n) ? n : 8)));
+    const n5 = Number(step);
+    const clamped = Math.max(1, Math.min(12, Math.round(Number.isFinite(n5) ? n5 : 8)));
     return DYNAMIC_SPEED_STEPS[clamped - 1];
   }
   function paletteStopsFromScene(scene) {
-    const rgbs = Array.isArray(scene?.rgb_colors) ? scene.rgb_colors.map((c, i) => ({ rgb: cleanRgb(c), i })).filter((e) => e.rgb) : [];
-    const bris = Array.isArray(scene?.brightness) ? scene.brightness : [];
-    const xys = Array.isArray(scene?.xy_colors) ? scene.xy_colors : [];
-    let stops = rgbs.slice(0, 9).map(({ rgb, i }) => {
+    if (!scene) return [{ rgb: [255, 170, 90], brightness: 70 }];
+    const rgbs = sceneRgbColors(scene).map((c4, i7) => ({ rgb: cleanRgb(c4), i: i7 })).filter((e5) => e5.rgb !== null);
+    const bris = sceneBrightness(scene);
+    const xys = "xy_colors" in scene && Array.isArray(scene.xy_colors) ? scene.xy_colors : [];
+    let stops = rgbs.slice(0, 9).map(({ rgb, i: i7 }) => {
       const stop = {
         rgb,
-        brightness: Math.min(100, Math.max(1, Math.round(Number(bris[i]) || 70)))
+        brightness: Math.min(100, Math.max(1, Math.round(Number(bris[i7]) || 70)))
       };
-      if (Array.isArray(xys[i]) && xys[i].length === 2) {
-        const [x, y] = xys[i];
-        if (typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y)) stop.xy = [x, y];
+      const xy = xys[i7];
+      if (Array.isArray(xy) && xy.length === 2) {
+        const [x2, y3] = xy;
+        if (typeof x2 === "number" && typeof y3 === "number" && Number.isFinite(x2) && Number.isFinite(y3)) {
+          stop.xy = [x2, y3];
+        }
       }
       return stop;
     });
@@ -470,29 +1131,32 @@
     const kind = raw?.kind === "sunrise" || raw?.kind === "sunset" ? raw.kind : "time";
     const scene_key = typeof raw?.scene_key === "string" && raw.scene_key.trim() ? raw.scene_key.trim() : "relax";
     if (kind === "time") {
-      const hour = Math.max(0, Math.min(23, Math.trunc(Number(raw?.hour) || 0)));
-      const minute = Math.max(0, Math.min(59, Math.trunc(Number(raw?.minute) || 0)));
+      const hourVal = raw && "hour" in raw ? raw.hour : void 0;
+      const minVal = raw && "minute" in raw ? raw.minute : void 0;
+      const hour = Math.max(0, Math.min(23, Math.trunc(Number(hourVal) || 0)));
+      const minute = Math.max(0, Math.min(59, Math.trunc(Number(minVal) || 0)));
       return { kind: "time", scene_key, hour, minute };
     }
-    const offset_minutes = Math.max(-720, Math.min(720, Math.trunc(Number(raw?.offset_minutes) || 0)));
+    const offsetVal = raw && "offset_minutes" in raw ? raw.offset_minutes : void 0;
+    const offset_minutes = Math.max(-720, Math.min(720, Math.trunc(Number(offsetVal) || 0)));
     return { kind, scene_key, offset_minutes };
   }
   function smartSlotNominalMinutes(slot) {
     return slot.kind === "time" ? slot.hour * 60 + slot.minute : (slot.kind === "sunrise" ? 360 : 1080) + (slot.offset_minutes || 0);
   }
   function sortSmartSlots(slots) {
-    return slots.sort((a, b) => smartSlotNominalMinutes(a) - smartSlotNominalMinutes(b));
+    return slots.sort((a3, b3) => smartSlotNominalMinutes(a3) - smartSlotNominalMinutes(b3));
   }
   function smartSlotsFromScene(scene) {
-    if (Array.isArray(scene?.slots) && scene.slots.length >= 2) {
+    if (scene?.kind === "smart" && Array.isArray(scene.slots) && scene.slots.length >= 2) {
       return sortSmartSlots(scene.slots.slice(0, 24).map(normalizeSmartSlot));
     }
     return defaultSmartSlots();
   }
   function formatSlotTime(hour, minute) {
-    const h = Math.max(0, Math.min(23, Math.trunc(Number(hour) || 0)));
-    const m = Math.max(0, Math.min(59, Math.trunc(Number(minute) || 0)));
-    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+    const h3 = Math.max(0, Math.min(23, Math.trunc(Number(hour) || 0)));
+    const m3 = Math.max(0, Math.min(59, Math.trunc(Number(minute) || 0)));
+    return `${String(h3).padStart(2, "0")}:${String(m3).padStart(2, "0")}`;
   }
   function parseSlotTime(value) {
     const match = /^(\d{1,2}):(\d{2})$/.exec(String(value || "").trim());
@@ -505,14 +1169,14 @@
     return { hour, minute };
   }
   function isValidFixedSlotTime(slot) {
-    return slot?.kind === "time" && Number.isInteger(slot.hour) && slot.hour >= 0 && slot.hour <= 23 && Number.isInteger(slot.minute) && slot.minute >= 0 && slot.minute <= 59;
+    return slot?.kind === "time" && typeof slot.hour === "number" && Number.isInteger(slot.hour) && slot.hour >= 0 && slot.hour <= 23 && typeof slot.minute === "number" && Number.isInteger(slot.minute) && slot.minute >= 0 && slot.minute <= 59;
   }
   function smartFixedMinGapSeconds(slots) {
-    const mins = (slots || []).filter((s) => isValidFixedSlotTime(s)).map((s) => s.hour * 60 + s.minute).sort((a, b) => a - b);
+    const mins = (slots || []).filter((s4) => isValidFixedSlotTime(s4)).map((s4) => s4.hour * 60 + s4.minute).sort((a3, b3) => a3 - b3);
     if (mins.length < 2) return null;
     let minGap = Infinity;
-    for (let i = 1; i < mins.length; i++) {
-      const gap = mins[i] - mins[i - 1];
+    for (let i7 = 1; i7 < mins.length; i7++) {
+      const gap = mins[i7] - mins[i7 - 1];
       if (gap < minGap) minGap = gap;
     }
     const wrap = 1440 - mins[mins.length - 1] + mins[0];
@@ -542,7 +1206,7 @@
     return scene?.kind === "palette" && scene?.source === "custom";
   }
   function isStaticCustomScene(scene) {
-    return isCustomLibraryScene(scene) && Array.isArray(scene.rgb_colors) && scene.rgb_colors.length <= 1;
+    return Boolean(scene && isCustomLibraryScene(scene) && !isDynamicScene(scene));
   }
   function librarySceneSplit(scene) {
     if (scene?.kind === "smart") return "smart";
@@ -554,40 +1218,44 @@
     return Boolean(scene && (scene.kind === "standard" || scene.source === "builtin"));
   }
   function sceneCategories(scene) {
-    return Array.isArray(scene?.categories) ? scene.categories.filter((c) => typeof c === "string" && c.trim()).map((c) => c.trim()) : [];
+    const cats = "categories" in scene ? scene.categories : void 0;
+    return Array.isArray(cats) ? cats.filter((c4) => typeof c4 === "string" && Boolean(c4.trim())).map((c4) => c4.trim()) : [];
   }
   function sceneEffectCategoryName(scene, effectCategories = []) {
     if (scene?.kind !== "effect" || scene?.source === "custom" || !Array.isArray(effectCategories)) return "";
     const base = scene.base || scene.key;
-    const cat = effectCategories.find((c) => Array.isArray(c?.effects) && c.effects.includes(base));
+    const cat = effectCategories.find((c4) => Array.isArray(c4?.effects) && c4.effects.includes(base));
     return cat?.name || "";
   }
   function groupLibraryScenes(scenes, initialKeys) {
     const have = initialKeys instanceof Set ? initialKeys : new Set(initialKeys || []);
     const list = Array.isArray(scenes) ? scenes : [];
     const presetsByBase = /* @__PURE__ */ new Map();
-    for (const s of list) {
-      if (s?.kind === "effect" && s.source !== "custom") {
-        const base = s.base || s.key;
-        if (!presetsByBase.has(base)) presetsByBase.set(base, []);
-        presetsByBase.get(base).push(s);
+    for (const s4 of list) {
+      if (s4?.kind === "effect" && s4.source !== "custom") {
+        const base = s4.base || s4.key;
+        const bucket = presetsByBase.get(base);
+        if (bucket) bucket.push(s4);
+        else presetsByBase.set(base, [s4]);
       }
     }
     const seenBases = /* @__PURE__ */ new Set();
     const out = [];
-    for (const s of list) {
-      if (!s || s.kind === "saved") continue;
-      if (s.kind === "effect" && s.source !== "custom") {
-        const base = s.base || s.key;
+    for (const s4 of list) {
+      if (!s4 || s4.kind === "saved") continue;
+      if (s4.kind === "effect" && s4.source !== "custom") {
+        const base = s4.base || s4.key;
         if (seenBases.has(base)) continue;
         seenBases.add(base);
         if (have.has(base)) continue;
-        const presets = [...presetsByBase.get(base) || [s]].sort((a, b) => (Number(a.preset) || 1) - (Number(b.preset) || 1));
-        const primary = presets.find((p) => (Number(p.preset) || 1) === 1) || presets[0];
+        const presets = [...presetsByBase.get(base) || [s4]].sort(
+          (a3, b3) => (Number(a3.preset) || 1) - (Number(b3.preset) || 1)
+        );
+        const primary = presets.find((p4) => (Number(p4.preset) || 1) === 1) || presets[0];
         out.push({ ...primary, presets });
       } else {
-        if (have.has(s.key)) continue;
-        out.push(s);
+        if (have.has(s4.key)) continue;
+        out.push(s4);
       }
     }
     return out;
@@ -595,26 +1263,26 @@
   function subCategoriesForSplit(split, availableScenes, paletteCategories = [], effectCategories = []) {
     const list = Array.isArray(availableScenes) ? availableScenes : [];
     if (split === "dynamic") {
-      const dyn = list.filter((s) => librarySceneSplit(s) === "dynamic");
+      const dyn = list.filter((s4) => librarySceneSplit(s4) === "dynamic");
       const matchingGalleryCats = (Array.isArray(paletteCategories) ? paletteCategories : []).filter(
-        (cat) => dyn.some((s) => Array.isArray(s.categories) && s.categories.includes(cat))
+        (cat) => dyn.some((s4) => "categories" in s4 && Array.isArray(s4.categories) && s4.categories.includes(cat))
       );
-      const hasCustomDyn = dyn.some((s) => isCustomLibraryScene(s));
+      const hasCustomDyn = dyn.some((s4) => isCustomLibraryScene(s4));
       return [
         ["all", "All"],
-        ...matchingGalleryCats.map((c) => [c, c]),
+        ...matchingGalleryCats.map((c4) => [c4, c4]),
         ...hasCustomDyn ? [["__custom__", "Custom"]] : []
       ];
     }
     if (split === "effect") {
-      const eff = list.filter((s) => librarySceneSplit(s) === "effect");
+      const eff = list.filter((s4) => librarySceneSplit(s4) === "effect");
       const matchingEffectCats = (Array.isArray(effectCategories) ? effectCategories : []).filter(
-        (cat) => Array.isArray(cat?.effects) && eff.some((s) => s.source !== "custom" && cat.effects.includes(s.base || s.key))
+        (cat) => Array.isArray(cat?.effects) && eff.some((s4) => s4.source !== "custom" && cat.effects.includes(s4.base || s4.key))
       );
-      const hasCustomEff = eff.some((s) => s.source === "custom");
+      const hasCustomEff = eff.some((s4) => s4.source === "custom");
       return [
         ["all", "All"],
-        ...matchingEffectCats.map((c) => [c.key, c.name]),
+        ...matchingEffectCats.map((c4) => [c4.key, c4.name]),
         ...hasCustomEff ? [["__custom__", "Custom"]] : []
       ];
     }
@@ -623,7 +1291,7 @@
   function matchesSubCategory(scene, split, subChip) {
     if (!subChip || subChip === "all") return true;
     if (split === "dynamic") {
-      return subChip === "__custom__" ? isCustomLibraryScene(scene) : Boolean(scene?.categories?.includes(subChip));
+      return subChip === "__custom__" ? isCustomLibraryScene(scene) : Boolean(scene && "categories" in scene && scene.categories?.includes(subChip));
     }
     return true;
   }
@@ -638,8 +1306,18 @@
     const q = String(query).toLowerCase();
     const cats = sceneCategories(scene);
     const effCatName = sceneEffectCategoryName(scene, effectCategories);
-    const presetNames = Array.isArray(scene.presets) ? scene.presets.map((p) => p?.chip_name) : [];
-    const identityFields = [scene.name, scene.key, ...cats, effCatName, scene.slot_label, scene.chip_name, scene.base, ...presetNames];
+    const fx = scene.kind === "effect" ? scene : null;
+    const presetNames = Array.isArray(fx?.presets) ? fx.presets.map((p4) => p4?.chip_name) : [];
+    const identityFields = [
+      scene.name,
+      scene.key,
+      ...cats,
+      effCatName,
+      scene.kind === "smart" ? scene.slot_label : void 0,
+      fx?.chip_name,
+      fx?.base,
+      ...presetNames
+    ];
     if (identityFields.some((value) => value && String(value).toLowerCase().includes(q))) {
       return true;
     }
@@ -674,60 +1352,62 @@
     "daylight_bright"
   ];
   function sortGalleryDefaults(scenes) {
-    const rank = (s) => {
-      const idx = GALLERY_DEFAULT_ORDER.indexOf(s.key);
+    const rank = (s4) => {
+      const idx = GALLERY_DEFAULT_ORDER.indexOf(s4.key);
       return idx < 0 ? GALLERY_DEFAULT_ORDER.length : idx;
     };
-    return [...scenes].sort((a, b) => rank(a) - rank(b));
+    return [...scenes].sort((a3, b3) => rank(a3) - rank(b3));
   }
   function buildGallerySections(availableScenes, paletteCategories = [], { chip = "all" } = {}) {
-    const pool = (Array.isArray(availableScenes) ? availableScenes : []).filter((s) => s && s.kind !== "effect" && s.kind !== "saved");
+    const pool = (Array.isArray(availableScenes) ? availableScenes : []).filter((s4) => s4 && s4.kind !== "effect" && s4.kind !== "saved");
     const cats = Array.isArray(paletteCategories) ? paletteCategories : [];
     const sections = [];
     const push = (key, title, scenes, carousel) => {
       if (scenes.length) sections.push({ key, title, scenes, carousel });
     };
     if (chip === "smart") {
-      push("smart", "All-Day Scenes", pool.filter((s) => s.kind === "smart" && s.source !== "custom"), false);
-      push("custom_smart", "Custom 24hr", pool.filter((s) => s.kind === "smart" && s.source === "custom"), false);
+      push("smart", "All-Day Scenes", pool.filter((s4) => s4.kind === "smart" && s4.source !== "custom"), false);
+      push("custom_smart", "Custom 24hr", pool.filter((s4) => s4.kind === "smart" && s4.source === "custom"), false);
       return sections;
     }
     if (chip === "static") {
-      push("defaults", "Defaults", sortGalleryDefaults(pool.filter((s) => s.kind === "standard")), false);
-      push("custom_static", "Custom static", pool.filter((s) => isStaticCustomScene(s)), false);
+      push("defaults", "Defaults", sortGalleryDefaults(pool.filter((s4) => s4.kind === "standard")), false);
+      push("custom_static", "Custom static", pool.filter((s4) => isStaticCustomScene(s4)), false);
       return sections;
     }
     if (chip === "dynamic") {
-      const dyn2 = pool.filter((s) => librarySceneSplit(s) === "dynamic");
+      const dyn2 = pool.filter((s4) => librarySceneSplit(s4) === "dynamic");
       for (const cat of cats) {
-        push(cat, cat, dyn2.filter((s) => Array.isArray(s.categories) && s.categories.includes(cat)), true);
+        push(cat, cat, dyn2.filter((s4) => "categories" in s4 && Array.isArray(s4.categories) && s4.categories.includes(cat)), true);
       }
-      push("custom_dynamic", "Custom", dyn2.filter((s) => isCustomLibraryScene(s)), true);
+      push("custom_dynamic", "Custom", dyn2.filter((s4) => isCustomLibraryScene(s4)), true);
       return sections;
     }
-    push("all_day", "All-Day Scenes", pool.filter((s) => s.kind === "smart"), true);
-    push("defaults", "Defaults", sortGalleryDefaults(pool.filter((s) => s.kind === "standard")), true);
-    const dyn = pool.filter((s) => librarySceneSplit(s) === "dynamic");
+    push("all_day", "All-Day Scenes", pool.filter((s4) => s4.kind === "smart"), true);
+    push("defaults", "Defaults", sortGalleryDefaults(pool.filter((s4) => s4.kind === "standard")), true);
+    const dyn = pool.filter((s4) => librarySceneSplit(s4) === "dynamic");
     for (const cat of cats) {
       if (cat === "All-Day Scenes") continue;
-      push(cat, cat, dyn.filter((s) => Array.isArray(s.categories) && s.categories.includes(cat)), true);
+      push(cat, cat, dyn.filter((s4) => "categories" in s4 && Array.isArray(s4.categories) && s4.categories.includes(cat)), true);
     }
-    push("custom", "Custom", pool.filter((s) => isCustomLibraryScene(s)), true);
+    push("custom", "Custom", pool.filter((s4) => isCustomLibraryScene(s4)), true);
     return sections;
   }
   function buildEffectSections(availableScenes, effectCategories = []) {
-    const eff = (Array.isArray(availableScenes) ? availableScenes : []).filter((s) => s?.kind === "effect");
+    const eff = (Array.isArray(availableScenes) ? availableScenes : []).filter((s4) => s4?.kind === "effect");
     const cats = Array.isArray(effectCategories) ? effectCategories : [];
     const matched = /* @__PURE__ */ new Set();
     const sections = [];
     for (const cat of cats) {
-      const list = eff.filter((s) => s.source !== "custom" && Array.isArray(cat?.effects) && cat.effects.includes(s.base || s.key));
-      for (const s of list) matched.add(s.key);
+      const list = eff.filter(
+        (s4) => s4.source !== "custom" && Array.isArray(cat?.effects) && cat.effects.includes(s4.base || s4.key)
+      );
+      for (const s4 of list) matched.add(s4.key);
       if (list.length) sections.push({ key: cat.key, title: cat.name, scenes: list });
     }
-    const other = eff.filter((s) => s.source !== "custom" && !matched.has(s.key));
+    const other = eff.filter((s4) => s4.source !== "custom" && !matched.has(s4.key));
     if (other.length) sections.push({ key: "__other__", title: "Effects", scenes: other });
-    const custom = eff.filter((s) => s.source === "custom");
+    const custom = eff.filter((s4) => s4.source === "custom");
     if (custom.length) sections.push({ key: "__custom__", title: "Custom", scenes: custom });
     return sections;
   }
@@ -742,26 +1422,27 @@
       const pk = `${base}:${preset}`;
       if (!seenPresetKeys.has(pk)) {
         seenPresetKeys.add(pk);
-        if (!presetsByBase.has(base)) presetsByBase.set(base, []);
-        presetsByBase.get(base).push(sc);
+        const bucket = presetsByBase.get(base);
+        if (bucket) bucket.push(sc);
+        else presetsByBase.set(base, [sc]);
       }
     }
     for (const [base, list] of presetsByBase) {
-      list.sort((a, b) => (Number(a.preset) || 1) - (Number(b.preset) || 1));
+      list.sort((a3, b3) => (Number(a3.preset) || 1) - (Number(b3.preset) || 1));
       basesByKey.set(base, list[0]);
     }
     return { basesByKey, presetsByBase };
   }
   function filterEffectPresets(presets, base, hasColor) {
-    const all = Array.isArray(presets) ? presets : [];
+    const all = Array.isArray(presets) ? [...presets] : [];
     if (hasColor) return all;
-    return all.filter((p) => Boolean(colorTempFromScene(p)) || base === "candle" && (Number(p.preset) || 1) === 1);
+    return all.filter((p4) => Boolean(colorTempFromScene(p4)) || base === "candle" && (Number(p4.preset) || 1) === 1);
   }
   function isEffectPresetActive(preset, state, { hasColor = true, base = null } = {}) {
     if (!state) return false;
     const pct = colorTempFromScene(preset);
     if (state.white) {
-      return Boolean(pct && Math.abs(Math.round(pct.kelvin) - state.kelvin) <= 10);
+      return Boolean(pct && state.kelvin !== void 0 && Math.abs(Math.round(pct.kelvin) - state.kelvin) <= 10);
     }
     if (!state.xy && !state.rgb) {
       const fxBase = base ?? state.base;
@@ -774,22 +1455,112 @@
     return false;
   }
   function effectColourPayload(fx) {
-    if (fx.white) return { kelvin: fx.kelvin };
+    if (fx.white && fx.kelvin !== void 0) return { kelvin: fx.kelvin };
     if (fx.xy) return { xy: [...fx.xy] };
     return fx.rgb ? { rgb: [...fx.rgb] } : {};
   }
 
-  // frontend/src/state.js
+  // frontend/src/add-scene-logic.ts
+  var TRIO_GRADIENTS = [
+    "linear-gradient(135deg, #c9b6f0, #7a6bc4)",
+    "linear-gradient(135deg, #f3c4b2, #a86c6d)",
+    "linear-gradient(135deg, #f5e29f, #4c9da8)"
+  ];
+  function makeTrioDiscs(tag = "span") {
+    const trio = mk(tag, { className: "trio" });
+    for (const bg of TRIO_GRADIENTS) {
+      const disc = mk("span", { className: "disc" });
+      disc.style.background = bg;
+      trio.append(disc);
+    }
+    return trio;
+  }
+  function smartCardSlotStops(scene, sceneByKey) {
+    if (!scene || scene.kind !== "smart" || !Array.isArray(scene.slots) || scene.slots.length < 2 || !sceneByKey) {
+      return [];
+    }
+    const lookup = (key) => (sceneByKey instanceof Map ? sceneByKey.get(key) : sceneByKey[key]) || null;
+    const slotOrder = (slot) => {
+      const rawH = slot.kind === "time" ? slot.hour + slot.minute / 60 : (slot.kind === "sunrise" ? 6 : 18.5) + (slot.offset_minutes || 0) / 60;
+      const modH = (rawH % 24 + 24) % 24;
+      return modH < 5 ? modH + 24 : modH;
+    };
+    const sorted = scene.slots.map((raw, idx) => ({ slot: normalizeSmartSlot(raw), idx })).sort((a3, b3) => slotOrder(a3.slot) - slotOrder(b3.slot) || a3.idx - b3.idx).map((entry) => entry.slot);
+    const sampled = sorted.length <= 4 ? sorted : [0, 1, 2, 3].map((i7) => sorted[Math.round(i7 * (sorted.length - 1) / 3)]);
+    const stops = [];
+    for (const slot of sampled) {
+      const target = lookup(slot.scene_key);
+      if (!target) continue;
+      const rawColours = sceneColours(target);
+      const colours = Array.isArray(rawColours) ? rawColours.map(cleanRgb).filter((c4) => c4 !== null) : [];
+      if (!colours.length) continue;
+      stops.push({ colours, bri: sceneBri(target) });
+    }
+    return stops.length >= 2 ? stops : [];
+  }
+
+  // frontend/src/images.ts
+  function sceneImageUrl(scene) {
+    const s4 = scene?.image;
+    return typeof s4 === "string" && s4.startsWith("/") && !/^\/[\/\\]/.test(s4) && !/[\x00-\x1f\x7f\\]/.test(s4) ? s4 : null;
+  }
+  var SCENE_IMAGE_CACHE_MAX = 200;
+  var sceneImageCache = /* @__PURE__ */ new Map();
+  var decodedSceneImages = /* @__PURE__ */ new Set();
+  function preloadSceneImages(scenesIterable) {
+    if (typeof Image !== "function" || !scenesIterable) return;
+    for (const s4 of scenesIterable) {
+      const url = sceneImageUrl(s4);
+      if (!url || sceneImageCache.has(url)) continue;
+      if (sceneImageCache.size >= SCENE_IMAGE_CACHE_MAX) {
+        const oldest = sceneImageCache.keys().next().value;
+        if (oldest !== void 0) {
+          sceneImageCache.delete(oldest);
+          decodedSceneImages.delete(oldest);
+        }
+      }
+      const img = new Image();
+      img.decoding = "async";
+      sceneImageCache.set(url, img);
+      const markDecoded = () => {
+        if (sceneImageCache.get(url) === img) decodedSceneImages.add(url);
+      };
+      img.addEventListener?.("load", markDecoded, { once: true });
+      img.addEventListener?.(
+        "error",
+        () => {
+          if (sceneImageCache.get(url) === img) sceneImageCache.delete(url);
+        },
+        { once: true }
+      );
+      img.src = url;
+      if (img.complete && img.naturalWidth > 0) decodedSceneImages.add(url);
+      img.decode?.()?.then(markDecoded, () => {
+      });
+    }
+  }
+
+  // frontend/src/state.ts
   var lightBars = /* @__PURE__ */ new Set();
   var sceneTiles = /* @__PURE__ */ new Set();
   var localUnresponsive = /* @__PURE__ */ new Map();
   var pickedTiles = /* @__PURE__ */ new Map();
-  var shared = { data: null, cards: /* @__PURE__ */ new Set(), listeners: /* @__PURE__ */ new Set(), connection: null, onReady: null, unsub: null, generation: 0, retry: null, onWake: null };
+  var shared = {
+    data: null,
+    cards: /* @__PURE__ */ new Set(),
+    listeners: /* @__PURE__ */ new Set(),
+    connection: null,
+    onReady: null,
+    unsub: null,
+    generation: 0,
+    retry: null,
+    onWake: null
+  };
   var openRoutineSheets = /* @__PURE__ */ new Set();
   var openSheets = /* @__PURE__ */ new Set();
   var openPickers = /* @__PURE__ */ new Set();
 
-  // frontend/src/offline.js
+  // frontend/src/offline.ts
   var NON_DELIVERY_ERROR_CODES = /* @__PURE__ */ new Set([
     "unauthorized",
     "invalid",
@@ -826,10 +1597,12 @@
   var DELIVERY_ERROR_RE = /failed to (?:deliver|send|issue cluster command)|device did not respond|no[_\s-]?ack|no[_\s-]?route|delivery[_\s-]?fail|request failed after|not responding|unreachable|timed?\s*out|could not (?:start the scene|set light\.|send)|kon niet worden gestart|device has left/i;
   function isDeliveryError(err) {
     if (!err) return false;
-    const code = typeof err.code === "string" ? err.code : "";
+    if (typeof err === "string") return Boolean(err && DELIVERY_ERROR_RE.test(err));
+    const e5 = err;
+    const code = typeof e5.code === "string" ? e5.code : "";
     if (code && NON_DELIVERY_ERROR_CODES.has(code)) return false;
-    if (err.translation_key === "send_failed" || code === "timeout") return true;
-    const msg = typeof err === "string" ? err : typeof err.message === "string" ? err.message : "";
+    if (e5.translation_key === "send_failed" || code === "timeout") return true;
+    const msg = typeof e5.message === "string" ? e5.message : "";
     return Boolean(msg && DELIVERY_ERROR_RE.test(msg));
   }
   function reconcileUnresponsive(prevData, nextData) {
@@ -850,7 +1623,7 @@
   function markLightUnresponsive(hass, entityId, { report = true } = {}) {
     if (!entityId) return;
     const st = hass?.states?.[entityId];
-    if (isStateUnavailable(st)) return;
+    if (isStateUnavailable(st) || !st) return;
     const backendList = shared.data?.unresponsive_lamps;
     if (!(Array.isArray(backendList) && backendList.includes(entityId))) {
       localUnresponsive.set(entityId, st);
@@ -868,537 +1641,7 @@
     if (localUnresponsive.delete(entityId)) refreshOfflineViews();
   }
 
-  // frontend/src/ui.js
-  function freeScroll(el, { skip } = {}) {
-    let drag = null;
-    const unbind = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
-    };
-    const cleanup = () => {
-      drag = null;
-      cancelAnimationFrame(el._glide);
-      unbind();
-    };
-    el.addEventListener("pointerdown", (ev) => {
-      cancelAnimationFrame(el._glide);
-      if (drag || ev.pointerType !== "mouse" || ev.button !== 0 || skip?.(ev)) return;
-      drag = { x: ev.clientX, left: el.scrollLeft, moved: false, v: 0, lx: ev.clientX, lt: ev.timeStamp };
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", end);
-      window.addEventListener("pointercancel", end);
-    });
-    const move = (ev) => {
-      if (!drag || el.isConnected === false) {
-        cleanup();
-        return;
-      }
-      const dx = ev.clientX - drag.x;
-      if (!drag.moved && Math.abs(dx) > 5) drag.moved = true;
-      if (!drag.moved || el._lock) return;
-      el.scrollLeft = drag.left - dx;
-      const dt = ev.timeStamp - drag.lt;
-      if (dt > 0) {
-        drag.v = 0.7 * (-(ev.clientX - drag.lx) / dt) + 0.3 * drag.v;
-        drag.lx = ev.clientX;
-        drag.lt = ev.timeStamp;
-      }
-    };
-    const end = (ev) => {
-      if (!drag) return;
-      const { moved, v, lt } = drag;
-      drag = null;
-      unbind();
-      if (!moved || el.isConnected === false) return;
-      const stop = (e) => e.stopPropagation();
-      el.addEventListener("click", stop, { capture: true, once: true });
-      setTimeout(() => el.removeEventListener("click", stop, true), 0);
-      if (ev.type === "pointerup" && ev.timeStamp - lt < 80) {
-        let last = performance.now();
-        let speed = v;
-        const step = (now) => {
-          if (el.isConnected === false) return;
-          const dt = Math.min(32, now - last);
-          const before = el.scrollLeft;
-          last = now;
-          el.scrollLeft += speed * dt;
-          speed *= 0.994 ** dt;
-          if (Math.abs(speed) > 0.02 && el.scrollLeft !== before) el._glide = requestAnimationFrame(step);
-        };
-        el._glide = requestAnimationFrame(step);
-      }
-    };
-  }
-  var TACTILE_CSS = `
-  :host { --tt-card: var(--ha-card-background, var(--card-background-color, #fff));
-          --tt-rim: inset 0 0 0 1px var(--divider-color);
-          --tt-raise: 0 1px 1px rgba(0, 0, 0, 0.06), 0 3px 6px -2px rgba(0, 0, 0, 0.1), 0 10px 20px -8px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.1);
-          --tt-sink: inset 0 2px 5px rgba(0, 0, 0, 0.28), inset 0 0 0 1px rgba(0, 0, 0, 0.04);
-          --tt-groove: inset 0 1px 2px rgba(0, 0, 0, 0.14); }`;
-  var BADGE_BASE_CSS = `
-  .badge { position: relative; width: var(--badge, 40px); height: var(--badge, 40px); border-radius: 50%; flex: none;
-           display: grid; place-items: center; --mdc-icon-size: var(--badge-ic, 22px);
-           border: 0; padding: 0; margin: 0; font: inherit;
-           background: color-mix(in srgb, var(--primary-text-color) 7%, var(--tt-card));
-           color: var(--secondary-text-color);
-           box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14), inset 0 0 0 1px color-mix(in srgb, var(--primary-text-color) 12%, transparent);
-           -webkit-tap-highlight-color: transparent;
-           transition: translate 80ms, scale 80ms, box-shadow 140ms, background 180ms, color 180ms; }
-  @media (prefers-reduced-motion: reduce) { .badge { transition: none !important; } }`;
-  var ICON_BADGE_CSS = `
-  ${BADGE_BASE_CSS}
-  /* Ensures a >= 44 px tap target even on 40 px icon buttons. */
-  button.badge { cursor: pointer; }
-  button.badge::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
-  button.badge:disabled { cursor: default; }
-  button.badge:focus { outline: none; }
-  button.badge:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  button.badge:active:not(:disabled) { translate: 0 1px; scale: 0.96; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.28); }
-  .on .badge.light, .badge.light.on {
-    background: radial-gradient(circle at 35% 30%, color-mix(in srgb, rgb(var(--light-rgb)) 42%, #fff), rgb(var(--light-rgb)) 72%);
-    color: var(--bulb-ink, #fff);
-    box-shadow: 0 4px 14px -2px color-mix(in srgb, rgb(var(--light-rgb)) 65%, transparent), inset 0 0 0 1px rgba(255, 255, 255, 0.32);
-  }
-  .on .badge.auto-ic, .badge.auto-ic.on {
-    background: color-mix(in srgb, var(--primary-color) 18%, var(--tt-card));
-    color: var(--primary-color);
-    box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--primary-color) 35%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--primary-color) 32%, transparent);
-  }`;
-  var RUN_BTN_CSS = `
-  .run-btn { position: relative; flex: none; box-sizing: border-box; width: 34px; height: 34px;
-             border-radius: 50%; border: 0; padding: 0; cursor: pointer;
-             display: grid; place-items: center; --mdc-icon-size: 18px;
-             background: var(--tt-card); color: var(--primary-color);
-             background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0) 55%);
-             box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.1);
-             -webkit-tap-highlight-color: transparent;
-             transition: background-color 150ms, box-shadow 120ms, translate 80ms; }
-  .run-btn::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; }
-  .run-btn:not(:disabled):hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, var(--divider-color)), 0 1px 3px rgba(0, 0, 0, 0.14); }
-  .run-btn:not(:disabled):active { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 2px 4px rgba(0, 0, 0, 0.24); }
-  .run-btn:disabled { cursor: default; opacity: 0.45; }
-  .run-btn:focus { outline: none; }
-  .run-btn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  .on .run-btn, .run-btn.on { background-color: color-mix(in srgb, var(--primary-color) 20%, var(--tt-card));
-                              box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, transparent); }
-  @media (prefers-reduced-motion: reduce) { .run-btn { transition: none !important; } }`;
-  var HA_SW_CSS = `
-  ha-switch.ha-sw { flex: none; cursor: pointer; }
-  ha-switch.ha-sw[disabled] { cursor: default; }
-  input.ha-sw { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--primary-color); cursor: pointer; }
-  input.ha-sw:disabled { cursor: default; }`;
-  function makeHaSwitch(className = "ha-sw") {
-    return customElements.get("ha-switch") ? mk("ha-switch", { className }) : mk("input", { type: "checkbox", className });
-  }
-  var FOCUS_CSS = `
-  [tabindex]:focus { outline: none; }
-  [tabindex]:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }`;
-  var HEAD_PEN_CSS = `
-  .head .pen { position: relative; flex: none; border: 0; background: none; padding: 0; width: 28px; height: 28px;
-               border-radius: 50%; cursor: pointer; display: grid; place-items: center;
-               color: var(--primary-color); --mdc-icon-size: 18px;
-               -webkit-tap-highlight-color: transparent; transition: background-color 150ms; }
-  .head .pen::before { content: ""; position: absolute; inset: -8px; border-radius: 50%; }
-  .head .pen:hover { background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
-  .head .pen:active { background: color-mix(in srgb, var(--primary-color) 18%, transparent); }
-  .head .pen:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  .head .pen.done { width: auto; min-width: 56px; padding: 0 12px; border-radius: 14px;
-                    font: inherit; font-size: 13px; font-weight: 600;
-                    background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
-  .head .pen.done::before { inset: -8px -4px; border-radius: 18px; }
-  .head .pen.done:hover { background: color-mix(in srgb, var(--primary-color) 22%, transparent); }
-  .head .pen.done:active { background: color-mix(in srgb, var(--primary-color) 28%, transparent); }`;
-  function syncEditPenButton(btn, editing, { editLabel = "Edit", doneLabel = "Done" } = {}) {
-    const on = Boolean(editing);
-    btn.classList.toggle("done", on);
-    if (on) {
-      btn.textContent = "Done";
-      btn.title = "Done";
-      btn.setAttribute("aria-label", doneLabel);
-    } else {
-      btn.replaceChildren(haIcon("mdi:pencil"));
-      btn.title = editLabel;
-      btn.setAttribute("aria-label", editLabel);
-    }
-    return btn;
-  }
-  function makeEditPenButton(editing, opts) {
-    return syncEditPenButton(mk("button", { type: "button", className: "pen" }), editing, opts);
-  }
-  function keepFocus(host, active, container, fn) {
-    const el = active && host?.shadowRoot?.activeElement;
-    const id = el && (typeof container === "string" ? el.closest?.(container) : container?.contains(el)) ? el.closest?.("[data-id]")?.dataset.id : null;
-    const target = fn();
-    if (id && target) [...target.children].find((node) => node.dataset.id === id)?.focus();
-  }
-  function onActivate(el, fn) {
-    el.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      fn();
-    });
-    el.addEventListener("keydown", (ev) => {
-      if (ev.target === el && (ev.key === "Enter" || ev.key === " ")) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        fn();
-      }
-    });
-  }
-  function statesChanged(card, hass, ids) {
-    const seen = card._seen;
-    if (!seen || seen.length !== ids.length) {
-      card._seen = ids.map((id) => hass.states[id]);
-      return true;
-    }
-    let changed = false;
-    for (let i = 0; i < ids.length; i++) {
-      const state = hass.states[ids[i]];
-      if (state !== seen[i]) {
-        seen[i] = state;
-        changed = true;
-      }
-    }
-    return changed;
-  }
-  var under = (el, x, y) => {
-    const r = el.getBoundingClientRect();
-    return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
-  };
-  function sortable(list, items, active, moved, { handle = null, autoScroll = false, onDrop = null } = {}) {
-    let drag = null;
-    const cancel = () => {
-      if (!drag) return;
-      const { el, timer, raf } = drag;
-      drag = null;
-      clearTimeout(timer);
-      cancelAnimationFrame(raf);
-      el.classList.remove("dragging");
-      el.style.transform = "";
-    };
-    const hover = () => {
-      const all = items();
-      const over = all.find((item) => item !== drag.el && under(item, drag.x, drag.y));
-      if (over) over[all.indexOf(over) > all.indexOf(drag.el) ? "after" : "before"](drag.el);
-      follow();
-    };
-    const edge = () => {
-      if (!drag?.dragging || list.isConnected === false) {
-        cancel();
-        return;
-      }
-      const r = list.getBoundingClientRect();
-      const d = drag.x > r.right - 56 ? 1 : drag.x < r.left + 56 ? -1 : 0;
-      if (d) {
-        list.scrollLeft += d * 9;
-        hover();
-      }
-      drag.raf = requestAnimationFrame(edge);
-    };
-    const ids = () => items().map((el) => el.dataset.id);
-    const follow = () => {
-      const { el, grab, x, y } = drag;
-      el.style.transform = "";
-      const at = el.getBoundingClientRect();
-      el.style.transform = `translate(${x - grab.x - at.left}px, ${y - grab.y - at.top}px)`;
-    };
-    const pickUp = () => {
-      if (!drag || list.isConnected === false) {
-        cancel();
-        return;
-      }
-      clearTimeout(drag.timer);
-      drag.timer = null;
-      drag.dragging = true;
-      drag.el.classList.add("dragging");
-      try {
-        list.setPointerCapture(drag.pointer);
-      } catch (err) {
-      }
-      follow();
-      if (autoScroll) drag.raf = requestAnimationFrame(edge);
-    };
-    const drop = (ev) => {
-      if (!drag || ev.pointerId !== drag.pointer) return;
-      const { el, timer, dragging, raf, startIds } = drag;
-      drag = null;
-      clearTimeout(timer);
-      cancelAnimationFrame(raf);
-      el.classList.remove("dragging");
-      el.style.transform = "";
-      const after = ids();
-      if (dragging && after.some((id, i) => id !== startIds[i])) moved(after);
-      if (dragging) onDrop?.();
-    };
-    list.addEventListener("pointerdown", (ev) => {
-      if (drag) return;
-      const el = active() && ev.button === 0 && items().find((item) => item.contains(ev.target));
-      const button = ev.target.closest("button");
-      const held = handle && ev.target.closest(handle);
-      if (!el || button && button !== el && !held) return;
-      const touch = ev.pointerType === "touch";
-      if (handle && touch && !held) return;
-      const at = el.getBoundingClientRect();
-      drag = {
-        el,
-        pointer: ev.pointerId,
-        x: ev.clientX,
-        y: ev.clientY,
-        from: [ev.clientX, ev.clientY],
-        grab: { x: ev.clientX - at.left, y: ev.clientY - at.top },
-        dragging: false,
-        startIds: ids(),
-        timer: touch && !handle ? setTimeout(pickUp, PICK_UP_MS) : null
-      };
-    });
-    list.addEventListener("pointermove", (ev) => {
-      if (!drag || ev.pointerId !== drag.pointer) return;
-      drag.x = ev.clientX;
-      drag.y = ev.clientY;
-      if (!drag.dragging) {
-        if (Math.hypot(drag.x - drag.from[0], drag.y - drag.from[1]) < 6) return;
-        if (drag.timer) return drop(ev);
-        pickUp();
-      }
-      hover();
-    });
-    list.addEventListener("pointerup", drop);
-    list.addEventListener("pointercancel", drop);
-    list.addEventListener("contextmenu", (ev) => {
-      if (active()) ev.preventDefault();
-    });
-    list.addEventListener("keydown", (ev) => {
-      const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[ev.key];
-      const all = items();
-      const from = all.indexOf(ev.target);
-      if (!active() || !step || from < 0) return;
-      ev.preventDefault();
-      const to = all[from + step];
-      if (!to) return;
-      to[step > 0 ? "after" : "before"](ev.target);
-      moved(ids());
-      ev.target.focus();
-    });
-    const hold = (ev) => {
-      if (drag?.dragging) ev.preventDefault();
-    };
-    let holding = false;
-    return {
-      isDragging() {
-        return Boolean(drag?.dragging);
-      },
-      sync() {
-        if (active() === holding) return;
-        holding = active();
-        if (holding) list.addEventListener("touchmove", hold, { passive: false });
-        else list.removeEventListener("touchmove", hold);
-      },
-      destroy() {
-        cancel();
-        if (holding) {
-          holding = false;
-          list.removeEventListener("touchmove", hold);
-        }
-      }
-    };
-  }
-  var SNAV_CSS = `
-  .snav { display: none; align-items: center; gap: 4px; }
-  @media (hover: hover) and (pointer: fine) {
-    .snav:not([hidden]) { display: inline-flex; }
-  }
-  .sbtn { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center;
-          --mdc-icon-size: 18px; cursor: pointer; color: var(--secondary-text-color);
-          background: var(--sbtn-bg, var(--tt-card)); box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.08);
-          -webkit-tap-highlight-color: transparent; transition: color 120ms, opacity 120ms, translate 80ms, box-shadow 120ms; }
-  .sbtn:hover:not(:disabled) { color: var(--primary-color); box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, var(--divider-color)), 0 1px 2px rgba(0, 0, 0, 0.12); }
-  .sbtn:active:not(:disabled) { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 1px 2px rgba(0, 0, 0, 0.2); }
-  .sbtn:disabled { opacity: 0.32; cursor: default; box-shadow: 0 0 0 1px var(--divider-color); }
-  .sbtn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  @media (prefers-reduced-motion: reduce) { .sbtn { transition: none; } }`;
-  var CHIP_CSS = `
-  .chip { flex: none; min-height: var(--chip-h, 34px); padding: var(--chip-pad, 5px 14px); border-radius: var(--chip-r, 17px);
-          font: inherit; font-size: 13px; font-weight: var(--chip-w, 500); color: var(--primary-text-color);
-          background: none; border: 1px solid var(--divider-color); cursor: pointer; }
-  .chip[aria-pressed="true"] { color: var(--primary-color); border-color: var(--primary-color);
-                               background: var(--chip-on-bg, color-mix(in srgb, var(--primary-color) 10%, transparent)); }`;
-  function attachScrollButtons(el, slot, label) {
-    const nav = mk("div", { className: "snav", hidden: true });
-    const makeBtn = (icon, dir, verb) => {
-      const btn = mk("button", { type: "button", className: "sbtn", title: `Scroll ${verb}` }, haIcon(`mdi:${icon}`));
-      btn.setAttribute("aria-label", `Scroll ${label} ${verb}`);
-      btn.addEventListener("click", () => scrollByDir(dir));
-      return btn;
-    };
-    const sync = () => {
-      const max = Math.max(0, el.scrollWidth - el.clientWidth);
-      const overflows = max > 2;
-      nav.hidden = !overflows;
-      prev.disabled = !overflows || el.scrollLeft <= 1;
-      next.disabled = !overflows || el.scrollLeft >= max - 1;
-    };
-    let raf = null;
-    const scheduleSync = () => {
-      sync();
-      if (typeof requestAnimationFrame !== "function" || raf !== null) return;
-      raf = requestAnimationFrame(() => {
-        raf = null;
-        sync();
-      });
-    };
-    const scrollByDir = (dir) => {
-      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(el._glide);
-      const max = Math.max(0, el.scrollWidth - el.clientWidth);
-      const step = Math.max(120, Math.round(el.clientWidth * 0.8));
-      const target = Math.max(0, Math.min(max, el.scrollLeft + dir * step));
-      const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-      if (typeof el.scrollTo === "function") {
-        el.scrollTo({ left: target, behavior: reduced ? "auto" : "smooth" });
-      } else {
-        el.scrollLeft = target;
-      }
-      sync();
-    };
-    const prev = makeBtn("chevron-left", -1, "left");
-    const next = makeBtn("chevron-right", 1, "right");
-    nav.append(prev, next);
-    slot.append(nav);
-    const finePointer = typeof matchMedia !== "function" || matchMedia("(hover: hover) and (pointer: fine)").matches;
-    if (finePointer) el.addEventListener("scroll", sync, { passive: true });
-    el._syncScrollNav = scheduleSync;
-    scheduleSync();
-    return { nav, prev, next, sync: scheduleSync };
-  }
-  function applyEntityOrder(items, order, getId = (item) => item.entity_id) {
-    if (!Array.isArray(items) || !Array.isArray(order) || !order.length) return items ? [...items] : [];
-    const at = new Map(order.map((id, i) => [String(id), i]));
-    return [...items].sort((a, b) => (at.get(String(getId(a))) ?? order.length) - (at.get(String(getId(b))) ?? order.length));
-  }
-  function makeGripHandle(title = "Hold and drag to move") {
-    const handle = mk("span", { className: "handle", title });
-    handle.setAttribute("aria-hidden", "true");
-    handle.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg>`;
-    return handle;
-  }
-  function openHaEditor(domain, configId) {
-    const safeDomain = domain === "script" ? "script" : "automation";
-    navigateHa(`/config/${safeDomain}/edit/${encodeURIComponent(String(configId))}`);
-  }
-  function scrollingAncestor(el) {
-    let node = el;
-    while (node) {
-      if (node.scrollHeight > node.clientHeight + 1) {
-        const oy = typeof getComputedStyle === "function" ? getComputedStyle(node).overflowY : "";
-        if (oy === "auto" || oy === "scroll" || oy === "overlay") return node;
-      }
-      node = node.parentElement || node.getRootNode?.()?.host || null;
-    }
-    return document.scrollingElement || document.documentElement || null;
-  }
-  function navigateHa(path) {
-    history.pushState(null, "", path);
-    window.dispatchEvent(new CustomEvent("location-changed"));
-  }
-  var RANGE_SLIDER_CSS = `
-  .rng { position: relative; flex: 1; min-width: 0; height: 28px; display: flex; align-items: center;
-         --thumb: 18px; --track-h: 6px; --frac: 0; }
-  .rng.stepped { --track-h: 8px; }
-  .rng[data-disabled="true"] { opacity: 0.5; }
-  .rng-track { position: absolute; left: 0; right: 0; top: 50%; height: var(--track-h); transform: translateY(-50%);
-               border-radius: 999px; pointer-events: none; overflow: hidden;
-               background: color-mix(in srgb, var(--primary-text-color) 18%, transparent); }
-  .rng-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: var(--primary-color);
-              width: calc(var(--thumb) / 2 + var(--frac) * (100% - var(--thumb))); }
-  .rng[data-empty="true"] .rng-fill { width: 0; }
-  .rng[data-full="true"] .rng-fill { width: 100%; }
-  .rng-ticks { position: absolute; left: calc(var(--thumb) / 2); right: calc(var(--thumb) / 2); top: 0; bottom: 0; }
-  .rng-tick { position: absolute; top: 50%; width: 3px; height: 3px; border-radius: 50%;
-              transform: translate(-50%, -50%);
-              background: color-mix(in srgb, var(--primary-text-color) 48%, transparent); }
-  .rng-tick[data-passed="true"] { background: rgba(0, 0, 0, 0.36); box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.28); }
-  .rng-tick[data-current="true"] { opacity: 0; }
-  .rng input[type="range"] { position: relative; z-index: 1; -webkit-appearance: none; appearance: none;
-                             width: 100%; min-width: 0; height: 28px; margin: 0; padding: 0; border: 0;
-                             background: transparent; cursor: pointer; touch-action: pan-y;
-                             -webkit-tap-highlight-color: transparent; }
-  .rng input[type="range"]::-webkit-slider-runnable-track { height: var(--track-h); background: transparent; background-image: none; box-shadow: none; border-radius: 0; border: 0; }
-  .rng input[type="range"]::-moz-range-track { height: var(--track-h); background: transparent; box-shadow: none; border-radius: 0; border: 0; }
-  .rng input[type="range"]::-moz-range-progress { height: var(--track-h); background: transparent; box-shadow: none; border-radius: 0; border: 0; }
-  .rng input[type="range"]::-webkit-slider-thumb {
-    -webkit-appearance: none; width: var(--thumb); height: var(--thumb); border-radius: 50%; border: 0;
-    margin-top: calc((var(--track-h) - var(--thumb)) / 2);
-    background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
-  }
-  .rng input[type="range"]::-moz-range-thumb {
-    width: var(--thumb); height: var(--thumb); border-radius: 50%; border: 0;
-    background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
-  }
-  .rng input[type="range"]:focus { outline: none; }
-  .rng input[type="range"]:focus-visible { outline: none; }
-  .rng input[type="range"]:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  .rng input[type="range"]:focus-visible::-moz-range-thumb { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  .rng input[type="range"]:disabled { cursor: default; }`;
-  function makeRangeSlider({ min, max, step = 1, value, ariaLabel = "", disabled = false, ticks = 0, onInput, onChange }) {
-    const fill = mk("span", { className: "rng-fill" });
-    const tickEls = [];
-    const trackKids = [fill];
-    if (ticks >= 2) {
-      const ticksWrap = mk("span", { className: "rng-ticks" });
-      for (let i = 0; i < ticks; i++) {
-        const dot = mk("span", { className: "rng-tick" });
-        if (dot.style) dot.style.left = `${i / (ticks - 1) * 100}%`;
-        dot.setAttribute("data-step", String(i + 1));
-        tickEls.push(dot);
-        ticksWrap.append(dot);
-      }
-      trackKids.push(ticksWrap);
-    }
-    const track = mk("span", { className: "rng-track" }, ...trackKids);
-    track.setAttribute("aria-hidden", "true");
-    const wrap = mk("span", { className: ticks >= 2 ? "rng stepped" : "rng" }, track);
-    const sync = (val, nextMin = Number(input.min), nextMax = Number(input.max), nextDisabled = input.disabled) => {
-      const span = nextMax - nextMin;
-      const frac = span > 0 ? Math.max(0, Math.min(1, (Number(val) - nextMin) / span)) : 0;
-      wrap.style?.setProperty?.("--frac", String(frac));
-      wrap.setAttribute("data-empty", String(span <= 0 || frac <= 0));
-      wrap.setAttribute("data-full", String(span > 0 && frac >= 1));
-      wrap.setAttribute("data-disabled", String(Boolean(nextDisabled)));
-      if (tickEls.length) {
-        const activeIdx = Math.round(frac * (tickEls.length - 1));
-        tickEls.forEach((dot, i) => {
-          dot.setAttribute("data-passed", String(i < activeIdx));
-          dot.setAttribute("data-current", String(i === activeIdx));
-        });
-      }
-    };
-    const input = mk("input", {
-      type: "range",
-      min,
-      max,
-      step,
-      value,
-      ...ariaLabel ? { ariaLabel } : {},
-      ...disabled ? { disabled: true } : {},
-      oninput: (e) => {
-        const v = Number(e.target.value);
-        sync(v);
-        onInput?.(v, e);
-      },
-      ...onChange ? {
-        onchange: (e) => {
-          const v = Number(e.target.value);
-          sync(v);
-          onChange(v, e);
-        }
-      } : {}
-    });
-    if (ariaLabel) input.setAttribute("aria-label", ariaLabel);
-    wrap.append(input);
-    sync(value, min, max, disabled);
-    return { wrap, input, sync };
-  }
-
-  // frontend/src/store.js
+  // frontend/src/store.ts
   var setupAsked = null;
   var lastSetup = null;
   var setupSeq = 0;
@@ -1417,7 +1660,7 @@
         lastSetup = setup;
         if (preloadWanted) {
           setupPreloaded = true;
-          preloadSceneImages((setup?.zones || []).flatMap((z) => z.scenes || []));
+          preloadSceneImages((setup?.zones || []).flatMap((z2) => z2.scenes || []));
         }
         roomNames = setupNames(hass, setup);
         if (revBefore != null && lastConfigRevision == null) lastConfigRevision = revBefore;
@@ -1430,7 +1673,7 @@
       setupAsked = req;
     } else if (preloadWanted && lastSetup && !setupPreloaded) {
       setupPreloaded = true;
-      preloadSceneImages((lastSetup?.zones || []).flatMap((z) => z.scenes || []));
+      preloadSceneImages((lastSetup?.zones || []).flatMap((z2) => z2.scenes || []));
     }
     return setupAsked;
   }
@@ -1438,26 +1681,29 @@
   var roomIdsTried = null;
   var roomsHass = null;
   var lastConfigRevision = null;
-  var setupNames = (hass, setup) => JSON.stringify((setup?.zones ?? []).map((z) => [
-    hass?.states?.[z.light_entity_id]?.attributes?.friendly_name ?? null,
-    hass?.areas?.[z.area_id]?.name ?? null,
-    ...(z.lamps ?? []).map((l) => hass?.states?.[l.entity_id]?.attributes?.friendly_name ?? null),
-    ...(z.plugs ?? []).map((p) => hass?.states?.[p.entity_id]?.attributes?.friendly_name ?? null)
+  var setupNames = (hass, setup) => JSON.stringify((setup?.zones ?? []).map((z2) => [
+    hass?.states?.[z2.light_entity_id]?.attributes?.friendly_name ?? null,
+    (z2.area_id ? hass?.areas?.[z2.area_id]?.name : null) ?? null,
+    ...(z2.lamps ?? []).map((l4) => hass?.states?.[l4.entity_id]?.attributes?.friendly_name ?? null),
+    ...(z2.plugs ?? []).map((p4) => hass?.states?.[p4.entity_id]?.attributes?.friendly_name ?? null)
   ]));
   function checkRooms(hass = roomsHass) {
     roomsHass = hass;
-    if (!hass || !lastSetup) return;
+    const setup = lastSetup;
+    if (!hass || !setup) return;
     const ids = shared.data && Object.keys(shared.data.zone_scenes || {}).sort().join();
-    const newIds = ids && ids !== lastSetup.zones.map((z) => String(z.zone_id)).sort().join() && ids !== roomIdsTried;
+    const newIds = Boolean(
+      ids && ids !== setup.zones.map((z2) => String(z2.zone_id)).sort().join() && ids !== roomIdsTried
+    );
     const rev = shared.data?.config_revision ?? null;
     if (rev != null && lastConfigRevision == null) lastConfigRevision = rev;
     const revChanged = rev != null && lastConfigRevision != null && rev !== lastConfigRevision;
-    const names = setupNames(hass, lastSetup);
+    const names = setupNames(hass, setup);
     if (!newIds && !revChanged && names === roomNames) return;
     const prevIds = roomIdsTried;
     const prevRev = lastConfigRevision;
     const prevNames = roomNames;
-    if (newIds) roomIdsTried = ids;
+    if (newIds && ids) roomIdsTried = ids;
     if (revChanged) lastConfigRevision = rev;
     roomNames = names;
     loadSetup(hass, true).catch(() => {
@@ -1468,9 +1714,9 @@
   }
   function areaCounts(zones) {
     const counts = /* @__PURE__ */ new Map();
-    for (const z of zones || []) {
-      if (!z.umbrella && z.area_id) {
-        counts.set(z.area_id, (counts.get(z.area_id) || 0) + 1);
+    for (const z2 of zones || []) {
+      if (!z2.umbrella && z2.area_id) {
+        counts.set(z2.area_id, (counts.get(z2.area_id) || 0) + 1);
       }
     }
     return counts;
@@ -1499,22 +1745,22 @@
   }
   function zoneHead(zone, display, allZones = lastSetup?.zones) {
     const lamps = Array.isArray(zone.lamps) ? zone.lamps : [];
-    const lampIds = lamps.map((l) => l.entity_id).filter(Boolean);
+    const lampIds = lamps.map((l4) => l4.entity_id).filter(Boolean);
     const hasMembers = lampIds.length > 1 || zone.is_group && lampIds.length === 1 && lampIds[0] !== zone.light_entity_id;
     let plugEntities = [];
     if (!zone.is_group) {
-      plugEntities = [...new Set((zone.plugs || []).map((p) => p.entity_id).filter(Boolean))];
-    } else if (zone.umbrella && Array.isArray(allZones)) {
+      plugEntities = [...new Set((zone.plugs || []).map((p4) => p4.entity_id).filter(Boolean))];
+    } else if (zone.umbrella && allZones?.length) {
       const zoneLampIds = new Set(lampIds);
       const seen = /* @__PURE__ */ new Set();
-      for (const z of allZones) {
-        if (z.is_group || !z.plugs?.length) continue;
-        const innerMatch = z.light_entity_id && zoneLampIds.has(z.light_entity_id) || Array.isArray(z.lamps) && z.lamps.some((l) => l.entity_id && zoneLampIds.has(l.entity_id));
+      for (const z2 of allZones) {
+        if (z2.is_group || !z2.plugs?.length) continue;
+        const innerMatch = z2.light_entity_id && zoneLampIds.has(z2.light_entity_id) || Array.isArray(z2.lamps) && z2.lamps.some((l4) => l4.entity_id && zoneLampIds.has(l4.entity_id));
         if (!innerMatch) continue;
-        for (const p of z.plugs) {
-          if (p?.entity_id && !seen.has(p.entity_id)) {
-            seen.add(p.entity_id);
-            plugEntities.push(p.entity_id);
+        for (const p4 of z2.plugs) {
+          if (p4?.entity_id && !seen.has(p4.entity_id)) {
+            seen.add(p4.entity_id);
+            plugEntities.push(p4.entity_id);
           }
         }
       }
@@ -1525,7 +1771,7 @@
       ...hasMembers ? {
         member_entities: lampIds,
         member_meta: Object.fromEntries(
-          lamps.filter((l) => l.entity_id).map((l) => [l.entity_id, { signify: Boolean(l.signify), dimmable: l.kind !== "on_off" }])
+          lamps.filter((l4) => l4.entity_id).map((l4) => [l4.entity_id, { signify: Boolean(l4.signify), dimmable: l4.kind !== "on_off" }])
         )
       } : {},
       ...plugEntities.length ? { plug_entities: plugEntities } : {},
@@ -1542,20 +1788,20 @@
     const zones = setup?.zones || [];
     if (config.zone_id != null && config.zone_id !== "") {
       const want = String(config.zone_id);
-      return zones.find((z) => String(z.zone_id) === want) || null;
+      return zones.find((z2) => String(z2.zone_id) === want) || null;
     }
     if (config.entity) {
-      return zones.find((z) => z.light_entity_id === config.entity) || null;
+      return zones.find((z2) => z2.light_entity_id === config.entity) || null;
     }
     return null;
   }
   function defaultRoomOrder(zones) {
     const counts = areaCounts(zones);
-    return (zones || []).filter((z) => !z.umbrella).sort((a, b) => {
-      const fa = a.floor_level ?? Infinity;
-      const fb = b.floor_level ?? Infinity;
+    return (zones || []).filter((z2) => !z2.umbrella).sort((a3, b3) => {
+      const fa = a3.floor_level ?? Infinity;
+      const fb = b3.floor_level ?? Infinity;
       if (fa !== fb) return fa - fb;
-      return zoneDisplay(a, counts).name.localeCompare(zoneDisplay(b, counts).name);
+      return zoneDisplay(a3, counts).name.localeCompare(zoneDisplay(b3, counts).name);
     });
   }
   var ScenicZhaStrategy = class extends HTMLElement {
@@ -1585,37 +1831,10 @@
       el._retryTimer = setTimeout(() => {
         if (token !== el._token) return;
         el._token = null;
-        retryLoad(el, onReady, onMiss);
+        void retryLoad(el, onReady, onMiss);
       }, CARD_RETRY_S * 1e3);
     }
   }
-  var ScenicZhaCard = class extends HTMLElement {
-    setConfig(config) {
-      this._validate(config);
-      this._config = config;
-      this._seen = null;
-      this._watchIds = null;
-      this._root = this._root || this.attachShadow({ mode: "open" });
-      this._render();
-      this._update();
-    }
-    _validate() {
-    }
-    getGridOptions() {
-      return { columns: "full", rows: "auto" };
-    }
-    set hass(hass) {
-      this._hass = hass;
-      if (!this._config) return;
-      const ids = this._watchIds = this._watchIds || this._watching();
-      if (statesChanged(this, hass, ids)) this._update();
-    }
-    _watching() {
-      return [];
-    }
-    _update() {
-    }
-  };
   function refreshBars(zoneId) {
     const want = zoneId != null ? String(zoneId) : "";
     for (const bar of lightBars) {
@@ -1629,15 +1848,15 @@
     const scenes = zid && shared.data?.zone_scenes?.[zid] || zid && findZone(lastSetup, { zone_id: zid })?.scenes || fallbackScenes || [];
     const pickedKey = String(zoneId ?? selectEntityId ?? "");
     const picked = pickedKey ? pickedTiles.get(pickedKey) : null;
-    if (picked) return scenes.find((s) => s.key === picked.scene?.key) || picked.scene || null;
+    if (picked) return scenes.find((s4) => s4.key === picked.scene?.key) || picked.scene || null;
     if (!selectEntityId) return null;
     const selectEntity = hass?.states?.[selectEntityId] || null;
-    if (isStateUnavailable(selectEntity)) return null;
-    return scenes.find((s) => s.name === selectEntity.state || s.key === selectEntity.state) || null;
+    if (isStateUnavailable(selectEntity) || !selectEntity) return null;
+    return scenes.find((s4) => s4.name === selectEntity.state || s4.key === selectEntity.state) || null;
   }
   function lampScene(entityId) {
     const own = shared.data?.lamp_scenes?.[entityId];
-    return own ? shared.data?.zone_scenes?.[own.zone_id]?.find((s) => s.key === own.key) || null : null;
+    return own ? shared.data?.zone_scenes?.[own.zone_id]?.find((s4) => s4.key === own.key) || null : null;
   }
   function listenOnlineWake(onTrigger) {
     let stopped = false;
@@ -1661,12 +1880,12 @@
     shared.onWake = null;
   }
   function notifySharedCards() {
-    for (const c of [...shared.cards]) {
-      c._sharedChanged();
+    for (const c4 of [...shared.cards]) {
+      c4._sharedChanged();
     }
   }
   function dropShared() {
-    clearTimeout(shared.retry);
+    if (shared.retry != null) clearTimeout(shared.retry);
     clearSharedWake();
     shared.generation += 1;
     if (shared.onReady) shared.connection?.removeEventListener?.("ready", shared.onReady);
@@ -1675,15 +1894,16 @@
     Object.assign(shared, { connection: null, onReady: null, unsub: null });
   }
   function ensureSharedConnection(hass) {
-    if (!hass?.connection || shared.connection === hass.connection) return;
+    const conn = hass?.connection;
+    if (!conn || shared.connection === conn) return;
     dropShared();
-    shared.connection = hass.connection;
+    shared.connection = conn;
     shared.onReady = () => {
       shared.unsub = null;
-      subscribeShared(hass.connection);
+      subscribeShared(conn);
     };
-    subscribeShared(hass.connection);
-    hass.connection.addEventListener?.("ready", shared.onReady);
+    subscribeShared(conn);
+    conn.addEventListener?.("ready", shared.onReady);
   }
   function watchShared(hass, card) {
     shared.cards.add(card);
@@ -1699,7 +1919,7 @@
     });
   }
   function subscribeShared(connection, tries = 0) {
-    clearTimeout(shared.retry);
+    if (shared.retry != null) clearTimeout(shared.retry);
     clearSharedWake();
     const generation = ++shared.generation;
     const current = () => generation === shared.generation;
@@ -1753,7 +1973,7 @@
     const id = String(zoneId);
     const findMatch = (data) => {
       const list = data?.zone_scenes?.[id];
-      return Array.isArray(list) ? list.find((s) => s.key === sceneKey && s.scene_entity_id) || null : null;
+      return Array.isArray(list) ? list.find((s4) => s4.key === sceneKey && s4.scene_entity_id) || null : null;
     };
     const existing = findMatch(shared.data);
     if (existing) return Promise.resolve(existing);
@@ -1768,7 +1988,7 @@
       const finish = (value) => {
         if (done) return;
         done = true;
-        clearTimeout(timer);
+        if (timer != null) clearTimeout(timer);
         shared.listeners.delete(onUpdate);
         resolve(value);
       };
@@ -1785,7 +2005,10 @@
     not_found: "Room or scene not found",
     not_loaded: "Scenic-ZHA isn't loaded right now"
   };
-  var errorText = (err) => err?.message || ERROR_MESSAGES[err?.code] || err?.code || String(err);
+  var errorText = (err) => {
+    const e5 = err;
+    return e5?.message || (e5?.code ? ERROR_MESSAGES[e5.code] : void 0) || e5?.code || String(err);
+  };
   function toast(message) {
     document.querySelector("home-assistant")?.dispatchEvent(
       new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true })
@@ -1803,69 +2026,594 @@
       data.layouts[zoneId] = scenes;
     });
   }
-  var roomSceneKeys = (zoneId) => (shared.data?.zone_scenes?.[zoneId] ?? []).filter((s) => s.kind !== "saved").map((s) => s.key);
+  var roomSceneKeys = (zoneId) => (shared.data?.zone_scenes?.[zoneId] ?? []).filter((s4) => s4.kind !== "saved").map((s4) => s4.key);
   function setRoomsHass(hass) {
     roomsHass = hass;
   }
 
-  // frontend/src/sheet.js
+  // frontend/src/ui.ts
+  function freeScroll(el, { skip } = {}) {
+    let drag = null;
+    const unbind = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
+    const cleanup = () => {
+      drag = null;
+      if (el._glide != null) cancelAnimationFrame(el._glide);
+      unbind();
+    };
+    el.addEventListener("pointerdown", (ev) => {
+      if (el._glide != null) cancelAnimationFrame(el._glide);
+      if (drag || ev.pointerType !== "mouse" || ev.button !== 0 || skip?.(ev)) return;
+      drag = { x: ev.clientX, left: el.scrollLeft, moved: false, v: 0, lx: ev.clientX, lt: ev.timeStamp };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", end);
+      window.addEventListener("pointercancel", end);
+    });
+    const move = (ev) => {
+      if (!drag || el.isConnected === false) {
+        cleanup();
+        return;
+      }
+      const dx = ev.clientX - drag.x;
+      if (!drag.moved && Math.abs(dx) > 5) drag.moved = true;
+      if (!drag.moved || el._lock) return;
+      el.scrollLeft = drag.left - dx;
+      const dt = ev.timeStamp - drag.lt;
+      if (dt > 0) {
+        drag.v = 0.7 * (-(ev.clientX - drag.lx) / dt) + 0.3 * drag.v;
+        drag.lx = ev.clientX;
+        drag.lt = ev.timeStamp;
+      }
+    };
+    const end = (ev) => {
+      if (!drag) return;
+      const { moved, v: v2, lt } = drag;
+      drag = null;
+      unbind();
+      if (!moved || el.isConnected === false) return;
+      const stop = (e5) => e5.stopPropagation();
+      el.addEventListener("click", stop, { capture: true, once: true });
+      setTimeout(() => el.removeEventListener("click", stop, true), 0);
+      if (ev.type === "pointerup" && ev.timeStamp - lt < 80) {
+        let last = performance.now();
+        let speed = v2;
+        const step = (now) => {
+          if (el.isConnected === false) return;
+          const dt = Math.min(32, now - last);
+          const before = el.scrollLeft;
+          last = now;
+          el.scrollLeft += speed * dt;
+          speed *= 0.994 ** dt;
+          if (Math.abs(speed) > 0.02 && el.scrollLeft !== before) el._glide = requestAnimationFrame(step);
+        };
+        el._glide = requestAnimationFrame(step);
+      }
+    };
+  }
+  function makeHaSwitch(className = "ha-sw") {
+    return customElements.get("ha-switch") ? mk("ha-switch", { className }) : mk("input", { type: "checkbox", className });
+  }
+  function syncEditPenButton(btn, editing, { editLabel = "Edit", doneLabel = "Done" } = {}) {
+    const on = Boolean(editing);
+    btn.classList.toggle("done", on);
+    if (on) {
+      btn.textContent = "Done";
+      btn.title = "Done";
+      btn.setAttribute("aria-label", doneLabel);
+    } else {
+      btn.replaceChildren(haIcon("mdi:pencil"));
+      btn.title = editLabel;
+      btn.setAttribute("aria-label", editLabel);
+    }
+    return btn;
+  }
+  function makeEditPenButton(editing, opts) {
+    return syncEditPenButton(mk("button", { type: "button", className: "pen" }), editing, opts);
+  }
+  function keepFocus(host, active, container, fn) {
+    const el = active ? host?.shadowRoot?.activeElement : null;
+    const inContainer = el && (typeof container === "string" ? el.closest?.(container) : container?.contains(el));
+    const id = inContainer ? el.closest?.("[data-id]")?.dataset.id : null;
+    const target = fn();
+    if (id && target) {
+      const match = [...target.children].find((node) => node.dataset?.id === id);
+      match?.focus();
+    }
+  }
+  function onActivate(el, fn) {
+    el.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      fn();
+    });
+    el.addEventListener("keydown", (ev) => {
+      if (ev.target === el && (ev.key === "Enter" || ev.key === " ")) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        fn();
+      }
+    });
+  }
+  function statesChanged(card, hass, ids) {
+    const seen = card._seen;
+    if (!seen || seen.length !== ids.length) {
+      card._seen = ids.map((id) => hass.states[id]);
+      return true;
+    }
+    let changed = false;
+    for (let i7 = 0; i7 < ids.length; i7++) {
+      const state = hass.states[ids[i7]];
+      if (state !== seen[i7]) {
+        seen[i7] = state;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+  function shouldDismissSheetDrag(dy, vy, height) {
+    if (!(dy > 0)) return false;
+    const h3 = Number(height) > 0 ? Number(height) : 400;
+    const threshold = Math.min(120, Math.max(48, Math.round(h3 * 0.28)));
+    return dy >= threshold || dy >= 24 && vy > 0.5;
+  }
+  var under = (el, x2, y3) => {
+    const r5 = el.getBoundingClientRect();
+    return x2 >= r5.left && x2 < r5.right && y3 >= r5.top && y3 < r5.bottom;
+  };
+  function sortable(list, items, active, moved, { handle = null, autoScroll = false, onDrop = null } = {}) {
+    let drag = null;
+    const cancel = () => {
+      if (!drag) return;
+      const { el, timer, raf } = drag;
+      drag = null;
+      if (timer != null) clearTimeout(timer);
+      if (raf != null) cancelAnimationFrame(raf);
+      el.classList.remove("dragging");
+      el.style.transform = "";
+    };
+    const follow = () => {
+      if (!drag) return;
+      const { el, grab, x: x2, y: y3 } = drag;
+      el.style.transform = "";
+      const at = el.getBoundingClientRect();
+      el.style.transform = `translate(${x2 - grab.x - at.left}px, ${y3 - grab.y - at.top}px)`;
+    };
+    const hover = () => {
+      if (!drag) return;
+      const current = drag;
+      const all = items();
+      const over = all.find((item) => item !== current.el && under(item, current.x, current.y));
+      if (over) over[all.indexOf(over) > all.indexOf(current.el) ? "after" : "before"](current.el);
+      follow();
+    };
+    const edge = () => {
+      if (!drag?.dragging || list.isConnected === false) {
+        cancel();
+        return;
+      }
+      const r5 = list.getBoundingClientRect();
+      const d3 = drag.x > r5.right - 56 ? 1 : drag.x < r5.left + 56 ? -1 : 0;
+      if (d3) {
+        list.scrollLeft += d3 * 9;
+        hover();
+      }
+      if (drag) drag.raf = requestAnimationFrame(edge);
+    };
+    const ids = () => items().map((el) => el.dataset.id ?? "");
+    const pickUp = () => {
+      if (!drag || list.isConnected === false) {
+        cancel();
+        return;
+      }
+      if (drag.timer != null) clearTimeout(drag.timer);
+      drag.timer = null;
+      drag.dragging = true;
+      drag.el.classList.add("dragging");
+      try {
+        list.setPointerCapture(drag.pointer);
+      } catch {
+      }
+      follow();
+      if (autoScroll) drag.raf = requestAnimationFrame(edge);
+    };
+    const drop = (ev) => {
+      if (!drag || ev.pointerId !== drag.pointer) return;
+      const { el, timer, dragging, raf, startIds } = drag;
+      drag = null;
+      if (timer != null) clearTimeout(timer);
+      if (raf != null) cancelAnimationFrame(raf);
+      el.classList.remove("dragging");
+      el.style.transform = "";
+      const after = ids();
+      if (dragging && after.some((id, i7) => id !== startIds[i7])) moved(after);
+      if (dragging) onDrop?.();
+    };
+    list.addEventListener("pointerdown", (ev) => {
+      if (drag) return;
+      const target = ev.target;
+      const el = active() && ev.button === 0 && target ? items().find((item) => item.contains(target)) : void 0;
+      const button = target?.closest("button") ?? null;
+      const held = handle && target ? target.closest(handle) : null;
+      if (!el || button && button !== el && !held) return;
+      const touch = ev.pointerType === "touch";
+      if (handle && touch && !held) return;
+      const at = el.getBoundingClientRect();
+      drag = {
+        el,
+        pointer: ev.pointerId,
+        x: ev.clientX,
+        y: ev.clientY,
+        from: [ev.clientX, ev.clientY],
+        grab: { x: ev.clientX - at.left, y: ev.clientY - at.top },
+        dragging: false,
+        startIds: ids(),
+        timer: touch && !handle ? setTimeout(pickUp, PICK_UP_MS) : null,
+        raf: null
+      };
+    });
+    list.addEventListener("pointermove", (ev) => {
+      if (!drag || ev.pointerId !== drag.pointer) return;
+      drag.x = ev.clientX;
+      drag.y = ev.clientY;
+      if (!drag.dragging) {
+        if (Math.hypot(drag.x - drag.from[0], drag.y - drag.from[1]) < 6) return;
+        if (drag.timer) {
+          drop(ev);
+          return;
+        }
+        pickUp();
+      }
+      hover();
+    });
+    list.addEventListener("pointerup", drop);
+    list.addEventListener("pointercancel", drop);
+    list.addEventListener("contextmenu", (ev) => {
+      if (active()) ev.preventDefault();
+    });
+    list.addEventListener("keydown", (ev) => {
+      const stepMap = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
+      const step = stepMap[ev.key];
+      const all = items();
+      const target = ev.target;
+      const from = target ? all.indexOf(target) : -1;
+      if (!active() || !step || from < 0 || !target) return;
+      ev.preventDefault();
+      const to = all[from + step];
+      if (!to) return;
+      to[step > 0 ? "after" : "before"](target);
+      moved(ids());
+      target.focus();
+    });
+    const hold = (ev) => {
+      if (drag?.dragging) ev.preventDefault();
+    };
+    let holding = false;
+    return {
+      isDragging() {
+        return Boolean(drag?.dragging);
+      },
+      sync() {
+        if (active() === holding) return;
+        holding = active();
+        if (holding) list.addEventListener("touchmove", hold, { passive: false });
+        else list.removeEventListener("touchmove", hold);
+      },
+      destroy() {
+        cancel();
+        if (holding) {
+          holding = false;
+          list.removeEventListener("touchmove", hold);
+        }
+      }
+    };
+  }
+  function attachScrollButtons(el, slot, label) {
+    const nav = mk("div", { className: "snav", hidden: true });
+    const makeBtn = (icon, dir, verb) => {
+      const btn = mk("button", { type: "button", className: "sbtn", title: `Scroll ${verb}` }, haIcon(`mdi:${icon}`));
+      btn.setAttribute("aria-label", `Scroll ${label} ${verb}`);
+      btn.addEventListener("click", () => scrollByDir(dir));
+      return btn;
+    };
+    const sync = () => {
+      const max = Math.max(0, el.scrollWidth - el.clientWidth);
+      const overflows = max > 2;
+      nav.hidden = !overflows;
+      prev.disabled = !overflows || el.scrollLeft <= 1;
+      next.disabled = !overflows || el.scrollLeft >= max - 1;
+    };
+    let raf = null;
+    const scheduleSync = () => {
+      sync();
+      if (typeof requestAnimationFrame !== "function" || raf !== null) return;
+      raf = requestAnimationFrame(() => {
+        raf = null;
+        sync();
+      });
+    };
+    const scrollByDir = (dir) => {
+      if (typeof cancelAnimationFrame === "function" && el._glide != null) cancelAnimationFrame(el._glide);
+      const max = Math.max(0, el.scrollWidth - el.clientWidth);
+      const step = Math.max(120, Math.round(el.clientWidth * 0.8));
+      const target = Math.max(0, Math.min(max, el.scrollLeft + dir * step));
+      const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+      if (typeof el.scrollTo === "function") {
+        el.scrollTo({ left: target, behavior: reduced ? "auto" : "smooth" });
+      } else {
+        el.scrollLeft = target;
+      }
+      sync();
+    };
+    const prev = makeBtn("chevron-left", -1, "left");
+    const next = makeBtn("chevron-right", 1, "right");
+    nav.append(prev, next);
+    slot.append(nav);
+    const finePointer = typeof matchMedia !== "function" || matchMedia("(hover: hover) and (pointer: fine)").matches;
+    if (finePointer) el.addEventListener("scroll", sync, { passive: true });
+    el._syncScrollNav = scheduleSync;
+    scheduleSync();
+    return { nav, prev, next, sync: scheduleSync };
+  }
+  function applyEntityOrder(items, order, getId = (item) => item.entity_id) {
+    if (!Array.isArray(items) || !Array.isArray(order) || !order.length) return items ? [...items] : [];
+    const at = new Map(order.map((id, i7) => [String(id), i7]));
+    return [...items].sort((a3, b3) => (at.get(String(getId(a3))) ?? order.length) - (at.get(String(getId(b3))) ?? order.length));
+  }
+  function makeGripHandle(title = "Hold and drag to move") {
+    const handle = mk("span", { className: "handle", title });
+    handle.setAttribute("aria-hidden", "true");
+    handle.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg>`;
+    return handle;
+  }
+  function openHaEditor(domain, configId) {
+    const safeDomain = domain === "script" ? "script" : "automation";
+    navigateHa(`/config/${safeDomain}/edit/${encodeURIComponent(String(configId))}`);
+  }
+  function scrollingAncestor(el) {
+    let node = el;
+    while (node) {
+      if (node.scrollHeight > node.clientHeight + 1) {
+        const oy = typeof getComputedStyle === "function" ? getComputedStyle(node).overflowY : "";
+        if (oy === "auto" || oy === "scroll" || oy === "overlay") return node;
+      }
+      const root = node.getRootNode?.();
+      node = node.parentElement || (root instanceof ShadowRoot ? root.host : null);
+    }
+    return document.scrollingElement || document.documentElement || null;
+  }
+  function navigateHa(path) {
+    history.pushState(null, "", path);
+    window.dispatchEvent(new CustomEvent("location-changed"));
+  }
+  function makeRangeSlider({
+    min,
+    max,
+    step = 1,
+    value,
+    ariaLabel = "",
+    disabled = false,
+    ticks = 0,
+    onInput,
+    onChange
+  }) {
+    const fill = mk("span", { className: "rng-fill" });
+    const tickEls = [];
+    const trackKids = [fill];
+    if (ticks >= 2) {
+      const ticksWrap = mk("span", { className: "rng-ticks" });
+      for (let i7 = 0; i7 < ticks; i7++) {
+        const dot = mk("span", { className: "rng-tick" });
+        if (dot.style) dot.style.left = `${i7 / (ticks - 1) * 100}%`;
+        dot.setAttribute("data-step", String(i7 + 1));
+        tickEls.push(dot);
+        ticksWrap.append(dot);
+      }
+      trackKids.push(ticksWrap);
+    }
+    const track = mk("span", { className: "rng-track" }, ...trackKids);
+    track.setAttribute("aria-hidden", "true");
+    const wrap = mk("span", { className: ticks >= 2 ? "rng stepped" : "rng" }, track);
+    const sync = (val, nextMin = Number(input.min), nextMax = Number(input.max), nextDisabled = input.disabled) => {
+      const span = nextMax - nextMin;
+      const frac = span > 0 ? Math.max(0, Math.min(1, (Number(val) - nextMin) / span)) : 0;
+      wrap.style?.setProperty?.("--frac", String(frac));
+      wrap.setAttribute("data-empty", String(span <= 0 || frac <= 0));
+      wrap.setAttribute("data-full", String(span > 0 && frac >= 1));
+      wrap.setAttribute("data-disabled", String(Boolean(nextDisabled)));
+      if (tickEls.length) {
+        const activeIdx = Math.round(frac * (tickEls.length - 1));
+        tickEls.forEach((dot, i7) => {
+          dot.setAttribute("data-passed", String(i7 < activeIdx));
+          dot.setAttribute("data-current", String(i7 === activeIdx));
+        });
+      }
+    };
+    const input = mk("input", {
+      type: "range",
+      min: String(min),
+      max: String(max),
+      step: String(step),
+      value: String(value),
+      ...ariaLabel ? { ariaLabel } : {},
+      ...disabled ? { disabled: true } : {},
+      oninput: (e5) => {
+        const v2 = Number(e5.target.value);
+        sync(v2);
+        onInput?.(v2, e5);
+      },
+      ...onChange ? {
+        onchange: (e5) => {
+          const v2 = Number(e5.target.value);
+          sync(v2);
+          onChange(v2, e5);
+        }
+      } : {}
+    });
+    if (ariaLabel) input.setAttribute("aria-label", ariaLabel);
+    wrap.append(input);
+    sync(value, min, max, disabled);
+    return { wrap, input, sync };
+  }
+
+  // frontend/src/sheet.ts
   function closeAllSheets() {
     for (const sheet of [...openSheets]) sheet.close();
   }
   var SHEET_DRAG_SKIP = 'input, textarea, select, [role="slider"], ha-slider, ha-switch, .lp-wheel, .lp-ct-disc, .handle';
-  function shouldDismissSheetDrag(dy, vy, height) {
-    if (!(dy > 0)) return false;
-    const h = Number(height) > 0 ? Number(height) : 400;
-    const threshold = Math.min(120, Math.max(48, Math.round(h * 0.28)));
-    return dy >= threshold || dy >= 24 && vy > 0.5;
-  }
-  var ScenicZhaSheet = class extends HTMLElement {
+  var ScenicZhaSheet = class extends i4 {
+    static styles = i`
+    dialog {
+      border: none;
+      padding: 0;
+      width: 440px;
+      max-width: 92vw;
+      max-height: 82vh;
+      max-height: calc(82dvh - var(--safe-area-inset-top, 0px));
+      flex-direction: column;
+      overflow: hidden;
+      overscroll-behavior-y: contain;
+      box-sizing: border-box;
+      border-radius: var(--ha-dialog-border-radius, 24px);
+      background: var(--ha-card-background, var(--card-background-color, #fff));
+      color: var(--primary-text-color);
+      font-family: var(--paper-font-body1_-_font-family, inherit);
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3);
+    }
+    dialog.wide {
+      width: 560px;
+      max-height: 88vh;
+      max-height: calc(88dvh - var(--safe-area-inset-top, 0px));
+    }
+    dialog[open] {
+      display: flex;
+    }
+    dialog::backdrop {
+      background: rgba(0, 0, 0, var(--sheet-backdrop-alpha, 0.42));
+    }
+    .grab {
+      display: none;
+    }
+    .grab-pill {
+      width: 36px;
+      height: 4px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--primary-text-color) 24%, transparent);
+    }
+    dialog.settling {
+      transition: transform 200ms cubic-bezier(0.2, 0.9, 0.3, 1);
+    }
+    dialog.dismissing {
+      transition: transform 180ms ease-in;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      dialog.settling,
+      dialog.dismissing {
+        transition: none !important;
+      }
+    }
+    @media (max-width: 600px) {
+      dialog,
+      dialog.wide {
+        width: 100%;
+        max-width: 100%;
+        max-height: 86vh;
+        max-height: calc(86dvh - var(--safe-area-inset-top, 0px));
+        margin: auto 0 0;
+        border-radius: 24px 24px 0 0;
+      }
+      dialog.wide {
+        max-height: 92vh;
+        max-height: calc(92dvh - var(--safe-area-inset-top, 0px));
+      }
+      dialog.draggable .grab {
+        display: flex;
+        flex: none;
+        justify-content: center;
+        align-items: center;
+        height: 22px;
+        padding-top: 4px;
+        box-sizing: border-box;
+        touch-action: none;
+        cursor: grab;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      dialog.draggable.dragging .grab {
+        cursor: grabbing;
+      }
+      dialog.draggable h2 {
+        padding-top: 8px;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      dialog .foot {
+        padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+      }
+      .body:has(+ .foot:empty) {
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+      }
+    }
+    h2 {
+      margin: 0;
+      padding: 22px 24px 10px;
+      font-size: 22px;
+      font-weight: 500;
+      line-height: 28px;
+      letter-spacing: -0.01em;
+    }
+    h2:empty {
+      display: none;
+    }
+    .body {
+      flex: 1 1 auto;
+      min-width: 0;
+      min-height: 0;
+      overflow-x: hidden;
+      overflow-y: auto;
+      overscroll-behavior-y: contain;
+    }
+    .foot {
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 4px;
+      padding: 12px 16px 16px;
+    }
+    .foot:empty {
+      display: none;
+    }
+    .foot > button {
+      min-height: 40px;
+      -webkit-tap-highlight-color: transparent;
+    }
+  `;
+    _dialog;
+    _grab;
+    _title;
+    _body;
+    _foot;
+    _beforeClose;
+    _closingGuard;
+    _dismissedByUser;
+    _dragDismiss;
+    _animating;
+    _dragTimer;
+    _onTransEnd;
+    _cancelHandleDrag;
+    _bodyDrag;
+    _suppressBackdropClick;
+    _suppressClickTimer;
     constructor() {
       super();
-      const root = this.attachShadow({ mode: "open" });
-      root.innerHTML = `
-      <style>
-        dialog { border: none; padding: 0; width: 440px; max-width: 92vw;
-                 max-height: 82vh; max-height: calc(82dvh - var(--safe-area-inset-top, 0px));
-                 flex-direction: column;
-                 overflow: hidden; overscroll-behavior-y: contain; box-sizing: border-box; border-radius: var(--ha-dialog-border-radius, 24px);
-                 background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color);
-                 font-family: var(--paper-font-body1_-_font-family, inherit); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3); }
-        dialog.wide { width: 560px; max-height: 88vh; max-height: calc(88dvh - var(--safe-area-inset-top, 0px)); }
-        dialog[open] { display: flex; }
-        dialog::backdrop { background: rgba(0, 0, 0, var(--sheet-backdrop-alpha, 0.42)); }
-        .grab { display: none; }
-        .grab-pill { width: 36px; height: 4px; border-radius: 999px;
-                     background: color-mix(in srgb, var(--primary-text-color) 24%, transparent); }
-        dialog.settling { transition: transform 200ms cubic-bezier(0.2, 0.9, 0.3, 1); }
-        dialog.dismissing { transition: transform 180ms ease-in; }
-        @media (prefers-reduced-motion: reduce) { dialog.settling, dialog.dismissing { transition: none !important; } }
-        @media (max-width: 600px) {
-          dialog, dialog.wide { width: 100%; max-width: 100%;
-                   max-height: 86vh; max-height: calc(86dvh - var(--safe-area-inset-top, 0px));
-                   margin: auto 0 0; border-radius: 24px 24px 0 0; }
-          dialog.wide { max-height: 92vh; max-height: calc(92dvh - var(--safe-area-inset-top, 0px)); }
-          dialog.draggable .grab { display: flex; flex: none; justify-content: center; align-items: center;
-                                   height: 22px; padding-top: 4px; box-sizing: border-box; touch-action: none;
-                                   cursor: grab; user-select: none; -webkit-user-select: none;
-                                   -webkit-tap-highlight-color: transparent; }
-          dialog.draggable.dragging .grab { cursor: grabbing; }
-          dialog.draggable h2 { padding-top: 8px; touch-action: none; user-select: none; -webkit-user-select: none; }
-          dialog .foot { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
-          .body:has(+ .foot:empty) { padding-bottom: env(safe-area-inset-bottom, 0px); }
-        }
-        h2 { margin: 0; padding: 22px 24px 10px; font-size: 22px; font-weight: 500; line-height: 28px; letter-spacing: -0.01em; }
-        h2:empty { display: none; }
-        .body { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; }
-        .foot { display: flex; justify-content: flex-end; align-items: center; gap: 4px; padding: 12px 16px 16px; }
-        .foot:empty { display: none; }
-        .foot > button { min-height: 40px; -webkit-tap-highlight-color: transparent; }
-      </style>
-      <dialog aria-labelledby="title"><div class="grab" aria-hidden="true"><span class="grab-pill"></span></div><h2 id="title"></h2><div class="body"></div><div class="foot"></div></dialog>`;
-      this._dialog = root.querySelector("dialog");
-      this._grab = root.querySelector(".grab");
-      this._title = root.querySelector("h2");
-      this._body = root.querySelector(".body");
+      this._dialog = null;
+      this._grab = null;
+      this._title = null;
+      this._body = null;
+      this._foot = null;
       this._beforeClose = null;
       this._closingGuard = false;
       this._dismissedByUser = false;
@@ -1877,28 +2625,57 @@
       this._bodyDrag = null;
       this._suppressBackdropClick = false;
       this._suppressClickTimer = null;
-      this._dialog.addEventListener("click", (ev) => {
+    }
+    shouldUpdate() {
+      return !this.hasUpdated;
+    }
+    render() {
+      return b2`<dialog aria-labelledby="title"><div class="grab" aria-hidden="true"><span class="grab-pill"></span></div><h2 id="title"></h2><div class="body"></div><div class="foot"></div></dialog>`;
+    }
+    firstUpdated() {
+      const root = this.renderRoot;
+      this._dialog = root.querySelector("dialog");
+      this._grab = root.querySelector(".grab");
+      this._title = root.querySelector("h2");
+      this._body = root.querySelector(".body");
+      this._foot = root.querySelector(".foot");
+      const dialog = this._dialog;
+      const grab = this._grab;
+      const title = this._title;
+      const body = this._body;
+      if (!dialog || !grab || !title || !body) return;
+      dialog.addEventListener("click", (ev) => {
         if (this._suppressBackdropClick) {
           this._suppressBackdropClick = false;
           return;
         }
-        if (ev.target === this._dialog) this._attemptDismiss("backdrop");
+        if (ev.target === dialog) void this._attemptDismiss("backdrop");
       });
-      this._dialog.addEventListener("cancel", (ev) => {
+      dialog.addEventListener("cancel", (ev) => {
         if (this._beforeClose) {
           ev.preventDefault();
-          this._attemptDismiss("escape");
+          void this._attemptDismiss("escape");
         }
       });
-      this._dialog.addEventListener("close", () => {
+      dialog.addEventListener("close", () => {
         this._cleanupDrag();
         openSheets.delete(this);
         this.dispatchEvent(new CustomEvent("close"));
         this.remove();
       });
       const onHandleDown = (ev) => {
-        if (!this._isBottomSheetDragEnabled() || ev.isPrimary === false || ev.pointerType === "mouse" && ev.button !== 0 || this._cancelHandleDrag) return;
-        const drag = { id: ev.pointerId, target: ev.currentTarget, y: ev.clientY, ly: ev.clientY, lt: ev.timeStamp, vy: 0, moved: false };
+        if (!this._isBottomSheetDragEnabled() || ev.isPrimary === false || ev.pointerType === "mouse" && ev.button !== 0 || this._cancelHandleDrag) {
+          return;
+        }
+        const drag = {
+          id: ev.pointerId,
+          target: ev.currentTarget,
+          y: ev.clientY,
+          ly: ev.clientY,
+          lt: ev.timeStamp,
+          vy: 0,
+          moved: false
+        };
         const onMove = (me) => {
           if (me.pointerId !== drag.id) return;
           if (!drag.moved) {
@@ -1943,73 +2720,95 @@
           }
         };
       };
-      this._grab.addEventListener("pointerdown", onHandleDown);
-      this._title.addEventListener("pointerdown", onHandleDown);
-      this._body.addEventListener("touchstart", (ev) => {
-        this._bodyDrag = null;
-        if (!this._isBottomSheetDragEnabled() || ev.touches.length !== 1 || this._body.scrollTop > 0) return;
-        const path = ev.composedPath?.() ?? (ev.target ? [ev.target] : []);
-        if (path.some((n) => n?.matches?.(SHEET_DRAG_SKIP))) return;
-        for (const n of path) {
-          if (n === this._body) break;
-          if (typeof n?.scrollTop === "number" && n.scrollTop > 0) return;
-        }
-        const t = ev.touches[0];
-        this._bodyDrag = { id: t.identifier, x: t.clientX, y: t.clientY, ly: t.clientY, lt: ev.timeStamp, vy: 0, state: "pending" };
-      }, { passive: true });
-      this._body.addEventListener("touchmove", (ev) => {
-        const d = this._bodyDrag;
-        if (!d || d.state === "ignored") return;
-        if (ev.touches.length !== 1) {
-          if (d.state === "dragging") {
-            this._finishDrag(0, 0, true);
-            this._bodyDrag = null;
-          } else {
-            d.state = "ignored";
-          }
-          return;
-        }
-        const t = [...ev.touches].find((item) => item.identifier === d.id) || ev.touches[0];
-        const dx = t.clientX - d.x;
-        const dy = t.clientY - d.y;
-        if (d.state === "pending") {
-          if (this._body.scrollTop > 0) {
-            d.state = "ignored";
+      grab.addEventListener("pointerdown", onHandleDown);
+      title.addEventListener("pointerdown", onHandleDown);
+      body.addEventListener(
+        "touchstart",
+        (ev) => {
+          this._bodyDrag = null;
+          if (!this._isBottomSheetDragEnabled() || ev.touches.length !== 1 || body.scrollTop > 0) return;
+          const path = ev.composedPath?.() ?? (ev.target ? [ev.target] : []);
+          if (path.some(
+            (n5) => Boolean(n5?.matches?.(SHEET_DRAG_SKIP))
+          )) {
             return;
           }
-          if (Math.hypot(dx, dy) < 8) return;
-          if (dy > 0 && dy > Math.abs(dx) * 1.2) {
-            d.state = "dragging";
-            d.y = Math.min(t.clientY, d.y + 8);
-          } else {
-            d.state = "ignored";
+          for (const n5 of path) {
+            if (n5 === body) break;
+            const scrollTop = n5?.scrollTop;
+            if (typeof scrollTop === "number" && scrollTop > 0) return;
+          }
+          const t5 = ev.touches[0];
+          this._bodyDrag = {
+            id: t5.identifier,
+            x: t5.clientX,
+            y: t5.clientY,
+            ly: t5.clientY,
+            lt: ev.timeStamp,
+            vy: 0,
+            state: "pending"
+          };
+        },
+        { passive: true }
+      );
+      body.addEventListener(
+        "touchmove",
+        (ev) => {
+          const d3 = this._bodyDrag;
+          if (!d3 || d3.state === "ignored") return;
+          if (ev.touches.length !== 1) {
+            if (d3.state === "dragging") {
+              this._finishDrag(0, 0, true);
+              this._bodyDrag = null;
+            } else {
+              d3.state = "ignored";
+            }
             return;
           }
-        }
-        ev.preventDefault();
-        const dt = ev.timeStamp - d.lt;
-        if (dt > 0) {
-          d.vy = 0.7 * ((t.clientY - d.ly) / dt) + 0.3 * d.vy;
-          d.ly = t.clientY;
-          d.lt = ev.timeStamp;
-        }
-        this._applyDrag(Math.max(0, t.clientY - d.y));
-      }, { passive: false });
+          const t5 = [...ev.touches].find((item) => item.identifier === d3.id) || ev.touches[0];
+          const dx = t5.clientX - d3.x;
+          const dy = t5.clientY - d3.y;
+          if (d3.state === "pending") {
+            if (body.scrollTop > 0) {
+              d3.state = "ignored";
+              return;
+            }
+            if (Math.hypot(dx, dy) < 8) return;
+            if (dy > 0 && dy > Math.abs(dx) * 1.2) {
+              d3.state = "dragging";
+              d3.y = Math.min(t5.clientY, d3.y + 8);
+            } else {
+              d3.state = "ignored";
+              return;
+            }
+          }
+          ev.preventDefault();
+          const dt = ev.timeStamp - d3.lt;
+          if (dt > 0) {
+            d3.vy = 0.7 * ((t5.clientY - d3.ly) / dt) + 0.3 * d3.vy;
+            d3.ly = t5.clientY;
+            d3.lt = ev.timeStamp;
+          }
+          this._applyDrag(Math.max(0, t5.clientY - d3.y));
+        },
+        { passive: false }
+      );
       const onBodyTouchEnd = (ev) => {
-        const d = this._bodyDrag;
-        if (!d) return;
+        const d3 = this._bodyDrag;
+        if (!d3) return;
         this._bodyDrag = null;
-        if (d.state !== "dragging") return;
-        const t = [...ev.changedTouches || []].find((item) => item.identifier === d.id) || { clientY: d.ly };
-        const dy = Math.max(0, t.clientY - d.y);
-        const vy = ev.timeStamp - d.lt > 100 ? 0 : d.vy;
+        if (d3.state !== "dragging") return;
+        const t5 = [...ev.changedTouches || []].find((item) => item.identifier === d3.id) || { clientY: d3.ly };
+        const dy = Math.max(0, t5.clientY - d3.y);
+        const vy = ev.timeStamp - d3.lt > 100 ? 0 : d3.vy;
         if (dy > 0) this._suppressNextBackdropClick();
         this._finishDrag(dy, vy, ev.type === "touchcancel");
       };
-      this._body.addEventListener("touchend", onBodyTouchEnd, { passive: true });
-      this._body.addEventListener("touchcancel", onBodyTouchEnd, { passive: true });
+      body.addEventListener("touchend", onBodyTouchEnd, { passive: true });
+      body.addEventListener("touchcancel", onBodyTouchEnd, { passive: true });
     }
     disconnectedCallback() {
+      super.disconnectedCallback();
       openSheets.delete(this);
       this._cleanupDrag();
     }
@@ -2042,14 +2841,16 @@
       }, 0);
     }
     _isBottomSheetDragEnabled() {
-      return Boolean(this._dragDismiss && this._dialog.open && !this._closingGuard && !this._animating && window.matchMedia?.("(max-width: 600px)")?.matches);
+      return Boolean(
+        this._dragDismiss && this._dialog?.open && !this._closingGuard && !this._animating && window.matchMedia?.("(max-width: 600px)")?.matches
+      );
     }
     _clearTransition() {
       if (this._dragTimer != null) {
         clearTimeout(this._dragTimer);
         this._dragTimer = null;
       }
-      if (this._onTransEnd) {
+      if (this._onTransEnd && this._dialog) {
         this._dialog.removeEventListener?.("transitionend", this._onTransEnd);
         this._onTransEnd = null;
       }
@@ -2057,21 +2858,24 @@
     }
     _resetDragStyle() {
       this._clearTransition();
+      if (!this._dialog) return;
       this._dialog.classList.remove("dragging", "settling", "dismissing");
       this._dialog.style.transform = "";
       this._dialog.style.removeProperty?.("--sheet-backdrop-alpha");
     }
     _applyDrag(dy) {
-      const y = Math.max(0, dy);
+      if (!this._dialog) return;
+      const y3 = Math.max(0, dy);
       this._clearTransition();
       this._dialog.classList.remove("settling", "dismissing");
       this._dialog.classList.add("dragging");
-      this._dialog.style.transform = `translateY(${y}px)`;
-      const h = this._dialog.getBoundingClientRect?.().height || 400;
-      const alpha = Math.max(0, 0.42 * (1 - y / h));
+      this._dialog.style.transform = `translateY(${y3}px)`;
+      const h3 = this._dialog.getBoundingClientRect?.().height || 400;
+      const alpha = Math.max(0, 0.42 * (1 - y3 / h3));
       this._dialog.style.setProperty?.("--sheet-backdrop-alpha", alpha.toFixed(3));
     }
     _runTransition(cls, transform, backdropAlpha, fallbackMs, done) {
+      if (!this._dialog) return;
       this._animating = true;
       this._dialog.classList.add(cls);
       this._dialog.style.transform = transform;
@@ -2091,9 +2895,10 @@
       this._dragTimer = setTimeout(finish, fallbackMs);
     }
     _finishDrag(dy, vy, cancelled) {
+      if (!this._dialog) return;
       this._dialog.classList.remove("dragging");
-      const h = this._dialog.getBoundingClientRect?.().height || 400;
-      const dismiss = !cancelled && shouldDismissSheetDrag(dy, vy, h);
+      const h3 = this._dialog.getBoundingClientRect?.().height || 400;
+      const dismiss = !cancelled && shouldDismissSheetDrag(dy, vy, h3);
       const reduced = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
       if (!dismiss) {
         if (dy <= 0 || reduced) {
@@ -2103,16 +2908,16 @@
         this._runTransition("settling", "translateY(0)", null, 240, () => this._resetDragStyle());
       } else if (this._beforeClose) {
         this._resetDragStyle();
-        this._attemptDismiss("drag");
+        void this._attemptDismiss("drag");
       } else {
         if (reduced) {
           this._resetDragStyle();
-          this._attemptDismiss("drag");
+          void this._attemptDismiss("drag");
           return;
         }
         this._runTransition("dismissing", "translateY(100%)", "0", 220, () => {
           this._resetDragStyle();
-          this._attemptDismiss("drag");
+          void this._attemptDismiss("drag");
         });
       }
     }
@@ -2127,37 +2932,55 @@
       this._resetDragStyle();
     }
     setWide(on) {
-      this._dialog.classList.toggle("wide", Boolean(on));
+      this._dialog?.classList.toggle("wide", Boolean(on));
     }
-    open({ title = "", label = "", body = null, footer = null, wide = false, beforeClose = null, dragDismiss = true }) {
-      const root = this.shadowRoot;
+    open({
+      title = "",
+      label = "",
+      body = null,
+      footer = null,
+      wide = false,
+      beforeClose = null,
+      dragDismiss = true
+    } = {}) {
+      if (!this.hasUpdated) this.performUpdate();
+      const dialog = this._dialog;
+      if (!dialog) return;
       this._beforeClose = beforeClose;
       this._dragDismiss = Boolean(dragDismiss);
-      this._dialog.classList.toggle("draggable", this._dragDismiss);
+      dialog.classList.toggle("draggable", this._dragDismiss);
       this.setWide(wide);
-      this._title.textContent = title;
+      if (this._title) this._title.textContent = title;
       if (!title && label) {
-        this._dialog.removeAttribute("aria-labelledby");
-        this._dialog.setAttribute("aria-label", label);
+        dialog.removeAttribute("aria-labelledby");
+        dialog.setAttribute("aria-label", label);
       } else {
-        this._dialog.removeAttribute("aria-label");
-        this._dialog.setAttribute("aria-labelledby", "title");
+        dialog.removeAttribute("aria-label");
+        dialog.setAttribute("aria-labelledby", "title");
       }
-      if (body) this._body.append(body);
-      if (footer) root.querySelector(".foot").append(footer);
+      if (body) this._body?.append(body);
+      if (footer) this._foot?.append(footer);
       openSheets.add(this);
-      this._dialog.showModal();
+      dialog.showModal();
     }
     close() {
       openSheets.delete(this);
-      if (this._dialog.open) this._dialog.close();
+      if (this._dialog?.open) this._dialog.close();
       else {
         this._cleanupDrag();
         this.remove();
       }
     }
   };
-  function openSheet({ title = "", label = "", body = null, footer = null, wide = false, beforeClose = null, dragDismiss = true }) {
+  function openSheet({
+    title = "",
+    label = "",
+    body = null,
+    footer = null,
+    wide = false,
+    beforeClose = null,
+    dragDismiss = true
+  } = {}) {
     const sheet = document.createElement("scenic-zha-sheet");
     document.body.appendChild(sheet);
     sheet.open({ title, label, body, footer, wide, beforeClose, dragDismiss });
@@ -2172,7 +2995,7 @@
   });
   function sheetFooter(buttons) {
     const frag = document.createDocumentFragment();
-    frag.append(...buttons.filter(Boolean));
+    frag.append(...buttons.filter((b3) => Boolean(b3)));
     return frag;
   }
   function penButton(label, onClick) {
@@ -2196,7 +3019,7 @@
       const slot = mk("span");
       head.append(slot);
       const strip = mk("div", { className: "gstrip" }, ...cards);
-      strip.style.setProperty("--grows", gallerySectionRows(cards.length));
+      strip.style.setProperty("--grows", String(gallerySectionRows(cards.length)));
       const scroller = mk("div", { className: "gstrip-scroll" }, strip);
       freeScroll(scroller);
       attachScrollButtons(scroller, slot, title);
@@ -2213,67 +3036,426 @@
         style: "margin: 0; padding: 22px 24px 6px; font-size: 16px;"
       });
       let sheet = null;
-      const footer = sheetFooter([
+      const choices = [
         ["Cancel", false],
         [actionLabel, true]
-      ].map(([label, answer]) => textButton(
-        label,
-        () => {
-          resolve(answer);
-          sheet.close();
-        },
-        answer ? "var(--error-color, #db4437)" : void 0
-      )));
+      ];
+      const footer = sheetFooter(
+        choices.map(
+          ([label, answer]) => textButton(
+            label,
+            () => {
+              resolve(answer);
+              sheet?.close();
+            },
+            answer ? "var(--error-color, #db4437)" : void 0
+          )
+        )
+      );
       sheet = openSheet({ title: "", body: q, footer, dragDismiss: false });
       sheet.addEventListener("close", () => resolve(false));
     });
   }
 
-  // frontend/src/scene-editor.js
-  var pendingEditorOpen = null;
-  function openSceneEditor(hass, room, { scene = null, kind = null, back = null, mode = null, library = null, onSheet = null, isAlive = null } = {}) {
-    return new SceneEditor(hass, room, scene, kind, back, { mode, library, onSheet, isAlive }).open();
+  // frontend/src/styles.ts
+  var TACTILE_CSS = i`
+  :host { --tt-card: var(--ha-card-background, var(--card-background-color, #fff));
+          --tt-rim: inset 0 0 0 1px var(--divider-color);
+          --tt-raise: 0 1px 1px rgba(0, 0, 0, 0.06), 0 3px 6px -2px rgba(0, 0, 0, 0.1), 0 10px 20px -8px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+          --tt-sink: inset 0 2px 5px rgba(0, 0, 0, 0.28), inset 0 0 0 1px rgba(0, 0, 0, 0.04);
+          --tt-groove: inset 0 1px 2px rgba(0, 0, 0, 0.14); }`;
+  var BADGE_BASE_CSS = i`
+  .badge { position: relative; width: var(--badge, 40px); height: var(--badge, 40px); border-radius: 50%; flex: none;
+           display: grid; place-items: center; --mdc-icon-size: var(--badge-ic, 22px);
+           border: 0; padding: 0; margin: 0; font: inherit;
+           background: color-mix(in srgb, var(--primary-text-color) 7%, var(--tt-card));
+           color: var(--secondary-text-color);
+           box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14), inset 0 0 0 1px color-mix(in srgb, var(--primary-text-color) 12%, transparent);
+           -webkit-tap-highlight-color: transparent;
+           transition: translate 80ms, scale 80ms, box-shadow 140ms, background 180ms, color 180ms; }
+  @media (prefers-reduced-motion: reduce) { .badge { transition: none !important; } }`;
+  var ICON_BADGE_CSS = i`
+  ${BADGE_BASE_CSS}
+  /* Ensures a >= 44 px tap target even on 40 px icon buttons. */
+  button.badge { cursor: pointer; }
+  button.badge::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+  button.badge:disabled { cursor: default; }
+  button.badge:focus { outline: none; }
+  button.badge:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  button.badge:active:not(:disabled) { translate: 0 1px; scale: 0.96; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.28); }
+  .on .badge.light, .badge.light.on {
+    background: radial-gradient(circle at 35% 30%, color-mix(in srgb, rgb(var(--light-rgb)) 42%, #fff), rgb(var(--light-rgb)) 72%);
+    color: var(--bulb-ink, #fff);
+    box-shadow: 0 4px 14px -2px color-mix(in srgb, rgb(var(--light-rgb)) 65%, transparent), inset 0 0 0 1px rgba(255, 255, 255, 0.32);
   }
-  var NEW_TITLES = { dynamic: "New dynamic", static: "New static", smart: "New 24hr", effect: "New effect", saved: "Save current lights" };
-  var EDITOR_CSS = `
-  .f { display: flex; flex-direction: column; gap: 12px; padding: 8px 24px 12px; }
-  .r { display: flex; align-items: center; gap: 10px; min-height: 40px; font-size: 14px; }
-  .r > span:first-child { flex: none; width: 84px; color: var(--secondary-text-color); }
-  .r-lbl { display: flex; flex-direction: column; gap: 1px; line-height: 1.2; }
-  .r-sub { font-size: 11.5px; opacity: 0.72; }
-  .presets { flex: 1; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;
-             --chip-h: 30px; --chip-pad: 4px 12px; --chip-r: 15px; --chip-w: 400; --chip-on-bg: transparent; }
-  ${CHIP_CSS}
-  input, select { font: inherit; font-size: 14px; color: var(--primary-text-color); background: transparent; box-sizing: border-box;
-                  min-width: 0; padding: 8px 10px; border: 1px solid var(--divider-color); border-radius: 8px; }
-  select option { background: var(--card-background-color); }
-  @media (pointer: coarse) { input:not([type="range"]):not([type="color"]), select { font-size: 16px; } }
-  input[type="color"] { flex: none; width: 40px; height: 36px; padding: 2px; cursor: pointer; }
-  ${RANGE_SLIDER_CSS}
-  .grow { flex: 1; }
-  .stops { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-  .stop-wrap { position: relative; display: inline-flex; padding: 2px; border-radius: 10px; border: 2px solid transparent; cursor: pointer; }
-  .stop-wrap[data-active="true"] { border-color: var(--primary-color); }
-  .stop-btn { width: 32px; height: 32px; padding: 0; border: 1px solid var(--divider-color); border-radius: 8px; background: none;
-              color: var(--primary-text-color); font: inherit; font-size: 18px; line-height: 1; cursor: pointer;
-              display: grid; place-items: center; }
-  .stop-btn:disabled { opacity: 0.35; cursor: default; }
-  .val-lbl { flex: none; min-width: 56px; text-align: right; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
-  .slots { display: flex; flex-direction: column; gap: 12px; }
-  .slot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .slot .sc { flex: 1 1 130px; }
-  .slot input[type="number"] { width: 72px; }
-  .slot button { border: 0; background: none; padding: 4px; cursor: pointer; color: var(--secondary-text-color); }
-  .seg { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px;
-         border-radius: 10px; background: var(--secondary-background-color); border: 1px solid var(--divider-color); }
-  .seg-btn { border: 0; border-radius: 7px; padding: 6px 10px; font: inherit; font-size: 13px; font-weight: 500;
-             background: transparent; color: var(--secondary-text-color); cursor: pointer; }
-  .seg-btn[aria-checked="true"] { background: var(--card-background-color); color: var(--primary-text-color);
-                                  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16); }
-  input:disabled { opacity: 0.6; cursor: default; }
-  .presets .chip:disabled { opacity: 0.72; cursor: default; }`;
-  var SceneEditor = class {
-    constructor(hass, room, scene, kind, back, opts = {}) {
+  .on .badge.auto-ic, .badge.auto-ic.on {
+    background: color-mix(in srgb, var(--primary-color) 18%, var(--tt-card));
+    color: var(--primary-color);
+    box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--primary-color) 35%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--primary-color) 32%, transparent);
+  }`;
+  var RUN_BTN_CSS = i`
+  .run-btn { position: relative; flex: none; box-sizing: border-box; width: 34px; height: 34px;
+             border-radius: 50%; border: 0; padding: 0; cursor: pointer;
+             display: grid; place-items: center; --mdc-icon-size: 18px;
+             background: var(--tt-card); color: var(--primary-color);
+             background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0) 55%);
+             box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.1);
+             -webkit-tap-highlight-color: transparent;
+             transition: background-color 150ms, box-shadow 120ms, translate 80ms; }
+  .run-btn::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; }
+  .run-btn:not(:disabled):hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, var(--divider-color)), 0 1px 3px rgba(0, 0, 0, 0.14); }
+  .run-btn:not(:disabled):active { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 2px 4px rgba(0, 0, 0, 0.24); }
+  .run-btn:disabled { cursor: default; opacity: 0.45; }
+  .run-btn:focus { outline: none; }
+  .run-btn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  .on .run-btn, .run-btn.on { background-color: color-mix(in srgb, var(--primary-color) 20%, var(--tt-card));
+                              box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, transparent); }
+  @media (prefers-reduced-motion: reduce) { .run-btn { transition: none !important; } }`;
+  var HA_SW_CSS = i`
+  ha-switch.ha-sw { flex: none; cursor: pointer; }
+  ha-switch.ha-sw[disabled] { cursor: default; }
+  input.ha-sw { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--primary-color); cursor: pointer; }
+  input.ha-sw:disabled { cursor: default; }`;
+  var FOCUS_CSS = i`
+  [tabindex]:focus { outline: none; }
+  [tabindex]:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }`;
+  var HEAD_PEN_CSS = i`
+  .head .pen { position: relative; flex: none; border: 0; background: none; padding: 0; width: 28px; height: 28px;
+               border-radius: 50%; cursor: pointer; display: grid; place-items: center;
+               color: var(--primary-color); --mdc-icon-size: 18px;
+               -webkit-tap-highlight-color: transparent; transition: background-color 150ms; }
+  .head .pen::before { content: ""; position: absolute; inset: -8px; border-radius: 50%; }
+  .head .pen:hover { background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
+  .head .pen:active { background: color-mix(in srgb, var(--primary-color) 18%, transparent); }
+  .head .pen:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  .head .pen.done { width: auto; min-width: 56px; padding: 0 12px; border-radius: 14px;
+                    font: inherit; font-size: 13px; font-weight: 600;
+                    background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
+  .head .pen.done::before { inset: -8px -4px; border-radius: 18px; }
+  .head .pen.done:hover { background: color-mix(in srgb, var(--primary-color) 22%, transparent); }
+  .head .pen.done:active { background: color-mix(in srgb, var(--primary-color) 28%, transparent); }`;
+  var SNAV_CSS = i`
+  .snav { display: none; align-items: center; gap: 4px; }
+  @media (hover: hover) and (pointer: fine) {
+    .snav:not([hidden]) { display: inline-flex; }
+  }
+  .sbtn { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center;
+          --mdc-icon-size: 18px; cursor: pointer; color: var(--secondary-text-color);
+          background: var(--sbtn-bg, var(--tt-card)); box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.08);
+          -webkit-tap-highlight-color: transparent; transition: color 120ms, opacity 120ms, translate 80ms, box-shadow 120ms; }
+  .sbtn:hover:not(:disabled) { color: var(--primary-color); box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, var(--divider-color)), 0 1px 2px rgba(0, 0, 0, 0.12); }
+  .sbtn:active:not(:disabled) { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 1px 2px rgba(0, 0, 0, 0.2); }
+  .sbtn:disabled { opacity: 0.32; cursor: default; box-shadow: 0 0 0 1px var(--divider-color); }
+  .sbtn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { .sbtn { transition: none; } }`;
+  var CHIP_CSS = i`
+  .chip { flex: none; min-height: var(--chip-h, 34px); padding: var(--chip-pad, 5px 14px); border-radius: var(--chip-r, 17px);
+          font: inherit; font-size: 13px; font-weight: var(--chip-w, 500); color: var(--primary-text-color);
+          background: none; border: 1px solid var(--divider-color); cursor: pointer; }
+  .chip[aria-pressed="true"] { color: var(--primary-color); border-color: var(--primary-color);
+                               background: var(--chip-on-bg, color-mix(in srgb, var(--primary-color) 10%, transparent)); }`;
+  var RANGE_SLIDER_CSS = i`
+  .rng { position: relative; flex: 1; min-width: 0; height: 28px; display: flex; align-items: center;
+         --thumb: 18px; --track-h: 6px; --frac: 0; }
+  .rng.stepped { --track-h: 8px; }
+  .rng[data-disabled="true"] { opacity: 0.5; }
+  .rng-track { position: absolute; left: 0; right: 0; top: 50%; height: var(--track-h); transform: translateY(-50%);
+               border-radius: 999px; pointer-events: none; overflow: hidden;
+               background: color-mix(in srgb, var(--primary-text-color) 18%, transparent); }
+  .rng-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: var(--primary-color);
+              width: calc(var(--thumb) / 2 + var(--frac) * (100% - var(--thumb))); }
+  .rng[data-empty="true"] .rng-fill { width: 0; }
+  .rng[data-full="true"] .rng-fill { width: 100%; }
+  .rng-ticks { position: absolute; left: calc(var(--thumb) / 2); right: calc(var(--thumb) / 2); top: 0; bottom: 0; }
+  .rng-tick { position: absolute; top: 50%; width: 3px; height: 3px; border-radius: 50%;
+              transform: translate(-50%, -50%);
+              background: color-mix(in srgb, var(--primary-text-color) 48%, transparent); }
+  .rng-tick[data-passed="true"] { background: rgba(0, 0, 0, 0.36); box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.28); }
+  .rng-tick[data-current="true"] { opacity: 0; }
+  .rng input[type="range"] { position: relative; z-index: 1; -webkit-appearance: none; appearance: none;
+                             width: 100%; min-width: 0; height: 28px; margin: 0; padding: 0; border: 0;
+                             background: transparent; cursor: pointer; touch-action: pan-y;
+                             -webkit-tap-highlight-color: transparent; }
+  .rng input[type="range"]::-webkit-slider-runnable-track { height: var(--track-h); background: transparent; background-image: none; box-shadow: none; border-radius: 0; border: 0; }
+  .rng input[type="range"]::-moz-range-track { height: var(--track-h); background: transparent; box-shadow: none; border-radius: 0; border: 0; }
+  .rng input[type="range"]::-moz-range-progress { height: var(--track-h); background: transparent; box-shadow: none; border-radius: 0; border: 0; }
+  .rng input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: var(--thumb); height: var(--thumb); border-radius: 50%; border: 0;
+    margin-top: calc((var(--track-h) - var(--thumb)) / 2);
+    background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+  }
+  .rng input[type="range"]::-moz-range-thumb {
+    width: var(--thumb); height: var(--thumb); border-radius: 50%; border: 0;
+    background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+  }
+  .rng input[type="range"]:focus { outline: none; }
+  .rng input[type="range"]:focus-visible { outline: none; }
+  .rng input[type="range"]:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  .rng input[type="range"]:focus-visible::-moz-range-thumb { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  .rng input[type="range"]:disabled { cursor: default; }`;
+  var SLIDER_CSS = i`
+  input[type="range"] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 60px; height: var(--bar-h, 36px); margin: 0;
+                        border-radius: var(--bar-r, 10px); background: transparent; cursor: pointer; touch-action: pan-y; -webkit-tap-highlight-color: transparent;
+                        --pct: 0%; --fill: var(--light-rgb, var(--primary-color)); }
+  input[type="range"]::-webkit-slider-runnable-track { height: var(--bar-h, 36px); border-radius: var(--bar-r, 10px);
+    box-shadow: var(--tt-groove, none);
+    background-image:
+      var(--slider-fill, linear-gradient(rgb(var(--fill)), rgb(var(--fill)))),
+      linear-gradient(rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08), rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08));
+    background-size: var(--pct) 100%, 100% 100%;
+    background-repeat: no-repeat; }
+  input[type="range"]::-moz-range-track { height: var(--bar-h, 36px); border-radius: var(--bar-r, 10px);
+    box-shadow: var(--tt-groove, none); background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); }
+  input[type="range"]::-moz-range-progress { height: var(--bar-h, 36px); border-radius: var(--bar-r, 10px) 0 0 var(--bar-r, 10px);
+    background: var(--slider-fill, rgb(var(--fill))); }
+  input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 4px; height: calc(var(--bar-h, 36px) * 0.46);
+    margin-top: calc(var(--bar-h, 36px) * 0.27); border-radius: 2px; background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, 0 0 2px rgba(0, 0, 0, 0.3)); }
+  input[type="range"]::-moz-range-thumb { width: 4px; height: calc(var(--bar-h, 36px) * 0.46); border: none; border-radius: 2px;
+    background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, 0 0 2px rgba(0, 0, 0, 0.3)); }
+  input[type="range"]:focus { outline: none; }
+  input[type="range"]:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }`;
+  var THIN_SLIDER_CSS = i`
+  input[type="range"]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; }
+  input[type="range"]::-moz-range-track { height: 8px; border-radius: 4px; }
+  input[type="range"]::-moz-range-progress { height: 8px; border-radius: 4px; }
+  input[type="range"]::-webkit-slider-thumb { width: var(--thumb-sz, 22px); height: var(--thumb-sz, 22px); margin-top: var(--thumb-mt, -7px); border-radius: 50%;
+    background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, var(--thumb-shadow-def, 0 1px 5px rgba(0, 0, 0, 0.35))); }
+  input[type="range"]::-moz-range-thumb { width: var(--thumb-sz, 22px); height: var(--thumb-sz, 22px); border: none; border-radius: 50%;
+    background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, var(--thumb-shadow-def, 0 1px 5px rgba(0, 0, 0, 0.35))); }`;
+  var TILE_CSS = i`
+  .tl { box-sizing: border-box; min-width: 0; border-radius: 16px; cursor: pointer;
+        background: var(--tt-card); box-shadow: var(--tt-ring, var(--tt-rim)), var(--tt-raise);
+        user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+        transition: translate 80ms, box-shadow 120ms, background 180ms; }
+  .tl:not(.edit):not(.unavailable):active:not(:has(input:active, .light:active, .ha-sw:active, .run-btn:active, .handle:active)) {
+        translate: 0 1px; box-shadow: var(--tt-ring, var(--tt-rim)), var(--tt-sink); }
+  .tl.unavailable { opacity: 0.5; cursor: default; }
+  button.open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
+                border: 0; background: none; padding: 0; margin: 0; text-align: left;
+                font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  button.open:focus { outline: none; }
+  button.open:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; border-radius: 8px; }
+  .room-ic { flex: none; --mdc-icon-size: 22px; width: 22px; height: 22px;
+             display: flex; align-items: center; justify-content: center; }
+  .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .name { min-width: 0; font-size: 15px; font-weight: 600; line-height: 19px; color: var(--primary-text-color);
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub { min-width: 0; font-size: 12px; line-height: 14px; font-variant-numeric: tabular-nums;
+         color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }`;
+  var STRIP_CSS = i`
+  .strip { position: relative; display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--rows, 1), var(--rh, 120px));
+           grid-auto-columns: var(--cw, 108px); gap: 10px; overflow-x: auto; overflow-y: hidden; margin: 0 calc(-1 * var(--pad));
+           padding: 6px var(--pad) 10px; scrollbar-width: none; overscroll-behavior-x: contain; user-select: none; -webkit-user-select: none; }
+  .strip::-webkit-scrollbar { display: none; }
+  .strip.scrolls { cursor: grab; }
+  .strip > * { min-width: 0; }
+  .strip > .dragging { z-index: 5; }
+  /* Manage: small round buttons sitting on the tile, in the card's colour. */
+  .eb { position: absolute; z-index: 5; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; display: grid;
+        place-items: center; --mdc-icon-size: 16px; cursor: pointer;
+        background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color);
+        box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.14);
+        -webkit-tap-highlight-color: transparent; transition: translate 80ms, box-shadow 120ms; }
+  .eb:active { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 1px 2px rgba(0, 0, 0, 0.2); }
+  .rm { top: 5px; right: 5px; }
+  .eb.pen { right: 5px; bottom: 5px; }
+  .eb::before { content: ""; position: absolute; inset: -8px; border-radius: 50%; }
+  .handle { position: absolute; z-index: 4; left: 7px; bottom: 7px; width: 24px; height: 24px; display: grid;
+            place-items: center; color: var(--primary-text-color); opacity: 0.55; cursor: grab; }
+  .handle svg { display: block; width: 16px; height: 16px; }
+  .strip > .dragging .handle { cursor: grabbing; }
+  .strip { -webkit-tap-highlight-color: transparent; }
+  ${SNAV_CSS}`;
+  var EDIT_ROW_BASE_CSS = i`
+  .tl.edit { box-sizing: border-box; min-width: 0; border-radius: 16px; background: var(--tt-card);
+             box-shadow: var(--tt-ring, var(--tt-rim)), var(--tt-raise);
+             display: flex; align-items: center; gap: 10px; height: 56px; min-height: 56px; padding: 0 14px;
+             cursor: default; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+  .tl.edit .room-ic { flex: none; --mdc-icon-size: 22px; width: 22px; height: 22px;
+                      display: flex; align-items: center; justify-content: center; }
+  .tl.edit .name { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; line-height: 19px;
+                   color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }`;
+  var EDIT_ROW_HANDLE_CSS = i`
+  .tl.dragging { position: relative; z-index: 2; cursor: grabbing; translate: 0 -2px;
+                 box-shadow: var(--tt-rim), 0 10px 24px -6px rgba(0, 0, 0, 0.35); }
+  .handle { margin: 0 -10px 0 auto; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0;
+            border-radius: 50%; background: none; color: var(--secondary-text-color); --mdc-icon-size: 22px;
+            cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent; }
+  .handle svg { display: block; width: 20px; height: 20px; }
+  .tl.dragging .handle { cursor: grabbing; }`;
+  var EDIT_ROW_CSS = i`
+  ${EDIT_ROW_BASE_CSS}
+  ${EDIT_ROW_HANDLE_CSS}`;
+  var AUTO_EDIT_ROW_CSS = i`
+  ${EDIT_ROW_BASE_CSS}
+  .auto-list .tl.dragging { position: relative; z-index: 2; cursor: grabbing; translate: 0 -2px;
+                            box-shadow: var(--tt-rim), 0 10px 24px -6px rgba(0, 0, 0, 0.35); }
+  .auto-list .handle { position: static; z-index: auto; left: auto; bottom: auto; opacity: 1;
+                       margin: 0 -10px 0 auto; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0;
+                       border-radius: 50%; background: none; color: var(--secondary-text-color); --mdc-icon-size: 22px;
+                       cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent; }
+  .auto-list .handle svg { display: block; width: 20px; height: 20px; }
+  .auto-list .tl.dragging .handle { cursor: grabbing; }`;
+
+  // frontend/src/scene-editor.ts
+  var pendingEditorOpen = null;
+  var NEW_TITLES = {
+    dynamic: "New dynamic",
+    static: "New static",
+    smart: "New 24hr",
+    effect: "New effect",
+    saved: "Save current lights"
+  };
+  var ScenicZhaSceneEditor = class extends i4 {
+    static properties = {
+      scope: { state: true },
+      busy: { state: true }
+    };
+    static styles = [
+      CHIP_CSS,
+      RANGE_SLIDER_CSS,
+      i`
+      :host { display: block; }
+      [hidden] { display: none !important; }
+      .f { display: flex; flex-direction: column; gap: 12px; padding: 8px 24px 12px; }
+      .r { display: flex; align-items: center; gap: 10px; min-height: 40px; font-size: 14px; }
+      .r > span:first-child { flex: none; width: 84px; color: var(--secondary-text-color); }
+      .r-lbl { display: flex; flex-direction: column; gap: 1px; line-height: 1.2; }
+      .r-sub { font-size: 11.5px; opacity: 0.72; }
+      .presets { flex: 1; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;
+                 --chip-h: 30px; --chip-pad: 4px 12px; --chip-r: 15px; --chip-w: 400; --chip-on-bg: transparent; }
+      input, select { font: inherit; font-size: 14px; color: var(--primary-text-color); background: transparent; box-sizing: border-box;
+                      min-width: 0; padding: 8px 10px; border: 1px solid var(--divider-color); border-radius: 8px; }
+      select option { background: var(--card-background-color); }
+      @media (pointer: coarse) { input:not([type="range"]):not([type="color"]), select { font-size: 16px; } }
+      input[type="color"] { flex: none; width: 40px; height: 36px; padding: 2px; cursor: pointer; }
+      .grow { flex: 1; }
+      .stops { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+      .stop-wrap { position: relative; display: inline-flex; padding: 2px; border-radius: 10px; border: 2px solid transparent; cursor: pointer; }
+      .stop-wrap[data-active="true"] { border-color: var(--primary-color); }
+      .stop-btn { width: 32px; height: 32px; padding: 0; border: 1px solid var(--divider-color); border-radius: 8px; background: none;
+                  color: var(--primary-text-color); font: inherit; font-size: 18px; line-height: 1; cursor: pointer;
+                  display: grid; place-items: center; }
+      .stop-btn:disabled { opacity: 0.35; cursor: default; }
+      .val-lbl { flex: none; min-width: 56px; text-align: right; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+      .slots { display: flex; flex-direction: column; gap: 12px; }
+      .slot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+      .slot .sc { flex: 1 1 130px; }
+      .slot input[type="number"] { width: 72px; }
+      .slot button { border: 0; background: none; padding: 4px; cursor: pointer; color: var(--secondary-text-color); }
+      .seg { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px;
+             border-radius: 10px; background: var(--secondary-background-color); border: 1px solid var(--divider-color); }
+      .seg-btn { border: 0; border-radius: 7px; padding: 6px 10px; font: inherit; font-size: 13px; font-weight: 500;
+                 background: transparent; color: var(--secondary-text-color); cursor: pointer; }
+      .seg-btn[aria-checked="true"] { background: var(--card-background-color); color: var(--primary-text-color);
+                                      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16); }
+      input:disabled { opacity: 0.6; cursor: default; }
+      .presets .chip:disabled { opacity: 0.72; cursor: default; }
+    `
+    ];
+    hass;
+    zid;
+    scene;
+    back;
+    own;
+    mode;
+    isBuiltinEdit;
+    defaultName;
+    _zoneName;
+    _hasAnyOverride;
+    hasLights;
+    zoneLamps;
+    excludedLights;
+    selectEntityId;
+    hasColor;
+    ctMin;
+    ctMax;
+    hasCt;
+    lib;
+    _initialLib;
+    _initialSig;
+    onSheet;
+    isAlive;
+    previewed;
+    previewPromise;
+    tried;
+    timer;
+    buttons;
+    saveBtn;
+    resetBtn;
+    sheet;
+    _prepared;
+    selectedStop;
+    _savedOrDeleted;
+    _cancelledViaBtn;
+    kind;
+    f;
+    ct;
+    fx;
+    bases;
+    presetsByBase;
+    options;
+    sheetTitle;
+    saveLabel;
+    _formEl;
+    constructor() {
+      super();
+      this.scope = "zone";
+      this.busy = false;
+      this.zid = "";
+      this.scene = null;
+      this.back = null;
+      this.own = false;
+      this.mode = "new";
+      this.isBuiltinEdit = false;
+      this.defaultName = "";
+      this._zoneName = "";
+      this._hasAnyOverride = false;
+      this.hasLights = false;
+      this.zoneLamps = [];
+      this.excludedLights = /* @__PURE__ */ new Set();
+      this.selectEntityId = null;
+      this.hasColor = true;
+      this.ctMin = CT_MIN_KELVIN;
+      this.ctMax = CT_MAX_KELVIN;
+      this.hasCt = false;
+      this.lib = [];
+      this._initialLib = [];
+      this._initialSig = null;
+      this.onSheet = null;
+      this.isAlive = null;
+      this.previewed = false;
+      this.previewPromise = null;
+      this.tried = null;
+      this.timer = null;
+      this.buttons = [];
+      this.saveBtn = null;
+      this.resetBtn = null;
+      this.sheet = null;
+      this._prepared = false;
+      this.selectedStop = 0;
+      this._savedOrDeleted = false;
+      this._cancelledViaBtn = false;
+      this.kind = "dynamic";
+      this.f = {
+        name: "",
+        colours: [],
+        speed: DEFAULT_SPEED,
+        slots: [],
+        transition: DEFAULT_SMART_TRANSITION,
+        base: "candle",
+        bri: 100
+      };
+      this.ct = null;
+      this.fx = { white: false, kelvin: 2700, rgb: [255, 170, 90], xy: null };
+      this.bases = null;
+      this.presetsByBase = null;
+      this.options = [];
+      this.sheetTitle = "";
+      this.saveLabel = "Save";
+      this._formEl = null;
+    }
+    configure(hass, room, scene = null, kind = null, back = null, opts = {}) {
       const zid = String(room.zone_id);
       const zone = findZone(lastSetup, { zone_id: zid });
       const own = Boolean(scene && (scene.source === "custom" || scene.kind === "saved"));
@@ -2281,117 +3463,108 @@
       const isBuiltinEdit = Boolean(isBuiltinScene(scene) && (mode === "add" || mode === "edit"));
       const defaultName = scene?.default_name || scene?.name || scene?.key || "";
       const zoneName = scene?.name || scene?.key || "";
-      const scope = isBuiltinEdit && !scene.customized && scene.global_customized ? "global" : "zone";
-      const hasAnyOverride = Boolean(isBuiltinEdit && (scene.customized || scene.global_customized));
+      const scope = isBuiltinEdit && !scene?.customized && scene?.global_customized ? "global" : "zone";
+      const hasAnyOverride = Boolean(isBuiltinEdit && (scene?.customized || scene?.global_customized));
       const rawLib = opts.library;
       const initialLib = Array.isArray(rawLib) ? rawLib : Array.isArray(rawLib?.scenes) ? rawLib.scenes : [];
       const zoneLamps = Array.isArray(zone?.lamps) ? zone.lamps : [];
-      const validIds = new Set(zoneLamps.map((l) => l.entity_id));
+      const validIds = new Set(zoneLamps.map((l4) => l4.entity_id));
       const rawExcluded = Array.isArray(scene?.excluded_lights) ? scene.excluded_lights.filter((id) => validIds.has(id)) : [];
-      Object.assign(this, {
-        hass,
-        zid,
-        scene,
-        back,
-        own,
-        mode,
-        isBuiltinEdit,
-        defaultName,
-        _zoneName: zoneName,
-        scope,
-        _hasAnyOverride: hasAnyOverride,
-        hasLights: Boolean(zoneLamps.length || zone?.light_entity_id),
-        zoneLamps,
-        excludedLights: new Set(rawExcluded.length < zoneLamps.length ? rawExcluded : []),
-        selectEntityId: zone?.select_entity_id || null,
-        hasColor: zone ? Boolean(zone.has_color) : true,
-        ctMin: zone?.ct_min_kelvin ?? CT_MIN_KELVIN,
-        ctMax: zone?.ct_max_kelvin ?? CT_MAX_KELVIN,
-        hasCt: zone?.ct_min_kelvin != null && zone?.ct_max_kelvin != null,
-        lib: initialLib,
-        _initialLib: initialLib,
-        _initialSig: null,
-        onSheet: opts.onSheet || null,
-        isAlive: opts.isAlive || null,
-        busy: false,
-        previewed: false,
-        previewPromise: null,
-        tried: null,
-        timer: null,
-        buttons: [],
-        resetBtn: null,
-        _opened: false,
-        selectedStop: 0,
-        _savedOrDeleted: false,
-        _cancelledViaBtn: false
-      });
+      this.hass = hass;
+      this.zid = zid;
+      this.scene = scene;
+      this.back = back;
+      this.own = own;
+      this.mode = mode;
+      this.isBuiltinEdit = isBuiltinEdit;
+      this.defaultName = defaultName;
+      this._zoneName = zoneName;
+      this.scope = scope;
+      this._hasAnyOverride = hasAnyOverride;
+      this.hasLights = Boolean(zoneLamps.length || zone?.light_entity_id);
+      this.zoneLamps = zoneLamps;
+      this.excludedLights = new Set(rawExcluded.length < zoneLamps.length ? rawExcluded : []);
+      this.selectEntityId = zone?.select_entity_id || null;
+      this.hasColor = zone ? Boolean(zone.has_color) : true;
+      this.ctMin = zone?.ct_min_kelvin ?? CT_MIN_KELVIN;
+      this.ctMax = zone?.ct_max_kelvin ?? CT_MAX_KELVIN;
+      this.hasCt = zone?.ct_min_kelvin != null && zone?.ct_max_kelvin != null;
+      this.lib = initialLib;
+      this._initialLib = initialLib;
+      this._initialSig = null;
+      this.onSheet = opts.onSheet || null;
+      this.isAlive = opts.isAlive || null;
+      this.busy = false;
+      this.previewed = false;
+      this.previewPromise = null;
+      this.tried = null;
+      this.timer = null;
+      this.selectedStop = 0;
+      this._savedOrDeleted = false;
+      this._cancelledViaBtn = false;
       const stops = scene ? paletteStopsFromScene(scene) : [];
-      this.kind = !scene ? kind : scene.kind === "effect" ? "effect" : scene.kind === "saved" || scene.kind === "smart" ? scene.kind : scene.kind === "standard" || stops.length <= 1 ? "static" : "dynamic";
+      const resolvedKind = !scene ? kind ?? "dynamic" : scene.kind === "effect" ? "effect" : scene.kind === "saved" || scene.kind === "smart" ? scene.kind : scene.kind === "standard" || stops.length <= 1 ? "static" : "dynamic";
+      this.kind = resolvedKind;
       const name = scene?.name || scene?.key || "";
-      this.f = { name };
-      this.title = mode === "new" ? NEW_TITLES[kind] : mode === "add" ? `Add ${name}` : `Change ${name}`;
+      this.f = {
+        name,
+        colours: [],
+        speed: DEFAULT_SPEED,
+        slots: [],
+        transition: DEFAULT_SMART_TRANSITION,
+        base: "candle",
+        bri: 100
+      };
+      this.sheetTitle = mode === "new" ? NEW_TITLES[resolvedKind] : mode === "add" ? `Add ${name}` : `Change ${name}`;
       this.saveLabel = mode === "add" ? "Add" : "Save";
       if (this.kind === "static" || this.kind === "dynamic") {
         this.f.colours = scene ? stops.slice(0, this.kind === "static" ? 1 : 9) : this.kind === "static" ? [defaultStaticColour()] : defaultDynamicStops();
-        this.f.speed = typeof scene?.speed === "number" ? Math.min(1, Math.max(0, scene.speed)) : DEFAULT_SPEED;
+        const sceneSpeed = scene && "speed" in scene ? scene.speed : void 0;
+        this.f.speed = typeof sceneSpeed === "number" ? Math.min(1, Math.max(0, sceneSpeed)) : DEFAULT_SPEED;
         this.ct = colorTempFromScene(scene);
         if (!scene && this.kind === "static" && !this.hasColor && this.hasCt) {
-          const k = Math.min(this.ctMax, Math.max(this.ctMin, 2700));
-          this.ct = { kelvin: k, brightness: 75 };
-          this.f.colours[0] = { rgb: kelvinToRgb(k), brightness: 75 };
+          const k2 = Math.min(this.ctMax, Math.max(this.ctMin, 2700));
+          this.ct = { kelvin: k2, brightness: 75 };
+          this.f.colours[0] = { rgb: kelvinToRgb(k2) ?? [255, 178, 94], brightness: 75 };
         }
       }
       if (this.kind === "smart") {
         this.f.slots = scene ? smartSlotsFromScene(scene) : defaultSmartSlots();
-        this.f.transition = typeof scene?.transition === "number" ? Math.max(0, Math.min(1800, Math.round(scene.transition))) : DEFAULT_SMART_TRANSITION;
+        const transition = scene && "transition" in scene ? scene.transition : void 0;
+        this.f.transition = typeof transition === "number" ? Math.max(0, Math.min(1800, Math.round(transition))) : DEFAULT_SMART_TRANSITION;
       }
       if (this.kind === "effect" && initialLib.length) this._initEffect();
       this._initialSig = this._stateSignature();
     }
-    _excludedLightsPayload() {
-      if (this.zoneLamps.length <= 1 || this.isBuiltinEdit && this.scope === "global") return {};
-      return { excluded_lights: [...this.excludedLights].sort() };
+    bindFooter({ buttons, saveBtn, resetBtn = null }) {
+      this.buttons = buttons;
+      this.saveBtn = saveBtn;
+      this.resetBtn = resetBtn;
+      this.sync();
     }
-    _stateSignature() {
-      const { kind, f } = this;
-      const excluded = [...this.excludedLights].sort();
-      if (kind === "static" || kind === "dynamic") {
-        return JSON.stringify({ name: f.name.trim(), colours: f.colours, speed: f.speed, ct: this.ct, excluded });
-      }
-      if (kind === "effect") {
-        return JSON.stringify({ name: f.name.trim(), base: f.base, bri: f.bri, speed: f.speed, fx: this.fx, excluded });
-      }
-      if (kind === "smart") {
-        return JSON.stringify({ name: f.name.trim(), slots: f.slots, transition: f.transition, excluded });
-      }
-      return JSON.stringify({ name: f.name.trim(), excluded });
-    }
-    _isDirty() {
-      return this._initialSig != null && this._stateSignature() !== this._initialSig;
-    }
-    async open() {
-      if (this._opened) return;
-      this._opened = true;
+    async prepare() {
+      if (this._prepared) return false;
+      this._prepared = true;
       const token = pendingEditorOpen = {};
       const { kind } = this;
       if (kind === "smart" || kind === "effect") {
         if (!this._initialLib.length) {
           try {
             const res = await this.hass.callWS({ type: `${DOMAIN}/library`, zone_id: this.zid });
-            if (pendingEditorOpen !== token) return;
+            if (pendingEditorOpen !== token) return false;
             this.lib = res?.scenes ?? [];
           } catch (err) {
             if (pendingEditorOpen === token) {
               pendingEditorOpen = null;
               toast(errorText(err));
             }
-            return;
+            return false;
           }
         }
       }
-      if (pendingEditorOpen !== token) return;
+      if (pendingEditorOpen !== token) return false;
       pendingEditorOpen = null;
-      if (this.isAlive && !this.isAlive()) return;
+      if (this.isAlive && !this.isAlive()) return false;
       if (kind === "smart") {
         const byKey = /* @__PURE__ */ new Map();
         for (const sc of [...this.lib, ...shared.data?.zone_scenes?.[this.zid] ?? []]) {
@@ -2401,120 +3574,161 @@
       }
       if (kind === "effect") this._initEffect();
       this._initialSig = this._stateSignature();
-      this.body = mk("div");
-      const del = this.mode !== "new" && this.own && textButton("Delete", () => this.remove(), "var(--error-color, #db4437)");
-      if (del) del.style.marginRight = "auto";
-      this.resetBtn = this._hasAnyOverride ? textButton("", () => this.resetOverride(), "var(--error-color, #db4437)") : null;
-      if (this.resetBtn) this.resetBtn.style.marginRight = "auto";
-      this.saveBtn = textButton(this.saveLabel, () => this.save());
-      this.buttons = [del, this.resetBtn, textButton("Cancel", async () => {
-        if (this.busy) return;
-        if (this._isDirty() && !await confirmAction("Discard unsaved changes?", "Discard")) return;
-        this._cancelledViaBtn = true;
-        this.sheet.close();
-        this.back?.();
-      }), this.saveBtn].filter(Boolean);
-      const footer = sheetFooter(this.buttons);
-      const beforeClose = async () => {
-        if (this.busy) return false;
-        if (this._isDirty()) return confirmAction("Discard unsaved changes?", "Discard");
-        return true;
-      };
-      this.sheet = openSheet({ title: this.title, body: this.body, footer, beforeClose });
-      this.onSheet?.(this.sheet);
-      this.sheet.addEventListener("close", () => {
-        this.endPreview(true);
-        if (!this._savedOrDeleted && !this._cancelledViaBtn && this.sheet._dismissedByUser) this.back?.();
-      });
-      this.render();
-      this.queuePreview();
+      return true;
+    }
+    disconnectedCallback() {
+      super.disconnectedCallback();
+      if (this.timer !== null) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
+    }
+    render() {
+      return b2`<div class="f"></div>`;
+    }
+    firstUpdated() {
+      this._formEl = this.renderRoot.querySelector(".f");
+      this.renderForm();
+    }
+    updated(_changed) {
+      this.sync();
+    }
+    _excludedLightsPayload() {
+      if (this.zoneLamps.length <= 1 || this.isBuiltinEdit && this.scope === "global") return {};
+      return { excluded_lights: [...this.excludedLights].sort() };
+    }
+    _stateSignature() {
+      const { kind, f: f3 } = this;
+      const excluded = [...this.excludedLights].sort();
+      if (kind === "static" || kind === "dynamic") {
+        return JSON.stringify({ name: f3.name.trim(), colours: f3.colours, speed: f3.speed, ct: this.ct, excluded });
+      }
+      if (kind === "effect") {
+        return JSON.stringify({ name: f3.name.trim(), base: f3.base, bri: f3.bri, speed: f3.speed, fx: this.fx, excluded });
+      }
+      if (kind === "smart") {
+        return JSON.stringify({ name: f3.name.trim(), slots: f3.slots, transition: f3.transition, excluded });
+      }
+      return JSON.stringify({ name: f3.name.trim(), excluded });
+    }
+    _isDirty() {
+      return this._initialSig != null && this._stateSignature() !== this._initialSig;
     }
     _initEffect() {
-      const { f, scene: s } = this;
-      const sourceList = [...this.lib, ...Array.isArray(s?.presets) ? s.presets : []];
+      const { f: f3, scene: s4 } = this;
+      const effectPresets = s4?.kind === "effect" && Array.isArray(s4.presets) ? s4.presets : [];
+      const sourceList = [...this.lib, ...effectPresets];
       const { basesByKey, presetsByBase } = indexLibraryEffects(sourceList);
       this.bases = basesByKey;
       this.presetsByBase = presetsByBase;
-      f.base = s?.base || [...this.bases.keys()][0];
-      f.bri = 100;
-      this._applyEffectSource(s ?? this.bases.get(f.base));
-      f.speed = typeof s?.speed === "number" ? Math.min(1, Math.max(0, s.speed)) : this.range().def;
+      const baseFromScene = s4?.kind === "effect" ? s4.base : void 0;
+      f3.base = baseFromScene || ([...basesByKey.keys()][0] ?? "candle");
+      f3.bri = 100;
+      this._applyEffectSource(s4 ?? basesByKey.get(f3.base) ?? null);
+      const sceneSpeed = s4?.kind === "effect" && typeof s4.speed === "number" ? s4.speed : void 0;
+      f3.speed = typeof sceneSpeed === "number" ? Math.min(1, Math.max(0, sceneSpeed)) : this.range().def;
     }
     _applyEffectSource(src, fallbackRgb = [255, 170, 90]) {
-      const { f } = this;
-      const ct = colorTempFromScene(src);
-      const rgb = src?.rgb_colors?.[0];
-      const xy = src?.xy_colors?.[0];
-      const bri = Number(src?.brightness?.[0]);
-      const ctOnlyCandleDefault = !this.hasColor && this.hasCt && !ct && f.base === "candle";
+      const { f: f3 } = this;
+      const ct = colorTempFromScene(src ?? null);
+      const rgb = src ? sceneRgbColors(src)[0] : void 0;
+      const xy = src && "xy_colors" in src ? src.xy_colors?.[0] : void 0;
+      const bri = src ? Number(sceneBrightness(src)[0]) : Number.NaN;
+      const ctOnlyCandleDefault = !this.hasColor && this.hasCt && !ct && f3.base === "candle";
       const useWhite = !ctOnlyCandleDefault && (Boolean(ct) || !this.hasColor && this.hasCt);
-      const fallbackKelvin = f.base === "candle" ? 2e3 : 2700;
+      const fallbackKelvin = f3.base === "candle" ? 2e3 : 2700;
       const kelvin = ct ? Math.min(this.ctMax, Math.max(this.ctMin, Math.round(ct.kelvin))) : Math.min(this.ctMax, Math.max(this.ctMin, fallbackKelvin));
-      const nextRgb = ctOnlyCandleDefault ? null : Array.isArray(rgb) && rgb.length >= 3 ? rgb.map((c) => Math.max(0, Math.min(255, Math.round(Number(c) || 0)))) : useWhite ? kelvinToRgb(kelvin) : [...fallbackRgb];
-      const baseXy = this.bases?.get(f.base)?.xy_colors?.[0];
+      const nextRgb = ctOnlyCandleDefault ? null : Array.isArray(rgb) && rgb.length >= 3 ? [
+        Math.max(0, Math.min(255, Math.round(Number(rgb[0]) || 0))),
+        Math.max(0, Math.min(255, Math.round(Number(rgb[1]) || 0))),
+        Math.max(0, Math.min(255, Math.round(Number(rgb[2]) || 0)))
+      ] : useWhite ? kelvinToRgb(kelvin) ?? [...fallbackRgb] : [...fallbackRgb];
+      const baseXy = this.bases?.get(f3.base)?.xy_colors?.[0];
       const defaultXy = Array.isArray(xy) && xy.length === 2 ? [xy[0], xy[1]] : Array.isArray(baseXy) && baseXy.length === 2 ? [baseXy[0], baseXy[1]] : null;
       this.fx = {
         white: useWhite,
         kelvin,
-        rgb: useWhite && ct ? kelvinToRgb(kelvin) : nextRgb,
+        rgb: useWhite && ct ? kelvinToRgb(kelvin) ?? nextRgb : nextRgb,
         xy: ctOnlyCandleDefault ? defaultXy : !useWhite && Array.isArray(xy) && xy.length === 2 ? [xy[0], xy[1]] : null
       };
-      if (Number.isFinite(bri) && bri >= 1) f.bri = Math.min(100, Math.round(bri));
+      if (Number.isFinite(bri) && bri >= 1) f3.bri = Math.min(100, Math.round(bri));
     }
-    _isPresetActive(p) {
-      return isEffectPresetActive(p, this.fx, { hasColor: this.hasColor, base: this.f.base });
+    _isPresetActive(p4) {
+      return isEffectPresetActive(p4, this.fx, { hasColor: this.hasColor, base: this.f.base });
     }
     range() {
-      return effectSpeedRange(this.bases?.get(this.f.base) ?? this.scene);
+      const fallback = this.scene?.kind === "effect" ? this.scene : null;
+      return effectSpeedRange(this.bases?.get(this.f.base) ?? fallback);
     }
     colourPayload() {
       return effectColourPayload(this.fx);
     }
     previewMessage() {
-      const { kind, f, zid } = this;
+      const { kind, f: f3, zid } = this;
       if (kind === "static" || kind === "dynamic") {
-        return { type: `${DOMAIN}/preview_palette`, zone_id: zid, colors: f.colours.map(cloneColourStop), color_temperature: cloneColorTemp(this.ct), ...this._excludedLightsPayload() };
+        return {
+          type: `${DOMAIN}/preview_palette`,
+          zone_id: zid,
+          colors: f3.colours.map(cloneColourStop),
+          color_temperature: cloneColorTemp(this.ct),
+          ...this._excludedLightsPayload()
+        };
       }
       if (kind === "effect") {
-        return { type: `${DOMAIN}/preview_effect`, zone_id: zid, base: f.base, brightness: f.bri, speed: f.speed, ...this.colourPayload(), ...this._excludedLightsPayload() };
+        return {
+          type: `${DOMAIN}/preview_effect`,
+          zone_id: zid,
+          base: f3.base,
+          brightness: f3.bri,
+          speed: f3.speed,
+          ...this.colourPayload(),
+          ...this._excludedLightsPayload()
+        };
       }
       return null;
     }
     queuePreview() {
-      const msg = this.hasLights && this.previewMessage();
+      const msg = this.hasLights ? this.previewMessage() : null;
       if (!msg) return;
       const key = JSON.stringify(msg);
       if (key === this.tried) return;
-      clearTimeout(this.timer);
+      if (this.timer !== null) clearTimeout(this.timer);
       this.timer = setTimeout(() => {
+        this.timer = null;
         this.tried = key;
         this.previewed = true;
-        const p = Promise.resolve(this.hass.callWS(msg)).catch((err) => toast(errorText(err))).finally(() => {
-          if (this.previewPromise === p) this.previewPromise = null;
+        const p4 = Promise.resolve(this.hass.callWS(msg)).catch((err) => toast(errorText(err))).finally(() => {
+          if (this.previewPromise === p4) this.previewPromise = null;
         });
-        this.previewPromise = p;
+        this.previewPromise = p4;
       }, 300);
     }
     async endPreview(restore) {
-      clearTimeout(this.timer);
+      if (this.timer !== null) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
       const pending = this.previewPromise;
       this.previewPromise = null;
       if (pending) await pending;
       if (!this.previewed) return;
       this.previewed = false;
-      return catchToast(this.hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this.zid, restore }));
+      await catchToast(this.hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this.zid, restore }));
     }
     sync() {
-      for (const b of this.buttons) b.disabled = this.busy;
-      this.saveBtn.disabled = this.busy || this.scope !== "global" && !this.f.name.trim();
+      for (const b3 of this.buttons) b3.disabled = this.busy;
+      if (this.saveBtn) {
+        this.saveBtn.disabled = this.busy || this.scope !== "global" && !this.f.name.trim();
+      }
       if (this.resetBtn) {
         const canReset = this.scope === "global" ? Boolean(this.scene?.global_customized) : Boolean(this.scene?.customized);
         this.resetBtn.hidden = !canReset;
         this.resetBtn.textContent = this.scope === "global" ? "Reset to built-in" : "Reset";
       }
     }
-    render() {
-      const { f, kind } = this;
+    renderForm() {
+      if (!this._formEl) return;
+      const { f: f3, kind } = this;
       const row = (label, ...kids) => mk("label", { className: "r" }, mk("span", { textContent: label }), ...kids);
       const whiteRow = (initialK, onChange) => {
         const clampedK = Math.min(this.ctMax, Math.max(this.ctMin, Math.round(initialK ?? 2700)));
@@ -2525,9 +3739,9 @@
           step: 100,
           value: clampedK,
           ariaLabel: "White temperature",
-          onInput: (k) => {
-            onChange(k);
-            readout.textContent = `${k} K`;
+          onInput: (k2) => {
+            onChange(k2);
+            readout.textContent = `${k2} K`;
             this.queuePreview();
           }
         });
@@ -2535,48 +3749,66 @@
       };
       const select = (items, value, onchange, className = "") => mk(
         "select",
-        { className, onchange: (e) => onchange(e.target.value) },
-        ...items.map(([v, label]) => mk("option", { value: v, textContent: label, selected: v === value }))
+        {
+          className,
+          onchange: (e5) => onchange(e5.target.value)
+        },
+        ...items.map(([v2, label]) => mk("option", { value: v2, textContent: label, selected: v2 === value }))
       );
       const isGlobal = this.isBuiltinEdit && this.scope === "global";
       const rows = [
-        row("Name", mk("input", {
-          className: "grow",
-          value: isGlobal ? this.defaultName : f.name,
-          maxLength: 50,
-          autocomplete: "off",
-          disabled: isGlobal,
-          title: isGlobal ? "Built-in scenes keep their standard name across all rooms" : "",
-          oninput: (e) => {
-            f.name = e.target.value;
-            this.saveBtn.disabled = this.busy || this.scope !== "global" && !f.name.trim();
-          }
-        }))
+        row(
+          "Name",
+          mk("input", {
+            className: "grow",
+            value: isGlobal ? this.defaultName : f3.name,
+            maxLength: 50,
+            autocomplete: "off",
+            disabled: isGlobal,
+            title: isGlobal ? "Built-in scenes keep their standard name across all rooms" : "",
+            oninput: (e5) => {
+              f3.name = e5.target.value;
+              if (this.saveBtn) {
+                this.saveBtn.disabled = this.busy || this.scope !== "global" && !f3.name.trim();
+              }
+            }
+          })
+        )
       ];
       if (this.zoneLamps.length > 1 && !isGlobal) {
-        const includedCount = this.zoneLamps.filter((l) => !this.excludedLights.has(l.entity_id)).length;
+        const includedCount = this.zoneLamps.filter((l4) => !this.excludedLights.has(l4.entity_id)).length;
         const chips = this.zoneLamps.map((lamp) => {
           const included = !this.excludedLights.has(lamp.entity_id);
-          const chip = chipButton(lamp.name || lamp.entity_id, () => {
-            if (included) {
-              if (includedCount <= 1) return;
-              this.excludedLights.add(lamp.entity_id);
-            } else {
-              this.excludedLights.delete(lamp.entity_id);
-            }
-            this.render();
-            this.queuePreview();
-          }, { pressed: included });
+          const chip = chipButton(
+            lamp.name || lamp.entity_id,
+            () => {
+              if (included) {
+                if (includedCount <= 1) return;
+                this.excludedLights.add(lamp.entity_id);
+              } else {
+                this.excludedLights.delete(lamp.entity_id);
+              }
+              this.renderForm();
+              this.queuePreview();
+            },
+            { pressed: included }
+          );
           if (included && includedCount <= 1) chip.disabled = true;
           return chip;
         });
-        rows.push(mk("div", { className: "r" }, mk("span", { textContent: "Lights" }), mk("div", { className: "presets" }, ...chips)));
+        rows.push(
+          mk("div", { className: "r" }, mk("span", { textContent: "Lights" }), mk("div", { className: "presets" }, ...chips))
+        );
       }
       if (this.isBuiltinEdit) {
+        const scopeOptions = [
+          ["zone", "This room"],
+          ["global", "All rooms"]
+        ];
         const seg = mk(
           "div",
           { className: "seg", role: "radiogroup", ariaLabel: "Applies to" },
-          ...[["zone", "This room"], ["global", "All rooms"]].map(([val, label]) => {
+          ...scopeOptions.map(([val, label]) => {
             const btn = mk("button", {
               type: "button",
               className: "seg-btn",
@@ -2591,7 +3823,7 @@
                   this.f.name = this._zoneName;
                 }
                 this.scope = val;
-                this.render();
+                this.renderForm();
                 this.queuePreview();
               }
             });
@@ -2604,7 +3836,7 @@
       if (kind === "static" || kind === "dynamic") {
         const showColor = kind === "dynamic" || this.hasColor;
         if (kind === "dynamic") {
-          this.selectedStop = Math.max(0, Math.min(f.colours.length - 1, this.selectedStop || 0));
+          this.selectedStop = Math.max(0, Math.min(f3.colours.length - 1, this.selectedStop || 0));
         }
         let dynBriSub = null;
         let dynBriInput = null;
@@ -2612,39 +3844,41 @@
         let dynBriReadout = null;
         let stopWraps = [];
         const syncSelectedStop = (idx) => {
-          this.selectedStop = Math.max(0, Math.min(f.colours.length - 1, idx));
-          stopWraps.forEach((w, j) => w.setAttribute("data-active", String(j === this.selectedStop)));
-          const stop = f.colours[this.selectedStop];
+          this.selectedStop = Math.max(0, Math.min(f3.colours.length - 1, idx));
+          stopWraps.forEach((w2, j2) => w2.setAttribute("data-active", String(j2 === this.selectedStop)));
+          const stop = f3.colours[this.selectedStop];
           if (dynBriSub) dynBriSub.textContent = `Colour ${this.selectedStop + 1}`;
           if (dynBriInput) {
-            dynBriInput.value = stop.brightness;
+            dynBriInput.value = String(stop.brightness);
             dynBriInput.setAttribute("aria-label", `Brightness of colour ${this.selectedStop + 1}`);
           }
           dynBriSync?.(stop.brightness);
           if (dynBriReadout) dynBriReadout.textContent = `${stop.brightness}%`;
         };
-        const colorInputs = showColor ? f.colours.map((c, i) => mk("input", {
-          type: "color",
-          value: hex(c.rgb),
-          ariaLabel: `Colour ${i + 1}`,
-          onfocus: () => {
-            if (kind === "dynamic" && this.selectedStop !== i) syncSelectedStop(i);
-          },
-          oninput: (e) => {
-            c.rgb = rgbOf(e.target.value);
-            delete c.xy;
-            this.ct = null;
-            if (kind === "dynamic" && this.selectedStop !== i) syncSelectedStop(i);
-            this.queuePreview();
-          }
-        })) : [];
+        const colorInputs = showColor ? f3.colours.map(
+          (c4, i7) => mk("input", {
+            type: "color",
+            value: hex(c4.rgb),
+            ariaLabel: `Colour ${i7 + 1}`,
+            onfocus: () => {
+              if (kind === "dynamic" && this.selectedStop !== i7) syncSelectedStop(i7);
+            },
+            oninput: (e5) => {
+              c4.rgb = rgbOf(e5.target.value);
+              delete c4.xy;
+              this.ct = null;
+              if (kind === "dynamic" && this.selectedStop !== i7) syncSelectedStop(i7);
+              this.queuePreview();
+            }
+          })
+        ) : [];
         if (showColor) {
           if (kind === "dynamic") {
-            stopWraps = colorInputs.map((inp, i) => {
+            stopWraps = colorInputs.map((inp, i7) => {
               const wrap = mk("span", { className: "stop-wrap" }, inp);
-              wrap.setAttribute("data-active", String(i === this.selectedStop));
+              wrap.setAttribute("data-active", String(i7 === this.selectedStop));
               wrap.addEventListener("click", () => {
-                if (this.selectedStop !== i) syncSelectedStop(i);
+                if (this.selectedStop !== i7) syncSelectedStop(i7);
               });
               return wrap;
             });
@@ -2654,13 +3888,13 @@
               textContent: "−",
               title: "Remove selected stop",
               ariaLabel: "Remove selected colour stop",
-              disabled: f.colours.length <= 1,
+              disabled: f3.colours.length <= 1,
               onclick: () => {
-                if (f.colours.length <= 1) return;
-                f.colours.splice(this.selectedStop, 1);
-                this.selectedStop = Math.max(0, Math.min(f.colours.length - 1, this.selectedStop));
+                if (f3.colours.length <= 1) return;
+                f3.colours.splice(this.selectedStop, 1);
+                this.selectedStop = Math.max(0, Math.min(f3.colours.length - 1, this.selectedStop));
                 this.ct = null;
-                this.render();
+                this.renderForm();
                 this.queuePreview();
               }
             });
@@ -2670,66 +3904,78 @@
               textContent: "+",
               title: "Add colour stop",
               ariaLabel: "Add colour stop",
-              disabled: f.colours.length >= 9,
+              disabled: f3.colours.length >= 9,
               onclick: () => {
-                if (f.colours.length >= 9) return;
-                const ref = f.colours[this.selectedStop] || defaultStaticColour();
-                f.colours.push({ rgb: shiftHue(ref.rgb, 36), brightness: ref.brightness });
-                this.selectedStop = f.colours.length - 1;
+                if (f3.colours.length >= 9) return;
+                const ref = f3.colours[this.selectedStop] || defaultStaticColour();
+                f3.colours.push({ rgb: shiftHue(ref.rgb, 36), brightness: ref.brightness });
+                this.selectedStop = f3.colours.length - 1;
                 this.ct = null;
-                this.render();
+                this.renderForm();
                 this.queuePreview();
               }
             });
-            rows.push(mk("div", { className: "r" }, mk("span", { textContent: f.colours.length > 1 ? "Colours" : "Colour" }), mk("div", { className: "stops" }, ...stopWraps, minusBtn, plusBtn)));
+            rows.push(
+              mk(
+                "div",
+                { className: "r" },
+                mk("span", { textContent: f3.colours.length > 1 ? "Colours" : "Colour" }),
+                mk("div", { className: "stops" }, ...stopWraps, minusBtn, plusBtn)
+              )
+            );
           } else {
             rows.push(row("Colour", ...colorInputs));
           }
         }
         if (kind === "static") {
-          const briReadout = mk("span", { className: "val-lbl", textContent: `${f.colours[0].brightness}%` });
+          const briReadout = mk("span", { className: "val-lbl", textContent: `${f3.colours[0].brightness}%` });
           const { wrap } = makeRangeSlider({
             min: 1,
             max: 100,
             step: 1,
-            value: f.colours[0].brightness,
+            value: f3.colours[0].brightness,
             ariaLabel: "Brightness",
-            onInput: (v) => {
-              f.colours[0].brightness = v;
-              if (this.ct) this.ct = { kelvin: this.ct.kelvin, brightness: v };
-              briReadout.textContent = `${v}%`;
+            onInput: (v2) => {
+              f3.colours[0].brightness = v2;
+              if (this.ct) this.ct = { kelvin: this.ct.kelvin, brightness: v2 };
+              briReadout.textContent = `${v2}%`;
               this.queuePreview();
             }
           });
           rows.push(row("Brightness", wrap, briReadout));
         } else {
-          const stop = f.colours[this.selectedStop];
+          const stop = f3.colours[this.selectedStop];
           let dynBriLabel;
-          if (f.colours.length > 1) {
+          if (f3.colours.length > 1) {
             dynBriSub = mk("span", { className: "r-sub", textContent: `Colour ${this.selectedStop + 1}` });
             dynBriLabel = mk("span", { className: "r-lbl" }, mk("span", { textContent: "Brightness" }), dynBriSub);
           } else {
             dynBriLabel = mk("span", { textContent: "Brightness" });
           }
-          dynBriReadout = mk("span", { className: "val-lbl", textContent: `${stop.brightness}%` });
-          const { wrap: briWrap, input: briInput, sync: briSync } = makeRangeSlider({
+          const readoutEl = mk("span", { className: "val-lbl", textContent: `${stop.brightness}%` });
+          dynBriReadout = readoutEl;
+          const {
+            wrap: briWrap,
+            input: briInput,
+            sync: briSync
+          } = makeRangeSlider({
             min: 1,
             max: 100,
             step: 1,
             value: stop.brightness,
             ariaLabel: `Brightness of colour ${this.selectedStop + 1}`,
-            onInput: (v) => {
-              const cur = f.colours[this.selectedStop];
-              cur.brightness = v;
-              dynBriReadout.textContent = `${v}%`;
+            onInput: (v2) => {
+              const cur = f3.colours[this.selectedStop];
+              cur.brightness = v2;
+              readoutEl.textContent = `${v2}%`;
               this.queuePreview();
             }
           });
           dynBriInput = briInput;
           dynBriSync = briSync;
-          rows.push(mk("label", { className: "r" }, dynBriLabel, briWrap, dynBriReadout));
+          rows.push(mk("label", { className: "r" }, dynBriLabel, briWrap, readoutEl));
           const stepCount = DYNAMIC_SPEED_STEPS.length;
-          const initialStep = nearestDynamicSpeedStep(f.speed);
+          const initialStep = nearestDynamicSpeedStep(f3.speed);
           const speedReadout = mk("span", { className: "val-lbl", textContent: `${initialStep} / ${stepCount}` });
           const { wrap } = makeRangeSlider({
             min: 1,
@@ -2738,58 +3984,78 @@
             value: initialStep,
             ariaLabel: "Speed",
             ticks: stepCount,
-            onInput: (v) => {
-              f.speed = dynamicSpeedFromStep(v);
-              speedReadout.textContent = `${v} / ${stepCount}`;
+            onInput: (v2) => {
+              f3.speed = dynamicSpeedFromStep(v2);
+              speedReadout.textContent = `${v2} / ${stepCount}`;
             }
           });
           rows.push(row("Speed", wrap, speedReadout));
         }
         if (kind === "static" && this.hasCt) {
-          rows.push(whiteRow(this.ct?.kelvin, (k) => {
-            this.ct = { kelvin: k, brightness: f.colours[0].brightness };
-            f.colours[0].rgb = kelvinToRgb(k);
-            delete f.colours[0].xy;
-            if (colorInputs[0]) colorInputs[0].value = hex(f.colours[0].rgb);
-          }));
+          rows.push(
+            whiteRow(this.ct?.kelvin, (k2) => {
+              this.ct = { kelvin: k2, brightness: f3.colours[0].brightness };
+              f3.colours[0].rgb = kelvinToRgb(k2) ?? f3.colours[0].rgb;
+              delete f3.colours[0].xy;
+              if (colorInputs[0]) colorInputs[0].value = hex(f3.colours[0].rgb);
+            })
+          );
         }
       }
       if (kind === "effect") {
         const fx = this.fx;
         if (!this.scene || this.scene.source === "custom") {
-          rows.push(row("Effect", select([...this.bases].map(([base, sc]) => [base, sc.name || base]), f.base, (base) => {
-            f.base = base;
-            f.speed = this.range().def;
-            if (!this.scene) {
-              f.bri = 100;
-              this._applyEffectSource(this.bases.get(base));
-            }
-            this.render();
-            this.queuePreview();
-          }, "grow")));
+          const baseItems = this.bases ? [...this.bases].map(([base, sc]) => [base, sc.name || base]) : [];
+          rows.push(
+            row(
+              "Effect",
+              select(
+                baseItems,
+                f3.base,
+                (base) => {
+                  f3.base = base;
+                  f3.speed = this.range().def;
+                  if (!this.scene) {
+                    f3.bri = 100;
+                    this._applyEffectSource(this.bases?.get(f3.base));
+                  }
+                  this.renderForm();
+                  this.queuePreview();
+                },
+                "grow"
+              )
+            )
+          );
         }
-        const presets = filterEffectPresets(this.presetsByBase?.get(f.base), f.base, this.hasColor);
-        const presetButtons = presets.map((p) => chipButton(
-          p.chip_name || p.name || "Default",
-          () => {
-            this._applyEffectSource(p, this.fx.rgb ?? void 0);
-            this.render();
-            this.queuePreview();
-          },
-          { pressed: this._isPresetActive(p) }
-        ));
+        const presets = filterEffectPresets(this.presetsByBase?.get(f3.base), f3.base, this.hasColor);
+        const presetButtons = presets.map(
+          (p4) => chipButton(
+            p4.chip_name || p4.name || "Default",
+            () => {
+              this._applyEffectSource(p4, this.fx.rgb ?? void 0);
+              this.renderForm();
+              this.queuePreview();
+            },
+            { pressed: this._isPresetActive(p4) }
+          )
+        );
         if (presetButtons.length) {
-          rows.push(mk("div", { className: "r" }, mk("span", { textContent: "Presets" }), mk("div", { className: "presets" }, ...presetButtons)));
+          rows.push(
+            mk("div", { className: "r" }, mk("span", { textContent: "Presets" }), mk("div", { className: "presets" }, ...presetButtons))
+          );
         }
-        const syncPresetActive = () => presetButtons.forEach((btn, i) => btn.setAttribute("aria-pressed", String(this._isPresetActive(presets[i]))));
+        const syncPresetActive = () => {
+          presetButtons.forEach((btn, i7) => btn.setAttribute("aria-pressed", String(this._isPresetActive(presets[i7]))));
+        };
         let colorInput = null;
         if (this.hasColor) {
+          const initialRgb = (fx.white ? kelvinToRgb(fx.kelvin) : fx.rgb) ?? [255, 170, 90];
           colorInput = mk("input", {
             type: "color",
-            value: hex(fx.white ? kelvinToRgb(fx.kelvin) : fx.rgb),
+            value: hex(initialRgb),
             ariaLabel: "Colour",
-            oninput: (e) => {
-              Object.assign(fx, { white: false, xy: null, rgb: rgbOf(e.target.value) });
+            oninput: (e5) => {
+              Object.assign(fx, { white: false, xy: null, rgb: rgbOf(e5.target.value) });
               syncPresetActive();
               this.queuePreview();
             }
@@ -2797,28 +4063,30 @@
           rows.push(row("Colour", colorInput));
         }
         if (this.hasCt) {
-          rows.push(whiteRow(fx.kelvin, (k) => {
-            Object.assign(fx, { white: true, kelvin: k, xy: null, rgb: kelvinToRgb(k) });
-            if (colorInput) colorInput.value = hex(fx.rgb);
-            syncPresetActive();
-          }));
+          rows.push(
+            whiteRow(fx.kelvin, (k2) => {
+              Object.assign(fx, { white: true, kelvin: k2, xy: null, rgb: kelvinToRgb(k2) ?? fx.rgb });
+              if (colorInput && fx.rgb) colorInput.value = hex(fx.rgb);
+              syncPresetActive();
+            })
+          );
         }
-        const briReadout = mk("span", { className: "val-lbl", textContent: `${f.bri}%` });
+        const briReadout = mk("span", { className: "val-lbl", textContent: `${f3.bri}%` });
         const { wrap: briWrap } = makeRangeSlider({
           min: 1,
           max: 100,
           step: 1,
-          value: f.bri,
+          value: f3.bri,
           ariaLabel: "Brightness",
-          onInput: (v) => {
-            f.bri = v;
-            briReadout.textContent = `${v}%`;
+          onInput: (v2) => {
+            f3.bri = v2;
+            briReadout.textContent = `${v2}%`;
             this.queuePreview();
           }
         });
         rows.push(row("Brightness", briWrap, briReadout));
         const range = this.range();
-        const initialStep = nearestEffectSpeedStep(f.speed, range);
+        const initialStep = nearestEffectSpeedStep(f3.speed, range);
         const speedReadout = mk("span", { className: "val-lbl", textContent: `${initialStep} / ${EFFECT_SPEED_STEPS}` });
         const { wrap } = makeRangeSlider({
           min: 1,
@@ -2828,7 +4096,7 @@
           ariaLabel: "Speed",
           ticks: EFFECT_SPEED_STEPS,
           onInput: (step) => {
-            f.speed = effectSpeedFromStep(step, range);
+            f3.speed = effectSpeedFromStep(step, range);
             speedReadout.textContent = `${step} / ${EFFECT_SPEED_STEPS}`;
             this.queuePreview();
           }
@@ -2836,24 +4104,33 @@
         rows.push(row("Speed", wrap, speedReadout));
       }
       if (kind === "saved" && this.scene) {
-        rows.push(mk("div", {}, textButton("Update to current lights", () => this.send({
-          type: `${DOMAIN}/save_captured_scene`,
-          zone_id: this.zid,
-          scene_key: this.scene.key,
-          name: f.name.trim() || this.scene.name,
-          replace: true,
-          ...this._excludedLightsPayload()
-        }))));
+        const savedScene = this.scene;
+        rows.push(
+          mk(
+            "div",
+            {},
+            textButton("Update to current lights", () => {
+              void this.send({
+                type: `${DOMAIN}/save_captured_scene`,
+                zone_id: this.zid,
+                scene_key: savedScene.key,
+                name: f3.name.trim() || savedScene.name,
+                replace: true,
+                ...this._excludedLightsPayload()
+              });
+            })
+          )
+        );
       }
       if (kind === "smart") this._renderSlots(rows, select);
-      this.body.replaceChildren(mk("style", { textContent: EDITOR_CSS }), mk("div", { className: "f" }, ...rows));
+      this._formEl.replaceChildren(...rows);
       this.sync();
     }
     _preparedSlots() {
-      const { f } = this;
-      const slots = sortSmartSlots(f.slots.map(normalizeSmartSlot));
+      const { f: f3 } = this;
+      const slots = sortSmartSlots(f3.slots.map(normalizeSmartSlot));
       const gap = smartFixedMinGapSeconds(slots);
-      return { slots, transition: gap == null ? f.transition : Math.min(f.transition, Math.max(0, gap - 1)) };
+      return { slots, transition: gap == null ? f3.transition : Math.min(f3.transition, Math.max(0, gap - 1)) };
     }
     _renderSlots(rows, select) {
       const { slots } = this.f;
@@ -2861,8 +4138,8 @@
       const fmtTransition = (sec) => {
         if (sec <= 0) return "Instant";
         if (sec < 60) return `${sec} s`;
-        const m = sec / 60;
-        return `${Number.isInteger(m) ? m : m.toFixed(1)} min`;
+        const m3 = sec / 60;
+        return `${Number.isInteger(m3) ? m3 : m3.toFixed(1)} min`;
       };
       const computeMax = () => {
         const gap = smartFixedMinGapSeconds(slots);
@@ -2871,7 +4148,11 @@
       let maxSec = computeMax();
       this.f.transition = Math.max(0, Math.min(maxSec, Math.round(Number(this.f.transition) || 0)));
       const tReadout = mk("span", { className: "val-lbl", textContent: fmtTransition(this.f.transition) });
-      const { wrap: tWrap, input: tSlider, sync: tSync } = makeRangeSlider({
+      const {
+        wrap: tWrap,
+        input: tSlider,
+        sync: tSync
+      } = makeRangeSlider({
         min: 0,
         max: maxSec,
         step: maxSec >= 60 ? 5 : 1,
@@ -2879,18 +4160,18 @@
         ariaLabel: "Transition duration",
         disabled: maxSec === 0,
         onInput: (raw) => {
-          const v = Math.max(0, Math.min(maxSec, Math.round(raw || 0)));
-          this.f.transition = v;
-          tReadout.textContent = fmtTransition(v);
+          const v2 = Math.max(0, Math.min(maxSec, Math.round(raw || 0)));
+          this.f.transition = v2;
+          tReadout.textContent = fmtTransition(v2);
         }
       });
       const syncTransitionBounds = () => {
         maxSec = computeMax();
         this.f.transition = Math.max(0, Math.min(maxSec, Math.round(Number(this.f.transition) || 0)));
-        tSlider.max = maxSec;
-        tSlider.step = maxSec >= 60 ? 5 : 1;
+        tSlider.max = String(maxSec);
+        tSlider.step = String(maxSec >= 60 ? 5 : 1);
         tSlider.disabled = maxSec === 0;
-        tSlider.value = this.f.transition;
+        tSlider.value = String(this.f.transition);
         tSync(this.f.transition, 0, maxSec, maxSec === 0);
         tReadout.textContent = fmtTransition(this.f.transition);
       };
@@ -2900,7 +4181,7 @@
       const rowEntries = [];
       const syncSlotOrder = (syncDom = false, movedEl = null) => {
         sortSmartSlots(slots);
-        rowEntries.sort((a, b) => slots.indexOf(a.slot) - slots.indexOf(b.slot));
+        rowEntries.sort((a3, b3) => slots.indexOf(a3.slot) - slots.indexOf(b3.slot));
         if (syncDom && slotsWrap.insertBefore) {
           const place = (idx) => {
             const { el } = rowEntries[idx];
@@ -2908,10 +4189,10 @@
             if (el.nextSibling !== expectedNext) slotsWrap.insertBefore(el, expectedNext);
           };
           if (movedEl) {
-            const movedIdx = rowEntries.findIndex((r) => r.el === movedEl);
+            const movedIdx = rowEntries.findIndex((r5) => r5.el === movedEl);
             if (movedIdx >= 0) place(movedIdx);
           }
-          for (let i = rowEntries.length - 1; i >= 0; i--) place(i);
+          for (let i7 = rowEntries.length - 1; i7 >= 0; i7--) place(i7);
           for (const { el } of rowEntries) {
             if (el.style) el.style.order = "";
           }
@@ -2923,49 +4204,70 @@
       };
       slots.forEach((slot) => {
         const items = this.options.some(([key]) => key === slot.scene_key) ? this.options : [...this.options, [slot.scene_key, slot.scene_key]];
-        const when = select([["time", "Clock"], ["sunrise", "Sunrise"], ["sunset", "Sunset"]], slot.kind, (kind) => {
-          const idx = slots.indexOf(slot);
-          if (idx < 0) return;
-          slots[idx] = normalizeSmartSlot({ hour: 12, ...slot, kind });
-          this.render();
-        });
-        const onTime = (e) => {
-          const t = parseSlotTime(e.target.value);
-          if (t && (t.hour !== slot.hour || t.minute !== slot.minute)) {
-            Object.assign(slot, t);
+        const when = select(
+          [
+            ["time", "Clock"],
+            ["sunrise", "Sunrise"],
+            ["sunset", "Sunset"]
+          ],
+          slot.kind,
+          (nextKind) => {
+            const idx = slots.indexOf(slot);
+            if (idx < 0) return;
+            const base = {
+              ...slot.kind === "time" ? { hour: slot.hour, minute: slot.minute } : { offset_minutes: slot.offset_minutes },
+              hour: slot.kind === "time" ? slot.hour : 12,
+              scene_key: slot.scene_key,
+              kind: nextKind
+            };
+            slots[idx] = normalizeSmartSlot(base);
+            this.renderForm();
+          }
+        );
+        const onTime = (e5) => {
+          if (slot.kind !== "time") return;
+          const t5 = parseSlotTime(e5.target.value);
+          if (t5 && (t5.hour !== slot.hour || t5.minute !== slot.minute)) {
+            slot.hour = t5.hour;
+            slot.minute = t5.minute;
             syncTransitionBounds();
             syncSlotOrder();
           }
         };
-        const commitOffset = (e) => {
-          const raw = String(e.target.value ?? "").trim();
+        const commitOffset = (e5) => {
+          if (slot.kind === "time") return;
+          const inputEl = e5.target;
+          const raw = String(inputEl.value ?? "").trim();
           const num = raw === "" ? 0 : Number(raw);
           const next = Number.isFinite(num) ? Math.max(-720, Math.min(720, Math.trunc(num))) : slot.offset_minutes;
-          e.target.value = String(next);
+          inputEl.value = String(next);
           if (next !== slot.offset_minutes) {
             slot.offset_minutes = next;
             syncSlotOrder();
           }
         };
-        const at = slot.kind === "time" ? mk("input", {
-          type: "time",
-          value: formatSlotTime(slot.hour, slot.minute),
-          ariaLabel: "Time",
-          oninput: onTime,
-          onchange: onTime,
-          onblur: (e) => {
-            if (!parseSlotTime(e.target.value)) e.target.value = formatSlotTime(slot.hour, slot.minute);
-          }
-        }) : [
+        const at = slot.kind === "time" ? [
+          mk("input", {
+            type: "time",
+            value: formatSlotTime(slot.hour, slot.minute),
+            ariaLabel: "Time",
+            oninput: onTime,
+            onchange: onTime,
+            onblur: (e5) => {
+              const inputEl = e5.target;
+              if (!parseSlotTime(inputEl.value)) inputEl.value = formatSlotTime(slot.hour, slot.minute);
+            }
+          })
+        ] : [
           mk("input", {
             type: "number",
-            step: 5,
-            min: -720,
-            max: 720,
-            value: slot.offset_minutes,
+            step: "5",
+            min: "-720",
+            max: "720",
+            value: String(slot.offset_minutes),
             ariaLabel: "Offset in minutes",
-            oninput: (e) => {
-              const raw = String(e.target.value ?? "").trim();
+            oninput: (e5) => {
+              const raw = String(e5.target.value ?? "").trim();
               if (raw === "") return;
               const num = Number(raw);
               if (!Number.isFinite(num)) return;
@@ -2980,15 +4282,8 @@
           }),
           mk("span", { textContent: "min" })
         ];
-        const rowEl = mk(
-          "div",
-          { className: "slot" },
-          when,
-          ...[at].flat(),
-          select(items, slot.scene_key, (key) => {
-            slot.scene_key = key;
-          }, "sc"),
-          ...slots.length > 2 ? [mk("button", {
+        const removeBtn = slots.length > 2 ? [
+          mk("button", {
             type: "button",
             title: "Remove time",
             ariaLabel: "Remove time",
@@ -2996,12 +4291,23 @@
             onclick: () => {
               const idx = slots.indexOf(slot);
               if (idx >= 0) slots.splice(idx, 1);
-              this.render();
+              this.renderForm();
             }
-          })] : []
+          })
+        ] : [];
+        const rowEl = mk(
+          "div",
+          { className: "slot" },
+          when,
+          ...at,
+          select(items, slot.scene_key, (key) => {
+            slot.scene_key = key;
+          }, "sc"),
+          ...removeBtn
         );
-        rowEl.addEventListener("focusout", (e) => {
-          if (!e.relatedTarget || rowEl.contains?.(e.relatedTarget)) return;
+        rowEl.addEventListener("focusout", (e5) => {
+          const related = e5.relatedTarget;
+          if (!related || rowEl.contains?.(related)) return;
           syncSlotOrder(true, rowEl);
         });
         rowEntries.push({ slot, el: rowEl });
@@ -3009,129 +4315,164 @@
       });
       rows.push(slotsWrap);
       if (slots.length < 24) {
-        rows.push(mk("div", {}, textButton("Add time", () => {
-          const used = new Set(slots.filter(isValidFixedSlotTime).map((s) => s.hour));
-          let hour = 12;
-          while (used.has(hour) && used.size < 24) hour = (hour + 1) % 24;
-          slots.push({ kind: "time", scene_key: this.options[0]?.[0] ?? "relax", hour, minute: 0 });
-          this.render();
-        })));
+        rows.push(
+          mk(
+            "div",
+            {},
+            textButton("Add time", () => {
+              const used = new Set(slots.filter((s4) => isValidFixedSlotTime(s4)).map((s4) => s4.hour));
+              let hour = 12;
+              while (used.has(hour) && used.size < 24) hour = (hour + 1) % 24;
+              const newSlot = { kind: "time", scene_key: this.options[0]?.[0] ?? "relax", hour, minute: 0 };
+              slots.push(newSlot);
+              this.renderForm();
+            })
+          )
+        );
       }
     }
     save() {
-      const { f, kind, scene: s, zid, mode } = this;
-      const name = f.name.trim();
+      const { f: f3, kind, scene: s4, zid, mode } = this;
+      const name = f3.name.trim();
       const common = { zone_id: zid, name };
-      if (isBuiltinScene(s) && (mode === "add" || mode === "edit")) {
+      if (s4 && isBuiltinScene(s4) && (mode === "add" || mode === "edit")) {
         const msg = {
           type: `${DOMAIN}/save_zone_scene`,
           zone_id: zid,
-          scene_key: s.key,
+          scene_key: s4.key,
           scope: this.scope,
           ...this.scope === "global" ? {} : { name },
           ...this._excludedLightsPayload()
         };
         if (kind === "static" || kind === "dynamic") {
-          msg.colors = f.colours.map(cloneColourStop);
+          msg.colors = f3.colours.map(cloneColourStop);
           msg.color_temperature = cloneColorTemp(this.ct);
-          msg.speed = kind === "static" ? DEFAULT_SPEED : f.speed;
-          return this.send(msg, true);
+          msg.speed = kind === "static" ? DEFAULT_SPEED : f3.speed;
+          void this.send(msg, true);
+          return;
         }
         if (kind === "effect") {
-          const live = activeZoneScene(this.hass, zid, this.selectEntityId)?.key === s.key;
+          const live = activeZoneScene(this.hass, zid, this.selectEntityId)?.key === s4.key;
           const apply = mode === "edit" && this.hasLights && live && !this.previewed;
           Object.assign(msg, {
-            speed: f.speed,
-            brightness: f.bri,
+            speed: f3.speed,
+            brightness: f3.bri,
             ...this.colourPayload(),
             ...mode === "edit" ? { apply } : {}
           });
-          return this.send(msg, !apply);
+          void this.send(msg, !apply);
+          return;
         }
         if (kind === "smart") {
           Object.assign(msg, this._preparedSlots());
-          return this.send(msg, false);
+          void this.send(msg, false);
+          return;
         }
       }
-      const addToZone = mode === "add" && s?.source === "custom";
-      if (addToZone && this._stateSignature() === this._initialSig) {
-        const nextKeys = [.../* @__PURE__ */ new Set([...roomSceneKeys(zid), s.key])];
-        return this.send({ type: `${DOMAIN}/set_zone_scenes`, zone_id: zid, scenes: nextKeys }, kind !== "smart", s.key);
+      const addToZone = mode === "add" && s4?.source === "custom";
+      if (addToZone && s4 && this._stateSignature() === this._initialSig) {
+        const nextKeys = [.../* @__PURE__ */ new Set([...roomSceneKeys(zid), s4.key])];
+        void this.send({ type: `${DOMAIN}/set_zone_scenes`, zone_id: zid, scenes: nextKeys }, kind !== "smart", s4.key);
+        return;
       }
       const addFlag = addToZone ? { add_to_zone: true } : {};
       const excludedFlag = this._excludedLightsPayload();
       if (kind === "static" || kind === "dynamic") {
-        return this.send({
-          type: `${DOMAIN}/save_palette`,
-          ...common,
-          colors: f.colours.map(cloneColourStop),
-          color_temperature: cloneColorTemp(this.ct),
-          speed: kind === "static" ? DEFAULT_SPEED : f.speed,
-          ...this.own ? { palette_id: s.key } : {},
-          ...addFlag,
-          ...excludedFlag
-        }, true);
+        void this.send(
+          {
+            type: `${DOMAIN}/save_palette`,
+            ...common,
+            colors: f3.colours.map(cloneColourStop),
+            color_temperature: cloneColorTemp(this.ct),
+            speed: kind === "static" ? DEFAULT_SPEED : f3.speed,
+            ...this.own && s4 ? { palette_id: s4.key } : {},
+            ...addFlag,
+            ...excludedFlag
+          },
+          true
+        );
+        return;
       }
       if (kind === "smart") {
         const { slots, transition } = this._preparedSlots();
-        return this.send({
+        void this.send({
           type: `${DOMAIN}/save_smart_scene`,
           ...common,
           slots,
           transition,
-          ...this.own ? { scene_key: s.key } : {},
+          ...this.own && s4 ? { scene_key: s4.key } : {},
           ...addFlag,
           ...excludedFlag
         });
+        return;
       }
-      if (kind === "saved") return this.send({ type: `${DOMAIN}/save_captured_scene`, ...common, ...s ? { scene_key: s.key } : {}, ...excludedFlag });
-      const liveCustomEdit = mode === "edit" && !this.previewed && activeZoneScene(this.hass, zid, this.selectEntityId)?.key === s?.key;
-      return this.send({
-        type: `${DOMAIN}/save_custom_effect`,
-        ...common,
-        ...s ? { effect_key: s.key } : {},
-        base: f.base,
-        brightness: f.bri,
-        speed: f.speed,
-        ...this.colourPayload(),
-        ...addFlag,
-        ...excludedFlag
-      }, !liveCustomEdit);
+      if (kind === "saved") {
+        void this.send({
+          type: `${DOMAIN}/save_captured_scene`,
+          ...common,
+          ...s4 ? { scene_key: s4.key } : {},
+          ...excludedFlag
+        });
+        return;
+      }
+      const liveCustomEdit = mode === "edit" && !this.previewed && activeZoneScene(this.hass, zid, this.selectEntityId)?.key === s4?.key;
+      void this.send(
+        {
+          type: `${DOMAIN}/save_custom_effect`,
+          ...common,
+          ...s4 ? { effect_key: s4.key } : {},
+          base: f3.base,
+          brightness: f3.bri,
+          speed: f3.speed,
+          ...this.colourPayload(),
+          ...addFlag,
+          ...excludedFlag
+        },
+        !liveCustomEdit
+      );
     }
     async resetOverride() {
-      const s = this.scene;
+      const s4 = this.scene;
+      if (!s4) return;
       const isGlobal = this.scope === "global";
-      const name = isGlobal ? this.defaultName : s.name || s.key;
-      const question = isGlobal ? `Reset ${name} to the built-in default for all rooms?` : s.global_customized ? `Reset ${name} in this room to the All rooms setting?` : `Reset ${name} in this room to the built-in default?`;
+      const name = isGlobal ? this.defaultName : s4.name || s4.key;
+      const question = isGlobal ? `Reset ${name} to the built-in default for all rooms?` : s4.global_customized ? `Reset ${name} in this room to the All rooms setting?` : `Reset ${name} in this room to the built-in default?`;
       if (!await confirmAction(question, "Reset")) return;
-      const live = activeZoneScene(this.hass, this.zid, this.selectEntityId)?.key === s.key;
+      const live = activeZoneScene(this.hass, this.zid, this.selectEntityId)?.key === s4.key;
       const msg = {
         type: `${DOMAIN}/save_zone_scene`,
         zone_id: this.zid,
-        scene_key: s.key,
+        scene_key: s4.key,
         scope: this.scope,
         reset: true,
         ...this.kind === "effect" ? { apply: this.hasLights && live && !this.previewed } : {}
       };
-      this.send(msg, live && this.kind !== "smart" && !(this.kind === "effect" && !this.previewed));
+      void this.send(msg, live && this.kind !== "smart" && !(this.kind === "effect" && !this.previewed));
     }
-    async remove() {
-      const s = this.scene;
-      const name = s.name || s.key;
-      const question = s.kind === "saved" ? `Delete ${name}?` : `Delete ${name} from all rooms?`;
+    async removeScene() {
+      const s4 = this.scene;
+      if (!s4) return;
+      const name = s4.name || s4.key;
+      const question = s4.kind === "saved" ? `Delete ${name}?` : `Delete ${name} from all rooms?`;
       if (!await confirmAction(question, "Delete")) return;
-      const [cmd, field] = {
-        saved: ["delete_captured_scene", "scene_key"],
-        smart: ["delete_smart_scene", "scene_key"],
-        effect: ["delete_custom_effect", "effect_key"]
-      }[s.kind] ?? ["delete_palette", "palette_id"];
-      this.send({ type: `${DOMAIN}/${cmd}`, zone_id: this.zid, [field]: s.key });
+      if (s4.kind === "saved") {
+        void this.send({ type: `${DOMAIN}/delete_captured_scene`, zone_id: this.zid, scene_key: s4.key });
+      } else if (s4.kind === "smart") {
+        void this.send({ type: `${DOMAIN}/delete_smart_scene`, zone_id: this.zid, scene_key: s4.key });
+      } else if (s4.kind === "effect") {
+        void this.send({ type: `${DOMAIN}/delete_custom_effect`, zone_id: this.zid, effect_key: s4.key });
+      } else {
+        void this.send({ type: `${DOMAIN}/delete_palette`, zone_id: this.zid, palette_id: s4.key });
+      }
     }
     // Sends one command. On a failure the editor stays open and the message goes to a toast.
     async send(msg, startScene = false, explicitKey = null) {
       if (this.busy) return;
       this.busy = true;
-      clearTimeout(this.timer);
+      if (this.timer !== null) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
       this.sync();
       try {
         const res = await this.hass.callWS(msg);
@@ -3141,7 +4482,7 @@
           if (targetKey) await this.start(targetKey, msg.name ?? this.f.name.trim());
         }
         this._savedOrDeleted = true;
-        this.sheet.close();
+        this.sheet?.close();
       } catch (err) {
         toast(errorText(err));
         this.busy = false;
@@ -3153,61 +4494,75 @@
       const entityId = (await waitForZoneScene(this.zid, key, 1500))?.scene_entity_id;
       try {
         if (entityId) await this.hass.callService("scene", "turn_on", {}, { entity_id: entityId });
-        else if (this.selectEntityId) await this.hass.callService("select", "select_option", { option: name }, { entity_id: this.selectEntityId });
+        else if (this.selectEntityId) {
+          await this.hass.callService("select", "select_option", { option: name }, { entity_id: this.selectEntityId });
+        }
       } catch (err) {
         toast(errorText(err));
       }
     }
   };
-
-  // frontend/src/add-scene.js
-  var TRIO_GRADIENTS = [
-    "linear-gradient(135deg, #c9b6f0, #7a6bc4)",
-    "linear-gradient(135deg, #f3c4b2, #a86c6d)",
-    "linear-gradient(135deg, #f5e29f, #4c9da8)"
-  ];
-  function makeTrioDiscs(tag = "span") {
-    const trio = mk(tag, { className: "trio" });
-    for (const bg of TRIO_GRADIENTS) {
-      const disc = mk("span", { className: "disc" });
-      disc.style.background = bg;
-      trio.append(disc);
-    }
-    return trio;
+  if (typeof customElements !== "undefined" && !customElements.get("scenic-zha-scene-editor")) {
+    customElements.define("scenic-zha-scene-editor", ScenicZhaSceneEditor);
   }
-  function smartCardSlotStops(scene, sceneByKey) {
-    if (!scene || scene.kind !== "smart" || !Array.isArray(scene.slots) || scene.slots.length < 2 || !sceneByKey) {
-      return [];
+  async function openSceneEditor(hass, room, { scene = null, kind = null, back = null, mode = null, library = null, onSheet = null, isAlive = null } = {}) {
+    if (typeof customElements !== "undefined" && !customElements.get("scenic-zha-scene-editor")) {
+      customElements.define("scenic-zha-scene-editor", ScenicZhaSceneEditor);
     }
-    const lookup = (key) => (sceneByKey instanceof Map ? sceneByKey.get(key) : sceneByKey?.[key]) || null;
-    const slotOrder = (slot) => {
-      const rawH = slot.kind === "time" ? slot.hour + slot.minute / 60 : (slot.kind === "sunrise" ? 6 : 18.5) + (slot.offset_minutes || 0) / 60;
-      const modH = (rawH % 24 + 24) % 24;
-      return modH < 5 ? modH + 24 : modH;
+    const editor = document.createElement("scenic-zha-scene-editor");
+    editor.configure(hass, room, scene, kind, back, { mode, library, onSheet, isAlive });
+    if (!await editor.prepare()) return null;
+    const delBtn = editor.mode !== "new" && editor.own ? textButton("Delete", () => {
+      void editor.removeScene();
+    }, "var(--error-color, #db4437)") : null;
+    if (delBtn) delBtn.style.marginRight = "auto";
+    const resetBtn = editor._hasAnyOverride ? textButton("", () => {
+      void editor.resetOverride();
+    }, "var(--error-color, #db4437)") : null;
+    if (resetBtn) resetBtn.style.marginRight = "auto";
+    const cancelBtn = textButton("Cancel", async () => {
+      if (editor.busy) return;
+      if (editor._isDirty() && !await confirmAction("Discard unsaved changes?", "Discard")) return;
+      editor._cancelledViaBtn = true;
+      editor.sheet?.close();
+      editor.back?.();
+    });
+    const saveBtn = textButton(editor.saveLabel, () => {
+      editor.save();
+    });
+    const buttons = [delBtn, resetBtn, cancelBtn, saveBtn].filter((btn) => Boolean(btn));
+    const footer = sheetFooter(buttons);
+    editor.bindFooter({ buttons, saveBtn, resetBtn });
+    const beforeClose = async () => {
+      if (editor.busy) return false;
+      if (editor._isDirty()) return confirmAction("Discard unsaved changes?", "Discard");
+      return true;
     };
-    const sorted = scene.slots.map((raw, idx) => ({ slot: normalizeSmartSlot(raw), idx })).sort((a, b) => slotOrder(a.slot) - slotOrder(b.slot) || a.idx - b.idx).map((entry) => entry.slot);
-    const sampled = sorted.length <= 4 ? sorted : [0, 1, 2, 3].map((i) => sorted[Math.round(i * (sorted.length - 1) / 3)]);
-    const stops = [];
-    for (const slot of sampled) {
-      const target = lookup(slot.scene_key);
-      if (!target) continue;
-      const rawColours = sceneColours(target);
-      const colours = Array.isArray(rawColours) ? rawColours.map(cleanRgb).filter(Boolean) : [];
-      if (!colours.length) continue;
-      stops.push({ colours, bri: sceneBri(target) });
-    }
-    return stops.length >= 2 ? stops : [];
+    const sheet = openSheet({ title: editor.sheetTitle, body: editor, footer, wide: true, beforeClose });
+    editor.sheet = sheet;
+    onSheet?.(sheet);
+    sheet.addEventListener("close", () => {
+      void editor.endPreview(true);
+      if (!editor._savedOrDeleted && !editor._cancelledViaBtn && sheet._dismissedByUser) editor.back?.();
+    });
+    editor.queuePreview();
+    return sheet;
   }
-  function addSceneSheet(hass, room, initialState = {}) {
-    const zid = String(room.zone_id);
-    const initial = new Set((shared.data?.zone_scenes?.[zid] ?? []).map((s) => s.key));
-    let { view = "hub", chip = "all", subChip = "all", effectChip = "all", query = "", searchOpen = false } = initialState;
-    const { onSheet = null, isAlive = null } = initialState;
-    const rootView = initialState.rootView || view;
-    if (String(query).trim()) searchOpen = true;
-    const body = document.createElement("div");
-    body.innerHTML = `
-    <style>
+
+  // frontend/src/add-scene.ts
+  var ScenicZhaAddScene = class extends i4 {
+    static properties = {
+      view: { state: true },
+      chip: { state: true },
+      subChip: { state: true },
+      effectChip: { state: true },
+      searchOpen: { state: true }
+    };
+    static styles = [
+      CHIP_CSS,
+      SNAV_CSS,
+      i`
+      :host { display: block; }
       [hidden] { display: none !important; }
       .sheet-wrap { --hub-bg: color-mix(in srgb, var(--primary-text-color) 6%, var(--ha-card-background, var(--card-background-color, #fff))); --sbtn-bg: var(--hub-bg); }
       .topbar { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; gap: 8px; padding: 14px 20px 8px;
@@ -3254,7 +4609,6 @@
       .chips::after { content: ""; flex: none; width: 16px; }
       .subchips { padding-top: 0; }
       .subchips .chip { min-height: 30px; padding: 4px 12px; font-size: 13px; }
-      ${CHIP_CSS}
       .gal { padding: 2px 24px calc(24px + var(--safe-area-inset-bottom, 0px)); }
       .sec { margin-top: 16px; }
       .sec:first-child { margin-top: 4px; }
@@ -3306,135 +4660,344 @@
       .fx-new { margin-top: 18px; }
       .hub-card.wide-btn { width: 100%; min-height: 60px; flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; padding: 14px 16px; }
       /* Desktop-only scroll arrows in gallery carousel headers. */
-      ${SNAV_CSS}
       @media (prefers-reduced-motion: reduce) { .hub-card, .row, .ic-btn, .sbtn { transition: none !important; } }
-    </style>
-    <div class="sheet-wrap">
-      <div class="topbar">
-        <button type="button" class="ic-btn back-btn" aria-label="Back"><ha-icon icon="mdi:arrow-left"></ha-icon></button>
-        <span class="spacer"></span>
-        <button type="button" class="ic-btn search-btn" aria-label="Search"><ha-icon icon="mdi:magnify"></ha-icon></button>
-        <button type="button" class="ic-btn close-btn" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button>
-      </div>
-      <div class="view-hub">
-        <div class="hero">
-          <h2 class="hero-title">Add a scene</h2>
-          <p class="hero-sub"></p>
+    `
+    ];
+    hass;
+    room;
+    zid;
+    initial;
+    rootView;
+    query;
+    onSheet;
+    isAlive;
+    libRes;
+    scenes;
+    paletteCategories;
+    effectCategories;
+    sheet;
+    closed;
+    lastHubKey;
+    galleryCarousels;
+    searchTimer;
+    initialScrollTop;
+    _cardCache;
+    _galRo;
+    _els;
+    constructor() {
+      super();
+      this.view = "hub";
+      this.chip = "all";
+      this.subChip = "all";
+      this.effectChip = "all";
+      this.searchOpen = false;
+      this.room = { zone_id: "", name: "" };
+      this.zid = "";
+      this.initial = /* @__PURE__ */ new Set();
+      this.rootView = "hub";
+      this.query = "";
+      this.onSheet = null;
+      this.isAlive = null;
+      this.libRes = null;
+      this.scenes = null;
+      this.paletteCategories = [];
+      this.effectCategories = [];
+      this.sheet = null;
+      this.closed = false;
+      this.lastHubKey = "gallery";
+      this.galleryCarousels = [];
+      this.searchTimer = null;
+      this.initialScrollTop = 0;
+      this._cardCache = /* @__PURE__ */ new Map();
+      this._galRo = null;
+      this._els = null;
+    }
+    configure(hass, room, initialState = {}) {
+      this.hass = hass;
+      this.room = room;
+      this.zid = String(room.zone_id);
+      this.initial = new Set((shared.data?.zone_scenes?.[this.zid] ?? []).map((s4) => s4.key));
+      this.view = initialState.view ?? "hub";
+      this.chip = initialState.chip ?? "all";
+      this.subChip = initialState.subChip ?? "all";
+      this.effectChip = initialState.effectChip ?? "all";
+      this.query = initialState.query ?? "";
+      this.searchOpen = Boolean(initialState.searchOpen) || Boolean(String(this.query).trim());
+      this.onSheet = initialState.onSheet ?? null;
+      this.isAlive = initialState.isAlive ?? null;
+      this.rootView = initialState.rootView || this.view;
+      this.libRes = initialState.libRes ?? null;
+      this.scenes = Array.isArray(this.libRes?.scenes) ? this.libRes.scenes : null;
+      this.paletteCategories = Array.isArray(this.libRes?.palette_categories) ? this.libRes.palette_categories : [];
+      this.effectCategories = Array.isArray(this.libRes?.effect_categories) ? this.libRes.effect_categories : [];
+      this.initialScrollTop = Number(initialState.scrollTop) || 0;
+    }
+    viewTitle() {
+      return this.view === "gallery" ? "Scene gallery" : this.view === "effects" ? "Effects" : "Add a scene";
+    }
+    onLibraryLoaded(res) {
+      if (this.closed) return;
+      this.libRes = res;
+      this.scenes = Array.isArray(res?.scenes) ? res.scenes : [];
+      this._cardCache.clear();
+      this.paletteCategories = Array.isArray(res?.palette_categories) ? res.palette_categories : [];
+      this.effectCategories = Array.isArray(res?.effect_categories) ? res.effect_categories : [];
+      if (!this._els) return;
+      if (this.view === "gallery") this.renderGallery();
+      else if (this.view === "effects") this.renderEffects();
+    }
+    markClosed() {
+      this.closed = true;
+      if (this.searchTimer !== null) {
+        clearTimeout(this.searchTimer);
+        this.searchTimer = null;
+      }
+      this._galRo?.disconnect();
+    }
+    disconnectedCallback() {
+      super.disconnectedCallback();
+      if (this.searchTimer !== null) {
+        clearTimeout(this.searchTimer);
+        this.searchTimer = null;
+      }
+      this._galRo?.disconnect();
+    }
+    render() {
+      return b2`
+      <div class="sheet-wrap">
+        <div class="topbar">
+          <button
+            type="button"
+            class="ic-btn back-btn"
+            aria-label="Back"
+            ?hidden=${this.view === this.rootView}
+            @click=${this._onBackClick}
+          >
+            <ha-icon icon="mdi:arrow-left"></ha-icon>
+          </button>
+          <span class="spacer"></span>
+          <button
+            type="button"
+            class="ic-btn search-btn"
+            aria-label="Search"
+            ?hidden=${this.view !== "gallery"}
+            @click=${this._onSearchToggle}
+          >
+            <ha-icon icon="mdi:magnify"></ha-icon>
+          </button>
+          <button type="button" class="ic-btn close-btn" aria-label="Close" @click=${this._onCloseClick}>
+            <ha-icon icon="mdi:close"></ha-icon>
+          </button>
         </div>
-        <div class="hub-grid"></div>
-      </div>
-      <div class="view-gallery">
-        <div class="hero"><h2 class="hero-title">Scene gallery</h2></div>
-        <div class="q"><input type="search" placeholder="Search scenes, categories…" aria-label="Search" autocomplete="off"></div>
-        <div class="chips gal-chips"></div>
-        <div class="chips subchips gal-subchips" hidden></div>
-        <div class="gal gal-content"></div>
-      </div>
-      <div class="view-effects">
-        <div class="hero">
-          <h2 class="hero-title">Effects</h2>
-          <p class="hero-sub">Animations built into Hue bulbs.</p>
+        <div class="view-hub" ?hidden=${this.view !== "hub"}>
+          <div class="hero">
+            <h2 class="hero-title">Add a scene</h2>
+            <p class="hero-sub"></p>
+          </div>
+          <div class="hub-grid"></div>
         </div>
-        <div class="chips fx-chips" hidden></div>
-        <div class="gal fx-content"></div>
+        <div class="view-gallery" ?hidden=${this.view !== "gallery"}>
+          <div class="hero"><h2 class="hero-title">Scene gallery</h2></div>
+          <div class="q">
+            <input
+              type="search"
+              placeholder="Search scenes, categories…"
+              aria-label="Search"
+              autocomplete="off"
+              @input=${this._onSearchInput}
+            />
+          </div>
+          <div class="chips gal-chips"></div>
+          <div class="chips subchips gal-subchips" hidden></div>
+          <div class="gal gal-content"></div>
+        </div>
+        <div class="view-effects" ?hidden=${this.view !== "effects"}>
+          <div class="hero">
+            <h2 class="hero-title">Effects</h2>
+            <p class="hero-sub">Animations built into Hue bulbs.</p>
+          </div>
+          <div class="chips fx-chips" hidden></div>
+          <div class="gal fx-content"></div>
+        </div>
       </div>
-    </div>`;
-    const $ = (sel) => body.querySelector(sel);
-    const backBtn = $(".back-btn");
-    const searchBtn = $(".search-btn");
-    const closeBtn = $(".close-btn");
-    const hubView = $(".view-hub");
-    const hubSub = $(".view-hub .hero-sub");
-    const hubGrid = $(".hub-grid");
-    const galView = $(".view-gallery");
-    const qWrap = $(".q");
-    const input = $(".q input");
-    const galChips = $(".gal-chips");
-    const galSubChips = $(".gal-subchips");
-    const galContent = $(".gal-content");
-    const fxView = $(".view-effects");
-    const fxChips = $(".fx-chips");
-    const fxContent = $(".fx-content");
-    hubSub.textContent = `Pick or create a scene for ${room.name}.`;
-    input.value = query;
-    freeScroll(galChips);
-    freeScroll(galSubChips);
-    freeScroll(fxChips);
-    const viewTitle = () => view === "gallery" ? "Scene gallery" : view === "effects" ? "Effects" : "Add a scene";
-    const sheet = openSheet({ title: "", label: viewTitle(), body, footer: null, wide: view !== "hub" });
-    let libRes = initialState.libRes || null;
-    let scenes = Array.isArray(libRes?.scenes) ? libRes.scenes : null;
-    let paletteCategories = Array.isArray(libRes?.palette_categories) ? libRes.palette_categories : [];
-    let effectCategories = Array.isArray(libRes?.effect_categories) ? libRes.effect_categories : [];
-    let closed = false;
-    let lastHubKey = "gallery";
-    let galleryCarousels = [];
-    let searchTimer = null;
-    const initialScrollTop = Number(initialState.scrollTop) || 0;
-    const galRo = typeof ResizeObserver === "function" ? new ResizeObserver(() => galleryCarousels.forEach((s) => s._syncScrollNav?.())) : null;
-    galRo?.observe(galContent);
-    sheet.addEventListener("close", () => {
-      closed = true;
-      clearTimeout(searchTimer);
-      galRo?.disconnect();
-    });
-    const buildSceneByKey = () => {
+    `;
+    }
+    firstUpdated() {
+      const $2 = (sel) => this.renderRoot.querySelector(sel);
+      const els = {
+        backBtn: $2(".back-btn"),
+        searchBtn: $2(".search-btn"),
+        closeBtn: $2(".close-btn"),
+        hubView: $2(".view-hub"),
+        hubSub: $2(".view-hub .hero-sub"),
+        hubGrid: $2(".hub-grid"),
+        galView: $2(".view-gallery"),
+        qWrap: $2(".q"),
+        input: $2(".q input"),
+        galChips: $2(".gal-chips"),
+        galSubChips: $2(".gal-subchips"),
+        galContent: $2(".gal-content"),
+        fxView: $2(".view-effects"),
+        fxChips: $2(".fx-chips"),
+        fxContent: $2(".fx-content")
+      };
+      this._els = els;
+      els.hubSub.textContent = `Pick or create a scene for ${this.room.name}.`;
+      els.input.value = this.query;
+      freeScroll(els.galChips);
+      freeScroll(els.galSubChips);
+      freeScroll(els.fxChips);
+      for (const [key, label] of [
+        ["all", "All"],
+        ["smart", "24hr"],
+        ["static", "Static"],
+        ["dynamic", "Dynamic"]
+      ]) {
+        els.galChips.append(
+          chipButton(
+            label,
+            () => {
+              this.chip = key;
+              this.subChip = "all";
+              this.renderGallery();
+            },
+            { data: { chip: key } }
+          )
+        );
+      }
+      this._galRo = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.galleryCarousels.forEach((s4) => s4._syncScrollNav?.())) : null;
+      this._galRo?.observe(els.galContent);
+      this.setView(this.view);
+      if (this.initialScrollTop > 0 && this.parentElement) {
+        this.parentElement.scrollTop = this.initialScrollTop;
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => {
+            if (!this.closed && this.parentElement) this.parentElement.scrollTop = this.initialScrollTop;
+          });
+        }
+      }
+    }
+    _onBackClick = () => {
+      this.setView("hub", { moveFocus: true });
+    };
+    _onCloseClick = () => {
+      this.sheet?.close();
+    };
+    _onSearchToggle = () => {
+      if (!this._els) return;
+      const { qWrap, input, searchBtn } = this._els;
+      if (qWrap.hidden) {
+        this.searchOpen = true;
+        if (!input.value.trim()) {
+          qWrap.hidden = false;
+          searchBtn.setAttribute("aria-pressed", "true");
+        } else {
+          this.renderGallery();
+        }
+        input.focus();
+      } else {
+        const hadQuery = Boolean(input.value.trim());
+        this.searchOpen = false;
+        input.value = "";
+        if (this.searchTimer !== null) {
+          clearTimeout(this.searchTimer);
+          this.searchTimer = null;
+        }
+        if (hadQuery) {
+          this.renderGallery();
+        } else {
+          qWrap.hidden = true;
+          searchBtn.setAttribute("aria-pressed", "false");
+        }
+      }
+    };
+    _onSearchInput = () => {
+      if (this.searchTimer !== null) clearTimeout(this.searchTimer);
+      this.searchTimer = setTimeout(() => {
+        this.searchTimer = null;
+        this.renderGallery();
+      }, 120);
+    };
+    _buildSceneByKey() {
       const map = /* @__PURE__ */ new Map();
-      for (const sc of [...scenes || [], ...shared.data?.zone_scenes?.[zid] || []]) {
+      for (const sc of [...this.scenes || [], ...shared.data?.zone_scenes?.[this.zid] || []]) {
         if (sc?.key) map.set(sc.key, sc);
       }
       return map;
-    };
-    const openNewEditor = (kind, backState) => {
-      const nextBack = { rootView, ...backState, onSheet, isAlive };
-      sheet.close();
-      openSceneEditor(hass, room, {
+    }
+    _openNewEditor(kind, backState) {
+      const nextBack = { rootView: this.rootView, ...backState, onSheet: this.onSheet, isAlive: this.isAlive };
+      this.sheet?.close();
+      void openSceneEditor(this.hass, this.room, {
         kind,
         mode: "new",
-        library: libRes,
-        onSheet,
-        isAlive,
-        back: () => addSceneSheet(hass, room, nextBack)
+        library: this.libRes,
+        onSheet: this.onSheet,
+        isAlive: this.isAlive,
+        back: () => addSceneSheet(this.hass, this.room, nextBack)
       });
-    };
-    const makeHubCard = (label, visual, onClick) => {
+    }
+    _makeHubCard(label, visual, onClick) {
       const btn = mk("button", { type: "button", className: "hub-card" }, visual, mk("span", { textContent: label }));
       btn.addEventListener("click", onClick);
       return btn;
-    };
-    const renderHub = () => {
+    }
+    renderHub() {
+      if (!this._els) return;
       const trio = makeTrioDiscs("div");
       const fxBadge = mk("span", { className: "fx-badge" }, haIcon("mdi:shimmer"));
-      const galleryCard = makeHubCard("Scene gallery", trio, () => setView("gallery", { moveFocus: true }));
+      const galleryCard = this._makeHubCard("Scene gallery", trio, () => this.setView("gallery", { moveFocus: true }));
       galleryCard.dataset.hub = "gallery";
-      const effectsCard = makeHubCard("Effects", fxBadge, () => setView("effects", { moveFocus: true }));
+      const effectsCard = this._makeHubCard("Effects", fxBadge, () => this.setView("effects", { moveFocus: true }));
       effectsCard.dataset.hub = "effects";
-      hubGrid.replaceChildren(
+      this._els.hubGrid.replaceChildren(
         galleryCard,
         effectsCard,
-        makeHubCard("New dynamic", haIcon("mdi:animation-outline"), () => openNewEditor("dynamic", { view: "hub", rootView, libRes })),
-        makeHubCard("New static", haIcon("mdi:pencil"), () => openNewEditor("static", { view: "hub", rootView, libRes })),
-        makeHubCard("New effect", haIcon("mdi:auto-fix"), () => openNewEditor("effect", { view: "hub", rootView, libRes })),
-        makeHubCard("New 24hr", haIcon("mdi:sun-clock"), () => openNewEditor("smart", { view: "hub", rootView, libRes })),
-        makeHubCard("Save current lights", haIcon("mdi:camera-outline"), () => openNewEditor("saved", { view: "hub", rootView, libRes }))
+        this._makeHubCard(
+          "New dynamic",
+          haIcon("mdi:animation-outline"),
+          () => this._openNewEditor("dynamic", { view: "hub", rootView: this.rootView, libRes: this.libRes })
+        ),
+        this._makeHubCard(
+          "New static",
+          haIcon("mdi:pencil"),
+          () => this._openNewEditor("static", { view: "hub", rootView: this.rootView, libRes: this.libRes })
+        ),
+        this._makeHubCard(
+          "New effect",
+          haIcon("mdi:auto-fix"),
+          () => this._openNewEditor("effect", { view: "hub", rootView: this.rootView, libRes: this.libRes })
+        ),
+        this._makeHubCard(
+          "New 24hr",
+          haIcon("mdi:sun-clock"),
+          () => this._openNewEditor("smart", { view: "hub", rootView: this.rootView, libRes: this.libRes })
+        ),
+        this._makeHubCard(
+          "Save current lights",
+          haIcon("mdi:camera-outline"),
+          () => this._openNewEditor("saved", { view: "hub", rootView: this.rootView, libRes: this.libRes })
+        )
       );
-    };
-    const currentBackState = () => ({
-      view,
-      rootView,
-      chip,
-      subChip,
-      effectChip,
-      query: input.value,
-      searchOpen,
-      libRes,
-      scrollTop: body.parentElement?.scrollTop || 0
-    });
-    const cardCache = /* @__PURE__ */ new Map();
-    const makeSceneCard = (scene, { showPresets = false, sceneByKey = null } = {}) => {
+    }
+    _currentBackState() {
+      return {
+        view: this.view,
+        rootView: this.rootView,
+        chip: this.chip,
+        subChip: this.subChip,
+        effectChip: this.effectChip,
+        query: this._els?.input.value ?? this.query,
+        searchOpen: this.searchOpen,
+        libRes: this.libRes,
+        scrollTop: this.parentElement?.scrollTop || 0
+      };
+    }
+    _makeSceneCard(scene, { showPresets = false, sceneByKey = null } = {}) {
       const row = mk("button", { type: "button", className: "row" });
       row.dataset.key = scene.key;
       const imgUrl = sceneImageUrl(scene);
+      const icon = sceneIcon(scene);
       if (imgUrl) {
         row.innerHTML = `<span class="card-scrim"></span><span class="lbl"></span>`;
         const imgProps = { className: "sw-img", alt: "" };
@@ -3445,96 +5008,125 @@
         const img = mk("img", imgProps);
         row.classList.add("has-photo");
         img.addEventListener("load", () => decodedSceneImages.add(imgUrl), { once: true });
-        img.addEventListener("error", () => {
-          img.remove();
-          row.classList.remove("has-photo");
-          if (!row.querySelector(".card-med")) {
-            const ic = haIcon(scene.icon || "mdi:palette");
-            ic.className = "card-ic";
-            row.insertBefore(mk("span", { className: "card-med" }, ic), row.querySelector(".lbl"));
-          }
-        }, { once: true });
+        img.addEventListener(
+          "error",
+          () => {
+            img.remove();
+            row.classList.remove("has-photo");
+            if (!row.querySelector(".card-med")) {
+              const ic = haIcon(icon);
+              ic.className = "card-ic";
+              row.insertBefore(mk("span", { className: "card-med" }, ic), row.querySelector(".lbl"));
+            }
+          },
+          { once: true }
+        );
         img.src = imgUrl;
         row.prepend(img);
       } else {
         row.innerHTML = `<span class="card-scrim"></span><span class="card-med"><ha-icon class="card-ic"></ha-icon></span><span class="lbl"></span>`;
-        row.querySelector(".card-ic").setAttribute("icon", scene.icon || "mdi:palette");
+        row.querySelector(".card-ic")?.setAttribute("icon", icon);
         if (scene.kind === "smart" && sceneByKey) {
           const stops = smartCardSlotStops(scene, sceneByKey);
           if (stops.length >= 2) {
             row.classList.add("has-strips");
-            const strips = mk("span", { className: "smart-strips" }, ...stops.map((stop) => {
-              const pane = mk("span");
-              pane.style.background = `${sceneLook(stop.colours, { bri: stop.bri })["--wash"]}, var(--ha-card-background, var(--card-background-color, #fff))`;
-              return pane;
-            }));
+            const strips = mk(
+              "span",
+              { className: "smart-strips" },
+              ...stops.map((stop) => {
+                const pane = mk("span");
+                pane.style.background = `${sceneLook(stop.colours, { bri: stop.bri })["--wash"]}, var(--ha-card-background, var(--card-background-color, #fff))`;
+                return pane;
+              })
+            );
             row.prepend(strips);
           }
         }
       }
       if (scene.kind === "smart") row.append(mk("span", { className: "badge-24h", textContent: "24H" }));
-      if (showPresets && Array.isArray(scene.presets) && scene.presets.length > 1) {
-        row.append(mk("span", { className: "fx-dots" }, ...scene.presets.slice(0, 4).map((p) => {
-          const dot = mk("span", { className: "fx-dot" });
-          dot.style.background = `rgb(${rawEffectChip(p).join(", ")})`;
-          return dot;
-        })));
+      if (showPresets && scene.kind === "effect" && Array.isArray(scene.presets) && scene.presets.length > 1) {
+        row.append(
+          mk(
+            "span",
+            { className: "fx-dots" },
+            ...scene.presets.slice(0, 4).map((p4) => {
+              const dot = mk("span", { className: "fx-dot" });
+              dot.style.background = `rgb(${rawEffectChip(p4).join(", ")})`;
+              return dot;
+            })
+          )
+        );
       }
-      row.querySelector(".lbl").textContent = scene.name || scene.key;
-      for (const [name, value] of Object.entries(sceneLook(sceneColours(scene), { raw: scene.kind === "effect", bri: sceneBri(scene) }))) {
+      const lbl = row.querySelector(".lbl");
+      if (lbl) lbl.textContent = scene.name || scene.key;
+      for (const [name, value] of Object.entries(
+        sceneLook(sceneColours(scene), { raw: scene.kind === "effect", bri: sceneBri(scene) })
+      )) {
         row.style.setProperty(name, value);
       }
       row.addEventListener("click", () => {
-        const savedState = { ...currentBackState(), onSheet, isAlive };
-        sheet.close();
-        openSceneEditor(hass, room, {
+        const savedState = { ...this._currentBackState(), onSheet: this.onSheet, isAlive: this.isAlive };
+        this.sheet?.close();
+        void openSceneEditor(this.hass, this.room, {
           scene,
           mode: "add",
-          library: libRes,
-          onSheet,
-          isAlive,
-          back: () => addSceneSheet(hass, room, savedState)
+          library: this.libRes,
+          onSheet: this.onSheet,
+          isAlive: this.isAlive,
+          back: () => addSceneSheet(this.hass, this.room, savedState)
         });
       });
       return row;
-    };
-    const getSceneCard = (scene, opts = {}, used = null) => {
+    }
+    _getSceneCard(scene, opts = {}, used = null) {
       const baseKey = `${scene.key}:${opts.showPresets ? 1 : 0}`;
       let cacheKey = baseKey;
       if (used) {
-        let n = 0;
-        while (used.has(cacheKey)) cacheKey = `${baseKey}#${++n}`;
+        let n5 = 0;
+        while (used.has(cacheKey)) cacheKey = `${baseKey}#${++n5}`;
         used.add(cacheKey);
       }
-      let row = cardCache.get(cacheKey);
+      let row = this._cardCache.get(cacheKey);
       if (!row) {
-        row = makeSceneCard(scene, opts);
-        cardCache.set(cacheKey, row);
+        row = this._makeSceneCard(scene, opts);
+        this._cardCache.set(cacheKey, row);
       }
       return row;
-    };
-    const renderGallery = () => {
+    }
+    renderGallery() {
+      if (!this._els) return;
+      const { input, qWrap, searchBtn, galSubChips, galChips, galContent } = this._els;
       const q = input.value.trim().toLowerCase();
-      qWrap.hidden = !(searchOpen || q);
+      qWrap.hidden = !(this.searchOpen || q);
       searchBtn.setAttribute("aria-pressed", String(!qWrap.hidden));
-      const available = scenes ? groupLibraryScenes(scenes, initial).filter((s) => s.kind !== "effect") : [];
-      const sceneByKey = scenes ? buildSceneByKey() : null;
-      const subItems = subCategoriesForSplit(chip, available, paletteCategories);
-      if (subChip !== "all" && !subItems.some(([k]) => k === subChip)) subChip = "all";
-      galSubChips.hidden = chip !== "dynamic" || subItems.length <= 1;
-      galSubChips.replaceChildren(...subItems.map(([key, label]) => chipButton(label, () => {
-        subChip = key;
-        renderGallery();
-      }, { pressed: key === subChip, data: { subchip: key } })));
+      const available = this.scenes ? groupLibraryScenes(this.scenes, this.initial).filter((s4) => s4.kind !== "effect") : [];
+      const sceneByKey = this.scenes ? this._buildSceneByKey() : null;
+      const subItems = subCategoriesForSplit(this.chip, available, this.paletteCategories);
+      if (this.subChip !== "all" && !subItems.some(([k2]) => k2 === this.subChip)) this.subChip = "all";
+      galSubChips.hidden = this.chip !== "dynamic" || subItems.length <= 1;
+      galSubChips.replaceChildren(
+        ...subItems.map(
+          ([key, label]) => chipButton(
+            label,
+            () => {
+              this.subChip = key;
+              this.renderGallery();
+            },
+            { pressed: key === this.subChip, data: { subchip: key } }
+          )
+        )
+      );
       galChips.querySelectorAll(".chip").forEach((el) => {
-        el.setAttribute("aria-pressed", String(el.dataset.chip === chip));
+        el.setAttribute("aria-pressed", String(el.dataset.chip === this.chip));
       });
       const used = /* @__PURE__ */ new Set();
-      const flatMode = Boolean(q) || chip === "dynamic" && subChip !== "all";
+      const flatMode = Boolean(q) || this.chip === "dynamic" && this.subChip !== "all";
       if (flatMode) {
-        galleryCarousels = [];
-        const found = available.filter((s) => (chip === "all" || librarySceneSplit(s) === chip) && matchesSubCategory(s, chip, subChip) && matchesLibrarySearch(s, q));
-        if (!scenes) {
+        this.galleryCarousels = [];
+        const found = available.filter(
+          (s4) => (this.chip === "all" || librarySceneSplit(s4) === this.chip) && matchesSubCategory(s4, this.chip, this.subChip) && matchesLibrarySearch(s4, q)
+        );
+        if (!this.scenes) {
           galContent.replaceChildren();
           return;
         }
@@ -3542,182 +5134,286 @@
           galContent.innerHTML = `<div class="empty">No matching scenes</div>`;
           return;
         }
-        galContent.replaceChildren(mk("div", { className: "grid-2" }, ...found.map((s) => getSceneCard(s, { sceneByKey }, used))));
+        galContent.replaceChildren(
+          mk("div", { className: "grid-2" }, ...found.map((s4) => this._getSceneCard(s4, { sceneByKey }, used)))
+        );
         return;
       }
-      const sections = buildGallerySections(available, paletteCategories, { chip });
-      if (!scenes) {
-        galleryCarousels = [];
+      const sections = buildGallerySections(available, this.paletteCategories, { chip: this.chip });
+      if (!this.scenes) {
+        this.galleryCarousels = [];
         galContent.replaceChildren();
         return;
       }
       if (!sections.length) {
-        galleryCarousels = [];
+        this.galleryCarousels = [];
         galContent.innerHTML = `<div class="empty">No matching scenes</div>`;
         return;
       }
       const carousels = [];
-      galContent.replaceChildren(...sections.map((section) => {
-        const cards = section.scenes.map((s) => getSceneCard(s, { sceneByKey }, used));
-        const { wrap, strip } = gallerySection(section.title, cards, { carousel: section.carousel });
-        if (strip) carousels.push(strip);
-        return wrap;
-      }));
-      galleryCarousels = carousels;
+      galContent.replaceChildren(
+        ...sections.map((section) => {
+          const cards = section.scenes.map((s4) => this._getSceneCard(s4, { sceneByKey }, used));
+          const { wrap, strip } = gallerySection(section.title, cards, { carousel: section.carousel });
+          if (strip) carousels.push(strip);
+          return wrap;
+        })
+      );
+      this.galleryCarousels = carousels;
       if (carousels.length && typeof requestAnimationFrame === "function") {
-        requestAnimationFrame(() => carousels.forEach((s) => s._syncScrollNav?.()));
+        requestAnimationFrame(() => carousels.forEach((s4) => s4._syncScrollNav?.()));
       }
-    };
-    const renderEffects = () => {
-      const available = scenes ? groupLibraryScenes(scenes, initial).filter((s) => s.kind === "effect") : [];
-      const subItems = subCategoriesForSplit("effect", available, paletteCategories, effectCategories);
-      if (effectChip !== "all" && !subItems.some(([k]) => k === effectChip)) effectChip = "all";
+    }
+    renderEffects() {
+      if (!this._els) return;
+      const { fxChips, fxContent } = this._els;
+      const available = this.scenes ? groupLibraryScenes(this.scenes, this.initial).filter((s4) => s4.kind === "effect") : [];
+      const subItems = subCategoriesForSplit("effect", available, this.paletteCategories, this.effectCategories);
+      if (this.effectChip !== "all" && !subItems.some(([k2]) => k2 === this.effectChip)) this.effectChip = "all";
       fxChips.hidden = subItems.length <= 1;
-      fxChips.replaceChildren(...subItems.map(([key, label]) => chipButton(label, () => {
-        effectChip = key;
-        renderEffects();
-      }, { pressed: key === effectChip, data: { fxchip: key } })));
-      const allSections = buildEffectSections(available, effectCategories);
-      const filtered = effectChip === "all" ? allSections : allSections.filter((sec) => sec.key === effectChip);
+      fxChips.replaceChildren(
+        ...subItems.map(
+          ([key, label]) => chipButton(
+            label,
+            () => {
+              this.effectChip = key;
+              this.renderEffects();
+            },
+            { pressed: key === this.effectChip, data: { fxchip: key } }
+          )
+        )
+      );
+      const allSections = buildEffectSections(available, this.effectCategories);
+      const filtered = this.effectChip === "all" ? allSections : allSections.filter((sec) => sec.key === this.effectChip);
       const used = /* @__PURE__ */ new Set();
       const nodes = [];
-      if (scenes && !filtered.length) {
-        nodes.push(mk("div", {
-          className: "empty",
-          textContent: available.length ? "No matching effects" : "All available effects are already in this room"
-        }));
+      if (this.scenes && !filtered.length) {
+        nodes.push(
+          mk("div", {
+            className: "empty",
+            textContent: available.length ? "No matching effects" : "All available effects are already in this room"
+          })
+        );
       } else {
         for (const section of filtered) {
-          const cards = section.scenes.map((s) => getSceneCard(s, { showPresets: true }, used));
+          const cards = section.scenes.map((s4) => this._getSceneCard(s4, { showPresets: true }, used));
           nodes.push(gallerySection(section.title, cards).wrap);
         }
       }
-      const newFxBtn = makeHubCard("New effect", haIcon("mdi:auto-fix"), () => openNewEditor("effect", {
-        view: "effects",
-        rootView,
-        effectChip,
-        libRes,
-        scrollTop: body.parentElement?.scrollTop || 0
-      }));
+      const newFxBtn = this._makeHubCard(
+        "New effect",
+        haIcon("mdi:auto-fix"),
+        () => this._openNewEditor("effect", {
+          view: "effects",
+          rootView: this.rootView,
+          effectChip: this.effectChip,
+          libRes: this.libRes,
+          scrollTop: this.parentElement?.scrollTop || 0
+        })
+      );
       newFxBtn.classList.add("wide-btn");
       nodes.push(mk("div", { className: "fx-new" }, newFxBtn));
       fxContent.replaceChildren(...nodes);
-    };
-    const setView = (next, { moveFocus = false } = {}) => {
-      view = next;
-      if (view === "gallery" || view === "effects") lastHubKey = view;
-      sheet.setWide(view !== "hub");
-      sheet._dialog?.setAttribute("aria-label", viewTitle());
-      backBtn.hidden = view === rootView;
-      searchBtn.hidden = view !== "gallery";
-      hubView.hidden = view !== "hub";
-      galView.hidden = view !== "gallery";
-      fxView.hidden = view !== "effects";
-      if (body.parentElement) body.parentElement.scrollTop = 0;
-      if (view === "hub") renderHub();
-      else if (view === "gallery") renderGallery();
-      else renderEffects();
+    }
+    setView(next, { moveFocus = false } = {}) {
+      this.view = next;
+      if (next === "gallery" || next === "effects") this.lastHubKey = next;
+      this.sheet?.setWide?.(next !== "hub");
+      this.sheet?._dialog?.setAttribute("aria-label", this.viewTitle());
+      if (!this._els) return;
+      const { backBtn, searchBtn, hubView, galView, fxView, hubGrid, closeBtn } = this._els;
+      backBtn.hidden = next === this.rootView;
+      searchBtn.hidden = next !== "gallery";
+      hubView.hidden = next !== "hub";
+      galView.hidden = next !== "gallery";
+      fxView.hidden = next !== "effects";
+      if (this.parentElement) this.parentElement.scrollTop = 0;
+      if (next === "hub") this.renderHub();
+      else if (next === "gallery") this.renderGallery();
+      else this.renderEffects();
       if (moveFocus) {
-        if (view === "hub") {
-          (hubGrid.querySelector(`[data-hub="${lastHubKey}"]`) || closeBtn).focus();
+        if (next === "hub") {
+          (hubGrid.querySelector(`[data-hub="${this.lastHubKey}"]`) || closeBtn).focus();
         } else {
           (!backBtn.hidden ? backBtn : closeBtn).focus();
         }
       }
-    };
-    for (const [key, label] of [["all", "All"], ["smart", "24hr"], ["static", "Static"], ["dynamic", "Dynamic"]]) {
-      galChips.append(chipButton(label, () => {
-        chip = key;
-        subChip = "all";
-        renderGallery();
-      }, { data: { chip: key } }));
     }
-    backBtn.addEventListener("click", () => setView("hub", { moveFocus: true }));
-    closeBtn.addEventListener("click", () => sheet.close());
-    searchBtn.addEventListener("click", () => {
-      if (qWrap.hidden) {
-        searchOpen = true;
-        if (!input.value.trim()) {
-          qWrap.hidden = false;
-          searchBtn.setAttribute("aria-pressed", "true");
-        } else {
-          renderGallery();
+  };
+  if (typeof customElements !== "undefined" && !customElements.get("scenic-zha-add-scene")) {
+    customElements.define("scenic-zha-add-scene", ScenicZhaAddScene);
+  }
+  function addSceneSheet(hass, room, initialState = {}) {
+    if (typeof customElements !== "undefined" && !customElements.get("scenic-zha-add-scene")) {
+      customElements.define("scenic-zha-add-scene", ScenicZhaAddScene);
+    }
+    const el = document.createElement("scenic-zha-add-scene");
+    el.configure(hass, room, initialState);
+    const sheet = openSheet({ title: "", label: el.viewTitle(), body: el, footer: null, wide: el.view !== "hub" });
+    el.sheet = sheet;
+    sheet.addEventListener("close", () => el.markClosed());
+    if (!el.libRes) {
+      hass.callWS({ type: `${DOMAIN}/library`, zone_id: el.zid }).then(
+        (res) => el.onLibraryLoaded(res),
+        (err) => {
+          if (!el.closed) toast(errorText(err));
         }
-        input.focus();
-      } else {
-        const hadQuery = Boolean(input.value.trim());
-        searchOpen = false;
-        input.value = "";
-        clearTimeout(searchTimer);
-        if (hadQuery) {
-          renderGallery();
-        } else {
-          qWrap.hidden = true;
-          searchBtn.setAttribute("aria-pressed", "false");
-        }
-      }
-    });
-    input.addEventListener("input", () => {
-      clearTimeout(searchTimer);
-      searchTimer = setTimeout(renderGallery, 120);
-    });
-    setView(view);
-    if (initialScrollTop > 0 && body.parentElement) {
-      body.parentElement.scrollTop = initialScrollTop;
-      if (typeof requestAnimationFrame === "function") {
-        requestAnimationFrame(() => {
-          if (!closed && body.parentElement) body.parentElement.scrollTop = initialScrollTop;
-        });
-      }
+      );
     }
-    if (!libRes) {
-      hass.callWS({ type: `${DOMAIN}/library`, zone_id: zid }).then((res) => {
-        if (closed) return;
-        libRes = res;
-        scenes = Array.isArray(res?.scenes) ? res.scenes : [];
-        cardCache.clear();
-        paletteCategories = Array.isArray(res?.palette_categories) ? res.palette_categories : [];
-        effectCategories = Array.isArray(res?.effect_categories) ? res.effect_categories : [];
-        if (view === "gallery") renderGallery();
-        else if (view === "effects") renderEffects();
-      }, (err) => {
-        if (!closed) toast(errorText(err));
-      });
-    }
-    onSheet?.(sheet);
+    initialState.onSheet?.(sheet);
     return sheet;
   }
 
-  // frontend/src/light-bar.js
-  var SLIDER_CSS = `
-  input[type="range"] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 60px; height: var(--bar-h, 36px); margin: 0;
-                        border-radius: var(--bar-r, 10px); background: transparent; cursor: pointer; touch-action: pan-y; -webkit-tap-highlight-color: transparent;
-                        --pct: 0%; --fill: var(--light-rgb, var(--primary-color)); }
-  input[type="range"]::-webkit-slider-runnable-track { height: var(--bar-h, 36px); border-radius: var(--bar-r, 10px);
-    box-shadow: var(--tt-groove, none);
-    background-image:
-      var(--slider-fill, linear-gradient(rgb(var(--fill)), rgb(var(--fill)))),
-      linear-gradient(rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08), rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08));
-    background-size: var(--pct) 100%, 100% 100%;
-    background-repeat: no-repeat; }
-  input[type="range"]::-moz-range-track { height: var(--bar-h, 36px); border-radius: var(--bar-r, 10px);
-    box-shadow: var(--tt-groove, none); background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); }
-  input[type="range"]::-moz-range-progress { height: var(--bar-h, 36px); border-radius: var(--bar-r, 10px) 0 0 var(--bar-r, 10px);
-    background: var(--slider-fill, rgb(var(--fill))); }
-  input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 4px; height: calc(var(--bar-h, 36px) * 0.46);
-    margin-top: calc(var(--bar-h, 36px) * 0.27); border-radius: 2px; background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, 0 0 2px rgba(0, 0, 0, 0.3)); }
-  input[type="range"]::-moz-range-thumb { width: 4px; height: calc(var(--bar-h, 36px) * 0.46); border: none; border-radius: 2px;
-    background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, 0 0 2px rgba(0, 0, 0, 0.3)); }
-  input[type="range"]:focus { outline: none; }
-  input[type="range"]:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }`;
-  var THIN_SLIDER_CSS = `
-  input[type="range"]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; }
-  input[type="range"]::-moz-range-track { height: 8px; border-radius: 4px; }
-  input[type="range"]::-moz-range-progress { height: 8px; border-radius: 4px; }
-  input[type="range"]::-webkit-slider-thumb { width: var(--thumb-sz, 22px); height: var(--thumb-sz, 22px); margin-top: var(--thumb-mt, -7px); border-radius: 50%;
-    background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, var(--thumb-shadow-def, 0 1px 5px rgba(0, 0, 0, 0.35))); }
-  input[type="range"]::-moz-range-thumb { width: var(--thumb-sz, 22px); height: var(--thumb-sz, 22px); border: none; border-radius: 50%;
-    background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, var(--thumb-shadow-def, 0 1px 5px rgba(0, 0, 0, 0.35))); }`;
+  // frontend/src/base-card.ts
+  var ScenicZhaCard = class extends i4 {
+    static properties = {
+      _config: { state: true }
+    };
+    _hass;
+    _seen;
+    _watchIds;
+    constructor() {
+      super();
+      this._config = null;
+      this._hass = null;
+      this._seen = null;
+      this._watchIds = null;
+    }
+    setConfig(config) {
+      this._validate(config);
+      this._config = config;
+      this._seen = null;
+      this._watchIds = null;
+      this.requestUpdate();
+    }
+    get hass() {
+      return this._hass;
+    }
+    set hass(hass) {
+      const prev = this._hass;
+      this._hass = hass;
+      this._onHass(hass, prev);
+      if (!this._config || !hass) return;
+      const ids = this._watchIds = this._watchIds ?? this._watching();
+      if (statesChanged(this, hass, ids)) {
+        this.requestUpdate("hass", prev);
+      }
+    }
+    _validate(_config) {
+    }
+    _watching() {
+      return [];
+    }
+    _onHass(_hass, _prev) {
+    }
+    getGridOptions() {
+      return { columns: "full", rows: "auto" };
+    }
+    getCardSize() {
+      return 1;
+    }
+    refreshShared() {
+      this.requestUpdate();
+    }
+  };
+
+  // node_modules/lit-html/directive.js
+  /**
+   * @license
+   * Copyright 2017 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   */
+  var t3 = { ATTRIBUTE: 1, CHILD: 2, PROPERTY: 3, BOOLEAN_ATTRIBUTE: 4, EVENT: 5, ELEMENT: 6 };
+  var e4 = (t5) => (...e5) => ({ _$litDirective$: t5, values: e5 });
+  var i5 = class {
+    constructor(t5) {
+    }
+    get _$AU() {
+      return this._$AM._$AU;
+    }
+    _$AT(t5, e5, i7) {
+      this._$Ct = t5, this._$AM = e5, this._$Ci = i7;
+    }
+    _$AS(t5, e5) {
+      return this.update(t5, e5);
+    }
+    update(t5, e5) {
+      return this.render(...e5);
+    }
+  };
+
+  // node_modules/lit-html/directive-helpers.js
+  /**
+   * @license
+   * Copyright 2020 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   */
+  var { I: t4 } = j;
+  var r4 = (o6) => void 0 === o6.strings;
+  var m2 = {};
+  var p3 = (o6, t5 = m2) => o6._$AH = t5;
+
+  // node_modules/lit-html/directives/live.js
+  /**
+   * @license
+   * Copyright 2020 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   */
+  var l3 = e4(class extends i5 {
+    constructor(r5) {
+      if (super(r5), r5.type !== t3.PROPERTY && r5.type !== t3.ATTRIBUTE && r5.type !== t3.BOOLEAN_ATTRIBUTE) throw Error("The `live` directive is not allowed on child or event bindings");
+      if (!r4(r5)) throw Error("`live` bindings can only contain a single expression");
+    }
+    render(r5) {
+      return r5;
+    }
+    update(i7, [t5]) {
+      if (t5 === E || t5 === A) return t5;
+      const o6 = i7.element, l4 = i7.name;
+      if (i7.type === t3.PROPERTY) {
+        if (t5 === o6[l4]) return E;
+      } else if (i7.type === t3.BOOLEAN_ATTRIBUTE) {
+        if (!!t5 === o6.hasAttribute(l4)) return E;
+      } else if (i7.type === t3.ATTRIBUTE && o6.getAttribute(l4) === t5 + "") return E;
+      return p3(i7), t5;
+    }
+  });
+
+  // node_modules/lit-html/directives/style-map.js
+  /**
+   * @license
+   * Copyright 2018 Google LLC
+   * SPDX-License-Identifier: BSD-3-Clause
+   */
+  var n4 = "important";
+  var i6 = " !" + n4;
+  var o5 = e4(class extends i5 {
+    constructor(t5) {
+      if (super(t5), t5.type !== t3.ATTRIBUTE || "style" !== t5.name || t5.strings?.length > 2) throw Error("The `styleMap` directive must be used in the `style` attribute and must be the only part in the attribute.");
+    }
+    render(t5) {
+      return Object.keys(t5).reduce((e5, r5) => {
+        const s4 = t5[r5];
+        return null == s4 ? e5 : e5 + `${r5 = r5.includes("-") ? r5 : r5.replace(/(?:^(webkit|moz|ms|o)|)(?=[A-Z])/g, "-$&").toLowerCase()}:${s4};`;
+      }, "");
+    }
+    update(e5, [r5]) {
+      const { style: s4 } = e5.element;
+      if (void 0 === this.ft) return this.ft = new Set(Object.keys(r5)), this.render(r5);
+      for (const t5 of this.ft) null == r5[t5] && (this.ft.delete(t5), t5.includes("-") ? s4.removeProperty(t5) : s4[t5] = null);
+      for (const t5 in r5) {
+        const e6 = r5[t5];
+        if (null != e6) {
+          this.ft.add(t5);
+          const r6 = "string" == typeof e6 && e6.endsWith(i6);
+          t5.includes("-") || r6 ? s4.setProperty(t5, r6 ? e6.slice(0, -11) : e6, r6 ? n4 : "") : s4[t5] = e6;
+        }
+      }
+      return E;
+    }
+  });
+
+  // frontend/src/light-bar-math.ts
   var PROP_TOLERANCE = 4;
   var DRAG_STRAGGLER_MS = 800;
   function pctToBri(pct, signify) {
@@ -3738,12 +5434,14 @@
       for (const entry of entries) out.set(entry.id, 255);
       return out;
     }
-    const items = entries.map(({ id, baseBri, minBri }) => ({
-      id,
-      minBri,
-      base: Math.max(minBri, Math.min(255, Number.isFinite(baseBri) ? baseBri : minBri)),
-      pinned: null
-    }));
+    const items = entries.map(
+      ({ id, baseBri, minBri }) => ({
+        id,
+        minBri,
+        base: Math.max(minBri, Math.min(255, Number.isFinite(baseBri) ? baseBri : minBri)),
+        pinned: null
+      })
+    );
     const minSum = items.reduce((sum, item) => sum + item.minBri, 0);
     const maxSum = items.length * 255;
     const baseSum = items.reduce((sum, item) => sum + item.base, 0);
@@ -3785,857 +5483,211 @@
     }
     return out;
   }
-  var ScenicZhaLightBar = class extends ScenicZhaCard {
-    _validate(config) {
-      if (!config?.entity || typeof config.entity !== "string") {
-        throw new Error("entity must be a light entity_id");
-      }
-    }
-    getCardSize() {
-      return 2;
-    }
-    get _members() {
-      return Array.isArray(this._config.member_entities) && this._config.member_entities.length ? this._config.member_entities : null;
-    }
-    _lightIds() {
-      return [.../* @__PURE__ */ new Set([this._config.entity, ...this._members || []])];
-    }
-    _watching() {
-      return [...new Set([
-        this._config.entity,
-        ...this._members || [],
-        this._config.select_entity_id
-      ].filter(Boolean))];
-    }
-    connectedCallback() {
-      lightBars.add(this);
-    }
-    refreshShared() {
-      this._update();
-    }
-    // The scene whose colours the light shows: the room's running scene or the lamp's Own Scene.
-    _activeScene() {
-      if (!this._config.zone_id && !this._config.select_entity_id) {
-        return pickedTiles.get(this._config.entity)?.scene || lampScene(this._config.entity);
-      }
-      return activeZoneScene(this._hass, this._config.zone_id, this._config.select_entity_id, this._config.scenes);
-    }
-    _render() {
-      this._settle();
-      this._clearDragged();
-      this._propBase = null;
-      this._root.innerHTML = `
-      <style>
-        ${TACTILE_CSS}
-        ${ICON_BADGE_CSS}
-        ${SLIDER_CSS}
-        :host { display: block; --light-rgb: ${AMBER}; --bar-h: 34px; --bar-r: 4px; }
-        .hd { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
-              border-radius: 16px; padding: 10px 14px 12px; margin-top: 8px;
-              background: var(--tt-card); box-shadow: var(--tt-rim), var(--tt-raise); transition: background 220ms; }
-        .hd.plain { padding: 10px 14px; }
-        .hd.on { background: var(--tint, linear-gradient(115deg, color-mix(in srgb, rgb(var(--light-rgb)) 24%, transparent), transparent 85%)), var(--tt-card); }
-        .hd.unavailable { opacity: 0.5; }
-        .top { display: flex; align-items: center; gap: 10px; min-height: 44px; }
-        .back { position: relative; flex: none; width: 36px; height: 36px; margin: 0 2px 0 0; border: 0; border-radius: 50%; cursor: pointer;
-                background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08);
-                display: grid; place-items: center; color: var(--primary-text-color); --mdc-icon-size: 20px;
-                -webkit-tap-highlight-color: transparent; transition: background-color 150ms; }
-        .back::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
-        .back:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.14); }
-        .back:active { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.2); }
-        .room-ic { flex: none; --mdc-icon-size: 22px; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; }
-        .head-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-        .name { min-width: 0; font-size: 20px; font-weight: 600; line-height: 26px; letter-spacing: -0.01em;
-                color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .sub { min-width: 0; font-size: 12px; line-height: 15px; color: var(--secondary-text-color);
-               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .hd:not(.on) input[type="range"] { --fill: 150, 150, 150; --thumb: transparent; --thumb-shadow: none; }
-        input[type="range"] { display: block; width: 100%; margin-top: 6px; }
-        ${THIN_SLIDER_CSS}
-        [hidden] { display: none !important; }
-      </style>
-      <div class="hd">
-        <div class="top">
-          ${this._config.back ? `<button type="button" class="back" aria-label="Back"><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : ""}
-          <button type="button" class="badge light"><ha-icon class="room-ic"></ha-icon></button>
-          <div class="head-meta"><div class="name"></div><div class="sub" hidden></div></div>
-        </div>
-        <input type="range" min="1" max="100" step="1">
-      </div>`;
-      const $ = (sel) => this._root.querySelector(sel);
-      this._el = { card: $(".hd"), light: $(".light"), icon: $(".room-ic"), name: $(".name"), sub: $(".sub"), slider: $("input") };
-      const { card, light, slider } = this._el;
-      $(".back")?.addEventListener("click", () => {
-        this.dispatchEvent(new CustomEvent("scenic-zha-back", { bubbles: true, composed: true }));
-      });
-      light.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        if (!card.classList.contains("unavailable")) this._toggle();
-      });
-      this._wireSlider(slider);
-    }
-    // The brightness slider: dragging shows at once, letting go sets the lights.
-    _wireSlider(slider) {
-      slider.addEventListener("input", () => {
-        this._dragging = Number(slider.value);
-        this._update();
-      });
-      slider.addEventListener("change", () => {
-        if (!this._hass) return;
-        this._applyBrightness(Number(slider.value));
-        this._dragging = null;
-        this._update();
-      });
-    }
-    _memberSignify(id) {
-      const meta = this._config.member_meta;
-      if (meta && Object.prototype.hasOwnProperty.call(meta, id)) return Boolean(meta[id]?.signify);
-      return Boolean(this._config.has_signify);
-    }
-    _memberDimmable(id, state) {
-      const meta = this._config.member_meta;
-      if (meta && Object.prototype.hasOwnProperty.call(meta, id) && !meta[id]?.dimmable) return false;
-      if (state?.state === "on") return typeof state.attributes?.brightness === "number";
-      const modes = state?.attributes?.supported_color_modes;
-      if (Array.isArray(modes) && modes.length && modes.every((m) => m === "onoff")) return false;
-      return true;
-    }
-    _memberMinBri(id, baseBri) {
-      if (this._memberSignify(id)) return 2;
-      return Math.min(3, Math.max(1, Math.round(Number.isFinite(baseBri) ? baseBri : 3)));
-    }
-    _onDimmableMembers() {
-      if (!this._members || !this._hass) return [];
-      const out = [];
-      for (const id of this._members) {
-        const state = this._hass.states[id];
-        if (!isLightOffline(id, state) && state?.state === "on" && this._memberDimmable(id, state) && typeof state.attributes?.brightness === "number") {
-          out.push({ id, state, bri: state.attributes.brightness });
-        }
-      }
-      return out;
-    }
-    _selectState() {
-      return this._config.select_entity_id ? this._hass?.states[this._config.select_entity_id]?.state ?? null : null;
-    }
-    _clearDragged() {
-      clearTimeout(this._dragged?.timer);
-      this._dragged = null;
-    }
-    _startDragHold(pct, watch, targets) {
-      this._settle();
-      this._clearDragged();
-      const seen = new Map(watch.map((id) => [id, this._hass.states[id]]));
-      this._dragged = {
-        pct,
-        watch,
-        targets,
-        seen,
-        narrowed: false,
-        timer: setTimeout(() => {
-          this._dragged = null;
-          this._update();
-        }, PENDING_MS)
-      };
-    }
-    _canReusePropBase(onDim) {
-      const prop = this._propBase;
-      if (!prop || prop.selectState !== this._selectState()) return false;
-      if (prop.baseline.size !== onDim.length || !onDim.every(({ id }) => prop.baseline.has(id))) return false;
-      const fresh = Date.now() - prop.at <= PENDING_MS;
-      for (const { id, bri } of onDim) {
-        const want = prop.sent.get(id);
-        if (Math.abs(bri - want) <= PROP_TOLERANCE) continue;
-        const prior = prop.prior.get(id) || [];
-        if (!prop.reported.has(id) && fresh && prior.some((v) => Math.abs(bri - v) <= PROP_TOLERANCE)) continue;
-        return false;
-      }
-      return true;
-    }
-    _callLight(service, data, target) {
-      const dragged = this._dragged;
-      const propBase = this._propBase;
-      catchToast(this._hass.callService("light", service, data, target), (err) => {
-        let changed = false;
-        if (dragged && this._dragged === dragged) {
-          this._clearDragged();
-          changed = true;
-        }
-        if (propBase && this._propBase === propBase) {
-          this._propBase = null;
-          changed = true;
-        }
-        const singleId = typeof target?.entity_id === "string" ? target.entity_id : null;
-        if (singleId && (!this._members || singleId !== this._config.entity) && isDeliveryError(err)) {
-          markLightUnresponsive(this._hass, singleId);
-        } else if (changed) {
-          this._update();
-        }
-      });
-    }
-    _sendGroupedBrightness(ids, targets, clampedPct, watch = ids) {
-      const byBri = /* @__PURE__ */ new Map();
-      for (const id of ids) {
-        const brightness = targets.get(id);
-        if (!byBri.has(brightness)) byBri.set(brightness, []);
-        byBri.get(brightness).push(id);
-      }
-      this._startDragHold(clampedPct, watch, targets);
-      for (const [brightness, groupIds] of byBri) {
-        this._callLight("turn_on", { brightness }, { entity_id: groupIds.length === 1 ? groupIds[0] : groupIds });
-      }
-    }
-    _applyBrightness(pct) {
-      const clampedPct = Math.max(1, Math.min(100, Math.round(pct)));
-      if (!this._members) {
-        if (isLightOffline(this._config.entity, this._hass.states[this._config.entity])) return;
-        const brightness = pctToBri(clampedPct, Boolean(this._config.has_signify));
-        this._startDragHold(clampedPct, [this._config.entity], /* @__PURE__ */ new Map([[this._config.entity, brightness]]));
-        this._callLight("turn_on", { brightness }, { entity_id: this._config.entity });
-        return;
-      }
-      const availableMembers = this._members.filter((id) => !isLightOffline(id, this._hass.states[id]));
-      if (!availableMembers.length) return;
-      const onDim = this._onDimmableMembers();
-      if (!this._pending && onDim.length > 0) {
-        const reuse = this._canReusePropBase(onDim);
-        const prevProp = reuse ? this._propBase : null;
-        const baseline = prevProp ? prevProp.baseline : new Map(onDim.map(({ id, bri }) => [id, bri]));
-        const minBris = prevProp ? prevProp.minBris : new Map(onDim.map(({ id, bri }) => [id, this._memberMinBri(id, bri)]));
-        const entries = onDim.map(({ id }) => ({
-          id,
-          baseBri: baseline.get(id),
-          minBri: minBris.get(id)
-        }));
-        const targets2 = scaleBrightnessProportional(entries, clampedPct);
-        const alreadyAtTarget = (id, bri) => {
-          const target = targets2.get(id);
-          if (bri !== target) return false;
-          if (!prevProp) return true;
-          return prevProp.reported.has(id) || prevProp.sent.get(id) === target;
-        };
-        const prior = new Map(
-          onDim.map(({ id, bri }) => {
-            const vals = prevProp ? [...prevProp.prior.get(id) || [], prevProp.sent.get(id), bri] : [bri];
-            return [id, [...new Set(vals.filter((v) => typeof v === "number"))]];
-          })
-        );
-        const reported = new Set(onDim.filter(({ id, bri }) => alreadyAtTarget(id, bri)).map(({ id }) => id));
-        this._propBase = {
-          baseline,
-          minBris,
-          sent: targets2,
-          prior,
-          reported,
-          selectState: this._selectState(),
-          at: Date.now()
-        };
-        const changed = onDim.filter(({ id, bri }) => !alreadyAtTarget(id, bri));
-        if (!changed.length) {
-          this._clearDragged();
-          return;
-        }
-        const uniqueTargets = new Set(targets2.values());
-        if (onDim.length === availableMembers.length && uniqueTargets.size === 1) {
-          const brightness = [...uniqueTargets][0];
-          this._startDragHold(clampedPct, [this._config.entity], /* @__PURE__ */ new Map([[this._config.entity, brightness]]));
-          this._callLight("turn_on", { brightness }, { entity_id: this._config.entity });
-          return;
-        }
-        this._sendGroupedBrightness(changed.map(({ id }) => id), targets2, clampedPct);
-        return;
-      }
-      this._propBase = null;
-      const availDim = availableMembers.filter((id) => this._memberDimmable(id, this._hass.states[id]));
-      if (availDim.length === availableMembers.length || !availDim.length) {
-        const brightness = pctToBri(clampedPct, Boolean(this._config.has_signify));
-        const watchTargets = availDim.length ? /* @__PURE__ */ new Map([[this._config.entity, brightness]]) : /* @__PURE__ */ new Map();
-        this._startDragHold(clampedPct, [this._config.entity], watchTargets);
-        this._callLight("turn_on", { brightness }, { entity_id: this._config.entity });
-        return;
-      }
-      const targets = new Map(availDim.map((id) => [id, pctToBri(clampedPct, this._memberSignify(id))]));
-      this._sendGroupedBrightness(availDim, targets, clampedPct);
-    }
-    _snapshot() {
-      const entityId = this._config.entity;
-      const entityState = this._hass?.states[entityId];
-      const memberIds = this._members;
-      const memberEntries = memberIds ? memberIds.map((id) => {
-        const state = this._hass?.states[id];
-        const unavail = isStateUnavailable(state);
-        const unresp = !unavail && isLampUnresponsive(id, state);
-        return { id, state, unavailable: unavail, unresponsive: unresp, offline: unavail || unresp };
-      }) : [];
-      const memberStates = memberEntries.map((m) => m.state).filter(Boolean);
-      const useGroupCounts = memberIds !== null && memberStates.length > 0;
-      const availableMembers = useGroupCounts ? memberEntries.filter((m) => !m.offline).map((m) => m.state) : [];
-      const offlineMembers = useGroupCounts ? memberEntries.filter((m) => m.offline) : [];
-      const entityUnavail = isStateUnavailable(entityState);
-      const entityUnresp = !entityUnavail && !useGroupCounts && isLampUnresponsive(entityId, entityState);
-      const onMembers = useGroupCounts ? availableMembers.filter((s) => s.state === "on") : !entityUnavail && !entityUnresp && entityState?.state === "on" ? [entityState] : [];
-      const unavailable = useGroupCounts ? availableMembers.length === 0 || entityUnavail : entityUnavail || entityUnresp;
-      const unresponsive = useGroupCounts ? unavailable && !entityUnavail && offlineMembers.length > 0 && offlineMembers.every((m) => m.unresponsive) : entityUnresp;
-      const actualOn = !unavailable && (useGroupCounts ? onMembers.length > 0 : entityState?.state === "on");
-      return {
-        entityState,
-        memberStates,
-        availableMembers,
-        useGroupCounts,
-        onMembers,
-        unavailable,
-        unresponsive,
-        offlineCount: useGroupCounts ? offlineMembers.length : unavailable ? 1 : 0,
-        totalCount: useGroupCounts ? memberEntries.length : 1,
-        actualOn
-      };
-    }
-    _toggle() {
-      if (!this._hass) return;
-      const { unavailable, actualOn } = this._snapshot();
-      if (unavailable) return;
-      const nextOn = !(this._pending?.on ?? actualOn);
-      this._settle();
-      this._clearDragged();
-      this._propBase = null;
-      const seen = new Map(this._lightIds().map((id) => [id, this._hass.states[id]]));
-      const pending = {
-        on: nextOn,
-        seen,
-        timer: setTimeout(() => {
-          this._settle();
-          this._update();
-        }, PENDING_MS)
-      };
-      this._pending = pending;
-      catchToast(
-        this._hass.callService(this._config.entity.split(".")[0], nextOn ? "turn_on" : "turn_off", {}, { entity_id: this._config.entity }),
-        (err) => {
-          if (this._pending === pending) this._settle();
-          if (!this._members && isDeliveryError(err)) {
-            markLightUnresponsive(this._hass, this._config.entity);
-          } else {
-            this._update();
-          }
-        }
-      );
-      const plugs = Array.isArray(this._config.plug_entities) ? this._config.plug_entities.filter(Boolean) : [];
-      if (plugs.length) {
-        catchToast(
-          this._hass.callService("switch", nextOn ? "turn_on" : "turn_off", {}, { entity_id: plugs.length === 1 ? plugs[0] : plugs })
-        );
-      }
-      this._update();
-    }
-    _settle() {
-      clearTimeout(this._pending?.timer);
-      this._pending = null;
-    }
-    disconnectedCallback() {
-      queueMicrotask(() => {
-        if (!this.isConnected) {
-          lightBars.delete(this);
-          this._settle();
-          this._clearDragged();
-          this._dragging = null;
-          this._propBase = null;
-        }
-      });
-    }
-    _syncPropBase() {
-      const prop = this._propBase;
-      if (!prop) return;
-      const onDim = this._onDimmableMembers();
-      const sameSet = onDim.length === prop.baseline.size && onDim.every(({ id }) => prop.baseline.has(id));
-      if (prop.selectState !== this._selectState() || !sameSet) {
-        this._propBase = null;
-        return;
-      }
-      const expired = Date.now() - prop.at > PENDING_MS;
-      for (const { id, bri } of onDim) {
-        if (Math.abs(bri - prop.sent.get(id)) <= PROP_TOLERANCE) {
-          prop.reported.add(id);
-          continue;
-        }
-        const prior = prop.prior.get(id) || [];
-        if (prop.reported.has(id) || expired || !prior.some((v) => Math.abs(bri - v) <= PROP_TOLERANCE)) {
-          this._propBase = null;
-          return;
-        }
-      }
-    }
-    _update() {
-      if (!this._el || !this._hass) return;
-      const { card } = this._el;
-      const {
-        entityState,
-        availableMembers,
-        useGroupCounts,
-        onMembers,
-        unavailable,
-        unresponsive,
-        offlineCount,
-        totalCount,
-        actualOn
-      } = this._snapshot();
-      const lightIds = this._lightIds();
-      if (unavailable) {
-        this._settle();
-        this._clearDragged();
-        this._dragging = null;
-        this._propBase = null;
-      } else {
-        this._syncPropBase();
-      }
-      let brightnessVals = onMembers.map((s) => s.attributes?.brightness).filter((b) => typeof b === "number");
-      if (!brightnessVals.length && actualOn && entityState?.state === "on" && typeof entityState.attributes?.brightness === "number") {
-        brightnessVals = [entityState.attributes.brightness];
-      }
-      const pct = brightnessVals.length ? Math.max(1, Math.round(brightnessVals.reduce((a, b) => a + b, 0) / brightnessVals.length / 255 * 100)) : 0;
-      const allAvailableOn = availableMembers.length ? availableMembers.every((s) => s.state === "on") : actualOn;
-      const reported = this._pending && lightIds.some((id) => this._hass.states[id] !== this._pending.seen.get(id));
-      const pendingSettled = this._pending && (this._pending.on ? allAvailableOn : !actualOn);
-      if (reported && pendingSettled) {
-        this._settle();
-      } else if (reported && this._pending && !this._pending.narrowed) {
-        this._pending.narrowed = true;
-        clearTimeout(this._pending.timer);
-        this._pending.timer = setTimeout(() => {
-          this._settle();
-          this._update();
-        }, DRAG_STRAGGLER_MS);
-      }
-      const pending = this._pending;
-      if (this._dragged) {
-        const { watch, seen, targets } = this._dragged;
-        const settledCount = watch.filter((id) => {
-          const cur = this._hass.states[id];
-          if (!cur || cur === seen.get(id)) return false;
-          const want = targets.get(id);
-          if (typeof want !== "number") return true;
-          return cur.state === "on" && typeof cur.attributes?.brightness === "number" && Math.abs(cur.attributes.brightness - want) <= PROP_TOLERANCE;
-        }).length;
-        if (settledCount >= watch.length) {
-          this._clearDragged();
-        } else if (settledCount > 0 && !this._dragged.narrowed) {
-          this._dragged.narrowed = true;
-          clearTimeout(this._dragged.timer);
-          this._dragged.timer = setTimeout(() => {
-            this._dragged = null;
-            this._update();
-          }, DRAG_STRAGGLER_MS);
-        }
-      }
-      const dragged = unavailable || pending ? null : this._dragging ?? this._dragged?.pct;
-      const shownOn = unavailable ? false : pending ? pending.on : actualOn || dragged != null;
-      card.classList.toggle("on", shownOn);
-      card.classList.toggle("unavailable", unavailable);
-      card.classList.toggle("adj", this._dragging != null);
-      const scene = this._config.plug || unavailable ? null : this._activeScene();
-      const { rgb: rawRgb, gradient: rawGradient } = this._config.plug ? { rgb: AMBER, gradient: [] } : barColourState(scene, actualOn ? entityState : null, onMembers);
-      const rgb = cleanRgb(rawRgb) || AMBER;
-      const gradient = Array.isArray(rawGradient) ? rawGradient.map(cleanRgb).filter(Boolean) : [];
-      card.style.setProperty("--light-rgb", rgb.join(", "));
-      card.style.setProperty("--bulb-ink", inkFor(rgb));
-      if (shownOn && gradient.length >= 2) {
-        card.style.setProperty("--slider-fill", `linear-gradient(90deg, ${gradient.map((c) => `rgb(${c})`).join(", ")})`);
-      } else {
-        card.style.removeProperty("--slider-fill");
-      }
-      this._paint({
-        entityState,
-        useGroupCounts,
-        unavailable,
-        unresponsive,
-        offlineCount,
-        totalCount,
-        actualOn,
-        pending,
-        dragged,
-        pct,
-        shownOn,
-        scene,
-        rgb,
-        onCount: onMembers.length,
-        availCount: availableMembers.length
-      });
-    }
-    _name() {
-      return this._config.name || this._hass.states[this._config.entity]?.attributes?.friendly_name || this._config.entity;
-    }
-    _icon({ entityState, useGroupCounts, actualOn, unavailable, unresponsive }) {
-      if (this._config.icon) return this._config.icon;
-      if (useGroupCounts) return unavailable ? "mdi:lightbulb-group-off-outline" : "mdi:lightbulb-group";
-      if (entityState?.attributes?.icon) return entityState.attributes.icon;
-      if (this._config.plug) return "mdi:power-socket-eu";
-      if (unavailable) return unresponsive ? "mdi:lightbulb-alert-outline" : "mdi:lightbulb-off-outline";
-      return actualOn ? "mdi:lightbulb" : "mdi:lightbulb-outline";
-    }
-    _paintTint(s) {
-      const { card } = this._el;
-      if (s.shownOn) {
-        const colours = s.scene && sceneColours(s.scene);
-        const look = colours?.length ? sceneLook(colours, { raw: s.scene.kind === "effect" }) : sceneLook([s.rgb], { raw: true });
-        card.style.setProperty("--tint", look["--tint"]);
-      } else {
-        card.style.removeProperty("--tint");
-      }
-    }
-    // The header: clickable circular icon badge, name, and brightness slider (none without a dimmable light).
-    _paint(s) {
-      const { card, light, icon, name, sub, slider } = this._el;
-      icon.setAttribute("icon", this._icon(s));
-      name.textContent = this._name();
-      if (sub) {
-        const note = s.unavailable ? s.unresponsive ? "Not responding" : "Unavailable" : s.useGroupCounts && s.offlineCount > 0 ? `${s.offlineCount} ${s.offlineCount === 1 ? "light" : "lights"} offline` : "";
-        sub.textContent = note;
-        sub.hidden = !note;
-      }
-      light.disabled = s.unavailable;
-      light.setAttribute("aria-pressed", String(s.shownOn));
-      light.setAttribute("aria-label", `Toggle ${name.textContent}`);
-      this._paintTint(s);
-      this._paintSlider(s);
-      card.classList.toggle("plain", slider.hidden);
-    }
-    _paintSlider({ unavailable, actualOn, pending, dragged, pct }) {
-      const { name, slider } = this._el;
-      const dimmable = (this._members || [this._config.entity]).some((id) => this._memberDimmable(id, this._hass.states[id]));
-      slider.hidden = !dimmable;
-      slider.disabled = unavailable;
-      slider.setAttribute("aria-label", `Brightness of ${name.textContent}`);
-      if (this._dragging != null && !unavailable) {
-        slider.style.setProperty("--pct", `${this._dragging}%`);
-      } else {
-        const shown = unavailable ? 0 : dragged ?? (pending?.on === false ? 0 : actualOn ? pct : 0);
-        slider.value = shown || 1;
-        slider.style.setProperty("--pct", `${shown}%`);
-      }
-    }
-  };
-  var ScenicZhaLightTile = class extends ScenicZhaLightBar {
-    _activeScene() {
-      return lampScene(this._config.entity);
-    }
-    _render() {
-      this._settle();
-      this._clearDragged();
-      this._clearDragTimer();
-      this._propBase = null;
-      const plug = Boolean(this._config.plug);
-      this._root.innerHTML = `
-      <style>
-        ${TACTILE_CSS}
-        ${ICON_BADGE_CSS}
-        ${FOCUS_CSS}
-        :host { display: block; height: 100%; --light-rgb: ${AMBER}; }
-        /* Matches scene and remote cards: centered circular light bubble toggle above
-           single-line name & state, with unbroken full-card brightness fill. */
-        .lt { position: relative; box-sizing: border-box; height: 100%; min-width: 0; padding: 12px 8px 10px;
-              overflow: hidden; isolation: isolate; container-type: inline-size;
-              display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px;
-              text-align: center; cursor: pointer; border-radius: 16px;
-              background: var(--tt-card); box-shadow: var(--tt-rim), var(--tt-raise);
-              user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
-              touch-action: ${plug ? "auto" : "pan-x pan-y"}; transition: translate 80ms, box-shadow 120ms; }
-        .lt:active:not(.adj):not(.unavailable):not(:has(button.light:active)) { translate: 0 1px; box-shadow: var(--tt-rim), var(--tt-sink); }
-        .lt.unavailable { opacity: 0.5; filter: grayscale(1); cursor: default; box-shadow: var(--tt-rim); }
-        .lv { position: absolute; left: 0; right: 0; top: 0; bottom: 0; z-index: -1; transform-origin: bottom;
-              transform: scaleY(0); transition: transform 350ms;
-              background: linear-gradient(0deg, color-mix(in srgb, rgb(var(--light-rgb)) 56%, transparent), color-mix(in srgb, rgb(var(--light-rgb)) 24%, transparent)); }
-        .lt.dim .lv { background: linear-gradient(color-mix(in srgb, rgb(var(--light-rgb)) 92%, #fff) 0 2px, transparent 2px),
-                linear-gradient(0deg, color-mix(in srgb, rgb(var(--light-rgb)) 56%, transparent), color-mix(in srgb, rgb(var(--light-rgb)) 24%, transparent)); }
-        .lt.on .lv { transform: scaleY(var(--lvl-f, 1)); }
-        .lt.on { box-shadow: var(--tt-rim), var(--tt-raise), 0 8px 18px -10px rgb(var(--light-rgb)); }
-        .lt.on:active:not(.adj):not(.unavailable):not(:has(button.light:active)) { box-shadow: var(--tt-rim), var(--tt-sink); }
-        .lt.adj .lv { transition: none; background: linear-gradient(rgb(var(--light-rgb)) 0 3px,
-                color-mix(in srgb, rgb(var(--light-rgb)) 40%, transparent) 3px); }
-        .bulb { --badge: 56px; --badge-ic: 26px; }
-        .lamp-ic { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; color: inherit; }
-        .meta { width: 100%; min-width: 0; border: 0; background: none; padding: 0; margin: 0;
-                font: inherit; color: inherit; cursor: inherit; border-radius: 8px;
-                display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; }
-        button.meta:focus { outline: none; }
-        button.meta:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-        .name { display: block; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-                font-size: 13px; font-weight: 500; line-height: 16px; color: var(--primary-text-color); }
-        .state { font-size: 11.5px; line-height: 14px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
-        .lt.on .state { color: color-mix(in srgb, rgb(var(--light-rgb)) 30%, var(--primary-text-color)); }
-        @container (max-width: 108px) {
-          .bulb { --badge: 50px; }
-          .name { font-size: 12px; line-height: 15px; }
-          .state { font-size: 10.5px; }
-        }
-        @media (prefers-reduced-motion: reduce) { .lt, .lv { transition: none !important; } }
-        :host([editing]) .lt { cursor: grab; box-shadow: var(--tt-rim); -webkit-touch-callout: none; padding-bottom: 30px; }
-        :host([editing]) .lt:active { translate: none; box-shadow: var(--tt-rim); }
-        :host([editing]) .state { display: none; }
-        :host(.dragging) .lt { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
-      </style>
-      <div class="lt">
-        <span class="lv"></span>
-        <button type="button" class="badge bulb light"><ha-icon class="lamp-ic"></ha-icon></button>
-        <button type="button" class="meta"><span class="name"></span><span class="state"></span></button>
-        <slot></slot>
-      </div>`;
-      const $ = (sel) => this._root.querySelector(sel);
-      this._el = { card: $(".lt"), open: $(".meta"), light: $(".light"), icon: $(".lamp-ic"), name: $(".name"), state: $(".state") };
-      const { card, open, light } = this._el;
-      light.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        if (this.hasAttribute("editing") || card.classList.contains("unavailable")) return;
-        this._toggle();
-      });
-      const openTile = () => {
-        if (this.hasAttribute("editing")) return;
-        if (plug) {
-          this.dispatchEvent(new CustomEvent("hass-more-info", {
-            bubbles: true,
-            composed: true,
-            detail: { entityId: this._config.entity }
-          }));
-          return;
-        }
-        this.dispatchEvent(new CustomEvent("scenic-zha-open-light", { bubbles: true, composed: true, detail: { entity_id: this._config.entity } }));
-      };
-      open.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        openTile();
-      });
-      card.addEventListener("click", (ev) => {
-        if (ev.target.closest(".light")) return;
-        ev.stopPropagation();
-        openTile();
-      });
-      if (!plug) this._wireDrag(card);
-    }
-    _clearDragTimer() {
-      clearTimeout(this._drag?.timer);
-      if (this._drag) this._drag.timer = null;
-    }
-    disconnectedCallback() {
-      this._clearDragTimer();
-      if (this._drag?.parent) this._drag.parent._lock = false;
-      this._drag = null;
-      super.disconnectedCallback();
-    }
-    // Up or down sets the brightness, with the fill following. Touch waits for
-    // PICK_UP_MS before locking so vertical/horizontal scroll wins on a swipe;
-    // mouse locks after 8 px of vertical movement.
-    _wireDrag(card) {
-      const lockDrag = (d) => {
-        d.timer = null;
-        d.locked = true;
-        try {
-          card.setPointerCapture(d.id);
-        } catch {
-        }
-        d.parent = this.parentElement;
-        if (d.parent) d.parent._lock = true;
-      };
-      card.addEventListener("pointerdown", (ev) => {
-        const id = this._config.entity;
-        if (this._drag || this.hasAttribute("editing") || ev.button !== 0 || ev.target.closest(".light") || card.classList.contains("unavailable") || !this._memberDimmable(id, this._hass?.states[id])) return;
-        const d = {
-          id: ev.pointerId,
-          touch: ev.pointerType === "touch",
-          x: ev.clientX,
-          y: ev.clientY,
-          h: card.getBoundingClientRect().height,
-          start: this._pct || 0,
-          locked: false,
-          timer: null
-        };
-        if (d.touch) {
-          d.timer = setTimeout(() => {
-            if (this._drag === d) lockDrag(d);
-          }, PICK_UP_MS);
-        }
-        this._drag = d;
-      });
-      card.addEventListener("touchmove", (ev) => {
-        if (this._drag?.locked) ev.preventDefault();
-      }, { passive: false });
-      card.addEventListener("contextmenu", (ev) => {
-        if (this._drag?.locked) ev.preventDefault();
-      });
-      card.addEventListener("pointermove", (ev) => {
-        const d = this._drag;
-        if (!d || ev.pointerId !== d.id) return;
-        const dx = ev.clientX - d.x;
-        const dy = ev.clientY - d.y;
-        if (!d.locked) {
-          if (Math.hypot(dx, dy) < 8) return;
-          if (d.touch) {
-            clearTimeout(d.timer);
-            this._drag = null;
-            return;
-          }
-          if (Math.abs(dx) >= Math.abs(dy)) {
-            this._drag = null;
-            return;
-          }
-          lockDrag(d);
-        }
-        this._dragging = Math.max(1, Math.min(100, Math.round(d.start - dy / d.h * 100)));
-        this._update();
-      });
-      const end = (ev) => {
-        const d = this._drag;
-        if (!d || ev.pointerId !== d.id) return;
-        clearTimeout(d.timer);
-        this._drag = null;
-        if (!d.locked) return;
-        if (d.parent) d.parent._lock = false;
-        const pct = this._dragging;
-        this._dragging = null;
-        if (pct == null) return;
-        const stop = (e) => e.stopImmediatePropagation();
-        card.addEventListener("click", stop, { capture: true, once: true });
-        setTimeout(() => card.removeEventListener("click", stop, true), 0);
-        if (ev.type === "pointerup" && this._hass) this._applyBrightness(pct);
-        this._update();
-      };
-      card.addEventListener("pointerup", end);
-      card.addEventListener("pointercancel", end);
-    }
-    _paint(s) {
-      const { card, open, light, icon, name, state } = this._el;
-      const { entityState, unavailable, unresponsive, actualOn, dragged, pct, shownOn } = s;
-      const dimmable = !this._config.plug && this._memberDimmable(this._config.entity, entityState);
-      const level = dimmable ? dragged ?? pct : 0;
-      card.classList.toggle("dim", dimmable);
-      icon.setAttribute("icon", this._icon(s));
-      name.textContent = this._name();
-      light.disabled = unavailable;
-      light.setAttribute("aria-pressed", String(shownOn));
-      light.setAttribute("aria-label", `Toggle ${name.textContent}`);
-      open?.setAttribute("aria-label", `Open ${name.textContent}`);
-      state.textContent = unavailable ? unresponsive ? "Not responding" : "Unavailable" : !shownOn ? "Off" : level ? `${level}%` : "On";
-      card.style.setProperty("--lvl-f", String((level ? Math.max(4, level) : 100) / 100));
-      this._pct = actualOn ? pct : 0;
-    }
-  };
-  function roomTileSubtitle(s, { house = false } = {}) {
-    if (s?.unavailable) return s.unresponsive ? "Not responding" : "Unavailable";
-    const offlineNote = s?.useGroupCounts && s.offlineCount > 0 ? `${s.offlineCount} offline` : null;
-    if (!s?.shownOn) {
-      const base = house && s?.useGroupCounts ? "All lights off" : "Off";
+  function roomTileSubtitle(s4, { house = false } = {}) {
+    if (s4?.unavailable) return s4.unresponsive ? "Not responding" : "Unavailable";
+    const offlineCount = s4?.offlineCount ?? 0;
+    const offlineNote = s4?.useGroupCounts && offlineCount > 0 ? `${offlineCount} offline` : null;
+    if (!s4?.shownOn) {
+      const base = house && s4?.useGroupCounts ? "All lights off" : "Off";
       return [base, offlineNote].filter(Boolean).join(" · ");
     }
-    const level = s.dragged != null ? s.dragged : s.pct;
-    const prefix = house && s.useGroupCounts && !s.scene ? s.onCount > 0 && s.availCount > 0 ? `${s.onCount} of ${s.availCount} on` : "On" : s.scene?.name || null;
+    const level = s4.dragged != null ? s4.dragged : s4.pct;
+    const onCount = s4.onCount ?? 0;
+    const availCount = s4.availCount ?? 0;
+    const prefix = house && s4.useGroupCounts && !s4.scene ? onCount > 0 && availCount > 0 ? `${onCount} of ${availCount} on` : "On" : s4.scene?.name || null;
     const main = [prefix, level ? `${level}%` : null].filter(Boolean).join(" · ") || "On";
     return [main, offlineNote].filter(Boolean).join(" · ");
   }
-  var TILE_CSS = `
-  .tl { box-sizing: border-box; min-width: 0; border-radius: 16px; cursor: pointer;
-        background: var(--tt-card); box-shadow: var(--tt-ring, var(--tt-rim)), var(--tt-raise);
-        user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
-        transition: translate 80ms, box-shadow 120ms, background 180ms; }
-  .tl:not(.edit):not(.unavailable):active:not(:has(input:active, .light:active, .ha-sw:active, .run-btn:active, .handle:active)) {
-        translate: 0 1px; box-shadow: var(--tt-ring, var(--tt-rim)), var(--tt-sink); }
-  .tl.unavailable { opacity: 0.5; cursor: default; }
-  button.open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
-                border: 0; background: none; padding: 0; margin: 0; text-align: left;
-                font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-  button.open:focus { outline: none; }
-  button.open:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; border-radius: 8px; }
-  .room-ic { flex: none; --mdc-icon-size: 22px; width: 22px; height: 22px;
-             display: flex; align-items: center; justify-content: center; }
-  .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-  .name { min-width: 0; font-size: 15px; font-weight: 600; line-height: 19px; color: var(--primary-text-color);
-          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .sub { min-width: 0; font-size: 12px; line-height: 14px; font-variant-numeric: tabular-nums;
-         color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }`;
-  var ScenicZhaRoomTile = class extends ScenicZhaLightBar {
-    _render() {
-      this._settle();
-      this._clearDragged();
-      this._propBase = null;
-      this._root.innerHTML = `
-      <style>
-        ${TACTILE_CSS}
-        ${ICON_BADGE_CSS}
-        ${SLIDER_CSS}
-        ${TILE_CSS}
-        :host { display: block; --light-rgb: ${AMBER}; --bar-h: 22px; --bar-r: 4px; --thumb-sz: 18px; --thumb-mt: -5px; --thumb-shadow-def: 0 1px 4px rgba(0, 0, 0, 0.35); }
-        .tl { display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 10px 14px 8px; }
-        .tl.plain { padding: 10px 14px; }
-        .tl.on { background: var(--tint), var(--tt-card); }
-        :host([house]) .name { font-size: 16px; }
-        :host([sel]) .tl.on { --tt-ring: inset 0 0 0 1.5px color-mix(in srgb, rgb(var(--light-rgb)) 52%, var(--primary-text-color)); }
-        :host([sel]) .tl:not(.on) {
-          --tt-ring: inset 0 0 0 1.5px color-mix(in srgb, var(--primary-text-color) 38%, var(--divider-color));
-          background: color-mix(in srgb, var(--primary-text-color) 5%, var(--tt-card));
-        }
-        .top { display: flex; align-items: center; gap: 10px; min-height: 40px; }
-        .tl.on .sub { color: color-mix(in srgb, rgb(var(--light-rgb)) 30%, var(--primary-text-color)); }
-        .tl:not(.on) input[type="range"] { --fill: 150, 150, 150; --thumb: transparent; --thumb-shadow: none; }
-        input[type="range"] { flex: none; display: block; width: 100%; --bar-h: 22px; margin-top: 6px; }
-        ${THIN_SLIDER_CSS}
-        [hidden] { display: none !important; }
-      </style>
-      <div class="tl">
-        <div class="top">
-          <button type="button" class="badge light"><ha-icon class="room-ic"></ha-icon></button>
-          <button type="button" class="open">
-            <span class="meta"><span class="name"></span><span class="sub"></span></span>
-          </button>
-        </div>
-        <input type="range" min="1" max="100" step="1">
-      </div>`;
-      const $ = (sel) => this._root.querySelector(sel);
-      this._el = {
-        card: $(".tl"),
-        open: $(".open"),
-        light: $(".light"),
-        icon: $(".room-ic"),
-        name: $(".name"),
-        sub: $(".sub"),
-        slider: $("input")
-      };
-      this._el.light.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        if (!this._el.card.classList.contains("unavailable")) this._toggle();
-      });
-      const openRoom = () => {
-        this.dispatchEvent(new CustomEvent("scenic-zha-open", {
-          bubbles: true,
-          composed: true,
-          detail: { kind: "room", id: this._config.zone_id }
-        }));
-      };
-      this._el.open.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        openRoom();
-      });
-      this._el.card.addEventListener("click", (ev) => {
-        if (ev.target.closest(".light") || ev.target.closest("input")) return;
-        ev.stopPropagation();
-        openRoom();
-      });
-      this._wireSlider(this._el.slider);
-      this._el.slider.addEventListener("click", (ev) => ev.stopPropagation());
+  function memberSignify(config, id) {
+    const meta = config.member_meta;
+    if (meta && Object.prototype.hasOwnProperty.call(meta, id)) return Boolean(meta[id]?.signify);
+    return Boolean(config.has_signify);
+  }
+  function memberDimmable(config, id, state) {
+    const meta = config.member_meta;
+    if (meta && Object.prototype.hasOwnProperty.call(meta, id) && !meta[id]?.dimmable) return false;
+    if (state?.state === "on") return typeof state.attributes?.brightness === "number";
+    const modes = state?.attributes?.supported_color_modes;
+    if (Array.isArray(modes) && modes.length && modes.every((m3) => m3 === "onoff")) return false;
+    return true;
+  }
+  function memberMinBri(config, id, baseBri) {
+    if (memberSignify(config, id)) return 2;
+    return Math.min(3, Math.max(1, Math.round(Number.isFinite(baseBri) ? baseBri : 3)));
+  }
+  function computeLightSnapshot(entityId, memberIds, states, isUnresponsive = isLampUnresponsive) {
+    const entityState = states?.[entityId];
+    const memberEntries = memberIds ? memberIds.map((id) => {
+      const state = states?.[id];
+      const unavail = isStateUnavailable(state);
+      const unresp = !unavail && isUnresponsive(id, state);
+      return { id, state, unavailable: unavail, unresponsive: unresp, offline: unavail || unresp };
+    }) : [];
+    const memberStates = memberEntries.map((m3) => m3.state).filter((s4) => Boolean(s4));
+    const useGroupCounts = memberIds !== null && memberStates.length > 0;
+    const availableMembers = useGroupCounts ? memberEntries.filter((m3) => !m3.offline).map((m3) => m3.state).filter((s4) => Boolean(s4)) : [];
+    const offlineMembers = useGroupCounts ? memberEntries.filter((m3) => m3.offline) : [];
+    const entityUnavail = isStateUnavailable(entityState);
+    const entityUnresp = !entityUnavail && !useGroupCounts && isUnresponsive(entityId, entityState);
+    const onMembers = useGroupCounts ? availableMembers.filter((s4) => s4.state === "on") : !entityUnavail && !entityUnresp && entityState?.state === "on" && entityState ? [entityState] : [];
+    const unavailable = useGroupCounts ? availableMembers.length === 0 || entityUnavail : entityUnavail || entityUnresp;
+    const unresponsive = useGroupCounts ? unavailable && !entityUnavail && offlineMembers.length > 0 && offlineMembers.every((m3) => m3.unresponsive) : entityUnresp;
+    const actualOn = !unavailable && (useGroupCounts ? onMembers.length > 0 : entityState?.state === "on");
+    return {
+      entityState,
+      memberStates,
+      availableMembers,
+      useGroupCounts,
+      onMembers,
+      unavailable,
+      unresponsive,
+      offlineCount: useGroupCounts ? offlineMembers.length : unavailable ? 1 : 0,
+      totalCount: useGroupCounts ? memberEntries.length : 1,
+      actualOn
+    };
+  }
+  function canReusePropBase(prop, onDim, selectState, now) {
+    if (!prop || prop.selectState !== selectState) return false;
+    if (prop.baseline.size !== onDim.length || !onDim.every(({ id }) => prop.baseline.has(id))) return false;
+    const fresh = now - prop.at <= PENDING_MS;
+    for (const { id, bri } of onDim) {
+      const want = prop.sent.get(id);
+      if (want !== void 0 && Math.abs(bri - want) <= PROP_TOLERANCE) continue;
+      const prior = prop.prior.get(id) || [];
+      if (!prop.reported.has(id) && fresh && prior.some((v2) => Math.abs(bri - v2) <= PROP_TOLERANCE)) continue;
+      return false;
     }
-    _paint(s) {
-      const { card, open, light, icon, name, sub, slider } = this._el;
-      const label = this._name();
-      icon.setAttribute("icon", this._icon(s));
-      name.textContent = label;
-      open.setAttribute("aria-label", `Open ${label}`);
-      light.disabled = s.unavailable;
-      light.setAttribute("aria-pressed", String(s.shownOn));
-      light.setAttribute("aria-label", `Toggle ${label}`);
-      this._paintSlider(s);
-      card.classList.toggle("plain", slider.hidden);
-      sub.textContent = roomTileSubtitle(s, { house: Boolean(this._config.umbrella) });
-      this._paintTint(s);
+    return true;
+  }
+  function bucketByBri(ids, targets) {
+    const byBri = /* @__PURE__ */ new Map();
+    for (const id of ids) {
+      const brightness = targets.get(id);
+      if (brightness === void 0) continue;
+      let bucket = byBri.get(brightness);
+      if (!bucket) {
+        bucket = [];
+        byBri.set(brightness, bucket);
+      }
+      bucket.push(id);
     }
-  };
+    return [...byBri.entries()].map(([brightness, entityIds]) => ({ brightness, entityIds }));
+  }
+  function groupBrightnessTargets(config, states, pct, options = {}) {
+    const clampedPct = Math.max(1, Math.min(100, Math.round(pct)));
+    const members = Array.isArray(config.member_entities) && config.member_entities.length ? config.member_entities : null;
+    const offlineCheck = options.isOffline ?? isLightOffline;
+    const now = options.now ?? Date.now();
+    if (!members) {
+      if (offlineCheck(config.entity, states?.[config.entity])) return { kind: "noop" };
+      const brightness = pctToBri(clampedPct, Boolean(config.has_signify));
+      return {
+        kind: "single",
+        clampedPct,
+        entityId: config.entity,
+        brightness,
+        watch: [config.entity],
+        watchTargets: /* @__PURE__ */ new Map([[config.entity, brightness]]),
+        propBase: null
+      };
+    }
+    const availableMembers = members.filter((id) => !offlineCheck(id, states?.[id]));
+    if (!availableMembers.length) return { kind: "noop" };
+    const onDim = [];
+    for (const id of members) {
+      const state = states?.[id];
+      if (!offlineCheck(id, state) && state?.state === "on" && memberDimmable(config, id, state) && typeof state.attributes?.brightness === "number") {
+        onDim.push({ id, bri: state.attributes.brightness });
+      }
+    }
+    const selectState = config.select_entity_id ? states?.[config.select_entity_id]?.state ?? null : null;
+    if (!options.pending && onDim.length > 0) {
+      const reuse = canReusePropBase(options.propBase, onDim, selectState, now);
+      const prevProp = reuse ? options.propBase ?? null : null;
+      const baseline = prevProp ? prevProp.baseline : new Map(onDim.map(({ id, bri }) => [id, bri]));
+      const minBris = prevProp ? prevProp.minBris : new Map(onDim.map(({ id, bri }) => [id, memberMinBri(config, id, bri)]));
+      const entries = onDim.map(({ id }) => ({
+        id,
+        baseBri: baseline.get(id) ?? minBris.get(id) ?? 3,
+        minBri: minBris.get(id) ?? 3
+      }));
+      const targets2 = scaleBrightnessProportional(entries, clampedPct);
+      const alreadyAtTarget = (id, bri) => {
+        const target = targets2.get(id);
+        if (bri !== target) return false;
+        if (!prevProp) return true;
+        return prevProp.reported.has(id) || prevProp.sent.get(id) === target;
+      };
+      const prior = new Map(
+        onDim.map(({ id, bri }) => {
+          const prevSent = prevProp?.sent.get(id);
+          const vals = prevProp ? [...prevProp.prior.get(id) || [], ...prevSent !== void 0 ? [prevSent] : [], bri] : [bri];
+          return [id, [...new Set(vals)]];
+        })
+      );
+      const reported = new Set(onDim.filter(({ id, bri }) => alreadyAtTarget(id, bri)).map(({ id }) => id));
+      const nextPropBase = {
+        baseline,
+        minBris,
+        sent: targets2,
+        prior,
+        reported,
+        selectState,
+        at: now
+      };
+      const changed = onDim.filter(({ id, bri }) => !alreadyAtTarget(id, bri));
+      if (!changed.length) {
+        return { kind: "noop", propBase: nextPropBase };
+      }
+      const uniqueTargets = new Set(targets2.values());
+      if (onDim.length === availableMembers.length && uniqueTargets.size === 1) {
+        const brightness = [...uniqueTargets][0];
+        return {
+          kind: "single",
+          clampedPct,
+          entityId: config.entity,
+          brightness,
+          watch: [config.entity],
+          watchTargets: /* @__PURE__ */ new Map([[config.entity, brightness]]),
+          propBase: nextPropBase
+        };
+      }
+      const ids = changed.map(({ id }) => id);
+      return {
+        kind: "grouped",
+        clampedPct,
+        ids,
+        targets: targets2,
+        groups: bucketByBri(ids, targets2),
+        propBase: nextPropBase
+      };
+    }
+    const availDim = availableMembers.filter((id) => memberDimmable(config, id, states?.[id]));
+    if (availDim.length === availableMembers.length || !availDim.length) {
+      const brightness = pctToBri(clampedPct, Boolean(config.has_signify));
+      const watchTargets = availDim.length ? /* @__PURE__ */ new Map([[config.entity, brightness]]) : /* @__PURE__ */ new Map();
+      return {
+        kind: "single",
+        clampedPct,
+        entityId: config.entity,
+        brightness,
+        watch: [config.entity],
+        watchTargets,
+        propBase: null
+      };
+    }
+    const targets = new Map(availDim.map((id) => [id, pctToBri(clampedPct, memberSignify(config, id))]));
+    return {
+      kind: "grouped",
+      clampedPct,
+      ids: availDim,
+      targets,
+      groups: bucketByBri(availDim, targets),
+      propBase: null
+    };
+  }
 
-  // frontend/src/light-picker.js
+  // frontend/src/light-picker-math.ts
   var CT_ONLY_EFFECTS = ["candle", "sparkle", "glisten"];
   var ALL_EFFECT_KEYS = [
     "candle",
@@ -4650,16 +5702,16 @@
     "opal"
   ];
   var EFFECT_META = {
-    candle: { name: "Candle", icon: "mdi:candle" },
-    fire: { name: "Fireplace", icon: "mdi:fire" },
-    glisten: { name: "Glisten", icon: "mdi:shimmer" },
-    sparkle: { name: "Sparkle", icon: "mdi:creation" },
-    underwater: { name: "Underwater", icon: "mdi:waves" },
-    cosmos: { name: "Cosmos", icon: "mdi:star-four-points" },
-    sunbeam: { name: "Sunbeam", icon: "mdi:weather-sunny" },
-    enchant: { name: "Enchant", icon: "mdi:auto-fix" },
-    prism: { name: "Prism", icon: "mdi:diamond-stone" },
-    opal: { name: "Opal", icon: "mdi:blur" }
+    candle: { name: "Candle", icon: EFFECT_ICONS.candle },
+    fire: { name: "Fireplace", icon: EFFECT_ICONS.fire },
+    glisten: { name: "Glisten", icon: EFFECT_ICONS.glisten },
+    sparkle: { name: "Sparkle", icon: EFFECT_ICONS.sparkle },
+    underwater: { name: "Underwater", icon: EFFECT_ICONS.underwater },
+    cosmos: { name: "Cosmos", icon: EFFECT_ICONS.cosmos },
+    sunbeam: { name: "Sunbeam", icon: EFFECT_ICONS.sunbeam },
+    enchant: { name: "Enchant", icon: EFFECT_ICONS.enchant },
+    prism: { name: "Prism", icon: EFFECT_ICONS.prism },
+    opal: { name: "Opal", icon: EFFECT_ICONS.opal }
   };
   var COLOR_MODES = ["hs", "xy", "rgb", "rgbw", "rgbww"];
   var KELVIN_QUICK_PRESETS = [
@@ -4684,74 +5736,74 @@
     { name: "Magenta", hs: [318, 84] }
   ];
   function wheelPointToHs(dx, dy, radius) {
-    const x = Number(dx) || 0;
-    const y = Number(dy) || 0;
-    const r = Number(radius) || 0;
-    const dist = Math.hypot(x, y);
-    const s = r > 0 ? Math.min(1, dist / r) * 100 : 0;
-    const h = dist > 0 ? (Math.atan2(y, x) * 180 / Math.PI + 360) % 360 : 0;
-    return { h, s };
+    const x2 = Number(dx) || 0;
+    const y3 = Number(dy) || 0;
+    const r5 = Number(radius) || 0;
+    const dist = Math.hypot(x2, y3);
+    const s4 = r5 > 0 ? Math.min(1, dist / r5) * 100 : 0;
+    const h3 = dist > 0 ? (Math.atan2(y3, x2) * 180 / Math.PI + 360) % 360 : 0;
+    return { h: h3, s: s4 };
   }
-  function hsToWheelPct(h, s) {
-    const rad = ((Number(h) || 0) % 360 + 360) % 360 * (Math.PI / 180);
-    const r = Math.max(0, Math.min(1, (Number(s) || 0) / 100));
-    return { xPct: 50 + r * 50 * Math.cos(rad), yPct: 50 + r * 50 * Math.sin(rad) };
+  function hsToWheelPct(h3, s4) {
+    const rad = ((Number(h3) || 0) % 360 + 360) % 360 * (Math.PI / 180);
+    const r5 = Math.max(0, Math.min(1, (Number(s4) || 0) / 100));
+    return { xPct: 50 + r5 * 50 * Math.cos(rad), yPct: 50 + r5 * 50 * Math.sin(rad) };
   }
-  function ctSliderFractionToKelvin(t, ctMin, ctMax) {
+  function ctSliderFractionToKelvin(t5, ctMin = CT_MIN_KELVIN, ctMax = CT_MAX_KELVIN) {
     const lo = Math.max(CT_HARD_MIN_KELVIN, Math.min(CT_HARD_MAX_KELVIN, Number(ctMin) || CT_MIN_KELVIN));
     const hi = Math.max(CT_HARD_MIN_KELVIN, Math.min(CT_HARD_MAX_KELVIN, Number(ctMax) || CT_MAX_KELVIN));
     if (hi <= lo) return Math.round(lo);
-    const f = Math.max(0, Math.min(1, Number(t) || 0));
+    const f3 = Math.max(0, Math.min(1, Number(t5) || 0));
     const maxMired = 1e6 / lo;
     const minMired = 1e6 / hi;
-    const mired = maxMired + f * (minMired - maxMired);
+    const mired = maxMired + f3 * (minMired - maxMired);
     return Math.max(Math.round(lo), Math.min(Math.round(hi), Math.round(1e6 / mired)));
   }
-  function kelvinToCtSliderFraction(kelvin, ctMin, ctMax) {
+  function kelvinToCtSliderFraction(kelvin, ctMin = CT_MIN_KELVIN, ctMax = CT_MAX_KELVIN) {
     const lo = Math.max(CT_HARD_MIN_KELVIN, Math.min(CT_HARD_MAX_KELVIN, Number(ctMin) || CT_MIN_KELVIN));
     const hi = Math.max(CT_HARD_MIN_KELVIN, Math.min(CT_HARD_MAX_KELVIN, Number(ctMax) || CT_MAX_KELVIN));
     if (hi <= lo) return 0;
-    const k = Math.max(lo, Math.min(hi, Number(kelvin) || lo));
+    const k2 = Math.max(lo, Math.min(hi, Number(kelvin) || lo));
     const maxMired = 1e6 / lo;
     const minMired = 1e6 / hi;
-    const mired = 1e6 / k;
+    const mired = 1e6 / k2;
     return Math.max(0, Math.min(1, (maxMired - mired) / (maxMired - minMired)));
   }
-  function ctDiscPointToKelvin(dx, dy, radius, ctMin, ctMax) {
-    const x = Number(dx) || 0;
-    const y = Number(dy) || 0;
-    const r = Number(radius) || 0;
-    const dist = Math.hypot(x, y);
-    const scale = r > 0 && dist > r ? r / dist : 1;
-    const cx = x * scale;
-    const cy = y * scale;
-    const frac = r > 0 ? Math.max(0, Math.min(1, (cy + r) / (2 * r))) : 0;
+  function ctDiscPointToKelvin(dx, dy, radius, ctMin = CT_MIN_KELVIN, ctMax = CT_MAX_KELVIN) {
+    const x2 = Number(dx) || 0;
+    const y3 = Number(dy) || 0;
+    const r5 = Number(radius) || 0;
+    const dist = Math.hypot(x2, y3);
+    const scale = r5 > 0 && dist > r5 ? r5 / dist : 1;
+    const cx = x2 * scale;
+    const cy = y3 * scale;
+    const frac = r5 > 0 ? Math.max(0, Math.min(1, (cy + r5) / (2 * r5))) : 0;
     return {
       kelvin: ctSliderFractionToKelvin(frac, ctMin, ctMax),
-      xPct: r > 0 ? 50 + cx / r * 50 : 50,
-      yPct: r > 0 ? 50 + cy / r * 50 : 50
+      xPct: r5 > 0 ? 50 + cx / r5 * 50 : 50,
+      yPct: r5 > 0 ? 50 + cy / r5 * 50 : 50
     };
   }
   function lampCapabilities(lamp, entityState, zone) {
-    const attrs = entityState?.attributes || {};
-    const modes = Array.isArray(attrs.supported_color_modes) ? attrs.supported_color_modes : [];
-    const dimmable = lamp?.kind !== "on_off" && !(modes.length > 0 && modes.every((m) => m === "onoff"));
+    const attrs = entityState?.attributes;
+    const modes = Array.isArray(attrs?.supported_color_modes) ? attrs.supported_color_modes : [];
+    const dimmable = lamp?.kind !== "on_off" && !(modes.length > 0 && modes.every((m3) => m3 === "onoff"));
     const kindColor = lamp?.kind === "dynamic" || lamp?.kind === "color";
     let hasColor;
     let hasCt;
     if (modes.length) {
-      hasColor = modes.some((m) => COLOR_MODES.includes(m));
+      hasColor = modes.some((m3) => COLOR_MODES.includes(m3));
       hasCt = modes.includes("color_temp");
     } else {
       hasColor = kindColor;
       hasCt = lamp?.kind === "color_temp" || kindColor && zone?.ct_min_kelvin != null && zone?.ct_max_kelvin != null;
     }
-    const validKelvin = (v) => {
-      const n = Number(v);
-      return Number.isFinite(n) && n > 0 ? Math.max(CT_HARD_MIN_KELVIN, Math.min(CT_HARD_MAX_KELVIN, Math.round(n))) : null;
+    const validKelvin = (v2) => {
+      const n5 = Number(v2);
+      return Number.isFinite(n5) && n5 > 0 ? Math.max(CT_HARD_MIN_KELVIN, Math.min(CT_HARD_MAX_KELVIN, Math.round(n5))) : null;
     };
-    let ctMin = validKelvin(attrs.min_color_temp_kelvin) ?? validKelvin(zone?.ct_min_kelvin) ?? CT_MIN_KELVIN;
-    let ctMax = validKelvin(attrs.max_color_temp_kelvin) ?? validKelvin(zone?.ct_max_kelvin) ?? CT_MAX_KELVIN;
+    let ctMin = validKelvin(attrs?.min_color_temp_kelvin) ?? validKelvin(zone?.ct_min_kelvin) ?? CT_MIN_KELVIN;
+    let ctMax = validKelvin(attrs?.max_color_temp_kelvin) ?? validKelvin(zone?.ct_max_kelvin) ?? CT_MAX_KELVIN;
     if (ctMin > ctMax) [ctMin, ctMax] = [ctMax, ctMin];
     const hasEffects = Boolean(lamp?.hue_effects) && (hasColor || hasCt);
     const effectKeys = !hasEffects ? [] : hasColor ? [...ALL_EFFECT_KEYS] : [...CT_ONLY_EFFECTS];
@@ -4766,155 +5818,13 @@
     if (hasScenes) return "scenes";
     return null;
   }
-  function kelvinQuickChips(ctMin, ctMax) {
+  function kelvinQuickChips(ctMin = CT_MIN_KELVIN, ctMax = CT_MAX_KELVIN) {
     const lo = Number(ctMin) || CT_MIN_KELVIN;
     const hi = Number(ctMax) || CT_MAX_KELVIN;
-    return KELVIN_QUICK_PRESETS.filter(([kelvin]) => kelvin >= lo && kelvin <= hi).map(([kelvin, label]) => ({ kelvin, label }));
-  }
-  var LIGHT_PICKER_CSS = `
-  .lp { --tt-card: var(--ha-card-background, var(--card-background-color, #fff));
-        --tt-groove: inset 0 1px 2px rgba(0, 0, 0, 0.14);
-        --light-rgb: ${AMBER};
-        display: flex; flex-direction: column; color: var(--primary-text-color); padding-bottom: 16px; }
-  .lp [hidden] { display: none !important; }
-  ${ICON_BADGE_CSS}
-  .lp-head { display: flex; align-items: center; gap: 12px; padding: 16px 16px 14px 20px;
-             border-bottom: 1px solid var(--divider-color); transition: background 200ms; }
-  .lp.on .lp-head { background: linear-gradient(120deg, color-mix(in srgb, rgb(var(--light-rgb)) 22%, transparent), transparent 84%); }
-  .lp-ic:disabled { opacity: 0.45; }
-  .lp-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-  .lp-name { font-size: 18px; font-weight: 600; line-height: 22px; letter-spacing: -0.01em;
-             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .lp-sub { font-size: 12.5px; line-height: 16px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums;
-            white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .lp.on .lp-sub { color: color-mix(in srgb, rgb(var(--light-rgb)) 36%, var(--primary-text-color)); }
-  .lp-act { flex: none; width: 34px; height: 34px; border: 0; border-radius: 50%; padding: 0; cursor: pointer;
-            display: grid; place-items: center; --mdc-icon-size: 19px; color: var(--secondary-text-color);
-            background: color-mix(in srgb, var(--primary-text-color) 7%, transparent);
-            -webkit-tap-highlight-color: transparent; transition: background-color 140ms, color 140ms; }
-  .lp-act:hover { background: color-mix(in srgb, var(--primary-text-color) 13%, transparent); color: var(--primary-text-color); }
-  .lp-act:focus { outline: none; }
-  .lp-act:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  .lp-bar { display: flex; align-items: center; gap: 12px; padding: 14px 20px 10px; }
-  .lp-pct { flex: none; min-width: 38px; text-align: right; font-size: 13px; font-weight: 600;
-            font-variant-numeric: tabular-nums; color: var(--secondary-text-color); }
-  .lp.on .lp-pct { color: var(--primary-text-color); }
-  ${SLIDER_CSS}
-  .lp-bri { --bar-h: 32px; --bar-r: 10px; }
-  .lp:not(.on) .lp-bri { --fill: 150, 150, 150; --thumb: transparent; --thumb-shadow: none; }
-  .lp-tabs { display: flex; gap: 4px; margin: 4px 20px 0; padding: 4px; border-radius: 14px;
-             background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); }
-  .lp-tab { flex: 1; min-width: 0; border: 0; border-radius: 10px; padding: 7px 6px; cursor: pointer;
-            background: transparent; color: var(--secondary-text-color); font: inherit; font-size: 12.5px; font-weight: 600;
-            display: flex; align-items: center; justify-content: center; gap: 5px; --mdc-icon-size: 16px;
-            -webkit-tap-highlight-color: transparent; transition: background 150ms, color 150ms, box-shadow 150ms; }
-  .lp-tab[aria-selected="true"] { background: var(--tt-card); color: var(--primary-text-color);
-                                  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14), inset 0 0 0 1px color-mix(in srgb, var(--divider-color) 70%, transparent); }
-  .lp-tab:focus { outline: none; }
-  .lp-tab:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
-  .lp-panel { padding: 16px 20px 4px; }
-  .lp.unavailable .lp-panel { opacity: 0.45; pointer-events: none; }
-  .lp-offline { display: flex; align-items: center; gap: 10px; margin: 12px 20px 0; padding: 10px 12px;
-                border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent);
-                font-size: 13px; line-height: 17px; color: var(--secondary-text-color); }
-  .lp-offline ha-icon { flex: none; --mdc-icon-size: 18px; color: var(--warning-color, var(--secondary-text-color)); }
-  .lp-offline-msg { flex: 1; min-width: 0; }
-  .lp-retry { flex: none; border: 1px solid var(--divider-color); border-radius: 999px; padding: 5px 12px;
-              background: var(--tt-card); color: var(--primary-color); font: inherit; font-size: 12.5px; font-weight: 600;
-              cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background 140ms, border-color 140ms; }
-  .lp-retry:hover:not(:disabled) { border-color: color-mix(in srgb, var(--primary-color) 45%, var(--divider-color)); }
-  .lp-retry:disabled { opacity: 0.55; cursor: default; }
-  .lp-retry:focus { outline: none; }
-  .lp-retry:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  /* Colour wheel */
-  .lp-wheel-wrap { display: flex; flex-direction: column; align-items: center; gap: 16px; }
-  .lp-wheel { position: relative; width: 216px; height: 216px; border-radius: 50%; touch-action: none; cursor: crosshair;
-              background: radial-gradient(circle, #fff 0%, rgba(255, 255, 255, 0) 70%),
-                          conic-gradient(from 90deg, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
-              box-shadow: 0 4px 18px rgba(0, 0, 0, 0.2), inset 0 0 0 1px rgba(0, 0, 0, 0.14); }
-  .lp-thumb { position: absolute; width: 28px; height: 28px; border-radius: 50%; box-sizing: border-box;
-              border: 3px solid #fff; transform: translate(-50%, -50%); pointer-events: none;
-              box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36), inset 0 0 0 1px rgba(0, 0, 0, 0.14); }
-  .lp-swatches { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; width: 100%; }
-  .lp-sw { width: 32px; height: 32px; border-radius: 50%; border: 0; padding: 0; cursor: pointer;
-           box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2), inset 0 0 0 2px rgba(255, 255, 255, 0.55);
-           -webkit-tap-highlight-color: transparent; transition: scale 90ms; }
-  .lp-sw:active:not(:disabled) { scale: 0.92; }
-  .lp-sw:focus { outline: none; }
-  .lp-sw:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  /* Temp */
-  .lp-temp-wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; }
-  .lp-ct-disc { position: relative; width: 216px; height: 216px; border-radius: 50%; touch-action: none; cursor: crosshair;
-                background: var(--ct-grad);
-                box-shadow: 0 4px 18px rgba(0, 0, 0, 0.2), inset 0 0 0 1px rgba(0, 0, 0, 0.14); }
-  .lp-ct-disc:focus { outline: none; }
-  .lp-ct-disc:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  .lp-k-val { text-align: center; font-size: 15px; font-weight: 600; line-height: 20px;
-              color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
-  .lp-k-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-  .lp-k-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px;
-               border: 1px solid var(--divider-color); background: var(--tt-card); color: var(--primary-text-color);
-               font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer;
-               -webkit-tap-highlight-color: transparent; transition: border-color 140ms, background 140ms; }
-  .lp-k-chip[aria-pressed="true"] { border-color: var(--primary-color); color: var(--primary-color);
-                                    background: color-mix(in srgb, var(--primary-color) 11%, var(--tt-card)); }
-  .lp-k-chip:focus { outline: none; }
-  .lp-k-chip:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  .lp-k-dot { width: 12px; height: 12px; border-radius: 50%; flex: none;
-              box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18); }
-  .lp-k-num { font-size: 11.5px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
-  .lp-k-chip[aria-pressed="true"] .lp-k-num { color: color-mix(in srgb, var(--primary-color) 80%, var(--secondary-text-color)); }
-  /* Effects */
-  .lp-fx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(106px, 1fr)); gap: 8px; }
-  .lp-fx-btn { display: flex; align-items: center; gap: 8px; padding: 10px 10px; border-radius: 12px;
-               border: 1px solid var(--divider-color); background: var(--tt-card); color: var(--primary-text-color);
-               font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; text-align: left; min-width: 0;
-               --mdc-icon-size: 18px; -webkit-tap-highlight-color: transparent;
-               transition: border-color 140ms, background 140ms, box-shadow 140ms; }
-  .lp-fx-btn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .lp-fx-btn ha-icon { flex: none; color: var(--secondary-text-color); }
-  .lp-fx-btn[aria-pressed="true"] { border-color: var(--primary-color);
-                                    background: color-mix(in srgb, var(--primary-color) 12%, var(--tt-card));
-                                    box-shadow: 0 2px 8px -3px color-mix(in srgb, var(--primary-color) 45%, transparent); }
-  .lp-fx-btn[aria-pressed="true"] ha-icon { color: var(--primary-color); }
-  .lp-fx-btn.has-img { padding: 7px 10px 7px 8px; gap: 7px; }
-  .lp-fx-thumb { position: relative; width: 26px; height: 26px; border-radius: 50%; flex: none; overflow: hidden;
-                 display: grid; place-items: center;
-                 background: color-mix(in srgb, var(--primary-text-color) 8%, transparent);
-                 box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28), inset 0 0 0 1px rgba(255, 255, 255, 0.22); }
-  .lp-fx-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; opacity: 0; }
-  .lp-fx-img.ready { opacity: 1; }
-  .lp-fx-btn[aria-pressed="true"] .lp-fx-thumb {
-    box-shadow: 0 0 0 1.5px var(--primary-color), 0 2px 6px rgba(0, 0, 0, 0.28);
-  }
-  .lp-fx-btn:focus { outline: none; }
-  .lp-fx-btn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  .lp-fx-ctl { margin-top: 14px; padding: 12px 14px; border-radius: 14px; display: flex; flex-direction: column; gap: 12px;
-               background: color-mix(in srgb, var(--primary-text-color) 4%, var(--tt-card));
-               border: 1px solid var(--divider-color); }
-  .lp-fx-row { display: flex; align-items: center; gap: 10px; }
-  .lp-fx-lbl { font-size: 12.5px; font-weight: 600; color: var(--secondary-text-color); flex: none; min-width: 48px; }
-  .lp-fx-presets { display: flex; flex-wrap: wrap; gap: 6px; }
-  ${CHIP_CSS}
-  .lp-fx-ctl .chip { --chip-h: 30px; --chip-pad: 4px 11px; --chip-r: 15px; font-size: 12.5px; }
-  ${RANGE_SLIDER_CSS}
-  .lp-fx-row .lp-pct { min-width: 52px; }
-  .lp-fx-stop { align-self: flex-start; border: 1px solid var(--divider-color); border-radius: 999px;
-                padding: 6px 14px; background: var(--tt-card); color: var(--primary-text-color);
-                font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
-  .lp-fx-stop:hover:not(:disabled) { border-color: var(--error-color, #db4437); color: var(--error-color, #db4437); }
-  .lp-fx-stop:focus { outline: none; }
-  .lp-fx-stop:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  /* Scenes */
-  .lp-scenes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-  .lp-scenes > scenic-zha-scene-tile { height: 118px; min-width: 0; }
-  @media (max-width: 600px) { .lp-head { padding-top: 10px; } }
-  @media (prefers-reduced-motion: reduce) { .lp-head, .lp-tab, .lp-sw { transition: none !important; } }
-`;
-  function openLightPicker(hass, zone, lamp, { host = null } = {}) {
-    const picker = new LightPickerSheet(hass, zone, lamp, { host });
-    picker.open();
-    return picker;
+    return KELVIN_QUICK_PRESETS.filter(([kelvin]) => kelvin >= lo && kelvin <= hi).map(([kelvin, label]) => ({
+      kelvin,
+      label
+    }));
   }
   function makeThrottledControl(onSend, { onExpire = null, holdMs = 1200, throttleMs = 150 } = {}) {
     let timer = null;
@@ -4925,9 +5835,11 @@
       input(val, { drag = true } = {}) {
         if (drag) ctl.dragging = true;
         ctl.value = val;
-        clearTimeout(holdTimer);
-        holdTimer = null;
-        if (!timer) {
+        if (holdTimer !== null) {
+          clearTimeout(holdTimer);
+          holdTimer = null;
+        }
+        if (timer === null) {
           timer = setTimeout(() => {
             timer = null;
             if (ctl.value != null) onSend(ctl.value);
@@ -4935,12 +5847,17 @@
         }
       },
       commit(val, { hold = holdMs > 0 } = {}) {
-        clearTimeout(timer);
-        timer = null;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
         ctl.dragging = false;
         ctl.value = val;
         onSend(val);
-        clearTimeout(holdTimer);
+        if (holdTimer !== null) {
+          clearTimeout(holdTimer);
+          holdTimer = null;
+        }
         holdTimer = hold ? setTimeout(() => {
           holdTimer = null;
           ctl.value = null;
@@ -4949,28 +5866,848 @@
         if (!hold) ctl.value = null;
       },
       cancelThrottle() {
-        clearTimeout(timer);
-        timer = null;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
       },
       cancel() {
-        clearTimeout(timer);
-        timer = null;
-        clearTimeout(holdTimer);
-        holdTimer = null;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        if (holdTimer !== null) {
+          clearTimeout(holdTimer);
+          holdTimer = null;
+        }
         ctl.dragging = false;
         ctl.value = null;
       }
     };
     return ctl;
   }
-  var LightPickerSheet = class {
+
+  // frontend/src/light-picker-panels.ts
+  function renderColorPanel(opts) {
+    return b2`
+    <div class="lp-panel" ?hidden=${opts.hidden} ?inert=${opts.inert}>
+      <div class="lp-wheel-wrap">
+        <div
+          class="lp-wheel"
+          aria-label="Colour wheel"
+          @pointerdown=${opts.onWheelPointerDown}
+          @pointermove=${opts.onWheelPointerMove}
+          @pointerup=${opts.onWheelPointerUp}
+          @pointercancel=${opts.onWheelPointerCancel}
+        >
+          <span
+            class="lp-thumb"
+            style=${o5({
+      left: `${opts.thumbLeftPct}%`,
+      top: `${opts.thumbTopPct}%`,
+      background: `rgb(${opts.thumbRgb.join(", ")})`
+    })}
+          ></span>
+        </div>
+        <div class="lp-swatches">
+          ${COLOR_QUICK_SWATCHES.map((sw) => {
+      const rgb = hsvToRgb(sw.hs[0], sw.hs[1] / 100, 255);
+      return b2`
+              <button
+                type="button"
+                class="lp-sw"
+                title=${sw.name}
+                aria-label=${sw.name}
+                ?disabled=${opts.unavailable}
+                style=${`background: rgb(${rgb.join(", ")})`}
+                @click=${() => opts.onSwatchClick(sw)}
+              ></button>
+            `;
+    })}
+        </div>
+      </div>
+    </div>
+  `;
+  }
+  function renderTempPanel(opts) {
+    return b2`
+    <div class="lp-panel" ?hidden=${opts.hidden} ?inert=${opts.inert}>
+      <div class="lp-temp-wrap">
+        <div
+          class="lp-ct-disc"
+          tabindex=${opts.unavailable ? -1 : 0}
+          role="slider"
+          aria-label="Colour temperature"
+          aria-valuemin=${String(opts.ctMin)}
+          aria-valuemax=${String(opts.ctMax)}
+          aria-valuenow=${String(opts.kelvin)}
+          aria-valuetext=${`${opts.kelvin} K`}
+          aria-disabled=${String(opts.unavailable)}
+          style=${o5({ "--ct-grad": opts.ctGrad })}
+          @pointerdown=${opts.onDiscPointerDown}
+          @pointermove=${opts.onDiscPointerMove}
+          @pointerup=${opts.onDiscPointerUp}
+          @pointercancel=${opts.onDiscPointerCancel}
+          @keydown=${opts.onDiscKeyDown}
+        >
+          <span
+            class="lp-thumb"
+            style=${o5({
+      left: `${opts.thumbLeftPct}%`,
+      top: `${opts.thumbTopPct}%`,
+      background: `rgb(${opts.thumbRgb.join(", ")})`
+    })}
+          ></span>
+        </div>
+        <div class="lp-k-val">${opts.kelvin} K</div>
+        <div class="lp-k-chips">
+          ${opts.chips.map((chip) => {
+      const dotRgb = kelvinToRgb(chip.kelvin) || [255, 220, 180];
+      const pressed = opts.shownOn && Math.abs(chip.kelvin - opts.kelvin) <= 60;
+      return b2`
+              <button
+                type="button"
+                class="lp-k-chip"
+                data-kelvin=${String(chip.kelvin)}
+                ?disabled=${opts.unavailable}
+                aria-pressed=${String(pressed)}
+                @click=${() => opts.onChipClick(chip.kelvin)}
+              >
+                <span class="lp-k-dot" style=${`background: rgb(${dotRgb.join(", ")})`}></span>
+                <span>${chip.label}</span>
+                <span class="lp-k-num">${chip.kelvin} K</span>
+              </button>
+            `;
+    })}
+        </div>
+      </div>
+    </div>
+  `;
+  }
+  function renderEffectsPanel(opts) {
+    const showCtl = Boolean(opts.chosenBase);
+    const span = EFFECT_SPEED_STEPS - 1;
+    const frac = span > 0 ? Math.max(0, Math.min(1, (opts.spdStep - 1) / span)) : 0;
+    const activeIdx = Math.round(frac * span);
+    return b2`
+    <div class="lp-panel" ?hidden=${opts.hidden} ?inert=${opts.inert}>
+      <div class="lp-fx-grid">
+        ${opts.effectButtons.map((btn) => {
+      const hasImg = Boolean(btn.imgUrl && !btn.imgFailed);
+      return b2`
+            <button
+              type="button"
+              class=${hasImg ? "lp-fx-btn has-img" : "lp-fx-btn"}
+              data-base=${btn.base}
+              ?disabled=${opts.unavailable}
+              aria-pressed=${String(btn.active)}
+              @click=${() => opts.onSelectEffect(btn.base)}
+            >
+              ${hasImg && btn.imgUrl ? b2`
+                    <span class="lp-fx-thumb">
+                      <img
+                        class=${btn.imgReady ? "lp-fx-img ready" : "lp-fx-img"}
+                        alt=""
+                        width="26"
+                        height="26"
+                        src=${btn.imgUrl}
+                        loading=${btn.imgReady ? A : "lazy"}
+                        decoding=${btn.imgReady ? A : "async"}
+                        @load=${(ev) => opts.onImgLoad(btn.imgUrl, ev)}
+                        @error=${() => opts.onImgError(btn.imgUrl)}
+                      />
+                    </span>
+                  ` : A}
+              <ha-icon icon=${btn.icon} ?hidden=${hasImg}></ha-icon>
+              <span>${btn.name}</span>
+            </button>
+          `;
+    })}
+      </div>
+      <div class="lp-fx-ctl" ?hidden=${!showCtl}>
+        ${showCtl && opts.presets.length ? b2`
+              <div class="lp-fx-presets">
+                ${opts.presets.map((p4) => {
+      const pressed = isEffectPresetActive(p4, opts.draft, {
+        hasColor: opts.hasColor,
+        base: opts.draft?.base
+      });
+      return b2`
+                    <button
+                      type="button"
+                      class="chip"
+                      ?disabled=${opts.unavailable}
+                      aria-pressed=${String(Boolean(pressed))}
+                      @click=${() => opts.onSelectPreset(p4)}
+                    >
+                      ${p4.chip_name || p4.name || "Default"}
+                    </button>
+                  `;
+    })}
+              </div>
+            ` : A}
+        ${showCtl ? b2`
+              <label class="lp-fx-row">
+                <span class="lp-fx-lbl">Speed</span>
+                <span
+                  class="rng stepped"
+                  style=${`--frac: ${frac}`}
+                  data-empty=${String(span <= 0 || frac <= 0)}
+                  data-full=${String(span > 0 && frac >= 1)}
+                  data-disabled=${String(Boolean(opts.unavailable))}
+                >
+                  <span class="rng-track" aria-hidden="true">
+                    <span class="rng-fill"></span>
+                    <span class="rng-ticks">
+                      ${Array.from({ length: EFFECT_SPEED_STEPS }, (_2, i7) => b2`
+                        <span
+                          class="rng-tick"
+                          style=${`left: ${i7 / span * 100}%`}
+                          data-step=${String(i7 + 1)}
+                          data-passed=${String(i7 < activeIdx)}
+                          data-current=${String(i7 === activeIdx)}
+                        ></span>
+                      `)}
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min="1"
+                    max=${String(EFFECT_SPEED_STEPS)}
+                    step="1"
+                    .value=${l3(String(opts.spdStep))}
+                    aria-label="Effect speed"
+                    ?disabled=${opts.unavailable}
+                    @input=${(ev) => {
+      const val = Number(ev.currentTarget.value);
+      opts.onSpeedInput(val);
+    }}
+                    @change=${(ev) => {
+      const val = Number(ev.currentTarget.value);
+      opts.onSpeedChange(val);
+    }}
+                  />
+                </span>
+                <span class="lp-pct">${opts.spdStep} / ${EFFECT_SPEED_STEPS}</span>
+              </label>
+            ` : A}
+        ${showCtl && opts.activeBase ? b2`
+              <button
+                type="button"
+                class="lp-fx-stop"
+                ?disabled=${opts.unavailable}
+                @click=${opts.onStopEffect}
+              >
+                Stop effect
+              </button>
+            ` : A}
+      </div>
+    </div>
+  `;
+  }
+  function renderScenesPanel(opts) {
+    return b2`
+    <div class="lp-panel" ?hidden=${opts.hidden} ?inert=${opts.inert}>
+      <div class="lp-scenes" aria-disabled=${String(opts.unavailable)}>${opts.tiles}</div>
+    </div>
+  `;
+  }
+
+  // frontend/src/light-picker.ts
+  var TAB_DEFS = [
+    ["color", "Colour", "mdi:palette"],
+    ["temp", "Temp", "mdi:white-balance-sunny"],
+    ["effects", "Effects", "mdi:shimmer"],
+    ["scenes", "Scenes", "mdi:palette-swatch-outline"]
+  ];
+  function openLightPicker(hass, zone, lamp, { host = null } = {}) {
+    const picker = typeof customElements !== "undefined" && customElements.get("scenic-zha-light-picker") ? document.createElement("scenic-zha-light-picker") : new ScenicZhaLightPicker();
+    picker.configure(hass, zone ?? null, lamp ?? null, { host });
+    picker.open();
+    return picker;
+  }
+  var ScenicZhaLightPicker = class extends i4 {
+    static styles = [
+      ICON_BADGE_CSS,
+      SLIDER_CSS,
+      CHIP_CSS,
+      RANGE_SLIDER_CSS,
+      i`
+      :host {
+        display: block;
+      }
+      .lp {
+        --tt-card: var(--ha-card-background, var(--card-background-color, #fff));
+        --tt-groove: inset 0 1px 2px rgba(0, 0, 0, 0.14);
+        --light-rgb: ${r(AMBER.join(", "))};
+        display: flex;
+        flex-direction: column;
+        color: var(--primary-text-color);
+        padding-bottom: 16px;
+      }
+      .lp [hidden] {
+        display: none !important;
+      }
+      .lp-head {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 16px 16px 14px 20px;
+        border-bottom: 1px solid var(--divider-color);
+        transition: background 200ms;
+      }
+      .lp.on .lp-head {
+        background: linear-gradient(
+          120deg,
+          color-mix(in srgb, rgb(var(--light-rgb)) 22%, transparent),
+          transparent 84%
+        );
+      }
+      .lp-ic:disabled {
+        opacity: 0.45;
+      }
+      .lp-titles {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+      .lp-name {
+        font-size: 18px;
+        font-weight: 600;
+        line-height: 22px;
+        letter-spacing: -0.01em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .lp-sub {
+        font-size: 12.5px;
+        line-height: 16px;
+        color: var(--secondary-text-color);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .lp.on .lp-sub {
+        color: color-mix(in srgb, rgb(var(--light-rgb)) 36%, var(--primary-text-color));
+      }
+      .lp-act {
+        flex: none;
+        width: 34px;
+        height: 34px;
+        border: 0;
+        border-radius: 50%;
+        padding: 0;
+        cursor: pointer;
+        display: grid;
+        place-items: center;
+        --mdc-icon-size: 19px;
+        color: var(--secondary-text-color);
+        background: color-mix(in srgb, var(--primary-text-color) 7%, transparent);
+        -webkit-tap-highlight-color: transparent;
+        transition: background-color 140ms, color 140ms;
+      }
+      .lp-act:hover {
+        background: color-mix(in srgb, var(--primary-text-color) 13%, transparent);
+        color: var(--primary-text-color);
+      }
+      .lp-act:focus {
+        outline: none;
+      }
+      .lp-act:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 2px;
+      }
+      .lp-bar {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 14px 20px 10px;
+      }
+      .lp-pct {
+        flex: none;
+        min-width: 38px;
+        text-align: right;
+        font-size: 13px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        color: var(--secondary-text-color);
+      }
+      .lp.on .lp-pct {
+        color: var(--primary-text-color);
+      }
+      .lp-bri {
+        --bar-h: 32px;
+        --bar-r: 10px;
+      }
+      .lp:not(.on) .lp-bri {
+        --fill: 150, 150, 150;
+        --thumb: transparent;
+        --thumb-shadow: none;
+      }
+      .lp-tabs {
+        display: flex;
+        gap: 4px;
+        margin: 4px 20px 0;
+        padding: 4px;
+        border-radius: 14px;
+        background: color-mix(in srgb, var(--primary-text-color) 6%, transparent);
+      }
+      .lp-tab {
+        flex: 1;
+        min-width: 0;
+        border: 0;
+        border-radius: 10px;
+        padding: 7px 6px;
+        cursor: pointer;
+        background: transparent;
+        color: var(--secondary-text-color);
+        font: inherit;
+        font-size: 12.5px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        --mdc-icon-size: 16px;
+        -webkit-tap-highlight-color: transparent;
+        transition: background 150ms, color 150ms, box-shadow 150ms;
+      }
+      .lp-tab[aria-selected="true"] {
+        background: var(--tt-card);
+        color: var(--primary-text-color);
+        box-shadow:
+          0 1px 3px rgba(0, 0, 0, 0.14),
+          inset 0 0 0 1px color-mix(in srgb, var(--divider-color) 70%, transparent);
+      }
+      .lp-tab:focus {
+        outline: none;
+      }
+      .lp-tab:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 1px;
+      }
+      .lp-panel {
+        padding: 16px 20px 4px;
+      }
+      .lp.unavailable .lp-panel {
+        opacity: 0.45;
+        pointer-events: none;
+      }
+      .lp-offline {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 12px 20px 0;
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: color-mix(in srgb, var(--primary-text-color) 6%, transparent);
+        font-size: 13px;
+        line-height: 17px;
+        color: var(--secondary-text-color);
+      }
+      .lp-offline ha-icon {
+        flex: none;
+        --mdc-icon-size: 18px;
+        color: var(--warning-color, var(--secondary-text-color));
+      }
+      .lp-offline-msg {
+        flex: 1;
+        min-width: 0;
+      }
+      .lp-retry {
+        flex: none;
+        border: 1px solid var(--divider-color);
+        border-radius: 999px;
+        padding: 5px 12px;
+        background: var(--tt-card);
+        color: var(--primary-color);
+        font: inherit;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+        transition: background 140ms, border-color 140ms;
+      }
+      .lp-retry:hover:not(:disabled) {
+        border-color: color-mix(in srgb, var(--primary-color) 45%, var(--divider-color));
+      }
+      .lp-retry:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      .lp-retry:focus {
+        outline: none;
+      }
+      .lp-retry:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 2px;
+      }
+      /* Colour wheel */
+      .lp-wheel-wrap {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 16px;
+      }
+      .lp-wheel {
+        position: relative;
+        width: 216px;
+        height: 216px;
+        border-radius: 50%;
+        touch-action: none;
+        cursor: crosshair;
+        background:
+          radial-gradient(circle, #fff 0%, rgba(255, 255, 255, 0) 70%),
+          conic-gradient(from 90deg, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
+        box-shadow:
+          0 4px 18px rgba(0, 0, 0, 0.2),
+          inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+      }
+      .lp-thumb {
+        position: absolute;
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        box-sizing: border-box;
+        border: 3px solid #fff;
+        transform: translate(-50%, -50%);
+        pointer-events: none;
+        box-shadow:
+          0 2px 8px rgba(0, 0, 0, 0.36),
+          inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+      }
+      .lp-swatches {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 10px;
+        width: 100%;
+      }
+      .lp-sw {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        border: 0;
+        padding: 0;
+        cursor: pointer;
+        box-shadow:
+          0 2px 6px rgba(0, 0, 0, 0.2),
+          inset 0 0 0 2px rgba(255, 255, 255, 0.55);
+        -webkit-tap-highlight-color: transparent;
+        transition: scale 90ms;
+      }
+      .lp-sw:active:not(:disabled) {
+        scale: 0.92;
+      }
+      .lp-sw:focus {
+        outline: none;
+      }
+      .lp-sw:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 2px;
+      }
+      /* Temp */
+      .lp-temp-wrap {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+      }
+      .lp-ct-disc {
+        position: relative;
+        width: 216px;
+        height: 216px;
+        border-radius: 50%;
+        touch-action: none;
+        cursor: crosshair;
+        background: var(--ct-grad);
+        box-shadow:
+          0 4px 18px rgba(0, 0, 0, 0.2),
+          inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+      }
+      .lp-ct-disc:focus {
+        outline: none;
+      }
+      .lp-ct-disc:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 2px;
+      }
+      .lp-k-val {
+        text-align: center;
+        font-size: 15px;
+        font-weight: 600;
+        line-height: 20px;
+        color: var(--secondary-text-color);
+        font-variant-numeric: tabular-nums;
+      }
+      .lp-k-chips {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+      }
+      .lp-k-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 11px;
+        border-radius: 999px;
+        border: 1px solid var(--divider-color);
+        background: var(--tt-card);
+        color: var(--primary-text-color);
+        font: inherit;
+        font-size: 12.5px;
+        font-weight: 500;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+        transition: border-color 140ms, background 140ms;
+      }
+      .lp-k-chip[aria-pressed="true"] {
+        border-color: var(--primary-color);
+        color: var(--primary-color);
+        background: color-mix(in srgb, var(--primary-color) 11%, var(--tt-card));
+      }
+      .lp-k-chip:focus {
+        outline: none;
+      }
+      .lp-k-chip:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 2px;
+      }
+      .lp-k-dot {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        flex: none;
+        box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+      }
+      .lp-k-num {
+        font-size: 11.5px;
+        color: var(--secondary-text-color);
+        font-variant-numeric: tabular-nums;
+      }
+      .lp-k-chip[aria-pressed="true"] .lp-k-num {
+        color: color-mix(in srgb, var(--primary-color) 80%, var(--secondary-text-color));
+      }
+      /* Effects */
+      .lp-fx-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(106px, 1fr));
+        gap: 8px;
+      }
+      .lp-fx-btn {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 10px;
+        border-radius: 12px;
+        border: 1px solid var(--divider-color);
+        background: var(--tt-card);
+        color: var(--primary-text-color);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+        text-align: left;
+        min-width: 0;
+        --mdc-icon-size: 18px;
+        -webkit-tap-highlight-color: transparent;
+        transition: border-color 140ms, background 140ms, box-shadow 140ms;
+      }
+      .lp-fx-btn span {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+      }
+      .lp-fx-btn ha-icon {
+        flex: none;
+        color: var(--secondary-text-color);
+      }
+      .lp-fx-btn[aria-pressed="true"] {
+        border-color: var(--primary-color);
+        background: color-mix(in srgb, var(--primary-color) 12%, var(--tt-card));
+        box-shadow: 0 2px 8px -3px color-mix(in srgb, var(--primary-color) 45%, transparent);
+      }
+      .lp-fx-btn[aria-pressed="true"] ha-icon {
+        color: var(--primary-color);
+      }
+      .lp-fx-btn.has-img {
+        padding: 7px 10px 7px 8px;
+        gap: 7px;
+      }
+      .lp-fx-thumb {
+        position: relative;
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        flex: none;
+        overflow: hidden;
+        display: grid;
+        place-items: center;
+        background: color-mix(in srgb, var(--primary-text-color) 8%, transparent);
+        box-shadow:
+          0 1px 4px rgba(0, 0, 0, 0.28),
+          inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+      }
+      .lp-fx-img {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        border-radius: 50%;
+        opacity: 0;
+      }
+      .lp-fx-img.ready {
+        opacity: 1;
+      }
+      .lp-fx-btn[aria-pressed="true"] .lp-fx-thumb {
+        box-shadow:
+          0 0 0 1.5px var(--primary-color),
+          0 2px 6px rgba(0, 0, 0, 0.28);
+      }
+      .lp-fx-btn:focus {
+        outline: none;
+      }
+      .lp-fx-btn:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 2px;
+      }
+      .lp-fx-ctl {
+        margin-top: 14px;
+        padding: 12px 14px;
+        border-radius: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        background: color-mix(in srgb, var(--primary-text-color) 4%, var(--tt-card));
+        border: 1px solid var(--divider-color);
+      }
+      .lp-fx-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .lp-fx-lbl {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--secondary-text-color);
+        flex: none;
+        min-width: 48px;
+      }
+      .lp-fx-presets {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .lp-fx-ctl .chip {
+        --chip-h: 30px;
+        --chip-pad: 4px 11px;
+        --chip-r: 15px;
+        font-size: 12.5px;
+      }
+      .lp-fx-row .lp-pct {
+        min-width: 52px;
+      }
+      .lp-fx-stop {
+        align-self: flex-start;
+        border: 1px solid var(--divider-color);
+        border-radius: 999px;
+        padding: 6px 14px;
+        background: var(--tt-card);
+        color: var(--primary-text-color);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .lp-fx-stop:hover:not(:disabled) {
+        border-color: var(--error-color, #db4437);
+        color: var(--error-color, #db4437);
+      }
+      .lp-fx-stop:focus {
+        outline: none;
+      }
+      .lp-fx-stop:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 2px;
+      }
+      /* Scenes */
+      .lp-scenes {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+      }
+      .lp-scenes > scenic-zha-scene-tile {
+        height: 118px;
+        min-width: 0;
+      }
+      @media (max-width: 600px) {
+        .lp-head {
+          padding-top: 10px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .lp-head,
+        .lp-tab,
+        .lp-sw {
+          transition: none !important;
+        }
+      }
+    `
+    ];
+    static properties = {
+      hass: { attribute: false },
+      zone: { attribute: false },
+      lamp: { attribute: false },
+      host: { attribute: false },
+      _tab: { state: true },
+      _pinging: { state: true },
+      _libraryLoaded: { state: true },
+      _syncRev: { state: true }
+    };
+    zid;
+    entityId;
+    sheet;
+    _closed;
+    _wheelPointer;
+    _ctPointer;
+    _ctX;
+    _briCtl;
+    _hsCtl;
+    _ctCtl;
+    _fxSpeedCtl;
+    _cmdSeq;
+    _clearingEffect;
+    _libraryLoading;
+    _presetsByBase;
+    _basesByKey;
+    _selectedEffectBase;
+    _pendingEffect;
+    _fxDraft;
+    _fxSpeedTouched;
+    _sceneTiles;
+    _scenesSig;
+    _caps;
+    _failedEffectImages;
     constructor(hass, zone, lamp, { host = null } = {}) {
-      this.hass = hass;
-      this.zone = zone;
-      this.zid = String(zone?.zone_id ?? "");
-      this.lamp = lamp;
-      this.entityId = lamp?.entity_id || "";
-      this.host = host;
+      super();
+      this.hass = null;
+      this.zone = null;
+      this.lamp = null;
+      this.host = null;
+      this._tab = null;
+      this._pinging = false;
+      this._libraryLoaded = false;
+      this._syncRev = 0;
+      this.zid = "";
+      this.entityId = "";
+      this.sheet = null;
       this._closed = false;
       this._wheelPointer = null;
       this._ctPointer = null;
@@ -4982,16 +6719,17 @@
         { onExpire: expire }
       );
       this._ctCtl = makeThrottledControl(
-        (k) => this._sendLightCommand({ color_temp_kelvin: k }),
-        { onExpire: () => {
-          this._ctX = null;
-          this._sync();
-        } }
+        (k2) => this._sendLightCommand({ color_temp_kelvin: k2 }),
+        {
+          onExpire: () => {
+            this._ctX = null;
+            this._sync();
+          }
+        }
       );
       this._fxSpeedCtl = makeThrottledControl((draft) => this._sendEffect(draft), { holdMs: 0 });
       this._cmdSeq = 0;
       this._clearingEffect = null;
-      this._libraryLoaded = false;
       this._libraryLoading = false;
       this._presetsByBase = /* @__PURE__ */ new Map();
       this._basesByKey = /* @__PURE__ */ new Map();
@@ -5001,12 +6739,19 @@
       this._fxSpeedTouched = false;
       this._sceneTiles = [];
       this._scenesSig = null;
-      this._fxGridSig = null;
-      this._fxCtlSig = null;
-      this._fxLastSpdStep = null;
-      this._kChipsSig = null;
-      this._tab = null;
       this._caps = null;
+      this._failedEffectImages = /* @__PURE__ */ new Set();
+      if (hass !== void 0 || zone !== void 0 || lamp !== void 0) {
+        this.configure(hass ?? null, zone ?? null, lamp ?? null, { host });
+      }
+    }
+    configure(hass, zone, lamp, { host = null } = {}) {
+      this.hass = hass;
+      this.zone = zone;
+      this.zid = String(zone?.zone_id ?? "");
+      this.lamp = lamp;
+      this.entityId = lamp?.entity_id || "";
+      this.host = host;
     }
     _entityState() {
       return this.hass?.states?.[this.entityId] || null;
@@ -5026,10 +6771,11 @@
       return this._basesByKey.get(base)?.name || EFFECT_META[base]?.name || base;
     }
     _effectBaseIcon(base) {
-      return this._basesByKey.get(base)?.icon || EFFECT_META[base]?.icon || "mdi:shimmer";
+      const entry = this._basesByKey.get(base);
+      return (entry ? sceneIcon(entry) : null) || EFFECT_META[base]?.icon || "mdi:shimmer";
     }
     _effectBaseImage(base) {
-      return sceneImageUrl(this._basesByKey.get(base)) || sceneImageUrl(this._zoneScenes().find((s) => s.kind === "effect" && s.key === base)) || null;
+      return sceneImageUrl(this._basesByKey.get(base)) || sceneImageUrl(this._zoneScenes().find((s4) => s4.kind === "effect" && s4.key === base)) || null;
     }
     _currentBrightnessPct() {
       if (this._briCtl.value != null) return this._briCtl.value;
@@ -5041,13 +6787,13 @@
     }
     _liveRgb(entityState, shownOn) {
       if (this._hsCtl.value) return hsvToRgb(this._hsCtl.value.h, this._hsCtl.value.s / 100, 255);
-      if (this._ctCtl.value != null) return shownColour(kelvinToRgb(this._ctCtl.value));
-      if (!shownOn) return AMBER;
-      const live = stateRgb(entityState);
-      if (live) return shownColour(live);
+      if (this._ctCtl.value != null) return shownColour(kelvinToRgb(this._ctCtl.value) || AMBER);
+      if (!shownOn) return [...AMBER];
+      const liveRgb = stateRgb(entityState);
+      if (liveRgb) return shownColour(liveRgb);
       const own = lampScene(this.entityId);
       if (own) return barColourState(own, entityState, []).rgb;
-      return AMBER;
+      return [...AMBER];
     }
     open() {
       const st = this._entityState();
@@ -5061,14 +6807,13 @@
         this._selectedEffectBase = activeEffect;
         this._fxDraft = this._draftFromPreset(activeEffect, this._basesByKey.get(activeEffect));
       }
-      this._buildDom();
-      this.sheet = openSheet({ title: "", label: this._lampName(), body: this._wrap, wide: false });
+      this.sheet = openSheet({ title: "", label: this._lampName(), body: this, footer: null, wide: false });
       this.sheet.addEventListener("close", () => this._cleanup(), { once: true });
       openPickers.add(this);
-      watchShared(this.hass, this);
+      if (this.hass) watchShared(this.hass, this);
       if (this._closed) return;
       this._sync();
-      if (this._tab === "effects") this._ensureLibrary();
+      if (this._tab === "effects") void this._ensureLibrary();
     }
     _cancelPendingTimers() {
       this._briCtl.cancel();
@@ -5086,8 +6831,13 @@
       unwatchShared(this);
       this._cancelPendingTimers();
       this._sceneTiles = [];
-      this._wrap = null;
       this.sheet = null;
+    }
+    disconnectedCallback() {
+      super.disconnectedCallback();
+      if (!this._closed) {
+        this._cleanup();
+      }
     }
     setHass(hass) {
       if (this._closed || !hass || this.hass === hass) return;
@@ -5095,11 +6845,14 @@
       for (const tile of this._sceneTiles) tile.hass = hass;
       this._sync();
     }
+    refreshShared() {
+      this._sharedChanged();
+    }
     _sharedChanged() {
       if (this._closed) return;
       if (lastSetup) {
         const freshZone = findZone(lastSetup, { zone_id: this.zid });
-        const freshLamp = freshZone && (freshZone.lamps || []).find((l) => l.entity_id === this.entityId);
+        const freshLamp = freshZone && (freshZone.lamps || []).find((l4) => l4.entity_id === this.entityId);
         if (!freshZone || !freshLamp) {
           this.sheet?.close();
           return;
@@ -5131,7 +6884,6 @@
             this._fxDraft = nextDraft;
           }
         }
-        this._fxCtlSig = null;
         this._sync();
       } catch {
       } finally {
@@ -5163,22 +6915,27 @@
     }
     async _exitEffectIfActive(force = false) {
       if (!force && !this._activeEffect()) return true;
+      if (!this.hass) return false;
+      const hass = this.hass;
       if (!this._clearingEffect) {
         this._clearingEffect = Promise.resolve(
-          this.hass.callWS({
+          hass.callWS({
             type: `${DOMAIN}/set_lamp_effect`,
             zone_id: this.zid,
             entity_id: this.entityId,
             base: null
           })
-        ).then(() => {
-          if (shared.data?.lamp_effects) delete shared.data.lamp_effects[this.entityId];
-          return true;
-        }, (err) => {
-          toast(errorText(err));
-          if (isDeliveryError(err)) markLightUnresponsive(this.hass, this.entityId, { report: false });
-          return false;
-        }).finally(() => {
+        ).then(
+          () => {
+            if (shared.data?.lamp_effects) delete shared.data.lamp_effects[this.entityId];
+            return true;
+          },
+          (err) => {
+            toast(errorText(err));
+            if (isDeliveryError(err)) markLightUnresponsive(hass, this.entityId, { report: false });
+            return false;
+          }
+        ).finally(() => {
           this._clearingEffect = null;
         });
       }
@@ -5201,16 +6958,14 @@
     }
     _sendBrightness(pct) {
       if (this._closed || !this.hass || this._isOffline()) return;
+      const hass = this.hass;
       const brightness = pctToBri(pct, Boolean(this.lamp?.signify));
-      catchToast(
-        this.hass.callService("light", "turn_on", { brightness }, { entity_id: this.entityId }),
-        (err) => {
-          if (isDeliveryError(err)) markLightUnresponsive(this.hass, this.entityId);
-        }
-      );
+      catchToast(hass.callService("light", "turn_on", { brightness }, { entity_id: this.entityId }), (err) => {
+        if (isDeliveryError(err)) markLightUnresponsive(hass, this.entityId);
+      });
     }
     _clearPendingEffect() {
-      clearTimeout(this._pendingEffect?.timer);
+      if (this._pendingEffect?.timer != null) clearTimeout(this._pendingEffect.timer);
       this._pendingEffect = null;
     }
     _effectiveEffect(serverEffect, unavailable = false) {
@@ -5226,18 +6981,17 @@
       return serverBase;
     }
     _dispatchEffect(msg, base) {
+      if (!this.hass) return;
+      const hass = this.hass;
       const seq = ++this._cmdSeq;
       this._clearPendingEffect();
       this._pendingEffect = { base, seq, timer: null };
-      const req = Promise.resolve(this.hass.callWS(msg)).then(() => {
+      const req = Promise.resolve(hass.callWS(msg)).then(() => {
         if (this._pendingEffect?.seq !== seq || this._closed) return;
         const timer = setTimeout(() => {
           if (this._pendingEffect?.seq !== seq) return;
           this._pendingEffect = null;
-          if (!this._closed) {
-            this._fxCtlSig = null;
-            this._sync();
-          }
+          if (!this._closed) this._sync();
         }, 1200);
         timer?.unref?.();
         this._pendingEffect.timer = timer;
@@ -5245,35 +6999,38 @@
       catchToast(req, (err) => {
         const rolledBack = this._pendingEffect?.seq === seq;
         if (rolledBack) this._clearPendingEffect();
-        if (isDeliveryError(err)) markLightUnresponsive(this.hass, this.entityId, { report: false });
-        if (rolledBack && !this._closed) {
-          this._fxCtlSig = null;
-          this._sync();
-        }
+        if (isDeliveryError(err)) markLightUnresponsive(hass, this.entityId, { report: false });
+        if (rolledBack && !this._closed) this._sync();
       });
     }
     _sendEffect(draft) {
       if (this._closed || !this.hass || !draft?.base || this._isOffline()) return;
       const bri = this._currentBrightnessPct();
-      this._dispatchEffect({
-        type: `${DOMAIN}/set_lamp_effect`,
-        zone_id: this.zid,
-        entity_id: this.entityId,
-        base: draft.base,
-        speed: draft.speed,
-        ...bri ? { brightness: bri } : {},
-        ...effectColourPayload(draft)
-      }, draft.base);
+      this._dispatchEffect(
+        {
+          type: `${DOMAIN}/set_lamp_effect`,
+          zone_id: this.zid,
+          entity_id: this.entityId,
+          base: draft.base,
+          speed: draft.speed,
+          ...bri ? { brightness: bri } : {},
+          ...effectColourPayload(draft)
+        },
+        draft.base
+      );
     }
     _stopEffect() {
       if (this._closed || !this.hass || this._isOffline()) return;
       this._fxSpeedCtl.cancel();
-      this._dispatchEffect({
-        type: `${DOMAIN}/set_lamp_effect`,
-        zone_id: this.zid,
-        entity_id: this.entityId,
-        base: null
-      }, null);
+      this._dispatchEffect(
+        {
+          type: `${DOMAIN}/set_lamp_effect`,
+          zone_id: this.zid,
+          entity_id: this.entityId,
+          base: null
+        },
+        null
+      );
       this._sync();
     }
     _effectPresets(base) {
@@ -5284,283 +7041,302 @@
       const range = effectSpeedRange(this._basesByKey.get(base) || preset);
       const ct = colorTempFromScene(preset);
       const useWhite = Boolean(ct);
-      const kelvin = useWhite ? Math.max(caps.ctMin, Math.min(caps.ctMax, Math.round(ct.kelvin))) : null;
-      const xy = !useWhite && caps.hasColor && Array.isArray(preset?.xy_colors?.[0]) && preset.xy_colors[0].length === 2 ? [...preset.xy_colors[0]] : null;
-      const rgb = !useWhite && caps.hasColor && !xy && Array.isArray(preset?.rgb_colors?.[0]) && preset.rgb_colors[0].length >= 3 ? [...preset.rgb_colors[0]] : null;
+      const kelvin = ct ? Math.max(caps.ctMin, Math.min(caps.ctMax, Math.round(ct.kelvin))) : void 0;
+      const rawXy = preset?.xy_colors?.[0];
+      const xy = !useWhite && caps.hasColor && Array.isArray(rawXy) && rawXy.length === 2 ? [rawXy[0], rawXy[1]] : null;
+      const fallbackRgbs = !useWhite && caps.hasColor && !xy && preset ? sceneRgbColors(preset) : [];
+      const rgb = Array.isArray(fallbackRgbs[0]) && fallbackRgbs[0].length >= 3 ? [fallbackRgbs[0][0], fallbackRgbs[0][1], fallbackRgbs[0][2]] : null;
       const speed = (this._fxSpeedTouched || this._fxSpeedCtl.dragging) && typeof this._fxDraft?.speed === "number" && this._fxDraft.base === base ? this._fxDraft.speed : range.def;
       return { base, speed, white: useWhite, kelvin, xy, rgb, fromLibrary: Boolean(preset) };
-    }
-    _buildDom() {
-      const style = mk("style", { textContent: LIGHT_PICKER_CSS });
-      const headIcon = haIcon("mdi:lightbulb-outline");
-      const iconBtn = mk("button", { type: "button", className: "badge light lp-ic" }, headIcon);
-      iconBtn.addEventListener("click", () => {
-        const st = this._entityState();
-        if (!this.hass || this._isOffline()) return;
-        ++this._cmdSeq;
-        this._cancelPendingTimers();
-        const nextSvc = st?.state === "on" ? "turn_off" : "turn_on";
-        catchToast(
-          this.hass.callService("light", nextSvc, {}, { entity_id: this.entityId }),
-          (err) => {
-            if (isDeliveryError(err)) markLightUnresponsive(this.hass, this.entityId);
-          }
-        );
-      });
-      const nameEl = mk("div", { className: "lp-name" });
-      const subEl = mk("div", { className: "lp-sub" });
-      const settingsBtn = mk("button", {
-        type: "button",
-        className: "lp-act",
-        title: "Entity settings"
-      }, haIcon("mdi:cog"));
-      settingsBtn.setAttribute("aria-label", "Entity settings");
-      settingsBtn.addEventListener("click", () => {
-        const target = (this.host?.isConnected ? this.host : null) || document.querySelector("home-assistant");
-        const entityId = this.entityId;
-        this.sheet?.close();
-        target?.dispatchEvent(new CustomEvent("hass-more-info", {
-          bubbles: true,
-          composed: true,
-          detail: { entityId }
-        }));
-      });
-      const closeBtn = mk("button", { type: "button", className: "lp-act", title: "Close" }, haIcon("mdi:close"));
-      closeBtn.setAttribute("aria-label", "Close");
-      closeBtn.addEventListener("click", () => this.sheet?.close());
-      const head = mk(
-        "div",
-        { className: "lp-head" },
-        iconBtn,
-        mk("div", { className: "lp-titles" }, nameEl, subEl),
-        settingsBtn,
-        closeBtn
-      );
-      const briSlider = mk("input", { type: "range", className: "lp-bri", min: 1, max: 100, step: 1 });
-      const pctEl = mk("span", { className: "lp-pct" });
-      briSlider.addEventListener("input", () => {
-        const val = Math.max(1, Math.min(100, Math.round(Number(briSlider.value) || 1)));
-        this._briCtl.input(val);
-        this._sync();
-      });
-      briSlider.addEventListener("change", () => {
-        const val = Math.max(1, Math.min(100, Math.round(Number(briSlider.value) || 1)));
-        this._briCtl.commit(val);
-        this._sync();
-      });
-      const bar = mk("div", { className: "lp-bar" }, briSlider, pctEl);
-      const tabBar = mk("div", { className: "lp-tabs", role: "tablist" });
-      tabBar.addEventListener("keydown", (ev) => {
-        if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
-        const buttons = [...tabBar.querySelectorAll('[role="tab"]:not([hidden])')];
-        const idx = buttons.indexOf(ev.target);
-        if (idx < 0 || buttons.length < 2) return;
-        ev.preventDefault();
-        const next = buttons[(idx + (ev.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length];
-        next.focus();
-        next.click();
-      });
-      const tabDefs = [
-        ["color", "Colour", "mdi:palette"],
-        ["temp", "Temp", "mdi:white-balance-sunny"],
-        ["effects", "Effects", "mdi:shimmer"],
-        ["scenes", "Scenes", "mdi:palette-swatch-outline"]
-      ];
-      const tabBtns = {};
-      for (const [id, label, icon] of tabDefs) {
-        const btn = mk("button", { type: "button", className: "lp-tab" }, haIcon(icon), mk("span", { textContent: label }));
-        btn.setAttribute("role", "tab");
-        btn.setAttribute("aria-selected", "false");
-        btn.addEventListener("click", () => this._selectTab(id));
-        tabBtns[id] = btn;
-        tabBar.append(btn);
-      }
-      const wheelThumb = mk("span", { className: "lp-thumb" });
-      const wheel = mk("div", { className: "lp-wheel" }, wheelThumb);
-      wheel.setAttribute("aria-label", "Colour wheel");
-      const pickWheel = (ev, commit = false) => {
-        const rect = wheel.getBoundingClientRect();
-        const r = rect.width / 2;
-        if (!(r > 0)) return;
-        const hs = wheelPointToHs(ev.clientX - (rect.left + r), ev.clientY - (rect.top + r), r);
-        if (commit) this._hsCtl.commit(hs);
-        else this._hsCtl.input(hs, { drag: false });
-        this._sync();
-      };
-      wheel.addEventListener("pointerdown", (ev) => {
-        if (ev.button !== 0 || this._isOffline()) return;
-        ev.preventDefault();
-        this._wheelPointer = ev.pointerId;
-        try {
-          wheel.setPointerCapture(ev.pointerId);
-        } catch {
-        }
-        pickWheel(ev, false);
-      });
-      wheel.addEventListener("pointermove", (ev) => {
-        if (this._wheelPointer !== ev.pointerId) return;
-        pickWheel(ev, false);
-      });
-      const endWheel = (ev) => {
-        if (this._wheelPointer !== ev.pointerId) return;
-        this._wheelPointer = null;
-        if (ev.type === "pointerup") pickWheel(ev, true);
-        else {
-          this._hsCtl.cancel();
-          this._sync();
-        }
-      };
-      wheel.addEventListener("pointerup", endWheel);
-      wheel.addEventListener("pointercancel", endWheel);
-      const swatchBtns = COLOR_QUICK_SWATCHES.map((sw) => {
-        const rgb = hsvToRgb(sw.hs[0], sw.hs[1] / 100, 255);
-        const btn = mk("button", { type: "button", className: "lp-sw", title: sw.name });
-        btn.setAttribute("aria-label", sw.name);
-        btn.style.background = `rgb(${rgb.join(", ")})`;
-        btn.addEventListener("click", () => {
-          if (this._isOffline()) return;
-          this._hsCtl.commit({ h: sw.hs[0], s: sw.hs[1] });
-          this._sync();
-        });
-        return btn;
-      });
-      const colorPanel = mk(
-        "div",
-        { className: "lp-panel" },
-        mk("div", { className: "lp-wheel-wrap" }, wheel, mk("div", { className: "lp-swatches" }, ...swatchBtns))
-      );
-      const ctThumb = mk("span", { className: "lp-thumb" });
-      const ctDisc = mk("div", { className: "lp-ct-disc", tabIndex: 0 }, ctThumb);
-      ctDisc.setAttribute("role", "slider");
-      ctDisc.setAttribute("aria-label", "Colour temperature");
-      const pickCt = (ev, commit = false) => {
-        const rect = ctDisc.getBoundingClientRect();
-        const r = rect.width / 2;
-        if (!(r > 0)) return;
-        const { kelvin, xPct } = ctDiscPointToKelvin(
-          ev.clientX - (rect.left + r),
-          ev.clientY - (rect.top + r),
-          r,
-          this._caps.ctMin,
-          this._caps.ctMax
-        );
-        this._ctX = xPct;
-        if (commit) this._ctCtl.commit(kelvin);
-        else this._ctCtl.input(kelvin);
-        this._sync();
-      };
-      ctDisc.addEventListener("pointerdown", (ev) => {
-        if (ev.button !== 0 || this._isOffline()) return;
-        ev.preventDefault();
-        this._ctPointer = ev.pointerId;
-        try {
-          ctDisc.setPointerCapture(ev.pointerId);
-        } catch {
-        }
-        pickCt(ev, false);
-      });
-      ctDisc.addEventListener("pointermove", (ev) => {
-        if (this._ctPointer !== ev.pointerId) return;
-        pickCt(ev, false);
-      });
-      const endCt = (ev) => {
-        if (this._ctPointer !== ev.pointerId) return;
-        this._ctPointer = null;
-        if (ev.type === "pointerup") pickCt(ev, true);
-        else {
-          this._ctCtl.cancel();
-          this._sync();
-        }
-      };
-      ctDisc.addEventListener("pointerup", endCt);
-      ctDisc.addEventListener("pointercancel", endCt);
-      ctDisc.addEventListener("keydown", (ev) => {
-        if (this._isOffline() || !this._caps) return;
-        const cur = this._ctCtl.value ?? this._entityState()?.attributes?.color_temp_kelvin ?? 2700;
-        let nextFrac = null;
-        if (ev.key === "ArrowUp" || ev.key === "ArrowLeft") {
-          nextFrac = kelvinToCtSliderFraction(cur, this._caps.ctMin, this._caps.ctMax) - 0.02;
-        } else if (ev.key === "ArrowDown" || ev.key === "ArrowRight") {
-          nextFrac = kelvinToCtSliderFraction(cur, this._caps.ctMin, this._caps.ctMax) + 0.02;
-        } else if (ev.key === "Home") {
-          nextFrac = 0;
-        } else if (ev.key === "End") {
-          nextFrac = 1;
-        } else {
-          return;
-        }
-        ev.preventDefault();
-        this._ctX = null;
-        this._ctCtl.commit(ctSliderFractionToKelvin(nextFrac, this._caps.ctMin, this._caps.ctMax));
-        this._sync();
-      });
-      const kelvinValEl = mk("div", { className: "lp-k-val" });
-      const kChipsWrap = mk("div", { className: "lp-k-chips" });
-      const tempPanel = mk(
-        "div",
-        { className: "lp-panel" },
-        mk("div", { className: "lp-temp-wrap" }, ctDisc, kelvinValEl, kChipsWrap)
-      );
-      const fxGrid = mk("div", { className: "lp-fx-grid" });
-      const fxCtl = mk("div", { className: "lp-fx-ctl", hidden: true });
-      const effectsPanel = mk("div", { className: "lp-panel" }, fxGrid, fxCtl);
-      const scenesGrid = mk("div", { className: "lp-scenes" });
-      const scenesPanel = mk("div", { className: "lp-panel" }, scenesGrid);
-      const offlineMsg = mk("span", { className: "lp-offline-msg" });
-      const retryBtn = mk("button", { type: "button", className: "lp-retry", textContent: "Retry" });
-      retryBtn.addEventListener("click", () => this._pingLamp());
-      const offlineBar = mk("div", { className: "lp-offline", hidden: true }, haIcon("mdi:alert-circle-outline"), offlineMsg, retryBtn);
-      const root = mk(
-        "div",
-        { className: "lp" },
-        style,
-        head,
-        offlineBar,
-        bar,
-        tabBar,
-        colorPanel,
-        tempPanel,
-        effectsPanel,
-        scenesPanel
-      );
-      this._wrap = root;
-      this._el = {
-        root,
-        iconBtn,
-        headIcon,
-        nameEl,
-        subEl,
-        offlineBar,
-        offlineMsg,
-        retryBtn,
-        bar,
-        briSlider,
-        pctEl,
-        tabBar,
-        tabBtns,
-        panels: { color: colorPanel, temp: tempPanel, effects: effectsPanel, scenes: scenesPanel },
-        wheel,
-        wheelThumb,
-        swatchBtns,
-        kelvinValEl,
-        ctDisc,
-        ctThumb,
-        kChipsWrap,
-        fxGrid,
-        fxCtl,
-        scenesGrid
-      };
     }
     _selectTab(id) {
       if (this._tab === id) return;
       this._tab = id;
-      if (id === "effects") this._ensureLibrary();
+      if (id === "effects") void this._ensureLibrary();
       this._sync();
     }
     _sync() {
-      if (this._closed || !this._el) return;
+      if (this._closed) return;
+      this._syncRev += 1;
+    }
+    _onHeaderToggle = () => {
+      const st = this._entityState();
+      if (!this.hass || this._isOffline()) return;
+      const hass = this.hass;
+      ++this._cmdSeq;
+      this._cancelPendingTimers();
+      const nextSvc = st?.state === "on" ? "turn_off" : "turn_on";
+      catchToast(hass.callService("light", nextSvc, {}, { entity_id: this.entityId }), (err) => {
+        if (isDeliveryError(err)) markLightUnresponsive(hass, this.entityId);
+      });
+      this._sync();
+    };
+    _onSettingsClick = () => {
+      const target = (this.host?.isConnected ? this.host : null) || document.querySelector("home-assistant");
+      const entityId = this.entityId;
+      this.sheet?.close();
+      target?.dispatchEvent(
+        new CustomEvent("hass-more-info", {
+          bubbles: true,
+          composed: true,
+          detail: { entityId }
+        })
+      );
+    };
+    _onCloseClick = () => {
+      this.sheet?.close();
+    };
+    _onBriInput = (ev) => {
+      const slider = ev.currentTarget;
+      const val = Math.max(1, Math.min(100, Math.round(Number(slider.value) || 1)));
+      this._briCtl.input(val);
+      this._sync();
+    };
+    _onBriChange = (ev) => {
+      const slider = ev.currentTarget;
+      const val = Math.max(1, Math.min(100, Math.round(Number(slider.value) || 1)));
+      this._briCtl.commit(val);
+      this._sync();
+    };
+    _onTabKeyDown = (ev) => {
+      if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+      const tabBar = ev.currentTarget;
+      const buttons = [...tabBar.querySelectorAll('[role="tab"]:not([hidden])')];
+      const idx = buttons.indexOf(ev.target);
+      if (idx < 0 || buttons.length < 2) return;
+      ev.preventDefault();
+      const next = buttons[(idx + (ev.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length];
+      next.focus();
+      next.click();
+    };
+    _pickWheel(wheel, ev, commit = false) {
+      const rect = wheel.getBoundingClientRect();
+      const r5 = rect.width / 2;
+      if (!(r5 > 0)) return;
+      const hs = wheelPointToHs(ev.clientX - (rect.left + r5), ev.clientY - (rect.top + r5), r5);
+      if (commit) this._hsCtl.commit(hs);
+      else this._hsCtl.input(hs, { drag: false });
+      this._sync();
+    }
+    _onWheelPointerDown = (ev) => {
+      if (ev.button !== 0 || this._isOffline()) return;
+      ev.preventDefault();
+      const wheel = ev.currentTarget;
+      this._wheelPointer = ev.pointerId;
+      try {
+        wheel.setPointerCapture(ev.pointerId);
+      } catch {
+      }
+      this._pickWheel(wheel, ev, false);
+    };
+    _onWheelPointerMove = (ev) => {
+      if (this._wheelPointer !== ev.pointerId) return;
+      this._pickWheel(ev.currentTarget, ev, false);
+    };
+    _onWheelPointerEnd = (ev) => {
+      if (this._wheelPointer !== ev.pointerId) return;
+      this._wheelPointer = null;
+      if (ev.type === "pointerup") {
+        this._pickWheel(ev.currentTarget, ev, true);
+      } else {
+        this._hsCtl.cancel();
+        this._sync();
+      }
+    };
+    _onSwatchClick = (sw) => {
+      if (this._isOffline()) return;
+      this._hsCtl.commit({ h: sw.hs[0], s: sw.hs[1] });
+      this._sync();
+    };
+    _pickCt(disc, ev, commit = false) {
+      const caps = this._caps;
+      if (!caps) return;
+      const rect = disc.getBoundingClientRect();
+      const r5 = rect.width / 2;
+      if (!(r5 > 0)) return;
+      const { kelvin, xPct } = ctDiscPointToKelvin(
+        ev.clientX - (rect.left + r5),
+        ev.clientY - (rect.top + r5),
+        r5,
+        caps.ctMin,
+        caps.ctMax
+      );
+      this._ctX = xPct;
+      if (commit) this._ctCtl.commit(kelvin);
+      else this._ctCtl.input(kelvin);
+      this._sync();
+    }
+    _onDiscPointerDown = (ev) => {
+      if (ev.button !== 0 || this._isOffline()) return;
+      ev.preventDefault();
+      const disc = ev.currentTarget;
+      this._ctPointer = ev.pointerId;
+      try {
+        disc.setPointerCapture(ev.pointerId);
+      } catch {
+      }
+      this._pickCt(disc, ev, false);
+    };
+    _onDiscPointerMove = (ev) => {
+      if (this._ctPointer !== ev.pointerId) return;
+      this._pickCt(ev.currentTarget, ev, false);
+    };
+    _onDiscPointerEnd = (ev) => {
+      if (this._ctPointer !== ev.pointerId) return;
+      this._ctPointer = null;
+      if (ev.type === "pointerup") {
+        this._pickCt(ev.currentTarget, ev, true);
+      } else {
+        this._ctCtl.cancel();
+        this._sync();
+      }
+    };
+    _onDiscKeyDown = (ev) => {
+      if (this._isOffline() || !this._caps) return;
+      const cur = this._ctCtl.value ?? this._entityState()?.attributes?.color_temp_kelvin ?? 2700;
+      let nextFrac;
+      if (ev.key === "ArrowUp" || ev.key === "ArrowLeft") {
+        nextFrac = kelvinToCtSliderFraction(cur, this._caps.ctMin, this._caps.ctMax) - 0.02;
+      } else if (ev.key === "ArrowDown" || ev.key === "ArrowRight") {
+        nextFrac = kelvinToCtSliderFraction(cur, this._caps.ctMin, this._caps.ctMax) + 0.02;
+      } else if (ev.key === "Home") {
+        nextFrac = 0;
+      } else if (ev.key === "End") {
+        nextFrac = 1;
+      } else {
+        return;
+      }
+      ev.preventDefault();
+      this._ctX = null;
+      this._ctCtl.commit(ctSliderFractionToKelvin(nextFrac, this._caps.ctMin, this._caps.ctMax));
+      this._sync();
+    };
+    _onCtChipClick = (kelvin) => {
+      if (this._isOffline()) return;
+      this._ctX = null;
+      this._ctCtl.commit(kelvin);
+      this._sync();
+    };
+    _onSelectEffect = (base) => {
+      if (this._isOffline()) return;
+      this._fxSpeedCtl.cancel();
+      this._selectedEffectBase = base;
+      this._fxSpeedTouched = false;
+      const presets = this._effectPresets(base);
+      this._fxDraft = this._draftFromPreset(base, presets[0] || this._basesByKey.get(base));
+      this._sendEffect(this._fxDraft);
+      this._sync();
+    };
+    _onEffectImgLoad = (imgUrl) => {
+      if (!decodedSceneImages.has(imgUrl)) {
+        decodedSceneImages.add(imgUrl);
+        this._sync();
+      }
+    };
+    _onEffectImgError = (imgUrl) => {
+      if (!this._failedEffectImages.has(imgUrl)) {
+        this._failedEffectImages.add(imgUrl);
+        this._sync();
+      }
+    };
+    _onSelectPreset = (preset) => {
+      if (this._isOffline()) return;
+      const chosenBase = this._fxDraft?.base || this._selectedEffectBase;
+      if (!chosenBase) return;
+      this._fxSpeedCtl.cancel();
+      this._fxDraft = this._draftFromPreset(chosenBase, preset);
+      this._sendEffect(this._fxDraft);
+      this._sync();
+    };
+    _onEffectSpeedInput = (step) => {
+      if (!this._fxDraft) return;
+      const range = effectSpeedRange(this._basesByKey.get(this._fxDraft.base));
+      this._fxSpeedTouched = true;
+      this._fxDraft.speed = effectSpeedFromStep(step, range);
+      this._fxSpeedCtl.input(this._fxDraft);
+      this._sync();
+    };
+    _onEffectSpeedChange = (step) => {
+      if (!this._fxDraft) return;
+      const range = effectSpeedRange(this._basesByKey.get(this._fxDraft.base));
+      this._fxSpeedTouched = true;
+      this._fxDraft.speed = effectSpeedFromStep(step, range);
+      this._fxSpeedCtl.commit(this._fxDraft, { hold: false });
+      this._sync();
+    };
+    _onStopEffect = () => {
+      this._stopEffect();
+    };
+    _syncSceneTiles(zoneScenes) {
+      const layout = shared.data?.layouts?.[this.zid];
+      const { order } = sceneOrder(
+        zoneScenes.map((s4) => s4.key),
+        layout
+      );
+      const byKey = new Map(zoneScenes.map((s4) => [s4.key, s4]));
+      const ordered = order.map((k2) => byKey.get(k2)).filter((s4) => Boolean(s4));
+      const singleRoom = !this.zone?.umbrella && (this.zone?.lamps?.length ?? 0) === 1;
+      const target = singleRoom ? { kind: "room" } : { kind: "lamp", entity_id: this.entityId };
+      const sig = JSON.stringify([target, ordered]);
+      if (sig !== this._scenesSig) {
+        this._scenesSig = sig;
+        const existing = new Map(this._sceneTiles.map((t5) => [t5.scene?.key ?? t5._sceneKey, t5]));
+        this._sceneTiles = ordered.map((scene) => {
+          const config = {
+            type: "custom:scenic-zha-scene-tile",
+            zone_id: this.zid,
+            scene,
+            select_entity_id: this.zone?.select_entity_id || null,
+            room_light: this.zone?.light_entity_id || null,
+            ...singleRoom ? { member_entities: [this.entityId] } : {},
+            dynamic_switch: this.zone?.dynamic_switch_entity_id || null,
+            target
+          };
+          const tile = existing.get(scene.key) || document.createElement("scenic-zha-scene-tile");
+          tile._sceneKey = scene.key;
+          tile.setConfig(config);
+          if (this.hass) tile.hass = this.hass;
+          return tile;
+        });
+      }
+      return this._sceneTiles;
+    }
+    willUpdate(_changed) {
+      if (this._closed || !this.entityId) return;
       const st = this._entityState();
       const caps = this._caps = lampCapabilities(this.lamp, st, this.zone);
+      const zoneScenes = this._zoneScenes();
+      const availableTabs = [];
+      if (caps.hasColor) availableTabs.push("color");
+      if (caps.hasCt) availableTabs.push("temp");
+      if (caps.hasEffects) availableTabs.push("effects");
+      if (zoneScenes.length > 0) availableTabs.push("scenes");
+      if (!this._tab || !availableTabs.includes(this._tab)) {
+        this._tab = availableTabs[0] || null;
+        if (this._tab === "effects") void this._ensureLibrary();
+      }
+      if (this._tab === "scenes") {
+        this._syncSceneTiles(zoneScenes);
+      }
+    }
+    updated(_changed) {
+      if (this._tab === "effects") {
+        const imgs = this.renderRoot.querySelectorAll("img.lp-fx-img:not(.ready)");
+        let added = false;
+        for (const img of imgs) {
+          const src = img.getAttribute("src");
+          if (src && img.complete && img.naturalWidth > 0) {
+            decodedSceneImages.add(src);
+            added = true;
+          }
+        }
+        if (added) this._sync();
+      }
+    }
+    render() {
+      if (this._closed || !this.entityId) return A;
+      const st = this._entityState();
+      const caps = this._caps = this._caps || lampCapabilities(this.lamp, st, this.zone);
       const zoneScenes = this._zoneScenes();
       const stUnavailable = isStateUnavailable(st);
       const unresponsive = !stUnavailable && isLampUnresponsive(this.entityId, st);
@@ -5570,49 +7346,8 @@
       const serverEffect = shownOn ? this._activeEffect() : null;
       const activeEffect = this._effectiveEffect(serverEffect, unavailable);
       const rgb = this._liveRgb(st, shownOn);
-      const {
-        root,
-        iconBtn,
-        headIcon,
-        nameEl,
-        subEl,
-        offlineBar,
-        offlineMsg,
-        retryBtn,
-        bar,
-        briSlider,
-        pctEl,
-        tabBar,
-        tabBtns,
-        panels,
-        wheelThumb,
-        swatchBtns,
-        kelvinValEl,
-        ctDisc,
-        ctThumb,
-        kChipsWrap,
-        fxGrid,
-        fxCtl,
-        scenesGrid
-      } = this._el;
-      root.classList.toggle("on", shownOn);
-      root.classList.toggle("unavailable", unavailable);
-      root.style.setProperty("--light-rgb", rgb.join(", "));
-      root.style.setProperty("--bulb-ink", inkFor(rgb));
       const label = this._lampName();
-      nameEl.textContent = label;
-      headIcon.setAttribute(
-        "icon",
-        st?.attributes?.icon || (unavailable ? unresponsive ? "mdi:lightbulb-alert-outline" : "mdi:lightbulb-off-outline" : shownOn ? "mdi:lightbulb" : "mdi:lightbulb-outline")
-      );
-      if (offlineBar) {
-        offlineBar.hidden = !unavailable;
-        if (unavailable) {
-          offlineMsg.textContent = unresponsive ? "Light isn't responding to commands" : "Light is offline or unavailable";
-          retryBtn.disabled = Boolean(this._pinging);
-          retryBtn.textContent = this._pinging ? "Checking…" : "Retry";
-        }
-      }
+      const headIcon = st?.attributes?.icon || (unavailable ? unresponsive ? "mdi:lightbulb-alert-outline" : "mdi:lightbulb-off-outline" : shownOn ? "mdi:lightbulb" : "mdi:lightbulb-outline");
       const livePct = this._currentBrightnessPct();
       let subtitle;
       if (unavailable) {
@@ -5637,292 +7372,240 @@
         }
         subtitle = [pctStr, detail].filter(Boolean).join(" · ") || "On";
       }
-      subEl.textContent = subtitle;
-      iconBtn.disabled = unavailable;
-      iconBtn.setAttribute("aria-pressed", String(shownOn));
-      iconBtn.setAttribute("aria-label", `Toggle ${label}`);
-      bar.hidden = !caps.dimmable;
-      if (caps.dimmable) {
-        briSlider.disabled = unavailable;
-        briSlider.setAttribute("aria-label", `Brightness of ${label}`);
-        const shownPct = shownOn ? livePct ?? 100 : 0;
-        if (!this._briCtl.dragging) briSlider.value = shownPct || 1;
-        briSlider.style.setProperty("--pct", `${shownPct}%`);
-        pctEl.textContent = unavailable ? "—" : shownOn ? `${shownPct}%` : "Off";
-      }
+      const shownPct = shownOn ? livePct ?? 100 : 0;
       const availableTabs = [];
       if (caps.hasColor) availableTabs.push("color");
       if (caps.hasCt) availableTabs.push("temp");
       if (caps.hasEffects) availableTabs.push("effects");
       if (zoneScenes.length > 0) availableTabs.push("scenes");
-      if (!availableTabs.includes(this._tab)) {
-        this._tab = availableTabs[0] || null;
-        if (this._tab === "effects") this._ensureLibrary();
-      }
-      tabBar.hidden = availableTabs.length < 2;
-      for (const [id, btn] of Object.entries(tabBtns)) {
-        const has = availableTabs.includes(id);
-        btn.hidden = !has;
-        btn.setAttribute("aria-selected", String(id === this._tab));
-        panels[id].hidden = id !== this._tab;
-        panels[id].toggleAttribute("inert", unavailable);
-      }
-      if (this._tab === "color") {
-        let hs = this._hsCtl.value;
-        if (!hs) {
-          const attrs = st?.attributes;
-          const live = attrs?.color_mode === "xy" ? stateRgb(st) : null;
-          if (live) {
-            const [h, s] = rgbToHsv(live);
-            hs = { h, s: s * 100 };
-          } else if (Array.isArray(attrs?.hs_color) && attrs.hs_color.length >= 2) {
-            hs = { h: Number(attrs.hs_color[0]) || 0, s: Number(attrs.hs_color[1]) || 0 };
+      const activeTab = this._tab && availableTabs.includes(this._tab) ? this._tab : availableTabs[0] || null;
+      let hs = this._hsCtl.value;
+      if (!hs) {
+        const attrs = st?.attributes;
+        const liveColor = attrs?.color_mode === "xy" ? stateRgb(st) : null;
+        if (liveColor) {
+          const [h3, s4] = rgbToHsv(liveColor);
+          hs = { h: h3, s: s4 * 100 };
+        } else if (Array.isArray(attrs?.hs_color) && attrs.hs_color.length >= 2) {
+          hs = { h: Number(attrs.hs_color[0]) || 0, s: Number(attrs.hs_color[1]) || 0 };
+        } else {
+          const fallback = stateRgb(st);
+          if (fallback) {
+            const [h3, s4] = rgbToHsv(fallback);
+            hs = { h: h3, s: s4 * 100 };
           } else {
-            const fallback = stateRgb(st);
-            if (fallback) {
-              const [h, s] = rgbToHsv(fallback);
-              hs = { h, s: s * 100 };
-            } else {
-              hs = { h: 35, s: 60 };
-            }
+            hs = { h: 35, s: 60 };
           }
         }
-        const { xPct, yPct } = hsToWheelPct(hs.h, hs.s);
-        wheelThumb.style.left = `${xPct}%`;
-        wheelThumb.style.top = `${yPct}%`;
-        wheelThumb.style.background = `rgb(${hsvToRgb(hs.h, hs.s / 100, 255).join(", ")})`;
-        for (const btn of swatchBtns) btn.disabled = unavailable;
       }
-      if (this._tab === "temp") {
-        const rawK = this._ctCtl.value ?? st?.attributes?.color_temp_kelvin ?? 2700;
-        const k = Math.max(caps.ctMin, Math.min(caps.ctMax, Math.round(Number(rawK) || 2700)));
-        kelvinValEl.textContent = `${k} K`;
-        const stops = [];
-        for (let i = 0; i <= 8; i++) {
-          const sk = ctSliderFractionToKelvin(i / 8, caps.ctMin, caps.ctMax);
-          stops.push(`rgb(${kelvinToRgb(sk).join(", ")}) ${Math.round(i / 8 * 100)}%`);
-        }
-        ctDisc.style.setProperty("--ct-grad", `linear-gradient(180deg, ${stops.join(", ")})`);
-        ctDisc.setAttribute("aria-valuemin", String(caps.ctMin));
-        ctDisc.setAttribute("aria-valuemax", String(caps.ctMax));
-        ctDisc.setAttribute("aria-valuenow", String(k));
-        ctDisc.setAttribute("aria-valuetext", `${k} K`);
-        ctDisc.setAttribute("aria-disabled", String(unavailable));
-        ctDisc.tabIndex = unavailable ? -1 : 0;
-        const yPct = kelvinToCtSliderFraction(k, caps.ctMin, caps.ctMax) * 100;
-        const maxDx = Math.sqrt(Math.max(0, 2500 - (yPct - 50) ** 2));
-        const xPct = Math.max(50 - maxDx, Math.min(50 + maxDx, this._ctX ?? 50));
-        ctThumb.style.left = `${xPct}%`;
-        ctThumb.style.top = `${yPct}%`;
-        ctThumb.style.background = `rgb(${kelvinToRgb(k).join(", ")})`;
-        const chips = kelvinQuickChips(caps.ctMin, caps.ctMax);
-        const kSig = JSON.stringify([caps.ctMin, caps.ctMax]);
-        if (kSig !== this._kChipsSig) {
-          this._kChipsSig = kSig;
-          kChipsWrap.replaceChildren(...chips.map((chip) => {
-            const dot = mk("span", { className: "lp-k-dot" });
-            dot.style.background = `rgb(${kelvinToRgb(chip.kelvin).join(", ")})`;
-            const btn = mk(
-              "button",
-              { type: "button", className: "lp-k-chip" },
-              dot,
-              mk("span", { textContent: chip.label }),
-              mk("span", { className: "lp-k-num", textContent: `${chip.kelvin} K` })
-            );
-            btn.dataset.kelvin = String(chip.kelvin);
-            btn.addEventListener("click", () => {
-              if (this._isOffline()) return;
-              this._ctX = null;
-              this._ctCtl.commit(chip.kelvin);
-              this._sync();
-            });
-            return btn;
-          }));
-        }
-        for (const btn of kChipsWrap.children) {
-          const ck = Number(btn.dataset.kelvin);
-          btn.disabled = unavailable;
-          btn.setAttribute("aria-pressed", String(shownOn && Math.abs(ck - k) <= 60));
-        }
+      const wheelCoords = hsToWheelPct(hs.h, hs.s);
+      const wheelThumbRgb = hsvToRgb(hs.h, hs.s / 100, 255);
+      const rawK = this._ctCtl.value ?? st?.attributes?.color_temp_kelvin ?? 2700;
+      const kelvin = Math.max(caps.ctMin, Math.min(caps.ctMax, Math.round(Number(rawK) || 2700)));
+      const stops = [];
+      for (let i7 = 0; i7 <= 8; i7++) {
+        const sk = ctSliderFractionToKelvin(i7 / 8, caps.ctMin, caps.ctMax);
+        stops.push(`rgb(${(kelvinToRgb(sk) || AMBER).join(", ")}) ${Math.round(i7 / 8 * 100)}%`);
       }
-      if (this._tab === "effects") {
-        this._syncEffects(caps, serverEffect, unavailable, fxGrid, fxCtl);
-      }
-      if (this._tab === "scenes") {
-        this._syncScenes(zoneScenes, unavailable, scenesGrid);
-      }
-    }
-    _syncEffects(caps, activeEffect, unavailable, fxGrid, fxCtl) {
-      const activeBase = this._effectiveEffect(activeEffect, unavailable);
+      const ctGrad = `linear-gradient(180deg, ${stops.join(", ")})`;
+      const ctYPct = kelvinToCtSliderFraction(kelvin, caps.ctMin, caps.ctMax) * 100;
+      const maxDx = Math.sqrt(Math.max(0, 2500 - (ctYPct - 50) ** 2));
+      const ctXPct = Math.max(50 - maxDx, Math.min(50 + maxDx, this._ctX ?? 50));
+      const ctThumbRgb = kelvinToRgb(kelvin) || AMBER;
+      const ctChips = kelvinQuickChips(caps.ctMin, caps.ctMax);
+      const activeBase = this._effectiveEffect(serverEffect, unavailable);
       if (activeBase && !this._fxSpeedCtl.dragging && (!this._fxDraft || this._fxDraft.base !== activeBase)) {
         this._selectedEffectBase = activeBase;
         this._fxSpeedTouched = false;
-        const presets2 = this._effectPresets(activeBase);
-        this._fxDraft = this._draftFromPreset(activeBase, presets2[0] || this._basesByKey.get(activeBase));
+        const presets = this._effectPresets(activeBase);
+        this._fxDraft = this._draftFromPreset(activeBase, presets[0] || this._basesByKey.get(activeBase));
       }
-      const chosenBase = activeBase || this._selectedEffectBase;
-      const baseImages = caps.effectKeys.map((base) => this._effectBaseImage(base));
-      const gridSig = JSON.stringify([caps.effectKeys, this._libraryLoaded, baseImages]);
-      if (gridSig !== this._fxGridSig) {
-        this._fxGridSig = gridSig;
-        const fxButtons = caps.effectKeys.map((base, idx) => {
-          const btn = mk("button", { type: "button", className: "lp-fx-btn" });
-          const iconEl = haIcon(this._effectBaseIcon(base));
-          const imgUrl = baseImages[idx];
-          if (imgUrl) {
-            btn.classList.add("has-img");
-            iconEl.hidden = true;
-            const imgProps = { className: "lp-fx-img", alt: "", width: 26, height: 26 };
-            if (!decodedSceneImages.has(imgUrl)) {
-              imgProps.loading = "lazy";
-              imgProps.decoding = "async";
-            }
-            const img = mk("img", imgProps);
-            const thumb = mk("span", { className: "lp-fx-thumb" }, img);
-            img.addEventListener("load", () => {
-              decodedSceneImages.add(imgUrl);
-              img.classList.add("ready");
-            }, { once: true });
-            img.addEventListener("error", () => {
-              btn.classList.remove("has-img");
-              thumb.hidden = true;
-              iconEl.hidden = false;
-            }, { once: true });
-            img.src = imgUrl;
-            if (decodedSceneImages.has(imgUrl) || img.complete && img.naturalWidth > 0) {
-              decodedSceneImages.add(imgUrl);
-              img.classList.add("ready");
-            }
-            btn.append(thumb, iconEl, mk("span", { textContent: this._effectBaseName(base) }));
-          } else {
-            btn.append(iconEl, mk("span", { textContent: this._effectBaseName(base) }));
-          }
-          btn.dataset.base = base;
-          btn.addEventListener("click", () => {
-            if (this._isOffline()) return;
-            this._fxSpeedCtl.cancel();
-            this._selectedEffectBase = base;
-            this._fxSpeedTouched = false;
-            const presets2 = this._effectPresets(base);
-            this._fxDraft = this._draftFromPreset(base, presets2[0] || this._basesByKey.get(base));
-            this._fxCtlSig = null;
-            this._sendEffect(this._fxDraft);
-            this._sync();
-          });
-          return btn;
-        });
-        fxGrid.replaceChildren(...fxButtons);
+      const rawChosen = activeBase || this._selectedEffectBase;
+      const chosenBase = rawChosen && caps.effectKeys.includes(rawChosen) ? rawChosen : null;
+      if (chosenBase && (!this._fxDraft || this._fxDraft.base !== chosenBase)) {
+        const presets = this._effectPresets(chosenBase);
+        this._fxDraft = this._draftFromPreset(chosenBase, presets[0] || this._basesByKey.get(chosenBase));
       }
-      for (const btn of fxGrid.children) {
-        btn.disabled = unavailable;
-        btn.setAttribute("aria-pressed", String(activeBase === btn.dataset.base));
-      }
-      if (!chosenBase || !caps.effectKeys.includes(chosenBase)) {
-        fxCtl.hidden = true;
-        return;
-      }
-      fxCtl.hidden = false;
-      if (!this._fxDraft || this._fxDraft.base !== chosenBase) {
-        const presets2 = this._effectPresets(chosenBase);
-        this._fxDraft = this._draftFromPreset(chosenBase, presets2[0] || this._basesByKey.get(chosenBase));
-      }
-      const draft = this._fxDraft;
-      const presets = this._effectPresets(chosenBase);
-      const range = effectSpeedRange(this._basesByKey.get(chosenBase));
-      const spdStep = nearestEffectSpeedStep(draft.speed, range);
-      const ctlSig = JSON.stringify([chosenBase, activeBase, unavailable, this._libraryLoaded, presets.map((p) => p.key), draft.white, draft.kelvin, draft.xy]);
-      if (this._fxSpeedCtl.dragging) return;
-      if (ctlSig === this._fxCtlSig && spdStep === this._fxLastSpdStep) return;
-      this._fxCtlSig = ctlSig;
-      this._fxLastSpdStep = spdStep;
-      const parts = [];
-      if (presets.length) {
-        const chips = presets.map((p) => {
-          const btn = chipButton(
-            p.chip_name || p.name || "Default",
-            () => {
-              if (this._isOffline()) return;
-              this._fxSpeedCtl.cancel();
-              this._fxDraft = this._draftFromPreset(chosenBase, p);
-              this._fxCtlSig = null;
-              this._sendEffect(this._fxDraft);
-              this._sync();
-            },
-            { pressed: isEffectPresetActive(p, draft, { hasColor: Boolean(this._caps?.hasColor), base: draft?.base }) }
-          );
-          btn.disabled = unavailable;
-          return btn;
-        });
-        parts.push(mk("div", { className: "lp-fx-presets" }, ...chips));
-      }
-      const spdVal = mk("span", { className: "lp-pct", textContent: `${spdStep} / ${EFFECT_SPEED_STEPS}` });
-      const { wrap: spdWrap } = makeRangeSlider({
-        min: 1,
-        max: EFFECT_SPEED_STEPS,
-        step: 1,
-        value: spdStep,
-        ariaLabel: "Effect speed",
-        disabled: unavailable,
-        ticks: EFFECT_SPEED_STEPS,
-        onInput: (step) => {
-          this._fxSpeedTouched = true;
-          draft.speed = effectSpeedFromStep(step, range);
-          spdVal.textContent = `${step} / ${EFFECT_SPEED_STEPS}`;
-          this._fxSpeedCtl.input(draft);
-        },
-        onChange: (step) => {
-          this._fxSpeedTouched = true;
-          draft.speed = effectSpeedFromStep(step, range);
-          spdVal.textContent = `${step} / ${EFFECT_SPEED_STEPS}`;
-          this._fxSpeedCtl.commit(draft, { hold: false });
-          this._sync();
-        }
+      const fxPresets = chosenBase ? this._effectPresets(chosenBase) : [];
+      const fxRange = chosenBase ? effectSpeedRange(this._basesByKey.get(chosenBase)) : { min: 0, max: 1, def: 0.5 };
+      const fxSpdStep = this._fxDraft ? nearestEffectSpeedStep(this._fxDraft.speed, fxRange) : 1;
+      const effectButtons = caps.effectKeys.map((base) => {
+        const imgUrl = this._effectBaseImage(base);
+        return {
+          base,
+          name: this._effectBaseName(base),
+          icon: this._effectBaseIcon(base),
+          imgUrl,
+          imgFailed: Boolean(imgUrl && this._failedEffectImages.has(imgUrl)),
+          imgReady: Boolean(imgUrl && decodedSceneImages.has(imgUrl)),
+          active: activeBase === base
+        };
       });
-      parts.push(mk("label", { className: "lp-fx-row" }, mk("span", { className: "lp-fx-lbl", textContent: "Speed" }), spdWrap, spdVal));
-      if (activeBase) {
-        const stopBtn = mk("button", { type: "button", className: "lp-fx-stop", textContent: "Stop effect", disabled: unavailable });
-        stopBtn.addEventListener("click", () => this._stopEffect());
-        parts.push(stopBtn);
-      }
-      fxCtl.replaceChildren(...parts);
-    }
-    _syncScenes(zoneScenes, unavailable, scenesGrid) {
-      const layout = shared.data?.layouts?.[this.zid];
-      const { order } = sceneOrder(zoneScenes.map((s) => s.key), layout);
-      const byKey = new Map(zoneScenes.map((s) => [s.key, s]));
-      const ordered = order.map((k) => byKey.get(k)).filter(Boolean);
-      const singleRoom = !this.zone?.umbrella && (this.zone?.lamps?.length ?? 0) === 1;
-      const target = singleRoom ? { kind: "room" } : { kind: "lamp", entity_id: this.entityId };
-      const sig = JSON.stringify([target, ordered]);
-      if (sig !== this._scenesSig) {
-        this._scenesSig = sig;
-        const existing = new Map((this._sceneTiles || []).map((t) => [t.scene?.key ?? t._sceneKey, t]));
-        this._sceneTiles = ordered.map((scene) => {
-          const config = {
-            type: "custom:scenic-zha-scene-tile",
-            zone_id: this.zid,
-            scene,
-            select_entity_id: this.zone?.select_entity_id || null,
-            room_light: this.zone?.light_entity_id || null,
-            ...singleRoom ? { member_entities: [this.entityId] } : {},
-            dynamic_switch: this.zone?.dynamic_switch_entity_id || null,
-            target
-          };
-          const tile = existing.get(scene.key) || document.createElement("scenic-zha-scene-tile");
-          tile._sceneKey = scene.key;
-          tile.setConfig(config);
-          if (this.hass) tile.hass = this.hass;
-          return tile;
-        });
-        if (this._sceneTiles.length !== scenesGrid.children.length || this._sceneTiles.some((el, i) => el !== scenesGrid.children[i])) {
-          scenesGrid.replaceChildren(...this._sceneTiles);
-        }
-      }
-      scenesGrid.setAttribute("aria-disabled", String(unavailable));
+      const lpClasses = ["lp", shownOn ? "on" : "", unavailable ? "unavailable" : ""].filter(Boolean).join(" ");
+      const lpStyles = {
+        "--light-rgb": rgb.join(", "),
+        "--bulb-ink": inkFor(rgb)
+      };
+      return b2`
+      <div class=${lpClasses} style=${o5(lpStyles)}>
+        <div class="lp-head">
+          <button
+            type="button"
+            class="badge light lp-ic"
+            ?disabled=${unavailable}
+            aria-pressed=${String(shownOn)}
+            aria-label=${`Toggle ${label}`}
+            @click=${this._onHeaderToggle}
+          >
+            <ha-icon icon=${headIcon}></ha-icon>
+          </button>
+          <div class="lp-titles">
+            <div class="lp-name">${label}</div>
+            <div class="lp-sub">${subtitle}</div>
+          </div>
+          <button
+            type="button"
+            class="lp-act"
+            title="Entity settings"
+            aria-label="Entity settings"
+            @click=${this._onSettingsClick}
+          >
+            <ha-icon icon="mdi:cog"></ha-icon>
+          </button>
+          <button
+            type="button"
+            class="lp-act"
+            title="Close"
+            aria-label="Close"
+            @click=${this._onCloseClick}
+          >
+            <ha-icon icon="mdi:close"></ha-icon>
+          </button>
+        </div>
+
+        <div class="lp-offline" ?hidden=${!unavailable}>
+          <ha-icon icon="mdi:alert-circle-outline"></ha-icon>
+          <span class="lp-offline-msg">
+            ${unresponsive ? "Light isn't responding to commands" : "Light is offline or unavailable"}
+          </span>
+          <button
+            type="button"
+            class="lp-retry"
+            ?disabled=${this._pinging}
+            @click=${() => void this._pingLamp()}
+          >
+            ${this._pinging ? "Checking…" : "Retry"}
+          </button>
+        </div>
+
+        <div class="lp-bar" ?hidden=${!caps.dimmable}>
+          <input
+            type="range"
+            class="lp-bri"
+            min="1"
+            max="100"
+            step="1"
+            ?disabled=${unavailable}
+            aria-label=${`Brightness of ${label}`}
+            .value=${this._briCtl.dragging ? A : l3(String(shownPct || 1))}
+            style=${`--pct: ${shownPct}%`}
+            @input=${this._onBriInput}
+            @change=${this._onBriChange}
+          />
+          <span class="lp-pct">${unavailable ? "—" : shownOn ? `${shownPct}%` : "Off"}</span>
+        </div>
+
+        <div
+          class="lp-tabs"
+          role="tablist"
+          ?hidden=${availableTabs.length < 2}
+          @keydown=${this._onTabKeyDown}
+        >
+          ${TAB_DEFS.map(([id, tabLabel, icon]) => {
+        const has = availableTabs.includes(id);
+        return b2`
+              <button
+                type="button"
+                class="lp-tab"
+                role="tab"
+                ?hidden=${!has}
+                aria-selected=${String(id === activeTab)}
+                @click=${() => this._selectTab(id)}
+              >
+                <ha-icon icon=${icon}></ha-icon>
+                <span>${tabLabel}</span>
+              </button>
+            `;
+      })}
+        </div>
+
+        ${renderColorPanel({
+        hidden: activeTab !== "color",
+        inert: unavailable,
+        unavailable,
+        thumbLeftPct: wheelCoords.xPct,
+        thumbTopPct: wheelCoords.yPct,
+        thumbRgb: wheelThumbRgb,
+        onWheelPointerDown: this._onWheelPointerDown,
+        onWheelPointerMove: this._onWheelPointerMove,
+        onWheelPointerUp: this._onWheelPointerEnd,
+        onWheelPointerCancel: this._onWheelPointerEnd,
+        onSwatchClick: this._onSwatchClick
+      })}
+
+        ${renderTempPanel({
+        hidden: activeTab !== "temp",
+        inert: unavailable,
+        unavailable,
+        ctMin: caps.ctMin,
+        ctMax: caps.ctMax,
+        kelvin,
+        ctGrad,
+        thumbLeftPct: ctXPct,
+        thumbTopPct: ctYPct,
+        thumbRgb: ctThumbRgb,
+        shownOn,
+        chips: ctChips,
+        onDiscPointerDown: this._onDiscPointerDown,
+        onDiscPointerMove: this._onDiscPointerMove,
+        onDiscPointerUp: this._onDiscPointerEnd,
+        onDiscPointerCancel: this._onDiscPointerEnd,
+        onDiscKeyDown: this._onDiscKeyDown,
+        onChipClick: this._onCtChipClick
+      })}
+
+        ${renderEffectsPanel({
+        hidden: activeTab !== "effects",
+        inert: unavailable,
+        unavailable,
+        effectButtons,
+        chosenBase,
+        activeBase,
+        presets: fxPresets,
+        draft: this._fxDraft,
+        hasColor: Boolean(caps.hasColor),
+        spdStep: fxSpdStep,
+        onSelectEffect: this._onSelectEffect,
+        onImgLoad: this._onEffectImgLoad,
+        onImgError: this._onEffectImgError,
+        onSelectPreset: this._onSelectPreset,
+        onSpeedInput: this._onEffectSpeedInput,
+        onSpeedChange: this._onEffectSpeedChange,
+        onStopEffect: this._onStopEffect
+      })}
+
+        ${renderScenesPanel({
+        hidden: activeTab !== "scenes",
+        inert: unavailable,
+        unavailable,
+        tiles: this._sceneTiles
+      })}
+      </div>
+    `;
     }
   };
 
-  // frontend/src/routines.js
+  // frontend/src/routines-logic.ts
   function entityDomain(entityId) {
     if (typeof entityId !== "string") return "";
     const dot = entityId.indexOf(".");
@@ -5938,7 +7621,15 @@
     away: "mdi:shield-home-outline"
   };
   var WEEKDAY_ORDER = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-  var WEEKDAY_LABELS = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
+  var WEEKDAY_LABELS = {
+    mon: "Mon",
+    tue: "Tue",
+    wed: "Wed",
+    thu: "Thu",
+    fri: "Fri",
+    sat: "Sat",
+    sun: "Sun"
+  };
   var _clockFmtCache = /* @__PURE__ */ new Map();
   function automationIcon(entityId, state, summary = null) {
     const custom = state?.attributes?.icon;
@@ -5956,18 +7647,24 @@
     return entityDomain(entityId) === "script" ? "mdi:script-text-outline" : "mdi:robot-outline";
   }
   function mergeAutomationOrder(current, subset, baseline = []) {
-    const cleaned = [...new Set((Array.isArray(subset) ? subset : []).filter((id) => typeof id === "string" && id))];
+    const cleaned = [...new Set((Array.isArray(subset) ? subset : []).filter((id) => typeof id === "string" && Boolean(id)))];
     if (!cleaned.length) return [];
-    const seeded = [.../* @__PURE__ */ new Set([...Array.isArray(current) ? current : [], ...Array.isArray(baseline) ? baseline : [], ...cleaned])];
+    const seeded = [
+      .../* @__PURE__ */ new Set([
+        ...Array.isArray(current) ? current : [],
+        ...Array.isArray(baseline) ? baseline : [],
+        ...cleaned
+      ])
+    ];
     const subsetSet = new Set(cleaned);
     let idx = 0;
     return seeded.map((id) => subsetSet.has(id) ? cleaned[idx++] : id);
   }
   function formatClockTime(hhmm, hass = null) {
-    const m = typeof hhmm === "string" ? hhmm.match(/^(\d{2}):(\d{2})$/) : null;
-    if (!m) return "";
-    const hour = Number(m[1]);
-    const minute = Number(m[2]);
+    const m3 = typeof hhmm === "string" ? hhmm.match(/^(\d{2}):(\d{2})$/) : null;
+    if (!m3) return "";
+    const hour = Number(m3[1]);
+    const minute = Number(m3[2]);
     if (hour > 23 || minute > 59) return "";
     const lang = hass?.locale?.language || void 0;
     const tf = hass?.locale?.time_format || "";
@@ -5976,14 +7673,18 @@
     try {
       let fmt = _clockFmtCache.get(cacheKey);
       if (!fmt) {
-        const opts = { hour: hour12 === false ? "2-digit" : "numeric", minute: "2-digit", timeZone: "UTC" };
+        const opts = {
+          hour: hour12 === false ? "2-digit" : "numeric",
+          minute: "2-digit",
+          timeZone: "UTC"
+        };
         if (hour12 !== void 0) opts.hour12 = hour12;
         fmt = new Intl.DateTimeFormat(lang, opts);
         _clockFmtCache.set(cacheKey, fmt);
       }
       return fmt.format(new Date(Date.UTC(2026, 0, 1, hour, minute, 0)));
     } catch {
-      return `${m[1]}:${m[2]}`;
+      return `${m3[1]}:${m3[2]}`;
     }
   }
   function formatSolarOffset(event, offsetSec) {
@@ -5992,27 +7693,27 @@
     if (!totalMin) return base;
     const sign = totalMin < 0 ? "−" : "+";
     const abs = Math.abs(totalMin);
-    const h = Math.floor(abs / 60);
-    const m = abs % 60;
-    const dur = h && m ? `${h}h ${m}m` : h ? `${h}h` : `${m}m`;
+    const h3 = Math.floor(abs / 60);
+    const m3 = abs % 60;
+    const dur = h3 && m3 ? `${h3}h ${m3}m` : h3 ? `${h3}h` : `${m3}m`;
     return `${base} ${sign}${dur}`;
   }
   function formatWeekdays(days) {
-    const set = new Set((Array.isArray(days) ? days : []).filter((d) => WEEKDAY_LABELS[d]));
-    const idxs = WEEKDAY_ORDER.map((d, i) => set.has(d) ? i : -1).filter((i) => i >= 0);
+    const set = new Set((Array.isArray(days) ? days : []).filter((d3) => Boolean(WEEKDAY_LABELS[d3])));
+    const idxs = WEEKDAY_ORDER.map((d3, i7) => set.has(d3) ? i7 : -1).filter((i7) => i7 >= 0);
     if (!idxs.length) return "No days";
     if (idxs.length === 7) return "Every day";
-    if (idxs.length === 5 && idxs.every((i, n) => i === n)) return "Weekdays";
+    if (idxs.length === 5 && idxs.every((i7, n5) => i7 === n5)) return "Weekdays";
     if (idxs.length === 2 && idxs[0] === 5 && idxs[1] === 6) return "Weekends";
     if (idxs.length >= 3) {
       const missing = [];
-      for (let i = 0; i < 7; i++) if (!set.has(WEEKDAY_ORDER[i])) missing.push(i);
+      for (let i7 = 0; i7 < 7; i7++) if (!set.has(WEEKDAY_ORDER[i7])) missing.push(i7);
       let gapStart = -1;
       let contiguous = true;
-      for (let k = 0; k < missing.length; k++) {
-        if ((missing[(k + 1) % missing.length] - missing[k] + 7) % 7 !== 1) {
+      for (let k2 = 0; k2 < missing.length; k2++) {
+        if ((missing[(k2 + 1) % missing.length] - missing[k2] + 7) % 7 !== 1) {
           if (gapStart !== -1) contiguous = false;
-          gapStart = k;
+          gapStart = k2;
         }
       }
       if (missing.length === 1 || contiguous) {
@@ -6023,96 +7724,36 @@
       }
     }
     const parts = [];
-    for (let i = 0; i < idxs.length; ) {
-      let j = i;
-      while (j + 1 < idxs.length && idxs[j + 1] === idxs[j] + 1) j++;
-      if (j - i >= 2) {
-        parts.push(`${WEEKDAY_LABELS[WEEKDAY_ORDER[idxs[i]]]}–${WEEKDAY_LABELS[WEEKDAY_ORDER[idxs[j]]]}`);
+    for (let i7 = 0; i7 < idxs.length; ) {
+      let j2 = i7;
+      while (j2 + 1 < idxs.length && idxs[j2 + 1] === idxs[j2] + 1) j2++;
+      if (j2 - i7 >= 2) {
+        parts.push(`${WEEKDAY_LABELS[WEEKDAY_ORDER[idxs[i7]]]}–${WEEKDAY_LABELS[WEEKDAY_ORDER[idxs[j2]]]}`);
       } else {
-        for (let k = i; k <= j; k++) parts.push(WEEKDAY_LABELS[WEEKDAY_ORDER[idxs[k]]]);
+        for (let k2 = i7; k2 <= j2; k2++) parts.push(WEEKDAY_LABELS[WEEKDAY_ORDER[idxs[k2]]]);
       }
-      i = j + 1;
+      i7 = j2 + 1;
     }
     return parts.join(", ");
   }
   function summaryHelperIds(summary) {
     if (!summary || typeof summary !== "object") return [];
     const ids = [];
-    for (const key of ["time", "offset_sec", "stop_time", "auto_off", "auto_off_minutes"]) {
-      if (summary[key]?.helper) ids.push(summary[key].helper);
+    if ("time" in summary && summary.time?.helper) ids.push(summary.time.helper);
+    if ("offset_sec" in summary && typeof summary.offset_sec === "object" && summary.offset_sec?.helper) {
+      ids.push(summary.offset_sec.helper);
     }
-    if (Array.isArray(summary.triggers)) {
+    if ("stop_time" in summary && summary.stop_time?.helper) ids.push(summary.stop_time.helper);
+    if ("auto_off" in summary && summary.auto_off?.helper) ids.push(summary.auto_off.helper);
+    if ("auto_off_minutes" in summary && summary.auto_off_minutes?.helper) {
+      ids.push(summary.auto_off_minutes.helper);
+    }
+    if ("triggers" in summary && Array.isArray(summary.triggers)) {
       for (const trig of summary.triggers) {
-        if (trig?.helper) ids.push(trig.helper);
+        if (trig.kind === "time" && trig.helper) ids.push(trig.helper);
       }
     }
     return [...new Set(ids)];
-  }
-  function _resolveSummaryTime(spec, states) {
-    if (!spec) return "";
-    if (spec.helper) {
-      const live = extractTimeHHMM(states[spec.helper]?.state);
-      if (live) return live;
-    }
-    return spec.value || "";
-  }
-  function _resolveSummaryBool(spec, states) {
-    if (spec?.helper) {
-      const st = states[spec.helper]?.state;
-      if (st === "on") return true;
-      if (st === "off") return false;
-    }
-    return Boolean(spec?.value);
-  }
-  function _resolveSummarySunsetOffset(spec, states) {
-    if (spec?.helper) {
-      const num = parseNumState(states[spec.helper]);
-      if (num != null) return -Math.max(0, num) * 60;
-    }
-    return Number(spec?.value) || 0;
-  }
-  function formatRoutineSummary(item, { hass = null, zoneId = null } = {}) {
-    const s = item?.summary;
-    if (!s || typeof s !== "object") return "";
-    const states = hass?.states ?? {};
-    const zid = zoneId == null ? null : String(zoneId);
-    if (s.kind === "wake_up") {
-      const t = formatClockTime(_resolveSummaryTime(s.time, states), hass);
-      return t ? `${t} · ${formatWeekdays(s.weekdays)}` : formatWeekdays(s.weekdays);
-    }
-    if (s.kind === "bedtime") {
-      const t = formatClockTime(_resolveSummaryTime(s.time, states), hass);
-      return [t, formatWeekdays(s.weekdays)].filter(Boolean).join(" · ");
-    }
-    if (s.kind === "nightlight") {
-      const sceneLabel = s.scene?.label ? zid != null && s.scene.by_zone?.[zid] || s.scene.label : "Nightlight";
-      const autoOff = _resolveSummaryBool(s.auto_off, states);
-      if (!autoOff) return sceneLabel;
-      const liveMins = s.auto_off_minutes?.helper ? parseNumState(states[s.auto_off_minutes.helper]) : null;
-      const mins = Math.max(0, Math.round(liveMins != null ? liveMins : Number(s.auto_off_minutes?.value) || 0));
-      return mins > 0 ? `${sceneLabel} · ${mins} min` : sceneLabel;
-    }
-    if (s.kind === "evening_lights") {
-      return `${formatSolarOffset("sunset", _resolveSummarySunsetOffset(s.offset_sec, states))} · Every day`;
-    }
-    if (s.kind === "coming_home") {
-      return `After ${formatSolarOffset("sunset", _resolveSummarySunsetOffset(s.offset_sec, states)).toLowerCase()}`;
-    }
-    if (s.kind === "leaving_home") {
-      return s.target_label ? `Turn off ${s.target_label}` : "Turn off lights";
-    }
-    if (s.kind === "away") {
-      const start = formatSolarOffset("sunset", s.offset_sec);
-      const stop = formatClockTime(_resolveSummaryTime(s.stop_time, states), hass);
-      return stop ? `${start}–${stop}` : start;
-    }
-    if (s.kind === "schedule") {
-      const parts = (Array.isArray(s.triggers) ? s.triggers : []).map((trig) => trig.kind === "sun" ? formatSolarOffset(trig.event, trig.offset_sec) : formatClockTime(_resolveSummaryTime(trig, states), hass)).filter(Boolean);
-      if (!parts.length) return "";
-      const dayLabel = Array.isArray(s.weekdays) ? formatWeekdays(s.weekdays) : s.workday === "on" ? "Workdays" : s.workday === "off" ? "Days off" : "Every day";
-      return `${parts.join(", ")} · ${dayLabel}`;
-    }
-    return "";
   }
   function extractTimeHHMM(raw) {
     if (typeof raw !== "string") return "";
@@ -6125,8 +7766,8 @@
     return match ? match[1] : "";
   }
   function todayYYYYMMDD() {
-    const d = /* @__PURE__ */ new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const d3 = /* @__PURE__ */ new Date();
+    return `${d3.getFullYear()}-${String(d3.getMonth() + 1).padStart(2, "0")}-${String(d3.getDate()).padStart(2, "0")}`;
   }
   function formatLastTriggered(raw) {
     const dt = new Date(raw || NaN);
@@ -6139,6 +7780,82 @@
     if (diffMs >= 0 && diffMs < 864e5) return `${hh}:${mm}`;
     const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     return `${months[dt.getMonth()]} ${dt.getDate()}`;
+  }
+  function parseNumState(st) {
+    const raw = st?.state;
+    const ok = raw != null && raw !== "" && raw !== "unknown" && raw !== "unavailable" && Number.isFinite(Number(raw));
+    return ok ? Number(raw) : null;
+  }
+  function resolveSummaryTime(spec, states) {
+    if (!spec) return "";
+    if (spec.helper) {
+      const live = extractTimeHHMM(states[spec.helper]?.state);
+      if (live) return live;
+    }
+    return spec.value || "";
+  }
+  function resolveSummaryBool(spec, states) {
+    if (spec?.helper) {
+      const st = states[spec.helper]?.state;
+      if (st === "on") return true;
+      if (st === "off") return false;
+    }
+    return Boolean(spec?.value);
+  }
+  function resolveSummarySunsetOffset(spec, states) {
+    if (spec?.helper) {
+      const num = parseNumState(states[spec.helper]);
+      if (num != null) return -Math.max(0, num) * 60;
+    }
+    return Number(spec?.value) || 0;
+  }
+  function formatRoutineSummary(item, {
+    hass = null,
+    zoneId = null
+  } = {}) {
+    const s4 = item?.summary;
+    if (!s4 || typeof s4 !== "object") return "";
+    const states = hass?.states ?? {};
+    const zid = zoneId == null ? null : String(zoneId);
+    if (s4.kind === "wake_up") {
+      const t5 = formatClockTime(resolveSummaryTime(s4.time, states), hass);
+      return t5 ? `${t5} · ${formatWeekdays(s4.weekdays)}` : formatWeekdays(s4.weekdays);
+    }
+    if (s4.kind === "bedtime") {
+      const t5 = formatClockTime(resolveSummaryTime(s4.time, states), hass);
+      return [t5, formatWeekdays(s4.weekdays)].filter(Boolean).join(" · ");
+    }
+    if (s4.kind === "nightlight") {
+      const sceneLabel = s4.scene?.label ? zid != null && s4.scene.by_zone?.[zid] || s4.scene.label : "Nightlight";
+      const autoOff = resolveSummaryBool(s4.auto_off, states);
+      if (!autoOff) return sceneLabel;
+      const liveMins = s4.auto_off_minutes?.helper ? parseNumState(states[s4.auto_off_minutes.helper]) : null;
+      const mins = Math.max(0, Math.round(liveMins != null ? liveMins : Number(s4.auto_off_minutes?.value) || 0));
+      return mins > 0 ? `${sceneLabel} · ${mins} min` : sceneLabel;
+    }
+    if (s4.kind === "evening_lights") {
+      return `${formatSolarOffset("sunset", resolveSummarySunsetOffset(s4.offset_sec, states))} · Every day`;
+    }
+    if (s4.kind === "coming_home") {
+      return `After ${formatSolarOffset("sunset", resolveSummarySunsetOffset(s4.offset_sec, states)).toLowerCase()}`;
+    }
+    if (s4.kind === "leaving_home") {
+      return s4.target_label ? `Turn off ${s4.target_label}` : "Turn off lights";
+    }
+    if (s4.kind === "away") {
+      const start = formatSolarOffset("sunset", s4.offset_sec);
+      const stop = formatClockTime(resolveSummaryTime(s4.stop_time, states), hass);
+      return stop ? `${start}–${stop}` : start;
+    }
+    if (s4.kind === "schedule") {
+      const parts = (Array.isArray(s4.triggers) ? s4.triggers : []).map(
+        (trig) => trig.kind === "sun" ? formatSolarOffset(trig.event, trig.offset_sec) : formatClockTime(resolveSummaryTime(trig, states), hass)
+      ).filter(Boolean);
+      if (!parts.length) return "";
+      const dayLabel = Array.isArray(s4.weekdays) ? formatWeekdays(s4.weekdays) : s4.workday === "on" ? "Workdays" : s4.workday === "off" ? "Days off" : "Every day";
+      return `${parts.join(", ")} · ${dayLabel}`;
+    }
+    return "";
   }
   function controlWidgetKind(entityId, state) {
     if (!state) return "missing";
@@ -6167,54 +7884,62 @@
     if (domain === "input_boolean") return "toggle";
     return "missing";
   }
-  function parseNumState(st) {
-    const raw = st?.state;
-    const ok = raw != null && raw !== "" && raw !== "unknown" && raw !== "unavailable" && Number.isFinite(Number(raw));
-    return ok ? Number(raw) : null;
-  }
   function roomAutomationsFor(zoneId) {
     const zid = String(zoneId);
     const all = Array.isArray(shared.data?.room_automations) ? shared.data.room_automations : [];
-    const matched = all.filter((a) => (a.zone_ids ?? []).map(String).includes(zid));
-    return applyEntityOrder(matched, shared.data?.automation_order, (a) => a.entity_id);
+    const matched = all.filter((a3) => (a3.zone_ids ?? []).map(String).includes(zid));
+    return applyEntityOrder(matched, shared.data?.automation_order, (a3) => a3.entity_id);
   }
   var routinePending = /* @__PURE__ */ new Map();
   function routineOn(entityId, state) {
-    if (isStateUnavailable(state)) return false;
+    if (!state || isStateUnavailable(state)) return false;
     const actual = state.state === "on";
     const pending = routinePending.get(entityId);
     if (!pending) return actual;
     if (pending.value !== actual) return pending.value;
-    clearTimeout(pending.timer);
+    if (pending.timer !== null) clearTimeout(pending.timer);
     routinePending.delete(entityId);
     return actual;
   }
   function toggleRoutine(hass, entityId, next = null) {
     const state = hass?.states?.[entityId];
-    if (isStateUnavailable(state)) return false;
+    if (!hass || isStateUnavailable(state)) return false;
     const on = routineOn(entityId, state);
     const want = typeof next === "boolean" ? next : !on;
     const entry = { value: want, timer: null };
     const settle = () => {
       if (routinePending.get(entityId) !== entry) return;
-      clearTimeout(entry.timer);
+      if (entry.timer !== null) clearTimeout(entry.timer);
       routinePending.delete(entityId);
       notifySharedCards();
     };
-    clearTimeout(routinePending.get(entityId)?.timer);
+    const prevTimer = routinePending.get(entityId)?.timer;
+    if (prevTimer != null) clearTimeout(prevTimer);
     entry.timer = setTimeout(settle, PENDING_MS);
     routinePending.set(entityId, entry);
     notifySharedCards();
-    catchToast(hass.callService("automation", want ? "turn_on" : "turn_off", {}, { entity_id: entityId }), settle);
+    catchToast(
+      hass.callService("automation", want ? "turn_on" : "turn_off", {}, { entity_id: entityId }),
+      settle
+    );
     return true;
   }
   function runRoutine(hass, entityId) {
     if (!hass || !entityId) return;
     catchToast(hass.callService("script", "turn_on", {}, { entity_id: entityId }));
   }
-  function makeRoutineControl({ id, isScript, getHass, title = isScript ? "Run" : void 0 }) {
+  function makeRoutineControl({
+    id,
+    isScript,
+    getHass,
+    title = isScript ? "Run" : void 0
+  }) {
     if (isScript) {
-      const btn = mk("button", { type: "button", className: "run-btn", title }, haIcon("mdi:play"));
+      const btn = mk(
+        "button",
+        { type: "button", className: "run-btn", ...title !== void 0 ? { title } : {} },
+        haIcon("mdi:play")
+      );
       btn.addEventListener("click", (ev) => {
         ev.stopPropagation();
         if (!btn.disabled) runRoutine(getHass(), id);
@@ -6231,144 +7956,195 @@
     });
     return sw;
   }
+
+  // frontend/src/routines.ts
   var ScenicZhaRoutine = class extends ScenicZhaCard {
+    static styles = [
+      TACTILE_CSS,
+      ICON_BADGE_CSS,
+      RUN_BTN_CSS,
+      HA_SW_CSS,
+      i`
+      :host { display: block; padding: 0 var(--scenic-zha-pad, 16px) 32px; }
+      :host([sheet]) { padding: 4px 20px calc(24px + var(--safe-area-inset-bottom, 0px)); }
+      [hidden] { display: none !important; }
+      .top { display: flex; align-items: center; gap: 12px; height: 56px; }
+      .ib { flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; cursor: pointer;
+            display: grid; place-items: center; color: var(--primary-text-color); --mdc-icon-size: 24px;
+            -webkit-tap-highlight-color: transparent; transition: background-color 150ms; }
+      .ib:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
+      .ib:active { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12); }
+      .pen { margin-right: -10px; color: var(--secondary-text-color); }
+      :host([sheet]) .pen { margin-right: -4px; }
+      .close { margin-right: -10px; }
+      .name { flex: 1; min-width: 0; font-size: 22px; font-weight: 500; line-height: 28px; letter-spacing: -0.01em; color: var(--primary-text-color);
+              white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .summary { margin-top: 2px; font-size: 13px; color: var(--secondary-text-color);
+                 white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .rows { margin-top: 16px; border-radius: var(--ha-card-border-radius, 12px); border: 1px solid var(--divider-color);
+              background: var(--ha-card-background, var(--card-background-color, #fff)); }
+      .row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 16px; font-size: 14px;
+             color: var(--primary-text-color); }
+      .row + .row { border-top: 1px solid var(--divider-color); }
+      .row.missing, .row.unavailable { opacity: 0.6; }
+      .lb { flex: 0 1 45%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .val { margin-left: auto; color: var(--secondary-text-color); }
+      .ctrl-widget { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+      .ctrl-time, .ctrl-date, .ctrl-number, .ctrl-select {
+        font: inherit; font-size: 14px; color: var(--primary-text-color); min-height: 40px;
+        background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.05);
+        border: 1px solid var(--divider-color); border-radius: 10px; padding: 6px 12px; max-width: 100%; box-sizing: border-box;
+      }
+      /* A phone zooms the page into a field with smaller text: 16 px keeps it still. */
+      @media (pointer: coarse) { .ctrl-time, .ctrl-date, .ctrl-number, .ctrl-select { font-size: 16px; } }
+      .ctrl-time:focus, .ctrl-date:focus, .ctrl-number:focus, .ctrl-select:focus {
+        outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color);
+      }
+      .ctrl-number { width: 76px; text-align: right; font-variant-numeric: tabular-nums; }
+      .ctrl-select { min-width: 110px; max-width: 180px; cursor: pointer; }
+      .ctrl-select option { background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color); }
+      .ctrl-range { flex: 1; min-width: 72px; height: 40px; margin: 0; accent-color: var(--primary-color); cursor: pointer; }
+      input.ctrl-toggle { width: 20px; height: 20px; margin: 0; accent-color: var(--primary-color); cursor: pointer; }
+      .ctrl-val, .ctrl-unit { font-size: 12px; color: var(--secondary-text-color); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
+      .ctrl-missing { font-size: 12px; color: var(--secondary-text-color); font-style: italic; }
+    `
+    ];
+    _nodes;
+    _el;
+    constructor() {
+      super();
+      this._nodes = /* @__PURE__ */ new Map();
+      this._el = null;
+    }
+    get _routineConfig() {
+      return this._config;
+    }
     _validate(config) {
-      if (!config?.entity_id) throw new Error("entity_id is required");
+      if (!config?.entity_id || typeof config.entity_id !== "string") {
+        throw new Error("entity_id is required");
+      }
     }
     getCardSize() {
       return 3;
     }
-    set hass(hass) {
-      const first = !this._hass;
-      this._hass = hass;
-      if (!this._config) return;
-      if (first && this.isConnected) watchShared(hass, this);
-      const ids = this._watchIds = this._watchIds || this._watching();
-      if (statesChanged(this, hass, ids)) this._update();
+    _onHass(hass, prev) {
+      if (!prev && hass && this._config && this.isConnected) {
+        watchShared(hass, this);
+      }
     }
     connectedCallback() {
+      super.connectedCallback();
       if (this._hass && this._config) watchShared(this._hass, this);
     }
     disconnectedCallback() {
+      super.disconnectedCallback();
       openRoutineSheets.delete(this);
       unwatchShared(this);
-      for (const node of this._nodes?.values() ?? []) this._cleanupControlNode(node);
+      for (const node of this._nodes.values()) this._cleanupControlNode(node);
     }
     _item() {
-      const id = this._config.entity_id;
-      return (Array.isArray(shared.data?.room_automations) ? shared.data.room_automations : []).find((a) => a.entity_id === id);
+      const id = this._routineConfig?.entity_id;
+      if (!id) return void 0;
+      return (Array.isArray(shared.data?.room_automations) ? shared.data.room_automations : []).find(
+        (a3) => a3.entity_id === id
+      );
     }
     // Rows below the name: the helpers found in the automation or script.
     _rowIds() {
       return [...new Set(this._item()?.helpers ?? [])];
     }
     _watching() {
-      return [.../* @__PURE__ */ new Set([this._config.entity_id, ...this._rowIds(), ...summaryHelperIds(this._item()?.summary)])];
+      const id = this._routineConfig?.entity_id;
+      return [.../* @__PURE__ */ new Set([...id ? [id] : [], ...this._rowIds(), ...summaryHelperIds(this._item()?.summary)])];
     }
     _sharedChanged() {
-      if (this._config?.sheet && shared.data && !this._item()) {
+      if (this._routineConfig?.sheet && shared.data && !this._item()) {
         this.dispatchEvent(new CustomEvent("scenic-zha-close", { bubbles: true, composed: true }));
         return;
       }
       this._watchIds = null;
       this._seen = null;
-      this._update();
+      this.requestUpdate();
     }
-    _render() {
-      const id = this._config.entity_id;
-      const isScript = entityDomain(id) === "script";
-      const inSheet = Boolean(this._config?.sheet);
-      this.toggleAttribute("sheet", inSheet);
-      for (const node of this._nodes?.values() ?? []) this._cleanupControlNode(node);
-      this._nodes = /* @__PURE__ */ new Map();
-      this._root.innerHTML = `
-      <style>
-        ${TACTILE_CSS}
-        ${ICON_BADGE_CSS}
-        ${RUN_BTN_CSS}
-        ${HA_SW_CSS}
-        :host { display: block; padding: 0 var(--scenic-zha-pad, 16px) 32px; }
-        :host([sheet]) { padding: 4px 20px calc(24px + var(--safe-area-inset-bottom, 0px)); }
-        [hidden] { display: none !important; }
-        .top { display: flex; align-items: center; gap: 12px; height: 56px; }
-        .ib { flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; cursor: pointer;
-              display: grid; place-items: center; color: var(--primary-text-color); --mdc-icon-size: 24px;
-              -webkit-tap-highlight-color: transparent; transition: background-color 150ms; }
-        .ib:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.06); }
-        .ib:active { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.12); }
-        .pen { margin-right: -10px; color: var(--secondary-text-color); }
-        :host([sheet]) .pen { margin-right: -4px; }
-        .close { margin-right: -10px; }
-        .name { flex: 1; min-width: 0; font-size: 22px; font-weight: 500; line-height: 28px; letter-spacing: -0.01em; color: var(--primary-text-color);
-                white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .summary { margin-top: 2px; font-size: 13px; color: var(--secondary-text-color);
-                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .rows { margin-top: 16px; border-radius: var(--ha-card-border-radius, 12px); border: 1px solid var(--divider-color);
-                background: var(--ha-card-background, var(--card-background-color, #fff)); }
-        .row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 16px; font-size: 14px;
-               color: var(--primary-text-color); }
-        .row + .row { border-top: 1px solid var(--divider-color); }
-        .row.missing, .row.unavailable { opacity: 0.6; }
-        .lb { flex: 0 1 45%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .val { margin-left: auto; color: var(--secondary-text-color); }
-        .ctrl-widget { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-        .ctrl-time, .ctrl-date, .ctrl-number, .ctrl-select {
-          font: inherit; font-size: 14px; color: var(--primary-text-color); min-height: 40px;
-          background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.05);
-          border: 1px solid var(--divider-color); border-radius: 10px; padding: 6px 12px; max-width: 100%; box-sizing: border-box;
-        }
-        /* A phone zooms the page into a field with smaller text: 16 px keeps it still. */
-        @media (pointer: coarse) { .ctrl-time, .ctrl-date, .ctrl-number, .ctrl-select { font-size: 16px; } }
-        .ctrl-time:focus, .ctrl-date:focus, .ctrl-number:focus, .ctrl-select:focus {
-          outline: none; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color);
-        }
-        .ctrl-number { width: 76px; text-align: right; font-variant-numeric: tabular-nums; }
-        .ctrl-select { min-width: 110px; max-width: 180px; cursor: pointer; }
-        .ctrl-select option { background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color); }
-        .ctrl-range { flex: 1; min-width: 72px; height: 40px; margin: 0; accent-color: var(--primary-color); cursor: pointer; }
-        input.ctrl-toggle { width: 20px; height: 20px; margin: 0; accent-color: var(--primary-color); cursor: pointer; }
-        .ctrl-val, .ctrl-unit { font-size: 12px; color: var(--secondary-text-color); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
-        .ctrl-missing { font-size: 12px; color: var(--secondary-text-color); font-style: italic; }
-      </style>
+    _onCloseClick = () => {
+      this.dispatchEvent(new CustomEvent("scenic-zha-close", { bubbles: true, composed: true }));
+    };
+    _onPenClick = () => {
+      const id = this._routineConfig?.entity_id;
+      const configId = this._item()?.config_id;
+      if (!id || !configId) return;
+      if (this._routineConfig?.sheet) {
+        this.dispatchEvent(new CustomEvent("scenic-zha-close", { bubbles: true, composed: true }));
+      }
+      openHaEditor(entityDomain(id), configId);
+    };
+    render() {
+      const inSheet = Boolean(this._routineConfig?.sheet);
+      return b2`
       <div class="top">
         <span class="badge auto-ic"><ha-icon></ha-icon></span>
         <div class="name"></div>
-        <button type="button" class="ib pen" title="Edit in Home Assistant" aria-label="Edit in Home Assistant"><ha-icon icon="mdi:pencil"></ha-icon></button>
-        ${inSheet ? `<button type="button" class="ib close" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}
+        <button
+          type="button"
+          class="ib pen"
+          title="Edit in Home Assistant"
+          aria-label="Edit in Home Assistant"
+          @click=${this._onPenClick}
+        >
+          <ha-icon icon="mdi:pencil"></ha-icon>
+        </button>
+        ${inSheet ? b2`<button type="button" class="ib close" aria-label="Close" @click=${this._onCloseClick}>
+              <ha-icon icon="mdi:close"></ha-icon>
+            </button>` : A}
       </div>
       <div class="summary" hidden></div>
       <div class="rows">
         <div class="row last"><span class="lb">Last ran</span><span class="val"></span></div>
-      </div>`;
-      const $ = (sel) => this._root.querySelector(sel);
-      const pen = $(".pen");
+      </div>
+    `;
+    }
+    firstUpdated() {
+      this._rebuildChrome();
+    }
+    updated(changed) {
+      if (changed.has("_config")) {
+        if (this._hass && this._config && this.isConnected) {
+          watchShared(this._hass, this);
+        }
+        if (this._el) {
+          this._rebuildChrome();
+        }
+      }
+      this._update();
+    }
+    _rebuildChrome() {
+      const cfg = this._routineConfig;
+      if (!cfg) return;
+      const id = cfg.entity_id;
+      const isScript = entityDomain(id) === "script";
+      const inSheet = Boolean(cfg.sheet);
+      this.toggleAttribute("sheet", inSheet);
+      for (const node of this._nodes.values()) this._cleanupControlNode(node);
+      this._nodes.clear();
+      this._el?.ctrl.remove();
+      const root = this.renderRoot;
+      const $2 = (sel) => root.querySelector(sel);
+      const pen = $2(".pen");
+      const badge = $2(".badge");
+      const icon = $2(".badge ha-icon");
+      const name = $2(".name");
+      const summary = $2(".summary");
+      const rows = $2(".rows");
+      const last = $2(".last");
+      if (!pen || !badge || !icon || !name || !rows || !last) return;
       const ctrl = makeRoutineControl({ id, isScript, getHass: () => this._hass });
       pen.before(ctrl);
-      this._el = {
-        badge: $(".badge"),
-        icon: $(".badge ha-icon"),
-        name: $(".name"),
-        summary: $(".summary"),
-        ctrl,
-        pen,
-        rows: $(".rows"),
-        last: $(".last")
-      };
-      $(".close")?.addEventListener("click", () => {
-        this.dispatchEvent(new CustomEvent("scenic-zha-close", { bubbles: true, composed: true }));
-      });
-      this._el.pen.addEventListener("click", () => {
-        const configId = this._item()?.config_id;
-        if (!configId) return;
-        if (inSheet) {
-          this.dispatchEvent(new CustomEvent("scenic-zha-close", { bubbles: true, composed: true }));
-        }
-        openHaEditor(entityDomain(id), configId);
-      });
+      this._el = { badge, icon, name, summary, ctrl, pen, rows, last };
     }
     _update() {
-      if (!this._el) return;
-      const id = this._config.entity_id;
+      const cfg = this._routineConfig;
+      if (!this._el || !cfg) return;
+      const id = cfg.entity_id;
       const st = this._hass?.states?.[id];
       const item = this._item();
       const admin = Boolean(this._hass?.user?.is_admin);
@@ -6378,7 +8154,7 @@
       const on = routineOn(id, st);
       icon.setAttribute("icon", automationIcon(id, st, item?.summary));
       name.textContent = label;
-      const summaryText = formatRoutineSummary(item, { hass: this._hass, zoneId: this._config?.zone_id });
+      const summaryText = formatRoutineSummary(item, { hass: this._hass, zoneId: cfg.zone_id });
       if (summary) {
         summary.textContent = summaryText;
         summary.hidden = !summaryText;
@@ -6393,7 +8169,8 @@
         ctrl.setAttribute("aria-label", `Toggle ${label}`);
       }
       pen.hidden = !(admin && item?.config_id);
-      last.querySelector(".val").textContent = formatLastTriggered(st?.attributes?.last_triggered);
+      const lastVal = last.querySelector(".val");
+      if (lastVal) lastVal.textContent = formatLastTriggered(st?.attributes?.last_triggered);
       const rowIds = this._rowIds();
       for (const [ctrlId, node] of this._nodes) {
         if (!rowIds.includes(ctrlId)) {
@@ -6403,14 +8180,19 @@
       }
       for (const ctrlId of rowIds) {
         let node = this._nodes.get(ctrlId);
-        if (!node) this._nodes.set(ctrlId, node = this._createControlRow(ctrlId));
+        if (!node) {
+          node = this._createControlRow(ctrlId);
+          this._nodes.set(ctrlId, node);
+        }
         this._updateControlRow(node, ctrlId);
       }
       const want = [
         ...rowIds.map((ctrlId) => this._nodes.get(ctrlId).row),
         last
       ];
-      if (rows.children.length !== want.length || want.some((el, i) => rows.children[i] !== el)) rows.replaceChildren(...want);
+      if (rows.children.length !== want.length || want.some((el, i7) => rows.children[i7] !== el)) {
+        rows.replaceChildren(...want);
+      }
     }
     _createControlRow(ctrlId) {
       const label = mk("span", { className: "lb" });
@@ -6432,7 +8214,8 @@
       };
     }
     _isFocused(el) {
-      return Boolean(el && (document.activeElement === el || this._root?.activeElement === el));
+      const root = this.shadowRoot;
+      return Boolean(el && (document.activeElement === el || root?.activeElement === el));
     }
     _clearControlPending(node) {
       if (!node) return;
@@ -6482,20 +8265,26 @@
       if (kind === "time" || kind === "datetime_time") {
         const input = mk("input", { type: "time", className: "ctrl-time" });
         input.addEventListener("change", () => {
-          if (!this._hass) return;
+          const hass = this._hass;
+          if (!hass) return;
           const val = String(input.value || "").trim();
           if (!/^\d{2}:\d{2}/.test(val)) return resync();
           const hhmm = val.slice(0, 5);
           const timeStr = `${hhmm}:00`;
           send(hhmm, () => {
             if (domain === "time") {
-              return this._hass.callService("time", "set_value", { time: timeStr }, { entity_id: ctrlId });
+              return hass.callService("time", "set_value", { time: timeStr }, { entity_id: ctrlId });
             }
             if (kind === "datetime_time") {
-              const datePrefix = extractDateYYYYMMDD(this._hass.states?.[ctrlId]?.state) || todayYYYYMMDD();
-              return this._hass.callService("input_datetime", "set_datetime", { datetime: `${datePrefix} ${timeStr}` }, { entity_id: ctrlId });
+              const datePrefix = extractDateYYYYMMDD(hass.states?.[ctrlId]?.state) || todayYYYYMMDD();
+              return hass.callService(
+                "input_datetime",
+                "set_datetime",
+                { datetime: `${datePrefix} ${timeStr}` },
+                { entity_id: ctrlId }
+              );
             }
-            return this._hass.callService("input_datetime", "set_datetime", { time: timeStr }, { entity_id: ctrlId });
+            return hass.callService("input_datetime", "set_datetime", { time: timeStr }, { entity_id: ctrlId });
           });
         });
         input.addEventListener("blur", blurSync);
@@ -6506,9 +8295,13 @@
       if (kind === "date") {
         const input = mk("input", { type: "date", className: "ctrl-date" });
         input.addEventListener("change", () => {
-          if (!this._hass) return;
+          const hass = this._hass;
+          if (!hass) return;
           if (!input.value) return resync();
-          send(input.value, () => this._hass.callService("input_datetime", "set_datetime", { date: input.value }, { entity_id: ctrlId }));
+          send(
+            input.value,
+            () => hass.callService("input_datetime", "set_datetime", { date: input.value }, { entity_id: ctrlId })
+          );
         });
         input.addEventListener("blur", blurSync);
         node.input = input;
@@ -6518,8 +8311,12 @@
       if (kind === "toggle") {
         const input = makeHaSwitch("ctrl-toggle");
         input.addEventListener("change", () => {
-          if (!this._hass) return;
-          send(input.checked, () => this._hass.callService(domain, input.checked ? "turn_on" : "turn_off", {}, { entity_id: ctrlId }));
+          const hass = this._hass;
+          if (!hass) return;
+          send(
+            input.checked,
+            () => hass.callService(domain, input.checked ? "turn_on" : "turn_off", {}, { entity_id: ctrlId })
+          );
         });
         node.input = input;
         node.widget.appendChild(input);
@@ -6555,10 +8352,11 @@
         input.addEventListener("change", () => {
           clearDragTimer();
           node.dragging = false;
-          if (!this._hass) return;
+          const hass = this._hass;
+          if (!hass) return;
           const num = Number(input.value);
           if (!Number.isFinite(num)) return resync();
-          send(num, () => this._hass.callService(domain, "set_value", { value: num }, { entity_id: ctrlId }));
+          send(num, () => hass.callService(domain, "set_value", { value: num }, { entity_id: ctrlId }));
         });
         input.addEventListener("blur", () => {
           clearDragTimer();
@@ -6574,17 +8372,18 @@
         const input = mk("input", { type: "number", className: "ctrl-number" });
         const unitEl = mk("span", { className: "ctrl-unit" });
         input.addEventListener("change", () => {
-          if (!this._hass) return;
+          const hass = this._hass;
+          if (!hass) return;
           const raw = String(input.value ?? "").trim();
           if (!raw) return resync();
           const num = Number(raw);
-          const attrs = this._hass.states?.[ctrlId]?.attributes || {};
+          const attrs = hass.states?.[ctrlId]?.attributes || {};
           const min = attrs.min != null ? Number(attrs.min) : null;
           const max = attrs.max != null ? Number(attrs.max) : null;
           if (!Number.isFinite(num) || min != null && Number.isFinite(min) && num < min || max != null && Number.isFinite(max) && num > max) {
             return resync();
           }
-          send(num, () => this._hass.callService(domain, "set_value", { value: num }, { entity_id: ctrlId }));
+          send(num, () => hass.callService(domain, "set_value", { value: num }, { entity_id: ctrlId }));
         });
         input.addEventListener("blur", blurSync);
         node.input = input;
@@ -6595,9 +8394,11 @@
       if (kind === "select") {
         const select = mk("select", { className: "ctrl-select" });
         select.addEventListener("change", () => {
-          if (!this._hass) return;
-          send(select.value, () => this._hass.callService(domain, "select_option", { option: select.value }, { entity_id: ctrlId }));
+          const hass = this._hass;
+          if (!hass) return;
+          send(select.value, () => hass.callService(domain, "select_option", { option: select.value }, { entity_id: ctrlId }));
         });
+        select.addEventListener("blur", blurSync);
         node.input = select;
         node.widget.appendChild(select);
       }
@@ -6612,15 +8413,17 @@
         this._clearControlPending(node);
       }
       if (kind === "time" || kind === "datetime_time" || kind === "date") {
+        const inputEl = node.input;
         const realVal = kind === "date" ? extractDateYYYYMMDD(st.state) : extractTimeHHMM(st.state);
         if (!force && node.pendingVal !== null) {
           if (realVal === node.pendingVal) this._clearControlPending(node);
           else return;
         }
-        if (force || ignoreFocus || !this._isFocused(node.input)) {
-          node.input.value = realVal;
+        if (force || ignoreFocus || !this._isFocused(inputEl)) {
+          inputEl.value = realVal;
         }
       } else if (kind === "range" || kind === "box") {
+        const inputEl = node.input;
         const unit = typeof attrs.unit_of_measurement === "string" ? attrs.unit_of_measurement : "";
         const num = parseNumState(st);
         const validNum = num !== null;
@@ -6630,19 +8433,19 @@
               this._clearControlPending(node);
             } else {
               if (node.readout) {
-                const shown = node.dragging ? String(node.input.value) : String(node.pendingVal);
+                const shown = node.dragging ? String(inputEl.value) : String(node.pendingVal);
                 node.readout.textContent = unit ? `${shown} ${unit}` : shown;
               }
               return;
             }
           }
           if (force || !node.dragging) {
-            node.input.value = validNum ? String(num) : "";
+            inputEl.value = validNum ? String(num) : "";
             if (node.readout) {
               node.readout.textContent = validNum ? unit ? `${num} ${unit}` : String(num) : "—";
             }
           } else if (node.readout) {
-            node.readout.textContent = unit ? `${node.input.value} ${unit}` : String(node.input.value);
+            node.readout.textContent = unit ? `${inputEl.value} ${unit}` : String(inputEl.value);
           }
         } else {
           if (node.readout) {
@@ -6653,25 +8456,27 @@
             if (num === node.pendingVal) this._clearControlPending(node);
             else return;
           }
-          if (force || ignoreFocus || !this._isFocused(node.input)) {
-            node.input.value = validNum ? String(num) : "";
+          if (force || ignoreFocus || !this._isFocused(inputEl)) {
+            inputEl.value = validNum ? String(num) : "";
           }
         }
       } else if (kind === "toggle") {
+        const toggleEl = node.input;
         const realVal = st.state === "on";
         if (!force && node.pendingVal !== null) {
           if (realVal === node.pendingVal) this._clearControlPending(node);
           else return;
         }
-        node.input.checked = realVal;
+        toggleEl.checked = realVal;
       } else if (kind === "select") {
+        const selectEl = node.input;
         const realVal = typeof st.state === "string" ? st.state : null;
         if (!force && node.pendingVal !== null) {
           if (realVal === node.pendingVal) this._clearControlPending(node);
           else return;
         }
-        if (realVal !== null) {
-          node.input.value = realVal;
+        if (realVal !== null && (force || ignoreFocus || !this._isFocused(selectEl))) {
+          selectEl.value = realVal;
         }
       }
     }
@@ -6686,70 +8491,90 @@
       node.row.classList.toggle("unavailable", unavailable);
       const kind = controlWidgetKind(ctrlId, st);
       if (node.kind !== kind) this._buildControlWidget(node, ctrlId, kind);
-      if (kind === "missing" || !node.input) return;
+      if (!st || kind === "missing" || !node.input) return;
       node.input.disabled = unavailable;
       node.input.setAttribute("aria-label", label);
       const attrs = st.attributes || {};
       if (kind === "range" || kind === "box") {
+        const inputEl = node.input;
         const min = attrs.min != null ? attrs.min : 0;
         const max = attrs.max != null ? attrs.max : 100;
         const step = attrs.step != null ? attrs.step : 1;
-        node.input.min = String(min);
-        node.input.max = String(max);
-        node.input.step = String(step);
+        inputEl.min = String(min);
+        inputEl.max = String(max);
+        inputEl.step = String(step);
       } else if (kind === "select") {
-        const options = Array.isArray(attrs.options) ? attrs.options.map((o) => String(o)) : [];
+        const selectEl = node.input;
+        const options = Array.isArray(attrs.options) ? attrs.options.map((o6) => String(o6)) : [];
         const optionsKey = JSON.stringify(options);
         if (node.optionsKey !== optionsKey) {
           node.optionsKey = optionsKey;
-          node.input.replaceChildren(...options.map((opt) => mk("option", { value: opt, textContent: opt })));
+          selectEl.replaceChildren(...options.map((opt) => mk("option", { value: opt, textContent: opt })));
         }
       }
       this._syncControlValue(node, ctrlId);
     }
   };
 
-  // frontend/src/scene-strip.js
-  var STRIP_CSS = `
-  .strip { position: relative; display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--rows, 1), var(--rh, 120px));
-           grid-auto-columns: var(--cw, 108px); gap: 10px; overflow-x: auto; overflow-y: hidden; margin: 0 calc(-1 * var(--pad));
-           padding: 6px var(--pad) 10px; scrollbar-width: none; overscroll-behavior-x: contain; user-select: none; -webkit-user-select: none; }
-  .strip::-webkit-scrollbar { display: none; }
-  .strip.scrolls { cursor: grab; }
-  .strip > * { min-width: 0; }
-  .strip > .dragging { z-index: 5; }
-  /* Manage: small round buttons sitting on the tile, in the card's colour. */
-  .eb { position: absolute; z-index: 5; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; display: grid;
-        place-items: center; --mdc-icon-size: 16px; cursor: pointer;
-        background: var(--ha-card-background, var(--card-background-color, #fff)); color: var(--primary-text-color);
-        box-shadow: 0 0 0 1px var(--divider-color), 0 1px 2px rgba(0, 0, 0, 0.14);
-        -webkit-tap-highlight-color: transparent; transition: translate 80ms, box-shadow 120ms; }
-  .eb:active { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 1px 2px rgba(0, 0, 0, 0.2); }
-  .rm { top: 5px; right: 5px; }
-  .eb.pen { right: 5px; bottom: 5px; }
-  .eb::before { content: ""; position: absolute; inset: -8px; border-radius: 50%; }
-  .handle { position: absolute; z-index: 4; left: 7px; bottom: 7px; width: 24px; height: 24px; display: grid;
-            place-items: center; color: var(--primary-text-color); opacity: 0.55; cursor: grab; }
-  .handle svg { display: block; width: 16px; height: 16px; }
-  .strip > .dragging .handle { cursor: grabbing; }
-  .strip { -webkit-tap-highlight-color: transparent; }
-  ${SNAV_CSS}`;
+  // frontend/src/scene-strip.ts
   var SceneStrip = class {
-    constructor(holder, { zoneId, roomName = "", selectEntityId = null, roomLight = null, memberEntities = null, dynamicSwitch = null, admin = false }) {
-      Object.assign(this, { holder, zoneId: String(zoneId), roomName, selectEntityId, roomLight, memberEntities, dynamicSwitch, admin });
+    holder;
+    zoneId;
+    roomName;
+    selectEntityId;
+    roomLight;
+    memberEntities;
+    dynamicSwitch;
+    admin;
+    tiles;
+    editing;
+    grid;
+    sorter;
+    _last;
+    _width;
+    _memo;
+    _restored;
+    constructor(holder, {
+      zoneId,
+      roomName = "",
+      selectEntityId = null,
+      roomLight = null,
+      memberEntities = null,
+      dynamicSwitch = null,
+      admin = false
+    }) {
+      this.holder = holder;
+      this.zoneId = String(zoneId);
+      this.roomName = roomName;
+      this.selectEntityId = selectEntityId;
+      this.roomLight = roomLight;
+      this.memberEntities = memberEntities;
+      this.dynamicSwitch = dynamicSwitch;
+      this.admin = admin;
       this.tiles = [];
       this.editing = false;
+      this._last = null;
+      this._width = void 0;
+      this._memo = null;
+      this._restored = false;
       this.grid = mk("div", { className: "strip" });
       freeScroll(this.grid, { skip: () => this.editing });
-      this.grid.addEventListener("scroll", () => this._memo?.map.set(this._memo.key, this.grid.scrollLeft));
+      this.grid.addEventListener("scroll", () => {
+        this._memo?.map.set(this._memo.key, this.grid.scrollLeft);
+      });
       this.sorter = sortable(
         this.grid,
         () => [...this.grid.children],
         () => this.editing,
-        (order) => setScenes(this.holder._hass, this.zoneId, { order }),
-        { autoScroll: true, onDrop: () => {
-          if (this._last) this.sync(...this._last);
-        } }
+        (order) => {
+          if (this.holder._hass) setScenes(this.holder._hass, this.zoneId, { order });
+        },
+        {
+          autoScroll: true,
+          onDrop: () => {
+            if (this._last) this.sync(...this._last);
+          }
+        }
       );
     }
     // Manage: each tile gets its edit/remove controls and drag grip.
@@ -6774,7 +8599,7 @@
         control("pen", "pencil-outline", `Change ${scene.name || scene.key}`, () => {
           const hass = this.holder._hass;
           if (!hass) return;
-          openSceneEditor(hass, { zone_id: this.zoneId, name: this.roomName }, {
+          void openSceneEditor(hass, { zone_id: this.zoneId, name: this.roomName }, {
             scene,
             onSheet: (sheet) => this.holder._trackSheet?.(sheet),
             isAlive: () => Boolean(this.holder.isConnected)
@@ -6785,9 +8610,15 @@
           if (!hass) return;
           const ask = saved ? `Delete ${scene.name}?` : `Remove ${scene.name} from ${this.roomName}?`;
           if (!await confirmAction(ask, saved ? "Delete" : "Remove")) return;
-          catchToast(hass.callWS(
-            saved ? { type: `${DOMAIN}/delete_captured_scene`, zone_id: this.zoneId, scene_key: scene.key } : { type: `${DOMAIN}/set_zone_scenes`, zone_id: this.zoneId, scenes: roomSceneKeys(this.zoneId).filter((key) => key !== scene.key) }
-          ));
+          catchToast(
+            hass.callWS(
+              saved ? { type: `${DOMAIN}/delete_captured_scene`, zone_id: this.zoneId, scene_key: scene.key } : {
+                type: `${DOMAIN}/set_zone_scenes`,
+                zone_id: this.zoneId,
+                scenes: roomSceneKeys(this.zoneId).filter((key) => key !== scene.key)
+              }
+            )
+          );
         }),
         makeGripHandle()
       ];
@@ -6800,9 +8631,9 @@
       if (!Array.isArray(zoneScenes)) return;
       this._last = [zoneScenes, layout];
       if (this.sorter.isDragging()) return;
-      const incoming = new Set(zoneScenes.map((s) => s.key));
-      for (const tile of this.tiles.filter((t) => !incoming.has(t.id))) this.holder._forget(tile.card);
-      const known = new Map(this.tiles.map((t) => [t.id, t]));
+      const incoming = new Set(zoneScenes.map((s4) => s4.key));
+      for (const tile of this.tiles.filter((t5) => !incoming.has(t5.id))) this.holder._forget(tile.card);
+      const known = new Map(this.tiles.map((t5) => [t5.id, t5]));
       this.tiles = zoneScenes.map((scene) => {
         const config = {
           type: "custom:scenic-zha-scene-tile",
@@ -6828,8 +8659,11 @@
         }
         return tile;
       });
-      const { order } = sceneOrder(this.tiles.map((t) => t.id), layout);
-      const cards = new Map(this.tiles.map((t) => [t.id, t.card]));
+      const { order } = sceneOrder(
+        this.tiles.map((t5) => t5.id),
+        layout
+      );
+      const cards = new Map(this.tiles.map((t5) => [t5.id, t5.card]));
       for (const tile of this.tiles) {
         const { card } = tile;
         const wasEditing = card.hasAttribute("editing");
@@ -6838,30 +8672,30 @@
         if (this.editing) {
           if (!tile.controls) tile.controls = this._controls(card.scene);
           const ctrls = tile.controls;
-          if (card.children.length !== ctrls.length || ctrls.some((el, i) => card.children[i] !== el)) {
+          if (card.children.length !== ctrls.length || ctrls.some((el, i7) => card.children[i7] !== el)) {
             card.replaceChildren(...ctrls);
           }
         } else if (card.children.length) {
           card.replaceChildren();
         }
       }
-      const shown = order.map((id) => cards.get(id));
-      if (shown.length !== this.count || shown.some((el, i) => el !== this.grid.children[i])) {
+      const shown = order.map((id) => cards.get(id)).filter((el) => Boolean(el));
+      if (shown.length !== this.count || shown.some((el, i7) => el !== this.grid.children[i7])) {
         this.grid.replaceChildren(...shown);
       }
       this.size();
     }
     // Tile size from the width the strip shows; rows capped at 2 (Hue-style).
     size(width = this._width) {
-      if (!(width > 0)) return;
+      if (!(width !== void 0 && width > 0)) return;
       this._width = width;
-      const n = this.count;
-      const rows = stripRows(n);
+      const n5 = this.count;
+      const rows = stripRows(n5);
       const { cw, rh } = stripSizes(width);
-      this.grid.style.setProperty("--rows", rows);
+      this.grid.style.setProperty("--rows", String(rows));
       this.grid.style.setProperty("--cw", `${cw}px`);
       this.grid.style.setProperty("--rh", `${rh}px`);
-      this.grid.classList.toggle("scrolls", Math.ceil(n / rows) > 3);
+      this.grid.classList.toggle("scrolls", Math.ceil(n5 / rows) > 3);
       if (this._memo && !this._restored) this._restore();
       this.grid._syncScrollNav?.();
     }
@@ -6874,49 +8708,45 @@
     }
     _restore() {
       const { grid } = this;
-      if (!grid.isConnected) return;
+      if (!grid.isConnected || !this._memo) return;
       const { map, key } = this._memo;
       this._restored = true;
       if (map.has(key)) {
-        grid.scrollLeft = map.get(key);
+        grid.scrollLeft = map.get(key) ?? 0;
         return;
       }
       const run = [...grid.children].find((card) => card._marked?.());
-      if (run && run.offsetLeft + run.offsetWidth > grid.clientWidth) grid.scrollLeft = run.offsetLeft - grid.firstElementChild.offsetLeft;
+      const first = grid.firstElementChild;
+      if (run && first && run.offsetLeft + run.offsetWidth > grid.clientWidth) {
+        grid.scrollLeft = run.offsetLeft - first.offsetLeft;
+      }
       map.set(key, grid.scrollLeft);
       grid._syncScrollNav?.();
     }
   };
 
-  // frontend/src/room.js
+  // frontend/src/room.ts
   function watchRoomEntities(host, hass, getIds, ready) {
+    const areas = hass?.areas ?? null;
     if (!hass || !ready) {
-      host._roomsAreasRef = hass?.areas ?? null;
+      host._roomsAreasRef = areas;
       return;
     }
-    const areasChanged = hass.areas !== host._roomsAreasRef;
-    host._roomsAreasRef = hass.areas;
+    const areasChanged = areas !== host._roomsAreasRef;
+    host._roomsAreasRef = areas;
     const ids = host._roomsWatchIds = host._roomsWatchIds || getIds();
     host._roomsStateTracker = host._roomsStateTracker || { _seen: null };
     if (areasChanged || statesChanged(host._roomsStateTracker, hass, ids)) checkRooms(hass);
   }
-  var EDIT_ROW_CSS = `
-  .tl.edit { box-sizing: border-box; min-width: 0; border-radius: 16px; background: var(--tt-card);
-             box-shadow: var(--tt-ring, var(--tt-rim)), var(--tt-raise);
-             display: flex; align-items: center; gap: 10px; height: 56px; min-height: 56px; padding: 0 14px;
-             cursor: default; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
-  .tl.edit .room-ic { flex: none; --mdc-icon-size: 22px; width: 22px; height: 22px;
-                      display: flex; align-items: center; justify-content: center; }
-  .tl.edit .name { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; line-height: 19px;
-                   color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .tl.dragging { position: relative; z-index: 2; cursor: grabbing; translate: 0 -2px;
-                 box-shadow: var(--tt-rim), 0 10px 24px -6px rgba(0, 0, 0, 0.35); }
-  .handle { margin: 0 -10px 0 auto; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0;
-            border-radius: 50%; background: none; color: var(--secondary-text-color); --mdc-icon-size: 22px;
-            cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent; }
-  .handle svg { display: block; width: 20px; height: 20px; }
-  .tl.dragging .handle { cursor: grabbing; }`;
-  function makeEditRow({ id, icon, name, badgeClass = "badge", handleTitle = "Drag to reorder", withHandle = true, focusable = true }) {
+  function makeEditRow({
+    id,
+    icon,
+    name,
+    badgeClass = "badge",
+    handleTitle = "Drag to reorder",
+    withHandle = true,
+    focusable = true
+  }) {
     const ic = haIcon(icon);
     ic.classList.add("room-ic");
     const row = mk(
@@ -6931,32 +8761,174 @@
     return row;
   }
   var ScenicZhaRoom = class extends ScenicZhaCard {
+    static styles = [
+      TACTILE_CSS,
+      ICON_BADGE_CSS,
+      RUN_BTN_CSS,
+      HA_SW_CSS,
+      FOCUS_CSS,
+      STRIP_CSS,
+      TILE_CSS,
+      i`
+      :host { display: block; --pad: var(--scenic-zha-pad, 16px); }
+      .body { padding: 0 var(--pad) 32px; }
+      [hidden] { display: none !important; }
+      .head { display: flex; align-items: center; gap: 6px; margin: 20px 0 6px; min-height: 28px; }
+      .head h2 { flex: 1; margin: 0; font-size: 12px; font-weight: 600; line-height: 18px; letter-spacing: 0.08em;
+                 text-transform: uppercase; color: var(--secondary-text-color); }
+      .slot { display: inline-flex; align-items: center; gap: 8px; }
+    `,
+      HEAD_PEN_CSS,
+      i`
+      .scene-actions { display: flex; align-items: center; gap: 8px; margin-top: 2px; padding-left: 4px; }
+      .sc-gal, .sc-add { border: 0; cursor: pointer; background: var(--tt-card); color: var(--primary-text-color);
+                         box-shadow: var(--tt-rim), var(--tt-raise); -webkit-tap-highlight-color: transparent;
+                         transition: translate 80ms, box-shadow 120ms, background-color 150ms; }
+      .sc-gal:hover, .sc-add:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, var(--divider-color)), var(--tt-raise); }
+      .sc-gal:active, .sc-add:active { translate: 0 1px; box-shadow: var(--tt-rim), var(--tt-sink); }
+      .sc-gal:focus { outline: none; }
+      .sc-gal:focus-visible, .sc-add:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+      .sc-add:focus { outline: none; }
+      .sc-gal { height: 36px; border-radius: 999px; padding: 0 14px 0 6px; display: inline-flex; align-items: center; gap: 8px;
+                font: inherit; font-size: 13px; font-weight: 600; }
+      .sc-gal .trio { display: inline-flex; align-items: center; }
+      .sc-gal .disc { position: relative; width: 22px; height: 22px; border-radius: 50%; overflow: hidden; flex: none;
+                      box-shadow: 0 0 0 1.5px var(--tt-card), 0 1px 3px rgba(0, 0, 0, 0.22); }
+      .sc-gal .disc + .disc { margin-left: -6px; }
+      .sc-add { position: relative; width: 36px; height: 36px; padding: 0; border-radius: 50%; display: grid; place-items: center;
+                --mdc-icon-size: 20px; }
+      .sc-add::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+      /* A switch or remote: matches a scene card's centered medallion and 2-line label. */
+      .sw { position: relative; box-sizing: border-box; height: 100%; border-radius: 16px; border: 0; cursor: pointer;
+            padding: 12px 8px 10px; container-type: inline-size;
+            display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px;
+            text-align: center; background: var(--tt-card); box-shadow: var(--tt-rim), var(--tt-raise);
+            color: var(--primary-text-color); font: inherit;
+            user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+            transition: translate 120ms, scale 120ms, box-shadow 160ms; }
+      .sw:focus { outline: none; }
+      .sw:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+      .sw:not([editing]):active { translate: 0 2px; scale: 0.985;
+           box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08), var(--tt-sink); }
+      .sw .si { position: relative; width: 56px; height: 56px; border-radius: 50%; flex: none;
+                display: grid; place-items: center; --mdc-icon-size: 26px;
+                background: color-mix(in srgb, var(--primary-text-color) 7%, var(--tt-card));
+                color: color-mix(in srgb, var(--primary-text-color) 82%, transparent);
+                box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16), inset 0 0 0 1px color-mix(in srgb, var(--primary-text-color) 12%, transparent); }
+      .sw .swn { width: 100%; font-size: 13px; font-weight: 500; line-height: 16px;
+                 display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+                 overflow-wrap: break-word; color: var(--primary-text-color); }
+      @container (max-width: 108px) {
+        .sw .si { width: 50px; height: 50px; }
+        .sw .swn { font-size: 12px; line-height: 15px; }
+      }
+      @media (prefers-reduced-motion: reduce) { .sw { transition: none !important; } }
+      .sw[editing] { cursor: grab; gap: 6px; padding-top: 10px; box-shadow: var(--tt-rim), var(--tt-raise);
+                     -webkit-touch-callout: none; }
+      .sw[editing] .swn { display: block; white-space: nowrap; text-overflow: ellipsis; }
+      .sw.dragging { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
+      /* Full-width room automations rows; .handle is strictly scoped to .auto-list so .sw remote handles stay intact. */
+      .auto-list { display: grid; grid-template-columns: 1fr; gap: 8px; }
+      .auto-list .tl { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 8px 14px; }
+      .auto-list .tl.on { background: color-mix(in srgb, var(--primary-color) 9%, var(--tt-card)); }
+      .auto-list .tl.on .sub { color: color-mix(in srgb, var(--primary-color) 60%, var(--primary-text-color)); }
+      .auto-list .tl:not(.on) .sub { opacity: 0.78; }
+      .auto-list .tl.unavailable :is(.run-btn, .ha-sw) { pointer-events: none; }
+      .auto-list .tl.edit { padding: 0 14px; }
+    `,
+      AUTO_EDIT_ROW_CSS
+    ];
+    _roomsAreasRef;
+    _roomsWatchIds;
+    _roomsStateTracker;
+    _body;
+    _ro;
+    _width;
+    _token;
+    _zone;
+    _display;
+    _children;
+    _strips;
+    _rows;
+    _scroll;
+    _scenes;
+    _acc;
+    _autos;
+    _penBtn;
+    _sceneActions;
+    _managing;
+    _ownedSheets;
+    constructor() {
+      super();
+      this._roomsAreasRef = null;
+      this._roomsWatchIds = null;
+      this._roomsStateTracker = null;
+      this._body = null;
+      this._ro = null;
+      this._width = 0;
+      this._token = null;
+      this._zone = null;
+      this._display = { name: "", icon: "mdi:lightbulb-group" };
+      this._children = [];
+      this._strips = [];
+      this._rows = [];
+      this._scroll = /* @__PURE__ */ new Map();
+      this._scenes = null;
+      this._acc = null;
+      this._autos = null;
+      this._penBtn = null;
+      this._sceneActions = null;
+      this._managing = false;
+      this._ownedSheets = /* @__PURE__ */ new Set();
+    }
+    get _roomConfig() {
+      return this._config;
+    }
     _validate(config) {
-      if (config?.zone_id == null || config.zone_id === "") throw new Error("zone_id is required");
+      const cfg = config;
+      if (cfg?.zone_id == null || cfg.zone_id === "") throw new Error("zone_id is required");
+    }
+    setConfig(config) {
+      super.setConfig(config);
+      if (this._body) {
+        this._resetState();
+        this._body.replaceChildren();
+        if (this._hass) this._start();
+      }
     }
     getCardSize() {
       return 8;
     }
-    set hass(hass) {
-      const first = !this._hass;
-      this._hass = hass;
+    _onHass(hass, prev) {
       if (hass) setRoomsHass(hass);
-      if (first && this._config) this._start();
-      for (const child of this._children || []) child.hass = hass;
-      for (const picker of openPickers) picker.setHass(hass);
-      for (const routine of openRoutineSheets) routine.hass = hass;
+      if (!prev && hass && this._config && this._body) this._start();
+      for (const child of this._children) child.hass = hass;
+      if (hass) {
+        for (const picker of openPickers) picker.setHass(hass);
+        for (const routine of openRoutineSheets) routine.hass = hass;
+      }
       this._syncAutomations();
       this._maybeCheckRooms(hass);
     }
     _maybeCheckRooms(hass) {
-      watchRoomEntities(this, hass, () => {
-        const z = this._zone;
-        return [...new Set([
-          z.light_entity_id,
-          ...(z.lamps ?? []).map((l) => l.entity_id),
-          ...(z.plugs ?? []).map((p) => p.entity_id)
-        ].filter(Boolean))];
-      }, Boolean(this._zone));
+      watchRoomEntities(
+        this,
+        hass,
+        () => {
+          const z2 = this._zone;
+          if (!z2) return [];
+          return [
+            ...new Set(
+              [
+                z2.light_entity_id,
+                ...(z2.lamps ?? []).map((l4) => l4.entity_id),
+                ...(z2.plugs ?? []).map((p4) => p4.entity_id)
+              ].filter(Boolean)
+            )
+          ];
+        },
+        Boolean(this._zone)
+      );
     }
     _resetRoomWatch() {
       this._roomsWatchIds = null;
@@ -6964,7 +8936,7 @@
       this._roomsAreasRef = this._hass?.areas ?? null;
     }
     _trackSheet(sheet) {
-      if (!sheet) return sheet;
+      if (!sheet) return null;
       if (!this.isConnected) {
         sheet.close?.();
         return null;
@@ -6981,7 +8953,8 @@
       }
     };
     connectedCallback() {
-      this._ro?.observe(this._body);
+      super.connectedCallback();
+      if (this._body) this._ro?.observe(this._body);
       window.addEventListener("keydown", this._manageEsc);
       if (this._hass && this._config) watchShared(this._hass, this);
     }
@@ -6990,7 +8963,23 @@
       this._acc?.sorter?.destroy?.();
       this._autos?.sorter?.destroy?.();
     }
+    _resetState() {
+      this._destroyBuilt();
+      this._children = [];
+      this._strips = [];
+      this._rows = [];
+      this._zone = null;
+      this._scenes = null;
+      this._acc = null;
+      this._autos = null;
+      this._penBtn = null;
+      this._sceneActions = null;
+      this._managing = false;
+      this._ownedSheets = /* @__PURE__ */ new Set();
+      this._resetRoomWatch();
+    }
     disconnectedCallback() {
+      super.disconnectedCallback();
       window.removeEventListener("keydown", this._manageEsc);
       unwatchShared(this);
       this._ro?.disconnect();
@@ -6999,133 +8988,60 @@
       this._ownedSheets?.clear();
       for (const sheet of sheets) sheet.close?.();
     }
-    _start() {
-      if (this.isConnected !== false) watchShared(this._hass, this);
-      this._load();
+    shouldUpdate() {
+      return !this.hasUpdated;
     }
-    async _load() {
-      const token = this._token = {};
-      const setup = lastSetup || await loadSetup(this._hass).catch(() => null);
-      const zone = token === this._token && findZone(setup, this._config);
-      if (!zone) return;
-      this._zone = zone;
-      this._resetRoomWatch();
-      this._display = zoneDisplay(zone, areaCounts(setup.zones));
-      this._show();
+    render() {
+      return b2`<div class="body"></div>`;
     }
-    _render() {
-      this._destroyBuilt();
-      this._children = [];
-      this._strips = [];
-      this._rows = [];
-      this._zone = null;
-      this._acc = null;
-      this._autos = null;
-      this._managing = false;
-      this._ownedSheets = /* @__PURE__ */ new Set();
-      this._resetRoomWatch();
-      this._scroll = this._scroll || /* @__PURE__ */ new Map();
-      this._root.innerHTML = `
-      <style>
-        ${TACTILE_CSS}
-        ${ICON_BADGE_CSS}
-        ${RUN_BTN_CSS}
-        ${HA_SW_CSS}
-        ${FOCUS_CSS}
-        ${STRIP_CSS}
-        ${TILE_CSS}
-        :host { display: block; --pad: var(--scenic-zha-pad, 16px); }
-        .body { padding: 0 var(--pad) 32px; }
-        [hidden] { display: none !important; }
-        .head { display: flex; align-items: center; gap: 6px; margin: 20px 0 6px; min-height: 28px; }
-        .head h2 { flex: 1; margin: 0; font-size: 12px; font-weight: 600; line-height: 18px; letter-spacing: 0.08em;
-                   text-transform: uppercase; color: var(--secondary-text-color); }
-        .slot { display: inline-flex; align-items: center; gap: 8px; }
-        ${HEAD_PEN_CSS}
-        .scene-actions { display: flex; align-items: center; gap: 8px; margin-top: 2px; padding-left: 4px; }
-        .sc-gal, .sc-add { border: 0; cursor: pointer; background: var(--tt-card); color: var(--primary-text-color);
-                           box-shadow: var(--tt-rim), var(--tt-raise); -webkit-tap-highlight-color: transparent;
-                           transition: translate 80ms, box-shadow 120ms, background-color 150ms; }
-        .sc-gal:hover, .sc-add:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, var(--divider-color)), var(--tt-raise); }
-        .sc-gal:active, .sc-add:active { translate: 0 1px; box-shadow: var(--tt-rim), var(--tt-sink); }
-        .sc-gal:focus { outline: none; }
-        .sc-gal:focus-visible, .sc-add:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-        .sc-add:focus { outline: none; }
-        .sc-gal { height: 36px; border-radius: 999px; padding: 0 14px 0 6px; display: inline-flex; align-items: center; gap: 8px;
-                  font: inherit; font-size: 13px; font-weight: 600; }
-        .sc-gal .trio { display: inline-flex; align-items: center; }
-        .sc-gal .disc { position: relative; width: 22px; height: 22px; border-radius: 50%; overflow: hidden; flex: none;
-                        box-shadow: 0 0 0 1.5px var(--tt-card), 0 1px 3px rgba(0, 0, 0, 0.22); }
-        .sc-gal .disc + .disc { margin-left: -6px; }
-        .sc-add { position: relative; width: 36px; height: 36px; padding: 0; border-radius: 50%; display: grid; place-items: center;
-                  --mdc-icon-size: 20px; }
-        .sc-add::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
-        /* A switch or remote: matches a scene card's centered medallion and 2-line label. */
-        .sw { position: relative; box-sizing: border-box; height: 100%; border-radius: 16px; border: 0; cursor: pointer;
-              padding: 12px 8px 10px; container-type: inline-size;
-              display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px;
-              text-align: center; background: var(--tt-card); box-shadow: var(--tt-rim), var(--tt-raise);
-              color: var(--primary-text-color); font: inherit;
-              user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
-              transition: translate 120ms, scale 120ms, box-shadow 160ms; }
-        .sw:focus { outline: none; }
-        .sw:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-        .sw:not([editing]):active { translate: 0 2px; scale: 0.985;
-             box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08), var(--tt-sink); }
-        .sw .si { position: relative; width: 56px; height: 56px; border-radius: 50%; flex: none;
-                  display: grid; place-items: center; --mdc-icon-size: 26px;
-                  background: color-mix(in srgb, var(--primary-text-color) 7%, var(--tt-card));
-                  color: color-mix(in srgb, var(--primary-text-color) 82%, transparent);
-                  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16), inset 0 0 0 1px color-mix(in srgb, var(--primary-text-color) 12%, transparent); }
-        .sw .swn { width: 100%; font-size: 13px; font-weight: 500; line-height: 16px;
-                   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
-                   overflow-wrap: break-word; color: var(--primary-text-color); }
-        @container (max-width: 108px) {
-          .sw .si { width: 50px; height: 50px; }
-          .sw .swn { font-size: 12px; line-height: 15px; }
-        }
-        @media (prefers-reduced-motion: reduce) { .sw { transition: none !important; } }
-        .sw[editing] { cursor: grab; gap: 6px; padding-top: 10px; box-shadow: var(--tt-rim), var(--tt-raise);
-                       -webkit-touch-callout: none; }
-        .sw[editing] .swn { display: block; white-space: nowrap; text-overflow: ellipsis; }
-        .sw.dragging { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
-        /* Full-width room automations rows; .handle is strictly scoped to .auto-list so .sw remote handles stay intact. */
-        .auto-list { display: grid; grid-template-columns: 1fr; gap: 8px; }
-        .auto-list .tl { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 8px 14px; }
-        .auto-list .tl.on { background: color-mix(in srgb, var(--primary-color) 9%, var(--tt-card)); }
-        .auto-list .tl.on .sub { color: color-mix(in srgb, var(--primary-color) 60%, var(--primary-text-color)); }
-        .auto-list .tl:not(.on) .sub { opacity: 0.78; }
-        .auto-list .tl.unavailable :is(.run-btn, .ha-sw) { pointer-events: none; }
-        .auto-list .tl.edit { padding: 0 14px; }
-        ${EDIT_ROW_CSS.replace(/^\s*\.handle\b/gm, "          .auto-list .handle").replace(/^\s*\.tl\.dragging\b/gm, "          .auto-list .tl.dragging")}
-        .auto-list .handle { position: static; z-index: auto; left: auto; bottom: auto; opacity: 1; }
-      </style>
-      <div class="body"></div>`;
-      this._body = this._root.querySelector(".body");
+    firstUpdated(_changed) {
+      this._body = this.renderRoot.querySelector(".body");
+      if (!this._body) return;
       this._body.addEventListener("scenic-zha-open-light", (ev) => {
         ev.stopPropagation();
+        const detail = ev.detail;
         const lamps = Array.isArray(this._zone?.lamps) ? this._zone.lamps : [];
-        const lamp = lamps.find((l) => l.entity_id === ev.detail.entity_id);
-        if (lamp && this._hass) this._trackSheet(openLightPicker(this._hass, this._zone, lamp, { host: this })?.sheet);
+        const lamp = lamps.find((l4) => l4.entity_id === detail?.entity_id);
+        if (lamp && this._hass) {
+          this._trackSheet(openLightPicker(this._hass, this._zone, lamp, { host: this })?.sheet ?? null);
+        }
       });
       this._ro?.disconnect();
       this._ro = new ResizeObserver(() => {
+        if (!this._body) return;
         const pad = parseFloat(getComputedStyle(this._body).paddingLeft) || 0;
         this._width = this._body.clientWidth - pad;
         this._size();
       });
       if (this.isConnected) this._ro.observe(this._body);
-      if (this._hass) this._start();
+      if (this._hass && this._config) this._start();
+    }
+    _start() {
+      if (!this._hass) return;
+      if (this.isConnected !== false) watchShared(this._hass, this);
+      void this._load();
+    }
+    async _load() {
+      if (!this._hass || !this._roomConfig) return;
+      const token = this._token = {};
+      const setup = lastSetup || await loadSetup(this._hass).catch(() => null);
+      const zone = token === this._token && setup ? findZone(setup, this._roomConfig) : null;
+      if (!zone || !setup) return;
+      this._zone = zone;
+      this._resetRoomWatch();
+      this._display = zoneDisplay(zone, areaCounts(setup.zones));
+      this._show();
     }
     _card(config) {
-      const card = document.createElement(config.type.replace(/^custom:/, ""));
+      const tag = String(config.type ?? "").replace(/^custom:/, "");
+      const card = document.createElement(tag);
       card.setConfig(config);
       if (this._hass) card.hass = this._hass;
       this._children.push(card);
       return card;
     }
     _forget(card) {
-      this._children = this._children.filter((c) => c !== card);
+      this._children = this._children.filter((c4) => c4 !== card);
     }
     _section(title, content) {
       const slot = mk("span", { className: "slot" });
@@ -7149,6 +9065,8 @@
     }
     _show() {
       const zone = this._zone;
+      const cfg = this._roomConfig;
+      if (!zone || !cfg || !this._body) return;
       const lamps = Array.isArray(zone.lamps) ? zone.lamps : [];
       const zid = String(zone.zone_id);
       this._destroyBuilt();
@@ -7165,7 +9083,7 @@
         roomName: this._display.name,
         selectEntityId: zone.select_entity_id,
         roomLight: zone.light_entity_id,
-        memberEntities: lamps.map((l) => l.entity_id).filter(Boolean),
+        memberEntities: lamps.map((l4) => l4.entity_id).filter(Boolean),
         dynamicSwitch: zone.dynamic_switch_entity_id || null,
         admin: Boolean(this._hass?.user?.is_admin)
       });
@@ -7181,43 +9099,51 @@
           this._setManaging(!strip.editing);
           this._syncManageBtn();
         });
-        slot.append(penBtn);
+        slot?.append(penBtn);
         const trio = makeTrioDiscs("span");
-        const onSheet = (sheet) => this._trackSheet(sheet);
+        const onSheet = (sheet) => {
+          this._trackSheet(sheet);
+        };
         const isAlive = () => Boolean(this.isConnected);
         const galBtn = mk("button", { type: "button", className: "sc-gal" }, trio, mk("span", { textContent: "Scene gallery" }));
-        galBtn.addEventListener("click", () => this._trackSheet(addSceneSheet(
-          this._hass,
-          { zone_id: zid, name: this._display.name },
-          { view: "gallery", rootView: "gallery", onSheet, isAlive }
-        )));
+        galBtn.addEventListener("click", () => {
+          if (!this._hass) return;
+          this._trackSheet(addSceneSheet(
+            this._hass,
+            { zone_id: zid, name: this._display.name },
+            { view: "gallery", rootView: "gallery", onSheet, isAlive }
+          ));
+        });
         const addBtn = mk("button", { type: "button", className: "sc-add", title: "Create or add scene" }, haIcon("mdi:plus"));
         addBtn.setAttribute("aria-label", "Create or add scene");
-        addBtn.addEventListener("click", () => this._trackSheet(addSceneSheet(
-          this._hass,
-          { zone_id: zid, name: this._display.name },
-          { view: "hub", rootView: "hub", onSheet, isAlive }
-        )));
+        addBtn.addEventListener("click", () => {
+          if (!this._hass) return;
+          this._trackSheet(addSceneSheet(
+            this._hass,
+            { zone_id: zid, name: this._display.name },
+            { view: "hub", rootView: "hub", onSheet, isAlive }
+          ));
+        });
         const actions = mk("div", { className: "scene-actions" }, galBtn, addBtn);
-        actions.hidden = Boolean(this._config?.embedded) && !this._managing;
+        actions.hidden = Boolean(cfg.embedded) && !this._managing;
         this._sceneActions = actions;
         this._scenes.append(actions);
       } else {
         this._managing = false;
       }
       this._body.append(
-        this._card({ ...zoneHead(zone, this._display, lastSetup?.zones), ...this._config.back ? { back: true } : {} }),
+        this._card({ ...zoneHead(zone, this._display, lastSetup?.zones), ...cfg.back ? { back: true } : {} }),
         this._scenes
       );
       if (lamps.length > 0) {
         const row2 = this._row();
-        for (const l of lamps) {
+        for (const l4 of lamps) {
           row2.append(this._card({
             type: "custom:scenic-zha-light-tile",
-            entity: l.entity_id,
-            ...l.name ? { name: l.name } : {},
-            has_signify: Boolean(l.signify),
-            member_meta: { [l.entity_id]: { signify: Boolean(l.signify), dimmable: l.kind !== "on_off" } }
+            entity: l4.entity_id,
+            ...l4.name ? { name: l4.name } : {},
+            has_signify: Boolean(l4.signify),
+            member_meta: { [l4.entity_id]: { signify: Boolean(l4.signify), dimmable: l4.kind !== "on_off" } }
           }));
         }
         this._body.append(this._section("Lights", row2));
@@ -7228,6 +9154,7 @@
         () => [...row.children],
         () => Boolean(this._managing),
         (order) => {
+          if (!this._hass) return;
           changeShared(this._hass, { type: "set_zone_accessory_order", zone_id: zid, order }, (data) => {
             data.zone_accessory_orders = { ...data.zone_accessory_orders || {}, [zid]: order };
           });
@@ -7246,8 +9173,9 @@
         () => [...autoList.children],
         () => Boolean(this._managing),
         (order) => {
+          if (!this._hass) return;
           changeShared(this._hass, { type: "set_automation_order", order }, (data) => {
-            const baseline = (data.room_automations ?? []).map((a) => a.entity_id);
+            const baseline = (data.room_automations ?? []).map((a3) => a3.entity_id);
             data.automation_order = mergeAutomationOrder(data.automation_order ?? [], order, baseline);
           });
         },
@@ -7273,7 +9201,7 @@
     _setManaging(on) {
       this._managing = Boolean(on);
       if (this._sceneActions) {
-        this._sceneActions.hidden = Boolean(this._config?.embedded) && !this._managing;
+        this._sceneActions.hidden = Boolean(this._roomConfig?.embedded) && !this._managing;
       }
       this._strips[0]?.setEditing(this._managing);
       if (this._acc) {
@@ -7297,27 +9225,28 @@
     _sharedChanged() {
       const zone = this._zone;
       if (!zone || !this._body) return;
-      const fresh = findZone(lastSetup, this._config);
-      if (fresh && fresh !== zone) {
+      const fresh = this._roomConfig ? findZone(lastSetup, this._roomConfig) : null;
+      if (fresh && fresh !== zone && lastSetup) {
         this._zone = fresh;
         this._resetRoomWatch();
         this._display = zoneDisplay(fresh, areaCounts(lastSetup.zones));
-        return this._show();
+        this._show();
+        return;
       }
       const zid = String(zone.zone_id);
       const zoneScenes = shared.data?.zone_scenes?.[zid] ?? zone.scenes;
       const [strip] = this._strips;
-      strip.sync(zoneScenes, shared.data?.layouts?.[zid]);
-      this._scenes.hidden = !strip.count && !strip.admin;
+      strip?.sync(zoneScenes, shared.data?.layouts?.[zid]);
+      if (this._scenes && strip) this._scenes.hidden = !strip.count && !strip.admin;
       if (this._acc) this._syncAccessories();
       if (this._autos) this._syncAutomations(true);
       for (const child of this._children) child.refreshShared?.();
     }
     _syncAccessories() {
       const zone = this._zone;
-      const zid = String(zone.zone_id);
       const acc = this._acc;
-      if (acc.sorter?.isDragging()) return;
+      if (!zone || !acc || acc.sorter?.isDragging()) return;
+      const zid = String(zone.zone_id);
       const managing = Boolean(this._managing);
       const switches = (shared.data?.switches ?? []).filter((sw) => (sw.zone_ids ?? []).map(String).includes(zid));
       const plugs = mergeZonePlugs(zone.plugs, shared.data?.labelled_plugs?.[zid]);
@@ -7375,9 +9304,9 @@
     // A read-only panel: the scenes, turn-off targets, and state sync settings for a switch.
     _openSwitch(sw) {
       const formatSyncDelay = (delay) => {
-        const d = Number(delay);
-        if (!(d > 0)) return "Immediately";
-        return `${Number.isInteger(d) ? d : Number(d.toFixed(1))} s`;
+        const d3 = Number(delay);
+        if (!(d3 > 0)) return "Immediately";
+        return `${Number.isInteger(d3) ? d3 : Number(d3.toFixed(1))} s`;
       };
       const headingStyle = "font-size: 14px; font-weight: 500; color: var(--secondary-text-color);";
       const listStyle = "list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px;";
@@ -7413,19 +9342,19 @@
             makeLabel("Last state", targetLights)
           ));
         }
-        items.forEach((item, i) => {
+        items.forEach((item, i7) => {
           const swatch = mk("span", {
             style: "width: 28px; height: 28px; border-radius: 8px; flex: none; overflow: hidden; outline: 1px solid var(--divider-color); outline-offset: -1px;"
           });
           let label = "Empty";
-          if (item?.kind === "off") {
+          if (item && "kind" in item && item.kind === "off") {
             swatch.style.cssText += " display: flex; align-items: center; justify-content: center; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08);";
             const ic = haIcon("mdi:power");
             ic.style.cssText = "color: var(--secondary-text-color); --mdc-icon-size: 16px;";
             swatch.append(ic);
             label = item.name;
           } else {
-            const full = item && shared.data?.zone_scenes?.[item.zone_id]?.find((s) => s.key === item.key);
+            const full = item && item.zone_id ? shared.data?.zone_scenes?.[item.zone_id]?.find((s4) => s4.key === item.key) : void 0;
             const wash = full ? sceneLook(sceneColours(full), { raw: full.kind === "effect" })["--wash"] : "none";
             swatch.style.background = `${wash}, var(--card-background-color)`;
             const swImgUrl = full ? sceneImageUrl(full) : null;
@@ -7440,13 +9369,13 @@
               img.addEventListener("error", () => img.remove());
               swatch.append(img);
             }
-            if (item?.off) label = `${item.name} · Off ${item.off}`;
+            if (item && "off" in item && item.off) label = `${item.name} · Off ${item.off}`;
             else label = item?.name || "Empty";
           }
           listEl.append(mk(
             "li",
             { style: "display: flex; align-items: center; gap: 12px; font-size: 14px;" },
-            ...detached ? [] : [mk("span", { textContent: String(i + 1), style: "width: 20px; color: var(--secondary-text-color);" })],
+            ...detached ? [] : [mk("span", { textContent: String(i7 + 1), style: "width: 20px; color: var(--secondary-text-color);" })],
             swatch,
             makeLabel(label, detached ? targetLights : "")
           ));
@@ -7476,7 +9405,8 @@
             mk("span", { textContent: sub, style: subStyle })
           );
           const rowChildren = [swatch, textCol];
-          if (this._hass?.user?.is_admin && !isSyncOnly && item.config_id) {
+          const itemConfigId = item.config_id;
+          if (this._hass?.user?.is_admin && !isSyncOnly && itemConfigId) {
             const editBtn = mk(
               "button",
               {
@@ -7486,7 +9416,7 @@
                 style: "background: none; border: 0; padding: 6px; cursor: pointer; color: var(--secondary-text-color); border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center;",
                 onclick: () => {
                   sheet?.close();
-                  openHaEditor("automation", item.config_id);
+                  openHaEditor("automation", itemConfigId);
                 }
               },
               haIcon("mdi:pencil-outline")
@@ -7498,12 +9428,13 @@
         sections.push(syncList);
       }
       const body = mk("div", { style: "padding: 8px 24px" }, ...sections);
+      const swConfigId = sw.config_id;
       const footer = sheetFooter([
-        this._hass?.user?.is_admin && sw.config_id && penButton("Edit in Home Assistant", () => {
-          sheet.close();
-          openHaEditor("automation", sw.config_id);
-        }),
-        textButton("Close", () => sheet.close())
+        this._hass?.user?.is_admin && swConfigId ? penButton("Edit in Home Assistant", () => {
+          sheet?.close();
+          openHaEditor("automation", swConfigId);
+        }) : null,
+        textButton("Close", () => sheet?.close())
       ]);
       sheet = openSheet({ title: sw.name, body, footer });
       this._trackSheet(sheet);
@@ -7515,8 +9446,8 @@
       const zid = String(zone.zone_id);
       const states = this._hass?.states ?? {};
       const items = roomAutomationsFor(zid);
-      const ids = items.map((a) => a.entity_id);
-      const watchIds = [.../* @__PURE__ */ new Set([...ids, ...items.flatMap((a) => summaryHelperIds(a.summary))])];
+      const ids = items.map((a3) => a3.entity_id);
+      const watchIds = [.../* @__PURE__ */ new Set([...ids, ...items.flatMap((a3) => summaryHelperIds(a3.summary))])];
       const pendingKey = ids.map((id) => `${id}:${routinePending.get(id)?.value ?? ""}`).join(",");
       const localeKey = `${this._hass?.locale?.language || ""}|${this._hass?.locale?.time_format || ""}`;
       const changed = !this._hass || statesChanged(box.tracker, this._hass, watchIds);
@@ -7549,37 +9480,37 @@
       if (sig === box.sig) return;
       box.sig = sig;
       box.section.hidden = !list.length;
-      const children = managing ? list.map((r) => makeEditRow({ id: r.id, icon: r.icon, name: r.name, badgeClass: "badge auto-ic" })) : list.map((r) => {
-        const ic = haIcon(r.icon);
+      const children = managing ? list.map((r5) => makeEditRow({ id: r5.id, icon: r5.icon, name: r5.name, badgeClass: "badge auto-ic" })) : list.map((r5) => {
+        const ic = haIcon(r5.icon);
         ic.classList.add("room-ic");
         const badge = mk("span", { className: "badge auto-ic" }, ic);
         const meta = mk(
           "span",
           { className: "meta" },
-          mk("span", { className: "name", textContent: r.name }),
-          mk("span", { className: "sub", textContent: r.subText })
+          mk("span", { className: "name", textContent: r5.name }),
+          mk("span", { className: "sub", textContent: r5.subText })
         );
         const openBtn = mk("button", { type: "button", className: "open" }, badge, meta);
-        openBtn.setAttribute("aria-label", `Open ${r.name}`);
+        openBtn.setAttribute("aria-label", `Open ${r5.name}`);
         openBtn.addEventListener("click", (ev) => {
           ev.stopPropagation();
-          this._openRoutine(r.id);
+          this._openRoutine(r5.id);
         });
         const ctrl = makeRoutineControl({
-          id: r.id,
-          isScript: r.script,
+          id: r5.id,
+          isScript: r5.script,
           getHass: () => this._hass,
-          title: r.script ? `Run ${r.name}` : void 0
+          ...r5.script ? { title: `Run ${r5.name}` } : {}
         });
-        ctrl.setAttribute("aria-label", `${r.script ? "Run" : "Toggle"} ${r.name}`);
-        if (!r.script) ctrl.checked = r.on;
-        ctrl.disabled = r.off;
-        const tile = mk("div", { className: `tl${r.on ? " on" : ""}${r.off ? " unavailable" : ""}` }, openBtn, ctrl);
-        tile.dataset.id = r.id;
+        ctrl.setAttribute("aria-label", `${r5.script ? "Run" : "Toggle"} ${r5.name}`);
+        if (!r5.script) ctrl.checked = r5.on;
+        ctrl.disabled = r5.off;
+        const tile = mk("div", { className: `tl${r5.on ? " on" : ""}${r5.off ? " unavailable" : ""}` }, openBtn, ctrl);
+        tile.dataset.id = r5.id;
         tile.addEventListener("click", (ev) => {
-          if (ev.target.closest(".ha-sw, .run-btn")) return;
+          if (ev.target?.closest(".ha-sw, .run-btn")) return;
           ev.stopPropagation();
-          this._openRoutine(r.id);
+          this._openRoutine(r5.id);
         });
         return tile;
       });
@@ -7589,6 +9520,7 @@
       });
     }
     _openRoutine(entityId) {
+      if (!this._zone) return;
       const routine = document.createElement("scenic-zha-routine");
       routine.setConfig({ type: "custom:scenic-zha-routine", entity_id: entityId, zone_id: String(this._zone.zone_id), sheet: true });
       if (this._hass) routine.hass = this._hass;
@@ -7601,10 +9533,91 @@
     }
   };
 
-  // frontend/src/app.js
+  // frontend/src/app.ts
   var ScenicZhaApp = class extends ScenicZhaCard {
-    _render() {
-      clearTimeout(this._retryTimer);
+    static styles = [
+      i`
+      :host { display: block; }
+      [hidden] { display: none !important; }
+      .note { padding: 16px; color: var(--secondary-text-color); }
+      .note-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+      .note-links a { color: var(--primary-color); font-weight: 500; text-decoration: none; }
+      .note-links a:hover { text-decoration: underline; }
+      .app { display: flex; }
+      .app.two { height: calc(100vh - var(--header-height, 56px)); height: calc(100dvh - var(--header-height, 56px) - var(--safe-area-inset-top, 0px)); }
+      .left { box-sizing: border-box; flex: 1; min-width: 0; padding: 16px; }
+      .two .left { flex: none; width: 400px; padding: 24px; overflow-y: auto; border-right: 1px solid var(--divider-color); }
+      .right { flex: 1; min-width: 0; }
+      .two .right { overflow-y: auto; }
+      /* on a phone an open page fills the screen, so a swipe anywhere below it still goes back */
+      .app:not(.two) .right { min-height: calc(100vh - var(--header-height, 56px)); min-height: calc(100dvh - var(--header-height, 56px) - var(--safe-area-inset-top, 0px)); }
+      .col { --scenic-zha-pad: 16px; }
+      .two .col { max-width: 648px; padding-top: 24px; --scenic-zha-pad: 24px; }
+      .house { display: grid; gap: 8px; margin-bottom: 0; }
+      .rooms { display: grid; grid-template-columns: 1fr; gap: 8px; }
+    `,
+      TACTILE_CSS,
+      BADGE_BASE_CSS,
+      FOCUS_CSS,
+      EDIT_ROW_CSS,
+      HEAD_PEN_CSS,
+      i`
+      .head { display: flex; align-items: center; gap: 6px; margin: 24px 0 10px; min-height: 28px; }
+      .left > .head:first-child { margin-top: 0; }
+      h2 { flex: 1; margin: 0; font-size: 12px; font-weight: 600; line-height: 18px; letter-spacing: 0.08em;
+           text-transform: uppercase; color: var(--secondary-text-color); }
+    `
+    ];
+    _retryTimer;
+    _overviewSorter;
+    _tries;
+    _token;
+    _setup;
+    _built;
+    _shown;
+    _cur;
+    _tiles;
+    _order;
+    _houses;
+    _editing;
+    _detail;
+    _two;
+    _ro;
+    _roomsAreasRef;
+    _roomsStateTracker;
+    _roomsWatchIds;
+    _overviewScroll;
+    _scrollTarget;
+    _swipe;
+    _el;
+    constructor() {
+      super();
+      this._retryTimer = null;
+      this._overviewSorter = null;
+      this._tries = 0;
+      this._token = null;
+      this._setup = null;
+      this._built = null;
+      this._shown = void 0;
+      this._cur = null;
+      this._tiles = [];
+      this._order = [];
+      this._houses = 0;
+      this._editing = false;
+      this._detail = null;
+      this._two = void 0;
+      this._ro = null;
+      this._roomsAreasRef = null;
+      this._roomsStateTracker = { _seen: null };
+      this._roomsWatchIds = null;
+      this._overviewScroll = null;
+      this._scrollTarget = null;
+      this._swipe = null;
+      this._el = null;
+    }
+    _resetState() {
+      if (this._retryTimer != null) clearTimeout(this._retryTimer);
+      this._retryTimer = null;
       this._overviewSorter?.destroy();
       this._overviewSorter = null;
       this._tries = 0;
@@ -7614,6 +9627,8 @@
       this._shown = void 0;
       this._cur = null;
       this._tiles = [];
+      this._order = [];
+      this._houses = 0;
       this._editing = false;
       this._detail = null;
       this._roomsAreasRef = null;
@@ -7621,79 +9636,81 @@
       this._roomsWatchIds = null;
       this._overviewScroll = null;
       this._scrollTarget = null;
-      this._root.innerHTML = `
-      <style>
-        :host { display: block; }
-        [hidden] { display: none !important; }
-        .note { padding: 16px; color: var(--secondary-text-color); }
-        .note-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
-        .note-links a { color: var(--primary-color); font-weight: 500; text-decoration: none; }
-        .note-links a:hover { text-decoration: underline; }
-        .app { display: flex; }
-        .app.two { height: calc(100vh - var(--header-height, 56px)); height: calc(100dvh - var(--header-height, 56px) - var(--safe-area-inset-top, 0px)); }
-        .left { box-sizing: border-box; flex: 1; min-width: 0; padding: 16px; }
-        .two .left { flex: none; width: 400px; padding: 24px; overflow-y: auto; border-right: 1px solid var(--divider-color); }
-        .right { flex: 1; min-width: 0; }
-        .two .right { overflow-y: auto; }
-        /* on a phone an open page fills the screen, so a swipe anywhere below it still goes back */
-        .app:not(.two) .right { min-height: calc(100vh - var(--header-height, 56px)); min-height: calc(100dvh - var(--header-height, 56px) - var(--safe-area-inset-top, 0px)); }
-        .col { --scenic-zha-pad: 16px; }
-        .two .col { max-width: 648px; padding-top: 24px; --scenic-zha-pad: 24px; }
-        .house { display: grid; gap: 8px; margin-bottom: 0; }
-        .rooms { display: grid; grid-template-columns: 1fr; gap: 8px; }
-        ${TACTILE_CSS}
-        ${BADGE_BASE_CSS}
-        ${FOCUS_CSS}
-        ${EDIT_ROW_CSS}
-        ${HEAD_PEN_CSS}
-        .head { display: flex; align-items: center; gap: 6px; margin: 24px 0 10px; min-height: 28px; }
-        .left > .head:first-child { margin-top: 0; }
-        h2 { flex: 1; margin: 0; font-size: 12px; font-weight: 600; line-height: 18px; letter-spacing: 0.08em;
-             text-transform: uppercase; color: var(--secondary-text-color); }
-      </style>
-      <div class="note" hidden></div>
-      <div class="app" hidden><div class="left"></div><div class="right"><div class="col"></div></div></div>`;
-      const $ = (sel) => this._root.querySelector(sel);
-      this._el = { note: $(".note"), app: $(".app"), left: $(".left"), right: $(".right"), col: $(".col") };
-      this._el.app.addEventListener("scenic-zha-open", (ev) => {
+      this._swipe = null;
+    }
+    setConfig(config) {
+      super.setConfig(config);
+      if (this._el) {
+        this._resetState();
+        if (this._hass) void this._load();
+      }
+    }
+    shouldUpdate() {
+      return !this.hasUpdated;
+    }
+    render() {
+      return b2`<div class="note" hidden></div><div class="app" hidden><div class="left"></div><div class="right"><div class="col"></div></div></div>`;
+    }
+    firstUpdated(_changed) {
+      const $2 = (sel) => this.renderRoot.querySelector(sel);
+      const el = {
+        note: $2(".note"),
+        app: $2(".app"),
+        left: $2(".left"),
+        right: $2(".right"),
+        col: $2(".col")
+      };
+      this._el = el;
+      el.app.addEventListener("scenic-zha-open", (ev) => {
         ev.preventDefault();
-        this._open(ev.detail.id);
+        const detail = ev.detail;
+        if (detail?.id != null) this._open(String(detail.id));
       });
-      this._el.col.addEventListener("scenic-zha-back", (ev) => {
+      el.col.addEventListener("scenic-zha-back", (ev) => {
         ev.stopPropagation();
         this._back();
       });
-      this._el.right.addEventListener("touchstart", this._swipeStart, { passive: true });
-      this._el.right.addEventListener("touchend", this._swipeEnd, { passive: true });
-      this._el.right.addEventListener("touchcancel", () => this._swipe = null, { passive: true });
-      if (this._hass) this._load();
+      el.right.addEventListener("touchstart", this._swipeStart, { passive: true });
+      el.right.addEventListener("touchend", this._swipeEnd, { passive: true });
+      el.right.addEventListener("touchcancel", () => {
+        this._swipe = null;
+      }, { passive: true });
+      if (this._hass && this._config) void this._load();
     }
-    set hass(hass) {
-      const first = !this._hass;
-      this._hass = hass;
-      if (first && this._config) this._load();
-      for (const child of [...this._tiles || [], this._detail]) if (child) child.hass = hass;
-      for (const picker of openPickers) picker.setHass(hass);
-      for (const routine of openRoutineSheets) routine.hass = hass;
+    _onHass(hass, prev) {
+      if (!prev && hass && this._config && this._el) void this._load();
+      for (const child of [...this._tiles || [], this._detail]) {
+        if (child) child.hass = hass;
+      }
+      if (hass) {
+        for (const picker of openPickers) picker.setHass(hass);
+        for (const routine of openRoutineSheets) routine.hass = hass;
+      }
       this._maybeCheckRooms(hass);
     }
     _maybeCheckRooms(hass) {
       if (hass) setRoomsHass(hass);
-      watchRoomEntities(this, hass, () => [...new Set(lastSetup.zones.flatMap((z) => [
-        z.light_entity_id,
-        ...(z.lamps ?? []).map((l) => l.entity_id),
-        ...(z.plugs ?? []).map((p) => p.entity_id)
-      ]).filter(Boolean))], Boolean(lastSetup));
+      watchRoomEntities(
+        this,
+        hass,
+        () => [...new Set((lastSetup?.zones ?? []).flatMap((z2) => [
+          z2.light_entity_id,
+          ...(z2.lamps ?? []).map((l4) => l4.entity_id),
+          ...(z2.plugs ?? []).map((p4) => p4.entity_id)
+        ]).filter(Boolean))],
+        Boolean(lastSetup)
+      );
     }
     _editEsc = (ev) => {
       if (ev.key === "Escape" && this._editing && !openSheets.size) {
-        const hadFocus = Boolean(this._el.left?.contains(this._root?.activeElement));
+        const hadFocus = Boolean(this._el?.left?.contains(this.shadowRoot?.activeElement ?? null));
         this._editing = false;
         this._renderOverview();
-        if (hadFocus) this._el.left.querySelector(".head .pen")?.focus();
+        if (hadFocus) this._el?.left.querySelector(".head .pen")?.focus();
       }
     };
     connectedCallback() {
+      super.connectedCallback();
       this._ro?.disconnect();
       this._ro = new ResizeObserver(() => {
         const two = this.clientWidth >= 870;
@@ -7704,12 +9721,14 @@
       this._ro.observe(this);
       window.addEventListener("popstate", this._pop);
       window.addEventListener("keydown", this._editEsc);
-      if (!this._hass || !this._config) return;
+      if (!this._el || !this._hass || !this._config) return;
       if (this._setup) watchShared(this._hass, this);
-      else if (!this._token) this._load();
+      else if (!this._token) void this._load();
     }
     disconnectedCallback() {
-      clearTimeout(this._retryTimer);
+      super.disconnectedCallback();
+      if (this._retryTimer != null) clearTimeout(this._retryTimer);
+      this._retryTimer = null;
       this._token = null;
       this._overviewSorter?.destroy();
       this._overviewSorter = null;
@@ -7720,16 +9739,17 @@
       window.removeEventListener("keydown", this._editEsc);
     }
     _note(text = "", links = []) {
+      if (!this._el) return;
       const nodes = [];
       if (text) nodes.push(mk("div", { textContent: text }));
       if (links.length) {
         nodes.push(mk("div", { className: "note-links" }, ...links.map(([label, path]) => {
-          const a = mk("a", { href: path, textContent: label });
-          a.addEventListener("click", (ev) => {
+          const a3 = mk("a", { href: path, textContent: label });
+          a3.addEventListener("click", (ev) => {
             ev.preventDefault();
             navigateHa(path);
           });
-          return a;
+          return a3;
         })));
       }
       this._el.note.replaceChildren(...nodes);
@@ -7743,11 +9763,11 @@
         this._built = null;
         this._roomsWatchIds = null;
         this._roomsStateTracker = { _seen: null };
-        if (this.isConnected !== false) watchShared(this._hass, this);
+        if (this.isConnected !== false && this._hass) watchShared(this._hass, this);
         this._build();
         return true;
       }, () => {
-        const starting = this._hass.config?.state !== "RUNNING";
+        const starting = this._hass?.config?.state !== "RUNNING";
         this._note(
           starting ? "Scenic-ZHA is starting…" : "Scenic-ZHA isn't set up.",
           starting ? [] : [["Open Scenic-ZHA integration", "/config/integrations/integration/scenic_zha"]]
@@ -7767,6 +9787,7 @@
       for (const tile of this._tiles || []) tile.refreshShared?.();
     }
     _build() {
+      if (!this._setup) return;
       const zones = this._setup.zones || [];
       this._note(
         zones.length ? "" : "No rooms yet. Create a ZHA group or configure Scenic-ZHA to add rooms.",
@@ -7775,11 +9796,11 @@
           ["Open Scenic-ZHA integration", "/config/integrations/integration/scenic_zha"]
         ]
       );
-      const rooms = applyEntityOrder(defaultRoomOrder(zones), shared.data?.room_order, (z) => String(z.zone_id));
-      const houses = zones.filter((z) => z.umbrella);
+      const rooms = applyEntityOrder(defaultRoomOrder(zones), shared.data?.room_order, (z2) => String(z2.zone_id));
+      const houses = zones.filter((z2) => z2.umbrella);
       const ordered = [...houses, ...rooms];
-      if (this._cur && !ordered.some((z) => String(z.zone_id) === this._cur.id)) this._cur = null;
-      const key = ordered.map((z) => z.zone_id).join();
+      if (this._cur && !ordered.some((z2) => String(z2.zone_id) === this._cur.id)) this._cur = null;
+      const key = ordered.map((z2) => z2.zone_id).join();
       if (key === this._built) return;
       this._built = key;
       const counts = areaCounts(zones);
@@ -7801,25 +9822,31 @@
     // rooms; every tile is one full-width row. Edit swaps in flat grip tiles so rooms
     // drag by their handle.
     _renderOverview(houseCount = this._houses) {
+      if (!this._el) return;
+      const leftEl = this._el.left;
       this._houses = houseCount;
       const admin = this._isAdmin();
       const editing = admin && this._editing;
       let tiles = this._tiles;
       if (editing) {
-        tiles = this._tiles.map((tile, i) => makeEditRow({
-          id: this._order[i].zone_id,
-          icon: tile._config.icon,
-          name: tile._config.name,
-          withHandle: i >= houseCount,
-          focusable: i >= houseCount
-        }));
+        tiles = this._tiles.map((tile, i7) => {
+          const cfg = tile._config;
+          return makeEditRow({
+            id: this._order[i7].zone_id,
+            icon: cfg?.icon || "mdi:lightbulb-group",
+            name: cfg?.name || "",
+            withHandle: i7 >= houseCount,
+            focusable: i7 >= houseCount
+          });
+        });
       }
       this._overviewSorter?.destroy();
       this._overviewSorter = null;
       const rooms = mk("div", { className: "rooms" }, ...tiles.slice(houseCount));
       if (editing) {
         this._overviewSorter = sortable(rooms, () => [...rooms.children], () => this._editing, (ids) => {
-          const order = [...this._order.slice(0, houseCount).map((z) => String(z.zone_id)), ...ids];
+          if (!this._hass) return;
+          const order = [...this._order.slice(0, houseCount).map((z2) => String(z2.zone_id)), ...ids];
           changeShared(this._hass, { type: "set_room_order", order }, (data) => {
             data.room_order = order;
           });
@@ -7830,14 +9857,14 @@
       if (admin) {
         const penBtn = makeEditPenButton(editing, { editLabel: "Edit order", doneLabel: "Done editing order" });
         penBtn.addEventListener("click", () => {
-          const hadFocus = this._root?.activeElement === penBtn;
+          const hadFocus = this.shadowRoot?.activeElement === penBtn;
           this._toggleEdit();
-          if (hadFocus) this._el.left.querySelector(".head .pen")?.focus();
+          if (hadFocus) leftEl.querySelector(".head .pen")?.focus();
         });
         head.append(penBtn);
       }
       keepFocus(this, editing, ".left > .rooms", () => {
-        this._el.left.replaceChildren(
+        leftEl.replaceChildren(
           ...houseCount ? [mk("div", { className: "house" }, ...tiles.slice(0, houseCount))] : [],
           head,
           rooms
@@ -7859,7 +9886,8 @@
     _mark() {
       const cur = this._two && this._current();
       for (const tile of this._tiles) {
-        tile.toggleAttribute("sel", Boolean(cur && cur.id === tile._config.zone_id));
+        const cfg = tile._config;
+        tile.toggleAttribute("sel", Boolean(cur && cur.id === cfg?.zone_id));
       }
     }
     _show() {
@@ -7870,7 +9898,7 @@
       left.hidden = !this._two && Boolean(this._cur);
       right.hidden = !this._two && !this._cur;
       this._mark();
-      const key = cur && `room:${cur.id}:${Boolean(this._two)}`;
+      const key = cur ? `room:${cur.id}:${Boolean(this._two)}` : null;
       if (key === this._shown) return;
       this._shown = key;
       this._detail = null;
@@ -7878,11 +9906,12 @@
       right.scrollTop = 0;
       if (cur) {
         const page = document.createElement("scenic-zha-room");
-        page.setConfig({
+        const roomCfg = {
           type: "custom:scenic-zha-room",
           zone_id: cur.id,
           back: !this._two
-        });
+        };
+        page.setConfig(roomCfg);
         if (this._hass) page.hass = this._hass;
         col.append(page);
         this._detail = page;
@@ -7903,9 +9932,10 @@
     }
     // On a phone the room page gets its own history entry, so the system back gesture returns to the overview.
     _open(id) {
-      if (!this._two) {
+      if (!this._two && this._el) {
+        const prevState = history.state && typeof history.state === "object" ? history.state : {};
         const nextState = {
-          ...history.state,
+          ...prevState,
           scenicZha: true,
           room: String(id)
         };
@@ -7922,7 +9952,8 @@
       this._show();
     }
     _back() {
-      if (!this._two && history.state?.scenicZha) {
+      const st = history.state;
+      if (!this._two && st?.scenicZha) {
         history.back();
         return;
       }
@@ -7938,21 +9969,22 @@
       this._swipe = null;
       if (ev.touches.length !== 1 || this._editing || document.querySelector("scenic-zha-sheet")) return;
       const path = ev.composedPath();
-      if (path.some((n) => n.matches?.(skip))) return;
-      if (path.find((n) => n.matches?.(".strip"))?.scrollLeft > 0) return;
-      const t = ev.touches[0];
-      this._swipe = { x: t.clientX, y: t.clientY, t: ev.timeStamp };
+      if (path.some((n5) => Boolean(n5?.matches?.(skip)))) return;
+      const strip = path.find((n5) => Boolean(n5?.matches?.(".strip")));
+      if (strip && strip.scrollLeft > 0) return;
+      const t5 = ev.touches[0];
+      this._swipe = { x: t5.clientX, y: t5.clientY, t: ev.timeStamp };
     };
     _swipeEnd = (ev) => {
-      const s = this._swipe;
+      const s4 = this._swipe;
       this._swipe = null;
-      const t = ev.changedTouches[0];
-      if (!s || !t || ev.touches.length) return;
-      const dx = t.clientX - s.x;
-      if (dx < 72 || Math.abs(t.clientY - s.y) > dx / 2 || ev.timeStamp - s.t > 600) return;
+      const t5 = ev.changedTouches[0];
+      if (!s4 || !t5 || ev.touches.length || !this._el) return;
+      const dx = t5.clientX - s4.x;
+      if (dx < 72 || Math.abs(t5.clientY - s4.y) > dx / 2 || ev.timeStamp - s4.t > 600) return;
       const find = (root) => {
         for (const node of root.querySelectorAll("*")) {
-          const hit = node.matches(".back") && node.getClientRects().length ? node : node.shadowRoot && find(node.shadowRoot);
+          const hit = node.matches(".back") && node.getClientRects().length ? node : node.shadowRoot ? find(node.shadowRoot) : null;
           if (hit) return hit;
         }
         return null;
@@ -7976,39 +10008,66 @@
     };
   };
   var ScenicZhaLightCard = class extends ScenicZhaCard {
-    setConfig(config) {
-      if (!config?.zone_id && !config?.entity) {
+    static styles = i`:host { display: block; }`;
+    _retryTimer;
+    _inner;
+    _token;
+    _tries;
+    constructor() {
+      super();
+      this._retryTimer = null;
+      this._inner = null;
+      this._token = null;
+      this._tries = 0;
+    }
+    _validate(config) {
+      const cfg = config;
+      if (!cfg?.zone_id && !cfg?.entity) {
         throw new Error("Choose a Scenic-ZHA room or light entity");
       }
-      clearTimeout(this._retryTimer);
+    }
+    setConfig(config) {
+      this._validate(config);
+      if (this._retryTimer != null) clearTimeout(this._retryTimer);
       this._retryTimer = null;
       this._config = config;
       this._inner = null;
       this._token = null;
       this._tries = 0;
-      this._build();
+      this._seen = null;
+      this._watchIds = null;
+      void this._build();
+      this.requestUpdate();
     }
     disconnectedCallback() {
-      clearTimeout(this._retryTimer);
+      super.disconnectedCallback();
+      if (this._retryTimer != null) clearTimeout(this._retryTimer);
       this._retryTimer = null;
       this._token = null;
     }
-    set hass(hass) {
-      this._hass = hass;
+    _onHass(hass, _prev) {
       if (this._inner) this._inner.hass = hass;
-      else if (!this._token) this._build();
+      else if (!this._token) void this._build();
     }
     getCardSize() {
       return 6;
     }
+    shouldUpdate() {
+      return !this.hasUpdated;
+    }
+    render() {
+      return b2`<slot></slot>`;
+    }
     _build() {
       return retryLoad(this, (setup) => {
-        const zone = setup && findZone(setup, this._config);
+        const zone = setup && this._config ? findZone(setup, this._config) : null;
         if (!zone) return false;
-        this._inner = document.createElement("scenic-zha-room");
-        this._inner.setConfig({ type: "custom:scenic-zha-room", zone_id: String(zone.zone_id), embedded: true });
-        this._inner.hass = this._hass;
-        this.replaceChildren(this._inner);
+        const inner = document.createElement("scenic-zha-room");
+        const roomCfg = { type: "custom:scenic-zha-room", zone_id: String(zone.zone_id), embedded: true };
+        inner.setConfig(roomCfg);
+        inner.hass = this._hass;
+        this._inner = inner;
+        this.replaceChildren(inner);
         return true;
       }, (setup) => {
         this.replaceChildren(mk("ha-card", {
@@ -8020,7 +10079,7 @@
     static async getStubConfig(hass) {
       const setup = lastSetup || (hass ? await loadSetup(hass).catch(() => null) : null);
       if (setup?.zones?.length) {
-        const zone = setup.zones.find((z) => !z.umbrella) || setup.zones[0];
+        const zone = setup.zones.find((z2) => !z2.umbrella) || setup.zones[0];
         return { zone_id: String(zone.zone_id) };
       }
       const light = Object.keys(hass?.states || {}).find((id) => id.startsWith("light."));
@@ -8030,21 +10089,54 @@
       return document.createElement("scenic-zha-light-card-editor");
     }
   };
-  var ScenicZhaLightCardEditor = class extends HTMLElement {
+  var ScenicZhaLightCardEditor = class extends i4 {
+    static properties = {
+      _config: { state: true },
+      _zones: { state: true }
+    };
+    _hass;
+    _zonesLoaded;
+    _loadingZones;
+    _zoneRetryTimer;
+    _zoneLoadTries;
+    _refreshedOnce;
+    _schemaKey;
+    _cachedSchema;
+    _dataKey;
+    _cachedData;
+    constructor() {
+      super();
+      this._config = null;
+      this._zones = null;
+      this._hass = null;
+      this._zonesLoaded = false;
+      this._loadingZones = false;
+      this._zoneRetryTimer = null;
+      this._zoneLoadTries = 0;
+      this._refreshedOnce = false;
+      this._schemaKey = null;
+      this._cachedSchema = [];
+      this._dataKey = null;
+      this._cachedData = {};
+    }
     setConfig(config) {
       this._config = config;
-      this._render();
     }
     disconnectedCallback() {
-      clearTimeout(this._zoneRetryTimer);
+      super.disconnectedCallback();
+      if (this._zoneRetryTimer != null) clearTimeout(this._zoneRetryTimer);
       this._zoneRetryTimer = null;
     }
+    get hass() {
+      return this._hass;
+    }
     set hass(hass) {
+      const prev = this._hass;
       this._hass = hass;
-      if (!this._zonesLoaded && !this._loadingZones && !this._zoneRetryTimer && (this._zoneLoadTries || 0) < 3) {
-        this._loadZones();
+      if (hass && !this._zonesLoaded && !this._loadingZones && !this._zoneRetryTimer && this._zoneLoadTries < 3) {
+        void this._loadZones();
       }
-      this._render();
+      this.requestUpdate("hass", prev);
     }
     async _loadZones() {
       if (!this._hass || this._loadingZones) return;
@@ -8056,14 +10148,13 @@
         this._zones = setup?.zones || [];
         this._zonesLoaded = true;
         this._zoneLoadTries = 0;
-        this._render();
-      } catch (err) {
+      } catch {
         this._zonesLoaded = false;
         this._zoneLoadTries = (this._zoneLoadTries || 0) + 1;
         if (this._zoneLoadTries < 3) {
           this._zoneRetryTimer = setTimeout(() => {
             this._zoneRetryTimer = null;
-            if (this.isConnected && !this._zonesLoaded && !this._loadingZones) this._loadZones();
+            if (this.isConnected && !this._zonesLoaded && !this._loadingZones) void this._loadZones();
           }, CARD_RETRY_S * 1e3);
         }
       } finally {
@@ -8073,9 +10164,9 @@
     _schema() {
       if (this._zones?.length) {
         const counts = areaCounts(this._zones);
-        const options = this._zones.map((z) => ({
-          value: String(z.zone_id),
-          label: zoneDisplay(z, counts).name
+        const options = this._zones.map((z2) => ({
+          value: String(z2.zone_id),
+          label: zoneDisplay(z2, counts).name
         }));
         return [{
           name: "zone_id",
@@ -8088,57 +10179,74 @@
       }];
     }
     _formData() {
+      if (!this._config) return {};
       if (this._zones?.length) {
-        const matched = findZone({ zones: this._zones }, this._config);
+        const matched = findZone({ add_dashboard: false, zones: this._zones }, this._config);
         return { zone_id: matched ? String(matched.zone_id) : this._config.zone_id ?? "" };
       }
       return { entity: this._config.entity ?? "" };
     }
-    _render() {
+    _computeLabel = (field) => {
+      const labels = { zone_id: "Room", entity: "Light" };
+      return labels[field.name] || field.name;
+    };
+    _onValueChanged = (ev) => {
+      if (!this._config) return;
+      const detail = ev.detail;
+      const value = detail?.value || {};
+      const { zone_id: _zoneId, entity: _entity, ...rest } = this._config;
+      const config = { ...rest, type: this._config.type };
+      if (value.zone_id) config.zone_id = value.zone_id;
+      else if (value.entity) config.entity = value.entity;
+      this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
+    };
+    willUpdate(_changed) {
       if (!this._hass || !this._config) return;
-      if (!this._form) {
-        this._form = document.createElement("ha-form");
-        const labels = { zone_id: "Room", entity: "Light" };
-        this._form.computeLabel = (field) => labels[field.name] || field.name;
-        this._form.addEventListener("value-changed", (ev) => {
-          const value = ev.detail.value || {};
-          const { zone_id: _zoneId, entity: _entity, ...rest } = this._config || {};
-          const config = { ...rest, type: this._config.type };
-          if (value.zone_id) config.zone_id = value.zone_id;
-          else if (value.entity) config.entity = value.entity;
-          this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
-        });
-        this.appendChild(this._form);
-      }
-      this._form.hass = this._hass;
-      const schemaKey = this._zones?.length ? `zones:${this._zones.map((z) => z.zone_id).join(",")}` : "entity";
+      const schemaKey = this._zones?.length ? `zones:${this._zones.map((z2) => z2.zone_id).join(",")}` : "entity";
       if (this._schemaKey !== schemaKey) {
         this._schemaKey = schemaKey;
-        this._form.schema = this._schema();
+        this._cachedSchema = this._schema();
       }
       const data = this._formData();
       const dataKey = JSON.stringify(data);
       if (this._dataKey !== dataKey) {
         this._dataKey = dataKey;
-        this._form.data = data;
+        this._cachedData = data;
       }
+    }
+    render() {
+      if (!this._hass || !this._config) return A;
+      return b2`
+      <ha-form
+        .hass=${this._hass}
+        .computeLabel=${this._computeLabel}
+        .schema=${this._cachedSchema}
+        .data=${this._cachedData}
+        @value-changed=${this._onValueChanged}
+      ></ha-form>
+    `;
     }
   };
 
-  // frontend/src/ha-integration.js
-  function createLightRecolour({ colour, log = console, maxErrors = 3, maxMissStreak = 12 }) {
+  // frontend/src/ha-integration.ts
+  function createLightRecolour({
+    colour,
+    log = console,
+    maxErrors = 3,
+    maxMissStreak = 12
+  }) {
     const haRule = (rgb) => {
-      let [h, s, v] = rgbToHsv(rgb);
-      if (s < 0.1) v = 225;
-      else if (s < 0.4) s = 0.4;
-      return hsvToRgb(h, s, v);
+      let [h3, s4, v2] = rgbToHsv(rgb);
+      if (s4 < 0.1) v2 = 225;
+      else if (s4 < 0.4) s4 = 0.4;
+      return hsvToRgb(h3, s4, v2);
     };
     const fromHex = (text) => {
-      const m = /^#([0-9a-f]{6})$/i.exec(text);
-      return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : null;
+      const m3 = /^#([0-9a-f]{6})$/i.exec(text);
+      return m3 ? [0, 2, 4].map((i7) => parseInt(m3[1].slice(i7, i7 + 2), 16)) : null;
     };
-    const close = (a, b) => a.every((n, i) => Math.abs(n - b[i]) <= 2);
-    const validRgb = (v) => Array.isArray(v) && v.length >= 3 && v.slice(0, 3).every((n) => Number.isFinite(n));
+    const close = (a3, b3) => a3.every((n5, i7) => Math.abs(n5 - b3[i7]) <= 2);
+    const validRgb = (v2) => Array.isArray(v2) && v2.length >= 3 && v2.slice(0, 3).every((n5) => typeof n5 === "number" && Number.isFinite(n5));
     const TARGETS = [
       {
         tag: "hui-tile-card",
@@ -8169,13 +10277,14 @@
     const memo = /* @__PURE__ */ new Map();
     const newHex = (rgb) => {
       const key = rgb.slice(0, 3).join(",");
-      if (!memo.has(key)) {
-        const out = colour(rgb.slice(0, 3));
-        if (!validRgb(out)) throw new Error("colour() didn't return an rgb triple");
-        if (memo.size > 500) memo.clear();
-        memo.set(key, hex(out));
-      }
-      return memo.get(key);
+      const cached = memo.get(key);
+      if (cached !== void 0) return cached;
+      const out = colour(rgb.slice(0, 3));
+      if (!validRgb(out)) throw new Error("colour() didn't return an rgb triple");
+      if (memo.size > 500) memo.clear();
+      const formatted = hex(out);
+      memo.set(key, formatted);
+      return formatted;
     };
     function backOff(reason) {
       if (info.backedOff) return;
@@ -8207,9 +10316,9 @@
           }
           info.matched += 1;
           missStreak = 0;
-          const hex2 = newHex(sourceRgb);
+          const nextHex = newHex(sourceRgb);
           original.set(node, { ...original.get(node), [prop]: current });
-          ours.set(node, { ...ours.get(node), [prop]: hex2 });
+          ours.set(node, { ...ours.get(node), [prop]: nextHex });
           if (!tracked.has(node)) {
             tracked.add(node);
             if (touched.size >= pruneAt) {
@@ -8220,10 +10329,11 @@
             }
             touched.add(new WeakRef(node));
           }
-          node.style.setProperty(prop, hex2);
+          node.style.setProperty(prop, nextHex);
         }
       } catch (err) {
-        if (++info.errors >= maxErrors) backOff(`errors: ${err?.message ?? err}`);
+        const msg = err instanceof Error ? err.message : String(err);
+        if (++info.errors >= maxErrors) backOff(`errors: ${msg}`);
       }
     }
     function restoreAll() {
@@ -8235,7 +10345,9 @@
         try {
           const saved = original.get(node);
           for (const [prop, mine] of Object.entries(ours.get(node) ?? {})) {
-            if (node.style.getPropertyValue(prop).trim() === mine) node.style.setProperty(prop, saved[prop]);
+            if (saved && prop in saved && node.style.getPropertyValue(prop).trim() === mine) {
+              node.style.setProperty(prop, saved[prop]);
+            }
           }
           original.delete(node);
           ours.delete(node);
@@ -8271,11 +10383,12 @@
       else delete rec.proto.updated;
     }
     function sweep() {
-      const tags = new Set(TARGETS.map((t) => t.tag));
+      const tags = new Set(TARGETS.map((t5) => t5.tag));
       const walk = (root, depth) => {
         if (depth > 40) return;
         for (const el of root.querySelectorAll("*")) {
-          if (tags.has(el.localName) && typeof el.requestUpdate === "function") el.requestUpdate();
+          const recolourable = el;
+          if (tags.has(el.localName) && typeof recolourable.requestUpdate === "function") recolourable.requestUpdate();
           if (el.shadowRoot) walk(el.shadowRoot, depth + 1);
         }
       };
@@ -8294,7 +10407,7 @@
         if (ctor) wrap(target, ctor);
         else {
           pending.add(target.tag);
-          customElements.whenDefined(target.tag).then(() => {
+          void customElements.whenDefined(target.tag).then(() => {
             pending.delete(target.tag);
             if (!info.active || info.backedOff) return;
             wrap(target, customElements.get(target.tag));
@@ -8316,14 +10429,14 @@
   var OVERVIEW_LIGHTS_RE = /^\/(?:light|(?:home|lovelace)\/lights?)(?:\/|$)/;
   function isOverviewLightsPath(pathname, targetPath) {
     if (typeof pathname !== "string" || typeof targetPath !== "string" || !targetPath.trim()) return false;
-    const norm = (p2) => p2.replace(/\/+$/, "") || "/";
-    const p = norm(pathname);
-    const t = norm(targetPath.trim());
-    if (t === "/" || p === "/" || p === t || p.startsWith(`${t}/`)) return false;
-    return OVERVIEW_LIGHTS_RE.test(p);
+    const norm = (p5) => p5.replace(/\/+$/, "") || "/";
+    const p4 = norm(pathname);
+    const t5 = norm(targetPath.trim());
+    if (t5 === "/" || p4 === "/" || p4 === t5 || p4.startsWith(`${t5}/`)) return false;
+    return OVERVIEW_LIGHTS_RE.test(p4);
   }
   function createOverviewLightsRedirect({
-    win = window,
+    win: win2 = window,
     loc = globalThis.location,
     hist = globalThis.history,
     makeEvent = (type, detail) => new CustomEvent(type, { detail })
@@ -8338,7 +10451,7 @@
       redirecting = true;
       try {
         hist.replaceState(null, "", `${target}${loc.search || ""}`);
-        win.dispatchEvent(makeEvent("location-changed", { replace: true }));
+        win2.dispatchEvent(makeEvent("location-changed", { replace: true }));
         return true;
       } finally {
         redirecting = false;
@@ -8353,8 +10466,8 @@
       target = clean;
       if (!active) {
         active = true;
-        win.addEventListener("location-changed", check);
-        win.addEventListener("popstate", check);
+        win2.addEventListener("location-changed", check);
+        win2.addEventListener("popstate", check);
       }
       return check();
     };
@@ -8362,8 +10475,8 @@
       target = null;
       if (!active) return;
       active = false;
-      win.removeEventListener("location-changed", check);
-      win.removeEventListener("popstate", check);
+      win2.removeEventListener("location-changed", check);
+      win2.removeEventListener("popstate", check);
     };
     return { enable, disable, check, status: () => ({ active, target }) };
   }
@@ -8373,8 +10486,9 @@
     if (!hass) return;
     const recolour = createLightRecolour({ colour: shownColour });
     const redirect = createOverviewLightsRedirect();
-    window.__scenicZhaRecolour = recolour;
-    window.__scenicZhaOverviewRedirect = redirect;
+    const win2 = window;
+    win2.__scenicZhaRecolour = recolour;
+    win2.__scenicZhaOverviewRedirect = redirect;
     let recolourOn = false;
     const setRecolour = (want) => {
       if (want === recolourOn) return;
@@ -8394,7 +10508,9 @@
     };
     const subscribe = (tries = 0) => {
       clearWake();
-      const conn = document.querySelector("home-assistant")?.hass?.connection || hass.connection;
+      const haEl = document.querySelector("home-assistant");
+      const conn = haEl?.hass?.connection || hass.connection;
+      if (!conn) return;
       conn.subscribeMessage((msg) => {
         setRecolour(Boolean(msg.recolour_light_cards));
         uiState.redirectEnabled = Boolean(msg.redirect_overview_lights);
@@ -8414,31 +10530,35 @@
     subscribe();
   }
   async function pageHass() {
-    for (let i = 0; i < 120; i++) {
-      const hass = document.querySelector("home-assistant")?.hass;
+    for (let i7 = 0; i7 < 120; i7++) {
+      const haEl = document.querySelector("home-assistant");
+      const hass = haEl?.hass;
       if (hass?.connection && hass.user) return hass;
-      await new Promise((r) => setTimeout(r, 1e3));
+      await new Promise((r5) => setTimeout(r5, 1e3));
     }
     return null;
   }
   async function addDashboard() {
     const hass = await pageHass();
-    if (!hass?.user.is_admin) return;
+    if (!hass?.user?.is_admin) return;
     let setup = null;
-    for (let i = 0; i < 20 && !setup; i++) {
+    for (let i7 = 0; i7 < 20 && !setup; i7++) {
       setup = await loadSetup(hass, false, { preload: false }).catch(() => null);
-      if (!setup) await new Promise((r) => setTimeout(r, 15e3));
+      if (!setup) await new Promise((r5) => setTimeout(r5, 15e3));
     }
     if (!setup?.add_dashboard) return;
-    const { claimed } = await hass.callWS({ type: `${DOMAIN}/claim_dashboard` }).catch(() => ({}));
+    const { claimed } = await hass.callWS({ type: `${DOMAIN}/claim_dashboard` }).catch(() => ({ claimed: false }));
     if (!claimed) return;
     try {
       const dashboards = await hass.callWS({ type: "lovelace/dashboards/list" });
-      for (const d of dashboards) {
-        const config = await hass.callWS({ type: "lovelace/config", url_path: d.url_path }).catch(() => null);
+      for (const d3 of dashboards) {
+        const config = await hass.callWS({
+          type: "lovelace/config",
+          url_path: d3.url_path
+        }).catch(() => null);
         if (config?.strategy?.type === STRATEGY) return;
       }
-      const taken = dashboards.some((d) => d.url_path === "lights") || hass.panels?.lights;
+      const taken = dashboards.some((d3) => d3.url_path === "lights") || hass.panels?.lights;
       const urlPath = taken ? "scenic-zha-lights" : "lights";
       await hass.callWS({
         type: "lovelace/dashboards/create",
@@ -8453,33 +10573,1519 @@
       await hass.callWS({ type: "lovelace/config/save", url_path: urlPath, config: { strategy: { type: STRATEGY } } });
       uiState.dashboardPath = `/${urlPath}`;
       uiState.applyRedirect?.();
-    } catch (err) {
+    } catch {
       hass.callWS({ type: `${DOMAIN}/claim_dashboard`, release: true }).catch(() => {
       });
     }
   }
   function startHaIntegration() {
-    if (!window.scenicZhaUiOptionsFollowing) {
-      window.scenicZhaUiOptionsFollowing = true;
-      followUiOptions();
+    const win2 = window;
+    if (!win2.scenicZhaUiOptionsFollowing) {
+      win2.scenicZhaUiOptionsFollowing = true;
+      void followUiOptions();
     }
-    if (!window.scenicZhaAddingDashboard) {
-      window.scenicZhaAddingDashboard = true;
-      addDashboard();
+    if (!win2.scenicZhaAddingDashboard) {
+      win2.scenicZhaAddingDashboard = true;
+      void addDashboard();
     }
   }
 
-  // frontend/src/scene-tile.js
-  var ScenicZhaSceneTile = class extends ScenicZhaCard {
+  // frontend/src/light-bar.ts
+  var ScenicZhaLightBarBase = class extends ScenicZhaCard {
+    static properties = {
+      _dragging: { state: true }
+    };
+    _pending;
+    _dragged;
+    _propBase;
+    _viewState;
+    constructor() {
+      super();
+      this._dragging = null;
+      this._pending = null;
+      this._dragged = null;
+      this._propBase = null;
+      this._viewState = null;
+    }
+    get _barConfig() {
+      return this._config || { entity: "" };
+    }
     _validate(config) {
-      if (!config?.scene || typeof config.scene.key !== "string" || !config.scene.key) {
+      const cfg = config;
+      if (!cfg?.entity || typeof cfg.entity !== "string") {
+        throw new Error("entity must be a light entity_id");
+      }
+    }
+    setConfig(config) {
+      this._settle();
+      this._clearDragged();
+      this._propBase = null;
+      super.setConfig(config);
+    }
+    getCardSize() {
+      return 2;
+    }
+    get _members() {
+      const cfg = this._barConfig;
+      return Array.isArray(cfg.member_entities) && cfg.member_entities.length ? cfg.member_entities : null;
+    }
+    _lightIds() {
+      return [.../* @__PURE__ */ new Set([this._barConfig.entity, ...this._members || []])];
+    }
+    _watching() {
+      const cfg = this._barConfig;
+      return [
+        ...new Set([cfg.entity, ...this._members || [], cfg.select_entity_id].filter((id) => Boolean(id)))
+      ];
+    }
+    connectedCallback() {
+      super.connectedCallback();
+      lightBars.add(this);
+    }
+    disconnectedCallback() {
+      super.disconnectedCallback();
+      queueMicrotask(() => {
+        if (!this.isConnected) {
+          lightBars.delete(this);
+          this._settle();
+          this._clearDragged();
+          this._dragging = null;
+          this._propBase = null;
+        }
+      });
+    }
+    refreshShared() {
+      this.requestUpdate();
+    }
+    _update() {
+      this.requestUpdate();
+    }
+    // The scene whose colours the light shows: the room's running scene or the lamp's Own Scene.
+    _activeScene() {
+      const cfg = this._barConfig;
+      if (!cfg.zone_id && !cfg.select_entity_id) {
+        return pickedTiles.get(cfg.entity)?.scene || lampScene(cfg.entity);
+      }
+      return activeZoneScene(this._hass, cfg.zone_id ?? null, cfg.select_entity_id ?? null, cfg.scenes ?? null);
+    }
+    _memberSignify(id) {
+      return memberSignify(this._barConfig, id);
+    }
+    _memberDimmable(id, state) {
+      return memberDimmable(this._barConfig, id, state);
+    }
+    _memberMinBri(id, baseBri) {
+      return memberMinBri(this._barConfig, id, baseBri);
+    }
+    _onDimmableMembers() {
+      if (!this._members || !this._hass) return [];
+      const out = [];
+      for (const id of this._members) {
+        const state = this._hass.states[id];
+        if (!isLightOffline(id, state) && state?.state === "on" && this._memberDimmable(id, state) && typeof state.attributes?.brightness === "number") {
+          out.push({ id, state, bri: state.attributes.brightness });
+        }
+      }
+      return out;
+    }
+    _selectState() {
+      const selId = this._barConfig.select_entity_id;
+      return selId ? this._hass?.states[selId]?.state ?? null : null;
+    }
+    _clearDragged() {
+      if (this._dragged?.timer != null) clearTimeout(this._dragged.timer);
+      this._dragged = null;
+    }
+    _startDragHold(pct, watch, targets) {
+      this._settle();
+      this._clearDragged();
+      const seen = new Map(watch.map((id) => [id, this._hass?.states[id]]));
+      this._dragged = {
+        pct,
+        watch,
+        targets,
+        seen,
+        narrowed: false,
+        timer: setTimeout(() => {
+          this._dragged = null;
+          this.requestUpdate();
+        }, PENDING_MS)
+      };
+    }
+    _callLight(service, data, target) {
+      if (!this._hass) return;
+      const hass = this._hass;
+      const dragged = this._dragged;
+      const propBase = this._propBase;
+      catchToast(hass.callService("light", service, data, target), (err) => {
+        let changed = false;
+        if (dragged && this._dragged === dragged) {
+          this._clearDragged();
+          changed = true;
+        }
+        if (propBase && this._propBase === propBase) {
+          this._propBase = null;
+          changed = true;
+        }
+        const singleId = typeof target?.entity_id === "string" ? target.entity_id : null;
+        if (singleId && (!this._members || singleId !== this._barConfig.entity) && isDeliveryError(err)) {
+          markLightUnresponsive(hass, singleId);
+        } else if (changed) {
+          this.requestUpdate();
+        }
+      });
+    }
+    _applyBrightness(pct) {
+      if (!this._hass) return;
+      const plan = groupBrightnessTargets(this._barConfig, this._hass.states, pct, {
+        pending: Boolean(this._pending),
+        propBase: this._propBase
+      });
+      if (plan.kind === "noop") {
+        if (plan.propBase !== void 0) {
+          this._propBase = plan.propBase;
+          if (plan.propBase) this._clearDragged();
+        }
+        return;
+      }
+      this._propBase = plan.propBase;
+      if (plan.kind === "single") {
+        this._startDragHold(plan.clampedPct, plan.watch, plan.watchTargets);
+        this._callLight("turn_on", { brightness: plan.brightness }, { entity_id: plan.entityId });
+        return;
+      }
+      this._startDragHold(plan.clampedPct, plan.ids, plan.targets);
+      for (const group of plan.groups) {
+        this._callLight(
+          "turn_on",
+          { brightness: group.brightness },
+          { entity_id: group.entityIds.length === 1 ? group.entityIds[0] : group.entityIds }
+        );
+      }
+    }
+    _snapshot() {
+      return computeLightSnapshot(this._barConfig.entity, this._members, this._hass?.states);
+    }
+    _toggle() {
+      if (!this._hass) return;
+      const hass = this._hass;
+      const cfg = this._barConfig;
+      const { unavailable, actualOn } = this._snapshot();
+      if (unavailable) return;
+      const nextOn = !(this._pending?.on ?? actualOn);
+      this._settle();
+      this._clearDragged();
+      this._propBase = null;
+      const seen = new Map(this._lightIds().map((id) => [id, hass.states[id]]));
+      const pending = {
+        on: nextOn,
+        seen,
+        timer: setTimeout(() => {
+          this._settle();
+          this.requestUpdate();
+        }, PENDING_MS)
+      };
+      this._pending = pending;
+      catchToast(
+        hass.callService(cfg.entity.split(".")[0], nextOn ? "turn_on" : "turn_off", {}, { entity_id: cfg.entity }),
+        (err) => {
+          if (this._pending === pending) this._settle();
+          if (!this._members && isDeliveryError(err)) {
+            markLightUnresponsive(hass, cfg.entity);
+          } else {
+            this.requestUpdate();
+          }
+        }
+      );
+      const plugs = Array.isArray(cfg.plug_entities) ? cfg.plug_entities.filter(Boolean) : [];
+      if (plugs.length) {
+        catchToast(
+          hass.callService(
+            "switch",
+            nextOn ? "turn_on" : "turn_off",
+            {},
+            { entity_id: plugs.length === 1 ? plugs[0] : plugs }
+          )
+        );
+      }
+      this.requestUpdate();
+    }
+    _settle() {
+      if (this._pending?.timer != null) clearTimeout(this._pending.timer);
+      this._pending = null;
+    }
+    _syncPropBase() {
+      const prop = this._propBase;
+      if (!prop) return;
+      const onDim = this._onDimmableMembers();
+      const sameSet = onDim.length === prop.baseline.size && onDim.every(({ id }) => prop.baseline.has(id));
+      if (prop.selectState !== this._selectState() || !sameSet) {
+        this._propBase = null;
+        return;
+      }
+      const expired = Date.now() - prop.at > PENDING_MS;
+      for (const { id, bri } of onDim) {
+        const sent = prop.sent.get(id);
+        if (sent !== void 0 && Math.abs(bri - sent) <= PROP_TOLERANCE) {
+          prop.reported.add(id);
+          continue;
+        }
+        const prior = prop.prior.get(id) || [];
+        if (prop.reported.has(id) || expired || !prior.some((v2) => Math.abs(bri - v2) <= PROP_TOLERANCE)) {
+          this._propBase = null;
+          return;
+        }
+      }
+    }
+    _name() {
+      const cfg = this._barConfig;
+      return cfg.name || this._hass?.states[cfg.entity]?.attributes?.friendly_name || cfg.entity;
+    }
+    _icon(snap) {
+      const cfg = this._barConfig;
+      if (cfg.icon) return cfg.icon;
+      if (snap.useGroupCounts) return snap.unavailable ? "mdi:lightbulb-group-off-outline" : "mdi:lightbulb-group";
+      if (snap.entityState?.attributes?.icon) return snap.entityState.attributes.icon;
+      if (cfg.plug) return "mdi:power-socket-eu";
+      if (snap.unavailable) return snap.unresponsive ? "mdi:lightbulb-alert-outline" : "mdi:lightbulb-off-outline";
+      return snap.actualOn ? "mdi:lightbulb" : "mdi:lightbulb-outline";
+    }
+    _reconcileAndBuildState() {
+      const cfg = this._barConfig;
+      const snap = this._snapshot();
+      const { entityState, availableMembers, onMembers, unavailable, actualOn } = snap;
+      const lightIds = this._lightIds();
+      if (unavailable) {
+        this._settle();
+        this._clearDragged();
+        this._dragging = null;
+        this._propBase = null;
+      } else {
+        this._syncPropBase();
+      }
+      let brightnessVals = onMembers.map((s4) => s4.attributes?.brightness).filter((b3) => typeof b3 === "number");
+      if (!brightnessVals.length && actualOn && entityState?.state === "on" && typeof entityState.attributes?.brightness === "number") {
+        brightnessVals = [entityState.attributes.brightness];
+      }
+      const pct = brightnessVals.length ? Math.max(1, Math.round(brightnessVals.reduce((a3, b3) => a3 + b3, 0) / brightnessVals.length / 255 * 100)) : 0;
+      if (this._hass) {
+        const allAvailableOn = availableMembers.length ? availableMembers.every((s4) => s4.state === "on") : actualOn;
+        const reported = this._pending && lightIds.some((id) => this._hass?.states[id] !== this._pending?.seen.get(id));
+        const pendingSettled = this._pending && (this._pending.on ? allAvailableOn : !actualOn);
+        if (reported && pendingSettled) {
+          this._settle();
+        } else if (reported && this._pending && !this._pending.narrowed) {
+          this._pending.narrowed = true;
+          if (this._pending.timer != null) clearTimeout(this._pending.timer);
+          this._pending.timer = setTimeout(() => {
+            this._settle();
+            this.requestUpdate();
+          }, DRAG_STRAGGLER_MS);
+        }
+        if (this._dragged) {
+          const { watch, seen, targets } = this._dragged;
+          const settledCount = watch.filter((id) => {
+            const cur = this._hass?.states[id];
+            if (!cur || cur === seen.get(id)) return false;
+            const want = targets.get(id);
+            if (typeof want !== "number") return true;
+            return cur.state === "on" && typeof cur.attributes?.brightness === "number" && Math.abs(cur.attributes.brightness - want) <= PROP_TOLERANCE;
+          }).length;
+          if (settledCount >= watch.length) {
+            this._clearDragged();
+          } else if (settledCount > 0 && !this._dragged.narrowed) {
+            this._dragged.narrowed = true;
+            if (this._dragged.timer != null) clearTimeout(this._dragged.timer);
+            this._dragged.timer = setTimeout(() => {
+              this._dragged = null;
+              this.requestUpdate();
+            }, DRAG_STRAGGLER_MS);
+          }
+        }
+      }
+      const pending = this._pending;
+      const dragged = unavailable || pending ? null : this._dragging ?? this._dragged?.pct ?? null;
+      const shownOn = unavailable ? false : pending ? pending.on : actualOn || dragged != null;
+      const scene = cfg.plug || unavailable ? null : this._activeScene();
+      const { rgb: rawRgb, gradient: rawGradient } = cfg.plug ? { rgb: AMBER, gradient: [] } : barColourState(scene, actualOn ? entityState : null, onMembers);
+      const rgb = cleanRgb(rawRgb) || [...AMBER];
+      const gradient = Array.isArray(rawGradient) ? rawGradient.map(cleanRgb).filter((c4) => c4 !== null) : [];
+      const dimmable = (this._members || [cfg.entity]).some(
+        (id) => this._memberDimmable(id, this._hass?.states[id])
+      );
+      const name = this._name();
+      const icon = this._icon(snap);
+      let tint = null;
+      if (shownOn) {
+        const colours = scene ? sceneColours(scene) : null;
+        const look = colours?.length ? sceneLook(colours, { raw: scene?.kind === "effect" }) : sceneLook([rgb], { raw: true });
+        tint = look["--tint"] ?? null;
+      }
+      const sliderFill = shownOn && gradient.length >= 2 ? `linear-gradient(90deg, ${gradient.map((c4) => `rgb(${c4})`).join(", ")})` : null;
+      return {
+        ...snap,
+        pending,
+        dragged,
+        pct,
+        shownOn,
+        scene,
+        rgb,
+        gradient,
+        onCount: onMembers.length,
+        availCount: availableMembers.length,
+        dimmable,
+        name,
+        icon,
+        tint,
+        sliderFill
+      };
+    }
+    willUpdate(_changed) {
+      if (this._config) {
+        this._viewState = this._reconcileAndBuildState();
+      } else {
+        this._viewState = null;
+      }
+    }
+    _onSliderInput(ev) {
+      const input = ev.currentTarget;
+      this._dragging = Number(input.value);
+    }
+    _onSliderChange(ev) {
+      if (!this._hass) return;
+      const input = ev.currentTarget;
+      this._applyBrightness(Number(input.value));
+      this._dragging = null;
+    }
+  };
+  var ScenicZhaLightBar = class extends ScenicZhaLightBarBase {
+    static styles = [
+      TACTILE_CSS,
+      ICON_BADGE_CSS,
+      SLIDER_CSS,
+      i`
+      :host {
+        display: block;
+        --light-rgb: ${r(AMBER.join(", "))};
+        --bar-h: 34px;
+        --bar-r: 4px;
+      }
+      .hd {
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
+        border-radius: 16px;
+        padding: 10px 14px 12px;
+        margin-top: 8px;
+        background: var(--tt-card);
+        box-shadow: var(--tt-rim), var(--tt-raise);
+        transition: background 220ms;
+      }
+      .hd.plain {
+        padding: 10px 14px;
+      }
+      .hd.on {
+        background: var(
+            --tint,
+            linear-gradient(115deg, color-mix(in srgb, rgb(var(--light-rgb)) 24%, transparent), transparent 85%)
+          ),
+          var(--tt-card);
+      }
+      .hd.unavailable {
+        opacity: 0.5;
+      }
+      .top {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 44px;
+      }
+      .back {
+        position: relative;
+        flex: none;
+        width: 36px;
+        height: 36px;
+        margin: 0 2px 0 0;
+        border: 0;
+        border-radius: 50%;
+        cursor: pointer;
+        background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08);
+        display: grid;
+        place-items: center;
+        color: var(--primary-text-color);
+        --mdc-icon-size: 20px;
+        -webkit-tap-highlight-color: transparent;
+        transition: background-color 150ms;
+      }
+      .back::before {
+        content: "";
+        position: absolute;
+        inset: -4px;
+        border-radius: 50%;
+      }
+      .back:hover {
+        background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.14);
+      }
+      .back:active {
+        background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.2);
+      }
+      .room-ic {
+        flex: none;
+        --mdc-icon-size: 22px;
+        width: 22px;
+        height: 22px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .head-meta {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+      .name {
+        min-width: 0;
+        font-size: 20px;
+        font-weight: 600;
+        line-height: 26px;
+        letter-spacing: -0.01em;
+        color: var(--primary-text-color);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .sub {
+        min-width: 0;
+        font-size: 12px;
+        line-height: 15px;
+        color: var(--secondary-text-color);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .hd:not(.on) input[type="range"] {
+        --fill: 150, 150, 150;
+        --thumb: transparent;
+        --thumb-shadow: none;
+      }
+      input[type="range"] {
+        display: block;
+        width: 100%;
+        margin-top: 6px;
+      }
+    `,
+      THIN_SLIDER_CSS,
+      i`
+      [hidden] {
+        display: none !important;
+      }
+    `
+    ];
+    _onBackClick() {
+      this.dispatchEvent(new CustomEvent("scenic-zha-back", { bubbles: true, composed: true }));
+    }
+    _onToggleClick(ev) {
+      ev.stopPropagation();
+      const s4 = this._viewState;
+      if (!s4?.unavailable) this._toggle();
+    }
+    render() {
+      if (!this._config) return A;
+      const cfg = this._barConfig;
+      const s4 = this._viewState ?? this._reconcileAndBuildState();
+      const {
+        unavailable,
+        unresponsive,
+        useGroupCounts,
+        offlineCount,
+        actualOn,
+        pending,
+        dragged,
+        pct,
+        shownOn,
+        rgb,
+        dimmable,
+        name,
+        icon,
+        tint,
+        sliderFill
+      } = s4;
+      const note = unavailable ? unresponsive ? "Not responding" : "Unavailable" : useGroupCounts && offlineCount > 0 ? `${offlineCount} ${offlineCount === 1 ? "light" : "lights"} offline` : "";
+      const sliderPct = this._dragging != null && !unavailable ? this._dragging : unavailable ? 0 : dragged ?? (pending?.on === false ? 0 : actualOn ? pct : 0);
+      const sliderVal = this._dragging != null && !unavailable ? null : sliderPct || 1;
+      const cardClasses = [
+        "hd",
+        shownOn ? "on" : "",
+        unavailable ? "unavailable" : "",
+        this._dragging != null ? "adj" : "",
+        !dimmable ? "plain" : ""
+      ].filter(Boolean).join(" ");
+      const cardStyles = {
+        "--light-rgb": rgb.join(", "),
+        "--bulb-ink": inkFor(rgb),
+        "--slider-fill": sliderFill,
+        "--tint": tint
+      };
+      return b2`
+      <div class=${cardClasses} style=${o5(cardStyles)}>
+        <div class="top">
+          ${cfg.back ? b2`<button type="button" class="back" aria-label="Back" @click=${this._onBackClick}><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : A}
+          <button
+            type="button"
+            class="badge light"
+            ?disabled=${unavailable}
+            aria-pressed=${String(shownOn)}
+            aria-label=${`Toggle ${name}`}
+            @click=${this._onToggleClick}
+          >
+            <ha-icon class="room-ic" icon=${icon}></ha-icon>
+          </button>
+          <div class="head-meta">
+            <div class="name">${name}</div>
+            <div class="sub" ?hidden=${!note}>${note}</div>
+          </div>
+        </div>
+        <input
+          type="range"
+          min="1"
+          max="100"
+          step="1"
+          ?hidden=${!dimmable}
+          ?disabled=${unavailable}
+          aria-label=${`Brightness of ${name}`}
+          .value=${sliderVal != null ? l3(String(sliderVal)) : A}
+          style=${`--pct: ${sliderPct}%`}
+          @input=${this._onSliderInput}
+          @change=${this._onSliderChange}
+        />
+      </div>
+    `;
+    }
+  };
+
+  // frontend/src/light-tile.ts
+  var ScenicZhaLightTile = class extends ScenicZhaLightBarBase {
+    static styles = [
+      TACTILE_CSS,
+      ICON_BADGE_CSS,
+      FOCUS_CSS,
+      i`
+      :host {
+        display: block;
+        height: 100%;
+        --light-rgb: ${r(AMBER.join(", "))};
+      }
+      /* Matches scene and remote cards: centered circular light bubble toggle above
+         single-line name & state, with unbroken full-card brightness fill. */
+      .lt {
+        position: relative;
+        box-sizing: border-box;
+        height: 100%;
+        min-width: 0;
+        padding: 12px 8px 10px;
+        overflow: hidden;
+        isolation: isolate;
+        container-type: inline-size;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-start;
+        gap: 8px;
+        text-align: center;
+        cursor: pointer;
+        border-radius: 16px;
+        background: var(--tt-card);
+        box-shadow: var(--tt-rim), var(--tt-raise);
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
+        touch-action: pan-x pan-y;
+        transition: translate 80ms, box-shadow 120ms;
+      }
+      .lt.plug {
+        touch-action: auto;
+      }
+      .lt:active:not(.adj):not(.unavailable):not(:has(button.light:active)) {
+        translate: 0 1px;
+        box-shadow: var(--tt-rim), var(--tt-sink);
+      }
+      .lt.unavailable {
+        opacity: 0.5;
+        filter: grayscale(1);
+        cursor: default;
+        box-shadow: var(--tt-rim);
+      }
+      .lv {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 0;
+        bottom: 0;
+        z-index: -1;
+        transform-origin: bottom;
+        transform: scaleY(0);
+        transition: transform 350ms;
+        background: linear-gradient(
+          0deg,
+          color-mix(in srgb, rgb(var(--light-rgb)) 56%, transparent),
+          color-mix(in srgb, rgb(var(--light-rgb)) 24%, transparent)
+        );
+      }
+      .lt.dim .lv {
+        background:
+          linear-gradient(color-mix(in srgb, rgb(var(--light-rgb)) 92%, #fff) 0 2px, transparent 2px),
+          linear-gradient(
+            0deg,
+            color-mix(in srgb, rgb(var(--light-rgb)) 56%, transparent),
+            color-mix(in srgb, rgb(var(--light-rgb)) 24%, transparent)
+          );
+      }
+      .lt.on .lv {
+        transform: scaleY(var(--lvl-f, 1));
+      }
+      .lt.on {
+        box-shadow:
+          var(--tt-rim),
+          var(--tt-raise),
+          0 8px 18px -10px rgb(var(--light-rgb));
+      }
+      .lt.on:active:not(.adj):not(.unavailable):not(:has(button.light:active)) {
+        box-shadow: var(--tt-rim), var(--tt-sink);
+      }
+      .lt.adj .lv {
+        transition: none;
+        background: linear-gradient(
+          rgb(var(--light-rgb)) 0 3px,
+          color-mix(in srgb, rgb(var(--light-rgb)) 40%, transparent) 3px
+        );
+      }
+      .bulb {
+        --badge: 56px;
+        --badge-ic: 26px;
+      }
+      .lamp-ic {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        color: inherit;
+      }
+      .meta {
+        width: 100%;
+        min-width: 0;
+        border: 0;
+        background: none;
+        padding: 0;
+        margin: 0;
+        font: inherit;
+        color: inherit;
+        cursor: inherit;
+        border-radius: 8px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+        text-align: center;
+      }
+      button.meta:focus {
+        outline: none;
+      }
+      button.meta:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 2px;
+      }
+      .name {
+        display: block;
+        width: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: 13px;
+        font-weight: 500;
+        line-height: 16px;
+        color: var(--primary-text-color);
+      }
+      .state {
+        font-size: 11.5px;
+        line-height: 14px;
+        color: var(--secondary-text-color);
+        font-variant-numeric: tabular-nums;
+      }
+      .lt.on .state {
+        color: color-mix(in srgb, rgb(var(--light-rgb)) 30%, var(--primary-text-color));
+      }
+      @container (max-width: 108px) {
+        .bulb {
+          --badge: 50px;
+        }
+        .name {
+          font-size: 12px;
+          line-height: 15px;
+        }
+        .state {
+          font-size: 10.5px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .lt,
+        .lv {
+          transition: none !important;
+        }
+      }
+      :host([editing]) .lt {
+        cursor: grab;
+        box-shadow: var(--tt-rim);
+        -webkit-touch-callout: none;
+        padding-bottom: 30px;
+      }
+      :host([editing]) .lt:active {
+        translate: none;
+        box-shadow: var(--tt-rim);
+      }
+      :host([editing]) .state {
+        display: none;
+      }
+      :host(.dragging) .lt {
+        cursor: grabbing;
+        scale: 1.04;
+        box-shadow:
+          var(--tt-rim),
+          0 12px 28px -8px rgba(0, 0, 0, 0.45);
+      }
+    `
+    ];
+    _drag;
+    _pct;
+    _wiredCard;
+    constructor() {
+      super();
+      this._drag = null;
+      this._pct = 0;
+      this._wiredCard = null;
+    }
+    _activeScene() {
+      return lampScene(this._barConfig.entity);
+    }
+    setConfig(config) {
+      this._clearDragTimer();
+      if (this._drag?.parent) this._drag.parent._lock = false;
+      this._drag = null;
+      super.setConfig(config);
+    }
+    _clearDragTimer() {
+      if (this._drag?.timer != null) clearTimeout(this._drag.timer);
+      if (this._drag) this._drag.timer = null;
+    }
+    disconnectedCallback() {
+      this._clearDragTimer();
+      if (this._drag?.parent) this._drag.parent._lock = false;
+      this._drag = null;
+      super.disconnectedCallback();
+    }
+    // Up or down sets the brightness, with the fill following. Touch waits for
+    // PICK_UP_MS before locking so vertical/horizontal scroll wins on a swipe;
+    // mouse locks after 8 px of vertical movement.
+    _wireDrag(card) {
+      const lockDrag = (d3) => {
+        d3.timer = null;
+        d3.locked = true;
+        try {
+          card.setPointerCapture(d3.id);
+        } catch {
+        }
+        d3.parent = this.parentElement;
+        if (d3.parent) d3.parent._lock = true;
+      };
+      card.addEventListener("pointerdown", (ev) => {
+        if (this._barConfig.plug) return;
+        const id = this._barConfig.entity;
+        const target = ev.target;
+        if (this._drag || this.hasAttribute("editing") || ev.button !== 0 || target?.closest(".light") || card.classList.contains("unavailable") || !this._memberDimmable(id, this._hass?.states[id])) {
+          return;
+        }
+        const d3 = {
+          id: ev.pointerId,
+          touch: ev.pointerType === "touch",
+          x: ev.clientX,
+          y: ev.clientY,
+          h: card.getBoundingClientRect().height,
+          start: this._pct || 0,
+          locked: false,
+          timer: null
+        };
+        if (d3.touch) {
+          d3.timer = setTimeout(() => {
+            if (this._drag === d3) lockDrag(d3);
+          }, PICK_UP_MS);
+        }
+        this._drag = d3;
+      });
+      card.addEventListener(
+        "touchmove",
+        (ev) => {
+          if (this._drag?.locked) ev.preventDefault();
+        },
+        { passive: false }
+      );
+      card.addEventListener("contextmenu", (ev) => {
+        if (this._drag?.locked) ev.preventDefault();
+      });
+      card.addEventListener("pointermove", (ev) => {
+        const d3 = this._drag;
+        if (!d3 || ev.pointerId !== d3.id) return;
+        const dx = ev.clientX - d3.x;
+        const dy = ev.clientY - d3.y;
+        if (!d3.locked) {
+          if (Math.hypot(dx, dy) < 8) return;
+          if (d3.touch) {
+            if (d3.timer != null) clearTimeout(d3.timer);
+            this._drag = null;
+            return;
+          }
+          if (Math.abs(dx) >= Math.abs(dy)) {
+            this._drag = null;
+            return;
+          }
+          lockDrag(d3);
+        }
+        this._dragging = Math.max(1, Math.min(100, Math.round(d3.start - dy / d3.h * 100)));
+      });
+      const end = (ev) => {
+        const d3 = this._drag;
+        if (!d3 || ev.pointerId !== d3.id) return;
+        if (d3.timer != null) clearTimeout(d3.timer);
+        this._drag = null;
+        if (!d3.locked) return;
+        if (d3.parent) d3.parent._lock = false;
+        const pct = this._dragging;
+        this._dragging = null;
+        if (pct == null) return;
+        const stop = (e5) => e5.stopImmediatePropagation();
+        card.addEventListener("click", stop, { capture: true, once: true });
+        setTimeout(() => card.removeEventListener("click", stop, true), 0);
+        if (ev.type === "pointerup" && this._hass) this._applyBrightness(pct);
+      };
+      card.addEventListener("pointerup", end);
+      card.addEventListener("pointercancel", end);
+    }
+    _onLightClick(ev) {
+      ev.stopPropagation();
+      const s4 = this._viewState;
+      if (this.hasAttribute("editing") || s4?.unavailable) return;
+      this._toggle();
+    }
+    _openTile() {
+      if (this.hasAttribute("editing")) return;
+      const cfg = this._barConfig;
+      if (cfg.plug) {
+        this.dispatchEvent(
+          new CustomEvent("hass-more-info", {
+            bubbles: true,
+            composed: true,
+            detail: { entityId: cfg.entity }
+          })
+        );
+        return;
+      }
+      this.dispatchEvent(
+        new CustomEvent("scenic-zha-open-light", {
+          bubbles: true,
+          composed: true,
+          detail: { entity_id: cfg.entity }
+        })
+      );
+    }
+    _onMetaClick(ev) {
+      ev.stopPropagation();
+      this._openTile();
+    }
+    _onCardClick(ev) {
+      const target = ev.target;
+      if (target?.closest(".light")) return;
+      ev.stopPropagation();
+      this._openTile();
+    }
+    updated(changed) {
+      super.updated(changed);
+      const card = this.renderRoot.querySelector(".lt");
+      if (card && card !== this._wiredCard) {
+        this._wiredCard = card;
+        this._wireDrag(card);
+      }
+    }
+    render() {
+      if (!this._config) return A;
+      const cfg = this._barConfig;
+      const s4 = this._viewState ?? this._reconcileAndBuildState();
+      const { entityState, unavailable, unresponsive, actualOn, dragged, pct, shownOn, rgb, name, icon } = s4;
+      const plug = Boolean(cfg.plug);
+      const dimmable = !plug && this._memberDimmable(cfg.entity, entityState);
+      const level = dimmable ? dragged ?? pct : 0;
+      this._pct = actualOn ? pct : 0;
+      const stateText = unavailable ? unresponsive ? "Not responding" : "Unavailable" : !shownOn ? "Off" : level ? `${level}%` : "On";
+      const cardClasses = [
+        "lt",
+        plug ? "plug" : "",
+        dimmable ? "dim" : "",
+        shownOn ? "on" : "",
+        unavailable ? "unavailable" : "",
+        this._dragging != null ? "adj" : ""
+      ].filter(Boolean).join(" ");
+      const cardStyles = {
+        "--light-rgb": rgb.join(", "),
+        "--bulb-ink": inkFor(rgb),
+        "--lvl-f": String((level ? Math.max(4, level) : 100) / 100)
+      };
+      return b2`
+      <div class=${cardClasses} style=${o5(cardStyles)} @click=${this._onCardClick}>
+        <span class="lv"></span>
+        <button
+          type="button"
+          class="badge bulb light"
+          ?disabled=${unavailable}
+          aria-pressed=${String(shownOn)}
+          aria-label=${`Toggle ${name}`}
+          @click=${this._onLightClick}
+        >
+          <ha-icon class="lamp-ic" icon=${icon}></ha-icon>
+        </button>
+        <button
+          type="button"
+          class="meta"
+          aria-label=${`Open ${name}`}
+          @click=${this._onMetaClick}
+        >
+          <span class="name">${name}</span>
+          <span class="state">${stateText}</span>
+        </button>
+        <slot></slot>
+      </div>
+    `;
+    }
+  };
+
+  // frontend/src/room-tile.ts
+  var ScenicZhaRoomTile = class extends ScenicZhaLightBarBase {
+    static styles = [
+      TACTILE_CSS,
+      ICON_BADGE_CSS,
+      SLIDER_CSS,
+      TILE_CSS,
+      i`
+      :host {
+        display: block;
+        --light-rgb: ${r(AMBER.join(", "))};
+        --bar-h: 22px;
+        --bar-r: 4px;
+        --thumb-sz: 18px;
+        --thumb-mt: -5px;
+        --thumb-shadow-def: 0 1px 4px rgba(0, 0, 0, 0.35);
+      }
+      .tl {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0;
+        padding: 10px 14px 8px;
+      }
+      .tl.plain {
+        padding: 10px 14px;
+      }
+      .tl.on {
+        background: var(--tint), var(--tt-card);
+      }
+      :host([house]) .name {
+        font-size: 16px;
+      }
+      :host([sel]) .tl.on {
+        --tt-ring: inset 0 0 0 1.5px color-mix(in srgb, rgb(var(--light-rgb)) 52%, var(--primary-text-color));
+      }
+      :host([sel]) .tl:not(.on) {
+        --tt-ring: inset 0 0 0 1.5px color-mix(in srgb, var(--primary-text-color) 38%, var(--divider-color));
+        background: color-mix(in srgb, var(--primary-text-color) 5%, var(--tt-card));
+      }
+      .top {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 40px;
+      }
+      .tl.on .sub {
+        color: color-mix(in srgb, rgb(var(--light-rgb)) 30%, var(--primary-text-color));
+      }
+      .tl:not(.on) input[type="range"] {
+        --fill: 150, 150, 150;
+        --thumb: transparent;
+        --thumb-shadow: none;
+      }
+      input[type="range"] {
+        flex: none;
+        display: block;
+        width: 100%;
+        --bar-h: 22px;
+        margin-top: 6px;
+      }
+    `,
+      THIN_SLIDER_CSS,
+      i`
+      [hidden] {
+        display: none !important;
+      }
+    `
+    ];
+    _onLightClick(ev) {
+      ev.stopPropagation();
+      const s4 = this._viewState;
+      if (!s4?.unavailable) this._toggle();
+    }
+    _openRoom() {
+      this.dispatchEvent(
+        new CustomEvent("scenic-zha-open", {
+          bubbles: true,
+          composed: true,
+          detail: { kind: "room", id: this._barConfig.zone_id }
+        })
+      );
+    }
+    _onOpenClick(ev) {
+      ev.stopPropagation();
+      this._openRoom();
+    }
+    _onCardClick(ev) {
+      const target = ev.target;
+      if (target?.closest(".light") || target?.closest("input")) return;
+      ev.stopPropagation();
+      this._openRoom();
+    }
+    _onSliderClick(ev) {
+      ev.stopPropagation();
+    }
+    render() {
+      if (!this._config) return A;
+      const cfg = this._barConfig;
+      const s4 = this._viewState ?? this._reconcileAndBuildState();
+      const {
+        unavailable,
+        actualOn,
+        pending,
+        dragged,
+        pct,
+        shownOn,
+        rgb,
+        dimmable,
+        name,
+        icon,
+        tint,
+        sliderFill
+      } = s4;
+      const sliderPct = this._dragging != null && !unavailable ? this._dragging : unavailable ? 0 : dragged ?? (pending?.on === false ? 0 : actualOn ? pct : 0);
+      const sliderVal = this._dragging != null && !unavailable ? null : sliderPct || 1;
+      const subText = roomTileSubtitle(s4, { house: Boolean(cfg.umbrella) });
+      const cardClasses = [
+        "tl",
+        shownOn ? "on" : "",
+        unavailable ? "unavailable" : "",
+        this._dragging != null ? "adj" : "",
+        !dimmable ? "plain" : ""
+      ].filter(Boolean).join(" ");
+      const cardStyles = {
+        "--light-rgb": rgb.join(", "),
+        "--bulb-ink": inkFor(rgb),
+        "--slider-fill": sliderFill,
+        "--tint": tint
+      };
+      return b2`
+      <div class=${cardClasses} style=${o5(cardStyles)} @click=${this._onCardClick}>
+        <div class="top">
+          <button
+            type="button"
+            class="badge light"
+            ?disabled=${unavailable}
+            aria-pressed=${String(shownOn)}
+            aria-label=${`Toggle ${name}`}
+            @click=${this._onLightClick}
+          >
+            <ha-icon class="room-ic" icon=${icon}></ha-icon>
+          </button>
+          <button
+            type="button"
+            class="open"
+            aria-label=${`Open ${name}`}
+            @click=${this._onOpenClick}
+          >
+            <span class="meta">
+              <span class="name">${name}</span>
+              <span class="sub">${subText}</span>
+            </span>
+          </button>
+        </div>
+        <input
+          type="range"
+          min="1"
+          max="100"
+          step="1"
+          ?hidden=${!dimmable}
+          ?disabled=${unavailable}
+          aria-label=${`Brightness of ${name}`}
+          .value=${sliderVal != null ? l3(String(sliderVal)) : A}
+          style=${`--pct: ${sliderPct}%`}
+          @click=${this._onSliderClick}
+          @input=${this._onSliderInput}
+          @change=${this._onSliderChange}
+        />
+      </div>
+    `;
+    }
+  };
+
+  // frontend/src/scene-tile.ts
+  var ScenicZhaSceneTile = class extends ScenicZhaCard {
+    static styles = [
+      TACTILE_CSS,
+      i`
+      :host {
+        display: block;
+        height: 100%;
+        --card-bg: var(--tt-card);
+      }
+      /* Hue-style scene tile: calm elevated card with centered circular medallion;
+         when running, the whole tile illuminates in the scene's light colour. */
+      .t {
+        position: relative;
+        box-sizing: border-box;
+        height: 100%;
+        border-radius: 16px;
+        cursor: pointer;
+        padding: 0;
+        container-type: inline-size;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-tap-highlight-color: transparent;
+        background: var(--card-bg);
+        box-shadow: var(--tt-rim), var(--tt-raise);
+        transition: translate 120ms, scale 120ms, box-shadow 160ms, background 180ms;
+      }
+      .t.unavailable {
+        opacity: 0.48;
+        filter: grayscale(0.8);
+        cursor: default;
+        box-shadow: var(--tt-rim);
+      }
+      :host([editing]) .t.unavailable {
+        opacity: 1;
+        filter: none;
+      }
+      .t-main {
+        box-sizing: border-box;
+        width: 100%;
+        height: 100%;
+        border: 0;
+        border-radius: inherit;
+        background: none;
+        color: inherit;
+        font: inherit;
+        cursor: inherit;
+        padding: 12px 8px 10px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-start;
+        gap: 8px;
+        text-align: center;
+      }
+      .t-main:focus {
+        outline: none;
+      }
+      .t-main:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 2px;
+      }
+      :host(:not([editing])) .t:not(.unavailable):active:not(:has(.pp:active)) {
+        translate: 0 2px;
+        scale: 0.985;
+        box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08), var(--tt-sink);
+      }
+      .t.run {
+        background: var(--wash, none), var(--card-bg);
+        box-shadow:
+          0 0 0 1.5px color-mix(in srgb, var(--c0) 55%, rgba(255, 255, 255, 0.4)),
+          0 10px 24px -8px color-mix(in srgb, var(--c0) 58%, transparent),
+          inset 0 1px 0 rgba(255, 255, 255, 0.35);
+      }
+      .t.run::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        pointer-events: none;
+        background: radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.28), transparent 72%);
+        opacity: 0;
+        animation: breathe 5s ease-in-out infinite;
+      }
+      @keyframes breathe {
+        50% {
+          opacity: 0.7;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .t.run::after {
+          animation: none;
+          opacity: 0;
+        }
+        .t,
+        .pp,
+        .med {
+          transition: none !important;
+        }
+      }
+      :host(:not([editing])) .t.run:not(.unavailable):active:not(:has(.pp:active)) {
+        box-shadow:
+          0 0 0 1.5px color-mix(in srgb, var(--c0) 55%, rgba(255, 255, 255, 0.4)),
+          var(--tt-sink);
+      }
+      .med {
+        position: relative;
+        width: 56px;
+        height: 56px;
+        border-radius: 50%;
+        flex: none;
+        overflow: hidden;
+        display: grid;
+        place-items: center;
+        background: var(--swatch, var(--wash, none)), var(--card-bg);
+        box-shadow:
+          0 3px 10px rgba(0, 0, 0, 0.22),
+          inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+        transition: width 140ms, height 140ms, box-shadow 160ms;
+      }
+      .t.img .med {
+        background: var(--card-bg);
+      }
+      .t.run .med {
+        box-shadow:
+          0 4px 14px rgba(0, 0, 0, 0.26),
+          0 0 0 2px rgba(255, 255, 255, 0.5);
+      }
+      .photo {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        border-radius: 50%;
+        opacity: 0;
+      }
+      .photo.ready {
+        opacity: 1;
+      }
+      .icon {
+        --mdc-icon-size: 26px;
+        width: 26px;
+        height: 26px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--ink);
+        filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2));
+      }
+      .t.img .icon {
+        display: none;
+      }
+      .meta {
+        width: 100%;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+      }
+      .name {
+        width: 100%;
+        font-size: 13px;
+        font-weight: 500;
+        line-height: 16px;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
+        overflow-wrap: break-word;
+        color: var(--primary-text-color);
+      }
+      .t.run .name {
+        color: var(--ink);
+      }
+      .now {
+        display: none;
+        width: 100%;
+        font-size: 11px;
+        line-height: 13px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: var(--secondary-text-color);
+      }
+      .t.step .now {
+        display: block;
+      }
+      .t.step .name {
+        -webkit-line-clamp: 1;
+      }
+      .t.run .now {
+        color: color-mix(in srgb, var(--ink) 78%, transparent);
+      }
+      /* Hue-style pause/play overlay centered directly over the circular medallion,
+         semi-opaque so the scene photo or gradient remains visible underneath. */
+      :host(:not([editing])) .t.run.dyn .icon {
+        opacity: 0;
+      }
+      .pp {
+        display: none;
+        position: absolute;
+        z-index: 3;
+        top: 12px;
+        left: 50%;
+        translate: -50% 0;
+        width: 56px;
+        height: 56px;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        place-items: center;
+        --mdc-icon-size: 28px;
+        cursor: pointer;
+        background: rgba(0, 0, 0, 0.24);
+        color: rgba(255, 255, 255, 0.88);
+        -webkit-backdrop-filter: blur(1px);
+        backdrop-filter: blur(1px);
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
+        -webkit-tap-highlight-color: transparent;
+        transition:
+          width 140ms,
+          height 140ms,
+          background-color 140ms,
+          color 140ms,
+          scale 80ms,
+          translate 80ms,
+          box-shadow 120ms;
+      }
+      .pp ha-icon {
+        filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.45));
+      }
+      .pp:hover {
+        background: rgba(0, 0, 0, 0.34);
+        color: rgba(255, 255, 255, 0.96);
+      }
+      .pp:active {
+        translate: -50% 1px;
+        scale: 0.95;
+        background: rgba(0, 0, 0, 0.42);
+        box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.32);
+      }
+      .pp:focus {
+        outline: none;
+      }
+      .pp:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 2px;
+      }
+      .run.dyn .pp {
+        display: grid;
+      }
+      :host([editing]) .t {
+        cursor: grab;
+        box-shadow: var(--tt-rim), var(--tt-raise);
+        -webkit-touch-callout: none;
+      }
+      :host([editing]) .t-main {
+        gap: 6px;
+        padding-top: 10px;
+      }
+      :host([editing]) .name {
+        display: block;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      :host([editing]) .pp,
+      :host([editing]) .now {
+        display: none !important;
+      }
+      :host(.dragging) .t {
+        cursor: grabbing;
+        scale: 1.04;
+        box-shadow:
+          var(--tt-rim),
+          0 12px 28px -8px rgba(0, 0, 0, 0.45);
+      }
+      @container (max-width: 108px) {
+        .med {
+          width: 50px;
+          height: 50px;
+        }
+        .pp {
+          width: 50px;
+          height: 50px;
+          --mdc-icon-size: 26px;
+        }
+        .name {
+          font-size: 12px;
+          line-height: 15px;
+        }
+        .now {
+          font-size: 10.5px;
+        }
+      }
+    `
+    ];
+    static properties = {
+      _scene: { state: true },
+      _pickedActive: { state: true },
+      _imgFailed: { state: true },
+      _imgReady: { state: true },
+      _pendingPaused: { state: true }
+    };
+    _imgUrl;
+    _picked;
+    _pickedToken;
+    _pickedKey;
+    _sceneKey;
+    constructor() {
+      super();
+      this._scene = null;
+      this._pickedActive = false;
+      this._imgFailed = false;
+      this._imgReady = false;
+      this._pendingPaused = null;
+      this._imgUrl = null;
+      this._picked = null;
+      this._pickedToken = null;
+      this._pickedKey = null;
+      this._sceneKey = null;
+    }
+    get _tileConfig() {
+      return this._config;
+    }
+    _validate(config) {
+      const cfg = config;
+      if (!cfg?.scene || typeof cfg.scene.key !== "string" || !cfg.scene.key) {
         throw new Error("scene with key is required");
       }
-      this._scene = {
-        ...config.scene,
-        name: config.scene.name || config.scene.key,
-        icon: config.scene.icon || "mdi:palette"
+      const nextScene = {
+        ...cfg.scene,
+        name: cfg.scene.name || cfg.scene.key
       };
+      const nextUrl = sceneImageUrl(nextScene);
+      if (nextUrl !== this._imgUrl) {
+        this._imgUrl = nextUrl;
+        this._imgFailed = false;
+        this._imgReady = Boolean(nextUrl && decodedSceneImages.has(nextUrl));
+      }
+      this._scene = nextScene;
     }
     getCardSize() {
       return 2;
@@ -8487,290 +12093,16 @@
     get scene() {
       return this._scene;
     }
-    // The lamp this tile starts the scene on (LightPickerSheet), or null for the room.
+    // The lamp this tile starts the scene on (ScenicZhaLightPicker), or null for the room.
     get _lamp() {
-      return this._config.target?.kind === "lamp" ? this._config.target.entity_id : null;
+      return this._tileConfig?.target?.kind === "lamp" ? this._tileConfig.target.entity_id : null;
     }
     connectedCallback() {
+      super.connectedCallback();
       sceneTiles.add(this);
     }
-    refreshShared() {
-      this._update();
-    }
-    _watching() {
-      return [...new Set([
-        this._config.select_entity_id,
-        this._config.room_light,
-        this._config.dynamic_switch,
-        this._lamp,
-        ...Array.isArray(this._config.member_entities) ? this._config.member_entities : []
-      ].filter(Boolean))];
-    }
-    _unavailable() {
-      if (!this._hass) return false;
-      const lamp = this._lamp;
-      if (lamp) return isLightOffline(lamp, this._hass.states[lamp]);
-      const members = Array.isArray(this._config.member_entities) && this._config.member_entities.length ? this._config.member_entities : null;
-      if (members && members.every((id) => isLightOffline(id, this._hass.states[id]))) return true;
-      const light = this._config.room_light;
-      if (!light) return false;
-      return members ? isStateUnavailable(this._hass.states[light]) : isLightOffline(light, this._hass.states[light]);
-    }
-    // Running: the room's select shows this scene and the room is on, or the lamp's own scene is this one and it is on.
-    _marked() {
-      if (!this._hass || this._unavailable()) return false;
-      const lamp = this._lamp;
-      if (lamp) {
-        return shared.data?.lamp_scenes?.[lamp]?.key === this._scene.key && this._hass.states[lamp]?.state === "on";
-      }
-      const id = this._config.select_entity_id;
-      const st = id && this._hass.states[id];
-      const light = this._config.room_light;
-      return Boolean(st && !isStateUnavailable(st) && st.state === this._scene.name && (!light || this._hass.states[light]?.state === "on"));
-    }
-    _render() {
-      if (this._card) {
-        this._syncStatic();
-        return;
-      }
-      this._root.innerHTML = `
-      <style>
-        ${TACTILE_CSS}
-        :host { display: block; height: 100%; --card-bg: var(--tt-card); }
-        /* Hue-style scene tile: calm elevated card with centered circular medallion;
-           when running, the whole tile illuminates in the scene's light colour. */
-        .t { position: relative; box-sizing: border-box; height: 100%; border-radius: 16px; cursor: pointer;
-             padding: 0; container-type: inline-size;
-             user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
-             background: var(--card-bg); box-shadow: var(--tt-rim), var(--tt-raise);
-             transition: translate 120ms, scale 120ms, box-shadow 160ms, background 180ms; }
-        .t.unavailable { opacity: 0.48; filter: grayscale(0.8); cursor: default; box-shadow: var(--tt-rim); }
-        :host([editing]) .t.unavailable { opacity: 1; filter: none; }
-        .t-main { box-sizing: border-box; width: 100%; height: 100%; border: 0; border-radius: inherit; background: none;
-                  color: inherit; font: inherit; cursor: inherit; padding: 12px 8px 10px;
-                  display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
-                  gap: 8px; text-align: center; }
-        .t-main:focus { outline: none; }
-        .t-main:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-        :host(:not([editing])) .t:not(.unavailable):active:not(:has(.pp:active)) { translate: 0 2px; scale: 0.985;
-             box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08), var(--tt-sink); }
-        .t.run { background: var(--wash, none), var(--card-bg);
-                 box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--c0) 55%, rgba(255, 255, 255, 0.4)),
-                             0 10px 24px -8px color-mix(in srgb, var(--c0) 58%, transparent),
-                             inset 0 1px 0 rgba(255, 255, 255, 0.35); }
-        .t.run::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-                        background: radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.28), transparent 72%);
-                        opacity: 0; animation: breathe 5s ease-in-out infinite; }
-        @keyframes breathe { 50% { opacity: 0.7; } }
-        @media (prefers-reduced-motion: reduce) { .t.run::after { animation: none; opacity: 0; } .t, .pp, .med { transition: none !important; } }
-        :host(:not([editing])) .t.run:not(.unavailable):active:not(:has(.pp:active)) {
-             box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--c0) 55%, rgba(255, 255, 255, 0.4)), var(--tt-sink); }
-        .med { position: relative; width: 56px; height: 56px; border-radius: 50%; flex: none; overflow: hidden;
-               display: grid; place-items: center;
-               background: var(--swatch, var(--wash, none)), var(--card-bg);
-               box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.16);
-               transition: width 140ms, height 140ms, box-shadow 160ms; }
-        .t.img .med { background: var(--card-bg); }
-        .t.run .med { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.26), 0 0 0 2px rgba(255, 255, 255, 0.5); }
-        .photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; opacity: 0; }
-        .photo.ready { opacity: 1; }
-        .icon { --mdc-icon-size: 26px; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center;
-                color: var(--ink); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2)); }
-        .t.img .icon { display: none; }
-        .meta { width: 100%; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
-        .name { width: 100%; font-size: 13px; font-weight: 500; line-height: 16px;
-                display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word;
-                color: var(--primary-text-color); }
-        .t.run .name { color: var(--ink); }
-        .now { display: none; width: 100%; font-size: 11px; line-height: 13px; font-variant-numeric: tabular-nums;
-               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--secondary-text-color); }
-        .t.step .now { display: block; }
-        .t.step .name { -webkit-line-clamp: 1; }
-        .t.run .now { color: color-mix(in srgb, var(--ink) 78%, transparent); }
-        /* Hue-style pause/play overlay centered directly over the circular medallion,
-           semi-opaque so the scene photo or gradient remains visible underneath. */
-        :host(:not([editing])) .t.run.dyn .icon { opacity: 0; }
-        .pp { display: none; position: absolute; z-index: 3; top: 12px; left: 50%; translate: -50% 0;
-              width: 56px; height: 56px; padding: 0; border: 0; border-radius: 50%;
-              place-items: center; --mdc-icon-size: 28px; cursor: pointer;
-              background: rgba(0, 0, 0, 0.24); color: rgba(255, 255, 255, 0.88);
-              -webkit-backdrop-filter: blur(1px); backdrop-filter: blur(1px);
-              box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
-              -webkit-tap-highlight-color: transparent;
-              transition: width 140ms, height 140ms, background-color 140ms, color 140ms, scale 80ms, translate 80ms, box-shadow 120ms; }
-        .pp ha-icon { filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.45)); }
-        .pp:hover { background: rgba(0, 0, 0, 0.34); color: rgba(255, 255, 255, 0.96); }
-        .pp:active { translate: -50% 1px; scale: 0.95; background: rgba(0, 0, 0, 0.42);
-                     box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.32); }
-        .pp:focus { outline: none; }
-        .pp:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-        .run.dyn .pp { display: grid; }
-        :host([editing]) .t { cursor: grab; box-shadow: var(--tt-rim), var(--tt-raise); -webkit-touch-callout: none; }
-        :host([editing]) .t-main { gap: 6px; padding-top: 10px; }
-        :host([editing]) .name { display: block; white-space: nowrap; text-overflow: ellipsis; }
-        :host([editing]) .pp, :host([editing]) .now { display: none !important; }
-        :host(.dragging) .t { cursor: grabbing; scale: 1.04; box-shadow: var(--tt-rim), 0 12px 28px -8px rgba(0, 0, 0, 0.45); }
-        @container (max-width: 108px) {
-          .med { width: 50px; height: 50px; }
-          .pp { width: 50px; height: 50px; --mdc-icon-size: 26px; }
-          .name { font-size: 12px; line-height: 15px; }
-          .now { font-size: 10.5px; }
-        }
-      </style>
-      <div class="t">
-        <button type="button" class="t-main">
-          <div class="med"><img class="photo" alt="" width="56" height="56" hidden><ha-icon class="icon"></ha-icon></div>
-          <div class="meta"><span class="name"></span><span class="now"></span></div>
-        </button>
-        <button type="button" class="pp"><ha-icon></ha-icon></button>
-        <slot></slot>
-      </div>`;
-      this._iconEl = this._root.querySelector(".icon");
-      this._nameEl = this._root.querySelector(".name");
-      this._nowEl = this._root.querySelector(".now");
-      this._card = this._root.querySelector(".t");
-      this._main = this._root.querySelector(".t-main");
-      this._photo = this._root.querySelector(".photo");
-      this._pp = this._root.querySelector(".pp");
-      this._ppIcon = this._pp.querySelector("ha-icon");
-      this._photo.addEventListener("load", () => {
-        if (this._imgUrl) {
-          decodedSceneImages.add(this._imgUrl);
-          this._photo.classList.add("ready");
-        }
-      });
-      this._photo.addEventListener("error", () => {
-        if (!this._imgUrl) return;
-        this._photo.hidden = true;
-        this._photo.classList.remove("ready");
-        this._card?.classList.remove("img");
-        this._syncIcon();
-      });
-      this._imgUrl = void 0;
-      this._colours = null;
-      this._main.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        this._press();
-      });
-      this._card.addEventListener("click", (ev) => {
-        if (ev.target.closest(".pp")) return;
-        ev.stopPropagation();
-        this._press();
-      });
-      this._pp.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        this._pause();
-      });
-      this._syncStatic();
-    }
-    _syncStatic() {
-      this._nameEl.textContent = this._scene.name;
-      this._syncImage();
-    }
-    _syncIcon() {
-      if (!this._iconEl || !this._card || this._card.classList.contains("img")) return;
-      const icon = this._scene.icon;
-      if (this._iconEl.getAttribute("icon") !== icon) this._iconEl.setAttribute("icon", icon);
-    }
-    _syncImage() {
-      if (!this._photo || !this._card) return;
-      const url = sceneImageUrl(this._scene);
-      if (url === this._imgUrl) {
-        if (!this._card.classList.contains("img")) this._syncIcon();
-        return;
-      }
-      this._imgUrl = url;
-      if (url) {
-        this._card.classList.add("img");
-        this._photo.hidden = false;
-        this._photo.src = url;
-        if (decodedSceneImages.has(url) || this._photo.complete && this._photo.naturalWidth > 0) {
-          decodedSceneImages.add(url);
-          this._photo.classList.add("ready");
-        } else {
-          this._photo.classList.remove("ready");
-        }
-      } else {
-        this._photo.hidden = true;
-        this._photo.classList.remove("ready");
-        this._photo.removeAttribute("src");
-        this._card.classList.remove("img");
-        this._syncIcon();
-      }
-    }
-    // Pause or play: the zone's dynamic switch for a room, the lamp's own scene in LightPickerSheet.
-    // Returns whether the scene is paused now, or null when there is nothing to pause.
-    _paused() {
-      const dynamic = this._scene.kind === "palette" && (this._scene.rgb_colors?.length ?? 0) >= 2;
-      if (!dynamic || !this._hass) return null;
-      if (this._lamp) {
-        const own = shared.data?.lamp_scenes?.[this._lamp];
-        return own?.can_pause ? Boolean(own.paused) : null;
-      }
-      const state = this._hass.states[this._config.dynamic_switch]?.state;
-      return state === "on" || state === "off" ? state === "off" : null;
-    }
-    _pause() {
-      if (this._unavailable()) return;
-      const paused = this._paused();
-      if (paused === null) return;
-      this._ppIcon.setAttribute("icon", paused ? "mdi:pause" : "mdi:play");
-      const lamp = this._lamp;
-      const done = lamp ? this._hass.callWS({ type: `${DOMAIN}/set_playing`, zone_id: this._config.zone_id, entity_id: lamp, playing: paused }) : this._hass.callService("switch", paused ? "turn_on" : "turn_off", {}, { entity_id: this._config.dynamic_switch });
-      catchToast(done, (err) => {
-        if (lamp && isDeliveryError(err)) markLightUnresponsive(this._hass, lamp, { report: false });
-        else this._update();
-      });
-    }
-    _press() {
-      if (!this._hass || this.hasAttribute("editing") || this._unavailable()) return;
-      const lamp = this._lamp;
-      const members = Array.isArray(this._config.member_entities) ? this._config.member_entities : null;
-      const singleTarget = lamp || (members?.length === 1 ? members[0] : null);
-      const key = lamp || String(this._config.zone_id ?? this._config.select_entity_id ?? "");
-      const last = pickedTiles.get(key);
-      if (last && last !== this) {
-        last._settle(false);
-        last._update();
-      }
-      this._pickedKey = key;
-      pickedTiles.set(key, this);
-      clearTimeout(this._picked);
-      const token = this._pickedToken = {};
-      this._picked = setTimeout(() => {
-        this._settle();
-        this._update();
-      }, PENDING_MS);
-      const call = lamp ? this._hass.callWS({
-        type: `${DOMAIN}/start_lamp_scene`,
-        zone_id: this._config.zone_id,
-        entity_id: lamp,
-        scene_key: this._scene.key
-      }) : this._scene.scene_entity_id ? this._hass.callService("scene", "turn_on", {}, { entity_id: this._scene.scene_entity_id }) : this._config.select_entity_id ? this._hass.callService("select", "select_option", { option: this._scene.name }, { entity_id: this._config.select_entity_id }) : null;
-      if (call) {
-        catchToast(call, (err) => {
-          if (this._pickedToken === token) this._settle();
-          if (singleTarget && isDeliveryError(err)) {
-            markLightUnresponsive(this._hass, singleTarget, { report: false });
-          } else {
-            this._update();
-          }
-        });
-      }
-      this._update();
-      refreshBars(key);
-    }
-    _settle(notify = true) {
-      clearTimeout(this._picked);
-      this._picked = null;
-      this._pickedToken = null;
-      const key = this._pickedKey;
-      if (key && pickedTiles.get(key) === this) {
-        pickedTiles.delete(key);
-        if (notify) refreshBars(key);
-      }
-    }
     disconnectedCallback() {
+      super.disconnectedCallback();
       queueMicrotask(() => {
         if (!this.isConnected) {
           sceneTiles.delete(this);
@@ -8778,51 +12110,272 @@
         }
       });
     }
+    refreshShared() {
+      this._pendingPaused = null;
+      this.requestUpdate();
+    }
     _update() {
-      if (!this._card) return;
-      this._syncImage();
-      const rgbs = sceneColours(this._scene);
-      const raw = this._scene.kind === "effect";
-      const bri = sceneBri(this._scene);
-      const colourKey = JSON.stringify([rgbs || null, raw, bri]);
-      if (colourKey !== this._colours) {
-        this._colours = colourKey;
-        for (const [name, value] of Object.entries(sceneLook(rgbs, { raw, bri }))) this._card.style.setProperty(name, value);
+      this.requestUpdate();
+    }
+    _onHass(_hass, _prev) {
+      this._pendingPaused = null;
+    }
+    _watching() {
+      const cfg = this._tileConfig;
+      if (!cfg) return [];
+      return [
+        ...new Set(
+          [
+            cfg.select_entity_id,
+            cfg.room_light,
+            cfg.dynamic_switch,
+            this._lamp,
+            ...Array.isArray(cfg.member_entities) ? cfg.member_entities : []
+          ].filter((id) => Boolean(id))
+        )
+      ];
+    }
+    _unavailable() {
+      const cfg = this._tileConfig;
+      if (!cfg || !this._hass) return false;
+      const lamp = this._lamp;
+      if (lamp) return isLightOffline(lamp, this._hass.states[lamp]);
+      const members = Array.isArray(cfg.member_entities) && cfg.member_entities.length ? cfg.member_entities : null;
+      if (members && members.every((id) => isLightOffline(id, this._hass?.states[id]))) return true;
+      const light = cfg.room_light;
+      if (!light) return false;
+      return members ? isStateUnavailable(this._hass.states[light]) : isLightOffline(light, this._hass.states[light]);
+    }
+    // Running: the room's select shows this scene and the room is on, or the lamp's own scene is this one and it is on.
+    _marked() {
+      const cfg = this._tileConfig;
+      const scene = this._scene;
+      if (!cfg || !scene || !this._hass || this._unavailable()) return false;
+      const lamp = this._lamp;
+      if (lamp) {
+        return shared.data?.lamp_scenes?.[lamp]?.key === scene.key && this._hass.states[lamp]?.state === "on";
       }
-      if (!this._hass) return;
+      const id = cfg.select_entity_id;
+      const st = id ? this._hass.states[id] : void 0;
+      const light = cfg.room_light;
+      return Boolean(
+        st && !isStateUnavailable(st) && st.state === scene.name && (!light || this._hass.states[light]?.state === "on")
+      );
+    }
+    // Pause or play: the zone's dynamic switch for a room, the lamp's own scene in ScenicZhaLightPicker.
+    // Returns whether the scene is paused now, or null when there is nothing to pause.
+    _paused() {
+      const cfg = this._tileConfig;
+      const scene = this._scene;
+      if (!cfg || !scene) return null;
+      const dynamic = isDynamicScene(scene);
+      if (!dynamic || !this._hass) return null;
+      if (this._lamp) {
+        const own = shared.data?.lamp_scenes?.[this._lamp];
+        return own?.can_pause ? Boolean(own.paused) : null;
+      }
+      const st = cfg.dynamic_switch ? this._hass.states[cfg.dynamic_switch]?.state : void 0;
+      return st === "on" || st === "off" ? st === "off" : null;
+    }
+    _onPauseClick(ev) {
+      ev.stopPropagation();
+      this._pause();
+    }
+    _pause() {
+      const cfg = this._tileConfig;
+      if (!cfg || !this._hass || this._unavailable()) return;
+      const paused = this._paused();
+      if (paused === null) return;
+      this._pendingPaused = !paused;
+      const lamp = this._lamp;
+      const done = lamp ? this._hass.callWS({
+        type: `${DOMAIN}/set_playing`,
+        zone_id: String(cfg.zone_id ?? ""),
+        entity_id: lamp,
+        playing: paused
+      }) : cfg.dynamic_switch ? this._hass.callService("switch", paused ? "turn_on" : "turn_off", {}, { entity_id: cfg.dynamic_switch }) : null;
+      if (done) {
+        catchToast(done, (err) => {
+          this._pendingPaused = null;
+          if (lamp && isDeliveryError(err) && this._hass) {
+            markLightUnresponsive(this._hass, lamp, { report: false });
+          } else {
+            this.requestUpdate();
+          }
+        });
+      }
+    }
+    _onMainClick(ev) {
+      ev.stopPropagation();
+      this._press();
+    }
+    _onCardClick(ev) {
+      const target = ev.target;
+      if (target?.closest(".pp")) return;
+      ev.stopPropagation();
+      this._press();
+    }
+    _press() {
+      const cfg = this._tileConfig;
+      const scene = this._scene;
+      if (!cfg || !scene || !this._hass || this.hasAttribute("editing") || this._unavailable()) return;
+      const lamp = this._lamp;
+      const members = Array.isArray(cfg.member_entities) ? cfg.member_entities : null;
+      const singleTarget = lamp || (members?.length === 1 ? members[0] : null);
+      const key = lamp || String(cfg.zone_id ?? cfg.select_entity_id ?? "");
+      const last = pickedTiles.get(key);
+      if (last && last !== this) {
+        last._settle(false);
+        last._update();
+      }
+      this._pickedKey = key;
+      pickedTiles.set(key, this);
+      if (this._picked != null) clearTimeout(this._picked);
+      const token = this._pickedToken = {};
+      this._pickedActive = true;
+      this._picked = setTimeout(() => {
+        this._settle();
+        this.requestUpdate();
+      }, PENDING_MS);
+      const call = lamp ? this._hass.callWS({
+        type: `${DOMAIN}/start_lamp_scene`,
+        zone_id: String(cfg.zone_id ?? ""),
+        entity_id: lamp,
+        scene_key: scene.key
+      }) : scene.scene_entity_id ? this._hass.callService("scene", "turn_on", {}, { entity_id: scene.scene_entity_id }) : cfg.select_entity_id ? this._hass.callService("select", "select_option", { option: scene.name }, { entity_id: cfg.select_entity_id }) : null;
+      if (call) {
+        catchToast(call, (err) => {
+          if (this._pickedToken === token) this._settle();
+          if (singleTarget && isDeliveryError(err) && this._hass) {
+            markLightUnresponsive(this._hass, singleTarget, { report: false });
+          } else {
+            this.requestUpdate();
+          }
+        });
+      }
+      this.requestUpdate();
+      refreshBars(key);
+    }
+    _settle(notify = true) {
+      if (this._picked != null) clearTimeout(this._picked);
+      this._picked = null;
+      this._pickedToken = null;
+      this._pickedActive = false;
+      const key = this._pickedKey;
+      if (key && pickedTiles.get(key) === this) {
+        pickedTiles.delete(key);
+        if (notify) refreshBars(key);
+      }
+    }
+    _onImgLoad() {
+      if (!this._imgUrl) return;
+      decodedSceneImages.add(this._imgUrl);
+      this._imgReady = true;
+    }
+    _onImgError() {
+      if (!this._imgUrl) return;
+      this._imgFailed = true;
+    }
+    willUpdate(_changed) {
+      if (!this._scene || !this._hass) return;
       const unavailable = this._unavailable();
       if (unavailable) this._settle();
       const actual = this._marked();
       if (actual) this._settle();
-      const marked = !unavailable && (actual || Boolean(this._picked));
-      this._card.classList.toggle("run", marked);
-      this._card.classList.toggle("unavailable", unavailable);
+    }
+    updated(_changed) {
+      if (this._imgUrl && !this._imgFailed && !this._imgReady) {
+        const img = this.renderRoot.querySelector(".photo");
+        if (img?.complete && img.naturalWidth > 0) {
+          decodedSceneImages.add(this._imgUrl);
+          this._imgReady = true;
+        }
+      }
+    }
+    render() {
+      const cfg = this._tileConfig;
+      const scene = this._scene;
+      if (!cfg || !scene) return A;
+      const rgbs = sceneColours(scene);
+      const raw = scene.kind === "effect";
+      const bri = sceneBri(scene);
+      const look = sceneLook(rgbs, { raw, bri });
+      const hasHass = Boolean(this._hass);
+      const unavailable = hasHass ? this._unavailable() : false;
+      const actual = hasHass ? this._marked() : false;
+      const marked = hasHass && !unavailable && (actual || this._pickedActive);
       let step = "";
-      if (this._scene.kind === "smart") {
-        const id = this._config.select_entity_id;
-        const st = id && this._hass.states[id];
-        step = this._scene.slot_label || actual && st?.attributes?.smart_scene_slot || "";
+      if (hasHass && scene.kind === "smart") {
+        const id = cfg.select_entity_id;
+        const st = id ? this._hass?.states[id] : void 0;
+        const slotAttr = typeof st?.attributes?.smart_scene_slot === "string" ? st.attributes.smart_scene_slot : "";
+        step = scene.slot_label || (actual ? slotAttr : "") || "";
       }
-      this._nowEl.textContent = step;
-      this._card.classList.toggle("step", Boolean(step));
-      const paused = unavailable ? null : this._paused();
-      this._card.classList.toggle("dyn", paused !== null);
-      if (this._pp) this._pp.disabled = unavailable;
-      if (paused !== null) {
-        const label = paused ? "Play" : "Pause";
-        this._ppIcon.setAttribute("icon", paused ? "mdi:play" : "mdi:pause");
-        this._pp.setAttribute("aria-label", label);
-        this._pp.title = label;
-      }
-      this._main.disabled = unavailable && !this.hasAttribute("editing");
-      this._main.setAttribute("aria-pressed", String(marked));
-      this._main.title = unavailable ? `${this._scene.name} (unavailable)` : marked ? `${this._scene.name} (current)` : this._scene.name;
+      const rawPaused = !hasHass || unavailable ? null : this._paused();
+      const paused = rawPaused === null ? null : this._pendingPaused ?? rawPaused;
+      const ppLabel = paused === null ? "" : paused ? "Play" : "Pause";
+      const ppIcon = paused ? "mdi:play" : "mdi:pause";
+      const showImg = Boolean(this._imgUrl && !this._imgFailed);
+      const imgReady = showImg && (this._imgReady || (this._imgUrl ? decodedSceneImages.has(this._imgUrl) : false));
+      const iconName = showImg ? null : sceneIcon(scene);
+      const editing = this.hasAttribute("editing");
+      const title = unavailable ? `${scene.name} (unavailable)` : marked ? `${scene.name} (current)` : scene.name;
+      const cardClasses = [
+        "t",
+        marked ? "run" : "",
+        unavailable ? "unavailable" : "",
+        showImg ? "img" : "",
+        step ? "step" : "",
+        paused !== null ? "dyn" : ""
+      ].filter(Boolean).join(" ");
+      return b2`
+      <div class=${cardClasses} style=${o5(look)} @click=${this._onCardClick}>
+        <button
+          type="button"
+          class="t-main"
+          ?disabled=${unavailable && !editing}
+          aria-pressed=${String(marked)}
+          title=${title}
+          @click=${this._onMainClick}
+        >
+          <div class="med">
+            <img
+              class=${imgReady ? "photo ready" : "photo"}
+              alt=""
+              width="56"
+              height="56"
+              ?hidden=${!showImg}
+              src=${showImg && this._imgUrl ? this._imgUrl : A}
+              @load=${this._onImgLoad}
+              @error=${this._onImgError}
+            />
+            <ha-icon class="icon" icon=${iconName ?? A}></ha-icon>
+          </div>
+          <div class="meta">
+            <span class="name">${scene.name}</span>
+            <span class="now">${step}</span>
+          </div>
+        </button>
+        <button
+          type="button"
+          class="pp"
+          ?disabled=${unavailable}
+          aria-label=${ppLabel || A}
+          title=${ppLabel || A}
+          @click=${this._onPauseClick}
+        >
+          <ha-icon icon=${ppIcon}></ha-icon>
+        </button>
+        <slot></slot>
+      </div>
+    `;
     }
   };
 
-  // frontend/src/index.js
-  window.__scenicZhaStrategy = ScenicZhaStrategy;
-  for (const [tag, cls] of [
+  // frontend/src/index.ts
+  var win = window;
+  win.__scenicZhaStrategy = ScenicZhaStrategy;
+  var elements = [
     ["ll-strategy-dashboard-scenic-zha", ScenicZhaStrategy],
     ["scenic-zha-light-card", ScenicZhaLightCard],
     ["scenic-zha-light-card-editor", ScenicZhaLightCardEditor],
@@ -8833,13 +12386,17 @@
     ["scenic-zha-app", ScenicZhaApp],
     ["scenic-zha-room-tile", ScenicZhaRoomTile],
     ["scenic-zha-routine", ScenicZhaRoutine],
-    ["scenic-zha-sheet", ScenicZhaSheet]
-  ]) {
+    ["scenic-zha-sheet", ScenicZhaSheet],
+    ["scenic-zha-light-picker", ScenicZhaLightPicker],
+    ["scenic-zha-scene-editor", ScenicZhaSceneEditor],
+    ["scenic-zha-add-scene", ScenicZhaAddScene]
+  ];
+  for (const [tag, cls] of elements) {
     if (!customElements.get(tag)) customElements.define(tag, cls);
   }
-  window.customCards = window.customCards || [];
-  if (!window.customCards.some((c) => c.type === "scenic-zha-light-card")) {
-    window.customCards.push({
+  win.customCards = win.customCards || [];
+  if (!win.customCards.some((c4) => c4.type === "scenic-zha-light-card")) {
+    win.customCards.push({
       type: "scenic-zha-light-card",
       name: "Scenic-ZHA Light",
       description: "One room: on/off, brightness and scenes.",

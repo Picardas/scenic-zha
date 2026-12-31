@@ -1,37 +1,54 @@
 // Shared live singleton registries across dashboard modules.
 
-const lightBars = new Set();
-const sceneTiles = new Set();
+import type {
+  HassEntity,
+  PickedTileEntry,
+  PickerLike,
+  Refreshable,
+  RoutineCardLike,
+  SharedState,
+  SheetLike,
+} from "./types.ts";
+
+export const lightBars = new Set<Refreshable>();
+export const sceneTiles = new Set<Refreshable>();
 
 // Local immediate unresponsive marks (entity_id -> hass.states[id] reference at failure),
 // layered with backend-synced `shared.data.unresponsive_lamps`. Cleared automatically
 // if the entity's HA state object changes, or when a ping/command succeeds.
-const localUnresponsive = new Map();
+export const localUnresponsive = new Map<string, HassEntity>();
 
 // The tile last tapped per zone_id, shown optimistically until the select
 // entity reports it or PENDING_MS elapses.
-const pickedTiles = new Map();
-
+export const pickedTiles = new Map<string, PickedTileEntry>();
 
 // ---- Shared settings -----------------------------------------------------
 
 // Shared across every dashboard via `scenic_zha/subscribe`:
 //   layouts:                { "<zone_id>": { order: [...] } }
 //   room_order:             [ "<zone_id>", ... ]
-//   zone_scenes:            { "<zone_id>": [ { key, kind, name, icon, ... }, ... ] }
+//   zone_scenes:            { "<zone_id>": [ { key, kind, name, ... }, ... ] }
 //   lamp_scenes:            { "<entity_id>": { ... } }
 //   lamp_effects:           { "<entity_id>": string }
 //   switches:               [ { entity_id, name, kind, zone_ids: [...], scenes: [...], config_id? }, ... ]
 //   room_automations:       [ { entity_id, helpers: [...], zone_ids: [...], config_id? }, ... ]
-//   automation_order: [entity_id, ...]
+//   automation_order:       [entity_id, ...]
 //   zone_accessory_orders:  { "<zone_id>": [entity_id, ...] }
 //   config_revision:        number
-const shared = { data: null, cards: new Set(), listeners: new Set(), connection: null, onReady: null, unsub: null, generation: 0, retry: null, onWake: null };
+export const shared: SharedState = {
+  data: null,
+  cards: new Set(),
+  listeners: new Set(),
+  connection: null,
+  onReady: null,
+  unsub: null,
+  generation: 0,
+  retry: null,
+  onWake: null,
+};
 
-const openRoutineSheets = new Set();
+export const openRoutineSheets = new Set<RoutineCardLike>();
 
-const openSheets = new Set();
+export const openSheets = new Set<SheetLike>();
 
-const openPickers = new Set();
-
-export { lightBars, localUnresponsive, openPickers, openRoutineSheets, openSheets, pickedTiles, sceneTiles, shared };
+export const openPickers = new Set<PickerLike>();

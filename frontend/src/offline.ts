@@ -1,7 +1,8 @@
-import { DOMAIN } from "./constants.js";
-import { lightBars, localUnresponsive, openPickers, sceneTiles, shared } from "./state.js";
+import { DOMAIN } from "./constants.ts";
+import { lightBars, localUnresponsive, openPickers, sceneTiles, shared } from "./state.ts";
+import type { HaError, HassEntity, HomeAssistant, SubscribePayload } from "./types.ts";
 
-const NON_DELIVERY_ERROR_CODES = new Set([
+const NON_DELIVERY_ERROR_CODES = new Set<string>([
   "unauthorized",
   "invalid",
   "invalid_format",
@@ -14,11 +15,14 @@ const NON_DELIVERY_ERROR_CODES = new Set([
   "service_validation_error",
 ]);
 
-function isStateUnavailable(state) {
+export function isStateUnavailable(state: HassEntity | null | undefined): boolean {
   return !state || state.state === "unavailable" || state.state === "unknown";
 }
 
-function isLampUnresponsive(entityId, state) {
+export function isLampUnresponsive(
+  entityId: string | null | undefined,
+  state: HassEntity | null | undefined,
+): boolean {
   if (!entityId) return false;
   if (isStateUnavailable(state)) {
     if (localUnresponsive.has(entityId) && localUnresponsive.get(entityId) !== state) {
@@ -34,22 +38,31 @@ function isLampUnresponsive(entityId, state) {
   return Array.isArray(list) && list.includes(entityId);
 }
 
-function isLightOffline(entityId, state) {
+export function isLightOffline(
+  entityId: string | null | undefined,
+  state: HassEntity | null | undefined,
+): boolean {
   return isStateUnavailable(state) || isLampUnresponsive(entityId, state);
 }
 
-const DELIVERY_ERROR_RE = /failed to (?:deliver|send|issue cluster command)|device did not respond|no[_\s-]?ack|no[_\s-]?route|delivery[_\s-]?fail|request failed after|not responding|unreachable|timed?\s*out|could not (?:start the scene|set light\.|send)|kon niet worden gestart|device has left/i;
+const DELIVERY_ERROR_RE =
+  /failed to (?:deliver|send|issue cluster command)|device did not respond|no[_\s-]?ack|no[_\s-]?route|delivery[_\s-]?fail|request failed after|not responding|unreachable|timed?\s*out|could not (?:start the scene|set light\.|send)|kon niet worden gestart|device has left/i;
 
-function isDeliveryError(err) {
+export function isDeliveryError(err: unknown): boolean {
   if (!err) return false;
-  const code = typeof err.code === "string" ? err.code : "";
+  if (typeof err === "string") return Boolean(err && DELIVERY_ERROR_RE.test(err));
+  const e = err as HaError;
+  const code = typeof e.code === "string" ? e.code : "";
   if (code && NON_DELIVERY_ERROR_CODES.has(code)) return false;
-  if (err.translation_key === "send_failed" || code === "timeout") return true;
-  const msg = typeof err === "string" ? err : (typeof err.message === "string" ? err.message : "");
+  if (e.translation_key === "send_failed" || code === "timeout") return true;
+  const msg = typeof e.message === "string" ? e.message : "";
   return Boolean(msg && DELIVERY_ERROR_RE.test(msg));
 }
 
-function reconcileUnresponsive(prevData, nextData) {
+export function reconcileUnresponsive(
+  prevData: SubscribePayload | null | undefined,
+  nextData: SubscribePayload | null | undefined,
+): void {
   if (!localUnresponsive.size) return;
   const prevSet = new Set(Array.isArray(prevData?.unresponsive_lamps) ? prevData.unresponsive_lamps : []);
   const nextSet = new Set(Array.isArray(nextData?.unresponsive_lamps) ? nextData.unresponsive_lamps : []);
@@ -61,16 +74,20 @@ function reconcileUnresponsive(prevData, nextData) {
   }
 }
 
-function refreshOfflineViews() {
+function refreshOfflineViews(): void {
   for (const bar of lightBars) bar.refreshShared();
   for (const tile of sceneTiles) tile.refreshShared();
   for (const picker of openPickers) picker._sync();
 }
 
-function markLightUnresponsive(hass, entityId, { report = true } = {}) {
+export function markLightUnresponsive(
+  hass: HomeAssistant | null | undefined,
+  entityId: string | null | undefined,
+  { report = true }: { report?: boolean } = {},
+): void {
   if (!entityId) return;
   const st = hass?.states?.[entityId];
-  if (isStateUnavailable(st)) return;
+  if (isStateUnavailable(st) || !st) return;
   const backendList = shared.data?.unresponsive_lamps;
   if (!(Array.isArray(backendList) && backendList.includes(entityId))) {
     localUnresponsive.set(entityId, st);
@@ -83,9 +100,7 @@ function markLightUnresponsive(hass, entityId, { report = true } = {}) {
   }
 }
 
-function clearLocalUnresponsive(entityId) {
+export function clearLocalUnresponsive(entityId: string | null | undefined): void {
   if (!entityId) return;
   if (localUnresponsive.delete(entityId)) refreshOfflineViews();
 }
-
-export { clearLocalUnresponsive, isDeliveryError, isLampUnresponsive, isLightOffline, isStateUnavailable, markLightUnresponsive, reconcileUnresponsive };

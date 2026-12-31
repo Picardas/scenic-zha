@@ -46,7 +46,7 @@ from custom_components.scenic_zha.builtin import (
     STANDARD_SCENES,
 )
 from custom_components.scenic_zha.const import CONF_DEFAULT_SCENES, CONF_ZONES, DOMAIN
-from custom_components.scenic_zha.dashboard_payloads import mireds_to_rgb, xy_to_rgb, zone_ct_bounds
+from custom_components.scenic_zha.dashboard_payloads import zone_ct_bounds
 from custom_components.scenic_zha.dashboard_ws import (
     ERR_INVALID,
     ERR_NAME_TAKEN,
@@ -201,7 +201,7 @@ async def test_save_palette_edit_preserves_exact_xy_and_color_temp(
     entity_registry: er.EntityRegistry,
     direct_ws_clients: dict[str, Any],
 ) -> None:
-    """Editing preserves exact xy for unchanged RGB stops, explicit xy, and color_temperature."""
+    """Editing preserves explicit xy and color_temperature."""
     manager = loaded.runtime_data
     exact_xy = (0.6712, 0.3189)
     second_xy = (0.1623, 0.6911)
@@ -220,7 +220,6 @@ async def test_save_palette_edit_preserves_exact_xy_and_color_temp(
     manager.editor.async_save_custom_palette(ZONE_ID, custom, add_to_zone=True)
     await hass.async_block_till_done()
 
-    unchanged_rgb = xy_to_rgb(exact_xy)
     assert await _ok(
         direct_ws_clients["admin"],
         "save_palette",
@@ -228,7 +227,7 @@ async def test_save_palette_edit_preserves_exact_xy_and_color_temp(
         palette_id="custom:exact",
         name="Exact Palette Renamed",
         colors=[
-            {"rgb": unchanged_rgb, "brightness": 90},
+            {"rgb": [255, 0, 0], "xy": list(exact_xy), "brightness": 90},
             {"rgb": [10, 20, 250], "brightness": 40, "xy": [0.1511, 0.0622]},
             {"rgb": [255, 255, 0], "brightness": 100},
         ],
@@ -239,7 +238,7 @@ async def test_save_palette_edit_preserves_exact_xy_and_color_temp(
     assert updated.name == "Exact Palette Renamed"
     assert updated.speed == 0.8
     assert updated.color_temperature == ct
-    # First stop preserved exact xy despite only sending RGB; second used explicit xy.
+    # First and second stops used explicit xy; third converted from RGB.
     assert updated.colors[0] == PaletteColor(exact_xy[0], exact_xy[1], 90.0)
     assert updated.colors[1] == PaletteColor(0.1511, 0.0622, 40.0)
     assert updated.colors[2].brightness == 100.0
@@ -262,7 +261,7 @@ async def test_save_palette_edit_preserves_exact_xy_and_color_temp(
         zone_id=ZONE_ID,
         palette_id="custom:exact",
         name="Exact Palette Renamed",
-        colors=[{"rgb": unchanged_rgb, "brightness": 90}, {"rgb": [10, 20, 250], "brightness": 40}],
+        colors=[{"rgb": [255, 0, 0], "brightness": 90}, {"rgb": [10, 20, 250], "brightness": 40}],
     )
     assert manager.palettes["custom:exact"].speed == 0.8
 
@@ -933,17 +932,15 @@ async def test_library_catalog_order_fields_and_smart_slots(
 
     by_key = {item["key"]: item for item in scenes}
     assert (
-        by_key["relax"]["icon"],
-        len(by_key["relax"]["rgb_colors"]),
-        len(by_key["relax"]["brightness"]),
+        by_key["relax"]["brightness"],
         by_key["relax"]["source"],
         by_key["relax"]["categories"],
         by_key["relax"]["color_temperature"],
         by_key["golden_hours"]["categories"],
+        "icon" in by_key["relax"],
+        "rgb_colors" in by_key["relax"],
     ) == (
-        "mdi:sofa",
-        1,
-        1,
+        [round(STANDARD_SCENES["relax"].brightness)],
         "builtin",
         ["Waking Up", "All-Day Scenes"],
         {
@@ -951,6 +948,8 @@ async def test_library_catalog_order_fields_and_smart_slots(
             "brightness": round(STANDARD_SCENES["relax"].brightness),
         },
         ["All-Day Scenes", "Harvest Hues"],
+        False,
+        False,
     )
     assert (
         by_key["fire:2"]["base"],
@@ -966,18 +965,21 @@ async def test_library_catalog_order_fields_and_smart_slots(
         by_key["custom:hd"]["source"],
         by_key["custom:hd"]["speed"],
         by_key["custom:hd"]["xy_colors"],
-    ) == ("custom", 0.6, [[0.6712345, 0.3189123], [0.1512345, 0.0612345]])
+        by_key["custom:hd"]["brightness"],
+    ) == ("custom", 0.6, [[0.6712345, 0.3189123], [0.1512345, 0.0612345]], [80, 50])
     assert (
         by_key["custom:ct"]["source"],
         by_key["custom:ct"]["speed"],
-        len(by_key["custom:ct"]["rgb_colors"]),
+        by_key["custom:ct"]["brightness"],
         by_key["custom:ct"]["color_temperature"],
         "xy_colors" in by_key["custom:ct"],
+        "rgb_colors" in by_key["custom:ct"],
     ) == (
         "custom",
         0.45,
-        1,
+        [70],
         {"kelvin": color_temperature_mired_to_kelvin(350), "brightness": 70},
+        False,
         False,
     )
 
@@ -985,9 +987,20 @@ async def test_library_catalog_order_fields_and_smart_slots(
     assert (
         default_smart["slot_key"] in STANDARD_SCENES,
         default_smart["slot_label"],
-        bool(default_smart["rgb_colors"]),
-        bool(default_smart["brightness"]),
-    ) == (True, manager.scene_label(None, default_smart["slot_key"]), True, True)
+        bool(default_smart["slot_swatch"]["brightness"]),
+        "color_temperature" in default_smart["slot_swatch"],
+        "rgb_colors" in default_smart,
+        "brightness" in default_smart,
+        "icon" in default_smart,
+    ) == (
+        True,
+        manager.scene_label(None, default_smart["slot_key"]),
+        True,
+        True,
+        False,
+        False,
+        False,
+    )
 
     reply_zone = await _ok(reader, "library", zone_id=ZONE_ID)
     zone_smart = next(s for s in reply_zone["scenes"] if s["key"] == "natural_light")
@@ -1197,7 +1210,7 @@ async def test_save_zone_scene_rounding_safe_pre_add_and_propagation(
             "Relax",
             "standard_settings",
             {
-                "colors": [{"rgb": xy_to_rgb((0.4, 0.4)), "brightness": round(relax.brightness)}],
+                "colors": [{"rgb": [255, 198, 130], "brightness": round(relax.brightness)}],
                 "color_temperature": {
                     "kelvin": color_temperature_mired_to_kelvin(relax.mireds),
                     "brightness": round(relax.brightness),
@@ -1221,7 +1234,7 @@ async def test_save_zone_scene_rounding_safe_pre_add_and_propagation(
             {
                 "colors": [
                     {
-                        "rgb": xy_to_rgb(nightlight.xy),
+                        "rgb": [255, 119, 0],
                         "xy": list(nightlight.xy),
                         "brightness": round(nightlight.brightness),
                     }
@@ -1251,7 +1264,7 @@ async def test_save_zone_scene_rounding_safe_pre_add_and_propagation(
         name="Sunset Cozy",
         speed=0.8,
         colors=[
-            {"rgb": xy_to_rgb(c.xy), "xy": [c.x, c.y], "brightness": round(c.brightness)}
+            {"rgb": [255, 120, 40], "xy": [c.x, c.y], "brightness": round(c.brightness)}
             for c in savanna.colors
         ],
         color_temperature=(
@@ -1308,7 +1321,7 @@ async def test_save_zone_scene_standard_modes_cache_forget_and_names(
         scene_key="nightlight",
         colors=[
             {
-                "rgb": xy_to_rgb(nightlight.xy),
+                "rgb": [255, 119, 0],
                 "xy": list(nightlight.xy),
                 "brightness": 20,
             }
@@ -1328,7 +1341,7 @@ async def test_save_zone_scene_standard_modes_cache_forget_and_names(
         "save_zone_scene",
         zone_id=ZONE_ID,
         scene_key="nightlight",
-        colors=[{"rgb": xy_to_rgb(nightlight.xy), "brightness": 15}],
+        colors=[{"rgb": [255, 119, 0], "brightness": 15}],
         color_temperature={"kelvin": 1000, "brightness": 15},
     )
     saved = zone.standard_settings["nightlight"]
@@ -1920,7 +1933,7 @@ async def test_global_builtin_overrides_standard_three_tier_inheritance(
         zone_id=ZONE_ID,
         scene_key="relax",
         scope="global",
-        colors=[{"rgb": mireds_to_rgb(raw_relax.mireds), "brightness": 40}],
+        colors=[{"rgb": [255, 152, 51], "brightness": 40}],
         color_temperature={"kelvin": 2400, "brightness": 40},
     )
     assert manager.zone_standard_scene(zone1, raw_relax)[0].brightness == 40.0
@@ -1937,9 +1950,7 @@ async def test_global_builtin_overrides_standard_three_tier_inheritance(
         zone_id=ZONE_ID,
         scene_key="relax",
         scope="zone",
-        colors=[
-            {"rgb": mireds_to_rgb(raw_relax.mireds), "brightness": round(raw_relax.brightness)}
-        ],
+        colors=[{"rgb": [255, 152, 51], "brightness": round(raw_relax.brightness)}],
         name="Sofa Relax",
     )
     assert zone1.standard_settings["relax"].brightness == float(round(raw_relax.brightness))
@@ -1955,7 +1966,7 @@ async def test_global_builtin_overrides_standard_three_tier_inheritance(
         zone_id=zone2.zone_id,
         scene_key="relax",
         scope="zone",
-        colors=[{"rgb": mireds_to_rgb(raw_relax.mireds), "brightness": 80}],
+        colors=[{"rgb": [255, 152, 51], "brightness": 80}],
     )
 
     # Saving global from zone1 strips its non-name override (keeping name) while keeping zone2's.
@@ -1965,7 +1976,7 @@ async def test_global_builtin_overrides_standard_three_tier_inheritance(
         zone_id=ZONE_ID,
         scene_key="relax",
         scope="global",
-        colors=[{"rgb": mireds_to_rgb(raw_relax.mireds), "brightness": 33}],
+        colors=[{"rgb": [255, 152, 51], "brightness": 33}],
     )
     assert zone1.standard_settings["relax"].name == "Sofa Relax"
     assert zone1.standard_settings["relax"].brightness is None

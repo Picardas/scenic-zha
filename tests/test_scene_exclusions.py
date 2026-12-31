@@ -25,7 +25,7 @@ from homeassistant.exceptions import HomeAssistantError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed, async_mock_service
 
-from custom_components.scenic_zha.dashboard_payloads import _saved_scene_swatch
+from custom_components.scenic_zha.dashboard_payloads import _saved_scene_lamps
 from custom_components.scenic_zha.engine import ActivationOutcome, assign_targets
 from custom_components.scenic_zha.library import drop_zone_attr_key, partition_zone_scenes
 from custom_components.scenic_zha.models import (
@@ -228,8 +228,8 @@ async def test_captured_scene_exclusion_and_empty_target_guards(
         )
         zone.captured_scenes.append(captured)
         zone.scene_excluded_lamps["captured:1"] = [EXCLUDED_LAMP.ieee]
-        rgbs, _ = _saved_scene_swatch(zone, "captured:1")
-        assert len(rgbs) == 1
+        lamps_summary = _saved_scene_lamps(zone, "captured:1")
+        assert len(lamps_summary) == 1
 
         transport.clear()
         turn_on.clear()
