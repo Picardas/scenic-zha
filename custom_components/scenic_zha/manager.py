@@ -91,6 +91,7 @@ from .engine import (
     assign_targets,
     corrected_mireds,
 )
+from .health import LampHealthTracker
 from .library import (
     SETTINGS_TYPE_BY_ATTR,
     BuiltinSceneSettings,
@@ -351,6 +352,12 @@ class ScenicZhaManager:
         )
         self._fade_poller = FadePoller(hass, self.zones, self._transport.async_read_level)
         self._smart_scenes = SmartSceneRunner(hass, self)
+        self._health = LampHealthTracker(
+            hass,
+            self.zones,
+            lambda zone: self.zone_lamps(zone, include_unavailable=True),
+            self._notify_playback_updated,
+        )
         raw_effect_lamps = data.get(STORE_KEY_EFFECT_LAMPS)
         effect_lamps_data = raw_effect_lamps if isinstance(raw_effect_lamps, dict) else {}
         # keep lamps even from deleted zones so a surviving overlapping zone still stops them
@@ -2290,6 +2297,7 @@ class ScenicZhaManager:
                         )
                         self._filter_reached([lamp], outcome)
                     except TransportError as err:
+                        self.mark_lamps_unresponsive((lamp.ieee,))
                         raise send_failed(err) from err
                     if self._closed:
                         return
@@ -2433,6 +2441,58 @@ class ScenicZhaManager:
             ) is not None and own.zone_id == zone.zone_id:
                 result[lamp.entity_id] = own.key
         return result
+
+    @property
+    def unresponsive_lamps(self) -> frozenset[str]:
+        """Return lamp IEEEs currently marked unresponsive."""
+        return self._health.unresponsive_ieees
+
+    @callback
+    def unresponsive_lamp_entity_ids(self) -> list[str]:
+        """Return sorted entity ids marked unresponsive while still available in HA."""
+        return self._health.unresponsive_entity_ids()
+
+    @callback
+    def mark_lamps_unresponsive(self, ieees: Iterable[str], *, notify: bool = True) -> bool:
+        """Record lamp IEEEs as unresponsive and arm ZDO/state recovery listeners."""
+        if self.is_closed:
+            return False
+        return self._health.mark(ieees, notify=notify)
+
+    @callback
+    def clear_lamps_unresponsive(self, ieees: Iterable[str], *, notify: bool = True) -> bool:
+        """Clear unresponsive status for lamp IEEEs and refresh recovery listeners."""
+        return self._health.clear(ieees, notify=notify and not self.is_closed)
+
+    @callback
+    def report_lamp_unresponsive(self, entity_id: str) -> bool:
+        """Mark a zone lamp unresponsive after a failed dashboard service call."""
+        if self.is_closed:
+            return False
+        return self._health.report_entity(entity_id)
+
+    async def async_ping_lamp(self, entity_id: str) -> bool:
+        """Ping a zone lamp via ZCL On/Off read; clear unresponsive on reply, mark on failure."""
+        if (lamp := self._health.resolve_lamp(entity_id)) is None:
+            raise KeyError(entity_id)
+        if self.is_closed:
+            return False
+        try:
+            await self._transport.async_ping(lamp)
+        except TransportError:
+            self.mark_lamps_unresponsive((lamp.ieee,))
+            return False
+        self.clear_lamps_unresponsive((lamp.ieee,))
+        return True
+
+    @callback
+    def _record_dispatch_health(
+        self, failed_ieees: Iterable[str], ok_ieees: Iterable[str] = ()
+    ) -> None:
+        """Update unresponsive tracking from per-lamp dispatch outcomes."""
+        if self.is_closed:
+            return
+        self._health.record_dispatch(failed_ieees, ok_ieees)
 
     async def async_start_lamp_scene(
         self, zone_id: str, entity_id: str, key: str, *, context: Context | None = None
@@ -2626,6 +2686,7 @@ class ScenicZhaManager:
             try:
                 result = await send()
             except TransportError as err:
+                self.mark_lamps_unresponsive(target_ieees)
                 self._finish_aborted_lamp_stop(stopped_prior)
                 raise send_failed(err) from err
             except HomeAssistantError:
@@ -2635,6 +2696,7 @@ class ScenicZhaManager:
                 self._finish_aborted_lamp_stop(stopped_prior)
                 return
             succeeded = result[1] if result is not None else list(target_lamps)
+            self.clear_lamps_unresponsive((lamp.ieee for lamp in succeeded), notify=False)
             succeeded_ieees = {lamp.ieee for lamp in succeeded}
             cleared_overlapping = [
                 other_id
@@ -2821,6 +2883,7 @@ class ScenicZhaManager:
                     first_error = result
             else:
                 succeeded.append(lamp)
+        self._record_dispatch_health(failed_ieees, (lamp.ieee for lamp in succeeded))
         if not succeeded and first_error is not None:
             raise first_error
         base = self._expected_scene_outcome(
@@ -3303,6 +3366,7 @@ class ScenicZhaManager:
         self._fade_poller.async_stop()
         self._smart_scenes.async_stop()
         self._dashboard.stop_listeners()
+        self._health.stop()
 
     async def async_shutdown(self) -> None:
         """
@@ -3773,22 +3837,44 @@ class ScenicZhaManager:
         )
         activation = self._validate_activation(activation)
         outcome: ActivationOutcome | None = None
+        dispatch_only = self._filter_responsive_targets(zone, zone_lamps, lamps, only)
         self._starting.add(zone_id)
         try:
             try:
-                await self._before_dispatch(activation, only)
+                await self._before_dispatch(activation, dispatch_only)
                 outcome = await self._dispatch_activation(
-                    activation, only=only, groupcast=groupcast
+                    activation, only=dispatch_only, groupcast=groupcast
                 )
             except TransportError as err:
+                if zone.group_id is None and len(zone_lamps) == 1:
+                    self.mark_lamps_unresponsive((zone_lamps[0].ieee,))
                 raise send_failed(err) from err
-            self._after_dispatch(activation, outcome, only)
+            self._after_dispatch(activation, outcome, only, sent_only=dispatch_only)
             if activation.emit_activated:
                 await self._async_switch_on_plugs(zone, activation.context)
         finally:
             self._starting.discard(zone_id)
             self._finish_dispatch(activation, outcome)
         return outcome
+
+    @callback
+    def _filter_responsive_targets(
+        self,
+        zone: ZoneConfig,
+        zone_lamps: Sequence[Lamp],
+        lamps: list[Lamp] | None,
+        only: Sequence[Lamp] | None,
+    ) -> Sequence[Lamp] | None:
+        """Skip known-unresponsive members in partial-offline groups without hiding all-offline."""
+        if lamps is not None or zone.group_id is None or not self._health.unresponsive_ieees:
+            return only
+        base_targets = zone_lamps if only is None else list(only)
+        responsive = [
+            lamp for lamp in base_targets if lamp.ieee not in self._health.unresponsive_ieees
+        ]
+        if responsive and len(responsive) < len(base_targets):
+            return responsive
+        return only
 
     async def _async_switch_on_plugs(self, zone: ZoneConfig, context: Context) -> None:
         """Switch on the zone's plugs (and inner 1-light-group plugs) that are not on."""
@@ -3924,6 +4010,8 @@ class ScenicZhaManager:
         activation: Activation,
         outcome: ActivationOutcome,
         only: Sequence[Lamp] | None = None,
+        *,
+        sent_only: Sequence[Lamp] | None = None,
     ) -> None:
         """Record a successful start on the zone and, unless told not to, signal it."""
         if self._closed:
@@ -3960,10 +4048,11 @@ class ScenicZhaManager:
         )
         for nested_zone, nested_lamps in nested:
             self._mirror_start(nested_zone, nested_lamps, activation, outcome, keep)
+        sent_filter = sent_only if sent_only is not None else only
         sent_lamps = (
             activation.lamps
-            if only is None
-            else [lamp for lamp in activation.lamps if lamp in only]
+            if sent_filter is None
+            else [lamp for lamp in activation.lamps if lamp in sent_filter]
         )
         self._fade_poller.stop_zone(zone_id)
         self._fade_poller.stop_lamps(lamp.ieee for lamp in sent_lamps)
@@ -3979,8 +4068,10 @@ class ScenicZhaManager:
                 activation.transition,
                 context_id=activation.context.id,
             )
-        # lamps the start skipped (switched off by hand) keep their Own Scene
-        self._clear_lamp_scenes(lamp.ieee for lamp in lamps if only is None or lamp in only)
+        # lamps the start skipped (switched off by hand or unresponsive) keep their Own Scene
+        self._clear_lamp_scenes(
+            lamp.ieee for lamp in lamps if sent_filter is None or lamp in sent_filter
+        )
         self._notify_after_dispatch(
             zone_id, activation, was_smart=was_smart, stopped_smart=stopped_smart
         )
@@ -4381,6 +4472,12 @@ class ScenicZhaManager:
             absent=absent,
         )
         failed_ieees = {lamp.ieee for lamp in failed}
+        ok_ieees = (
+            [lamp.ieee for lamp, _ in target_contents if lamp.ieee not in failed_ieees]
+            if zone.group_id is None or not groupcast
+            else ()
+        )
+        self._record_dispatch_health(failed_ieees, ok_ieees)
         failed_entities = frozenset(lamp.entity_id for lamp in failed)
         return ActivationOutcome(
             static_contents={
@@ -4417,35 +4514,29 @@ class ScenicZhaManager:
         send = lamps if only is None else [lamp for lamp in lamps if lamp in only]
         dynamic_lamps = [lamp for lamp in send if lamp.kind is LampKind.DYNAMIC]
         non_dynamic = [lamp for lamp in send if lamp.kind is not LampKind.DYNAMIC]
-        gradient_lamps: set[str] = set()
-        failed: list[Lamp] = []
-        dynamic_error: TransportError | None = None
-        dynamic_unreached: frozenset[str] = frozenset()
-        if dynamic_lamps:
-            gradient_lamps = await self._engine.async_gradient_lamps(dynamic_lamps)
-            contents = [
-                (lamp, _scene_content(targets[lamp.ieee], lamp.ieee in gradient_lamps))
-                for lamp in dynamic_lamps
-            ]
-            dyn_brightness = _dynamic_start_brightness(
-                dynamic_lamps, targets, brightness, brightness_scale
-            )
-            try:
-                failed = await self._engine.async_start(
-                    zone,
-                    palette,
-                    contents,
-                    speed=palette.speed if speed is None else speed,
-                    brightness=dyn_brightness,
-                    transition=None if transition is None else deciseconds(transition),
-                    dynamic=dynamic,
-                    groupcast=groupcast,
-                )
-            except TransportError as err:
-                if (groupcast and zone.group_id is not None) or not non_dynamic:
-                    raise
-                dynamic_error = err
-                dynamic_unreached = frozenset(lamp.entity_id for lamp in dynamic_lamps)
+        failed, gradient_lamps, dynamic_error = await self._async_start_dynamic_lamps(
+            zone,
+            palette,
+            dynamic_lamps,
+            targets,
+            speed=speed,
+            brightness=brightness,
+            brightness_scale=brightness_scale,
+            transition=transition,
+            dynamic=dynamic,
+            groupcast=groupcast,
+            allow_failure=bool(non_dynamic),
+        )
+        dynamic_unreached = (
+            frozenset(lamp.entity_id for lamp in dynamic_lamps)
+            if dynamic_error is not None
+            else frozenset()
+        )
+        dynamic_failed_ieees = (
+            frozenset(lamp.ieee for lamp in dynamic_lamps)
+            if dynamic_error is not None
+            else frozenset()
+        )
         # lamps that could not store the scene still get their start colour, gradient lamps
         # the first point of their gradient
         for lamp in failed:
@@ -4469,10 +4560,18 @@ class ScenicZhaManager:
             return_exceptions=True,
         )
         turn_on_failed_set: set[str] = set()
+        turn_on_failed_ieees: list[str] = []
+        ok_ieees: list[str] = []
         for lamp, result in zip(static, results, strict=True):
             if isinstance(result, Exception):
                 _LOGGER.warning("Could not set %s to its start state: %s", lamp.entity_id, result)
                 turn_on_failed_set.add(lamp.entity_id)
+                turn_on_failed_ieees.append(lamp.ieee)
+            else:
+                ok_ieees.append(lamp.ieee)
+        if dynamic_error is None and (zone.group_id is None or not groupcast):
+            ok_ieees.extend(lamp.ieee for lamp in dynamic_lamps if lamp not in failed)
+        self._record_dispatch_health((*dynamic_failed_ieees, *turn_on_failed_ieees), ok_ieees)
         turn_on_failed = frozenset(turn_on_failed_set)
         if dynamic_error is not None and len(turn_on_failed) == len(non_dynamic):
             raise dynamic_error
@@ -4492,6 +4591,51 @@ class ScenicZhaManager:
             | dynamic_unreached,
             unreached=turn_on_failed | dynamic_unreached,
         )
+
+    async def _async_start_dynamic_lamps(
+        self,
+        zone: ZoneConfig,
+        palette: Palette,
+        dynamic_lamps: list[Lamp],
+        targets: Mapping[str, LampTarget],
+        *,
+        speed: float | None,
+        brightness: int | None,
+        brightness_scale: float | None,
+        transition: float | None,
+        dynamic: bool,
+        groupcast: bool,
+        allow_failure: bool,
+    ) -> tuple[list[Lamp], set[str], TransportError | None]:
+        """Dispatch dynamic palette lamps, optionally deferring unicast errors to siblings."""
+        if not dynamic_lamps:
+            return [], set(), None
+        gradient_lamps = await self._engine.async_gradient_lamps(dynamic_lamps)
+        contents = [
+            (lamp, _scene_content(targets[lamp.ieee], lamp.ieee in gradient_lamps))
+            for lamp in dynamic_lamps
+        ]
+        dyn_brightness = _dynamic_start_brightness(
+            dynamic_lamps, targets, brightness, brightness_scale
+        )
+        try:
+            failed = await self._engine.async_start(
+                zone,
+                palette,
+                contents,
+                speed=palette.speed if speed is None else speed,
+                brightness=dyn_brightness,
+                transition=None if transition is None else deciseconds(transition),
+                dynamic=dynamic,
+                groupcast=groupcast,
+            )
+        except TransportError as err:
+            if (groupcast and zone.group_id is not None) or not allow_failure:
+                if zone.group_id is None or not groupcast:
+                    self.mark_lamps_unresponsive(lamp.ieee for lamp in dynamic_lamps)
+                raise
+            return [], gradient_lamps, err
+        return failed, gradient_lamps, None
 
     async def _async_start_effect(
         self,
@@ -4534,6 +4678,7 @@ class ScenicZhaManager:
         send = lamps if only is None else [lamp for lamp in lamps if lamp in only]
         effect_lamps = [lamp for lamp in send if _runs_native_effect(lamp, effect.base)]
         fallback_lamps = [lamp for lamp in send if not _runs_native_effect(lamp, effect.base)]
+        effect_groupcast = groupcast and not any(lamp.hue_effects for lamp in fallback_lamps)
         failed, effect_error = await self._async_start_native_effects(
             zone,
             effect_lamps,
@@ -4542,7 +4687,7 @@ class ScenicZhaManager:
             level=level,
             transition_tenths=transition_tenths,
             speed=effective_speed,
-            groupcast=groupcast and not any(lamp.hue_effects for lamp in fallback_lamps),
+            groupcast=effect_groupcast,
             allow_failure=bool(fallback_lamps),
         )
         failed_ieees = {lamp.ieee for lamp in failed}
@@ -4555,11 +4700,19 @@ class ScenicZhaManager:
         )
         fallback_failed_entities: set[str] = set()
         fallback_failed_ieees: set[str] = set()
+        fallback_ok_ieees: list[str] = []
         for lamp, result in zip(fallback_lamps, results, strict=True):
             if isinstance(result, Exception):
                 _LOGGER.warning("Could not set %s for effect: %s", lamp.entity_id, result)
                 fallback_failed_entities.add(lamp.entity_id)
                 fallback_failed_ieees.add(lamp.ieee)
+            else:
+                fallback_ok_ieees.append(lamp.ieee)
+        if zone.group_id is None or not effect_groupcast:
+            fallback_ok_ieees.extend(
+                lamp.ieee for lamp in effect_lamps if lamp.ieee not in failed_ieees
+            )
+        self._record_dispatch_health((*failed_ieees, *fallback_failed_ieees), fallback_ok_ieees)
         if effect_error is not None and len(fallback_failed_entities) == len(fallback_lamps):
             raise effect_error
         all_failed_ieees = failed_ieees | fallback_failed_ieees
@@ -4628,6 +4781,8 @@ class ScenicZhaManager:
             )
         except TransportError as err:
             if not allow_failure:
+                if zone.group_id is None or not groupcast:
+                    self.mark_lamps_unresponsive(lamp.ieee for lamp in effect_lamps)
                 raise
             return list(effect_lamps), err
         failed_ieees = {lamp.ieee for lamp in failed}

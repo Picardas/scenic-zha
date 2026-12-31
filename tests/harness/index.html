@@ -791,6 +791,7 @@
       automation_order: [],
       lamp_scenes: { "light.living_room_floor": { zone_id: "1001", key: "relax", paused: false, can_pause: false } },
       lamp_effects: {},
+      unresponsive_lamps: [],
       switches: [
         {
           entity_id: "automation.living_room_dimmer", name: "Living Room Dimmer", kind: "hue_dimmer", config_id: "1797200000006", zone_ids: ["1001", "56722"],
@@ -1642,6 +1643,23 @@
           }
           setTimeout(window.publishShared, 0);
           return null;
+        }
+        if (msg.type === "scenic_zha/report_lamp_unresponsive") {
+          const list = new Set(window.sharedData.unresponsive_lamps || []);
+          list.add(msg.entity_id);
+          window.sharedData.unresponsive_lamps = [...list].sort();
+          setTimeout(window.publishShared, 0);
+          return null;
+        }
+        if (msg.type === "scenic_zha/ping_lamp") {
+          const st = states[msg.entity_id];
+          const reachable = Boolean(st && st.state !== "unavailable" && st.state !== "unknown");
+          const list = new Set(window.sharedData.unresponsive_lamps || []);
+          if (reachable) list.delete(msg.entity_id);
+          else list.add(msg.entity_id);
+          window.sharedData.unresponsive_lamps = [...list].sort();
+          setTimeout(window.publishShared, 0);
+          return { reachable };
         }
         if (msg.type === "scenic_zha/set_room_order") {
           if (isReadonly) throw { code: "unauthorized", message: "Read-only harness mode" };

@@ -476,6 +476,7 @@ class FakeTransport:
         # ieee -> current_level values to answer in turn; None means unavailable
         self.levels: dict[str, list[int | None]] = {}
         self.level_reads: list[str] = []
+        self.pings: list[str] = []
         # ieee -> level a lamp is shown at; None means off
         self.assumed: dict[str, int | None] = {}
         # ieee -> (xy, mireds) colour a lamp is shown in
@@ -520,6 +521,12 @@ class FakeTransport:
         if queued := self.levels.get(lamp.ieee):
             return queued.pop(0)
         return 128
+
+    async def async_ping(self, lamp: Lamp) -> None:
+        """Record an On/Off reachability ping and raise when lamp is unreachable."""
+        self.pings.append(lamp.ieee)
+        if lamp.ieee in self.unreachable:
+            raise TransportError("no response")
 
     async def async_start_dynamic(self, group_id: int, payload: bytes) -> None:
         """Record a groupcast."""

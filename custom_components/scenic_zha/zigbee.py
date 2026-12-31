@@ -204,6 +204,20 @@ class ZhaSceneTransport:
             return None
         return max(0, min(MAX_LEVEL, int(value)))
 
+    async def async_ping(self, lamp: Lamp) -> None:
+        """
+        Verify a lamp responds on Zigbee by reading its `OnOff.on_off` attribute without retrying.
+
+        Uses `read_attributes` so zigpy emits an attribute event and ZHA updates the light
+        entity (and any group light holding it) with its real state.
+
+        :raises TransportError: The lamp did not answer or lacks the On/Off cluster.
+        """
+        _, cluster = self._cluster(lamp, CLUSTER_ON_OFF)
+        attr_id = OnOff.AttributeDefs.on_off.id
+        with _translate_errors():
+            await cluster.read_attributes([attr_id], allow_cache=False, retries=0)
+
     async def async_start_dynamic(self, group_id: int, payload: bytes) -> None:
         """
         Groupcast the Signify scene command to a Zigbee group.
@@ -523,6 +537,19 @@ def async_zha_ready(hass: HomeAssistant) -> bool:
     except ValueError:
         return False
     return True
+
+
+@callback
+def device_last_seen(hass: HomeAssistant, ieee: str) -> float | None:
+    """Return ZHA's `last_seen` timestamp for `ieee`, or None when unavailable."""
+    try:
+        device = _gateway_proxy(hass).gateway.devices.get(EUI64.convert(ieee))
+    except HomeAssistantError, ValueError:
+        return None
+    last_seen = getattr(device, "last_seen", None)
+    if isinstance(last_seen, bool) or not isinstance(last_seen, int | float):
+        return None
+    return float(last_seen)
 
 
 @callback

@@ -106,9 +106,14 @@ _ADMIN_COMMANDS: tuple[dict[str, Any], ...] = (
     {"type": f"{DOMAIN}/save_captured_scene", "zone_id": ZONE_ID, "name": "Test"},
     {"type": f"{DOMAIN}/delete_captured_scene", "zone_id": ZONE_ID, "scene_key": "captured:1"},
 )
+_LAMP_HEALTH_COMMANDS: tuple[dict[str, Any], ...] = (
+    {"type": f"{DOMAIN}/report_lamp_unresponsive"},
+    {"type": f"{DOMAIN}/ping_lamp"},
+)
 _ALL_COMMANDS: tuple[dict[str, Any], ...] = (
     *_READ_COMMANDS,
     *({**msg, "zone_id": ZONE_ID, "entity_id": "light.lamp_01"} for msg in _LAMP_COMMANDS),
+    *({**msg, "entity_id": "light.lamp_01"} for msg in _LAMP_HEALTH_COMMANDS),
     *_ADMIN_COMMANDS,
 )
 
@@ -142,6 +147,7 @@ async def test_config_and_subscribe_allowed_for_all_authenticated_users(
             "zone_scenes": {ZONE_ID: zone["scenes"]},
             "lamp_scenes": {},
             "lamp_effects": {},
+            "unresponsive_lamps": [],
             "room_automations": [],
             "switches": [],
             "labelled_plugs": {},
@@ -285,6 +291,37 @@ async def test_lamp_commands_require_room_control(
         assert _error(await _send(ws_clients[role], **msg)) != websocket_api.ERR_UNAUTHORIZED
 
 
+@pytest.mark.parametrize("msg", _LAMP_HEALTH_COMMANDS, ids=lambda msg: msg["type"].split("/")[1])
+async def test_lamp_health_commands_require_light_control(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+    local_auth: Any,
+    ws_clients: dict[str, Any],
+    msg: dict[str, Any],
+) -> None:
+    """Lamp health commands need target light control and return not_found for unknown lights."""
+    del loaded, local_auth
+    target_msg = {**msg, "entity_id": "light.lamp_01"}
+    assert _error(await _send(ws_clients["reader"], **target_msg)) == websocket_api.ERR_UNAUTHORIZED
+
+    limited = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
+    limited.mock_policy({"entities": {"entity_ids": {"light.lamp_02": True}}})
+    client = await hass_ws_client(hass, await ws_token(hass, limited))
+    try:
+        assert _error(await _send(client, **target_msg)) == websocket_api.ERR_UNAUTHORIZED
+    finally:
+        await client.close()
+
+    for role in ("user", "admin"):
+        assert _error(await _send(ws_clients[role], **target_msg)) is None
+
+    assert (
+        _error(await _send(ws_clients["admin"], **{**msg, "entity_id": "light.unknown_lamp"}))
+        == websocket_api.ERR_NOT_FOUND
+    )
+
+
 async def test_layout_and_order_validation_errors(
     loaded: MockConfigEntry,
     ws_clients: dict[str, Any],
@@ -358,7 +395,7 @@ async def test_layout_and_order_validation_errors(
 async def test_commands_return_not_loaded_when_entry_unloaded(
     hass: HomeAssistant, loaded: MockConfigEntry, ws_clients: dict[str, Any], msg: dict[str, Any]
 ) -> None:
-    """All 25 dashboard and editor commands return not_loaded after the entry unloads."""
+    """All 27 dashboard and editor commands return not_loaded after the entry unloads."""
     assert await hass.config_entries.async_unload(loaded.entry_id)
     assert _error(await _send(ws_clients["admin"], **msg)) == ERR_NOT_LOADED, msg["type"]
 

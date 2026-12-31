@@ -38,6 +38,7 @@ from custom_components.scenic_zha.const import (
     SIGNAL_PLAYBACK_UPDATED,
     SIGNAL_SMART_SCENE_SLOT,
 )
+from custom_components.scenic_zha.engine import TransportError
 from custom_components.scenic_zha.manager import STORE_KEY_DASHBOARD
 from custom_components.scenic_zha.models import (
     CapturedScene,
@@ -54,6 +55,7 @@ from .common import (
     GROUP,
     INTEGRATION,
     ZONE_ID,
+    FakeTransport,
     call_ws,
     lamp,
     palette,
@@ -1307,3 +1309,204 @@ async def test_umbrella_zone_switches_on_inner_single_lamp_plugs(
     assert [call.data["entity_id"] for call in turn_on_calls] == [
         ["switch.umbrella_plug", "switch.inner_plug"]
     ]
+
+
+async def test_unresponsive_lamps_report_ping_and_recovery(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    transport: FakeTransport,
+) -> None:
+    """Unresponsive lamps push over subscribe, ignore assumed state, and recover on real traffic."""
+    manager = loaded.runtime_data
+    hass.states.async_set("light.lamp_01", "off")
+    last_seen: dict[str, float | None] = {lamp(1).ieee: 100.0}
+    announce_cb: list[Callable[[str], None]] = []
+
+    def _listen_announces(
+        _hass: HomeAssistant,
+        ieees: Any,
+        on_announce: Callable[[str], None],
+    ) -> Callable[[], None]:
+        assert lamp(1).ieee in ieees
+        announce_cb.append(on_announce)
+        return lambda: None
+
+    with (
+        patch(
+            f"{INTEGRATION}.health.device_last_seen",
+            side_effect=lambda _hass, ieee: last_seen.get(ieee),
+        ),
+        patch(
+            f"{INTEGRATION}.health.async_listen_device_announces",
+            side_effect=_listen_announces,
+        ),
+        subscribed(hass) as sub,
+    ):
+        assert ws_events(sub)[-1]["unresponsive_lamps"] == []
+
+        # Report delivery failure -> pushes unresponsive_lamps.
+        call_ws(
+            hass,
+            dashboard.websocket_report_lamp_unresponsive,
+            {"entity_id": "light.lamp_01"},
+        )
+        assert (await ws_pushed(hass, sub))[-1]["unresponsive_lamps"] == ["light.lamp_01"]
+
+        # Synthetic ZHA group assumed-state update does not advance last_seen -> stays unresponsive.
+        hass.states.async_set("light.lamp_01", "on", {"brightness": 200})
+        assert (await ws_pushed(hass, sub))[-1]["unresponsive_lamps"] == ["light.lamp_01"]
+
+        # Real Zigbee report advances last_seen -> clears unresponsive and pushes [].
+        last_seen[lamp(1).ieee] = 105.0
+        hass.states.async_set("light.lamp_01", "off")
+        assert (await ws_pushed(hass, sub))[-1]["unresponsive_lamps"] == []
+
+        # ZDO device_announce immediately clears unresponsive.
+        manager.report_lamp_unresponsive("light.lamp_01")
+        assert (await ws_pushed(hass, sub))[-1]["unresponsive_lamps"] == ["light.lamp_01"]
+        assert announce_cb
+        announce_cb[-1](lamp(1).ieee)
+        assert (await ws_pushed(hass, sub))[-1]["unresponsive_lamps"] == []
+
+        # Transitioning to HA unavailable clears the unresponsive override, and reporting while
+        # unavailable or unknown is ignored.
+        manager.report_lamp_unresponsive("light.lamp_01")
+        assert (await ws_pushed(hass, sub))[-1]["unresponsive_lamps"] == ["light.lamp_01"]
+        hass.states.async_set("light.lamp_01", "unavailable")
+        assert (await ws_pushed(hass, sub))[-1]["unresponsive_lamps"] == []
+        manager.report_lamp_unresponsive("light.lamp_01")
+        assert manager.unresponsive_lamp_entity_ids() == []
+        hass.states.async_set("light.lamp_01", "unknown")
+        manager.report_lamp_unresponsive("light.lamp_01")
+        assert manager.unresponsive_lamp_entity_ids() == []
+
+        # Ping returning TransportError marks unresponsive and replies reachable: False.
+        hass.states.async_set("light.lamp_01", "on")
+        with patch.object(
+            transport, "async_ping", side_effect=TransportError("MAC_NO_ACK")
+        ) as fail_ping:
+            ping_fail = call_ws(hass, dashboard.websocket_ping_lamp, {"entity_id": "light.lamp_01"})
+            await hass.async_block_till_done()
+            assert fail_ping.call_count == 1
+        assert _last_result(ping_fail) == {"reachable": False}
+        assert (await ws_pushed(hass, sub))[-1]["unresponsive_lamps"] == ["light.lamp_01"]
+
+        # Successful ping clears unresponsive and replies reachable: True.
+        ping_ok = call_ws(hass, dashboard.websocket_ping_lamp, {"entity_id": "light.lamp_01"})
+        await hass.async_block_till_done()
+        assert _last_result(ping_ok) == {"reachable": True}
+        assert transport.pings == [lamp(1).ieee]
+        assert (await ws_pushed(hass, sub))[-1]["unresponsive_lamps"] == []
+
+
+async def test_group_scene_activation_skips_unresponsive_and_marks_failed_fallback(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    transport: FakeTransport,
+) -> None:
+    """Group scenes skip known-unresponsive lamps and mark lamps whose fallback turn_on fails."""
+    manager = loaded.runtime_data
+    for n in range(1, 5):
+        hass.states.async_set(f"light.lamp_0{n}", "on")
+
+    # Baseline palette colours for lamp 4 before lamp 2 becomes unresponsive.
+    turn_on_calls = async_mock_service(hass, "light", "turn_on")
+    await manager.async_activate(ZONE_ID, "custom:a")
+    await hass.async_block_till_done()
+    baseline_lamp4_xy = next(
+        call.data.get("xy_color")
+        for call in turn_on_calls
+        if call.data.get("entity_id") == "light.lamp_04"
+    )
+
+    # Mark lamp 2 unresponsive before activating a group scene.
+    manager.mark_lamps_unresponsive((lamp(2).ieee,))
+    transport.assumed.clear()
+    await manager.async_activate(ZONE_ID, "relax")
+    await hass.async_block_till_done()
+
+    # Lamp 2 was excluded from activation targets so it was neither assumed nor messaged.
+    assumed_ieees = set(transport.assumed)
+    assert lamp(2).ieee not in assumed_ieees
+    assert lamp(1).ieee in assumed_ieees
+    assert lamp(2).ieee in manager.unresponsive_lamps
+
+    # Palette colour for online lamp 4 stays unchanged when lamp 2 is skipped.
+    turn_on_calls.clear()
+    await manager.async_activate(ZONE_ID, "custom:a")
+    await hass.async_block_till_done()
+    partial_lamp4_xy = next(
+        call.data.get("xy_color")
+        for call in turn_on_calls
+        if call.data.get("entity_id") == "light.lamp_04"
+    )
+    assert partial_lamp4_xy == baseline_lamp4_xy
+
+    # When fallback light.turn_on fails for a lamp (e.g. lamp 3), it is marked unresponsive.
+    async def _fail_lamp3(call: Any) -> None:
+        if call.data.get("entity_id") == "light.lamp_03":
+            raise HomeAssistantError("Failed to deliver message: MAC_NO_ACK")
+
+    hass.services.async_register("light", "turn_on", _fail_lamp3)
+    await manager.async_activate(ZONE_ID, "custom:a")
+    await hass.async_block_till_done()
+    assert lamp(3).ieee in manager.unresponsive_lamps
+    assert "light.lamp_03" in manager.unresponsive_lamp_entity_ids()
+
+    # When ALL lamps in a group are marked unresponsive, dispatch still attempts recovery.
+    manager.mark_lamps_unresponsive(lamp(n).ieee for n in range(1, 5))
+    transport.assumed.clear()
+    await manager.async_activate(ZONE_ID, "relax")
+    await hass.async_block_till_done()
+    assert set(transport.assumed) != set()
+
+
+async def test_activate_lamps_partial_failure_preserves_unresponsive_mark(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    transport: FakeTransport,
+) -> None:
+    """Partial async_activate_lamps failure keeps failed sibling marked and clears succeeded."""
+    manager = loaded.runtime_data
+    for n in range(1, 5):
+        hass.states.async_set(f"light.lamp_0{n}", "on")
+    manager.mark_lamps_unresponsive((lamp(2).ieee,))
+
+    async def _fail_lamp1_turn_on(call: Any) -> None:
+        if call.data.get("entity_id") == "light.lamp_01":
+            raise HomeAssistantError("MAC_NO_ACK")
+
+    hass.services.async_register("light", "turn_on", _fail_lamp1_turn_on)
+
+    orig_async_command = transport.async_command
+
+    async def _fail_lamp1(
+        target: Any, cluster_id: int, command_id: int, payload: bytes, **kwargs: Any
+    ) -> None:
+        if target.ieee == lamp(1).ieee:
+            raise TransportError("no ack")
+        await orig_async_command(target, cluster_id, command_id, payload, **kwargs)
+
+    with patch.object(transport, "async_command", side_effect=_fail_lamp1):
+        await manager.async_activate_lamps(ZONE_ID, ["light.lamp_01", "light.lamp_02"], "relax")
+        await hass.async_block_till_done()
+
+    assert lamp(1).ieee in manager.unresponsive_lamps
+    assert lamp(2).ieee not in manager.unresponsive_lamps
+
+
+async def test_health_tracker_keeps_entries_on_transient_zone_lookup_error(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+) -> None:
+    """Transient HomeAssistantError in zone_lamps does not prune unresponsive lamps."""
+    manager = loaded.runtime_data
+    hass.states.async_set("light.lamp_01", "on")
+    hass.states.async_set("light.lamp_02", "on")
+    manager.mark_lamps_unresponsive((lamp(1).ieee,))
+    assert lamp(1).ieee in manager.unresponsive_lamps
+
+    with patch.object(manager, "zone_lamps", side_effect=HomeAssistantError("zha busy")):
+        manager.mark_lamps_unresponsive((lamp(2).ieee,))
+
+    assert {lamp(1).ieee, lamp(2).ieee}.issubset(manager.unresponsive_lamps)
