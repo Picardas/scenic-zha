@@ -1,12 +1,12 @@
 import { AMBER, CT_HARD_MAX_KELVIN, CT_HARD_MIN_KELVIN, CT_MAX_KELVIN, CT_MIN_KELVIN, barColourState, colorTempFromScene, hsvToRgb, inkFor, kelvinToRgb, rgbToHsv, shownColour } from "./colors.js";
 import { DOMAIN, haIcon, mk } from "./constants.js";
-import { effectColourPayload, effectSpeedRange, filterEffectPresets, indexLibraryEffects, isEffectPresetActive, sceneOrder, sliderPctToSpeed, speedToSliderPct } from "./library.js";
+import { EFFECT_SPEED_STEPS, effectColourPayload, effectSpeedFromStep, effectSpeedRange, filterEffectPresets, indexLibraryEffects, isEffectPresetActive, nearestEffectSpeedStep, sceneOrder } from "./library.js";
 import { SLIDER_CSS, pctToBri } from "./light-bar.js";
 import { clearLocalUnresponsive, isDeliveryError, isLampUnresponsive, isLightOffline, isStateUnavailable, markLightUnresponsive } from "./offline.js";
 import { chipButton, openSheet } from "./sheet.js";
 import { openPickers, shared } from "./state.js";
 import { activeZoneScene, catchToast, errorText, findZone, lampScene, lastSetup, toast, unwatchShared, watchShared } from "./store.js";
-import { CHIP_CSS, ICON_BADGE_CSS } from "./ui.js";
+import { CHIP_CSS, ICON_BADGE_CSS, RANGE_SLIDER_CSS, makeRangeSlider } from "./ui.js";
 
 // ---- Light picker --------------------------------------------------------
 
@@ -274,7 +274,8 @@ const LIGHT_PICKER_CSS = `
   .lp-fx-presets { display: flex; flex-wrap: wrap; gap: 6px; }
   ${CHIP_CSS}
   .lp-fx-ctl .chip { --chip-h: 30px; --chip-pad: 4px 11px; --chip-r: 15px; font-size: 12.5px; }
-  .lp-fx-spd { --bar-h: 26px; --bar-r: 8px; }
+  ${RANGE_SLIDER_CSS}
+  .lp-fx-row .lp-pct { min-width: 52px; }
   .lp-fx-stop { align-self: flex-start; border: 1px solid var(--divider-color); border-radius: 999px;
                 padding: 6px 14px; background: var(--tt-card); color: var(--primary-text-color);
                 font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
@@ -386,7 +387,7 @@ class LightPickerSheet {
     this._scenesSig = null;
     this._fxGridSig = null;
     this._fxCtlSig = null;
-    this._fxLastSpdPct = null;
+    this._fxLastSpdStep = null;
     this._kChipsSig = null;
     this._tab = null;
     this._caps = null;
@@ -1160,12 +1161,12 @@ class LightPickerSheet {
     const draft = this._fxDraft;
     const presets = this._effectPresets(chosenBase);
     const range = effectSpeedRange(this._basesByKey.get(chosenBase));
-    const spdPct = speedToSliderPct(draft.speed, range);
+    const spdStep = nearestEffectSpeedStep(draft.speed, range);
     const ctlSig = JSON.stringify([chosenBase, activeBase, unavailable, this._libraryLoaded, presets.map((p) => p.key), draft.white, draft.kelvin, draft.xy]);
     if (this._fxSpeedCtl.dragging) return;
-    if (ctlSig === this._fxCtlSig && spdPct === this._fxLastSpdPct) return;
+    if (ctlSig === this._fxCtlSig && spdStep === this._fxLastSpdStep) return;
     this._fxCtlSig = ctlSig;
-    this._fxLastSpdPct = spdPct;
+    this._fxLastSpdStep = spdStep;
 
     const parts = [];
     if (presets.length) {
@@ -1186,30 +1187,24 @@ class LightPickerSheet {
       });
       parts.push(mk("div", { className: "lp-fx-presets" }, ...chips));
     }
-    const spdVal = mk("span", { className: "lp-pct", textContent: `${spdPct}%` });
-    const spdSlider = mk("input", {
-      type: "range", className: "lp-fx-spd", min: 0, max: 100, step: 1, value: spdPct, disabled: unavailable,
+    const spdVal = mk("span", { className: "lp-pct", textContent: `${spdStep} / ${EFFECT_SPEED_STEPS}` });
+    const { wrap: spdWrap } = makeRangeSlider({
+      min: 1, max: EFFECT_SPEED_STEPS, step: 1, value: spdStep, ariaLabel: "Effect speed", disabled: unavailable, ticks: EFFECT_SPEED_STEPS,
+      onInput: (step) => {
+        this._fxSpeedTouched = true;
+        draft.speed = effectSpeedFromStep(step, range);
+        spdVal.textContent = `${step} / ${EFFECT_SPEED_STEPS}`;
+        this._fxSpeedCtl.input(draft);
+      },
+      onChange: (step) => {
+        this._fxSpeedTouched = true;
+        draft.speed = effectSpeedFromStep(step, range);
+        spdVal.textContent = `${step} / ${EFFECT_SPEED_STEPS}`;
+        this._fxSpeedCtl.commit(draft, { hold: false });
+        this._sync();
+      },
     });
-    spdSlider.setAttribute("aria-label", "Effect speed");
-    spdSlider.style.setProperty("--pct", `${spdPct}%`);
-    spdSlider.addEventListener("input", () => {
-      const v = Number(spdSlider.value);
-      this._fxSpeedTouched = true;
-      draft.speed = sliderPctToSpeed(v, range);
-      spdSlider.style.setProperty("--pct", `${v}%`);
-      spdVal.textContent = `${v}%`;
-      this._fxSpeedCtl.input(draft);
-    });
-    spdSlider.addEventListener("change", () => {
-      const v = Number(spdSlider.value);
-      this._fxSpeedTouched = true;
-      draft.speed = sliderPctToSpeed(v, range);
-      spdSlider.style.setProperty("--pct", `${v}%`);
-      spdVal.textContent = `${v}%`;
-      this._fxSpeedCtl.commit(draft, { hold: false });
-      this._sync();
-    });
-    parts.push(mk("label", { className: "lp-fx-row" }, mk("span", { className: "lp-fx-lbl", textContent: "Speed" }), spdSlider, spdVal));
+    parts.push(mk("label", { className: "lp-fx-row" }, mk("span", { className: "lp-fx-lbl", textContent: "Speed" }), spdWrap, spdVal));
     if (activeBase) {
       const stopBtn = mk("button", { type: "button", className: "lp-fx-stop", textContent: "Stop effect", disabled: unavailable });
       stopBtn.addEventListener("click", () => this._stopEffect());
