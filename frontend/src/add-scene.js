@@ -65,7 +65,6 @@ function addSceneSheet(hass, room, initialState = {}) {
   let { view = "hub", chip = "all", subChip = "all", effectChip = "all", query = "", searchOpen = false } = initialState;
   const { onSheet = null, isAlive = null } = initialState;
   const rootView = initialState.rootView || view;
-  let fxFrom = initialState.fxFrom || rootView;
   if (String(query).trim()) searchOpen = true;
 
   const body = document.createElement("div");
@@ -117,7 +116,6 @@ function addSceneSheet(hass, room, initialState = {}) {
       .chips::after { content: ""; flex: none; width: 16px; }
       .subchips { padding-top: 0; }
       .subchips .chip { min-height: 30px; padding: 4px 12px; font-size: 13px; }
-      .chip-fx { display: inline-flex; align-items: center; gap: 5px; --mdc-icon-size: 16px; }
       ${CHIP_CSS}
       .gal { padding: 2px 24px calc(24px + var(--safe-area-inset-bottom, 0px)); }
       .sec { margin-top: 16px; }
@@ -282,7 +280,7 @@ function addSceneSheet(hass, room, initialState = {}) {
     const fxBadge = mk("span", { className: "fx-badge" }, haIcon("mdi:shimmer"));
     const galleryCard = makeHubCard("Scene gallery", trio, () => setView("gallery", { moveFocus: true }));
     galleryCard.dataset.hub = "gallery";
-    const effectsCard = makeHubCard("Effects", fxBadge, () => { fxFrom = "hub"; setView("effects", { moveFocus: true }); });
+    const effectsCard = makeHubCard("Effects", fxBadge, () => setView("effects", { moveFocus: true }));
     effectsCard.dataset.hub = "effects";
 
     hubGrid.replaceChildren(
@@ -297,7 +295,7 @@ function addSceneSheet(hass, room, initialState = {}) {
   };
 
   const currentBackState = () => ({
-    view, rootView, chip, subChip, fxFrom, effectChip,
+    view, rootView, chip, subChip, effectChip,
     query: input.value, searchOpen, libRes,
     scrollTop: body.parentElement?.scrollTop || 0,
   });
@@ -400,7 +398,7 @@ function addSceneSheet(hass, room, initialState = {}) {
     galSubChips.replaceChildren(...subItems.map(([key, label]) =>
       chipButton(label, () => { subChip = key; renderGallery(); }, { pressed: key === subChip, data: { subchip: key } })));
     galChips.querySelectorAll(".chip").forEach((el) => {
-      if (el.dataset.chip !== "effects") el.setAttribute("aria-pressed", String(el.dataset.chip === chip));
+      el.setAttribute("aria-pressed", String(el.dataset.chip === chip));
     });
 
     const used = new Set();
@@ -473,7 +471,7 @@ function addSceneSheet(hass, room, initialState = {}) {
       }
     }
     const newFxBtn = makeHubCard("New effect", haIcon("mdi:auto-fix"), () => openNewEditor("effect", {
-      view: "effects", rootView, fxFrom, effectChip, libRes, scrollTop: body.parentElement?.scrollTop || 0,
+      view: "effects", rootView, effectChip, libRes, scrollTop: body.parentElement?.scrollTop || 0,
     }));
     newFxBtn.classList.add("wide-btn");
     nodes.push(mk("div", { className: "fx-new" }, newFxBtn));
@@ -481,7 +479,6 @@ function addSceneSheet(hass, room, initialState = {}) {
   };
 
   const setView = (next, { moveFocus = false } = {}) => {
-    const prevView = view;
     view = next;
     if (view === "gallery" || view === "effects") lastHubKey = view;
     sheet.setWide(view !== "hub");
@@ -498,8 +495,6 @@ function addSceneSheet(hass, room, initialState = {}) {
     if (moveFocus) {
       if (view === "hub") {
         (hubGrid.querySelector(`[data-hub="${lastHubKey}"]`) || closeBtn).focus();
-      } else if (view === "gallery" && prevView === "effects") {
-        (galChips.querySelector('[data-chip="effects"]') || (!backBtn.hidden ? backBtn : closeBtn)).focus();
       } else {
         (!backBtn.hidden ? backBtn : closeBtn).focus();
       }
@@ -509,23 +504,8 @@ function addSceneSheet(hass, room, initialState = {}) {
   for (const [key, label] of [["all", "All"], ["smart", "24hr"], ["static", "Static"], ["dynamic", "Dynamic"]]) {
     galChips.append(chipButton(label, () => { chip = key; subChip = "all"; renderGallery(); }, { data: { chip: key } }));
   }
-  const fxChipBtn = mk(
-    "button",
-    {
-      type: "button",
-      className: "chip chip-fx",
-      onclick: () => { fxFrom = "gallery"; setView("effects", { moveFocus: true }); },
-    },
-    haIcon("mdi:shimmer"),
-    mk("span", { textContent: "Effects" }),
-  );
-  fxChipBtn.dataset.chip = "effects";
-  galChips.append(fxChipBtn);
 
-  backBtn.addEventListener("click", () => {
-    if (view === "effects") setView(fxFrom === "gallery" ? "gallery" : "hub", { moveFocus: true });
-    else setView("hub", { moveFocus: true });
-  });
+  backBtn.addEventListener("click", () => setView("hub", { moveFocus: true }));
   closeBtn.addEventListener("click", () => sheet.close());
   searchBtn.addEventListener("click", () => {
     if (qWrap.hidden) {
