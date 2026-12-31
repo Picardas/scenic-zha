@@ -113,6 +113,7 @@ function makeDomNode(tag) {
     textContent: "",
     value: "",
     title: "",
+    dataset: {},
     scrollTop: 0,
     parentNode: null,
     style: {
@@ -749,7 +750,7 @@ test("Hue 12-step dynamic speed helpers and off-step preservation in SceneEditor
   }
 });
 
-test("SceneEditor renders 12-step dynamic Speed ticks/readout, continuous effect Speed readout, and syncs stop brightness fill", async () => {
+test("SceneEditor renders 12-step dynamic and effect Speed ticks/readouts and syncs stop brightness fill", async () => {
   await withDomMocks(async () => {
     const dynScene = {
       key: "festive_fun", source: "builtin", kind: "palette", name: "Festive fun",
@@ -793,11 +794,13 @@ test("SceneEditor renders 12-step dynamic Speed ticks/readout, continuous effect
     equal([briInput.value, briReadout.textContent], [80, "80%"], "switching to stop 2 updates brightness value and readout");
     check(Math.abs(Number(briWrap.style.getPropertyValue("--frac")) - 79 / 99) < 1e-6, "switching to stop 2 updates brightness --frac");
 
+    equal(T.EFFECT_SPEED_STEPS, 12, "effect speed uses 12 discrete steps");
+    const allSteps = Array.from({ length: 12 }, (_, i) => String(i + 1));
     const fxCases = [
-      [{ key: "glisten", kind: "effect", source: "builtin", base: "glisten", preset: 1, chip_name: "Default", name: "Glisten", brightness: [100], speed: 0.5, default_speed: 0.5, min_speed: 0, max_speed: 1 }, "50%", 73],
-      [{ key: "underwater", kind: "effect", source: "builtin", base: "underwater", preset: 1, chip_name: "Blue", name: "Underwater", rgb_colors: [[0, 120, 255]], brightness: [100], speed: 0.5, default_speed: 0.5, min_speed: 0.1984, max_speed: 0.5 }, "100%", 40],
+      [{ key: "glisten", kind: "effect", source: "builtin", base: "glisten", preset: 1, chip_name: "Default", name: "Glisten", brightness: [100], speed: 0.5, default_speed: 0.5, min_speed: 0, max_speed: 1 }, 6, 9],
+      [{ key: "underwater", kind: "effect", source: "builtin", base: "underwater", preset: 1, chip_name: "Blue", name: "Underwater", rgb_colors: [[0, 120, 255]], brightness: [100], speed: 0.5, default_speed: 0.5, min_speed: 0.1984, max_speed: 0.5 }, 12, 5],
     ];
-    for (const [fxScene, expectedInitial, nextPct] of fxCases) {
+    for (const [fxScene, expectedStep, nextStep] of fxCases) {
       const fxEd = new T.SceneEditor({}, { zone_id: "fx" }, { ...fxScene, presets: [fxScene] }, null, null, { mode: "add", library: [fxScene] });
       Object.assign(fxEd, { hasColor: true, hasCt: true, ctMin: 2000, ctMax: 6500, hasLights: true });
       fxEd._initEffect();
@@ -805,16 +808,88 @@ test("SceneEditor renders 12-step dynamic Speed ticks/readout, continuous effect
       let fxPreviews = 0;
       fxEd.queuePreview = () => { fxPreviews++; };
 
-      equal(findAll(fxEd.body, (n) => n.className === "rng-tick").length, 0, `${fxScene.key} effect Speed has no ticks`);
-      const fxInput = findAll(fxEd.body, (n) => n.type === "range" && n.ariaLabel === "Speed")[0];
-      const fxWrap = findAll(fxEd.body, (n) => n.className === "rng" && n.children.includes(fxInput))[0];
+      const fxWrap = findAll(fxEd.body, (n) => n.className === "rng stepped")[0];
+      check(Boolean(fxWrap), `${fxScene.key} effect Speed uses stepped slider wrapper`);
+      const fxTicks = findAll(fxWrap, (n) => n.className === "rng-tick");
+      equal(fxTicks.map((t) => t.getAttribute("data-step")), allSteps, `${fxScene.key} renders 12 effect step ticks`);
+      equal(fxTicks.map((t) => t.getAttribute("data-passed")), allSteps.map((_, i) => String(i < expectedStep - 1)), `${fxScene.key} initial passed ticks`);
+      equal(fxTicks.map((t) => t.getAttribute("data-current")), allSteps.map((_, i) => String(i === expectedStep - 1)), `${fxScene.key} initial current tick`);
+      check(Math.abs(Number(fxWrap.style.getPropertyValue("--frac")) - (expectedStep - 1) / 11) < 1e-6, `${fxScene.key} initial effect Speed --frac`);
+      const fxInput = findAll(fxWrap, (n) => n.type === "range" && n.ariaLabel === "Speed")[0];
+      equal([fxInput.min, fxInput.max, fxInput.step], [1, 12, 1], `${fxScene.key} effect Speed bounds`);
       const fxRow = findAll(fxEd.body, (n) => n.localName === "label" && n.children.includes(fxWrap))[0];
       const fxReadout = findAll(fxRow, (n) => n.className === "val-lbl")[0];
-      equal(fxReadout.textContent, expectedInitial, `${fxScene.key} initial effect Speed readout`);
-      fxInput.oninput({ target: { value: String(nextPct) } });
-      const expectedSpeed = T.sliderPctToSpeed(nextPct, fxEd.range());
-      equal([fxReadout.textContent, fxEd.f.speed, fxPreviews], [`${nextPct}%`, expectedSpeed, 1], `${fxScene.key} effect Speed update`);
-      check(Math.abs(Number(fxWrap.style.getPropertyValue("--frac")) - nextPct / 100) < 1e-6, `${fxScene.key} effect Speed --frac`);
+      equal(fxReadout.textContent, `${expectedStep} / 12`, `${fxScene.key} initial effect Speed readout`);
+
+      fxInput.oninput({ target: { value: String(nextStep) } });
+      const expectedSpeed = T.effectSpeedFromStep(nextStep, fxEd.range());
+      equal([fxReadout.textContent, fxEd.f.speed, fxPreviews], [`${nextStep} / 12`, expectedSpeed, 1], `${fxScene.key} effect Speed update`);
+      equal(fxTicks[nextStep - 1].getAttribute("data-current"), "true", `${fxScene.key} step ${nextStep} marked current`);
+      check(Math.abs(Number(fxWrap.style.getPropertyValue("--frac")) - (nextStep - 1) / 11) < 1e-6, `${fxScene.key} effect Speed --frac`);
+
+      fxInput.oninput({ target: { value: String(expectedStep) } });
+      equal([fxReadout.textContent, fxEd.f.speed, fxPreviews], [`${expectedStep} / 12`, 0.5, 2], `${fxScene.key} moving back restores default_speed`);
+    }
+
+    for (const [min, max, def] of [[0, 1, 0.5], [0.1984, 0.5, 0.5], [0.25, 0.6151, 0.5], [0.3889, 0.5794, 0.5]]) {
+      const range = { min, max, def };
+      const vals = [];
+      for (let s = 1; s <= 12; s++) {
+        const v = T.effectSpeedFromStep(s, range);
+        vals.push(v);
+        equal(T.nearestEffectSpeedStep(v, range), s, `round-trip step ${s} for [${min}, ${max}]`);
+        if (s > 1) check(v > vals[s - 2], `step ${s} strictly increases for [${min}, ${max}]`);
+      }
+      equal([vals[0], vals[11]], [min, max], `endpoints match [${min}, ${max}]`);
+    }
+  });
+});
+
+test("LightPickerSheet._syncEffects renders 12-step Effect speed slider and sends step updates", async () => {
+  await withDomMocks(async () => {
+    const cases = [
+      [{ key: "candle", base: "candle", preset: 1, chip_name: "Default", name: "Candle", brightness: [26], default_speed: 0.5, min_speed: 0, max_speed: 1 }, "6 / 12", 9],
+      [{ key: "underwater", base: "underwater", preset: 1, chip_name: "Blue", name: "Underwater", brightness: [100], default_speed: 0.5, min_speed: 0.1984, max_speed: 0.5 }, "12 / 12", 4],
+    ];
+    for (const [baseScene, expectedInitial, nextStep] of cases) {
+      const ctlCalls = [];
+      const mockHass = { states: { "light.fx": { state: "on", attributes: { supported_color_modes: ["xy"] } } } };
+      const picker = new T.LightPickerSheet(
+        mockHass,
+        { zone_id: "z1", lamps: [{ entity_id: "light.fx", kind: "color", hue_effects: true }] },
+        { entity_id: "light.fx", kind: "color", hue_effects: true },
+      );
+      picker._caps = T.lampCapabilities(picker.lamp, mockHass.states["light.fx"], picker.zone);
+      picker._basesByKey = new Map([[baseScene.base, baseScene]]);
+      picker._presetsByBase = new Map([[baseScene.base, [baseScene]]]);
+      picker._libraryLoaded = true;
+      picker._fxSpeedCtl = {
+        dragging: false,
+        input: (d) => ctlCalls.push(["input", d.speed]),
+        commit: (d, opts) => ctlCalls.push(["commit", d.speed, opts]),
+      };
+      picker._sync = () => {};
+
+      const fxGrid = makeDomNode("div");
+      const fxCtl = makeDomNode("div");
+      picker._syncEffects(picker._caps, baseScene.base, false, fxGrid, fxCtl);
+
+      const wrap = findAll(fxCtl, (n) => n.className === "rng stepped")[0];
+      check(Boolean(wrap), `${baseScene.base} uses stepped slider wrapper in LightPickerSheet`);
+      equal(findAll(wrap, (n) => n.className === "rng-tick").length, 12, `${baseScene.base} renders 12 ticks`);
+      const input = findAll(wrap, (n) => n.type === "range" && n.ariaLabel === "Effect speed")[0];
+      equal([input.min, input.max, input.step, input.getAttribute("aria-label")], [1, 12, 1, "Effect speed"], `${baseScene.base} slider bounds and aria-label`);
+      const rowEl = findAll(fxCtl, (n) => n.className === "lp-fx-row")[0];
+      const readout = findAll(rowEl, (n) => n.className === "lp-pct")[0];
+      equal(readout.textContent, expectedInitial, `${baseScene.base} initial readout`);
+
+      const range = T.effectSpeedRange(baseScene);
+      const expectedSpeed = T.effectSpeedFromStep(nextStep, range);
+      input.oninput({ target: { value: String(nextStep) } });
+      equal([readout.textContent, picker._fxDraft.speed, picker._fxSpeedTouched], [`${nextStep} / 12`, expectedSpeed, true], `${baseScene.base} oninput updates draft and readout`);
+      equal(ctlCalls[0], ["input", expectedSpeed], `${baseScene.base} oninput calls _fxSpeedCtl.input`);
+      input.onchange({ target: { value: String(nextStep) } });
+      equal(ctlCalls[1], ["commit", expectedSpeed, { hold: false }], `${baseScene.base} onchange calls _fxSpeedCtl.commit`);
     }
   });
 });

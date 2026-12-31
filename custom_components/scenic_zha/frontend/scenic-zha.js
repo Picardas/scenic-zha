@@ -297,16 +297,21 @@
     const def = Math.min(max, Math.max(minSafe, num(scene?.default_speed, 0.5)));
     return { min: minSafe, max, def };
   }
-  function speedToSliderPct(speed, range) {
-    const clamped = Math.min(range.max, Math.max(range.min, speed));
+  var EFFECT_SPEED_STEPS = 12;
+  function nearestEffectSpeedStep(speed, range) {
+    const val = typeof speed === "number" && Number.isFinite(speed) ? speed : range.def;
+    const clamped = Math.min(range.max, Math.max(range.min, val));
     const span = range.max - range.min;
-    if (span <= 0) return 0;
-    return Math.max(0, Math.min(100, Math.round((clamped - range.min) / span * 100)));
+    if (span <= 0) return 1;
+    const pos = (clamped - range.min) / span * (EFFECT_SPEED_STEPS - 1);
+    return Math.max(1, Math.min(EFFECT_SPEED_STEPS, Math.ceil(pos - 0.5) + 1));
   }
-  function sliderPctToSpeed(pct, range) {
-    const clampedPct = Math.max(0, Math.min(100, Math.round(pct)));
-    if (clampedPct === speedToSliderPct(range.def, range)) return range.def;
-    const raw = range.min + clampedPct / 100 * (range.max - range.min);
+  function effectSpeedFromStep(step, range) {
+    const n = Number(step);
+    const defStep = nearestEffectSpeedStep(range.def, range);
+    const clamped = Math.max(1, Math.min(EFFECT_SPEED_STEPS, Math.round(Number.isFinite(n) ? n : defStep)));
+    if (clamped === defStep) return range.def;
+    const raw = range.min + (clamped - 1) / (EFFECT_SPEED_STEPS - 1) * (range.max - range.min);
     return Math.round(raw * 1e4) / 1e4;
   }
   var DEFAULT_FRONT_SCENES = [
@@ -1234,6 +1239,104 @@
     history.pushState(null, "", path);
     window.dispatchEvent(new CustomEvent("location-changed"));
   }
+  var RANGE_SLIDER_CSS = `
+  .rng { position: relative; flex: 1; min-width: 0; height: 28px; display: flex; align-items: center;
+         --thumb: 18px; --track-h: 6px; --frac: 0; }
+  .rng.stepped { --track-h: 8px; }
+  .rng[data-disabled="true"] { opacity: 0.5; }
+  .rng-track { position: absolute; left: 0; right: 0; top: 50%; height: var(--track-h); transform: translateY(-50%);
+               border-radius: 999px; pointer-events: none; overflow: hidden;
+               background: color-mix(in srgb, var(--primary-text-color) 18%, transparent); }
+  .rng-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: var(--primary-color);
+              width: calc(var(--thumb) / 2 + var(--frac) * (100% - var(--thumb))); }
+  .rng[data-empty="true"] .rng-fill { width: 0; }
+  .rng[data-full="true"] .rng-fill { width: 100%; }
+  .rng-ticks { position: absolute; left: calc(var(--thumb) / 2); right: calc(var(--thumb) / 2); top: 0; bottom: 0; }
+  .rng-tick { position: absolute; top: 50%; width: 3px; height: 3px; border-radius: 50%;
+              transform: translate(-50%, -50%);
+              background: color-mix(in srgb, var(--primary-text-color) 48%, transparent); }
+  .rng-tick[data-passed="true"] { background: rgba(0, 0, 0, 0.36); box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.28); }
+  .rng-tick[data-current="true"] { opacity: 0; }
+  .rng input[type="range"] { position: relative; z-index: 1; -webkit-appearance: none; appearance: none;
+                             width: 100%; min-width: 0; height: 28px; margin: 0; padding: 0; border: 0;
+                             background: transparent; cursor: pointer; touch-action: pan-y;
+                             -webkit-tap-highlight-color: transparent; }
+  .rng input[type="range"]::-webkit-slider-runnable-track { height: var(--track-h); background: transparent; background-image: none; box-shadow: none; border-radius: 0; border: 0; }
+  .rng input[type="range"]::-moz-range-track { height: var(--track-h); background: transparent; box-shadow: none; border-radius: 0; border: 0; }
+  .rng input[type="range"]::-moz-range-progress { height: var(--track-h); background: transparent; box-shadow: none; border-radius: 0; border: 0; }
+  .rng input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: var(--thumb); height: var(--thumb); border-radius: 50%; border: 0;
+    margin-top: calc((var(--track-h) - var(--thumb)) / 2);
+    background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+  }
+  .rng input[type="range"]::-moz-range-thumb {
+    width: var(--thumb); height: var(--thumb); border-radius: 50%; border: 0;
+    background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+  }
+  .rng input[type="range"]:focus { outline: none; }
+  .rng input[type="range"]:focus-visible { outline: none; }
+  .rng input[type="range"]:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  .rng input[type="range"]:focus-visible::-moz-range-thumb { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  .rng input[type="range"]:disabled { cursor: default; }`;
+  function makeRangeSlider({ min, max, step = 1, value, ariaLabel = "", disabled = false, ticks = 0, onInput, onChange }) {
+    const fill = mk("span", { className: "rng-fill" });
+    const tickEls = [];
+    const trackKids = [fill];
+    if (ticks >= 2) {
+      const ticksWrap = mk("span", { className: "rng-ticks" });
+      for (let i = 0; i < ticks; i++) {
+        const dot = mk("span", { className: "rng-tick" });
+        if (dot.style) dot.style.left = `${i / (ticks - 1) * 100}%`;
+        dot.setAttribute("data-step", String(i + 1));
+        tickEls.push(dot);
+        ticksWrap.append(dot);
+      }
+      trackKids.push(ticksWrap);
+    }
+    const track = mk("span", { className: "rng-track" }, ...trackKids);
+    track.setAttribute("aria-hidden", "true");
+    const wrap = mk("span", { className: ticks >= 2 ? "rng stepped" : "rng" }, track);
+    const sync = (val, nextMin = Number(input.min), nextMax = Number(input.max), nextDisabled = input.disabled) => {
+      const span = nextMax - nextMin;
+      const frac = span > 0 ? Math.max(0, Math.min(1, (Number(val) - nextMin) / span)) : 0;
+      wrap.style?.setProperty?.("--frac", String(frac));
+      wrap.setAttribute("data-empty", String(span <= 0 || frac <= 0));
+      wrap.setAttribute("data-full", String(span > 0 && frac >= 1));
+      wrap.setAttribute("data-disabled", String(Boolean(nextDisabled)));
+      if (tickEls.length) {
+        const activeIdx = Math.round(frac * (tickEls.length - 1));
+        tickEls.forEach((dot, i) => {
+          dot.setAttribute("data-passed", String(i < activeIdx));
+          dot.setAttribute("data-current", String(i === activeIdx));
+        });
+      }
+    };
+    const input = mk("input", {
+      type: "range",
+      min,
+      max,
+      step,
+      value,
+      ...ariaLabel ? { ariaLabel } : {},
+      ...disabled ? { disabled: true } : {},
+      oninput: (e) => {
+        const v = Number(e.target.value);
+        sync(v);
+        onInput?.(v, e);
+      },
+      ...onChange ? {
+        onchange: (e) => {
+          const v = Number(e.target.value);
+          sync(v);
+          onChange(v, e);
+        }
+      } : {}
+    });
+    if (ariaLabel) input.setAttribute("aria-label", ariaLabel);
+    wrap.append(input);
+    sync(value, min, max, disabled);
+    return { wrap, input, sync };
+  }
 
   // frontend/src/store.js
   var setupAsked = null;
@@ -2084,43 +2187,7 @@
   select option { background: var(--card-background-color); }
   @media (pointer: coarse) { input:not([type="range"]):not([type="color"]), select { font-size: 16px; } }
   input[type="color"] { flex: none; width: 40px; height: 36px; padding: 2px; cursor: pointer; }
-  .rng { position: relative; flex: 1; min-width: 0; height: 28px; display: flex; align-items: center;
-         --thumb: 18px; --track-h: 6px; --frac: 0; }
-  .rng.stepped { --track-h: 8px; }
-  .rng[data-disabled="true"] { opacity: 0.5; }
-  .rng-track { position: absolute; left: 0; right: 0; top: 50%; height: var(--track-h); transform: translateY(-50%);
-               border-radius: 999px; pointer-events: none; overflow: hidden;
-               background: color-mix(in srgb, var(--primary-text-color) 18%, transparent); }
-  .rng-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: var(--primary-color);
-              width: calc(var(--thumb) / 2 + var(--frac) * (100% - var(--thumb))); }
-  .rng[data-empty="true"] .rng-fill { width: 0; }
-  .rng[data-full="true"] .rng-fill { width: 100%; }
-  .rng-ticks { position: absolute; left: calc(var(--thumb) / 2); right: calc(var(--thumb) / 2); top: 0; bottom: 0; }
-  .rng-tick { position: absolute; top: 50%; width: 3px; height: 3px; border-radius: 50%;
-              transform: translate(-50%, -50%);
-              background: color-mix(in srgb, var(--primary-text-color) 48%, transparent); }
-  .rng-tick[data-passed="true"] { background: rgba(0, 0, 0, 0.36); box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.28); }
-  .rng-tick[data-current="true"] { opacity: 0; }
-  .rng input[type="range"] { position: relative; z-index: 1; -webkit-appearance: none; appearance: none;
-                             width: 100%; height: 28px; margin: 0; padding: 0; border: 0;
-                             background: transparent; cursor: pointer; touch-action: pan-y;
-                             -webkit-tap-highlight-color: transparent; }
-  .rng input[type="range"]::-webkit-slider-runnable-track { height: var(--track-h); background: transparent; border: 0; }
-  .rng input[type="range"]::-moz-range-track { height: var(--track-h); background: transparent; border: 0; }
-  .rng input[type="range"]::-moz-range-progress { height: var(--track-h); background: transparent; border: 0; }
-  .rng input[type="range"]::-webkit-slider-thumb {
-    -webkit-appearance: none; width: var(--thumb); height: var(--thumb); border-radius: 50%; border: 0;
-    margin-top: calc((var(--track-h) - var(--thumb)) / 2);
-    background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
-  }
-  .rng input[type="range"]::-moz-range-thumb {
-    width: var(--thumb); height: var(--thumb); border-radius: 50%; border: 0;
-    background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
-  }
-  .rng input[type="range"]:focus { outline: none; }
-  .rng input[type="range"]:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  .rng input[type="range"]:focus-visible::-moz-range-thumb { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  .rng input[type="range"]:disabled { cursor: default; }
+  ${RANGE_SLIDER_CSS}
   .grow { flex: 1; }
   .stops { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
   .stop-wrap { position: relative; display: inline-flex; padding: 2px; border-radius: 10px; border: 2px solid transparent; cursor: pointer; }
@@ -2142,57 +2209,6 @@
   .seg-btn[aria-checked="true"] { background: var(--card-background-color); color: var(--primary-text-color);
                                   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16); }
   input:disabled { opacity: 0.6; cursor: default; }`;
-  function makeEditorSlider({ min, max, step = 1, value, ariaLabel = "", disabled = false, ticks = 0, onInput }) {
-    const fill = mk("span", { className: "rng-fill" });
-    const tickEls = [];
-    const trackKids = [fill];
-    if (ticks >= 2) {
-      const ticksWrap = mk("span", { className: "rng-ticks" });
-      for (let i = 0; i < ticks; i++) {
-        const dot = mk("span", { className: "rng-tick" });
-        if (dot.style) dot.style.left = `${i / (ticks - 1) * 100}%`;
-        dot.setAttribute("data-step", String(i + 1));
-        tickEls.push(dot);
-        ticksWrap.append(dot);
-      }
-      trackKids.push(ticksWrap);
-    }
-    const track = mk("span", { className: "rng-track" }, ...trackKids);
-    track.setAttribute("aria-hidden", "true");
-    const wrap = mk("span", { className: ticks >= 2 ? "rng stepped" : "rng" }, track);
-    const sync = (val, nextMin = Number(input.min), nextMax = Number(input.max), nextDisabled = input.disabled) => {
-      const span = nextMax - nextMin;
-      const frac = span > 0 ? Math.max(0, Math.min(1, (Number(val) - nextMin) / span)) : 0;
-      wrap.style?.setProperty?.("--frac", String(frac));
-      wrap.setAttribute("data-empty", String(span <= 0 || frac <= 0));
-      wrap.setAttribute("data-full", String(span > 0 && frac >= 1));
-      wrap.setAttribute("data-disabled", String(Boolean(nextDisabled)));
-      if (tickEls.length) {
-        const activeIdx = Math.round(frac * (tickEls.length - 1));
-        tickEls.forEach((dot, i) => {
-          dot.setAttribute("data-passed", String(i < activeIdx));
-          dot.setAttribute("data-current", String(i === activeIdx));
-        });
-      }
-    };
-    const input = mk("input", {
-      type: "range",
-      min,
-      max,
-      step,
-      value,
-      ...ariaLabel ? { ariaLabel } : {},
-      ...disabled ? { disabled: true } : {},
-      oninput: (e) => {
-        const v = Number(e.target.value);
-        sync(v);
-        onInput?.(v, e);
-      }
-    });
-    wrap.append(input);
-    sync(value, min, max, disabled);
-    return { wrap, input, sync };
-  }
   var SceneEditor = class {
     constructor(hass, room, scene, kind, back, opts = {}) {
       const zid = String(room.zone_id);
@@ -2430,7 +2446,7 @@
       const whiteRow = (initialK, onChange) => {
         const clampedK = Math.min(this.ctMax, Math.max(this.ctMin, Math.round(initialK ?? 2700)));
         const readout = mk("span", { className: "val-lbl", textContent: `${clampedK} K` });
-        const { wrap } = makeEditorSlider({
+        const { wrap } = makeRangeSlider({
           min: this.ctMin,
           max: this.ctMax,
           step: 100,
@@ -2578,7 +2594,7 @@
           }
         }
         if (kind === "static") {
-          const { wrap } = makeEditorSlider({
+          const { wrap } = makeRangeSlider({
             min: 1,
             max: 100,
             step: 1,
@@ -2595,7 +2611,7 @@
           const stepCount = DYNAMIC_SPEED_STEPS.length;
           const initialStep = nearestDynamicSpeedStep(f.speed);
           const speedReadout = mk("span", { className: "val-lbl", textContent: `${initialStep} / ${stepCount}` });
-          const { wrap } = makeEditorSlider({
+          const { wrap } = makeRangeSlider({
             min: 1,
             max: stepCount,
             step: 1,
@@ -2613,7 +2629,7 @@
           const stop = f.colours[this.selectedStop];
           dynBriLabel = mk("span", { textContent: f.colours.length > 1 ? `Stop ${this.selectedStop + 1}` : "Brightness" });
           dynBriReadout = mk("span", { className: "val-lbl", textContent: `${stop.brightness}%` });
-          const { wrap, input, sync } = makeEditorSlider({
+          const { wrap, input, sync } = makeRangeSlider({
             min: 1,
             max: 100,
             step: 1,
@@ -2689,17 +2705,18 @@
           }));
         }
         const range = this.range();
-        const initialPct = speedToSliderPct(f.speed, range);
-        const speedReadout = mk("span", { className: "val-lbl", textContent: `${initialPct}%` });
-        const { wrap } = makeEditorSlider({
-          min: 0,
-          max: 100,
+        const initialStep = nearestEffectSpeedStep(f.speed, range);
+        const speedReadout = mk("span", { className: "val-lbl", textContent: `${initialStep} / ${EFFECT_SPEED_STEPS}` });
+        const { wrap } = makeRangeSlider({
+          min: 1,
+          max: EFFECT_SPEED_STEPS,
           step: 1,
-          value: initialPct,
+          value: initialStep,
           ariaLabel: "Speed",
-          onInput: (pct) => {
-            f.speed = sliderPctToSpeed(pct, range);
-            speedReadout.textContent = `${pct}%`;
+          ticks: EFFECT_SPEED_STEPS,
+          onInput: (step) => {
+            f.speed = effectSpeedFromStep(step, range);
+            speedReadout.textContent = `${step} / ${EFFECT_SPEED_STEPS}`;
             this.queuePreview();
           }
         });
@@ -2740,7 +2757,7 @@
       let maxSec = computeMax();
       this.f.transition = Math.max(0, Math.min(maxSec, Math.round(Number(this.f.transition) || 0)));
       const tReadout = mk("span", { className: "val-lbl", textContent: fmtTransition(this.f.transition) });
-      const { wrap: tWrap, input: tSlider, sync: tSync } = makeEditorSlider({
+      const { wrap: tWrap, input: tSlider, sync: tSync } = makeRangeSlider({
         min: 0,
         max: maxSec,
         step: maxSec >= 60 ? 5 : 1,
@@ -4779,7 +4796,8 @@
   .lp-fx-presets { display: flex; flex-wrap: wrap; gap: 6px; }
   ${CHIP_CSS}
   .lp-fx-ctl .chip { --chip-h: 30px; --chip-pad: 4px 11px; --chip-r: 15px; font-size: 12.5px; }
-  .lp-fx-spd { --bar-h: 26px; --bar-r: 8px; }
+  ${RANGE_SLIDER_CSS}
+  .lp-fx-row .lp-pct { min-width: 52px; }
   .lp-fx-stop { align-self: flex-start; border: 1px solid var(--divider-color); border-radius: 999px;
                 padding: 6px 14px; background: var(--tt-card); color: var(--primary-text-color);
                 font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
@@ -4883,7 +4901,7 @@
       this._scenesSig = null;
       this._fxGridSig = null;
       this._fxCtlSig = null;
-      this._fxLastSpdPct = null;
+      this._fxLastSpdStep = null;
       this._kChipsSig = null;
       this._tab = null;
       this._caps = null;
@@ -5639,12 +5657,12 @@
       const draft = this._fxDraft;
       const presets = this._effectPresets(chosenBase);
       const range = effectSpeedRange(this._basesByKey.get(chosenBase));
-      const spdPct = speedToSliderPct(draft.speed, range);
+      const spdStep = nearestEffectSpeedStep(draft.speed, range);
       const ctlSig = JSON.stringify([chosenBase, activeBase, unavailable, this._libraryLoaded, presets.map((p) => p.key), draft.white, draft.kelvin, draft.xy]);
       if (this._fxSpeedCtl.dragging) return;
-      if (ctlSig === this._fxCtlSig && spdPct === this._fxLastSpdPct) return;
+      if (ctlSig === this._fxCtlSig && spdStep === this._fxLastSpdStep) return;
       this._fxCtlSig = ctlSig;
-      this._fxLastSpdPct = spdPct;
+      this._fxLastSpdStep = spdStep;
       const parts = [];
       if (presets.length) {
         const chips = presets.map((p) => {
@@ -5664,36 +5682,30 @@
         });
         parts.push(mk("div", { className: "lp-fx-presets" }, ...chips));
       }
-      const spdVal = mk("span", { className: "lp-pct", textContent: `${spdPct}%` });
-      const spdSlider = mk("input", {
-        type: "range",
-        className: "lp-fx-spd",
-        min: 0,
-        max: 100,
+      const spdVal = mk("span", { className: "lp-pct", textContent: `${spdStep} / ${EFFECT_SPEED_STEPS}` });
+      const { wrap: spdWrap } = makeRangeSlider({
+        min: 1,
+        max: EFFECT_SPEED_STEPS,
         step: 1,
-        value: spdPct,
-        disabled: unavailable
+        value: spdStep,
+        ariaLabel: "Effect speed",
+        disabled: unavailable,
+        ticks: EFFECT_SPEED_STEPS,
+        onInput: (step) => {
+          this._fxSpeedTouched = true;
+          draft.speed = effectSpeedFromStep(step, range);
+          spdVal.textContent = `${step} / ${EFFECT_SPEED_STEPS}`;
+          this._fxSpeedCtl.input(draft);
+        },
+        onChange: (step) => {
+          this._fxSpeedTouched = true;
+          draft.speed = effectSpeedFromStep(step, range);
+          spdVal.textContent = `${step} / ${EFFECT_SPEED_STEPS}`;
+          this._fxSpeedCtl.commit(draft, { hold: false });
+          this._sync();
+        }
       });
-      spdSlider.setAttribute("aria-label", "Effect speed");
-      spdSlider.style.setProperty("--pct", `${spdPct}%`);
-      spdSlider.addEventListener("input", () => {
-        const v = Number(spdSlider.value);
-        this._fxSpeedTouched = true;
-        draft.speed = sliderPctToSpeed(v, range);
-        spdSlider.style.setProperty("--pct", `${v}%`);
-        spdVal.textContent = `${v}%`;
-        this._fxSpeedCtl.input(draft);
-      });
-      spdSlider.addEventListener("change", () => {
-        const v = Number(spdSlider.value);
-        this._fxSpeedTouched = true;
-        draft.speed = sliderPctToSpeed(v, range);
-        spdSlider.style.setProperty("--pct", `${v}%`);
-        spdVal.textContent = `${v}%`;
-        this._fxSpeedCtl.commit(draft, { hold: false });
-        this._sync();
-      });
-      parts.push(mk("label", { className: "lp-fx-row" }, mk("span", { className: "lp-fx-lbl", textContent: "Speed" }), spdSlider, spdVal));
+      parts.push(mk("label", { className: "lp-fx-row" }, mk("span", { className: "lp-fx-lbl", textContent: "Speed" }), spdWrap, spdVal));
       if (activeBase) {
         const stopBtn = mk("button", { type: "button", className: "lp-fx-stop", textContent: "Stop effect", disabled: unavailable });
         stopBtn.addEventListener("click", () => this._stopEffect());

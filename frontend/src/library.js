@@ -10,17 +10,23 @@ function effectSpeedRange(scene) {
   return { min: minSafe, max, def };
 }
 
-function speedToSliderPct(speed, range) {
-  const clamped = Math.min(range.max, Math.max(range.min, speed));
+const EFFECT_SPEED_STEPS = 12;
+
+function nearestEffectSpeedStep(speed, range) {
+  const val = typeof speed === "number" && Number.isFinite(speed) ? speed : range.def;
+  const clamped = Math.min(range.max, Math.max(range.min, val));
   const span = range.max - range.min;
-  if (span <= 0) return 0;
-  return Math.max(0, Math.min(100, Math.round(((clamped - range.min) / span) * 100)));
+  if (span <= 0) return 1;
+  const pos = ((clamped - range.min) / span) * (EFFECT_SPEED_STEPS - 1);
+  return Math.max(1, Math.min(EFFECT_SPEED_STEPS, Math.ceil(pos - 0.5) + 1));
 }
 
-function sliderPctToSpeed(pct, range) {
-  const clampedPct = Math.max(0, Math.min(100, Math.round(pct)));
-  if (clampedPct === speedToSliderPct(range.def, range)) return range.def;
-  const raw = range.min + (clampedPct / 100) * (range.max - range.min);
+function effectSpeedFromStep(step, range) {
+  const n = Number(step);
+  const defStep = nearestEffectSpeedStep(range.def, range);
+  const clamped = Math.max(1, Math.min(EFFECT_SPEED_STEPS, Math.round(Number.isFinite(n) ? n : defStep)));
+  if (clamped === defStep) return range.def;
+  const raw = range.min + ((clamped - 1) / (EFFECT_SPEED_STEPS - 1)) * (range.max - range.min);
   return Math.round(raw * 10000) / 10000;
 }
 
@@ -480,4 +486,4 @@ function effectColourPayload(fx) {
   return fx.rgb ? { rgb: [...fx.rgb] } : {};
 }
 
-export { DEFAULT_SMART_TRANSITION, DEFAULT_SPEED, DYNAMIC_SPEED_STEPS, buildEffectSections, buildGallerySections, cloneColourStop, defaultDynamicStops, defaultSmartSlots, defaultStaticColour, dynamicSpeedFromStep, effectColourPayload, effectSpeedRange, filterEffectPresets, formatSlotTime, gallerySectionRows, groupLibraryScenes, indexLibraryEffects, isBuiltinScene, isEffectPresetActive, isValidFixedSlotTime, librarySceneSplit, matchesLibrarySearch, matchesSubCategory, nearestDynamicSpeedStep, normalizeSmartSlot, paletteStopsFromScene, parseSlotTime, sceneOrder, sliderPctToSpeed, smartFixedMinGapSeconds, smartSlotNominalMinutes, smartSlotsFromScene, sortSmartSlots, speedToSliderPct, stripRows, stripSizes, subCategoriesForSplit };
+export { DEFAULT_SMART_TRANSITION, DEFAULT_SPEED, DYNAMIC_SPEED_STEPS, EFFECT_SPEED_STEPS, buildEffectSections, buildGallerySections, cloneColourStop, defaultDynamicStops, defaultSmartSlots, defaultStaticColour, dynamicSpeedFromStep, effectColourPayload, effectSpeedFromStep, effectSpeedRange, filterEffectPresets, formatSlotTime, gallerySectionRows, groupLibraryScenes, indexLibraryEffects, isBuiltinScene, isEffectPresetActive, isValidFixedSlotTime, librarySceneSplit, matchesLibrarySearch, matchesSubCategory, nearestDynamicSpeedStep, nearestEffectSpeedStep, normalizeSmartSlot, paletteStopsFromScene, parseSlotTime, sceneOrder, smartFixedMinGapSeconds, smartSlotNominalMinutes, smartSlotsFromScene, sortSmartSlots, stripRows, stripSizes, subCategoriesForSplit };

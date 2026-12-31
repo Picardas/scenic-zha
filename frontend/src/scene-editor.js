@@ -1,10 +1,10 @@
 import { CT_MAX_KELVIN, CT_MIN_KELVIN, cloneColorTemp, colorTempFromScene, hex, kelvinToRgb, rgbOf, shiftHue } from "./colors.js";
 import { DOMAIN, mk } from "./constants.js";
-import { DEFAULT_SMART_TRANSITION, DEFAULT_SPEED, DYNAMIC_SPEED_STEPS, cloneColourStop, defaultDynamicStops, defaultSmartSlots, defaultStaticColour, dynamicSpeedFromStep, effectColourPayload, effectSpeedRange, filterEffectPresets, formatSlotTime, indexLibraryEffects, isBuiltinScene, isEffectPresetActive, isValidFixedSlotTime, nearestDynamicSpeedStep, normalizeSmartSlot, paletteStopsFromScene, parseSlotTime, sliderPctToSpeed, smartFixedMinGapSeconds, smartSlotsFromScene, sortSmartSlots, speedToSliderPct } from "./library.js";
+import { DEFAULT_SMART_TRANSITION, DEFAULT_SPEED, DYNAMIC_SPEED_STEPS, EFFECT_SPEED_STEPS, cloneColourStop, defaultDynamicStops, defaultSmartSlots, defaultStaticColour, dynamicSpeedFromStep, effectColourPayload, effectSpeedFromStep, effectSpeedRange, filterEffectPresets, formatSlotTime, indexLibraryEffects, isBuiltinScene, isEffectPresetActive, isValidFixedSlotTime, nearestDynamicSpeedStep, nearestEffectSpeedStep, normalizeSmartSlot, paletteStopsFromScene, parseSlotTime, smartFixedMinGapSeconds, smartSlotsFromScene, sortSmartSlots } from "./library.js";
 import { chipButton, confirmAction, openSheet, sheetFooter, textButton } from "./sheet.js";
 import { shared } from "./state.js";
 import { activeZoneScene, catchToast, errorText, findZone, lastSetup, roomSceneKeys, toast, waitForZoneScene } from "./store.js";
-import { CHIP_CSS } from "./ui.js";
+import { CHIP_CSS, RANGE_SLIDER_CSS, makeRangeSlider } from "./ui.js";
 
 let pendingEditorOpen = null;
 
@@ -27,43 +27,7 @@ const EDITOR_CSS = `
   select option { background: var(--card-background-color); }
   @media (pointer: coarse) { input:not([type="range"]):not([type="color"]), select { font-size: 16px; } }
   input[type="color"] { flex: none; width: 40px; height: 36px; padding: 2px; cursor: pointer; }
-  .rng { position: relative; flex: 1; min-width: 0; height: 28px; display: flex; align-items: center;
-         --thumb: 18px; --track-h: 6px; --frac: 0; }
-  .rng.stepped { --track-h: 8px; }
-  .rng[data-disabled="true"] { opacity: 0.5; }
-  .rng-track { position: absolute; left: 0; right: 0; top: 50%; height: var(--track-h); transform: translateY(-50%);
-               border-radius: 999px; pointer-events: none; overflow: hidden;
-               background: color-mix(in srgb, var(--primary-text-color) 18%, transparent); }
-  .rng-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: var(--primary-color);
-              width: calc(var(--thumb) / 2 + var(--frac) * (100% - var(--thumb))); }
-  .rng[data-empty="true"] .rng-fill { width: 0; }
-  .rng[data-full="true"] .rng-fill { width: 100%; }
-  .rng-ticks { position: absolute; left: calc(var(--thumb) / 2); right: calc(var(--thumb) / 2); top: 0; bottom: 0; }
-  .rng-tick { position: absolute; top: 50%; width: 3px; height: 3px; border-radius: 50%;
-              transform: translate(-50%, -50%);
-              background: color-mix(in srgb, var(--primary-text-color) 48%, transparent); }
-  .rng-tick[data-passed="true"] { background: rgba(0, 0, 0, 0.36); box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.28); }
-  .rng-tick[data-current="true"] { opacity: 0; }
-  .rng input[type="range"] { position: relative; z-index: 1; -webkit-appearance: none; appearance: none;
-                             width: 100%; height: 28px; margin: 0; padding: 0; border: 0;
-                             background: transparent; cursor: pointer; touch-action: pan-y;
-                             -webkit-tap-highlight-color: transparent; }
-  .rng input[type="range"]::-webkit-slider-runnable-track { height: var(--track-h); background: transparent; border: 0; }
-  .rng input[type="range"]::-moz-range-track { height: var(--track-h); background: transparent; border: 0; }
-  .rng input[type="range"]::-moz-range-progress { height: var(--track-h); background: transparent; border: 0; }
-  .rng input[type="range"]::-webkit-slider-thumb {
-    -webkit-appearance: none; width: var(--thumb); height: var(--thumb); border-radius: 50%; border: 0;
-    margin-top: calc((var(--track-h) - var(--thumb)) / 2);
-    background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
-  }
-  .rng input[type="range"]::-moz-range-thumb {
-    width: var(--thumb); height: var(--thumb); border-radius: 50%; border: 0;
-    background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
-  }
-  .rng input[type="range"]:focus { outline: none; }
-  .rng input[type="range"]:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  .rng input[type="range"]:focus-visible::-moz-range-thumb { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  .rng input[type="range"]:disabled { cursor: default; }
+  ${RANGE_SLIDER_CSS}
   .grow { flex: 1; }
   .stops { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
   .stop-wrap { position: relative; display: inline-flex; padding: 2px; border-radius: 10px; border: 2px solid transparent; cursor: pointer; }
@@ -85,54 +49,6 @@ const EDITOR_CSS = `
   .seg-btn[aria-checked="true"] { background: var(--card-background-color); color: var(--primary-text-color);
                                   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16); }
   input:disabled { opacity: 0.6; cursor: default; }`;
-
-function makeEditorSlider({ min, max, step = 1, value, ariaLabel = "", disabled = false, ticks = 0, onInput }) {
-  const fill = mk("span", { className: "rng-fill" });
-  const tickEls = [];
-  const trackKids = [fill];
-  if (ticks >= 2) {
-    const ticksWrap = mk("span", { className: "rng-ticks" });
-    for (let i = 0; i < ticks; i++) {
-      const dot = mk("span", { className: "rng-tick" });
-      if (dot.style) dot.style.left = `${(i / (ticks - 1)) * 100}%`;
-      dot.setAttribute("data-step", String(i + 1));
-      tickEls.push(dot);
-      ticksWrap.append(dot);
-    }
-    trackKids.push(ticksWrap);
-  }
-  const track = mk("span", { className: "rng-track" }, ...trackKids);
-  track.setAttribute("aria-hidden", "true");
-  const wrap = mk("span", { className: ticks >= 2 ? "rng stepped" : "rng" }, track);
-  const sync = (val, nextMin = Number(input.min), nextMax = Number(input.max), nextDisabled = input.disabled) => {
-    const span = nextMax - nextMin;
-    const frac = span > 0 ? Math.max(0, Math.min(1, (Number(val) - nextMin) / span)) : 0;
-    wrap.style?.setProperty?.("--frac", String(frac));
-    wrap.setAttribute("data-empty", String(span <= 0 || frac <= 0));
-    wrap.setAttribute("data-full", String(span > 0 && frac >= 1));
-    wrap.setAttribute("data-disabled", String(Boolean(nextDisabled)));
-    if (tickEls.length) {
-      const activeIdx = Math.round(frac * (tickEls.length - 1));
-      tickEls.forEach((dot, i) => {
-        dot.setAttribute("data-passed", String(i < activeIdx));
-        dot.setAttribute("data-current", String(i === activeIdx));
-      });
-    }
-  };
-  const input = mk("input", {
-    type: "range", min, max, step, value,
-    ...(ariaLabel ? { ariaLabel } : {}),
-    ...(disabled ? { disabled: true } : {}),
-    oninput: (e) => {
-      const v = Number(e.target.value);
-      sync(v);
-      onInput?.(v, e);
-    },
-  });
-  wrap.append(input);
-  sync(value, min, max, disabled);
-  return { wrap, input, sync };
-}
 
 /**
  * Modal editor sheet for creating, adding, editing, and previewing static,
@@ -386,7 +302,7 @@ class SceneEditor {
     const whiteRow = (initialK, onChange) => {
       const clampedK = Math.min(this.ctMax, Math.max(this.ctMin, Math.round(initialK ?? 2700)));
       const readout = mk("span", { className: "val-lbl", textContent: `${clampedK} K` });
-      const { wrap } = makeEditorSlider({
+      const { wrap } = makeRangeSlider({
         min: this.ctMin, max: this.ctMax, step: 100, value: clampedK, ariaLabel: "White temperature",
         onInput: (k) => {
           onChange(k);
@@ -521,7 +437,7 @@ class SceneEditor {
       // Select the dynamic Speed slider by `ariaLabel === "Speed"` in tests,
       // and never call queuePreview() from Speed changes.
       if (kind === "static") {
-        const { wrap } = makeEditorSlider({
+        const { wrap } = makeRangeSlider({
           min: 1, max: 100, step: 1, value: f.colours[0].brightness, ariaLabel: "Brightness",
           onInput: (v) => {
             f.colours[0].brightness = v;
@@ -534,7 +450,7 @@ class SceneEditor {
         const stepCount = DYNAMIC_SPEED_STEPS.length;
         const initialStep = nearestDynamicSpeedStep(f.speed);
         const speedReadout = mk("span", { className: "val-lbl", textContent: `${initialStep} / ${stepCount}` });
-        const { wrap } = makeEditorSlider({
+        const { wrap } = makeRangeSlider({
           min: 1, max: stepCount, step: 1, value: initialStep, ariaLabel: "Speed", ticks: stepCount,
           onInput: (v) => {
             f.speed = dynamicSpeedFromStep(v);
@@ -547,7 +463,7 @@ class SceneEditor {
         const stop = f.colours[this.selectedStop];
         dynBriLabel = mk("span", { textContent: f.colours.length > 1 ? `Stop ${this.selectedStop + 1}` : "Brightness" });
         dynBriReadout = mk("span", { className: "val-lbl", textContent: `${stop.brightness}%` });
-        const { wrap, input, sync } = makeEditorSlider({
+        const { wrap, input, sync } = makeRangeSlider({
           min: 1, max: 100, step: 1, value: stop.brightness,
           ariaLabel: `Brightness of colour ${this.selectedStop + 1}`,
           onInput: (v) => {
@@ -618,13 +534,13 @@ class SceneEditor {
         }));
       }
       const range = this.range();
-      const initialPct = speedToSliderPct(f.speed, range);
-      const speedReadout = mk("span", { className: "val-lbl", textContent: `${initialPct}%` });
-      const { wrap } = makeEditorSlider({
-        min: 0, max: 100, step: 1, value: initialPct, ariaLabel: "Speed",
-        onInput: (pct) => {
-          f.speed = sliderPctToSpeed(pct, range);
-          speedReadout.textContent = `${pct}%`;
+      const initialStep = nearestEffectSpeedStep(f.speed, range);
+      const speedReadout = mk("span", { className: "val-lbl", textContent: `${initialStep} / ${EFFECT_SPEED_STEPS}` });
+      const { wrap } = makeRangeSlider({
+        min: 1, max: EFFECT_SPEED_STEPS, step: 1, value: initialStep, ariaLabel: "Speed", ticks: EFFECT_SPEED_STEPS,
+        onInput: (step) => {
+          f.speed = effectSpeedFromStep(step, range);
+          speedReadout.textContent = `${step} / ${EFFECT_SPEED_STEPS}`;
           this.queuePreview();
         },
       });
@@ -663,7 +579,7 @@ class SceneEditor {
     let maxSec = computeMax();
     this.f.transition = Math.max(0, Math.min(maxSec, Math.round(Number(this.f.transition) || 0)));
     const tReadout = mk("span", { className: "val-lbl", textContent: fmtTransition(this.f.transition) });
-    const { wrap: tWrap, input: tSlider, sync: tSync } = makeEditorSlider({
+    const { wrap: tWrap, input: tSlider, sync: tSync } = makeRangeSlider({
       min: 0, max: maxSec, step: maxSec >= 60 ? 5 : 1, value: this.f.transition,
       ariaLabel: "Transition duration",
       disabled: maxSec === 0,
