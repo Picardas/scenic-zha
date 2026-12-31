@@ -43,18 +43,8 @@ async def test_scene_loss_signals(hass: HomeAssistant) -> None:
     assert groups == [GROUP]
 
 
-async def test_removing_the_entry_removes_its_storage(
+async def test_deleted_zone_and_entry_removal_clean_up(
     hass: HomeAssistant, loaded: MockConfigEntry, hass_storage: dict
-) -> None:
-    await loaded.runtime_data.async_save()
-    assert DOMAIN in hass_storage
-    assert await hass.config_entries.async_remove(loaded.entry_id)
-    await hass.async_block_till_done()
-    assert DOMAIN not in hass_storage
-
-
-async def test_deleted_zone_removes_its_entity(
-    hass: HomeAssistant, loaded: MockConfigEntry
 ) -> None:
     registry = er.async_get(hass)
     assert registry.async_get(SELECT) is not None
@@ -62,3 +52,9 @@ async def test_deleted_zone_removes_its_entity(
     assert await hass.config_entries.async_reload(loaded.entry_id)
     await hass.async_block_till_done()
     assert registry.async_get(SELECT) is None
+
+    await loaded.runtime_data.async_save()
+    assert DOMAIN in hass_storage
+    assert await hass.config_entries.async_remove(loaded.entry_id)
+    await hass.async_block_till_done()
+    assert DOMAIN not in hass_storage

@@ -35,8 +35,12 @@ def group(group_id: int) -> ZoneConfig:
     return ZoneConfig(group_id, f"light.group_{group_id}")
 
 
-async def test_rooms_found_on_setup(
-    hass: HomeAssistant, make_entry: Callable[..., MockConfigEntry], zha: None, group_device: object
+async def test_rooms_found_on_setup_and_reloaded_on_group_change(
+    hass: HomeAssistant,
+    make_entry: Callable[..., MockConfigEntry],
+    zha: None,
+    group_device: object,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     entry: MockConfigEntry = make_entry(zones=[GROUP_ZONE])
     light = ZoneConfig(None, "light.lamp_01", ieee=IEEE)
@@ -50,13 +54,9 @@ async def test_rooms_found_on_setup(
         assert room.offered_keys == set(manager.default_zone_scenes())
     assert [zone["group_id"] for zone in entry.options["zones"]] == [GROUP, GROUP_TWO, None]
 
-
-async def test_group_change_reloads_rooms(
-    hass: HomeAssistant, loaded: MockConfigEntry, entity_registry: er.EntityRegistry
-) -> None:
     assert entity_registry.async_get_entity_id("select", DOMAIN, "dd92") is not None
     with scan(group(GROUP_TWO)):
-        loaded.runtime_data.async_check_rooms()
+        manager.async_check_rooms()
         await hass.async_block_till_done()
     assert entity_registry.async_get_entity_id("select", DOMAIN, "dd92") is None
     assert entity_registry.async_get_entity_id("select", DOMAIN, "dd93") is not None

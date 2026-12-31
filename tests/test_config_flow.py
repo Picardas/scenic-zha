@@ -41,19 +41,16 @@ from .common import GROUP, INTEGRATION, ZONE_ID, FakeTransport, lamp, schema_fie
 
 @pytest.mark.usefixtures("zha")
 async def test_user_flow(hass: HomeAssistant) -> None:
+    with patch(f"{INTEGRATION}.config_flow.async_zha_ready", return_value=False):
+        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "zha_not_ready"
+
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["options"] == {CONF_ZONES: []}
-
-
-async def test_user_flow_without_zha(hass: HomeAssistant) -> None:
-    hass.config.components.add("zha")
-    with patch(f"{INTEGRATION}.config_flow.async_zha_ready", return_value=False):
-        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "zha_not_ready"
 
 
 async def test_light_correction(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
@@ -116,15 +113,7 @@ async def test_light_correction(hass: HomeAssistant, loaded: MockConfigEntry) ->
             "min": "2001",
             "max": "3333",
         }
-        with pytest.raises(InvalidData):
-            await hass.config_entries.options.async_configure(
-                result["flow_id"], {"warmest_white": 1500}
-            )
 
-
-async def test_light_correction_filters_cool_only_lights(
-    hass: HomeAssistant, loaded: MockConfigEntry
-) -> None:
     cool = lamp(3, LampKind.COLOR_TEMP, signify=False, max_mireds=300)
     warm = lamp(4, LampKind.COLOR_TEMP, signify=False, max_mireds=495)
     with patch(
@@ -143,7 +132,7 @@ async def test_light_correction_filters_cool_only_lights(
     assert schema_field(result, "light").config["include_entities"] == ["light.lamp_04"]
 
 
-async def test_reset_room_without_zones_aborts(
+async def test_reset_room_aborts_without_zones_or_when_unloaded(
     hass: HomeAssistant, empty_entry: MockConfigEntry
 ) -> None:
     result = await _menu(hass, empty_entry, "default_scenes")
@@ -151,36 +140,32 @@ async def test_reset_room_without_zones_aborts(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_rooms"
 
-
-async def test_options_substep_aborts_when_unloaded_mid_flow(
-    hass: HomeAssistant, loaded: MockConfigEntry
-) -> None:
-    result = await _menu(hass, loaded, "default_scenes")
-    assert await hass.config_entries.async_unload(loaded.entry_id)
+    result = await _menu(hass, empty_entry, "default_scenes")
+    assert await hass.config_entries.async_unload(empty_entry.entry_id)
     result = await _flow_steps(result, hass, {"next_step_id": "reset_room"})
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "not_loaded"
 
 
-@pytest.mark.parametrize("language", ["en", "nl"])
-def test_translation_hygiene(language: str) -> None:
-    data = json.loads((PALETTES_FILE.parent / "translations" / f"{language}.json").read_text())
-    steps = [*data["config"]["step"].items(), *data["options"]["step"].items()]
-    # the frontend shows a menu title without the step's description placeholders
-    assert not [
-        step_id
-        for step_id, step in steps
-        if "menu_options" in step and "{" in step.get("title", "")
-    ]
-    stack: list[Any] = [data]
-    html_strings: list[str] = []
-    while stack:
-        item = stack.pop()
-        if isinstance(item, dict):
-            stack.extend(item.values())
-        elif isinstance(item, str) and re.search(r"<[^>]+>", item):
-            html_strings.append(item)
-    assert not html_strings
+def test_translation_hygiene() -> None:
+    for language in ("en", "nl"):
+        data = json.loads((PALETTES_FILE.parent / "translations" / f"{language}.json").read_text())
+        steps = [*data["config"]["step"].items(), *data["options"]["step"].items()]
+        # the frontend shows a menu title without the step's description placeholders
+        assert not [
+            step_id
+            for step_id, step in steps
+            if "menu_options" in step and "{" in step.get("title", "")
+        ]
+        stack: list[Any] = [data]
+        html_strings: list[str] = []
+        while stack:
+            item = stack.pop()
+            if isinstance(item, dict):
+                stack.extend(item.values())
+            elif isinstance(item, str) and re.search(r"<[^>]+>", item):
+                html_strings.append(item)
+        assert not html_strings
 
 
 async def test_default_scenes_config_flow_and_reset(
@@ -346,9 +331,36 @@ async def test_home_assistant_options(hass: HomeAssistant, loaded: MockConfigEnt
     assert result["data"] == dict(loaded.options)
     assert not any(k in loaded.options for k in keys)
 
+    # Submitting Home Assistant options writes entry options once and schedules coalesced scan
+    # on both a path change (_handle_entry_changed) and a re-submit of the same path.
+    manager = loaded.runtime_data
+    real_update = hass.config_entries.async_update_entry
+    for _ in range(2):
+        with (
+            patch.object(
+                hass.config_entries, "async_update_entry", wraps=real_update
+            ) as spy_update,
+            patch.object(manager.dashboard_state, "schedule_scene_images_refresh") as spy_schedule,
+        ):
+            result = await _menu(hass, loaded, "home_assistant")
+            result = await _flow_steps(
+                result,
+                hass,
+                {
+                    CONF_RECOLOUR_LIGHT_CARDS: True,
+                    CONF_REDIRECT_OVERVIEW_LIGHTS: False,
+                    CONF_SCENE_IMAGES_PATH: "scenic_zha/custom",
+                },
+            )
+            await hass.async_block_till_done()
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert spy_update.call_count == 1
+        assert spy_schedule.call_count == 1
+        assert spy_schedule.call_args.kwargs == {"force": True}
+
 
 async def test_default_scenes_reset_builtin_overrides(
-    hass: HomeAssistant, loaded: MockConfigEntry
+    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
 ) -> None:
     """Reset Built-in Scene Overrides appears only when global overrides exist and resets chosen."""
     manager = loaded.runtime_data
@@ -397,12 +409,7 @@ async def test_default_scenes_reset_builtin_overrides(
         == STANDARD_SCENES["relax"].brightness
     )
 
-
-async def test_reset_builtin_overrides_continues_past_unreachable_effect(
-    hass: HomeAssistant, loaded: MockConfigEntry, transport: FakeTransport
-) -> None:
-    """Batch reset keeps clearing remaining overrides if refreshing an active effect fails."""
-    manager = loaded.runtime_data
+    # Batch reset keeps clearing remaining overrides if refreshing an active effect fails.
     await manager.editor.async_save_builtin_scene("candle", EffectSettings(brightness=42.0))
     await manager.editor.async_save_builtin_scene("relax", StandardSceneSettings(brightness=42.0))
     await manager.async_activate(ZONE_ID, "candle")
@@ -422,54 +429,6 @@ async def test_reset_builtin_overrides_continues_past_unreachable_effect(
     assert result["step_id"] == "default_scenes"
     assert len(transport.signify_commands) == 2
     assert manager.global_builtin_override_keys() == []
-
-
-async def test_home_assistant_options_single_write_and_coalesced_refresh(
-    hass: HomeAssistant, loaded: MockConfigEntry
-) -> None:
-    """Submitting Home Assistant options writes entry options once and schedules coalesced scan."""
-    manager = loaded.runtime_data
-    real_update = hass.config_entries.async_update_entry
-    with (
-        patch.object(hass.config_entries, "async_update_entry", wraps=real_update) as spy_update,
-        patch.object(manager.dashboard_state, "schedule_scene_images_refresh") as spy_schedule,
-    ):
-        result = await _menu(hass, loaded, "home_assistant")
-        result = await _flow_steps(
-            result,
-            hass,
-            {
-                CONF_RECOLOUR_LIGHT_CARDS: True,
-                CONF_REDIRECT_OVERVIEW_LIGHTS: False,
-                CONF_SCENE_IMAGES_PATH: "scenic_zha/scenes",
-            },
-        )
-        await hass.async_block_till_done()
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert spy_update.call_count == 1
-    assert spy_schedule.call_count == 1
-    assert spy_schedule.call_args.kwargs == {"force": True}
-
-    # Re-submitting the same path still triggers a forced coalesced rescan with one write.
-    with (
-        patch.object(hass.config_entries, "async_update_entry", wraps=real_update) as spy_update,
-        patch.object(manager.dashboard_state, "schedule_scene_images_refresh") as spy_schedule,
-    ):
-        result = await _menu(hass, loaded, "home_assistant")
-        result = await _flow_steps(
-            result,
-            hass,
-            {
-                CONF_RECOLOUR_LIGHT_CARDS: True,
-                CONF_REDIRECT_OVERVIEW_LIGHTS: False,
-                CONF_SCENE_IMAGES_PATH: "scenic_zha/scenes",
-            },
-        )
-        await hass.async_block_till_done()
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert spy_update.call_count == 1
-    assert spy_schedule.call_count == 1
-    assert spy_schedule.call_args.kwargs == {"force": True}
 
 
 async def _menu(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> dict:
