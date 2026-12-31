@@ -536,6 +536,33 @@ async def _async_reset_builtin_target(
     await async_send_or_ha_error(connection, msg, action, result={"scene_key": scene_key})
 
 
+EXCLUDED_LIGHTS_SCHEMA: Final = probatio.All([str], probatio.Length(max=64))
+
+
+def _resolve_excluded_ieees(
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ScenicZhaManager,
+    zone: ZoneConfig,
+) -> tuple[bool, list[str] | None]:
+    """Validate optional `excluded_lights` entity ids and return `(ok, excluded_ieees)`."""
+    if "excluded_lights" not in msg:
+        return True, None
+    raw: list[str] = msg["excluded_lights"]
+    by_entity = {lamp.entity_id: lamp.ieee for lamp in manager.tracked_lamps(zone, [])}
+    ieees: list[str] = []
+    for entity_id in raw:
+        if (ieee := by_entity.get(entity_id)) is None:
+            connection.send_error(msg["id"], ERR_INVALID, "Unknown light for this room.")
+            return False, None
+        if ieee not in ieees:
+            ieees.append(ieee)
+    if by_entity and len(ieees) >= len(by_entity):
+        connection.send_error(msg["id"], ERR_INVALID, "Keep at least one light in the scene.")
+        return False, None
+    return True, ieees
+
+
 async def _async_persist_builtin_save(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
@@ -548,12 +575,21 @@ async def _async_persist_builtin_save(
 ) -> None:
     """Validate name/settings and persist a global or per-room built-in scene save."""
     if is_global:
+        if "excluded_lights" in msg:
+            connection.send_error(
+                msg["id"], ERR_INVALID, "Light selection only applies to a single room."
+            )
+            return
         if not _resolve_global_scene_name(connection, msg, manager, scene_key):
             return
         name_override: str | None = None
+        excluded_ieees: list[str] | None = None
     else:
         name_ok, name_override = _resolve_zone_scene_name(connection, msg, manager, zone, scene_key)
         if not name_ok:
+            return
+        excluded_ok, excluded_ieees = _resolve_excluded_ieees(connection, msg, manager, zone)
+        if not excluded_ok:
             return
     settings, err_msg = _build_zone_scene_settings(
         manager, zone, scene_key, msg, name_override, attr=attr, is_global=is_global
@@ -575,6 +611,7 @@ async def _async_persist_builtin_save(
             scene_key,
             settings,
             apply=msg["apply"],
+            excluded_ieees=excluded_ieees,
             context=connection.context(msg),
         )
     )
@@ -598,6 +635,7 @@ async def _async_persist_builtin_save(
         probatio.Optional("transition"): probatio.All(
             strict_json_int, probatio.Range(0, MAX_SMART_TRANSITION)
         ),
+        probatio.Optional("excluded_lights"): EXCLUDED_LIGHTS_SCHEMA,
         probatio.Optional("apply", default=False): bool,
     }
 )
@@ -747,6 +785,7 @@ def _validate_save_custom_effect(
         probatio.Optional("brightness"): BRIGHTNESS_SCHEMA,
         probatio.Required("speed"): validate_speed,
         **EFFECT_COLOR_FIELDS,
+        probatio.Optional("excluded_lights"): EXCLUDED_LIGHTS_SCHEMA,
         probatio.Optional("add_to_zone", default=False): bool,
     }
 )
@@ -763,6 +802,9 @@ async def websocket_save_custom_effect(
     if (validated := _validate_save_custom_effect(connection, manager, msg)) is None:
         return
     zone, new_effect, is_new = validated
+    excluded_ok, excluded_ieees = _resolve_excluded_ieees(connection, msg, manager, zone)
+    if not excluded_ok:
+        return
     await async_send_or_ha_error(
         connection,
         msg,
@@ -770,6 +812,7 @@ async def websocket_save_custom_effect(
             zone.zone_id,
             new_effect,
             add_to_zone=(is_new or msg["add_to_zone"]),
+            excluded_ieees=excluded_ieees,
             context=connection.context(msg),
         ),
         result={"effect_key": new_effect.key},
@@ -817,6 +860,7 @@ def websocket_delete_custom_effect(
         probatio.Required("colors"): PALETTE_COLORS_SCHEMA,
         probatio.Optional("speed"): validate_speed,
         probatio.Optional("color_temperature"): COLOR_TEMPERATURE_SCHEMA,
+        probatio.Optional("excluded_lights"): EXCLUDED_LIGHTS_SCHEMA,
         probatio.Optional("add_to_zone", default=False): bool,
     }
 )
@@ -846,6 +890,9 @@ def websocket_save_palette(
     name = msg["name"].strip()
     if refuse_save(connection, msg, manager, existing, key=palette_id):
         return
+    excluded_ok, excluded_ieees = _resolve_excluded_ieees(connection, msg, manager, zone)
+    if not excluded_ok:
+        return
     if "color_temperature" in msg:
         color_temperature = _build_color_temperature(msg["color_temperature"], existing)
     else:
@@ -862,6 +909,7 @@ def websocket_save_palette(
         zone.zone_id,
         new_palette,
         add_to_zone=(palette_id is None or msg["add_to_zone"]),
+        excluded_ieees=excluded_ieees,
     )
     connection.send_result(msg["id"], {"palette_id": new_palette.palette_id})
 
@@ -949,8 +997,8 @@ def _validate_save_smart_scene(
     connection: websocket_api.ActiveConnection,
     manager: ScenicZhaManager,
     msg: dict[str, Any],
-) -> SmartSceneSchedule | None:
-    """Validate `save_smart_scene` input, replying on error or returning the schedule."""
+) -> tuple[ZoneConfig, SmartSceneSchedule] | None:
+    """Validate `save_smart_scene` input, replying on error or returning `(zone, schedule)`."""
     if (
         target := _resolve_custom_save_target(
             connection,
@@ -962,7 +1010,7 @@ def _validate_save_smart_scene(
         )
     ) is None:
         return None
-    _zone, existing = target
+    zone, existing = target
     scene_key: str | None = msg.get("scene_key")
     name = msg["name"].strip()
     if refuse_save(connection, msg, manager, existing, key=scene_key):
@@ -974,11 +1022,14 @@ def _validate_save_smart_scene(
     if isinstance(slots, str):
         connection.send_error(msg["id"], ERR_INVALID, slots)
         return None
-    return SmartSceneSchedule(
-        key=existing.key if existing is not None else f"smart:{ulid_now()}",
-        slots=slots,
-        transition=transition,
-        name=name,
+    return (
+        zone,
+        SmartSceneSchedule(
+            key=existing.key if existing is not None else f"smart:{ulid_now()}",
+            slots=slots,
+            transition=transition,
+            name=name,
+        ),
     )
 
 
@@ -992,6 +1043,7 @@ def _validate_save_smart_scene(
         probatio.Optional("transition"): probatio.All(
             strict_json_int, probatio.Range(0, MAX_SMART_TRANSITION)
         ),
+        probatio.Optional("excluded_lights"): EXCLUDED_LIGHTS_SCHEMA,
         probatio.Optional("add_to_zone", default=False): bool,
     }
 )
@@ -1005,12 +1057,17 @@ async def websocket_save_smart_scene(
     manager: ScenicZhaManager,
 ) -> None:
     """Create or edit a custom shared 24-hour smart scene."""
-    if (new_schedule := _validate_save_smart_scene(connection, manager, msg)) is None:
+    if (validated := _validate_save_smart_scene(connection, manager, msg)) is None:
+        return
+    zone, new_schedule = validated
+    excluded_ok, excluded_ieees = _resolve_excluded_ieees(connection, msg, manager, zone)
+    if not excluded_ok:
         return
     await manager.editor.async_save_custom_smart_scene(
-        msg["zone_id"],
+        zone.zone_id,
         new_schedule,
         add_to_zone=("scene_key" not in msg or msg["add_to_zone"]),
+        excluded_ieees=excluded_ieees,
     )
     connection.send_result(msg["id"], {"scene_key": new_schedule.key})
 
@@ -1103,6 +1160,7 @@ def _register_preview_cleanup(
         probatio.Required("zone_id"): ZONE_ID_SCHEMA,
         probatio.Required("colors"): PALETTE_COLORS_SCHEMA,
         probatio.Optional("color_temperature"): COLOR_TEMPERATURE_SCHEMA,
+        probatio.Optional("excluded_lights"): EXCLUDED_LIGHTS_SCHEMA,
     }
 )
 @websocket_api.require_admin
@@ -1117,10 +1175,14 @@ async def websocket_preview_palette(
     """Preview palette colours live on a zone's lamps."""
     if (zone := zone_or_error(connection, manager, msg)) is None:
         return
+    excluded_ok, excluded_ieees = _resolve_excluded_ieees(connection, msg, manager, zone)
+    if not excluded_ok:
+        return
     preview = manager.previews.async_preview_palette(
         zone.zone_id,
         _build_palette_colors(msg["colors"]),
         color_temperature=_build_color_temperature(msg.get("color_temperature")),
+        excluded_ieees=excluded_ieees or (),
         owner=connection,
         context=connection.context(msg),
     )
@@ -1173,6 +1235,7 @@ async def _async_run_preview(
         probatio.Optional("brightness"): BRIGHTNESS_SCHEMA,
         probatio.Required("speed"): validate_speed,
         **EFFECT_COLOR_FIELDS,
+        probatio.Optional("excluded_lights"): EXCLUDED_LIGHTS_SCHEMA,
     }
 )
 @websocket_api.require_admin
@@ -1186,6 +1249,9 @@ async def websocket_preview_effect(
 ) -> None:
     """Preview a Hue effect live on a zone's lamps without saving it."""
     if (zone := zone_or_error(connection, manager, msg)) is None:
+        return
+    excluded_ok, excluded_ieees = _resolve_excluded_ieees(connection, msg, manager, zone)
+    if not excluded_ok:
         return
     if (color := build_effect_color(msg)) is None:
         connection.send_error(msg["id"], ERR_INVALID, "Pick one colour or white temperature.")
@@ -1202,7 +1268,11 @@ async def websocket_preview_effect(
         source=PaletteSource.CUSTOM,
     )
     preview = manager.previews.async_preview_effect(
-        zone.zone_id, effect, owner=connection, context=connection.context(msg)
+        zone.zone_id,
+        effect,
+        excluded_ieees=excluded_ieees or (),
+        owner=connection,
+        context=connection.context(msg),
     )
     await _async_run_preview(connection, msg, manager, preview)
 
@@ -1244,6 +1314,7 @@ async def websocket_end_preview(
         probatio.Optional("scene_key"): SCENE_ID_SCHEMA,
         probatio.Required("name"): NAME_SCHEMA,
         probatio.Optional("replace", default=False): bool,
+        probatio.Optional("excluded_lights"): EXCLUDED_LIGHTS_SCHEMA,
     }
 )
 @websocket_api.require_admin
@@ -1272,6 +1343,9 @@ def websocket_save_captured_scene(
     # a saved scene belongs to its room, so only that room's names count
     if refuse_save(connection, msg, manager, existing, key=scene_key, zones=[zone]):
         return
+    excluded_ok, excluded_ieees = _resolve_excluded_ieees(connection, msg, manager, zone)
+    if not excluded_ok:
+        return
     should_replace: bool = msg["replace"]
     try:
         saved = manager.build_captured_scene(zone, existing, name, replace=should_replace)
@@ -1282,7 +1356,11 @@ def websocket_save_captured_scene(
         connection.send_error(msg["id"], ERR_TOO_MANY, "Scene limit reached. Delete one first.")
         return
     manager.editor.async_save_captured_scene(
-        zone_id, saved, is_new=(existing is None), replaced=should_replace
+        zone_id,
+        saved,
+        is_new=(existing is None),
+        replaced=should_replace,
+        excluded_ieees=excluded_ieees,
     )
     connection.send_result(msg["id"], {"key": saved.key})
 

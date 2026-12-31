@@ -2154,3 +2154,220 @@ async def test_smart_zone_override_keeps_explicit_transition_b4(
     schedule = reloaded.resolve_smart_schedule("natural_light", zone)
     assert schedule is not None
     assert (schedule.transition, len(schedule.slots)) == (30, 2)
+
+
+async def test_excluded_lights_ws_round_trip_and_validation(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    lamps: list[Lamp],
+    direct_ws_clients: dict[str, Any],
+) -> None:
+    """Validate excluded_lights across built-in, custom, captured saves and reset."""
+    admin = direct_ws_clients["admin"]
+    reader = direct_ws_clients["reader"]
+    manager = loaded.runtime_data
+    zone = manager.zones[ZONE_ID]
+    zone.smart_scenes.append("natural_light")
+    zone.effects.append("candle")
+
+    # Global scope rejects excluded_lights (even empty list).
+    assert (
+        await _code(
+            admin,
+            "save_zone_scene",
+            zone_id=ZONE_ID,
+            scene_key="relax",
+            scope="global",
+            excluded_lights=[],
+        )
+        == ERR_INVALID
+    )
+    # Unknown lamp entity or excluding all lamps is rejected.
+    assert (
+        await _code(
+            admin,
+            "save_zone_scene",
+            zone_id=ZONE_ID,
+            scene_key="relax",
+            excluded_lights=["light.nope"],
+        )
+        == ERR_INVALID
+    )
+    assert (
+        await _code(
+            admin,
+            "save_zone_scene",
+            zone_id=ZONE_ID,
+            scene_key="relax",
+            excluded_lights=[item.entity_id for item in lamps],
+        )
+        == ERR_INVALID
+    )
+
+    # Built-in standard, smart, and effect saves store exclusions and flag customized=True.
+    await _ok(
+        admin,
+        "save_zone_scene",
+        zone_id=ZONE_ID,
+        scene_key="relax",
+        excluded_lights=["light.lamp_02"],
+    )
+    assert zone.excluded_lamps_for("relax") == frozenset({lamp(2).ieee})
+    cfg_scenes = {s["key"]: s for s in (await _ok(reader, "config"))["zones"][0]["scenes"]}
+    assert cfg_scenes["relax"]["excluded_lights"] == ["light.lamp_02"]
+    assert cfg_scenes["relax"]["customized"] is True
+
+    await _ok(
+        admin,
+        "save_zone_scene",
+        zone_id=ZONE_ID,
+        scene_key="natural_light",
+        excluded_lights=["light.lamp_03"],
+    )
+    assert zone.excluded_lamps_for("natural_light") == frozenset({lamp(3).ieee})
+
+    await _ok(
+        admin,
+        "save_zone_scene",
+        zone_id=ZONE_ID,
+        scene_key="candle",
+        excluded_lights=["light.lamp_04"],
+    )
+    assert zone.excluded_lamps_for("candle") == frozenset({lamp(4).ieee})
+
+    # Reset clears exclusions.
+    await _ok(admin, "save_zone_scene", zone_id=ZONE_ID, scene_key="relax", reset=True)
+    assert "relax" not in zone.scene_excluded_lamps
+
+    # Custom palette, smart scene, captured scene, and custom effect persist per-room exclusions.
+    pal_id = (
+        await _ok(
+            admin,
+            "save_palette",
+            zone_id=ZONE_ID,
+            name="Excluded Pal",
+            colors=COLORS_TWO,
+            excluded_lights=["light.lamp_02"],
+        )
+    )["palette_id"]
+    assert zone.excluded_lamps_for(pal_id) == frozenset({lamp(2).ieee})
+
+    smart_id = (
+        await _ok(
+            admin,
+            "save_smart_scene",
+            zone_id=ZONE_ID,
+            name="Excluded Day",
+            slots=[
+                {"kind": "time", "scene_key": "relax", "hour": 8, "minute": 0},
+                {"kind": "time", "scene_key": "read", "hour": 20, "minute": 0},
+            ],
+            transition=60,
+            excluded_lights=["light.lamp_03"],
+        )
+    )["scene_key"]
+    assert zone.excluded_lamps_for(smart_id) == frozenset({lamp(3).ieee})
+
+    eff_id = (
+        await _ok(
+            admin,
+            "save_custom_effect",
+            zone_id=ZONE_ID,
+            name="Excluded Candle",
+            base="candle",
+            brightness=60,
+            speed=0.5,
+            kelvin=2200,
+            excluded_lights=["light.lamp_04"],
+        )
+    )["effect_key"]
+    assert zone.excluded_lamps_for(eff_id) == frozenset({lamp(4).ieee})
+
+    for item in lamps:
+        hass.states.async_set(item.entity_id, STATE_ON, {ATTR_BRIGHTNESS: 180})
+    cap_key = (
+        await _ok(
+            admin,
+            "save_captured_scene",
+            zone_id=ZONE_ID,
+            name="Excluded Saved",
+            excluded_lights=["light.lamp_02"],
+        )
+    )["key"]
+    assert zone.excluded_lamps_for(cap_key) == frozenset({lamp(2).ieee})
+    updated_scenes = {s["key"]: s for s in (await _ok(reader, "config"))["zones"][0]["scenes"]}
+    assert updated_scenes[pal_id]["excluded_lights"] == ["light.lamp_02"]
+    assert updated_scenes[smart_id]["excluded_lights"] == ["light.lamp_03"]
+    assert updated_scenes[eff_id]["excluded_lights"] == ["light.lamp_04"]
+    assert updated_scenes[cap_key]["excluded_lights"] == ["light.lamp_02"]
+
+
+async def test_preview_excluded_lights_skips_and_restores_on_toggle(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    lamps: list[Lamp],
+    transport: FakeTransport,
+    direct_ws_clients: dict[str, Any],
+) -> None:
+    """Preview skips excluded lamps, restores newly excluded lamps, and exits cleanly."""
+    admin = direct_ws_clients["admin"]
+    manager = loaded.runtime_data
+    turn_on = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
+    turn_off = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+    for item in lamps:
+        hass.states.async_set(item.entity_id, STATE_ON, {ATTR_BRIGHTNESS: 120})
+    hass.states.async_set("light.lamp_02", STATE_OFF)
+
+    # Initial palette preview excludes lamp 2 (stays untouched / off).
+    await _ok(
+        admin,
+        "preview_palette",
+        zone_id=ZONE_ID,
+        colors=COLORS_TWO,
+        excluded_lights=["light.lamp_02"],
+    )
+    assert "light.lamp_02" not in {call.data[ATTR_ENTITY_ID] for call in turn_on}
+    assert manager._previews.snapshots[ZONE_ID].previewed_ieees == {
+        lamp(1).ieee,
+        lamp(3).ieee,
+        lamp(4).ieee,
+    }
+
+    # Toggle lamp 3 from included to excluded mid-preview: lamp 3 is restored immediately.
+    turn_on.clear()
+    await _ok(
+        admin,
+        "preview_palette",
+        zone_id=ZONE_ID,
+        colors=COLORS_TWO,
+        excluded_lights=["light.lamp_02", "light.lamp_03"],
+    )
+    assert "light.lamp_03" in {call.data[ATTR_ENTITY_ID] for call in turn_on}
+    assert manager._previews.snapshots[ZONE_ID].previewed_ieees == {
+        lamp(1).ieee,
+        lamp(4).ieee,
+    }
+
+    # Effect preview with exclusion unicasts and does not touch excluded lamps.
+    transport.clear()
+    await _ok(
+        admin,
+        "preview_effect",
+        zone_id=ZONE_ID,
+        base="candle",
+        brightness=60,
+        speed=0.5,
+        kelvin=2200,
+        excluded_lights=["light.lamp_02", "light.lamp_03"],
+    )
+    assert not transport.signify_group_commands
+    effect_ieees = {ieee for ieee, _, _, _ in transport.signify_commands}
+    assert lamp(2).ieee not in effect_ieees
+    assert lamp(3).ieee not in effect_ieees
+
+    # Ending preview only restores lamps still in previewed_ieees (never lamp 2 or 3).
+    turn_on.clear()
+    turn_off.clear()
+    await _ok(admin, "end_preview", zone_id=ZONE_ID, restore=True)
+    restored = {call.data[ATTR_ENTITY_ID] for call in (*turn_on, *turn_off)}
+    assert restored == {"light.lamp_01", "light.lamp_04"}

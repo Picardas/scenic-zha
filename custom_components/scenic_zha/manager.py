@@ -671,11 +671,22 @@ class ScenicZhaManager:
     @callback
     def zone_has_scene_override(self, zone: ZoneConfig | None, key: str) -> bool:
         """Return whether a built-in scene has any active per-zone override on `zone`."""
-        return (
-            zone is not None
-            and (target := builtin_settings_map(zone, key, self.palettes)) is not None
-            and key in target[1]
+        return zone is not None and (
+            key in zone.scene_excluded_lamps
+            or (
+                (target := builtin_settings_map(zone, key, self.palettes)) is not None
+                and key in target[1]
+            )
         )
+
+    @callback
+    def scene_included_lamps(
+        self, zone: ZoneConfig, lamps: Sequence[Lamp], scene_key: str | None
+    ) -> list[Lamp]:
+        """Return `lamps` minus any IEEEs excluded from `scene_key` in `zone`."""
+        if scene_key is None or not (excluded := zone.excluded_lamps_for(scene_key)):
+            return list(lamps)
+        return [lamp for lamp in lamps if lamp.ieee not in excluded]
 
     @callback
     def smart_scene_names(self) -> dict[str, str]:
@@ -1287,7 +1298,7 @@ class ScenicZhaManager:
                 )
             ):
                 return
-            all_lamps = self.zone_lamps(zone)
+            all_lamps = self.scene_included_lamps(zone, self.zone_lamps(zone), record.active_key)
             all_dynamic = [lamp for lamp in all_lamps if lamp.kind is LampKind.DYNAMIC]
             on_dynamic = [
                 (lamp, state)
@@ -1786,18 +1797,25 @@ class ScenicZhaManager:
                 emit_activated=emit_activated,
                 lamps=lamps,
             )
-        zone_lamps = self.zone_lamps(zone) if lamps is None else lamps
-        run_dynamic: bool | None = None
-        if kind is SceneKind.PALETTE:
-            can_animate = (
-                len(self.zone_palette(zone, self.palettes[key]).colors) >= MIN_ANIMATED_COLORS
+        effective_owner_key = key if owner_key is None else owner_key
+        if (
+            resolved := self._resolve_activation_targets(
+                zone, effective_owner_key, lamps, only, groupcast
             )
-            run_dynamic = can_animate and (True if dynamic is None else dynamic)
+        ) is None:
+            return ActivationOutcome()
+        included_lamps, effective_only, effective_groupcast = resolved
+        run_dynamic: bool | None = (
+            len(self.zone_palette(zone, self.palettes[key]).colors) >= MIN_ANIMATED_COLORS
+            and dynamic is not False
+            if kind is SceneKind.PALETTE
+            else None
+        )
         # one context for the lamps, the record and the entities that show the start
         activation_context = context if context is not None else Context()
         activation = Activation(
             zone=zone,
-            lamps=zone_lamps,
+            lamps=included_lamps,
             key=key,
             kind=kind,
             speed=speed,
@@ -1805,7 +1823,7 @@ class ScenicZhaManager:
             brightness_scale=effective_scale,
             transition=transition,
             context=activation_context,
-            owner_key=key if owner_key is None else owner_key,
+            owner_key=effective_owner_key,
             owner_kind=kind if owner_kind is None else owner_kind,
             emit_activated=emit_activated,
             dynamic=run_dynamic,
@@ -1813,25 +1831,60 @@ class ScenicZhaManager:
         )
         activation = self._validate_activation(activation)
         outcome: ActivationOutcome | None = None
-        dispatch_only = self._filter_responsive_targets(zone, zone_lamps, lamps, only)
+        dispatch_only = self._filter_responsive_targets(zone, included_lamps, lamps, effective_only)
         self._starting.add(zone_id)
         try:
             try:
                 await self._before_dispatch(activation, dispatch_only)
                 outcome = await self._dispatch_activation(
-                    activation, only=dispatch_only, groupcast=groupcast
+                    activation, only=dispatch_only, groupcast=effective_groupcast
                 )
             except TransportError as err:
-                if zone.group_id is None and len(zone_lamps) == 1:
-                    self.record_dispatch_health((zone_lamps[0].ieee,))
+                if zone.group_id is None and len(included_lamps) == 1:
+                    self.record_dispatch_health((included_lamps[0].ieee,))
                 raise send_failed(err) from err
-            self._after_dispatch(activation, outcome, only, sent_only=dispatch_only)
+            self._after_dispatch(activation, outcome, effective_only, sent_only=dispatch_only)
             if activation.emit_activated:
                 await self._async_switch_on_plugs(zone, activation.context)
         finally:
             self._starting.discard(zone_id)
             self._finish_dispatch(activation, outcome)
         return outcome
+
+    @callback
+    def _resolve_activation_targets(
+        self,
+        zone: ZoneConfig,
+        effective_owner_key: str,
+        lamps: list[Lamp] | None,
+        only: Sequence[Lamp] | None,
+        groupcast: bool,
+    ) -> tuple[list[Lamp], Sequence[Lamp] | None, bool] | None:
+        """Filter activation targets by exclusions; return None when nothing should be sent."""
+        zone_lamps = self.zone_lamps(zone) if lamps is None else lamps
+        has_exclusions = bool(zone.excluded_lamps_for(effective_owner_key))
+        included_lamps = self.scene_included_lamps(zone, zone_lamps, effective_owner_key)
+        if zone_lamps and not included_lamps:
+            all_included = self.scene_included_lamps(
+                zone, self.tracked_lamps(zone, zone_lamps), effective_owner_key
+            )
+            if not all_included:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="nothing_for_light",
+                    translation_placeholders={
+                        "scene": self.scene_label(zone, effective_owner_key) or effective_owner_key
+                    },
+                )
+            return None
+        effective_only: Sequence[Lamp] | None
+        if only is not None:
+            effective_only = [lamp for lamp in only if lamp in included_lamps]
+            if not effective_only:
+                return None
+        else:
+            effective_only = None
+        return included_lamps, effective_only, groupcast and not has_exclusions
 
     @callback
     def _filter_responsive_targets(
@@ -1950,14 +2003,18 @@ class ScenicZhaManager:
 
     async def _before_dispatch(self, activation: Activation, only: Sequence[Lamp] | None) -> None:
         """Ignore the start's own lamp changes and best-effort stop any running Hue effects."""
-        zone_id = activation.zone.zone_id
+        zone = activation.zone
+        zone_id = zone.zone_id
+        tracked = self.scene_included_lamps(
+            zone, self.tracked_lamps(zone, activation.lamps), activation.owner_key
+        )
         # rooms inside the zone that show the start too must not end on its own light calls
         nested = self._nested_zones(
             zone_id,
-            self.tracked_lamps(activation.zone, activation.lamps),
+            tracked,
             activation.owner_key,
             activation.key,
-            partial=only is not None,
+            partial=(only is not None or bool(zone.excluded_lamps_for(activation.owner_key))),
         )
         self._tracker.begin_activation(
             zone_id, activation.context.id, [nested_zone.zone_id for nested_zone, _ in nested]
@@ -2002,9 +2059,15 @@ class ScenicZhaManager:
         stopped_smart = False
         if activation.owner_kind is not SceneKind.SMART:
             stopped_smart = self._smart_scenes.stop_zone(zone_id)
-        lamps = self.tracked_lamps(zone, activation.lamps)
+        lamps = self.scene_included_lamps(
+            zone, self.tracked_lamps(zone, activation.lamps), activation.owner_key
+        )
         nested = self._nested_zones(
-            zone_id, lamps, activation.owner_key, activation.key, partial=only is not None
+            zone_id,
+            lamps,
+            activation.owner_key,
+            activation.key,
+            partial=(only is not None or bool(zone.excluded_lamps_for(activation.owner_key))),
         )
         keep = [zone_id, *(nested_zone.zone_id for nested_zone, _ in nested)]
         self._tracker.record_activation(
@@ -2107,6 +2170,9 @@ class ScenicZhaManager:
     @callback
     def zone_scene_matches(self, zone: ZoneConfig, other: ZoneConfig, key: str) -> bool:
         """Return whether `zone` and `other` resolve identical lamp behavior for `key`."""
+        shared = self.zone_ieees(zone) & self.zone_ieees(other)
+        if (zone.excluded_lamps_for(key) & shared) != (other.excluded_lamps_for(key) & shared):
+            return False
         if (std := STANDARD_SCENES.get(key)) is not None:
             return self.zone_standard_scene(zone, std) == self.zone_standard_scene(other, std)
         if (eff := self.effects.get(key)) is not None:
@@ -2242,6 +2308,12 @@ class ScenicZhaManager:
                     self._tracker.check_zone_off(zid)
 
     @callback
+    def retrack_active_zone(self, zone: ZoneConfig) -> None:
+        """Re-apply tracker expectations for `zone`'s active scene after exclusions change."""
+        if (record := self.zone_record(zone.zone_id)).active_key is not None:
+            self._restore_tracking(zone, record)
+
+    @callback
     def _restore_tracking(self, zone: ZoneConfig, record: ZoneStateRecord) -> None:
         """
         Watch a zone that shows a scene since before the restart, or clear it when it is off.
@@ -2250,7 +2322,11 @@ class ScenicZhaManager:
         """
         assert record.active_key is not None
         try:
-            lamps = self.zone_lamps(zone, include_unavailable=True)
+            lamps = self.scene_included_lamps(
+                zone,
+                self.zone_lamps(zone, include_unavailable=True),
+                record.active_key,
+            )
         except HomeAssistantError as err:
             _LOGGER.debug("Not watching zone %s: %s", zone.zone_id, err)
             return
@@ -2287,13 +2363,14 @@ class ScenicZhaManager:
         smart_slot_scene: str | None = None,
     ) -> ActivationOutcome:
         """Return what a scene or smart slot sets `lamps` to, from its definition."""
+        owner_key = key
         is_smart = kind is SceneKind.SMART
         if is_smart and smart_slot_scene is not None:
             key = smart_slot_scene
             kind = self.resolve_scene_kind(zone, key)
         if key is None:
             return ActivationOutcome()
-        lamp_list = list(lamps)
+        lamp_list = self.scene_included_lamps(zone, lamps, owner_key)
         if kind in (SceneKind.STANDARD, SceneKind.SAVED) and (
             recall := self._dispatcher.static_contents(zone, lamp_list, key)
         ):

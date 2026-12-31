@@ -915,6 +915,19 @@
         else delete target.color_temperature;
       }
     };
+    const applyMockExcluded = (zone, scene, rawExcluded) => {
+      if (!Array.isArray(rawExcluded) || !zone.lamps?.length) return;
+      const valid = new Set(zone.lamps.map((l) => l.entity_id));
+      for (const id of rawExcluded) {
+        if (!valid.has(id)) throw { code: "invalid", message: "Unknown light for this room." };
+      }
+      const cleaned = [...new Set(rawExcluded)].sort();
+      if (cleaned.length >= zone.lamps.length) {
+        throw { code: "invalid", message: "Keep at least one light in the scene." };
+      }
+      if (cleaned.length) scene.excluded_lights = cleaned;
+      else delete scene.excluded_lights;
+    };
     const makeLibrary = (zone = null) => {
       const zoneId = zone ? String(zone.zone_id) : null;
       const zoneSmart = new Map(
@@ -1143,6 +1156,9 @@
           if (isGlobal && typeof msg.name === "string" && msg.name.trim() !== rawBase.name) {
             throw { code: "invalid", message: "Built-in scenes cannot be renamed for all rooms." };
           }
+          if (isGlobal && "excluded_lights" in msg) {
+            throw { code: "invalid", message: "Excluded lights can only be set for one room." };
+          }
           const buildPatch = (kind) => {
             const patch = {};
             if (kind === "effect") {
@@ -1218,6 +1234,7 @@
           else delete scene.default_name;
           scene.name = name;
           applyMockOverride(scene, patch);
+          if ("excluded_lights" in msg) applyMockExcluded(zone, scene, msg.excluded_lights);
           scene.customized = true;
           scene.scene_entity_id = `scene.${slugify(zone.name)}_${slugify(name)}`;
           syncZoneScenes(zone);
@@ -1264,7 +1281,10 @@
           const targetZones = zones.filter((z) => ((msg.add_to_zone || !msg.effect_key) && String(z.zone_id) === String(zone.zone_id)) || z.scenes.some((s) => s.key === effectKey));
           for (const tz of targetZones) {
             const idx = tz.scenes.findIndex((s) => s.key === effectKey);
+            const prevExcluded = idx >= 0 ? tz.scenes[idx].excluded_lights : undefined;
             const copy = { ...JSON.parse(JSON.stringify(baseEntry)), scene_entity_id: `scene.${slugify(tz.name)}_${slugify(name)}` };
+            if (prevExcluded?.length) copy.excluded_lights = [...prevExcluded];
+            if (tz === zone && "excluded_lights" in msg) applyMockExcluded(tz, copy, msg.excluded_lights);
             if (idx >= 0) tz.scenes[idx] = copy;
             else tz.scenes.push(copy);
             syncZoneScenes(tz);
@@ -1360,6 +1380,7 @@
           const zoneCustoms = customPalettesByZone.get(String(zone.zone_id)) || [];
           const savedScene = zone.scenes.find((s) => s.key === paletteId);
           if (savedScene) {
+            if ("excluded_lights" in msg) applyMockExcluded(zone, savedScene, msg.excluded_lights);
             const cIdx = zoneCustoms.findIndex((p) => p.key === paletteId);
             const clone = JSON.parse(JSON.stringify(savedScene));
             if (cIdx >= 0) zoneCustoms[cIdx] = clone;
@@ -1466,10 +1487,13 @@
           const targetZones = zones.filter((z) => ((msg.add_to_zone || !msg.scene_key) && String(z.zone_id) === String(zone.zone_id)) || z.scenes.some((s) => s.key === sceneKey));
           for (const targetZone of targetZones) {
             const idx = targetZone.scenes.findIndex((s) => s.key === sceneKey);
+            const prevExcluded = idx >= 0 ? targetZone.scenes[idx].excluded_lights : undefined;
             const zoneCopy = {
               ...JSON.parse(JSON.stringify(baseEntry)),
               scene_entity_id: `scene.${slugify(targetZone.name)}_${slugify(name)}`,
             };
+            if (prevExcluded?.length) zoneCopy.excluded_lights = [...prevExcluded];
+            if (targetZone === zone && "excluded_lights" in msg) applyMockExcluded(targetZone, zoneCopy, msg.excluded_lights);
             if (idx >= 0) targetZone.scenes[idx] = zoneCopy;
             else targetZone.scenes.push(zoneCopy);
             syncZoneScenes(targetZone);
@@ -1559,16 +1583,19 @@
             if (!existing) throw { code: "not_found", message: "Saved scene not found" };
             existing.name = name;
             if (msg.replace) Object.assign(existing, captureZoneLights(zone));
+            if ("excluded_lights" in msg) applyMockExcluded(zone, existing, msg.excluded_lights);
           } else {
             key = `saved_${Math.random().toString(16).slice(2, 8)}`;
-            zone.scenes.push({
+            const entry = {
               key,
               kind: "saved",
               name,
               icon: "mdi:lightbulb-group",
               scene_entity_id: `scene.${slugify(zone.name)}_${slugify(name)}`,
               ...captureZoneLights(zone),
-            });
+            };
+            if ("excluded_lights" in msg) applyMockExcluded(zone, entry, msg.excluded_lights);
+            zone.scenes.push(entry);
           }
           syncZoneScenes(zone);
           setTimeout(window.publishShared, 0);

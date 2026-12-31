@@ -755,6 +755,7 @@ class ZoneConfig:
     :param smart_scene_settings: Per-zone overrides for built-in smart scenes.
     :param smart_scenes: Keys of the smart scenes offered in the zone (built-in keys in
         `SMART_SCENE_KEYS` and custom `smart:<ulid>` keys).
+    :param scene_excluded_lamps: Per-scene excluded lamp IEEEs (scenes leave those lamps alone).
     """
 
     group_id: int | None
@@ -770,6 +771,7 @@ class ZoneConfig:
     standard_settings: dict[str, StandardSceneSettings] = field(default_factory=dict)
     smart_scene_settings: dict[str, SmartSceneSettings] = field(default_factory=dict)
     smart_scenes: list[str] = field(default_factory=list)
+    scene_excluded_lamps: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def zone_id(self) -> str:
@@ -791,12 +793,16 @@ class ZoneConfig:
         """Return all library scene keys offered by this zone."""
         return frozenset({*self.smart_scenes, *self.standard_scenes, *self.effects, *self.palettes})
 
+    def excluded_lamps_for(self, scene_key: str) -> frozenset[str]:
+        """Return the excluded lamp IEEEs for `scene_key` in this zone."""
+        return frozenset(self.scene_excluded_lamps.get(scene_key, ()))
+
     def to_dict(self) -> dict[str, Any]:
         """
         Return a JSON serializable dict.
 
-        Only a single-light zone has an IEEE, and only a zone with effects, per-zone settings or
-        smart scenes stores those fields.
+        Only a single-light zone has an IEEE, and only a zone with effects, per-zone settings,
+        smart scenes or per-scene excluded lamps stores those fields.
         """
         data = asdict(self)
         data["captured_scenes"] = [scene.to_dict() for scene in self.captured_scenes]
@@ -810,6 +816,15 @@ class ZoneConfig:
                 data[field_name] = serialized
             else:
                 del data[field_name]
+        excluded = {
+            key: list(dict.fromkeys(ieees))
+            for key, ieees in self.scene_excluded_lamps.items()
+            if ieees
+        }
+        if excluded:
+            data["scene_excluded_lamps"] = excluded
+        else:
+            del data["scene_excluded_lamps"]
         if self.ieee is None:
             del data["ieee"]
         if not self.effects:
@@ -870,7 +885,22 @@ class ZoneConfig:
                     or (key.startswith("smart:") and len(key) > len("smart:"))
                 )
             ],
+            scene_excluded_lamps=_parse_scene_excluded_lamps(data.get("scene_excluded_lamps")),
         )
+
+
+def _parse_scene_excluded_lamps(raw: object) -> dict[str, list[str]]:
+    """Defensively parse `scene_key -> [lamp_ieee]` exclusions, dropping malformed entries."""
+    if not isinstance(raw, dict):
+        return {}
+    parsed: dict[str, list[str]] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or not key or not isinstance(value, list):
+            continue
+        ieees = list(dict.fromkeys(item for item in value if isinstance(item, str) and item))
+        if ieees:
+            parsed[key] = ieees
+    return parsed
 
 
 def _parse_optional_float(value: object, lo: float, hi: float) -> float | None:

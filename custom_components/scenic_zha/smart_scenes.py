@@ -249,12 +249,13 @@ class SmartSceneRunner:
             )
             return
         self._schedule_boundary(zone.zone_id, smart_key, window)
-        if zone.zone_id not in self._unsub_recovery_states:
-            self._attach_recovery(zone, smart_key)
+        self._attach_recovery(zone, smart_key)
         if window.current_slot.scene_key != record.smart_slot_scene:
-            if record.smart_slot_scene is None and self._clear_if_zone_off(zone):
+            if record.smart_slot_scene is None and self._clear_if_zone_off(zone, smart_key):
                 return
             await self._async_dispatch_slot(zone, smart_key, window.current_slot, transition=None)
+        else:
+            self._manager.retrack_active_zone(zone)
 
     @callback
     def restore_zone(self, zone: ZoneConfig, record: ZoneStateRecord) -> None:
@@ -383,7 +384,11 @@ class SmartSceneRunner:
         recovery_gen = self._recovery_generations[zone_id]
         epoch = self._stop_epoch
         try:
-            lamps = self._manager.zone_lamps(zone, include_unavailable=True)
+            lamps = self._manager.scene_included_lamps(
+                zone,
+                self._manager.zone_lamps(zone, include_unavailable=True),
+                smart_key,
+            )
         except HomeAssistantError as err:
             _LOGGER.debug("Could not attach power-recovery listeners for zone %s: %s", zone_id, err)
             return
@@ -536,7 +541,9 @@ class SmartSceneRunner:
     ) -> bool:
         """Try once under the zone lock to catch up `ieee`; return whether it succeeded."""
         async with self._manager.zone_lock(zone_id):
-            if not self._is_recovery_active(zone_id, smart_key, epoch, recovery_gen):
+            if not self._is_recovery_active(
+                zone_id, smart_key, epoch, recovery_gen
+            ) or ieee in self._manager.zones[zone_id].excluded_lamps_for(smart_key):
                 return True
             zone = self._manager.zones[zone_id]
             record = self._manager.zone_record(zone_id)
@@ -564,7 +571,8 @@ class SmartSceneRunner:
                     err,
                 )
                 return False
-            lamp = next((candidate for candidate in all_lamps if candidate.ieee == ieee), None)
+            included = self._manager.scene_included_lamps(zone, all_lamps, smart_key)
+            lamp = next((candidate for candidate in included if candidate.ieee == ieee), None)
             if lamp is None:
                 return True
             for target_zone_id in self._recovery_zones(zone_id, smart_key, lamp.entity_id):
@@ -576,7 +584,7 @@ class SmartSceneRunner:
                     zone,
                     slot_key,
                     lamp,
-                    all_lamps,
+                    included,
                     brightness=record.brightness,
                 )
             except HomeAssistantError as err:
@@ -810,7 +818,7 @@ class SmartSceneRunner:
             record = self._manager.zone_record(zone_id)
             now = dt_util.utcnow()
             try:
-                if record.smart_slot_scene is None and self._clear_if_zone_off(zone):
+                if record.smart_slot_scene is None and self._clear_if_zone_off(zone, smart_key):
                     return
                 try:
                     window = self.current_window(zone, smart_key, now)
@@ -854,7 +862,9 @@ class SmartSceneRunner:
                 slot.scene_key,
             )
             return True
-        lamps, only = self._slot_targets(zone)
+        lamps, only = self._slot_targets(zone, smart_key)
+        if only is not None and not only:
+            return True
         try:
             await self.async_apply_slot(
                 zone,
@@ -881,21 +891,24 @@ class SmartSceneRunner:
         return True
 
     @callback
-    def _slot_targets(self, zone: ZoneConfig) -> tuple[list[Lamp] | None, list[Lamp] | None]:
+    def _slot_targets(
+        self, zone: ZoneConfig, smart_key: str
+    ) -> tuple[list[Lamp] | None, list[Lamp] | None]:
         """
         Return the lamps of the zone and the ones a slot change is sent to.
 
-        Lamps the zone's scene switched on that are off now were switched off by hand: they
-        are skipped. Both are None when no lamp is skipped, so the slot goes to the whole group.
+        Lamps excluded from `smart_key` or switched off by hand since the last slot are skipped.
+        Both are None when no lamp is skipped, so the slot goes to the whole group.
         """
         try:
             all_lamps = self._manager.zone_lamps(zone)
         except HomeAssistantError:
             return None, None
+        included = self._manager.scene_included_lamps(zone, all_lamps, smart_key)
         expected_on = self._manager.tracker.expected_on(zone.zone_id)
         send = [
             lamp
-            for lamp in all_lamps
+            for lamp in included
             if lamp.entity_id not in expected_on
             or (state := self._hass.states.get(lamp.entity_id)) is None
             or state.state != STATE_OFF
@@ -905,14 +918,15 @@ class SmartSceneRunner:
         return all_lamps, send
 
     @callback
-    def _clear_if_zone_off(self, zone: ZoneConfig) -> bool:
-        """Clear a zone whose lamps are all definitely off so ticks never re-light it."""
+    def _clear_if_zone_off(self, zone: ZoneConfig, smart_key: str) -> bool:
+        """Clear a zone whose included lamps are all definitely off so ticks never re-light it."""
         try:
             all_lamps = self._manager.zone_lamps(zone, include_unavailable=True)
         except HomeAssistantError as err:
             _LOGGER.warning("Could not resolve lamps for zone %s: %s", zone.zone_id, err)
             return False
-        if zone_is_definitely_off(self._hass, [lamp.entity_id for lamp in all_lamps]):
+        included = self._manager.scene_included_lamps(zone, all_lamps, smart_key)
+        if zone_is_definitely_off(self._hass, [lamp.entity_id for lamp in included]):
             self._manager.async_clear_zone(zone.zone_id)
             return True
         return False

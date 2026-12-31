@@ -204,10 +204,10 @@ def strip_zone_non_name_override(zone: ZoneConfig, scene_key: str, attr: SceneAt
 
 
 def drop_zone_attr_key(zone: ZoneConfig, key: str, attr: SceneAttr | None) -> bool:
-    """Remove `key` from `zone.<attr>` and any matching per-zone settings; return if changed."""
+    """Remove `key` from `zone.<attr>`, its settings and excluded lamps; return if changed."""
+    changed = zone.scene_excluded_lamps.pop(key, None) is not None
     if attr is None:
-        return False
-    changed = False
+        return changed
     current: list[str] = getattr(zone, attr)
     if key in current:
         setattr(zone, attr, [item for item in current if item != key])
@@ -489,6 +489,12 @@ def partition_zone_scenes(
             if skey in offered and _builtin_scene_attr(skey, palettes) == attr
         }
         setattr(zone, settings_attr, pruned)
+    valid_keys = zone.offered_keys | {scene.key for scene in zone.captured_scenes}
+    zone.scene_excluded_lamps = {
+        skey: ieees
+        for skey, ieees in zone.scene_excluded_lamps.items()
+        if skey in valid_keys and ieees
+    }
 
 
 def ordered_zone_scenes(

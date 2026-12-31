@@ -124,17 +124,50 @@ class SceneEditor:
         return zones_changed
 
     @callback
+    def set_scene_excluded_lamps(
+        self,
+        zone: ZoneConfig,
+        scene_key: str,
+        excluded_ieees: Sequence[str] | None,
+    ) -> bool:
+        """Update `zone.scene_excluded_lamps[scene_key]`; return whether it changed."""
+        if excluded_ieees is None:
+            return False
+        cleaned = list(dict.fromkeys(ieee for ieee in excluded_ieees if ieee))
+        existing = zone.scene_excluded_lamps.get(scene_key)
+        if not cleaned:
+            return zone.scene_excluded_lamps.pop(scene_key, None) is not None
+        if existing == cleaned:
+            return False
+        zone.scene_excluded_lamps[scene_key] = cleaned
+        return True
+
+    @callback
     def async_save_custom_palette(
         self,
         zone_id: str,
         palette: Palette,
         *,
         add_to_zone: bool = False,
+        excluded_ieees: Sequence[str] | None = None,
     ) -> None:
         """Save a custom palette, optionally adding it to its zone without reloading."""
         self._manager.palettes[palette.palette_id] = palette
-        if self._offer_on_zones(zone_id, palette.palette_id, add_to_zone=add_to_zone):
+        changed = self._offer_on_zones(zone_id, palette.palette_id, add_to_zone=add_to_zone)
+        zone = self._manager.zones.get(zone_id)
+        excluded_changed = (
+            self.set_scene_excluded_lamps(zone, palette.palette_id, excluded_ieees)
+            if zone is not None
+            else False
+        )
+        if changed or excluded_changed:
             self._manager.persist_zones()
+        if (
+            excluded_changed
+            and zone is not None
+            and self._manager.zone_record(zone_id).active_key == palette.palette_id
+        ):
+            self._manager.retrack_active_zone(zone)
         self._manager.library_updated()
         self._manager.dashboard_state.notify()
 
@@ -144,10 +177,18 @@ class SceneEditor:
         schedule: SmartSceneSchedule,
         *,
         add_to_zone: bool = False,
+        excluded_ieees: Sequence[str] | None = None,
     ) -> None:
         """Save a custom shared smart scene, optionally adding it to its zone."""
         self._manager.custom_smart_scenes[schedule.key] = schedule
-        if self._offer_on_zones(zone_id, schedule.key, add_to_zone=add_to_zone):
+        changed = self._offer_on_zones(zone_id, schedule.key, add_to_zone=add_to_zone)
+        zone = self._manager.zones.get(zone_id)
+        excluded_changed = (
+            self.set_scene_excluded_lamps(zone, schedule.key, excluded_ieees)
+            if zone is not None
+            else False
+        )
+        if changed or excluded_changed:
             self._manager.persist_zones()
         self._manager.library_updated()
         self._manager.lamp_controller.restart_timers()
@@ -269,6 +310,7 @@ class SceneEditor:
         *,
         is_new: bool,
         replaced: bool = False,
+        excluded_ieees: Sequence[str] | None = None,
     ) -> None:
         """Save or update a captured scene on `zone_id` without reloading the entry."""
         zone = self._manager.zones[zone_id]
@@ -282,7 +324,10 @@ class SceneEditor:
                     break
             if replaced:
                 self._manager.cache.forget_scenes(zone.scene_group, [scene.scene_id], zone.ieee)
+        excluded_changed = self.set_scene_excluded_lamps(zone, scene.key, excluded_ieees)
         self._manager.persist_zones()
+        if excluded_changed and self._manager.zone_record(zone_id).active_key == scene.key:
+            self._manager.retrack_active_zone(zone)
         async_dispatcher_send(self._hass, SIGNAL_LIBRARY_UPDATED)
         self._manager.dashboard_state.notify()
 
@@ -362,12 +407,22 @@ class SceneEditor:
             self._manager.partition_zone_scenes(zone, chosen)
             new_keys = zone.offered_keys
             removed_keys = old_keys - new_keys
-            reset_smart_keys = sorted(zone.smart_scene_settings.keys() & new_keys)
+            active_key = self._manager.zone_record(zone_id).active_key
+            had_active_exclusion = (
+                active_key is not None
+                and active_key in zone.scene_excluded_lamps
+                and active_key not in removed_keys
+            )
+            reset_smart_keys = sorted(
+                (zone.smart_scene_settings.keys() | zone.scene_excluded_lamps.keys())
+                & set(zone.smart_scenes)
+            )
             zone.effect_settings = {}
             zone.palette_settings = {}
             zone.standard_settings = {}
             zone.smart_scene_settings = {}
-            if self._manager.zone_record(zone_id).active_key in removed_keys:
+            zone.scene_excluded_lamps = {}
+            if active_key in removed_keys:
                 self._manager.async_clear_zone(zone_id, context)
             order = self.default_layout_order(zone)
             self._manager.dashboard_state.set_layout(
@@ -378,6 +433,11 @@ class SceneEditor:
             self._manager.bump_subscribe_cache()
             async_dispatcher_send(self._hass, SIGNAL_LIBRARY_UPDATED)
             await self._async_refresh_reset_smart_scenes_locked(zone, reset_smart_keys)
+            if (
+                had_active_exclusion
+                and self._manager.zone_record(zone_id).active_kind is not SceneKind.SMART
+            ):
+                self._manager.retrack_active_zone(zone)
             self._manager.dashboard_state.notify()
             removed_ids = old_stored_ids - zone_stored_scene_ids(
                 zone, self._manager.custom_smart_scenes, self._manager.global_overrides.smart_scenes
@@ -430,7 +490,9 @@ class SceneEditor:
         is_active = record.active_key == effect.key and record.active_kind is SceneKind.EFFECT
         if only_if_active and not is_active:
             return
-        zone_lamps = self._manager.zone_lamps(zone)
+        zone_lamps = self._manager.scene_included_lamps(
+            zone, self._manager.zone_lamps(zone), effect.key
+        )
         if is_active:
             on_lamps = [
                 lamp
@@ -439,6 +501,7 @@ class SceneEditor:
                 and state.state == STATE_ON
             ]
             if not on_lamps:
+                self._manager.retrack_active_zone(zone)
                 return
             only: list[Lamp] | None = on_lamps if len(on_lamps) < len(zone_lamps) else None
             if previous_brightness is not None and level_from_percent(
@@ -552,6 +615,7 @@ class SceneEditor:
         settings: BuiltinSceneSettings,
         *,
         apply: bool = False,
+        excluded_ieees: Sequence[str] | None = None,
         context: Context | None = None,
     ) -> None:
         """
@@ -581,6 +645,7 @@ class SceneEditor:
                 settings_map.pop(scene_key, None)
             else:
                 settings_map[scene_key] = settings
+            excluded_changed = self.set_scene_excluded_lamps(zone, scene_key, excluded_ieees)
             await self._async_finish_zone_builtin_locked(
                 zone,
                 attr,
@@ -591,6 +656,13 @@ class SceneEditor:
                 only_if_active=False,
                 context=context,
             )
+            if (
+                excluded_changed
+                and attr != "smart_scenes"
+                and not (apply and attr == "effects")
+                and self._manager.zone_record(zone_id).active_key == scene_key
+            ):
+                self._manager.retrack_active_zone(zone)
 
     @callback
     def _global_settings_target(
@@ -821,7 +893,9 @@ class SceneEditor:
             before_standards, before_effects = self._snapshot_builtins(
                 attr, scene_key, zones=(zone,)
             )
-            if settings_map.pop(scene_key, None) is None:
+            removed_settings = settings_map.pop(scene_key, None) is not None
+            removed_excluded = zone.scene_excluded_lamps.pop(scene_key, None) is not None
+            if not removed_settings and not removed_excluded:
                 return
             await self._async_finish_zone_builtin_locked(
                 zone,
@@ -833,6 +907,13 @@ class SceneEditor:
                 only_if_active=True,
                 context=context,
             )
+            if (
+                removed_excluded
+                and attr != "smart_scenes"
+                and not (apply and attr == "effects")
+                and self._manager.zone_record(zone_id).active_key == scene_key
+            ):
+                self._manager.retrack_active_zone(zone)
 
     async def async_save_builtin_scene(
         self,
@@ -921,21 +1002,29 @@ class SceneEditor:
         effect: EffectScene,
         *,
         add_to_zone: bool = False,
+        excluded_ieees: Sequence[str] | None = None,
         context: Context | None = None,
     ) -> None:
         """Save a custom Hue effect, optionally offering it and refreshing the rooms running it."""
         previous_effect = self._manager.effects.get(effect.key)
         self._manager.effects[effect.key] = effect
-        if self._offer_on_zones(zone_id, effect.key, add_to_zone=add_to_zone):
+        changed = self._offer_on_zones(zone_id, effect.key, add_to_zone=add_to_zone)
+        zone = self._manager.zones.get(zone_id)
+        excluded_changed = (
+            self.set_scene_excluded_lamps(zone, effect.key, excluded_ieees)
+            if zone is not None
+            else False
+        )
+        if changed or excluded_changed:
             self._manager.persist_zones()
         self._manager.library_updated()
         self._manager.dashboard_state.notify()
         if previous_effect is None:
             return
         running = {
-            zone.zone_id: self._manager.zone_ieees(zone)
-            for zone in self._manager.zones.values()
-            if self._manager.zone_record(zone.zone_id).active_key == effect.key
+            other.zone_id: self._manager.zone_ieees(other)
+            for other in self._manager.zones.values()
+            if self._manager.zone_record(other.zone_id).active_key == effect.key
         }
         await self._async_refresh_active_effects(
             running,

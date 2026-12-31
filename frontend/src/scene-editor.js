@@ -50,7 +50,8 @@ const EDITOR_CSS = `
              background: transparent; color: var(--secondary-text-color); cursor: pointer; }
   .seg-btn[aria-checked="true"] { background: var(--card-background-color); color: var(--primary-text-color);
                                   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16); }
-  input:disabled { opacity: 0.6; cursor: default; }`;
+  input:disabled { opacity: 0.6; cursor: default; }
+  .presets .chip:disabled { opacity: 0.72; cursor: default; }`;
 
 /**
  * Modal editor sheet for creating, adding, editing, and previewing static,
@@ -69,9 +70,14 @@ class SceneEditor {
     const hasAnyOverride = Boolean(isBuiltinEdit && (scene.customized || scene.global_customized));
     const rawLib = opts.library;
     const initialLib = Array.isArray(rawLib) ? rawLib : (Array.isArray(rawLib?.scenes) ? rawLib.scenes : []);
+    const zoneLamps = Array.isArray(zone?.lamps) ? zone.lamps : [];
+    const validIds = new Set(zoneLamps.map((l) => l.entity_id));
+    const rawExcluded = Array.isArray(scene?.excluded_lights) ? scene.excluded_lights.filter((id) => validIds.has(id)) : [];
     Object.assign(this, {
       hass, zid, scene, back, own, mode, isBuiltinEdit, defaultName, _zoneName: zoneName, scope, _hasAnyOverride: hasAnyOverride,
-      hasLights: Boolean(zone?.lamps?.length || zone?.light_entity_id),
+      hasLights: Boolean(zoneLamps.length || zone?.light_entity_id),
+      zoneLamps,
+      excludedLights: new Set(rawExcluded.length < zoneLamps.length ? rawExcluded : []),
       selectEntityId: zone?.select_entity_id || null,
       hasColor: zone ? Boolean(zone.has_color) : true,
       ctMin: zone?.ct_min_kelvin ?? CT_MIN_KELVIN,
@@ -114,18 +120,24 @@ class SceneEditor {
     this._initialSig = this._stateSignature();
   }
 
+  _excludedLightsPayload() {
+    if (this.zoneLamps.length <= 1 || (this.isBuiltinEdit && this.scope === "global")) return {};
+    return { excluded_lights: [...this.excludedLights].sort() };
+  }
+
   _stateSignature() {
     const { kind, f } = this;
+    const excluded = [...this.excludedLights].sort();
     if (kind === "static" || kind === "dynamic") {
-      return JSON.stringify({ name: f.name.trim(), colours: f.colours, speed: f.speed, ct: this.ct });
+      return JSON.stringify({ name: f.name.trim(), colours: f.colours, speed: f.speed, ct: this.ct, excluded });
     }
     if (kind === "effect") {
-      return JSON.stringify({ name: f.name.trim(), base: f.base, bri: f.bri, speed: f.speed, fx: this.fx });
+      return JSON.stringify({ name: f.name.trim(), base: f.base, bri: f.bri, speed: f.speed, fx: this.fx, excluded });
     }
     if (kind === "smart") {
-      return JSON.stringify({ name: f.name.trim(), slots: f.slots, transition: f.transition });
+      return JSON.stringify({ name: f.name.trim(), slots: f.slots, transition: f.transition, excluded });
     }
-    return JSON.stringify({ name: f.name.trim() });
+    return JSON.stringify({ name: f.name.trim(), excluded });
   }
 
   _isDirty() {
@@ -252,10 +264,10 @@ class SceneEditor {
   previewMessage() {
     const { kind, f, zid } = this;
     if (kind === "static" || kind === "dynamic") {
-      return { type: `${DOMAIN}/preview_palette`, zone_id: zid, colors: f.colours.map(cloneColourStop), color_temperature: cloneColorTemp(this.ct) };
+      return { type: `${DOMAIN}/preview_palette`, zone_id: zid, colors: f.colours.map(cloneColourStop), color_temperature: cloneColorTemp(this.ct), ...this._excludedLightsPayload() };
     }
     if (kind === "effect") {
-      return { type: `${DOMAIN}/preview_effect`, zone_id: zid, base: f.base, brightness: f.bri, speed: f.speed, ...this.colourPayload() };
+      return { type: `${DOMAIN}/preview_effect`, zone_id: zid, base: f.base, brightness: f.bri, speed: f.speed, ...this.colourPayload(), ...this._excludedLightsPayload() };
     }
     return null;
   }
@@ -331,6 +343,25 @@ class SceneEditor {
         },
       })),
     ];
+    if (this.zoneLamps.length > 1 && !isGlobal) {
+      const includedCount = this.zoneLamps.filter((l) => !this.excludedLights.has(l.entity_id)).length;
+      const chips = this.zoneLamps.map((lamp) => {
+        const included = !this.excludedLights.has(lamp.entity_id);
+        const chip = chipButton(lamp.name || lamp.entity_id, () => {
+          if (included) {
+            if (includedCount <= 1) return;
+            this.excludedLights.add(lamp.entity_id);
+          } else {
+            this.excludedLights.delete(lamp.entity_id);
+          }
+          this.render();
+          this.queuePreview();
+        }, { pressed: included });
+        if (included && includedCount <= 1) chip.disabled = true;
+        return chip;
+      });
+      rows.push(mk("div", { className: "r" }, mk("span", { textContent: "Lights" }), mk("div", { className: "presets" }, ...chips)));
+    }
     if (this.isBuiltinEdit) {
       const seg = mk(
         "div",
@@ -351,6 +382,7 @@ class SceneEditor {
               }
               this.scope = val;
               this.render();
+              this.queuePreview();
             },
           });
           btn.setAttribute("aria-checked", String(this.scope === val));
@@ -568,6 +600,7 @@ class SceneEditor {
     if (kind === "saved" && this.scene) {
       rows.push(mk("div", {}, textButton("Update to current lights", () => this.send({
         type: `${DOMAIN}/save_captured_scene`, zone_id: this.zid, scene_key: this.scene.key, name: f.name.trim() || this.scene.name, replace: true,
+        ...this._excludedLightsPayload(),
       }))));
     }
     if (kind === "smart") this._renderSlots(rows, select);
@@ -742,6 +775,7 @@ class SceneEditor {
         scene_key: s.key,
         scope: this.scope,
         ...(this.scope === "global" ? {} : { name }),
+        ...this._excludedLightsPayload(),
       };
       if (kind === "static" || kind === "dynamic") {
         msg.colors = f.colours.map(cloneColourStop);
@@ -771,24 +805,25 @@ class SceneEditor {
       return this.send({ type: `${DOMAIN}/set_zone_scenes`, zone_id: zid, scenes: nextKeys }, kind !== "smart", s.key);
     }
     const addFlag = addToZone ? { add_to_zone: true } : {};
+    const excludedFlag = this._excludedLightsPayload();
     if (kind === "static" || kind === "dynamic") {
       return this.send({
         type: `${DOMAIN}/save_palette`, ...common, colors: f.colours.map(cloneColourStop), color_temperature: cloneColorTemp(this.ct),
-        speed: kind === "static" ? DEFAULT_SPEED : f.speed, ...(this.own ? { palette_id: s.key } : {}), ...addFlag,
+        speed: kind === "static" ? DEFAULT_SPEED : f.speed, ...(this.own ? { palette_id: s.key } : {}), ...addFlag, ...excludedFlag,
       }, true);
     }
     if (kind === "smart") {
       const { slots, transition } = this._preparedSlots();
       return this.send({
         type: `${DOMAIN}/save_smart_scene`, ...common, slots, transition,
-        ...(this.own ? { scene_key: s.key } : {}), ...addFlag,
+        ...(this.own ? { scene_key: s.key } : {}), ...addFlag, ...excludedFlag,
       });
     }
-    if (kind === "saved") return this.send({ type: `${DOMAIN}/save_captured_scene`, ...common, ...(s ? { scene_key: s.key } : {}) });
+    if (kind === "saved") return this.send({ type: `${DOMAIN}/save_captured_scene`, ...common, ...(s ? { scene_key: s.key } : {}), ...excludedFlag });
     const liveCustomEdit = mode === "edit" && !this.previewed && activeZoneScene(this.hass, zid, this.selectEntityId)?.key === s?.key;
     return this.send({
       type: `${DOMAIN}/save_custom_effect`, ...common, ...(s ? { effect_key: s.key } : {}), base: f.base, brightness: f.bri, speed: f.speed,
-      ...this.colourPayload(), ...addFlag,
+      ...this.colourPayload(), ...addFlag, ...excludedFlag,
     }, !liveCustomEdit);
   }
 
