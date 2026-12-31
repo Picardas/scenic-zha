@@ -1,0 +1,47 @@
+name: Compatibility
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df226f9e82c39688e # v6
+        with:
+          python-version: "3.14"
+          enable-cache: true
+      - name: Install latest HA and ZHA
+        run: |
+          uv venv
+          uv pip install --upgrade \
+            "pytest-homeassistant[bluetooth]" \
+            zha \
+            zha-quirks \
+            aiohasupervisor \
+            aiousbwatcher \
+            ha-silabs-firmware-client \
+            pygbl \
+            serialx \
+            universal-silabs-flasher
+      - name: Run contract and core compatibility tests
+        run: |
+          .venv/bin/pytest \
+            tests/test_zha_contract.py \
+            tests/test_zigbee.py \
+            tests/test_tracker.py \
+            tests/test_effects.py \
+            tests/test_dashboard.py \
+            tests/test_diagnostics.py \
+            -q

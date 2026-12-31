@@ -102,14 +102,36 @@ _DEFAULT_SORT_TIER: Final[dict[str, int]] = {
 _MIN_EXTRA_TARGETS: Final = 2
 
 
+@dataclass(slots=True)
+class _AutomationsCompatState:
+    """Tracks whether reading Home Assistant automation internals has degraded."""
+
+    degraded: bool = False
+
+
+_compat_state = _AutomationsCompatState()
+
+
 @functools.lru_cache(maxsize=8)
 def _warn_automations_changed(error: str) -> None:
     """Log once per error that Home Assistant's automations changed under Scenic-ZHA."""
+    _compat_state.degraded = True
     _LOGGER.warning(
         "Can't read Home Assistant's automations (%s): routines show without their scenes "
         "and helpers until Scenic-ZHA is updated",
         error,
     )
+
+
+def automations_compat_degraded() -> bool:
+    """Return whether automation/script raw_config introspection has degraded."""
+    return _compat_state.degraded
+
+
+def reset_automations_compat() -> None:
+    """Reset automation introspection degradation state and warning cache (for tests)."""
+    _compat_state.degraded = False
+    _warn_automations_changed.cache_clear()
 
 
 def _automation_configs(hass: HomeAssistant) -> Iterator[tuple[Entity, Any, Mapping[str, Any]]]:
