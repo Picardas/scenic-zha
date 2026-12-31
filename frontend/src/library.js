@@ -44,8 +44,8 @@ function defaultSceneOrder(all) {
   return { order: [...front, ...rest] };
 }
 
-function sceneOrder(all, saved, fallback) {
-  const s = saved || fallback || defaultSceneOrder(all);
+function sceneOrder(all, saved) {
+  const s = saved || defaultSceneOrder(all);
   const savedOrder = Array.isArray(s.order) ? s.order : [];
   const unseen = all.filter((id) => !savedOrder.includes(id));
   const order = [...savedOrder.filter((id) => all.includes(id)), ...unseen];
@@ -66,8 +66,6 @@ function stripSizes(width) {
     rh: Math.round(Math.max(116, Math.min(138, cw * 1.14))),
   };
 }
-
-// Desktop-only scroll arrows in horizontal strip headers.
 
 // ---- Scene editor --------------------------------------------------------
 

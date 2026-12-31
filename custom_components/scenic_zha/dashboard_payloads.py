@@ -133,12 +133,11 @@ def kelvin_to_mired(kelvin: int, preserve_mireds: int | None = None) -> int:
 
 
 def serialize_color_temperature(mirek: int, brightness: float) -> dict[str, int] | None:
-    """Serialize a stored mirek and brightness into `{kelvin, mirek, brightness}`."""
+    """Serialize a stored mirek and brightness into `{kelvin, brightness}`."""
     if mirek <= 0:
         return None
     return {
         "kelvin": color_util.color_temperature_mired_to_kelvin(mirek),
-        "mirek": mirek,
         "brightness": clamp_brightness(brightness),
     }
 
@@ -485,20 +484,6 @@ def subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str,
         if (cleaned := sanitize_scene_layout(layout, valid_keys)) is not None:
             layouts[zone_id] = cleaned
 
-    smart_slots: dict[str, dict[str, dict[str, Any]]] = {}
-    for zone_id, scenes in zone_scenes.items():
-        zone_slots = {
-            scene["key"]: {
-                "slot_key": scene["slot_key"],
-                "slot_label": scene["slot_label"],
-                "rgb_colors": scene["rgb_colors"],
-            }
-            for scene in scenes
-            if scene["kind"] == SceneKind.SMART.value
-        }
-        if zone_slots:
-            smart_slots[zone_id] = zone_slots
-
     stored_order = [
         zone_id for zone_id in manager.dashboard_state.room_order if zone_id in zone_scenes
     ]
@@ -561,7 +546,6 @@ def subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str,
         "config_revision": manager.config_revision,
         "layouts": layouts,
         "room_order": room_order,
-        "smart_slots": smart_slots,
         "zone_scenes": zone_scenes,
         "lamp_scenes": _lamp_scenes_payload(manager),
         "lamp_effects": _lamp_effects_payload(manager),

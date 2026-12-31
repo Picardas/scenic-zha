@@ -3,7 +3,7 @@ import { EDIT_ROW_CSS, makeEditRow, watchRoomEntities } from "./room.js";
 import { closeAllSheets } from "./sheet.js";
 import { openPickers, openRoutineSheets, openSheets, shared } from "./state.js";
 import { ScenicZhaCard, areaCounts, changeShared, defaultRoomOrder, findZone, lastSetup, loadSetup, retryLoad, setRoomsHass, unwatchShared, watchShared, zoneDisplay, zoneHead } from "./store.js";
-import { BADGE_BASE_CSS, FOCUS_CSS, HEAD_PEN_CSS, TACTILE_CSS, keepFocus, makeEditPenButton, navigateHa, scrollingAncestor, sortable } from "./ui.js";
+import { BADGE_BASE_CSS, FOCUS_CSS, HEAD_PEN_CSS, TACTILE_CSS, applyEntityOrder, keepFocus, makeEditPenButton, navigateHa, scrollingAncestor, sortable } from "./ui.js";
 
 class ScenicZhaApp extends ScenicZhaCard {
   _render() {
@@ -186,15 +186,7 @@ class ScenicZhaApp extends ScenicZhaCard {
         ["Open Scenic-ZHA integration", "/config/integrations/integration/scenic_zha"],
       ],
     );
-    const rooms = defaultRoomOrder(zones);
-    const order = shared.data?.room_order;
-    if (Array.isArray(order) && order.length) {
-      const at = (z) => {
-        const i = order.indexOf(String(z.zone_id));
-        return i < 0 ? order.length : i;
-      };
-      rooms.sort((a, b) => at(a) - at(b));
-    }
+    const rooms = applyEntityOrder(defaultRoomOrder(zones), shared.data?.room_order, (z) => String(z.zone_id));
     const houses = zones.filter((z) => z.umbrella);
     const ordered = [...houses, ...rooms];
     if (this._cur && !ordered.some((z) => String(z.zone_id) === this._cur.id)) this._cur = null;

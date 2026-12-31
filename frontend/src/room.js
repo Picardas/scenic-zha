@@ -314,7 +314,6 @@ class ScenicZhaRoom extends ScenicZhaCard {
       roomLight: zone.light_entity_id,
       memberEntities: lamps.map((l) => l.entity_id).filter(Boolean),
       dynamicSwitch: zone.dynamic_switch_entity_id || null,
-      target: { kind: "room" },
       admin: Boolean(this._hass?.user?.is_admin),
     });
     strip.restoreScroll(this._scroll, `R:${zid}`);
@@ -367,7 +366,6 @@ class ScenicZhaRoom extends ScenicZhaCard {
           entity: l.entity_id,
           ...(l.name ? { name: l.name } : {}),
           has_signify: Boolean(l.signify),
-          hue_effects: Boolean(l.hue_effects),
           member_meta: { [l.entity_id]: { signify: Boolean(l.signify), dimmable: l.kind !== "on_off" } },
         }));
       }
@@ -565,7 +563,7 @@ class ScenicZhaRoom extends ScenicZhaCard {
         label = item.name;
       } else {
         const full = item && shared.data?.zone_scenes?.[item.zone_id]?.find((s) => s.key === item.key);
-        const wash = full ? sceneLook(sceneColours(full, String(item.zone_id)), { raw: full.kind === "effect" })["--wash"] : "none";
+        const wash = full ? sceneLook(sceneColours(full), { raw: full.kind === "effect" })["--wash"] : "none";
         swatch.style.background = `${wash}, var(--card-background-color)`;
         const swImgUrl = full ? sceneImageUrl(full) : null;
         if (swImgUrl) {

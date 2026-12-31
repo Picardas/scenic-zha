@@ -1,4 +1,5 @@
 import { PENDING_MS, haIcon, mk } from "./constants.js";
+import { isStateUnavailable } from "./offline.js";
 import { openRoutineSheets, shared } from "./state.js";
 import { ScenicZhaCard, catchToast, notifySharedCards, unwatchShared, watchShared } from "./store.js";
 import { HA_SW_CSS, ICON_BADGE_CSS, RUN_BTN_CSS, TACTILE_CSS, applyEntityOrder, makeHaSwitch, openHaEditor, statesChanged } from "./ui.js";
@@ -156,7 +157,6 @@ function _resolveSummaryBool(spec, states) {
 }
 
 function _resolveSummarySunsetOffset(spec, states) {
-  if (typeof spec === "number") return spec;
   if (spec?.helper) {
     const num = parseNumState(states[spec.helper]);
     if (num != null) return -Math.max(0, num) * 60;
@@ -298,7 +298,7 @@ function roomAutomationsFor(zoneId) {
 const routinePending = new Map();
 
 function routineOn(entityId, state) {
-  if (!state || state.state === "unavailable" || state.state === "unknown") return false;
+  if (isStateUnavailable(state)) return false;
   const actual = state.state === "on";
   const pending = routinePending.get(entityId);
   if (!pending) return actual;
@@ -310,7 +310,7 @@ function routineOn(entityId, state) {
 
 function toggleRoutine(hass, entityId, next = null) {
   const state = hass?.states?.[entityId];
-  if (!state || state.state === "unavailable" || state.state === "unknown") return false;
+  if (isStateUnavailable(state)) return false;
   const on = routineOn(entityId, state);
   const want = typeof next === "boolean" ? next : !on;
   const entry = { value: want, timer: null };
@@ -330,11 +330,7 @@ function toggleRoutine(hass, entityId, next = null) {
 
 function runRoutine(hass, entityId) {
   if (!hass || !entityId) return;
-  const isScript = entityDomain(entityId) === "script";
-  const call = isScript
-    ? hass.callService("script", "turn_on", {}, { entity_id: entityId })
-    : hass.callService("automation", "trigger", {}, { entity_id: entityId });
-  catchToast(call);
+  catchToast(hass.callService("script", "turn_on", {}, { entity_id: entityId }));
 }
 
 function makeRoutineControl({ id, isScript, getHass, title = isScript ? "Run" : undefined }) {
@@ -654,7 +650,7 @@ class ScenicZhaRoutine extends ScenicZhaCard {
       const input = makeHaSwitch("ctrl-toggle");
       input.addEventListener("change", () => {
         if (!this._hass) return;
-        send(input.checked, () => this._hass.callService(entityDomain(ctrlId), input.checked ? "turn_on" : "turn_off", {}, { entity_id: ctrlId }));
+        send(input.checked, () => this._hass.callService(domain, input.checked ? "turn_on" : "turn_off", {}, { entity_id: ctrlId }));
       });
       node.input = input;
       node.widget.appendChild(input);

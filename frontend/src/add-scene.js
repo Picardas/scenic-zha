@@ -47,7 +47,7 @@ function smartCardSlotStops(scene, sceneByKey) {
   for (const slot of sampled) {
     const target = lookup(slot.scene_key);
     if (!target) continue;
-    const rawColours = sceneColours(target, null);
+    const rawColours = sceneColours(target);
     const colours = Array.isArray(rawColours)
       ? rawColours.map(cleanRgb).filter(Boolean)
       : [];
@@ -354,7 +354,7 @@ function addSceneSheet(hass, room, initialState = {}) {
       })));
     }
     row.querySelector(".lbl").textContent = scene.name || scene.key;
-    for (const [name, value] of Object.entries(sceneLook(sceneColours(scene, zid), { raw: scene.kind === "effect", bri: sceneBri(scene) }))) {
+    for (const [name, value] of Object.entries(sceneLook(sceneColours(scene), { raw: scene.kind === "effect", bri: sceneBri(scene) }))) {
       row.style.setProperty(name, value);
     }
     row.addEventListener("click", () => {
@@ -394,7 +394,7 @@ function addSceneSheet(hass, room, initialState = {}) {
     searchBtn.setAttribute("aria-pressed", String(!qWrap.hidden));
     const available = scenes ? groupLibraryScenes(scenes, initial).filter((s) => s.kind !== "effect") : [];
     const sceneByKey = scenes ? buildSceneByKey() : null;
-    const subItems = subCategoriesForSplit(chip, available, paletteCategories, effectCategories);
+    const subItems = subCategoriesForSplit(chip, available, paletteCategories);
     if (subChip !== "all" && !subItems.some(([k]) => k === subChip)) subChip = "all";
     galSubChips.hidden = chip !== "dynamic" || subItems.length <= 1;
     galSubChips.replaceChildren(...subItems.map(([key, label]) =>
@@ -410,7 +410,7 @@ function addSceneSheet(hass, room, initialState = {}) {
       const found = available.filter((s) =>
         (chip === "all" || librarySceneSplit(s) === chip)
         && matchesSubCategory(s, chip, subChip)
-        && matchesLibrarySearch(s, q, effectCategories));
+        && matchesLibrarySearch(s, q));
       if (!scenes) {
         galContent.replaceChildren();
         return;
@@ -572,9 +572,8 @@ function addSceneSheet(hass, room, initialState = {}) {
       cardCache.clear();
       paletteCategories = Array.isArray(res?.palette_categories) ? res.palette_categories : [];
       effectCategories = Array.isArray(res?.effect_categories) ? res.effect_categories : [];
-      if (view === "hub") renderHub();
-      else if (view === "gallery") renderGallery();
-      else renderEffects();
+      if (view === "gallery") renderGallery();
+      else if (view === "effects") renderEffects();
     }, (err) => {
       if (!closed) toast(errorText(err));
     });

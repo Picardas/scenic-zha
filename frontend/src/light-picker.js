@@ -437,7 +437,7 @@ class LightPickerSheet {
       return shownColour(kelvinToRgb(attrs.color_temp_kelvin));
     }
     const own = lampScene(this.entityId);
-    if (own) return barColourState(own, this.zid, entityState, []).rgb;
+    if (own) return barColourState(own, entityState, []).rgb;
     return AMBER;
   }
 
@@ -665,10 +665,6 @@ class LightPickerSheet {
       ? this._fxDraft.speed
       : range.def;
     return { base, speed, white: useWhite, kelvin, xy, rgb, fromLibrary: Boolean(preset) };
-  }
-
-  _isPresetActive(preset, draft) {
-    return isEffectPresetActive(preset, draft, { hasColor: Boolean(this._caps?.hasColor), base: draft?.base });
   }
 
   _buildDom() {
@@ -1183,7 +1179,7 @@ class LightPickerSheet {
             this._sync();
             this._sendEffect(this._fxDraft);
           },
-          { pressed: this._isPresetActive(p, draft) },
+          { pressed: isEffectPresetActive(p, draft, { hasColor: Boolean(this._caps?.hasColor), base: draft?.base }) },
         );
         btn.disabled = unavailable;
         return btn;

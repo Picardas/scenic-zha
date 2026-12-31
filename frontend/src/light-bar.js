@@ -600,7 +600,7 @@ class ScenicZhaLightBar extends ScenicZhaCard {
     const scene = this._config.plug || unavailable ? null : this._activeScene();
     const { rgb: rawRgb, gradient: rawGradient } = this._config.plug
       ? { rgb: AMBER, gradient: [] }
-      : barColourState(scene, this._config.zone_id, actualOn ? entityState : null, onMembers);
+      : barColourState(scene, actualOn ? entityState : null, onMembers);
     const rgb = cleanRgb(rawRgb) || AMBER;
     const gradient = Array.isArray(rawGradient) ? rawGradient.map(cleanRgb).filter(Boolean) : [];
     card.style.setProperty("--light-rgb", rgb.join(", "));
@@ -646,7 +646,7 @@ class ScenicZhaLightBar extends ScenicZhaCard {
   _paintTint(s) {
     const { card } = this._el;
     if (s.shownOn) {
-      const colours = s.scene && sceneColours(s.scene, this._config.zone_id);
+      const colours = s.scene && sceneColours(s.scene);
       const look = colours?.length
         ? sceneLook(colours, { raw: s.scene.kind === "effect" })
         : sceneLook([s.rgb], { raw: true });
@@ -901,7 +901,7 @@ class ScenicZhaLightTile extends ScenicZhaLightBar {
 }
 
 
-function roomTileSubtitle(s, { house = false, dimmable = true } = {}) {
+function roomTileSubtitle(s, { house = false } = {}) {
   if (s?.unavailable) return s.unresponsive ? "Not responding" : "Unavailable";
   const offlineNote = s?.useGroupCounts && s.offlineCount > 0 ? `${s.offlineCount} offline` : null;
   if (!s?.shownOn) {
@@ -912,7 +912,7 @@ function roomTileSubtitle(s, { house = false, dimmable = true } = {}) {
   const prefix = house && s.useGroupCounts && !s.scene
     ? (s.onCount > 0 && s.availCount > 0 ? `${s.onCount} of ${s.availCount} on` : "On")
     : (s.scene?.name || null);
-  const main = [prefix, level ? `${level}%` : (!dimmable && !prefix ? "On" : null)].filter(Boolean).join(" · ") || "On";
+  const main = [prefix, level ? `${level}%` : null].filter(Boolean).join(" · ") || "On";
   return [main, offlineNote].filter(Boolean).join(" · ");
 }
 
@@ -1020,10 +1020,7 @@ class ScenicZhaRoomTile extends ScenicZhaLightBar {
     light.setAttribute("aria-label", `Toggle ${label}`);
     this._paintSlider(s);
     card.classList.toggle("plain", slider.hidden);
-    sub.textContent = roomTileSubtitle(s, {
-      house: Boolean(this._config.umbrella),
-      dimmable: !slider.hidden,
-    });
+    sub.textContent = roomTileSubtitle(s, { house: Boolean(this._config.umbrella) });
     this._paintTint(s);
   }
 }

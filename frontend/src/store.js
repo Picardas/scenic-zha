@@ -1,6 +1,6 @@
 import { CARD_RETRY_S, CARD_TRIES, DOMAIN, SHARED_RETRY_S, SHARED_TRIES } from "./constants.js";
 import { preloadSceneImages } from "./images.js";
-import { reconcileUnresponsive } from "./offline.js";
+import { isStateUnavailable, reconcileUnresponsive } from "./offline.js";
 import { lightBars, pickedTiles, shared } from "./state.js";
 import { statesChanged } from "./ui.js";
 
@@ -277,7 +277,7 @@ function activeZoneScene(hass, zoneId, selectEntityId, fallbackScenes = null) {
   if (picked) return scenes.find((s) => s.key === picked.scene?.key) || picked.scene || null;
   if (!selectEntityId) return null;
   const selectEntity = hass?.states?.[selectEntityId] || null;
-  if (!selectEntity || selectEntity.state === "unknown" || selectEntity.state === "unavailable") return null;
+  if (isStateUnavailable(selectEntity)) return null;
   return scenes.find((s) => s.name === selectEntity.state || s.key === selectEntity.state) || null;
 }
 
@@ -287,16 +287,26 @@ function lampScene(entityId) {
   return own ? shared.data?.zone_scenes?.[own.zone_id]?.find((s) => s.key === own.key) || null : null;
 }
 
-// A light (or, with `plug: true`, a plug) in the Lights and Accessories rows.
-// It fills from the bottom to its brightness. The central circular bubble
-// switches it, tapping the card opens the Light Picker (or Home Assistant's
-// entity dialog for plugs), and dragging a light up or down sets brightness.
-
+function listenOnlineWake(onTrigger) {
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    if (typeof window !== "undefined") window.removeEventListener?.("online", onWake);
+    if (typeof document !== "undefined") document.removeEventListener?.("visibilitychange", onWake);
+  };
+  const onWake = (ev) => {
+    if (ev?.type === "visibilitychange" && typeof document !== "undefined" && document.visibilityState !== "visible") return;
+    stop();
+    onTrigger();
+  };
+  if (typeof window !== "undefined") window.addEventListener?.("online", onWake);
+  if (typeof document !== "undefined") document.addEventListener?.("visibilitychange", onWake);
+  return stop;
+}
 
 function clearSharedWake() {
-  if (!shared.onWake) return;
-  if (typeof window !== "undefined") window.removeEventListener?.("online", shared.onWake);
-  if (typeof document !== "undefined") document.removeEventListener?.("visibilitychange", shared.onWake);
+  shared.onWake?.();
   shared.onWake = null;
 }
 
@@ -371,16 +381,12 @@ function subscribeShared(connection, tries = 0) {
         shared.retry = setTimeout(() => subscribeShared(connection, tries + 1), SHARED_RETRY_S * 1000);
         return;
       }
-      const wake = (ev) => {
-        if (ev?.type === "visibilitychange" && typeof document !== "undefined" && document.visibilityState !== "visible") return;
-        clearSharedWake();
+      shared.onWake = listenOnlineWake(() => {
+        shared.onWake = null;
         if (current() && shared.cards.size && shared.connection === connection) {
           subscribeShared(connection, 0);
         }
-      };
-      shared.onWake = wake;
-      if (typeof window !== "undefined") window.addEventListener?.("online", wake);
-      if (typeof document !== "undefined") document.addEventListener?.("visibilitychange", wake);
+      });
     },
   );
 }
@@ -461,8 +467,7 @@ function catchToast(promise, onErr) {
 function setScenes(hass, zoneId, scenes) {
   changeShared(hass, { type: "set_scenes", zone_id: zoneId, scenes }, (data) => {
     data.layouts = data.layouts || {};
-    if (scenes) data.layouts[zoneId] = scenes;
-    else delete data.layouts[zoneId];
+    data.layouts[zoneId] = scenes;
   });
 }
 
@@ -475,4 +480,4 @@ function setRoomsHass(hass) {
   roomsHass = hass;
 }
 
-export { ScenicZhaCard, ScenicZhaStrategy, activeZoneScene, areaCounts, catchToast, changeShared, checkRooms, defaultRoomOrder, dropShared, errorText, findZone, lampScene, lastSetup, loadSetup, mergeZonePlugs, notifySharedCards, refreshBars, retryLoad, roomSceneKeys, setRoomsHass, setScenes, subscribeShared, toast, unwatchShared, waitForZoneScene, watchShared, zoneDisplay, zoneHead };
+export { ScenicZhaCard, ScenicZhaStrategy, activeZoneScene, areaCounts, catchToast, changeShared, checkRooms, defaultRoomOrder, dropShared, errorText, findZone, lampScene, lastSetup, listenOnlineWake, loadSetup, mergeZonePlugs, notifySharedCards, refreshBars, retryLoad, roomSceneKeys, setRoomsHass, setScenes, subscribeShared, toast, unwatchShared, waitForZoneScene, watchShared, zoneDisplay, zoneHead };

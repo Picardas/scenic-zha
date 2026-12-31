@@ -802,7 +802,7 @@ test("SceneEditor handles CT-only rooms, Nightlight dual-mode, built-in effect p
     const nightlight = {
       key: "nightlight", source: "builtin", kind: "standard", name: "Nightlight",
       rgb_colors: [[255, 161, 40]], xy_colors: [[0.561, 0.4042]], brightness: [10],
-      color_temperature: { kelvin: 2000, mirek: 500, brightness: 10 },
+      color_temperature: { kelvin: 2000, brightness: 10 },
     };
     const nlEdit = new T.SceneEditor({}, { zone_id: "nl" }, nightlight, null, null, { mode: "edit" });
     Object.assign(nlEdit, { hasColor: true, hasCt: true, ctMin: 1000, ctMax: 20000 });
@@ -1393,7 +1393,7 @@ test("LightPickerSheet CT-only presets, _exitEffectIfActive cancellation, and _e
   picker._caps = T.lampCapabilities(picker.lamp, mockHass.states["light.ct"], picker.zone);
 
   const presetDefault = { key: "candle", base: "candle", preset: 1, xy_colors: [[0.49, 0.41]] };
-  const presetWarm = { key: "candle:3", base: "candle", preset: 3, color_temperature: { kelvin: 2000, mirek: 500, brightness: 26 } };
+  const presetWarm = { key: "candle:3", base: "candle", preset: 3, color_temperature: { kelvin: 2000, brightness: 26 } };
   const dDefault = picker._draftFromPreset("candle", presetDefault);
   const dWarm = picker._draftFromPreset("candle", presetWarm);
   equal([dDefault.white, dDefault.kelvin, dDefault.xy, dDefault.rgb, dDefault.fromLibrary], [false, null, null, null, true], "CT-only Default");
@@ -1462,7 +1462,7 @@ test("mergeZonePlugs dedupes standalone labelled plugs without affecting zoneHea
 test("indexLibraryEffects dedupes/sorts and filterEffectPresets filters CT-only sparkle", () => {
   const lib = [
     { key: "custom_fx", kind: "effect", source: "custom", base: "candle", preset: 1 },
-    { key: "candle:3", kind: "effect", base: "candle", preset: 3, chip_name: "Warm White", color_temperature: { kelvin: 2000, mirek: 500 } },
+    { key: "candle:3", kind: "effect", base: "candle", preset: 3, chip_name: "Warm White", color_temperature: { kelvin: 2000 } },
     { key: "candle", kind: "effect", base: "candle", preset: 1, chip_name: "Default", xy_colors: [[0.49, 0.41]] },
     { key: "candle:1_dup", kind: "effect", base: "candle", preset: 1, chip_name: "Dup" },
     { key: "candle:2", kind: "effect", base: "candle", preset: 2, chip_name: "Orange", xy_colors: [[0.58, 0.39]] },
