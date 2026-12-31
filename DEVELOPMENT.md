@@ -63,7 +63,10 @@ custom_components/scenic_zha/
   dispatcher.py       SceneDispatcher and pure dispatch/brightness helpers; zero imports from manager
   lamp_scenes.py      LampSceneController: Own Scenes, targeted unicast starts, single-lamp effects
   scene_editor.py     SceneEditor: custom CRUD, built-in overrides, zone scene offerings/resets
-  manager.py          runtime orchestration, storage, zone records, lifecycle; never imports .dashboard*
+  storage.py          ScenicStore: .storage/scenic_zha persistence, serialization, zone records
+  catalog.py          SceneCatalog: scene kind/key/name resolution, override lookups, ordering
+  activation.py       ActivationCoordinator: zone locks, dispatch hooks, mirroring, tracker sync
+  manager.py          lifecycle/wiring facade over storage, catalog, activation; never imports .dashboard*
   config_flow.py      setup and Configure options flow
   scene.py            scene entity per offered smart/standard/saved scene, effect preset, and palette
   select.py           per-zone select entity with blueprint/state metadata attributes
@@ -94,7 +97,8 @@ only `.models`; `zha_compat.py` isolates private ZHA `Light` accesses with zero 
 `.dashboard*`; `library.py` holds pure built-in overlay helpers (`apply_*_settings`, `builtin_settings_map`,
 `builtin_override_map`, `effect_signature`, `strip_zone_non_name_override`, `drop_zone_attr_key`,
 `zone_stored_scene_ids`) and public `parse_*` loaders; `routine_summaries.py` sits below `routines.py`
-(importing `routines` only under `TYPE_CHECKING`); `dispatcher.py` has zero imports from `manager.py`;
+(importing `routines` only under `TYPE_CHECKING`); `dispatcher.py`, `storage.py`, and `catalog.py` have
+zero imports from `manager.py`; `activation.py` imports `manager` only under `TYPE_CHECKING`;
 `manager.py` never imports `.dashboard*`; `dashboard_payloads.py` -> `dashboard_ws.py` ->
 `dashboard_editor.py` -> `dashboard.py` form a strictly acyclic chain importing `manager` only under
 `TYPE_CHECKING`; `health.py` (`LampHealthTracker`) tracks runtime unresponsive lamps and ZDO/state recovery
