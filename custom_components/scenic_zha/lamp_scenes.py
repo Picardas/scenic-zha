@@ -149,7 +149,7 @@ class LampSceneController:
         """Return the schedule's current slot scene key on `zone`, or None if unresolvable."""
         try:
             return self._manager.smart_runner.current_window(zone, smart_key).current_slot.scene_key
-        except KeyError, ValueError:
+        except KeyError:
             return None
 
     @callback

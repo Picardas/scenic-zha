@@ -279,14 +279,6 @@ def _parse_one_custom_effect(item: object) -> EffectScene | None:
     """Parse one stored custom Hue effect entry, returning None if malformed."""
     if not isinstance(item, dict):
         return None
-    key = item.get("key")
-    if (
-        not isinstance(key, str)
-        or key in SMART_SCENES
-        or key in STANDARD_SCENES
-        or key in BUILTIN_EFFECT_SCENES
-    ):
-        return None
     try:
         return EffectScene.from_dict(item)
     except KeyError, TypeError, ValueError:
@@ -323,9 +315,6 @@ def _parse_one_custom_smart_scene(item: object) -> SmartSceneSchedule | None:
         not isinstance(key, str)
         or not key.startswith("smart:")
         or len(key) <= len("smart:")
-        or key in SMART_SCENES
-        or key in STANDARD_SCENES
-        or key in BUILTIN_EFFECT_SCENES
         or not isinstance(raw_slots, list | tuple)
         or not all(isinstance(slot, dict) and valid_raw_slot_ints(slot) for slot in raw_slots)
         or isinstance(raw_transition, bool)
@@ -497,9 +486,7 @@ def partition_zone_scenes(
         pruned = {
             skey: settings
             for skey, settings in settings_map.items()
-            if skey in offered
-            and (found := builtin_settings_map(zone, skey, palettes)) is not None
-            and found[0] == attr
+            if skey in offered and _builtin_scene_attr(skey, palettes) == attr
         }
         setattr(zone, settings_attr, pruned)
 

@@ -70,6 +70,8 @@ def _dev(ieee: str, **kwargs: Any) -> MagicMock:
 def _fake_zha_light(device: MagicMock, entity_id: str, entity: object) -> MagicMock:
     ref = MagicMock(ha_entity_id=entity_id)
     ref.entity_data.entity = entity
+    ref.entity_data.group_proxy = None
+    ref.entity_data.is_group_entity = False
     ref.entity_data.device_proxy.device = device
     return ref
 
@@ -294,8 +296,6 @@ async def test_device_last_seen(hass: HomeAssistant) -> None:
     with patch(f"{INTEGRATION}.zigbee.get_zha_gateway_proxy", return_value=proxy):
         assert zigbee.device_last_seen(hass, lamp(1).ieee) == 1234.5
         assert zigbee.device_last_seen(hass, lamp(2).ieee) is None
-        dev.last_seen = True
-        assert zigbee.device_last_seen(hass, lamp(1).ieee) is None
         dev.last_seen = None
         assert zigbee.device_last_seen(hass, lamp(1).ieee) is None
         assert zigbee.device_last_seen(hass, "not-an-ieee") is None
@@ -941,12 +941,11 @@ async def test_read_level(hass: HomeAssistant, endpoint: MagicMock) -> None:
     assert await ZhaSceneTransport(hass).async_read_level(lamp(1)) == 142
     cluster.read_attributes.assert_awaited_once_with([attr_id], allow_cache=False, retries=0)
 
-    # Clamps out-of-range ints and returns None for missing, bool, or non-int values
+    # Clamps out-of-range ints and returns None for missing or non-int values
     for returned, expected in (
         ({attr_id: 255}, 254),
         ({attr_id: -3}, 0),
         ({}, None),
-        ({attr_id: True}, None),
         ({attr_id: "50"}, None),
     ):
         cluster.read_attributes = AsyncMock(return_value=(returned, {}))

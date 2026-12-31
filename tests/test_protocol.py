@@ -150,9 +150,7 @@ def test_dynamic_palette_payload_matches_bridge(
         (
             0x2A,
             CMD_ADD_HUE_SCENE,
-            gradient_scene_payload(
-                0, 0x80, GradientSceneContent.from_gradient(GRADIENT_3, "segmented_palette", 40), 4
-            ),
+            gradient_scene_payload(0, 0x80, GradientSceneContent.from_gradient(GRADIENT_3, 40), 4),
             MANUFACTURER_SIGNIFY,
             False,
             "050b102a02",
@@ -306,40 +304,12 @@ def test_nearest_planckian_mireds(
     assert nearest_planckian_mireds(xy, min_mireds, max_mireds) == expected
 
 
-@pytest.mark.parametrize(
-    ("brightness", "mode", "points", "expected"),
-    [
-        (
-            60,
-            "interpolated_palette",
-            GRADIENT_5,
-            "a8f71e5301019904001350000000100d5c5ac4d6446312ccc97d88065c2800",
-        ),
-        (
-            40,
-            "segmented_palette",
-            GRADIENT_3,
-            "a8f71e5301016604000d30060000e2ba7a71b54cb5583d1800",
-        ),
-        (
-            33,
-            "interpolated_palette_mirrored",
-            GRADIENT_5[:4],
-            "a8f71e5301015404001040040000100d5c5ac4d6446312ccc97d2000",
-        ),
-        (
-            77,
-            "random_pixelated",
-            GRADIENT_3[:2],
-            "a8f71e530101c404000a20020000e2ba7a71b54c1000",
-        ),
-    ],
-)
-def test_gradient_scene_payload_matches_bridge(
-    brightness: float, mode: str, points: list[tuple[float, float]], expected: str
-) -> None:
-    content = GradientSceneContent.from_gradient(points, mode, brightness)
-    assert gradient_scene_payload(0xF7A8, 0x1E, content, 4).hex() == expected
+def test_gradient_scene_payload_matches_bridge() -> None:
+    content = GradientSceneContent.from_gradient(GRADIENT_5, 60)
+    assert (
+        gradient_scene_payload(0xF7A8, 0x1E, content, 4).hex()
+        == "a8f71e5301019904001350000000100d5c5ac4d6446312ccc97d88065c2800"
+    )
 
 
 @pytest.mark.parametrize(

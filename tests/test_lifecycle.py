@@ -2,7 +2,6 @@
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import json
 from typing import Literal
@@ -10,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.const import STATE_UNKNOWN
-from homeassistant.core import Context, HomeAssistant
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 import pytest
 from pytest_homeassistant.common import (
@@ -20,6 +19,7 @@ from pytest_homeassistant.common import (
 
 from custom_components.scenic_zha.builtin import HUE_EFFECTS
 from custom_components.scenic_zha.const import DOMAIN, SIGNAL_ZONE_ACTIVATED
+from custom_components.scenic_zha.dispatcher import gather_per_lamp
 from custom_components.scenic_zha.engine import TransportError
 from custom_components.scenic_zha.manager import (
     SAVE_DELAY,
@@ -30,7 +30,6 @@ from custom_components.scenic_zha.manager import (
 from custom_components.scenic_zha.models import (
     CapturedScene,
     EffectScene,
-    PaletteColor,
     PaletteSource,
     SceneKind,
     ZoneConfig,
@@ -251,55 +250,14 @@ async def test_reload_during_a_start_leaves_no_manager_running(
     assert new._smart_scenes.is_scheduled(ZONE_ID) is drained
 
 
-async def test_cancelled_error_propagates_from_start_effect_and_preview(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-) -> None:
-    """CancelledError from per-lamp gather calls propagates instead of counting as success."""
-    manager = loaded.runtime_data
-    zone = manager.zones[ZONE_ID]
-    lamps = manager.zone_lamps(zone)
+async def test_gather_per_lamp_propagates_cancelled_error() -> None:
+    """CancelledError from per-lamp gather calls propagates instead of counting as failure."""
 
-    async def _cancel(*_args: object, **_kwargs: object) -> None:
+    async def _cancel() -> None:
         raise asyncio.CancelledError
 
-    with (
-        patch.object(manager._dispatcher, "async_turn_on", side_effect=_cancel),
-        pytest.raises(asyncio.CancelledError),
-    ):
-        await manager._dispatcher.async_start_palette(
-            zone,
-            lamps,
-            palette("custom:cancel"),
-            speed=None,
-            brightness=None,
-            transition=None,
-            dynamic=False,
-            context=Context(),
-        )
-
-    effect = EffectScene(key="candle", base="candle", name="Candle", source=PaletteSource.BUILTIN)
-    non_effect_lamp = replace(lamps[0], hue_effects=False)
-    with (
-        patch.object(manager._dispatcher, "_async_turn_on_effect_fallback", side_effect=_cancel),
-        pytest.raises(asyncio.CancelledError),
-    ):
-        await manager._dispatcher.async_start_effect(
-            zone,
-            [non_effect_lamp],
-            effect,
-            speed=None,
-            brightness=None,
-            transition=None,
-            color_preset=None,
-            context=Context(),
-        )
-
-    with (
-        patch.object(manager._dispatcher, "async_turn_on", side_effect=_cancel),
-        pytest.raises(asyncio.CancelledError),
-    ):
-        await manager.async_preview_palette(ZONE_ID, [PaletteColor(x=0.3, y=0.3, brightness=80)])
+    with pytest.raises(asyncio.CancelledError):
+        await gather_per_lamp([lamp(1)], [_cancel()], "failed %s: %s")
 
 
 async def test_activate_lamps_handles_palette_deleted_mid_send(

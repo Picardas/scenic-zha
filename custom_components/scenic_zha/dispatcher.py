@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
 import logging
@@ -53,7 +53,6 @@ from .models import (
     StandardScene,
     ZoneConfig,
     ZoneStateRecord,
-    resolve_effect_speed,
 )
 from .preview import captured_content
 from .protocol import (
@@ -77,6 +76,26 @@ MIN_LIGHT_TURN_ON_BRIGHTNESS: Final = 2
 _MAX_CONCURRENT_TURN_ON: Final = 4
 # palettes with fewer than two colours recall statically instead of animating
 MIN_ANIMATED_COLORS: Final = 2
+
+
+async def gather_per_lamp(
+    lamps: Sequence[Lamp],
+    coros: Iterable[Awaitable[Any]],
+    error_message: str,
+) -> tuple[list[Lamp], list[Lamp]]:
+    """Run per-lamp awaits concurrently, re-raising BaseExceptions such as CancelledError."""
+    results = await asyncio.gather(*coros, return_exceptions=True)
+    ok: list[Lamp] = []
+    failed: list[Lamp] = []
+    for lamp, result in zip(lamps, results, strict=True):
+        if isinstance(result, BaseException) and not isinstance(result, Exception):
+            raise result
+        if isinstance(result, Exception):
+            _LOGGER.warning(error_message, lamp.entity_id, result)
+            failed.append(lamp)
+        else:
+            ok.append(lamp)
+    return ok, failed
 
 
 def ha_brightness(level: int) -> int:
@@ -313,10 +332,8 @@ def effect_payload_for_lamp(
 
 def scene_content(target: LampTarget, gradient: bool) -> PaletteContent:
     """Return what a dynamic lamp stores for its start state."""
-    if gradient and len(target.gradient.points) >= MIN_ANIMATED_COLORS:
-        return GradientSceneContent.from_gradient(
-            target.gradient.points, target.gradient.mode, target.brightness
-        )
+    if gradient and len(target.gradient) >= MIN_ANIMATED_COLORS:
+        return GradientSceneContent.from_gradient(target.gradient, target.brightness)
     return SceneContent.from_xy(target.xy, target.brightness)
 
 
@@ -336,7 +353,6 @@ class SceneDispatcher:
         resolve_palette: Callable[[ZoneConfig | None, Palette], Palette],
         resolve_standard: Callable[[ZoneConfig | None, StandardScene], tuple[StandardScene, bool]],
         record_health: Callable[[Iterable[str], Iterable[str]], None],
-        mark_unresponsive: Callable[[Iterable[str]], Any],
         schedule_save: Callable[[], None],
         notify_playback: Callable[[], None],
     ) -> None:
@@ -351,10 +367,27 @@ class SceneDispatcher:
         self._resolve_palette = resolve_palette
         self._resolve_standard = resolve_standard
         self._record_health = record_health
-        self._mark_unresponsive = mark_unresponsive
         self._schedule_save = schedule_save
         self._notify_playback = notify_playback
         self._turn_on_sem = asyncio.Semaphore(_MAX_CONCURRENT_TURN_ON)
+
+    async def _async_call_light(
+        self,
+        lamp: Lamp,
+        service: str,
+        data: dict[str, Any],
+        context: Context | None,
+        *,
+        settle_transition: float | None = None,
+        settle: bool = False,
+    ) -> None:
+        """Call a HA light service under the concurrency semaphore and optionally settle ZHA."""
+        async with self._turn_on_sem:
+            await self.hass.services.async_call(
+                LIGHT_DOMAIN, service, data, blocking=True, context=context
+            )
+            if settle:
+                self._transport.settle_transition(lamp, transition=settle_transition)
 
     async def async_stop_effect_lamps(self, zone_id: str, lamps: Sequence[Lamp]) -> None:
         """Stop any `0xFC03` Hue effects currently tracked for `lamps`."""
@@ -392,17 +425,20 @@ class SceneDispatcher:
                     gradient_lamps = await self._engine.async_gradient_lamps([lamp])
                     is_gradient = lamp.ieee in gradient_lamps
                     content = scene_content(target, is_gradient)
-                    ok = await self._engine.async_start_single_lamp(
+                    failed = await self._engine.async_start(
                         zone,
                         palette,
-                        lamp,
-                        content,
+                        [(lamp, content)],
+                        speed=0.0,
                         brightness=level,
                         transition=fade,
+                        dynamic=False,
+                        groupcast=False,
+                        evict=False,
                     )
-                    if not ok:
+                    if failed:
                         if is_gradient:
-                            target = replace(target, xy=target.gradient.points[0])
+                            target = replace(target, xy=target.gradient[0])
                         await self.async_turn_on(lamp, target, brightness, transition, context)
                 else:
                     await self.async_turn_on(lamp, target, brightness, transition, context)
@@ -412,15 +448,17 @@ class SceneDispatcher:
                     return
                 scene_id, contents = recall
                 _, static_content = contents[0]
-                await self._engine.async_recall_single_lamp(
+                if await self._engine.async_recall(
                     zone,
                     scene_id,
-                    lamp,
-                    static_content,
+                    [(lamp, static_content)],
                     partial(self.async_set_lamp, context=context),
                     brightness=level,
                     transition=fade,
-                )
+                    groupcast=False,
+                ):
+                    err = TransportError(f"could not set {lamp.entity_id}")
+                    raise send_failed(err) from err
         except TransportError as err:
             raise send_failed(err) from err
 
@@ -434,14 +472,9 @@ class SceneDispatcher:
     ) -> None:
         """Set a lamp that does not animate to its start state."""
         if lamp.kind is LampKind.ON_OFF:
-            async with self._turn_on_sem:
-                await self.hass.services.async_call(
-                    LIGHT_DOMAIN,
-                    SERVICE_TURN_ON,
-                    {ATTR_ENTITY_ID: lamp.entity_id},
-                    blocking=True,
-                    context=context,
-                )
+            await self._async_call_light(
+                lamp, SERVICE_TURN_ON, {ATTR_ENTITY_ID: lamp.entity_id}, context
+            )
             return
         white = lamp.kind in (LampKind.COLOR_TEMP, LampKind.PLAIN)
         if brightness is not None:
@@ -458,11 +491,9 @@ class SceneDispatcher:
             ATTR_TRANSITION: fade_s,
         }
         data.update(light_color_attrs(lamp, xy=target.xy, mireds=target.mirek or None))
-        async with self._turn_on_sem:
-            await self.hass.services.async_call(
-                LIGHT_DOMAIN, SERVICE_TURN_ON, data, blocking=True, context=context
-            )
-            self._transport.settle_transition(lamp, transition=fade_s)
+        await self._async_call_light(
+            lamp, SERVICE_TURN_ON, data, context, settle_transition=fade_s, settle=True
+        )
 
     async def async_recall_static(
         self,
@@ -596,10 +627,11 @@ class SceneDispatcher:
         for lamp in failed:
             if lamp.ieee in gradient_lamps:
                 target = targets[lamp.ieee]
-                targets[lamp.ieee] = replace(target, xy=target.gradient.points[0])
+                targets[lamp.ieee] = replace(target, xy=target.gradient[0])
         static = non_dynamic + failed
-        results = await asyncio.gather(
-            *(
+        turn_on_ok, turn_on_failed_lamps = await gather_per_lamp(
+            static,
+            (
                 self.async_turn_on(
                     lamp,
                     targets[lamp.ieee],
@@ -611,20 +643,11 @@ class SceneDispatcher:
                 )
                 for lamp in static
             ),
-            return_exceptions=True,
+            "Could not set %s to its start state: %s",
         )
-        turn_on_failed_set: set[str] = set()
-        turn_on_failed_ieees: list[str] = []
-        ok_ieees: list[str] = []
-        for lamp, result in zip(static, results, strict=True):
-            if isinstance(result, BaseException) and not isinstance(result, Exception):
-                raise result
-            if isinstance(result, Exception):
-                _LOGGER.warning("Could not set %s to its start state: %s", lamp.entity_id, result)
-                turn_on_failed_set.add(lamp.entity_id)
-                turn_on_failed_ieees.append(lamp.ieee)
-            else:
-                ok_ieees.append(lamp.ieee)
+        ok_ieees = [lamp.ieee for lamp in turn_on_ok]
+        turn_on_failed_set = {lamp.entity_id for lamp in turn_on_failed_lamps}
+        turn_on_failed_ieees = [lamp.ieee for lamp in turn_on_failed_lamps]
         if dynamic_error is None and (zone.group_id is None or not groupcast):
             ok_ieees.extend(lamp.ieee for lamp in dynamic_lamps if lamp not in failed)
         self._record_health((*dynamic_failed_ieees, *turn_on_failed_ieees), ok_ieees)
@@ -688,7 +711,7 @@ class SceneDispatcher:
         except TransportError as err:
             if (groupcast and zone.group_id is not None) or not allow_failure:
                 if zone.group_id is None or not groupcast:
-                    self._mark_unresponsive(lamp.ieee for lamp in dynamic_lamps)
+                    self._record_health((lamp.ieee for lamp in dynamic_lamps), ())
                 raise
             return [], gradient_lamps, err
         return failed, gradient_lamps, None
@@ -716,7 +739,9 @@ class SceneDispatcher:
         """
         base_effect = HUE_EFFECTS[effect.base]
         effective_speed = (
-            resolve_effect_speed(zone, effect, base_effect) if speed is None else speed
+            (base_effect.default_speed if effect.speed is None else effect.speed)
+            if speed is None
+            else speed
         )
         chip = (
             base_effect.chips[color_preset - 1]
@@ -747,25 +772,17 @@ class SceneDispatcher:
             allow_failure=bool(fallback_lamps),
         )
         failed_ieees = {lamp.ieee for lamp in failed}
-        results = await asyncio.gather(
-            *(
+        fallback_ok, fallback_failed = await gather_per_lamp(
+            fallback_lamps,
+            (
                 self._async_turn_on_effect_fallback(lamp, chip, level, transition, context)
                 for lamp in fallback_lamps
             ),
-            return_exceptions=True,
+            "Could not set %s for effect: %s",
         )
-        fallback_failed_entities: set[str] = set()
-        fallback_failed_ieees: set[str] = set()
-        fallback_ok_ieees: list[str] = []
-        for lamp, result in zip(fallback_lamps, results, strict=True):
-            if isinstance(result, BaseException) and not isinstance(result, Exception):
-                raise result
-            if isinstance(result, Exception):
-                _LOGGER.warning("Could not set %s for effect: %s", lamp.entity_id, result)
-                fallback_failed_entities.add(lamp.entity_id)
-                fallback_failed_ieees.add(lamp.ieee)
-            else:
-                fallback_ok_ieees.append(lamp.ieee)
+        fallback_ok_ieees = [lamp.ieee for lamp in fallback_ok]
+        fallback_failed_ieees = {lamp.ieee for lamp in fallback_failed}
+        fallback_failed_entities = {lamp.entity_id for lamp in fallback_failed}
         if zone.group_id is None or not effect_groupcast:
             fallback_ok_ieees.extend(
                 lamp.ieee for lamp in effect_lamps if lamp.ieee not in failed_ieees
@@ -840,7 +857,7 @@ class SceneDispatcher:
         except TransportError as err:
             if not allow_failure:
                 if zone.group_id is None or not groupcast:
-                    self._mark_unresponsive(lamp.ieee for lamp in effect_lamps)
+                    self._record_health((lamp.ieee for lamp in effect_lamps), ())
                 raise
             return list(effect_lamps), err
         failed_ieees = {lamp.ieee for lamp in failed}
@@ -861,7 +878,8 @@ class SceneDispatcher:
     ) -> None:
         """Set a lamp that does not run an effect natively to a static chip approximation."""
         data: dict[str, Any] = {ATTR_ENTITY_ID: lamp.entity_id}
-        if lamp.kind is not LampKind.ON_OFF:
+        is_dimmable = lamp.kind is not LampKind.ON_OFF
+        if is_dimmable:
             data[ATTR_BRIGHTNESS] = ha_brightness(level)
             data.update(
                 light_color_attrs(
@@ -872,12 +890,9 @@ class SceneDispatcher:
             )
             if transition is not None:
                 data[ATTR_TRANSITION] = transition
-        async with self._turn_on_sem:
-            await self.hass.services.async_call(
-                LIGHT_DOMAIN, SERVICE_TURN_ON, data, blocking=True, context=context
-            )
-            if lamp.kind is not LampKind.ON_OFF:
-                self._transport.settle_transition(lamp, transition=transition)
+        await self._async_call_light(
+            lamp, SERVICE_TURN_ON, data, context, settle_transition=transition, settle=is_dimmable
+        )
 
     async def async_set_lamp(
         self,
@@ -913,12 +928,14 @@ class SceneDispatcher:
                 )
             )
         try:
-            async with self._turn_on_sem:
-                await self.hass.services.async_call(
-                    LIGHT_DOMAIN, service, data, blocking=True, context=context
-                )
-                if fade_s is not None:
-                    self._transport.settle_transition(lamp, transition=fade_s)
+            await self._async_call_light(
+                lamp,
+                service,
+                data,
+                context,
+                settle_transition=fade_s,
+                settle=fade_s is not None,
+            )
         except HomeAssistantError as err:
             _LOGGER.warning("Could not set %s to the scene: %s", lamp.entity_id, err)
             return False

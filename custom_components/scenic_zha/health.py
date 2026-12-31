@@ -60,49 +60,23 @@ class LampHealthTracker:
         """Return sorted entity ids marked unresponsive while still available in HA."""
         if not self._unresponsive:
             return []
-        entities: set[str] = set()
-        for zone in self._zones.values():
-            try:
-                lamps = self._zone_lamps(zone)
-            except HomeAssistantError:
-                continue
-            for lamp in lamps:
-                if lamp.ieee not in self._unresponsive:
-                    continue
-                state = self._hass.states.get(lamp.entity_id)
-                if state is not None and state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
-                    continue
-                entities.add(lamp.entity_id)
-        return sorted(entities)
+        entity_to_ieee, _, _ = self._collect_entities()
+        return sorted(
+            entity_id
+            for entity_id in entity_to_ieee
+            if (state := self._hass.states.get(entity_id)) is None
+            or state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+        )
 
     @callback
     def mark(self, ieees: Iterable[str], *, notify: bool = True) -> bool:
         """Record lamp IEEEs as unresponsive and arm ZDO/state recovery listeners."""
-        before = set(self._unresponsive)
-        added = False
-        for ieee in ieees:
-            if ieee not in self._unresponsive:
-                self._unresponsive[ieee] = device_last_seen(self._hass, ieee)
-                added = True
-        if added:
-            self._sync_listeners()
-        changed = set(self._unresponsive) != before
-        if changed and notify:
-            self._on_change()
-        return changed
+        return self.record_dispatch(ieees, (), notify=notify)
 
     @callback
     def clear(self, ieees: Iterable[str], *, notify: bool = True) -> bool:
         """Clear unresponsive status for lamp IEEEs and refresh recovery listeners."""
-        changed = False
-        for ieee in ieees:
-            if self._unresponsive.pop(ieee, None) is not None:
-                changed = True
-        if changed:
-            self._sync_listeners()
-            if notify:
-                self._on_change()
-        return changed
+        return self.record_dispatch((), ieees, notify=notify)
 
     @callback
     def record_dispatch(
@@ -111,7 +85,7 @@ class LampHealthTracker:
         ok_ieees: Iterable[str] = (),
         *,
         notify: bool = True,
-    ) -> None:
+    ) -> bool:
         """Update unresponsive status from per-lamp dispatch outcomes with a single sync/notify."""
         before = set(self._unresponsive)
         mutated = False
@@ -124,8 +98,10 @@ class LampHealthTracker:
                 mutated = True
         if mutated:
             self._sync_listeners()
-        if set(self._unresponsive) != before and notify:
+        changed = set(self._unresponsive) != before
+        if changed and notify:
             self._on_change()
+        return changed
 
     @callback
     def refresh_listeners(self) -> None:

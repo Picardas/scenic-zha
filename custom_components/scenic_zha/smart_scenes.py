@@ -47,7 +47,7 @@ from .models import (
 )
 from .schedule import ScheduleWindow, current_and_next_slot
 from .tracker import zone_is_definitely_off
-from .zigbee import async_listen_device_announces, send_failed
+from .zigbee import async_listen_device_announces
 
 if TYPE_CHECKING:
     from .manager import ScenicZhaManager
@@ -66,6 +66,13 @@ CATCHUP_RETRY_DELAY: Final = 3.0
 SLOT_RETRY_DELAY: Final = 30.0
 # max cached local-day sunrise/sunset lookups
 _SOLAR_CACHE_MAX_SIZE: Final = 16
+
+
+def _bump(table: dict[str, int], key: str) -> int:
+    """Advance and return a per-key generation token in `table`."""
+    generation = table.get(key, 0) + 1
+    table[key] = generation
+    return generation
 
 
 class SmartSceneRunner:
@@ -199,10 +206,7 @@ class SmartSceneRunner:
         The caller must hold the zone's lock. If applying the current slot fails, any previous
         smart scene timer on the zone is left untouched.
         """
-        try:
-            window = self.current_window(zone, smart_key)
-        except ValueError as err:
-            raise send_failed(err) from err
+        window = self.current_window(zone, smart_key)
         outcome = await self.async_apply_slot(
             zone,
             smart_key,
@@ -236,7 +240,7 @@ class SmartSceneRunner:
             return
         try:
             window = self.current_window(zone, smart_key)
-        except (KeyError, ValueError) as err:
+        except KeyError as err:
             _LOGGER.warning(
                 "Smart scene %s on zone %s could not resolve updated schedule: %s",
                 smart_key,
@@ -265,7 +269,7 @@ class SmartSceneRunner:
         smart_key = record.active_key
         try:
             window = self.current_window(zone, smart_key)
-        except (KeyError, ValueError) as err:
+        except KeyError as err:
             _LOGGER.warning(
                 "Could not restore smart scene %s on zone %s: %s",
                 smart_key,
@@ -284,7 +288,7 @@ class SmartSceneRunner:
         """Cancel any active boundary timer, deferred catch-up or lamp recovery for `zone_id`."""
         was_active = self._cancel_zone_callbacks(zone_id)
         was_recovering = self._stop_recovery(zone_id)
-        self._bump_generation(zone_id)
+        _bump(self._generations, zone_id)
         return was_active or was_recovering
 
     @callback
@@ -325,20 +329,6 @@ class SmartSceneRunner:
         return had_callback
 
     @callback
-    def _bump_generation(self, zone_id: str) -> int:
-        """Advance and return the per-zone callback generation token."""
-        generation = self._generations.get(zone_id, 0) + 1
-        self._generations[zone_id] = generation
-        return generation
-
-    @callback
-    def _bump_recovery_generation(self, zone_id: str) -> int:
-        """Advance and return the per-zone smart-session generation for lamp recovery."""
-        generation = self._recovery_generations.get(zone_id, 0) + 1
-        self._recovery_generations[zone_id] = generation
-        return generation
-
-    @callback
     def _stop_recovery(self, zone_id: str) -> bool:
         """Unsubscribe lamp recovery listeners and cancel in-flight recovery tasks for a zone."""
         had_recovery = False
@@ -355,7 +345,7 @@ class SmartSceneRunner:
             had_recovery = True
         for key in [k for k in self._recovery_debounce if k[0] == zone_id]:
             self._recovery_debounce.pop(key, None)
-        self._bump_recovery_generation(zone_id)
+        _bump(self._recovery_generations, zone_id)
         return had_recovery
 
     @callback
@@ -380,7 +370,7 @@ class SmartSceneRunner:
         record = self._manager.zone_record(zone.zone_id)
         if record.active_kind is not SceneKind.SMART or record.active_key is None:
             return
-        if zone.zone_id in self._unsub_recovery_states or zone.zone_id in self._unsub_announces:
+        if zone.zone_id in self._unsub_recovery_states:
             self._attach_recovery(zone, record.active_key)
 
     @callback
@@ -552,7 +542,7 @@ class SmartSceneRunner:
             if slot_key is None:
                 try:
                     slot_key = self.current_window(zone, smart_key).current_slot.scene_key
-                except (KeyError, ValueError) as err:
+                except KeyError as err:
                     _LOGGER.warning(
                         "Smart scene %s on zone %s could not resolve slot for lamp %s: %s",
                         smart_key,
@@ -607,8 +597,8 @@ class SmartSceneRunner:
     ) -> None:
         """Arm the next UTC boundary timer for `zone_id`."""
         self._cancel_zone_callbacks(zone_id)
-        generation = self._bump_generation(zone_id)
-        if self._closed or window.next_fire_utc is None or window.next_slot is None:
+        generation = _bump(self._generations, zone_id)
+        if self._closed:
             return
         epoch = self._stop_epoch
         next_fire_utc = window.next_fire_utc
@@ -637,13 +627,6 @@ class SmartSceneRunner:
         )
 
     @callback
-    def _bump_lamp_generation(self, ieee: str) -> int:
-        """Advance and return the per-lamp callback generation token."""
-        generation = self._lamp_generations.get(ieee, 0) + 1
-        self._lamp_generations[ieee] = generation
-        return generation
-
-    @callback
     def start_lamp(
         self, zone: ZoneConfig, smart_key: str, ieee: str, now: datetime | None = None
     ) -> None:
@@ -653,15 +636,14 @@ class SmartSceneRunner:
             return
         try:
             window = self.current_window(zone, smart_key, now)
-        except (KeyError, ValueError) as err:
+        except KeyError as err:
             _LOGGER.warning(
                 "Own Scene %s on lamp %s could not be scheduled: %s", smart_key, ieee, err
             )
             return
-        if (fire_utc := window.next_fire_utc) is None:
-            return
+        fire_utc = window.next_fire_utc
         epoch = self._stop_epoch
-        generation = self._bump_lamp_generation(ieee)
+        generation = _bump(self._lamp_generations, ieee)
         transition = window.transition
 
         @callback
@@ -688,7 +670,7 @@ class SmartSceneRunner:
     @callback
     def stop_lamp(self, ieee: str) -> None:
         """Cancel the slot boundary timer of lamp `ieee`."""
-        self._bump_lamp_generation(ieee)
+        _bump(self._lamp_generations, ieee)
         if (unsub := self._unsub_lamp_timers.pop(ieee, None)) is not None:
             unsub()
 
@@ -736,7 +718,7 @@ class SmartSceneRunner:
                         all_lamps,
                         transition=transition,
                     )
-            except (KeyError, ValueError, HomeAssistantError) as err:
+            except (KeyError, HomeAssistantError) as err:
                 _LOGGER.warning(
                     "Own Scene %s on lamp %s could not change slot: %s", smart_key, ieee, err
                 )
@@ -754,7 +736,7 @@ class SmartSceneRunner:
     def _schedule_catchup(self, zone_id: str, smart_key: str, delay: float = 0) -> None:
         """Schedule a cancelable deferred catch-up tick, after setup finishes or a failed tick."""
         self._cancel_zone_callbacks(zone_id)
-        generation = self._bump_generation(zone_id)
+        generation = _bump(self._generations, zone_id)
         if self._closed:
             return
         epoch = self._stop_epoch
@@ -795,13 +777,10 @@ class SmartSceneRunner:
                     window = self.current_window(zone, smart_key, now)
                 except KeyError:
                     return
-                except ValueError:
-                    pass
-                else:
-                    if window.current_slot != slot:
-                        # clock jumped or host suspended past later boundaries; catch up now
-                        target_slot = window.current_slot
-                        target_transition = None
+                if window.current_slot != slot:
+                    # clock jumped or host suspended past later boundaries; catch up now
+                    target_slot = window.current_slot
+                    target_transition = None
                 applied = await self._async_dispatch_slot(
                     zone, smart_key, target_slot, transition=target_transition
                 )
@@ -833,7 +812,7 @@ class SmartSceneRunner:
                     return
                 try:
                     window = self.current_window(zone, smart_key, now)
-                except (KeyError, ValueError) as err:
+                except KeyError as err:
                     _LOGGER.warning(
                         "Smart scene %s on zone %s could not resolve schedule on catch-up: %s",
                         smart_key,
@@ -965,7 +944,7 @@ class SmartSceneRunner:
         """Compute and arm the next boundary timer from `now_utc`."""
         try:
             window = self.current_window(zone, smart_key, now_utc)
-        except (KeyError, ValueError) as err:
+        except KeyError as err:
             _LOGGER.warning(
                 "Smart scene %s on zone %s could not schedule next boundary: %s",
                 smart_key,

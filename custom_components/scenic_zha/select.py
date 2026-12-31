@@ -217,32 +217,19 @@ class ZoneSceneSelect(SelectEntity):
                 translation_key="scene_not_found",
                 translation_placeholders={"scene": scene},
             )
-        lights: list[str] | None = kwargs.get(ATTR_LIGHTS)
-        if lights:
-            await self._manager.async_activate_lamps(
-                self._zone.zone_id,
-                lights,
-                key,
-                speed=kwargs.get(ATTR_SPEED),
-                brightness=kwargs.get(ATTR_BRIGHTNESS),
-                brightness_scale=kwargs.get(ATTR_BRIGHTNESS_SCALE),
-                transition=kwargs.get(ATTR_TRANSITION),
-                dynamic=kwargs.get(ATTR_DYNAMIC),
-                color_preset=kwargs.get(ATTR_COLOR_PRESET),
-                context=self._context,
-            )
+        params: dict[str, Any] = {
+            "speed": kwargs.get(ATTR_SPEED),
+            "brightness": kwargs.get(ATTR_BRIGHTNESS),
+            "brightness_scale": kwargs.get(ATTR_BRIGHTNESS_SCALE),
+            "transition": kwargs.get(ATTR_TRANSITION),
+            "dynamic": kwargs.get(ATTR_DYNAMIC),
+            "color_preset": kwargs.get(ATTR_COLOR_PRESET),
+            "context": self._context,
+        }
+        if lights := kwargs.get(ATTR_LIGHTS):
+            await self._manager.async_activate_lamps(self._zone.zone_id, lights, key, **params)
             return
-        await self._manager.async_activate(
-            self._zone.zone_id,
-            key,
-            speed=kwargs.get(ATTR_SPEED),
-            brightness=kwargs.get(ATTR_BRIGHTNESS),
-            brightness_scale=kwargs.get(ATTR_BRIGHTNESS_SCALE),
-            transition=kwargs.get(ATTR_TRANSITION),
-            dynamic=kwargs.get(ATTR_DYNAMIC),
-            color_preset=kwargs.get(ATTR_COLOR_PRESET),
-            context=self._context,
-        )
+        await self._manager.async_activate(self._zone.zone_id, key, **params)
 
     async def async_rewrite_scenes(self) -> None:
         """Write the zone's scenes to the lamps again on their next use."""
@@ -340,10 +327,7 @@ class ZoneSceneSelect(SelectEntity):
             light_changed
             or is_zone_scene
             or entity_id in {current_light, self._zone.entity_id}
-            or (
-                isinstance(old_entity_id, str)
-                and old_entity_id in {current_light, self._zone.entity_id}
-            )
+            or old_entity_id == self._zone.entity_id
         ):
             if is_zone_scene:
                 self._cached_scene_maps = None

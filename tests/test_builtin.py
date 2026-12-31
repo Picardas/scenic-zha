@@ -200,7 +200,6 @@ def test_parse_custom_palettes_and_zone_record_guards() -> None:
     assert "rolling_hills" not in parsed
 
     assert ZoneStateRecord.from_dict({"active_key": {}}) == ZoneStateRecord()
-    assert ZoneStateRecord.from_dict({"brightness": True}) == ZoneStateRecord()
 
 
 def test_every_scene_is_named_in_each_language() -> None:

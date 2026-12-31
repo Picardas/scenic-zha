@@ -18,8 +18,6 @@ from custom_components.scenic_zha.engine import (
     corrected_mireds,
 )
 from custom_components.scenic_zha.models import (
-    Gradient,
-    GradientMode,
     Lamp,
     LampKind,
     PaletteColor,
@@ -71,7 +69,7 @@ OTHER_ZONE = ZoneConfig(group_id=0x0001, entity_id="light.other_group")
 LIGHT_ZONE = ZoneConfig(group_id=None, entity_id="light.lamp_01", ieee=lamp(1).ieee)
 CONTENT_A = SceneContent(level=200, x=20000, y=20000)
 CONTENT_B = SceneContent(level=100, x=30000, y=10000)
-GRADIENT_A = GradientSceneContent(level=200, points=((0.6, 0.3), (0.2, 0.7)), style=0x00)
+GRADIENT_A = GradientSceneContent(level=200, points=((0.6, 0.3), (0.2, 0.7)))
 WHITE = StaticSceneContent(level=143, mireds=447)
 LEVEL_ONLY = StaticSceneContent(level=143, mireds=None)
 # saved scenes: a lamp in a colour and a lamp that is off
@@ -164,9 +162,7 @@ def test_assign_palette_gradient(xs: list[float], expected_xs: list[float]) -> N
     custom = palette()
     custom.colors = [PaletteColor(x, 0.4, 50.0) for x in xs]
     targets = assign_targets([lamp(1)], [], custom)
-    assert targets[lamp(1).ieee].gradient == Gradient(
-        points=tuple((x, 0.4) for x in expected_xs), mode=GradientMode.INTERPOLATED_PALETTE
-    )
+    assert targets[lamp(1).ieee].gradient == tuple((x, 0.4) for x in expected_xs)
 
 
 async def test_first_start_writes_scene_then_groupcasts() -> None:
@@ -259,9 +255,8 @@ async def test_gradient_content_is_stored_with_the_signify_command() -> None:
 @pytest.mark.parametrize(
     "changed",
     [
-        GradientSceneContent(level=200, points=((0.6, 0.3), (0.2, 0.7)), style=0x06),
-        GradientSceneContent(level=200, points=((0.6, 0.3), (0.2, 0.6)), style=0x00),
-        GradientSceneContent(level=150, points=((0.6, 0.3), (0.2, 0.7)), style=0x00),
+        GradientSceneContent(level=200, points=((0.6, 0.3), (0.2, 0.6))),
+        GradientSceneContent(level=150, points=((0.6, 0.3), (0.2, 0.7))),
     ],
 )
 async def test_changed_gradient_is_written_again(changed: GradientSceneContent) -> None:

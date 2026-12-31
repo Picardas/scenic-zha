@@ -15,7 +15,6 @@ from pytest_homeassistant.common import MockConfigEntry, async_mock_service
 from custom_components.scenic_zha.const import CONF_DEFAULT_SCENES, DOMAIN, SIGNAL_ZONE_ACTIVATED
 from custom_components.scenic_zha.manager import ScenicZhaManager
 from custom_components.scenic_zha.models import (
-    GradientMode,
     Lamp,
     LampKind,
     LampScene,
@@ -118,9 +117,7 @@ async def test_activate_gradient_lamp(
     await manager.async_activate(ZONE_ID, "custom:a")
 
     # the gradient lamp stores the palette colours as its gradient, along the shortest path
-    gradient = GradientSceneContent.from_gradient(
-        [RED.xy, BLUE.xy, GREEN.xy], GradientMode.INTERPOLATED_PALETTE, 80.0
-    )
+    gradient = GradientSceneContent.from_gradient([RED.xy, BLUE.xy, GREEN.xy], 80.0)
     assert transport.signify_requests == [
         (lamp(1).ieee, CMD_ADD_HUE_SCENE, gradient_scene_payload(0, 0x80, gradient, 4))
     ]

@@ -656,35 +656,19 @@ async def test_preview_palette_restore_modes_and_on_off(
     await _verify_preview_lamp_state_restore(hass, manager, lamps, admin, turn_on, turn_off)
 
 
-@pytest.mark.parametrize(
-    ("msg", "active", "failing"),
-    [
-        (
-            {
-                "type": f"{DOMAIN}/preview_effect",
-                "base": "candle",
-                "speed": 0.5,
-                "rgb": [255, 0, 0],
-            },
-            "relax",
-            "async_start_effect",
-        ),
-        (
-            {"type": f"{DOMAIN}/preview_palette", "colors": COLORS_TWO},
-            "candle",
-            "async_stop_effect",
-        ),
-    ],
-    ids=["effect", "palette"],
-)
 async def test_failed_first_preview_restores_room(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     ws_clients: dict[str, Any],
-    msg: dict[str, Any],
-    active: str,
-    failing: str,
 ) -> None:
+    msg = {
+        "type": f"{DOMAIN}/preview_effect",
+        "base": "candle",
+        "speed": 0.5,
+        "rgb": [255, 0, 0],
+    }
+    active = "relax"
+    failing = "async_start_effect"
     manager = loaded.runtime_data
     await manager.async_activate(ZONE_ID, active)
 

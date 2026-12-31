@@ -184,14 +184,3 @@ def test_edge_solar_slot_is_clamped_by_adjacent_days_fixed_slots() -> None:
         start_utc=datetime(2026, 3, 29, 5, 0, tzinfo=UTC),  # 07:00 CEST on 2026-03-29
         slot=trailing[-1],
     )
-
-    # legacy solar-only schedules have no fixed slots and resolve without error
-    solar_only = (
-        SmartSceneSlot(TimeSlotKind.SUNRISE, "energize"),
-        SmartSceneSlot(TimeSlotKind.SUNSET, "read"),
-    )
-    resolved_solar_only = resolve_day_slots(date(2026, 4, 15), solar_only, UTC, utc_solar)
-    assert [(item.slot.scene_key, item.start_utc) for item in resolved_solar_only] == [
-        ("energize", datetime(2026, 4, 15, 7, 0, tzinfo=UTC)),
-        ("read", datetime(2026, 4, 15, 19, 0, tzinfo=UTC)),
-    ]

@@ -408,7 +408,7 @@ async def test_palette_slot_recovery_uses_full_zone_targets_and_static_unicast(
         assert turn_on_calls[0].data == {
             ATTR_ENTITY_ID: lamp(1).entity_id,
             ATTR_BRIGHTNESS: level_from_percent(RED.brightness),
-            ATTR_XY_COLOR: PALETTE_GRADIENT.points[0],
+            ATTR_XY_COLOR: PALETTE_GRADIENT[0],
             ATTR_TRANSITION: CATCHUP_TRANSITION_SECONDS,
         }
 

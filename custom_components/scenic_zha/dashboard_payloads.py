@@ -37,7 +37,6 @@ from .models import (
     SmartSceneSlot,
     TimeSlotKind,
     ZoneConfig,
-    resolve_effect_speed,
 )
 from .protocol import DEFAULT_MAX_MIREDS, DEFAULT_MIN_MIREDS
 from .routines import (
@@ -859,7 +858,7 @@ def _add_effect_metadata(
     payload["icon"] = _scene_icon(SceneKind.EFFECT, effect.key, effect.base)
     payload["source"] = effect.source.value
     payload["base"] = effect.base
-    payload["speed"] = resolve_effect_speed(zone, effect, base_effect)
+    payload["speed"] = base_effect.default_speed if effect.speed is None else effect.speed
     payload["default_speed"] = base_effect.default_speed
     payload["min_speed"] = base_effect.min_speed
     payload["max_speed"] = base_effect.max_speed

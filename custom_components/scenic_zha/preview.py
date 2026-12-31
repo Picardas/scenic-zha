@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 import logging
 from typing import TYPE_CHECKING
 
-from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.core import Context, callback
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import DEFAULT_SPEED
@@ -56,9 +56,8 @@ class _PreviewSnapshot:
 class PreviewRunner:
     """Runs live palette and effect previews on zones and restores prior state on exit."""
 
-    def __init__(self, hass: HomeAssistant, manager: ScenicZhaManager) -> None:
+    def __init__(self, manager: ScenicZhaManager) -> None:
         """Initialize the preview runner."""
-        self._hass = hass
         self._manager = manager
         self.snapshots: dict[str, _PreviewSnapshot] = {}
 
@@ -138,10 +137,7 @@ class PreviewRunner:
             if manager.is_closed:
                 return
             zone, lamps, _ = self._prepare_preview(zone_id, owner, context)
-            try:
-                await manager.dispatcher.async_stop_effect_lamps(zone_id, lamps)
-            except TransportError as err:
-                raise send_failed(err) from err
+            await manager.dispatcher.async_stop_effect_lamps(zone_id, lamps)
             preview_palette = Palette(
                 palette_id="_preview",
                 name="Preview",
@@ -158,7 +154,7 @@ class PreviewRunner:
             for lamp in dynamic_lamps:
                 if lamp.ieee in gradient_lamps:
                     target = targets[lamp.ieee]
-                    targets[lamp.ieee] = replace(target, xy=target.gradient.points[0])
+                    targets[lamp.ieee] = replace(target, xy=target.gradient[0])
             results = await asyncio.gather(
                 *(
                     manager.dispatcher.async_turn_on(lamp, targets[lamp.ieee], None, None, context)
@@ -242,12 +238,7 @@ class PreviewRunner:
                     "Could not resolve lamps for zone %s after preview: %s", zone.zone_id, err
                 )
                 return
-            try:
-                await manager.dispatcher.async_stop_effect_lamps(zone_id, lamps)
-            except TransportError as err:
-                _LOGGER.warning(
-                    "Could not stop the effect on zone %s after preview: %s", zone_id, err
-                )
+            await manager.dispatcher.async_stop_effect_lamps(zone_id, lamps)
             await self._async_restore_lamp_states(lamps, snapshot.lamp_states, context)
 
     async def _async_restore_preview_scene(
@@ -258,8 +249,7 @@ class PreviewRunner:
     ) -> bool:
         """Restore the previously active scene after a preview; return True when restored."""
         manager = self._manager
-        if snapshot.active_key is None:
-            return False
+        assert snapshot.active_key is not None
         resolved = manager.resolve_scene_kind(zone, snapshot.active_key)
         if resolved is None or (
             resolved is SceneKind.SMART and snapshot.active_key not in zone.smart_scenes

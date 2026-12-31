@@ -32,7 +32,6 @@ from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN, SERVICE_ACTIV
 from custom_components.scenic_zha.engine import SceneCache, SceneEngine, TransportError
 from custom_components.scenic_zha.models import (
     ColorTemperature,
-    Gradient,
     Lamp,
     LampKind,
     Palette,
@@ -74,7 +73,7 @@ GREEN = PaletteColor(0.17, 0.70, 70.0)
 BLUE = PaletteColor(0.15, 0.06, 60.0)
 PALETTE_COLORS = [RED.xy, GREEN.xy, BLUE.xy]
 # the gradient a gradient lamp gets from `palette()`
-PALETTE_GRADIENT = Gradient(points=(RED.xy, BLUE.xy, GREEN.xy))
+PALETTE_GRADIENT = (RED.xy, BLUE.xy, GREEN.xy)
 
 # Hue features bitmaps read on ZHA: a Signe gradient and a colour lamp without gradient
 FEATURES_GRADIENT = 0x2F

@@ -25,7 +25,6 @@ from custom_components.scenic_zha.const import (
     CONF_SCENE_IMAGES_PATH,
     CONF_ZONES,
     DOMAIN,
-    LEGACY_DOMAIN,
 )
 from custom_components.scenic_zha.models import (
     DEFAULT_ZONE_SCENES,
@@ -55,13 +54,6 @@ async def test_user_flow_without_zha(hass: HomeAssistant) -> None:
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "zha_not_ready"
-
-
-async def test_user_flow_aborts_when_zha_scenes_present(hass: HomeAssistant) -> None:
-    MockConfigEntry(domain=LEGACY_DOMAIN).add_to_hass(hass)
-    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "zha_scenes_present"
 
 
 async def test_light_correction(hass: HomeAssistant, loaded: MockConfigEntry) -> None:

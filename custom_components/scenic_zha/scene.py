@@ -54,15 +54,10 @@ def _sync_scene_area(
 @callback
 def _is_light_area_update(data: er.EventEntityRegistryUpdatedData) -> bool:
     """Return whether an entity registry event updates the area of a light entity."""
-    if data["action"] != "update" or "area_id" not in data["changes"]:
-        return False
-    entity_id = data["entity_id"]
-    if entity_id.startswith(f"{SCENE_DOMAIN}."):
-        return False
-    light_prefix = f"{LIGHT_DOMAIN}."
-    old_entity_id = data.get("old_entity_id")
-    return entity_id.startswith(light_prefix) or (
-        isinstance(old_entity_id, str) and old_entity_id.startswith(light_prefix)
+    return (
+        data["action"] == "update"
+        and "area_id" in data["changes"]
+        and data["entity_id"].startswith(f"{LIGHT_DOMAIN}.")
     )
 
 

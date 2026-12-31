@@ -324,7 +324,6 @@ class ScenicZhaManager:
             resolve_palette=self.zone_palette,
             resolve_standard=self.zone_standard_scene,
             record_health=self.record_dispatch_health,
-            mark_unresponsive=self.mark_lamps_unresponsive,
             schedule_save=self.schedule_save,
             notify_playback=self.notify_playback_updated,
         )
@@ -355,7 +354,7 @@ class ScenicZhaManager:
             on_entry_images_changed=lambda: self.schedule_scene_images_refresh(force=True),
         )
         self._seed_default_layouts(added_zone_ids)
-        self._previews = PreviewRunner(hass, self)
+        self._previews = PreviewRunner(self)
         self._membership_signature = self._zone_membership_signature()
 
     @property
@@ -1323,7 +1322,7 @@ class ScenicZhaManager:
             slot_key = self._smart_scenes.current_window(
                 effective_zone, smart_key
             ).current_slot.scene_key
-        except KeyError, ValueError:
+        except KeyError:
             return None, None
         return slot_key, self.scene_label(zone, slot_key)
 
@@ -1337,9 +1336,9 @@ class ScenicZhaManager:
                     continue
                 try:
                     next_utc = self._smart_scenes.current_window(zone, smart_key).next_fire_utc
-                except KeyError, ValueError:
+                except KeyError:
                     continue
-                if next_utc is not None and (earliest is None or next_utc < earliest):
+                if earliest is None or next_utc < earliest:
                     earliest = next_utc
         return earliest
 

@@ -37,7 +37,6 @@ from .models import (
     StandardScene,
     ZoneConfig,
     ZoneStateRecord,
-    resolve_effect_speed,
 )
 from .protocol import level_from_percent
 
@@ -221,7 +220,7 @@ class SceneEditor:
                         expected_slot = self._manager.smart_runner.current_window(
                             candidate_zone, schedule_key
                         ).current_slot.scene_key
-                    except KeyError, ValueError:
+                    except KeyError:
                         continue
                     if after.smart_slot_scene == expected_slot:
                         refreshed.append((candidate_zone, lamps))
@@ -641,7 +640,7 @@ class SceneEditor:
         return (
             effect.base,
             effect.brightness,
-            resolve_effect_speed(zone, effect, HUE_EFFECTS[effect.base]),
+            HUE_EFFECTS[effect.base].default_speed if effect.speed is None else effect.speed,
             effect.xy,
             effect.mireds,
         )
