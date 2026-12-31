@@ -44,6 +44,7 @@ const mods = await Promise.all([
   import("../../frontend/src/light-bar.js"),
   import("../../frontend/src/light-picker.js"),
   import("../../frontend/src/offline.js"),
+  import("../../frontend/src/room.js"),
   import("../../frontend/src/routines.js"),
   import("../../frontend/src/scene-editor.js"),
   import("../../frontend/src/scene-tile.js"),
@@ -3362,6 +3363,112 @@ test("SceneEditor Lights chips cover all scene kinds, guards, previews, and save
     findAll(edSaved.body, (n) => n.textContent === "Update to current lights")[0].onclick();
     equal([capSaved.replace, capSaved.excluded_lights], [true, ["light.floor"]], "Update to current lights includes excluded_lights");
   }, { create: makeSheetDom });
+});
+
+test("ScenicZhaRoom._openSwitch renders detached lights, standalone sync, merged sync, and admin edit actions", async () => {
+  const opened = [];
+  const pushed = [];
+  const prevHistory = globalThis.history;
+  const prevDispatch = globalThis.dispatchEvent;
+  globalThis.history = { pushState(_s, _t, path) { pushed.push(path); } };
+  globalThis.dispatchEvent = () => {};
+  const create = (tag) => {
+    const el = makeSheetDom(tag);
+    if (tag === "scenic-zha-sheet") {
+      el.open = (opts) => opened.push({ el, opts });
+      el.close = () => { el.closed = true; };
+    }
+    return el;
+  };
+  const texts = (node) => findAll(node, (n) => typeof n.textContent === "string" && n.textContent).map((n) => n.textContent);
+  const footerLabels = (node) => findAll(node, (n) => n.localName === "button").map((n) => n.textContent || n.title);
+  try {
+    await withDomMocks(async () => {
+      const open = (sw, isAdmin = true) => {
+        opened.length = 0;
+        pushed.length = 0;
+        const room = Object.create(T.ScenicZhaRoom.prototype);
+        room._hass = { user: { is_admin: isAdmin } };
+        room._trackSheet = () => {};
+        room._openSwitch(sw);
+        return opened[0];
+      };
+
+      const detached = open({
+        entity_id: "automation.wall",
+        name: "Wall Switch",
+        kind: "detached_switch",
+        scenes: [],
+        lights: ["Ceiling Lamp"],
+        config_id: "wall_cfg",
+      });
+      equal(texts(detached.opts.body), ["Toggles", "Last state", "Ceiling Lamp"], "detached-only body");
+      equal(footerLabels(detached.opts.footer), ["Edit in Home Assistant", "Close"], "detached-only admin footer");
+
+      const syncDelayed = open({
+        entity_id: "automation.sync_hall",
+        name: "Hall Sync",
+        kind: "bound_switch_sync",
+        scenes: [],
+        config_id: "sync_hall_cfg",
+        sync: [{ entity_id: "automation.sync_hall", name: "Hall Sync", lights: ["Floor Lamp"], delay: 1.5, config_id: "sync_hall_cfg" }],
+      });
+      equal(texts(syncDelayed.opts.body), ["State sync", "Floor Lamp", "Polls after 1.5 s"], "standalone sync delayed");
+      equal(findAll(syncDelayed.opts.body, (n) => n.localName === "button").length, 0, "standalone sync has no row pencil");
+      equal(footerLabels(syncDelayed.opts.footer), ["Edit in Home Assistant", "Close"], "standalone sync admin footer");
+
+      const syncImmediate = open({
+        entity_id: "automation.sync_now",
+        name: "Instant Sync",
+        kind: "bound_switch_sync",
+        scenes: [],
+        sync: [{ entity_id: "automation.sync_now", name: "Instant Sync", lights: ["Desk Lamp"], delay: 0 }],
+      });
+      equal(texts(syncImmediate.opts.body), ["State sync", "Desk Lamp", "Polls immediately"], "standalone sync delay 0");
+
+      const merged = open({
+        entity_id: "automation.wall",
+        name: "Wall Switch",
+        kind: "detached_switch",
+        lights: ["Ceiling Lamp"],
+        scenes: [{ zone_id: "z1", key: "relax", name: "Relax" }],
+        config_id: "sw_cfg",
+        sync: [{ entity_id: "automation.sync_wall", name: "Wall Sync", lights: ["Ceiling Lamp", "Floor Lamp"], delay: 1, config_id: "sync_cfg" }],
+      });
+      equal(
+        texts(merged.opts.body),
+        ["Toggles", "Relax", "Ceiling Lamp", "State sync", "Ceiling Lamp, Floor Lamp", "Wall Sync · Polls after 1 s"],
+        "merged detached + sync body",
+      );
+      const [pencil] = findAll(merged.opts.body, (n) => n.localName === "button");
+      check(Boolean(pencil), "admin sees inline sync pencil");
+      pencil.onclick();
+      equal([merged.el.closed, pushed], [true, ["/config/automation/edit/sync_cfg"]], "pencil opens sync editor");
+      merged.el.closed = false;
+      pushed.length = 0;
+      const [editFooter] = findAll(merged.opts.footer, (n) => n.title === "Edit in Home Assistant");
+      editFooter.onclick();
+      equal([merged.el.closed, pushed], [true, ["/config/automation/edit/sw_cfg"]], "footer opens primary editor");
+
+      const dimmerNonAdmin = open({
+        entity_id: "automation.dimmer",
+        name: "Hall Dimmer",
+        kind: "hue_dimmer",
+        scenes: [{ zone_id: "z1", key: "relax", name: "Relax" }],
+        sync: [{ entity_id: "automation.sync_dimmer", name: "Dimmer Sync", lights: ["Hall Lamp"], delay: 1 }],
+      }, false);
+      equal(
+        texts(dimmerNonAdmin.opts.body),
+        ["Steps through", "1", "Relax", "State sync", "Hall Lamp", "Dimmer Sync · Polls after 1 s"],
+        "non-admin dimmer + sync body",
+      );
+      equal(findAll(dimmerNonAdmin.opts.body, (n) => n.localName === "button").length, 0, "non-admin sees no sync pencil");
+      equal(footerLabels(dimmerNonAdmin.opts.footer), ["Close"], "non-admin sees only Close");
+    }, { create });
+  } finally {
+    globalThis.history = prevHistory;
+    globalThis.dispatchEvent = prevDispatch;
+  }
 });
 
 // ---- Run ---------------------------------------------------------------------

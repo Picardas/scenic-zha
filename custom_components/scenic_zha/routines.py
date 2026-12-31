@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping, Sequence, Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import functools
 import logging
+import math
 from pathlib import PurePosixPath
 import re
 from typing import TYPE_CHECKING, Any, Final, Literal
@@ -56,13 +57,16 @@ _ROUTINE_SCENES: Final[dict[str, tuple[str, str, str]]] = {
     "away.yaml": ("away_zones_input", "away_scene", "Natural light"),
     "nightlight.yaml": ("zones_input", "scene_key", "Nightlight"),
 }
-type SwitchKind = Literal["hue_dimmer", "tap_dial", "detached_switch"]
+type SwitchKind = Literal["hue_dimmer", "tap_dial", "detached_switch", "bound_switch_sync"]
 
 _SWITCH_KINDS: Final[dict[str, SwitchKind]] = {
     "dimmer_switch.yaml": "hue_dimmer",
     "tap_dial.yaml": "tap_dial",
     "detached_switch.yaml": "detached_switch",
+    "bound_switch_sync.yaml": "bound_switch_sync",
 }
+_DEFAULT_SYNC_DELAY: Final = 1.0
+_BOUND_SYNC_ACTION: Final = "homeassistant.update_entity"
 _DIMMER_SLOTS: Final = 10
 # Each routine blueprint's helper inputs, in the order the page shows them
 _BLUEPRINT_HELPER_INPUTS: Final = {
@@ -242,6 +246,28 @@ def format_entity_list_label(hass: HomeAssistant, entity_ids: Sequence[str]) -> 
     return f"{first} +{len(entity_ids) - 1} more"
 
 
+def _config_calls_action(node: object, action: str) -> bool:
+    """Return whether a raw automation config invokes `action`."""
+    if isinstance(node, Mapping):
+        if node.get("action") == action or node.get("service") == action:
+            return True
+        return any(_config_calls_action(value, action) for value in node.values())
+    if isinstance(node, Sequence) and not isinstance(node, str | bytes):
+        return any(_config_calls_action(item, action) for item in node)
+    return False
+
+
+def _is_bound_switch_sync_config(raw_config: Mapping[str, Any]) -> bool:
+    """Return whether a raw config structurally matches `bound_switch_sync.yaml`."""
+    variables = submap(raw_config, "variables")
+    return (
+        variables is not None
+        and "lights_input" in variables
+        and "delay_input" in variables
+        and _config_calls_action(raw_config, _BOUND_SYNC_ACTION)
+    )
+
+
 def _blueprint_automations(hass: HomeAssistant) -> Iterator[tuple[str, str, Mapping[str, Any]]]:
     """Yield `(entity_id, blueprint file, raw config)` for each enabled Scenic-ZHA automation."""
     entities = er.async_get(hass)
@@ -251,7 +277,11 @@ def _blueprint_automations(hass: HomeAssistant) -> Iterator[tuple[str, str, Mapp
         name = PurePosixPath(blueprint).name
         if (
             (name in _ROUTINE_SCENES or name in _SWITCH_KINDS)
-            and (blueprint.startswith(f"{DOMAIN}/") or config_references_scenic_zha(raw_config))
+            and (
+                blueprint.startswith(f"{DOMAIN}/")
+                or config_references_scenic_zha(raw_config)
+                or (name == "bound_switch_sync.yaml" and _is_bound_switch_sync_config(raw_config))
+            )
             and (entity_id := _resolve_automation_entity_id(entity, entities)) is not None
         ):
             yield entity_id, name, raw_config
@@ -286,17 +316,29 @@ def _select_to_zone_map(
 
 
 @dataclass(frozen=True, slots=True)
+class SwitchSync:
+    """A `bound_switch_sync.yaml` automation polling lights after a switch fires."""
+
+    entity_id: str
+    name: str
+    lights: tuple[str, ...]
+    delay: float
+
+
+@dataclass(frozen=True, slots=True)
 class Switch:
     """
-    A Hue Dimmer, Tap Dial, or Detached Switch automation and the scenes it starts.
+    A Hue Dimmer, Tap Dial, Detached Switch, or Bound Switch Sync automation.
 
     :param entity_id: Automation entity ID of the switch.
     :param name: Display name of the switch automation.
-    :param kind: Switch blueprint kind (`"hue_dimmer"`, `"tap_dial"`, or `"detached_switch"`).
+    :param kind: Switch blueprint kind.
     :param zone_ids: Zone IDs controlled by this switch.
     :param scenes: `(zone_id, key)` per press or button; None where unset or not found.
-    :param explicit: False for a dimmer without a list or a detached switch with no scene.
+    :param explicit: False for a dimmer without a list, an empty detached switch, or sync-only.
     :param button_off: Deduplicated light/switch entity IDs turned off by each Tap Dial button.
+    :param lights: Explicit target light entity IDs for a detached switch.
+    :param sync: Bound switch sync automations attached to (or represented by) this card.
     """
 
     entity_id: str
@@ -306,6 +348,17 @@ class Switch:
     scenes: tuple[tuple[str, str] | None, ...]
     explicit: bool = True
     button_off: tuple[tuple[str, ...], ...] = ()
+    lights: tuple[str, ...] = ()
+    sync: tuple[SwitchSync, ...] = ()
+
+
+def switch_automation_ids(switches: Iterable[Switch]) -> set[str]:
+    """Return every automation entity ID represented by `switches`, including merged syncs."""
+    return {
+        entity_id
+        for switch in switches
+        for entity_id in (switch.entity_id, *(item.entity_id for item in switch.sync))
+    }
 
 
 def _dimmer_scenes(
@@ -417,6 +470,66 @@ def _resolve_select_zone(
     return variables, zone
 
 
+def _trigger_item_devices(
+    trigger: Mapping[str, Any],
+    entities: er.EntityRegistry,
+    devices: dr.DeviceRegistry,
+) -> set[str]:
+    """Extract device IDs referenced by one automation trigger mapping."""
+    found: set[str] = set()
+    raw_dev = trigger.get("device_id")
+    if isinstance(raw_dev, str) and raw_dev:
+        found.add(raw_dev)
+    elif isinstance(raw_dev, Sequence) and not isinstance(raw_dev, str | bytes):
+        found.update(item for item in raw_dev if isinstance(item, str) and item)
+    for eid in normalize_entity_ids(trigger.get("entity_id")):
+        if (entry := entities.async_get(eid)) is not None and entry.device_id:
+            found.add(entry.device_id)
+    if (event_data := submap(trigger, "event_data")) is not None:
+        if isinstance(ev_dev := event_data.get("device_id"), str) and ev_dev:
+            found.add(ev_dev)
+        if isinstance(ieee := event_data.get("device_ieee"), str) and ieee:
+            device = devices.async_get_device(
+                identifiers={("zha", ieee)}
+            ) or devices.async_get_device(identifiers={("zha", ieee.lower())})
+            if device is not None:
+                found.add(device.id)
+    return found
+
+
+def _trigger_device_ids(
+    raw_config: Mapping[str, Any],
+    entities: er.EntityRegistry,
+    devices: dr.DeviceRegistry,
+) -> frozenset[str]:
+    """Extract device IDs strictly from an automation's trigger definitions."""
+    raw_triggers = raw_config.get("triggers") or raw_config.get("trigger")
+    if isinstance(raw_triggers, Mapping):
+        triggers: Sequence[object] = (raw_triggers,)
+    elif isinstance(raw_triggers, Sequence) and not isinstance(raw_triggers, str | bytes):
+        triggers = raw_triggers
+    else:
+        return frozenset()
+    found: set[str] = set()
+    for trig in triggers:
+        if isinstance(trig, Mapping):
+            found.update(_trigger_item_devices(trig, entities, devices))
+    return frozenset(found)
+
+
+def _parse_sync_delay(raw: object) -> float:
+    """Parse a non-negative bound-switch poll delay in seconds, defaulting to 1.0."""
+    if isinstance(raw, bool):
+        return _DEFAULT_SYNC_DELAY
+    try:
+        delay = float(raw) if isinstance(raw, int | float | str) else _DEFAULT_SYNC_DELAY
+    except ValueError:
+        return _DEFAULT_SYNC_DELAY
+    if not math.isfinite(delay):
+        return _DEFAULT_SYNC_DELAY
+    return max(0.0, delay)
+
+
 def _collect_detached_switch(
     entity_id: str,
     name: str,
@@ -433,7 +546,28 @@ def _collect_detached_switch(
     else:
         scenes = ()
         explicit = False
-    return Switch(entity_id, name, "detached_switch", (zone.zone_id,), scenes, explicit)
+    lights = normalize_entity_ids(variables.get("lights_input"))
+    return Switch(
+        entity_id, name, "detached_switch", (zone.zone_id,), scenes, explicit, lights=lights
+    )
+
+
+def _collect_bound_switch_sync(
+    entity_id: str,
+    name: str,
+    raw_config: Mapping[str, Any],
+    manager: ScenicZhaManager,
+) -> tuple[SwitchSync, tuple[str, ...]] | None:
+    """Build `(SwitchSync, zone_ids)` for a `bound_switch_sync.yaml` automation."""
+    variables = submap(raw_config, "variables")
+    if not variables:
+        return None
+    lights = normalize_entity_ids(variables.get("lights_input"))
+    zone_ids = _off_entity_zones(manager, lights)
+    if not lights or not zone_ids:
+        return None
+    delay = _parse_sync_delay(variables.get("delay_input", _DEFAULT_SYNC_DELAY))
+    return SwitchSync(entity_id, name, lights, delay), zone_ids
 
 
 def _collect_tap_dial(
@@ -469,15 +603,81 @@ def _collect_tap_dial(
     )
 
 
+def _match_sync_target(
+    primary: Sequence[tuple[Switch, frozenset[str]]],
+    matches: list[int],
+    sync: SwitchSync,
+    sync_zones: tuple[str, ...],
+) -> int | None:
+    """Pick the unique primary switch for a sync automation, or None if none/ambiguous."""
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) < 1:
+        return None
+    sync_lights = set(sync.lights)
+    by_lights = [i for i in matches if sync_lights & set(primary[i][0].lights)]
+    if len(by_lights) == 1:
+        return by_lights[0]
+    sync_zone_set = set(sync_zones)
+    by_zones = [i for i in matches if sync_zone_set & set(primary[i][0].zone_ids)]
+    return by_zones[0] if len(by_zones) == 1 else None
+
+
+def _merge_switch_syncs(
+    primary: list[tuple[Switch, frozenset[str]]],
+    syncs: Sequence[tuple[SwitchSync, tuple[str, ...], frozenset[str]]],
+) -> list[Switch]:
+    """Attach each sync to its matching trigger-device switch, keeping unmatched standalone."""
+    standalone: list[Switch] = []
+    for sync, sync_zones, sync_devs in syncs:
+        matches = [
+            i for i, (_, sw_devs) in enumerate(primary) if sync_devs and sync_devs <= sw_devs
+        ]
+        if (idx := _match_sync_target(primary, matches, sync, sync_zones)) is not None:
+            sw, sw_devs = primary[idx]
+            primary[idx] = (
+                replace(
+                    sw,
+                    zone_ids=tuple(dict.fromkeys((*sw.zone_ids, *sync_zones))),
+                    sync=(*sw.sync, sync),
+                ),
+                sw_devs,
+            )
+        else:
+            standalone.append(
+                Switch(
+                    entity_id=sync.entity_id,
+                    name=sync.name,
+                    kind="bound_switch_sync",
+                    zone_ids=sync_zones,
+                    scenes=(),
+                    explicit=False,
+                    sync=(sync,),
+                )
+            )
+    return [*(sw for sw, _ in primary), *standalone]
+
+
 def collect_switches(hass: HomeAssistant, manager: ScenicZhaManager) -> list[Switch]:
-    """Return Hue Dimmer, Tap Dial, and Detached Switch automations controlling our rooms."""
+    """Return switch automations controlling our rooms, merging state syncs by trigger device."""
     entities = er.async_get(hass)
+    devices = dr.async_get(hass)
     select_to_zone = _select_to_zone_map(entities, manager)
-    switches: list[Switch] = []
+    primary: list[tuple[Switch, frozenset[str]]] = []
+    syncs: list[tuple[SwitchSync, tuple[str, ...], frozenset[str]]] = []
     for entity_id, blueprint, raw_config in _blueprint_automations(hass):
         if (kind := _SWITCH_KINDS.get(blueprint)) is None:
             continue
         name = display_name(hass, entity_id)
+        trig_devs = _trigger_device_ids(raw_config, entities, devices)
+        if kind == "bound_switch_sync":
+            if (collected := _collect_bound_switch_sync(entity_id, name, raw_config, manager)) is (
+                None
+            ):
+                continue
+            sync, sync_zones = collected
+            syncs.append((sync, sync_zones, trig_devs))
+            continue
         if kind == "tap_dial":
             sw = _collect_tap_dial(entity_id, name, raw_config, entities, manager)
         elif (resolved := _resolve_select_zone(raw_config, select_to_zone)) is None:
@@ -490,8 +690,8 @@ def collect_switches(hass: HomeAssistant, manager: ScenicZhaManager) -> list[Swi
             variables, zone = resolved
             sw = _collect_detached_switch(entity_id, name, variables, zone, manager)
         if sw is not None:
-            switches.append(sw)
-    return switches
+            primary.append((sw, trig_devs))
+    return _merge_switch_syncs(primary, syncs)
 
 
 def _scene_of_entity(

@@ -14,7 +14,12 @@ from pytest_homeassistant.common import MockConfigEntry, MockUser
 from zhaquirks.philips import PhilipsRwlRemoteCluster
 
 from custom_components.scenic_zha.const import DOMAIN
-from custom_components.scenic_zha.routines import RoomTarget, collect_room_automations
+from custom_components.scenic_zha.dashboard_payloads import current_room_automation_ids
+from custom_components.scenic_zha.routines import (
+    RoomTarget,
+    collect_room_automations,
+    scene_users,
+)
 
 from .common import (
     COLORS_TWO,
@@ -641,3 +646,310 @@ async def test_room_automation_helpers_order(
             "input_number.nightlight_minutes",
         ),
     }
+
+
+async def test_bound_switch_sync_standalone_and_badge_import(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Standalone and badge-imported sync automations scope, hide, and gate config_id."""
+    async with setup_two_zones(hass, device_registry, entity_registry, FakeTransport()) as (
+        entry,
+        zone1_lamps,
+        zone2_lamps,
+    ):
+        manager = entry.runtime_data
+        lamp1 = zone1_lamps[0].entity_id
+        lamp2 = zone2_lamps[0].entity_id
+        hass.states.async_set(lamp1, "on", {"friendly_name": "Ceiling Lamp"})
+        hass.states.async_set(lamp2, "on", {"friendly_name": "Kitchen Ceiling"})
+
+        await setup_blueprint_automations(
+            hass,
+            [
+                (
+                    "bound_switch_sync.yaml",
+                    f"{DOMAIN}/bound_switch_sync.yaml",
+                    "sync_standard",
+                    "Kitchen Sync",
+                    {
+                        "switch_trigger": {"trigger": "event", "event_type": "zha_event"},
+                        "lights": [lamp2],
+                        "delay": 1.5,
+                    },
+                ),
+                (
+                    "bound_switch_sync.yaml",
+                    "Picardas/bound_switch_sync.yaml",
+                    "sync_badge",
+                    "Hall Badge Sync",
+                    {
+                        "switch_trigger": {"trigger": "event", "event_type": "zha_event"},
+                        "lights": [lamp1],
+                        "delay": 0,
+                    },
+                ),
+            ],
+        )
+        for aid in ("kitchen_sync", "hall_badge_sync"):
+            entity_registry.async_update_entity(
+                f"automation.{aid}", labels={manager.automations_label}
+            )
+
+        assert current_room_automation_ids(manager) == []
+        assert scene_users(hass, manager, "relax", zone_id=ZONE_ID, check_routines=True) == []
+
+        with subscribed(hass, admin=True) as admin_sub:
+            admin_payload = ws_events(admin_sub)[0]
+        assert admin_payload["room_automations"] == []
+        by_name = {sw["name"]: sw for sw in admin_payload["switches"]}
+        assert set(by_name) == {"Kitchen Sync", "Hall Badge Sync"}
+
+        kitchen = by_name["Kitchen Sync"]
+        assert kitchen["kind"] == "bound_switch_sync"
+        assert kitchen["zone_ids"] == [ZONE_TWO_ID]
+        assert kitchen["scenes"] == []
+        assert kitchen["config_id"] == "sync_standard"
+        assert kitchen["sync"] == [
+            {
+                "entity_id": "automation.kitchen_sync",
+                "name": "Kitchen Sync",
+                "lights": ["Kitchen Ceiling"],
+                "delay": 1.5,
+                "config_id": "sync_standard",
+            }
+        ]
+
+        hall = by_name["Hall Badge Sync"]
+        assert hall["kind"] == "bound_switch_sync"
+        assert hall["zone_ids"] == [ZONE_ID]
+        assert hall["scenes"] == []
+        assert hall["config_id"] == "sync_badge"
+        assert hall["sync"] == [
+            {
+                "entity_id": "automation.hall_badge_sync",
+                "name": "Hall Badge Sync",
+                "lights": ["Ceiling Lamp"],
+                "delay": 0.0,
+                "config_id": "sync_badge",
+            }
+        ]
+
+        with subscribed(hass, admin=False) as user_sub:
+            user_switches = ws_events(user_sub)[0]["switches"]
+        for sw in user_switches:
+            assert "config_id" not in sw
+            for item in sw["sync"]:
+                assert "config_id" not in item
+
+
+async def test_bound_switch_sync_merges_and_disambiguates(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Syncs merge onto matching trigger devices, disambiguate gangs, and stay admin-gated."""
+    async with setup_two_zones(hass, device_registry, entity_registry, FakeTransport()) as (
+        entry,
+        zone1_lamps,
+        zone2_lamps,
+    ):
+        manager = entry.runtime_data
+        lamp1 = zone1_lamps[0].entity_id
+        lamp2 = zone2_lamps[0].entity_id
+        hass.states.async_set(lamp1, "on", {"friendly_name": "Ceiling Lamp"})
+        hass.states.async_set(lamp2, "on", {"friendly_name": "Kitchen Ceiling"})
+
+        select1 = entity_registry.async_get_entity_id(
+            "select", DOMAIN, manager.zones[ZONE_ID].unique_id
+        )
+        select2 = entity_registry.async_get_entity_id(
+            "select", DOMAIN, manager.zones[ZONE_TWO_ID].unique_id
+        )
+        assert select1 is not None
+        assert select2 is not None
+
+        dimmer_id = _register_dimmer_device(hass, DIMMER_IEEE, "Hall Dimmer")
+        detached_dev_id = _register_dimmer_device(hass, "00:17:88:01:20:00:00:01", "Wall Switch")
+        zha_entry = MockConfigEntry(domain="zha")
+        zha_entry.add_to_hass(hass)
+        sensor_entry = entity_registry.async_get_or_create(
+            "binary_sensor",
+            "zha",
+            "wall_switch_state",
+            suggested_object_id="wall_switch",
+            device_id=detached_dev_id,
+        )
+        zone_dev = device_registry.async_get_or_create(
+            config_entry_id=zha_entry.entry_id,
+            identifiers={("zha", "00:17:88:01:20:00:00:02")},
+            name="Two Gang Whole Room",
+        )
+        detached_trigger = {
+            "trigger": "device",
+            "domain": "zha",
+            "device_id": detached_dev_id,
+            "type": "remote_button_short_release",
+            "subtype": "turn_on",
+        }
+        zone_dev_trigger = {
+            "trigger": "event",
+            "event_type": "zha_event",
+            "event_data": {"device_id": zone_dev.id},
+        }
+
+        await setup_blueprint_automations(
+            hass,
+            [
+                (
+                    "dimmer_switch.yaml",
+                    f"{DOMAIN}/dimmer_switch.yaml",
+                    "hall_dimmer",
+                    "Hall Dimmer",
+                    {"dimmer": dimmer_id, "scene_select": select1, "scene_1": "relax"},
+                ),
+                (
+                    "detached_switch.yaml",
+                    f"{DOMAIN}/detached_switch.yaml",
+                    "gang_a",
+                    "Gang A",
+                    {
+                        "switch_trigger": detached_trigger,
+                        "scene_select": select1,
+                        "lights": [lamp1],
+                        "scene": "relax",
+                    },
+                ),
+                (
+                    "detached_switch.yaml",
+                    f"{DOMAIN}/detached_switch.yaml",
+                    "gang_b",
+                    "Gang B",
+                    {
+                        "switch_trigger": detached_trigger,
+                        "scene_select": select2,
+                        "lights": [lamp2],
+                        "scene": "read",
+                    },
+                ),
+                (
+                    "detached_switch.yaml",
+                    f"{DOMAIN}/detached_switch.yaml",
+                    "room_gang_a",
+                    "Room Gang A",
+                    {
+                        "switch_trigger": zone_dev_trigger,
+                        "scene_select": select1,
+                        "scene": "relax",
+                    },
+                ),
+                (
+                    "detached_switch.yaml",
+                    f"{DOMAIN}/detached_switch.yaml",
+                    "room_gang_b",
+                    "Room Gang B",
+                    {
+                        "switch_trigger": zone_dev_trigger,
+                        "scene_select": select2,
+                        "scene": "read",
+                    },
+                ),
+                (
+                    "bound_switch_sync.yaml",
+                    f"{DOMAIN}/bound_switch_sync.yaml",
+                    "sync_dimmer",
+                    "Dimmer Sync",
+                    {
+                        "switch_trigger": {
+                            "trigger": "event",
+                            "event_type": "zha_event",
+                            "event_data": {"device_ieee": DIMMER_IEEE.upper()},
+                        },
+                        "lights": [lamp1],
+                        "delay": 1,
+                    },
+                ),
+                (
+                    "bound_switch_sync.yaml",
+                    f"{DOMAIN}/bound_switch_sync.yaml",
+                    "sync_gang_a",
+                    "Gang A Sync",
+                    {
+                        "switch_trigger": {"trigger": "state", "entity_id": sensor_entry.entity_id},
+                        "lights": [lamp1],
+                        "delay": 0.5,
+                    },
+                ),
+                (
+                    "bound_switch_sync.yaml",
+                    f"{DOMAIN}/bound_switch_sync.yaml",
+                    "sync_room_b",
+                    "Room Gang B Sync",
+                    {
+                        "switch_trigger": zone_dev_trigger,
+                        "lights": [lamp2],
+                        "delay": 1,
+                    },
+                ),
+                (
+                    "bound_switch_sync.yaml",
+                    f"{DOMAIN}/bound_switch_sync.yaml",
+                    "sync_ambiguous",
+                    "Ambiguous Sync",
+                    {
+                        "switch_trigger": detached_trigger,
+                        "lights": [lamp1, lamp2],
+                        "delay": 2,
+                    },
+                ),
+            ],
+        )
+        for aid in ("dimmer_sync", "gang_a_sync", "room_gang_b_sync", "ambiguous_sync"):
+            entity_registry.async_update_entity(
+                f"automation.{aid}", labels={manager.automations_label}
+            )
+
+        assert current_room_automation_ids(manager) == []
+
+        with subscribed(hass, admin=True) as admin_sub:
+            admin_payload = ws_events(admin_sub)[0]
+        assert admin_payload["room_automations"] == []
+        by_name = {sw["name"]: sw for sw in admin_payload["switches"]}
+        assert set(by_name) == {
+            "Hall Dimmer",
+            "Gang A",
+            "Gang B",
+            "Room Gang A",
+            "Room Gang B",
+            "Ambiguous Sync",
+        }
+        assert [s["entity_id"] for s in by_name["Hall Dimmer"]["sync"]] == [
+            "automation.dimmer_sync"
+        ]
+        assert by_name["Gang A"]["lights"] == ["Ceiling Lamp"]
+        assert by_name["Gang A"]["sync"] == [
+            {
+                "entity_id": "automation.gang_a_sync",
+                "name": "Gang A Sync",
+                "lights": ["Ceiling Lamp"],
+                "delay": 0.5,
+                "config_id": "sync_gang_a",
+            }
+        ]
+        assert by_name["Gang B"]["lights"] == ["Kitchen Ceiling"]
+        assert "sync" not in by_name["Gang B"]
+        assert "lights" not in by_name["Room Gang A"]
+        assert "sync" not in by_name["Room Gang A"]
+        assert [s["entity_id"] for s in by_name["Room Gang B"]["sync"]] == [
+            "automation.room_gang_b_sync"
+        ]
+        assert by_name["Ambiguous Sync"]["kind"] == "bound_switch_sync"
+        assert set(by_name["Ambiguous Sync"]["zone_ids"]) == {ZONE_ID, ZONE_TWO_ID}
+
+        with subscribed(hass, admin=False) as user_sub:
+            user_switches = ws_events(user_sub)[0]["switches"]
+        for sw in user_switches:
+            assert "config_id" not in sw
+            for item in sw.get("sync", ()):
+                assert "config_id" not in item
