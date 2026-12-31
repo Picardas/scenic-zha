@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence, Set as AbstractSet
-from contextlib import contextmanager, suppress
-import functools
+from contextlib import contextmanager
 import logging
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
@@ -39,6 +38,7 @@ from zigpy.types import EUI64
 from zigpy.zcl.clusters.general import LevelControl, OnOff
 from zigpy.zcl.foundation import ReadAttributesResponse, Status
 
+from . import zha_compat
 from .const import DOMAIN
 from .engine import SCENE_TRANSITION, TransportError
 from .models import Lamp, LampKind, ZoneConfig
@@ -326,16 +326,13 @@ class ZhaSceneTransport:
         guarded: list[Light] = []
         for lamp in lamps:
             light = _resolve_light(self._hass, lamp.entity_id)
-            if light is not None:
-                _cancel_transition_listener(light)
-                light.async_transition_set_flag()
+            if light is not None and zha_compat.begin_transition_guard(light):
                 guarded.append(light)
         try:
             yield
         finally:
             for light in guarded:
-                if light.is_transitioning and light._transition_listener is None:  # noqa: SLF001
-                    _finish_transition(light)
+                zha_compat.end_transition_guard_if_unarmed(light)
 
     def settle_transition(self, lamp: Lamp, *, transition: float | None = None) -> None:
         """
@@ -352,8 +349,8 @@ class ZhaSceneTransport:
         if fade_s is None:
             return
         light = _resolve_light(self._hass, lamp.entity_id)
-        if light is not None and light.is_transitioning:
-            _arm_transition(light, fade_s + _ASSUME_TRANSITION_BUFFER)
+        if light is not None and bool(getattr(light, "is_transitioning", False)):
+            zha_compat.arm_transition(light, fade_s + _ASSUME_TRANSITION_BUFFER)
 
     def assume_state(
         self,
@@ -373,9 +370,9 @@ class ZhaSceneTransport:
         :param transition: Expected fade duration in seconds, or None for the default fade.
         """
         light = _resolve_light(self._hass, lamp.entity_id)
-        if light is not None and light.is_transitioning:
+        if light is not None and bool(getattr(light, "is_transitioning", False)):
             # ZHA ignores state updates of a light that is still fading
-            _clear_transition(light)
+            zha_compat.clear_transition(light)
         try:
             endpoint, on_off = self._cluster(lamp, CLUSTER_ON_OFF)
         except TransportError as err:
@@ -383,15 +380,15 @@ class ZhaSceneTransport:
             return
         color_updated = False
         if light is not None and level is not None and (xy is not None or mireds is not None):
-            color_updated = _assume_light_color(light, xy=xy, mireds=mireds)
+            color_updated = zha_compat.assume_light_color(light, xy=xy, mireds=mireds)
         clusters = endpoint.in_clusters
         if level is not None and (cluster := clusters.get(CLUSTER_LEVEL)) is not None:
             cluster.update_attribute(LevelControl.AttributeDefs.current_level.id, level)
         on_off.update_attribute(OnOff.AttributeDefs.on_off.id, level is not None)
         if color_updated and light is not None:
-            light.maybe_emit_state_changed_event()
+            zha_compat.emit_state_changed(light)
         if light is not None and (fade_s := _guarded_fade(transition)) is not None:
-            _arm_transition(light, fade_s + _ASSUME_TRANSITION_BUFFER)
+            zha_compat.arm_transition(light, fade_s + _ASSUME_TRANSITION_BUFFER)
 
 
 def _resolve_light(hass: HomeAssistant, entity_id: str) -> Light | None:
@@ -409,94 +406,6 @@ def _guarded_fade(transition: float | None) -> float | None:
     """Return a fade duration in `[0, _MAX_GUARDED_TRANSITION)` seconds, or None."""
     fade_s = SCENE_TRANSITION / 10 if transition is None else transition
     return fade_s if 0 <= fade_s < _MAX_GUARDED_TRANSITION else None
-
-
-def _cancel_transition_listener(light: Light) -> None:
-    """Cancel any pending transition timer on `light` and drop it from ZHA's handle list."""
-    old_handle = light._transition_listener  # noqa: SLF001
-    light._async_unsub_transition_listener()  # noqa: SLF001
-    if old_handle is not None:
-        with suppress(ValueError):
-            light._tracked_handles.remove(old_handle)  # noqa: SLF001
-
-
-def _clear_transition(light: Light) -> None:
-    """Clear an in-progress transition on `light` without flushing a stale brightness buffer."""
-    light._transition_brightness_buffer = None  # noqa: SLF001
-    light.transition_off()  # type: ignore[no-untyped-call]
-    light._transitioning_individual = False  # noqa: SLF001
-    _cancel_transition_listener(light)
-
-
-def _finish_transition(light: Light, handle: asyncio.TimerHandle | None = None) -> None:
-    """
-    End a guarded transition on `light`, discarding non-zero buffered mid-fade brightness.
-
-    Honours a buffered 0 (meaning the lamp reported `on_off = False` while guarded) so a light
-    that actually turned off is not left optimistically on.
-    """
-    buffered = light._transition_brightness_buffer  # noqa: SLF001
-    _clear_transition(light)
-    if handle is not None:
-        with suppress(ValueError):
-            light._tracked_handles.remove(handle)  # noqa: SLF001
-    if buffered == 0:
-        light._state = False  # noqa: SLF001
-        light.maybe_emit_state_changed_event()
-
-
-def _arm_transition(light: Light, duration: float) -> None:
-    """Arm a transition guard on `light` for `duration` seconds without flushing mid-fade levels."""
-    _cancel_transition_listener(light)
-    light.async_transition_set_flag()
-    handle: asyncio.TimerHandle | None = None
-
-    def _on_complete() -> None:
-        _finish_transition(light, handle)
-
-    handle = asyncio.get_running_loop().call_later(duration, _on_complete)
-    light._transition_listener = handle  # noqa: SLF001
-    light._tracked_handles.append(handle)  # noqa: SLF001
-
-
-def _assume_light_color(
-    light: Light,
-    *,
-    xy: tuple[float, float] | None,
-    mireds: int | None,
-) -> bool:
-    """Update ZHA's cached colour mode and value on `light`; return whether it changed."""
-    supported = light.supported_color_modes
-    # ZHA's Light entity does not listen to Color cluster reports, and
-    # restore_external_state_attributes leaves the inactive attribute set across mode switches.
-    if xy is not None and ColorMode.XY in supported:
-        return _set_light_color(light, ColorMode.XY, xy, None)
-    if mireds is not None and ColorMode.COLOR_TEMP in supported:
-        lo, hi = light.min_mireds, light.max_mireds
-        if lo and hi and lo <= hi:
-            mireds = min(max(mireds, lo), hi)
-        return _set_light_color(light, ColorMode.COLOR_TEMP, None, mireds)
-    return False
-
-
-def _set_light_color(
-    light: Light, mode: ColorMode, xy: tuple[float, float] | None, mireds: int | None
-) -> bool:
-    """Set ZHA's private colour state of `light`; log and return False if ZHA changed it."""
-    if not all(hasattr(light, attr) for attr in ("_color_mode", "_xy_color", "_color_temp")):
-        _warn_light_changed()
-        return False
-    light._color_mode, light._xy_color, light._color_temp = mode, xy, mireds  # noqa: SLF001
-    return True
-
-
-@functools.cache
-def _warn_light_changed() -> None:
-    """Log once that ZHA's lights no longer keep their colour where Scenic-ZHA sets it."""
-    _LOGGER.warning(
-        "ZHA changed how lights keep their colour: lights may show their old colour after a "
-        "scene until Scenic-ZHA is updated"
-    )
 
 
 @callback
