@@ -47,7 +47,8 @@ combine-as-imports = true
 python_version = "3.14"
 strict = true
 warn_unreachable = true
-packages = ["custom_components.scenic_zha"]
+explicit_package_bases = true
+files = ["custom_components/scenic_zha", "tools"]
 
 [[tool.mypy.overrides]]
 module = ["zha.*"]
