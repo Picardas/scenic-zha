@@ -990,6 +990,21 @@ def _attach_excluded_lights(
         payload["excluded_lights"] = excluded_lights
 
 
+def _scene_image_url(
+    manager: ScenicZhaManager,
+    kind: SceneKind,
+    key: str,
+    payload: dict[str, Any],
+) -> str | None:
+    """Resolve a scene's custom image URL, falling back to `effect.base` for effects."""
+    images = manager.dashboard_state.scene_images
+    if (url := images.get(key.replace(":", "_").lower())) is not None:
+        return url
+    if kind is SceneKind.EFFECT and isinstance(base := payload.get("base"), str):
+        return images.get(base.lower())
+    return None
+
+
 def _scene_entry(
     manager: ScenicZhaManager,
     zone: ZoneConfig | None,
@@ -1027,9 +1042,7 @@ def _scene_entry(
             _add_palette_metadata(payload, manager.zone_palette(zone, raw_palette))
     _attach_override_flags(manager, zone, key, payload)
     _attach_excluded_lights(manager, zone, key, payload)
-    if (
-        image_url := manager.dashboard_state.scene_images.get(key.replace(":", "_").lower())
-    ) is not None:
+    if (image_url := _scene_image_url(manager, kind, key, payload)) is not None:
         payload["image"] = image_url
     return payload
 

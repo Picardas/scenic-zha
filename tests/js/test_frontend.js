@@ -2018,6 +2018,99 @@ test("preloadSceneImages marks decoded images ready immediately on ScenicZhaScen
   }
 });
 
+test("LightPickerSheet renders effect thumbnails with fallback, preload, and library hydration", async () => {
+  await withDomMocks(async () => {
+    const prevImage = globalThis.Image;
+    const prevSharedData = T.shared.data;
+    const preloadedUrl = "/local/scenic_zha/scenes/fx_candle_test.webp";
+    const coldUrl = "/local/scenic_zha/scenes/fx_fire_test.webp";
+    const zoneFallbackUrl = "/local/scenic_zha/scenes/fx_glisten_test.webp";
+    const libHydratedUrl = "/local/scenic_zha/scenes/fx_cosmos_test.webp";
+    const created = [];
+    globalThis.Image = class {
+      constructor() { created.push(this); }
+      addEventListener() {}
+      decode() { return new Promise(() => {}); }
+    };
+    const cleanupUrls = [preloadedUrl, coldUrl, zoneFallbackUrl, libHydratedUrl];
+    try {
+      T.decodedSceneImages.add(preloadedUrl);
+      const mockHass = {
+        states: { "light.fx": { state: "on", attributes: { supported_color_modes: ["xy"] } } },
+        callWS: async (msg) => {
+          if (msg.type === "scenic_zha/library") {
+            return {
+              scenes: [
+                { key: "candle", kind: "effect", base: "candle", preset: 1, name: "Candle", image: preloadedUrl },
+                { key: "fire", kind: "effect", base: "fire", preset: 1, name: "Fireplace", image: coldUrl },
+                { key: "sparkle", kind: "effect", base: "sparkle", preset: 1, name: "Sparkle", image: "https://evil.example/s.webp" },
+                { key: "cosmos", kind: "effect", base: "cosmos", preset: 1, name: "Cosmos", image: libHydratedUrl },
+              ],
+            };
+          }
+          return null;
+        },
+      };
+      T.shared.data = {
+        ...(prevSharedData || {}),
+        zone_scenes: {
+          z1: [{ key: "glisten", kind: "effect", base: "glisten", name: "Glisten", image: zoneFallbackUrl }],
+        },
+      };
+      const lamp = { entity_id: "light.fx", kind: "color", hue_effects: true };
+      const picker = new T.LightPickerSheet(mockHass, { zone_id: "z1", lamps: [lamp] }, lamp);
+      picker._caps = T.lampCapabilities(lamp, mockHass.states["light.fx"], picker.zone);
+      picker._tab = "effects";
+      picker._buildDom();
+      picker._sync();
+
+      const fxBtn = (base) => findAll(picker._el.fxGrid, (n) => n.className === "lp-fx-btn" && n.dataset.base === base)[0];
+      const findThumb = (btn) => findAll(btn, (n) => n.className === "lp-fx-thumb")[0];
+      const findImg = (btn) => findAll(btn, (n) => n.className === "lp-fx-img")[0];
+      const findIcon = (btn) => findAll(btn, (n) => n.localName === "ha-icon")[0];
+
+      // Before library loads, glisten picks up safe zone scene image; cosmos has plain icon
+      equal([fxBtn("glisten").classList.contains("has-img"), findImg(fxBtn("glisten"))?.src], [true, zoneFallbackUrl], "falls back to zone effect base image before library load");
+      equal([fxBtn("cosmos").classList.contains("has-img"), Boolean(findThumb(fxBtn("cosmos")))], [false, false], "no thumbnail before library load when not in zone");
+
+      // Hydrate from library -> preloads base effect images and rebuilds grid
+      await picker._ensureLibrary();
+      check(created.some((i) => i.src === libHydratedUrl), "_ensureLibrary preloads library effect base images");
+      check(created.every((i) => !i.src.startsWith("https://")), "unsafe URLs are not preloaded");
+
+      // Preloaded image is immediately .ready and hides fallback ha-icon
+      const candleBtn = fxBtn("candle");
+      equal([candleBtn.classList.contains("has-img"), findIcon(candleBtn).hidden, findImg(candleBtn).classList.contains("ready")], [true, true, true], "decoded image renders .ready immediately with hidden ha-icon");
+
+      // Cold image waits for load, adds to decodedSceneImages, then sets .ready
+      const fireBtn = fxBtn("fire");
+      const fireImg = findImg(fireBtn);
+      equal([fireBtn.classList.contains("has-img"), fireImg.classList.contains("ready"), T.decodedSceneImages.has(coldUrl)], [true, false, false], "cold image waits for load");
+      fireImg.dispatchEvent({ type: "load" });
+      equal([fireImg.classList.contains("ready"), T.decodedSceneImages.has(coldUrl)], [true, true], "load marks .ready and caches URL");
+
+      // Library-only effect (not added to zone) receives its thumbnail
+      const cosmosBtn = fxBtn("cosmos");
+      equal([cosmosBtn.classList.contains("has-img"), findImg(cosmosBtn)?.src], [true, libHydratedUrl], "library hydration adds thumbnail for unoffered effect");
+
+      // Unsafe URL and missing image stay plain ha-icon
+      for (const base of ["sparkle", "prism"]) {
+        const plain = fxBtn(base);
+        equal([plain.classList.contains("has-img"), Boolean(findThumb(plain)), findIcon(plain).hidden], [false, false, false], `${base} uses plain ha-icon`);
+      }
+
+      // Error falls back cleanly to ha-icon
+      const cosmosThumb = findThumb(cosmosBtn);
+      findImg(cosmosBtn).dispatchEvent({ type: "error" });
+      equal([cosmosBtn.classList.contains("has-img"), cosmosThumb.hidden, findIcon(cosmosBtn).hidden], [false, true, false], "image error falls back to ha-icon");
+    } finally {
+      for (const u of cleanupUrls) T.decodedSceneImages.delete(u);
+      T.shared.data = prevSharedData;
+      globalThis.Image = prevImage;
+    }
+  });
+});
+
 test("SceneEditor supports scope switching, Reset, and live previewed reset (B5)", async () => {
   await withDomMocks(async () => {
     const globalScene = {

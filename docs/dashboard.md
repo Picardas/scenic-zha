@@ -52,7 +52,7 @@ Open **Configure** on Scenic-ZHA for integration-wide settings:
   - **Recolour Home Assistant light cards:** Applies dashboard colours to tile cards and light-dialog sliders (off by default; explicit tile colours are kept, with automatic fallback if Home Assistant changes).
   - **Redirect Overview Lights to Scenic-ZHA:** Routes Home Assistant's Overview **Lights** summary to the Scenic-ZHA dashboard (off by default).
   - **Dashboard label:** Selects which routines and standalone smart plugs appear on the dashboard (see [Showing automations, scripts & plugs](#showing-automations-scripts--plugs)).
-  - **Scene images folder:** Relative subfolder under `/config/www` (for example `scenic_zha/scenes`, served at `/local/scenic_zha/scenes/...`) containing `<scene_key>` images (`.webp`, `.avif`, `.jpg`, `.jpeg`, `.png`; `.webp` preferred, `*_original.*` ignored). Images fill each scene's medallion while the active wash stays generated, falling back to generated colours when missing.
+  - **Scene images folder:** Relative subfolder under `/config/www` (for example `scenic_zha/scenes`, served at `/local/scenic_zha/scenes/...`) containing `<scene_key>` images (`.webp`, `.avif`, `.jpg`, `.jpeg`, `.png`; `.webp` preferred, `*_original.*` ignored). Images fill each scene's medallion while the active wash stays generated, falling back to generated colours when missing. Effect presets and custom effects fall back to their base effect image (for example `candle.webp`) when no per-key image exists, and effect thumbnails also appear in the per-light Effects picker.
 - **Add Lights Dashboard:** Shown only after deleting the dashboard; restores it on the next page load.
 
 ## Generating & optimizing scene images (`tools/scene_images.py`)
