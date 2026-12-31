@@ -78,14 +78,14 @@ custom_components/scenic_zha/
   services.py         activate, activate_scene, rewrite_scenes
   dashboard_store.py  stdlib-only store normalization (layouts, orders) and scan_scene_images
   dashboard_state.py  dashboard state, async scene-image refresh (5 s cooldown), registry/routine listeners
-  dashboard_payloads.py  config/library/subscribe payloads, swatches, colour conversions, umbrella detection
-  dashboard_ws.py     shared WS error codes, probatio schemas, auth/target helpers, manager decorators
+  dashboard_payloads.py  thin raw config/library/subscribe payloads and umbrella detection (no swatches/scene icons)
+  dashboard_ws.py     shared WS error codes, probatio schemas, auth/target helpers, forward sRGB D65 rgb_to_xy, manager decorators
   dashboard_editor.py 12 WS commands for scene editing, custom CRUD, and live preview
   dashboard.py        static frontend registration, subscriptions, 15 core/layout/lamp WS commands (27 total)
   frontend/           scenic-zha-loader.js (ES module) and committed esbuild bundle scenic-zha.js
 frontend/
-  build.mjs           esbuild bundler (frontend/src/index.js -> custom_components/scenic_zha/frontend/scenic-zha.js)
-  src/                20 acyclic ES modules authoring the Lights dashboard (zero build for HACS users)
+  build.mjs           esbuild bundler (frontend/src/index.ts -> custom_components/scenic_zha/frontend/scenic-zha.js, production)
+  src/                30 acyclic strict erasable TypeScript + Lit 3 modules authoring the Lights dashboard (zero build for HACS users)
 blueprints/automation/scenic_zha/
   dimmer_switch.yaml, tap_dial.yaml, detached_switch.yaml, bound_switch_sync.yaml, wake_up.yaml,
   evening_lights.yaml, coming_home.yaml, bedtime.yaml, nightlight.yaml, leaving_home.yaml, away.yaml
@@ -297,49 +297,68 @@ the zone's LRU palette slot is evicted and the write retried once. The cache cle
 
 ## Lights dashboard
 
-The Lights dashboard is authored as ES modules under `frontend/src/` and bundled into the committed classic IIFE
+The Lights dashboard is authored as 30 strict erasable TypeScript + Lit 3 modules under `frontend/src/`
+(`tsconfig.json`: `strict`, `erasableSyntaxOnly`, `verbatimModuleSyntax`, `allowImportingTsExtensions`; Lit
+elements use `static override properties` with `declare` fields initialized in constructors, no decorators)
+and bundled with `conditions: ["production"]` into the committed classic IIFE
 `custom_components/scenic_zha/frontend/scenic-zha.js` via `npm run build:frontend` (dev/CI only; HACS installs
 require zero build). `dashboard.py` registers `scenic-zha-loader.js` and `scenic-zha.js` with a content-hash
 `?v=` query string on entry setup and removes them on unload.
-`ScenicZhaStrategy` (`custom:scenic-zha`) sets `static registryDependencies = []` and renders one
-`custom:scenic-zha-app` panel backed by `scenic_zha/config`.
+13 pure zero-`lit` core/math modules (`constants.ts`, `colors.ts`, `state.ts`, `images.ts`, `offline.ts`,
+`library.ts`, `store.ts`, `ha-integration.ts`, `ui.ts`, `light-bar-math.ts`, `light-picker-math.ts`,
+`routines-logic.ts`, `add-scene-logic.ts`) stay separated from Lit components (`types.ts`, `styles.ts`,
+`base-card.ts`, `light-tile.ts`, `room-tile.ts`, `light-picker-panels.ts`, etc.).
+`ScenicZhaStrategy` (`ll-strategy-dashboard-scenic-zha`, `custom:scenic-zha`) sets
+`static registryDependencies: string[] = []` and renders one `custom:scenic-zha-app` panel backed by
+`scenic_zha/config`.
 
-**Elements (`scenic-zha.js`):**
+**Elements (14 registered in `frontend/src/index.ts` -> `scenic-zha.js`):**
+- `ll-strategy-dashboard-scenic-zha` (`ScenicZhaStrategy`): dashboard strategy entry point.
 - `scenic-zha-app` (`ScenicZhaApp`): room overview beside the open room (single pane on phones) with
   admin-only inline Edit pencil (`HEAD_PEN_CSS`, morphing to a Done pill) for drag-and-drop room ordering.
-- `scenic-zha-room-tile` (`ScenicZhaRoomTile`): overview room card extending `ScenicZhaLightBar` (toggle icon,
-  open room, proportional dimmer).
-- `scenic-zha-room` (`ScenicZhaRoom`): header bar (`scenic-zha-light-bar` using `scaleBrightnessProportional`
-  water-filling dimmer), `SceneStrip` (≤ 2 rows, drag-reorder in Manage, `.scene-actions` below with **Scene
-  gallery** and **+**), Lights row, Accessories row (`.sw` remote cards + plugs; `stripSizes()` returns
-  `{ cw, rh }`), and Automations (native toggles / `.run-btn`, drag-reorder saved via shared cross-room
-  `scenic_zha/set_automation_order`).
-- `scenic-zha-light-tile` (`ScenicZhaLightTile`): lamp or plug card; bubble toggles, vertical drag dims lights, card
-  tap opens `LightPickerSheet` (or HA `more-info` for plugs).
-- `scenic-zha-scene-tile` (`ScenicZhaSceneTile`): circular medallion (image or generated wash; dynamic pause/play
-  overlay uses `dynamic_switch_entity_id` for rooms or `set_playing` for single lamps).
-- `scenic-zha-routine`: modal sheet for a labelled automation/script with native helper controls, Last ran,
-  and admin editor link.
-- `scenic-zha-light-card` (`ScenicZhaLightCard` + editor): embeddable single-room card (`embedded: true`).
-- `scenic-zha-sheet` (`openSheet`, `confirmAction`): modal/bottom sheet hosting the Add a scene flow (`hub`,
-  `gallery`, `effects`), `LightPickerSheet` (**Colour**, **Temp**, **Effects**, **Scenes** tabs; wide-Kelvin
-  `1000–20000 K` slider, Hue effects via `set_lamp_effect`, Own Scenes via `start_lamp_scene`), and unified
-  `SceneEditor` (`new | add | edit`, `DYNAMIC_SPEED_STEPS`, live preview, **Applies to: This room / All rooms**
-  for built-ins, Reset, Delete, Replace on saved scenes).
+- `scenic-zha-room-tile` (`ScenicZhaRoomTile`, `room-tile.ts`): overview room card extending
+  `ScenicZhaLightBar` (toggle icon, open room, proportional dimmer).
+- `scenic-zha-room` (`ScenicZhaRoom`): header bar (`scenic-zha-light-bar` using `light-bar-math.ts` /
+  `scaleBrightnessProportional` water-filling dimmer), `SceneStrip` (≤ 2 rows, drag-reorder in Manage,
+  `.scene-actions` below with **Scene gallery** and **+**), Lights row, Accessories row (`.sw` remote cards +
+  plugs; `stripSizes()` returns `{ cw, rh }`), and Automations (native toggles / `.run-btn`, drag-reorder saved
+  via shared cross-room `scenic_zha/set_automation_order`).
+- `scenic-zha-light-bar` (`ScenicZhaLightBar`): zone or lamp water-filling dimmer bar.
+- `scenic-zha-light-tile` (`ScenicZhaLightTile`, `light-tile.ts`): lamp or plug card; bubble toggles, vertical
+  drag dims lights, card tap opens `scenic-zha-light-picker` (or HA `more-info` for plugs).
+- `scenic-zha-scene-tile` (`ScenicZhaSceneTile`): circular medallion (image or generated wash; dynamic
+  pause/play overlay uses `dynamic_switch_entity_id` for rooms or `set_playing` for single lamps).
+- `scenic-zha-routine` (`ScenicZhaRoutine`): modal sheet for a labelled automation/script with native helper
+  controls (`routines-logic.ts`), Last ran, and admin editor link.
+- `scenic-zha-light-card` (`ScenicZhaLightCard`) & `scenic-zha-light-card-editor` (`ScenicZhaLightCardEditor`):
+  embeddable single-room card (`embedded: true`) and its Lovelace card editor.
+- `scenic-zha-sheet` (`ScenicZhaSheet`, `openSheet`, `confirmAction`): modal/bottom sheet hosting:
+  - `scenic-zha-add-scene` (`ScenicZhaAddScene`, `add-scene-logic.ts`): Add a scene flow (`hub`, `gallery`,
+    `effects`).
+  - `scenic-zha-light-picker` (`ScenicZhaLightPicker` / `LightPickerSheet`, `light-picker-math.ts`,
+    `light-picker-panels.ts`): **Colour**, **Temp**, **Effects**, **Scenes** tabs; wide-Kelvin `1000–20000 K`
+    slider, Hue effects via `set_lamp_effect`, Own Scenes via `start_lamp_scene`.
+  - `scenic-zha-scene-editor` (`ScenicZhaSceneEditor`): unified editor (`new | add | edit`,
+    `DYNAMIC_SPEED_STEPS`, live preview, **Applies to: This room / All rooms** for built-ins, Reset, Delete,
+    Replace on saved scenes).
 
 **Shared state, permissions & storage:** one `scenic_zha/subscribe` stream pushes `config_revision`,
 `layouts`, `room_order`, `smart_slots`, `zone_scenes`, `lamp_scenes`, `lamp_effects`, `unresponsive_lamps`,
 `switches`, `room_automations` (with non-admin-safe `summary` descriptors; `config_id` admin-only),
 `labelled_plugs`, `automation_order`, and `zone_accessory_orders`; `scenic_zha/ui_options` streams
-`recolour_light_cards`, `redirect_overview_lights`, and `dashboard_path`. `_zone_payload` (`dashboard_payloads.py`) exposes `area_id`,
-`area_name`, `area_icon`, `lamps[].hue_effects`, `ct_min_kelvin`/`ct_max_kelvin`/`has_color`, `plugs`,
-`dynamic_switch_entity_id`, `umbrella`, and scene `image` URLs — never `lamp.ieee`, `lamp.area_id`,
-`zone.unique_id`, or `zone.has_dynamic`. Mutations go through optimistic `changeShared` with rollback on error.
-Manage commands require admin; per-lamp commands check `_may_control_zone` and `POLICY_CONTROL`.
-`DashboardState` serializes `dashboard` (`added`, `layouts`, `room_order`, `automation_order`,
-`zone_accessory_orders`; migrating legacy `zone_automation_orders` on load via `dashboard_store`);
-`builtin_overrides` stores global built-in diffs layered beneath `ZoneConfig.*_settings` without custom
-names. Umbrella zones are groups with ≥ 2 lamps strictly containing another zone's lamps.
+`recolour_light_cards`, `redirect_overview_lights`, and `dashboard_path`. `dashboard_payloads.py` emits thin
+data-only payloads: scene entries omit `rgb_colors` and `icon` (derived client-side via `sceneRgbColors`,
+`sceneBrightness`, and `isDynamicScene` in `colors.ts` and `sceneIcon` in `constants.ts`); `SAVED` carries
+IEEE-free `lamps`, `SMART` carries `slot_swatch`, and `STANDARD`/`EFFECT`/`PALETTE` carry `brightness`.
+`_zone_payload` exposes `area_id`, `area_name`, `area_icon` (zone `icon` remains server-side),
+`lamps[].hue_effects`, `ct_min_kelvin`/`ct_max_kelvin`/`has_color`, `plugs`, `dynamic_switch_entity_id`,
+`umbrella`, and scene `image` URLs — never `lamp.ieee`, `lamp.area_id`, `zone.unique_id`, or `zone.has_dynamic`.
+Mutations go through optimistic `changeShared` with rollback on error. Manage commands require admin;
+per-lamp commands check `_may_control_zone` and `POLICY_CONTROL`. `DashboardState` serializes `dashboard`
+(`added`, `layouts`, `room_order`, `automation_order`, `zone_accessory_orders`; migrating legacy
+`zone_automation_orders` on load via `dashboard_store`); `builtin_overrides` stores global built-in diffs
+layered beneath `ZoneConfig.*_settings` without custom names. Umbrella zones are groups with ≥ 2 lamps strictly
+containing another zone's lamps.
 
 **Subscription triggers:** `_DashboardSubscription` listens to `SIGNAL_DASHBOARD_UPDATED`,
 `SIGNAL_LIBRARY_UPDATED`, `SIGNAL_PLAYBACK_UPDATED`, `SIGNAL_CONFIG_ENTRY_CHANGED`, per-zone
@@ -413,8 +432,9 @@ uv venv && uv pip install -r requirements_test.txt
 npm ci
 npm run build:frontend           # rebuild scenic-zha.js after editing frontend/src/
 npm run check:frontend           # verify committed bundle matches frontend/src/
-node tests/js/check_syntax.js
-node tests/js/test_frontend.js
+npm run typecheck                # strict tsc --noEmit on frontend/src/**/*.ts
+npm run test:frontend            # check_syntax.js (stripTypeScriptTypes) + pure zero-lit .ts unit tests
+npm run test:e2e                 # Playwright Chromium E2E suite (optional PLAYWRIGHT_CHROME_PATH override)
 ```
 
 Open [`tests/harness/index.html`](tests/harness/index.html) over HTTP from the repo root

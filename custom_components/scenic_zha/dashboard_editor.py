@@ -22,7 +22,7 @@ from .const import (
     MAX_CUSTOM_PALETTES,
     MAX_CUSTOM_SMART_SCENES,
 )
-from .dashboard_payloads import clamp_brightness, kelvin_to_mired, rgb_to_xy, xy_to_rgb
+from .dashboard_payloads import clamp_brightness, kelvin_to_mired
 from .dashboard_ws import (
     BRIGHTNESS_SCHEMA,
     COLOR_TEMPERATURE_SCHEMA,
@@ -40,6 +40,7 @@ from .dashboard_ws import (
     build_effect_color,
     refuse_in_use,
     refuse_save,
+    rgb_to_xy,
     strict_json_int,
     validate_speed,
     with_async_manager,
@@ -138,7 +139,6 @@ def _resolve_zone_scene_name(
 def _build_zone_palette_colors(
     raw_stops: list[dict[str, Any]],
     default: Palette,
-    resolved: Palette,
 ) -> tuple[PaletteColor, ...] | None:
     """Build palette stop overrides, preserving exact built-in stops and collapsing unchanged."""
     built: list[PaletteColor] = []
@@ -146,15 +146,11 @@ def _build_zone_palette_colors(
         bri = stop["brightness"]
         if index < len(default.colors):
             def_color = default.colors[index]
-            color_same = (
-                _xy_matches(stop["xy"], def_color.xy)
-                if "xy" in stop
-                else stop["rgb"] == xy_to_rgb(def_color.xy)
-            )
-            if color_same and bri == clamp_brightness(def_color.brightness):
+            cand_xy: tuple[float, float] = stop["xy"] if "xy" in stop else rgb_to_xy(stop["rgb"])
+            if _xy_matches(cand_xy, def_color.xy) and bri == clamp_brightness(def_color.brightness):
                 built.append(def_color)
                 continue
-        built.extend(_build_palette_colors([stop], resolved))
+        built.extend(_build_palette_colors([stop]))
     if len(built) == len(default.colors) and all(
         _xy_matches(color.xy, def_color.xy)
         and clamp_brightness(color.brightness) == clamp_brightness(def_color.brightness)
@@ -209,7 +205,7 @@ def _build_zone_palette_settings(
         else zone.palette_settings.get(scene_key)
     )
     colors = (
-        _build_zone_palette_colors(msg["colors"], base, resolved)
+        _build_zone_palette_colors(msg["colors"], base)
         if "colors" in msg
         else (existing.colors if existing is not None else None)
     )
@@ -239,10 +235,10 @@ def _standard_ct_override(
 
 
 def _standard_xy_override(
-    data: dict[str, Any], default: StandardScene, resolved: StandardScene
+    data: dict[str, Any], default: StandardScene
 ) -> tuple[int | None, tuple[float, float] | None, bool]:
     """Resolve `(mireds, xy, clear_xy)` overrides for an `xy` or `rgb` colour choice."""
-    xy = _resolve_standard_xy(data, resolved)
+    xy = _resolve_standard_xy(data)
     xy_override = None if (default.xy is not None and _xy_matches(xy, default.xy)) else xy
     planckian = nearest_planckian_mireds(xy)
     return (None if planckian == default.mireds else planckian), xy_override, False
@@ -265,15 +261,15 @@ def _standard_stop_color_overrides(
         )
     if raw_ct is not None:
         return _standard_ct_override(raw_ct["kelvin"], default, resolved)
-    return _standard_xy_override(stop, default, resolved)
+    return _standard_xy_override(stop, default)
 
 
-def _resolve_standard_xy(data: dict[str, Any], resolved: StandardScene) -> tuple[float, float]:
-    """Resolve `xy` or `rgb` from `data`, preserving `resolved.xy` when RGB matches."""
+def _resolve_standard_xy(data: dict[str, Any]) -> tuple[float, float]:
+    """Resolve `xy` or `rgb` from `data`."""
     if "xy" in data:
         xy: tuple[float, float] = data["xy"]
         return xy
-    return rgb_to_xy(data["rgb"], resolved.xy)
+    return rgb_to_xy(data["rgb"])
 
 
 def _build_zone_standard_settings(
@@ -901,7 +897,7 @@ def websocket_save_palette(
         palette_id=existing.palette_id if existing is not None else f"custom:{ulid_now()}",
         name=name,
         source=PaletteSource.CUSTOM,
-        colors=_build_palette_colors(msg["colors"], existing),
+        colors=_build_palette_colors(msg["colors"]),
         speed=msg.get("speed", existing.speed if existing is not None else DEFAULT_SPEED),
         color_temperature=color_temperature,
     )
@@ -1402,23 +1398,14 @@ async def websocket_delete_captured_scene(
     )
 
 
-def _build_palette_colors(
-    stops: list[dict[str, Any]], existing: Palette | None = None
-) -> list[PaletteColor]:
-    """Convert editor colour stops to `PaletteColor`, preserving exact xy on unchanged stops."""
-    existing_xy: dict[tuple[int, int, int], tuple[float, float]] = {}
-    if existing is not None:
-        for prev in existing.colors:
-            rgb_key = xy_to_rgb(prev.xy)
-            existing_xy.setdefault((rgb_key[0], rgb_key[1], rgb_key[2]), prev.xy)
+def _build_palette_colors(stops: list[dict[str, Any]]) -> list[PaletteColor]:
+    """Convert editor colour stops to `PaletteColor`, preserving explicit `xy`."""
     colors: list[PaletteColor] = []
     for stop in stops:
         if "xy" in stop:
             x, y = stop["xy"]
         else:
-            rgb = stop["rgb"]
-            rgb_tuple = (rgb[0], rgb[1], rgb[2])
-            x, y = rgb_to_xy(rgb_tuple, existing_xy.get(rgb_tuple))
+            x, y = rgb_to_xy(stop["rgb"])
         colors.append(PaletteColor(x=x, y=y, brightness=float(stop["brightness"])))
     return colors
 

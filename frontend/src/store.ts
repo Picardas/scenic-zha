@@ -1,18 +1,42 @@
-import { CARD_RETRY_S, CARD_TRIES, DOMAIN, SHARED_RETRY_S, SHARED_TRIES } from "./constants.js";
-import { preloadSceneImages } from "./images.js";
-import { isStateUnavailable, reconcileUnresponsive } from "./offline.js";
-import { lightBars, pickedTiles, shared } from "./state.js";
-import { statesChanged } from "./ui.js";
+import { CARD_RETRY_S, CARD_TRIES, DOMAIN, SHARED_RETRY_S, SHARED_TRIES } from "./constants.ts";
+import { preloadSceneImages } from "./images.ts";
+import { isStateUnavailable, reconcileUnresponsive } from "./offline.ts";
+import { lightBars, pickedTiles, shared } from "./state.ts";
+import type {
+  ConfigPayload,
+  HaError,
+  HassConnection,
+  HomeAssistant,
+  LightBarConfig,
+  PlugEntry,
+  SceneEntry,
+  SceneLayout,
+  SharedCard,
+  SubscribePayload,
+  ZoneEntry,
+} from "./types.ts";
+
+export interface RetryableCard {
+  _hass: HomeAssistant | null;
+  _config: unknown;
+  _token?: object | null;
+  _tries: number;
+  _retryTimer?: ReturnType<typeof setTimeout> | null;
+}
 
 // ---- Setup & zone helpers ------------------------------------------------
 
-let setupAsked = null;
-let lastSetup = null;
+let setupAsked: Promise<ConfigPayload> | null = null;
+export let lastSetup: ConfigPayload | null = null;
 let setupSeq = 0;
 let setupPreloaded = false;
 let preloadWanted = false;
 
-function loadSetup(hass, force = false, { preload = true } = {}) {
+export function loadSetup(
+  hass: HomeAssistant,
+  force = false,
+  { preload = true }: { preload?: boolean } = {},
+): Promise<ConfigPayload> {
   if (hass) roomsHass = hass;
   if (preload) preloadWanted = true;
   if (force || !setupAsked) {
@@ -31,7 +55,7 @@ function loadSetup(hass, force = false, { preload = true } = {}) {
       if (revBefore != null && lastConfigRevision == null) lastConfigRevision = revBefore;
       if (fresh) notifySharedCards(); // the open cards take the new setup
       return setup;
-    }).catch((err) => {
+    }).catch((err: unknown) => {
       if (setupAsked === req) setupAsked = null;
       throw err;
     });
@@ -47,32 +71,36 @@ function loadSetup(hass, force = false, { preload = true } = {}) {
 // it pushes, see subscribeShared), group members change (config_revision), and rooms, lamps,
 // plugs and areas get renamed in Home Assistant. Either way the setup is loaded afresh,
 // once for all cards, and they rebuild from it.
-let roomNames = null; // the names the setup was loaded with
-let roomIdsTried = null;
-let roomsHass = null; // the newest hass a room or the app was given
-let lastConfigRevision = null;
-const setupNames = (hass, setup) => JSON.stringify((setup?.zones ?? []).map((z) => [
-  hass?.states?.[z.light_entity_id]?.attributes?.friendly_name ?? null,
-  hass?.areas?.[z.area_id]?.name ?? null,
-  ...(z.lamps ?? []).map((l) => hass?.states?.[l.entity_id]?.attributes?.friendly_name ?? null),
-  ...(z.plugs ?? []).map((p) => hass?.states?.[p.entity_id]?.attributes?.friendly_name ?? null),
-]));
+let roomNames: string | null = null; // the names the setup was loaded with
+let roomIdsTried: string | null = null;
+let roomsHass: HomeAssistant | null = null; // the newest hass a room or the app was given
+let lastConfigRevision: number | null = null;
+const setupNames = (hass: HomeAssistant | null | undefined, setup: ConfigPayload | null | undefined): string =>
+  JSON.stringify((setup?.zones ?? []).map((z) => [
+    hass?.states?.[z.light_entity_id]?.attributes?.friendly_name ?? null,
+    (z.area_id ? hass?.areas?.[z.area_id]?.name : null) ?? null,
+    ...(z.lamps ?? []).map((l) => hass?.states?.[l.entity_id]?.attributes?.friendly_name ?? null),
+    ...(z.plugs ?? []).map((p) => hass?.states?.[p.entity_id]?.attributes?.friendly_name ?? null),
+  ]));
 
-function checkRooms(hass = roomsHass) {
+export function checkRooms(hass: HomeAssistant | null = roomsHass): void {
   roomsHass = hass;
-  if (!hass || !lastSetup) return;
+  const setup = lastSetup;
+  if (!hass || !setup) return;
   const ids = shared.data && Object.keys(shared.data.zone_scenes || {}).sort().join();
   // Ids that never match (a zone without a light isn't in the setup) are tried once.
-  const newIds = ids && ids !== lastSetup.zones.map((z) => String(z.zone_id)).sort().join() && ids !== roomIdsTried;
+  const newIds = Boolean(
+    ids && ids !== setup.zones.map((z) => String(z.zone_id)).sort().join() && ids !== roomIdsTried,
+  );
   const rev = shared.data?.config_revision ?? null;
   if (rev != null && lastConfigRevision == null) lastConfigRevision = rev;
   const revChanged = rev != null && lastConfigRevision != null && rev !== lastConfigRevision;
-  const names = setupNames(hass, lastSetup);
+  const names = setupNames(hass, setup);
   if (!newIds && !revChanged && names === roomNames) return;
   const prevIds = roomIdsTried;
   const prevRev = lastConfigRevision;
   const prevNames = roomNames;
-  if (newIds) roomIdsTried = ids;
+  if (newIds && ids) roomIdsTried = ids;
   if (revChanged) lastConfigRevision = rev;
   roomNames = names; // asked once per change, restored if the load fails
   loadSetup(hass, true).catch(() => {
@@ -83,8 +111,8 @@ function checkRooms(hass = roomsHass) {
 }
 
 // Count non-umbrella zones per non-null area_id.
-function areaCounts(zones) {
-  const counts = new Map();
+export function areaCounts(zones: readonly ZoneEntry[] | null | undefined): Map<string, number> {
+  const counts = new Map<string, number>();
   for (const z of zones || []) {
     if (!z.umbrella && z.area_id) {
       counts.set(z.area_id, (counts.get(z.area_id) || 0) + 1);
@@ -95,7 +123,10 @@ function areaCounts(zones) {
 
 // If exactly one non-umbrella zone occupies an area with an area_name, use
 // the area's display name and icon; otherwise use the zone's own name/icon.
-function zoneDisplay(zone, counts) {
+export function zoneDisplay(
+  zone: ZoneEntry,
+  counts: ReadonlyMap<string, number>,
+): { name: string; icon: string } {
   if (!zone.umbrella && zone.area_id && counts.get(zone.area_id) === 1 && zone.area_name) {
     return {
       name: zone.area_name,
@@ -108,9 +139,12 @@ function zoneDisplay(zone, counts) {
   };
 }
 
-function mergeZonePlugs(zonePlugs, labelledPlugs) {
-  const seen = new Set();
-  const out = [];
+export function mergeZonePlugs(
+  zonePlugs: readonly PlugEntry[] | null | undefined,
+  labelledPlugs: readonly PlugEntry[] | null | undefined,
+): PlugEntry[] {
+  const seen = new Set<string>();
+  const out: PlugEntry[] = [];
   for (const plug of [...(zonePlugs ?? []), ...(labelledPlugs ?? [])]) {
     if (!plug?.entity_id || seen.has(plug.entity_id)) continue;
     seen.add(plug.entity_id);
@@ -120,16 +154,20 @@ function mergeZonePlugs(zonePlugs, labelledPlugs) {
 }
 
 // The light bar config for a room's header: its light, and its lamps when it has several.
-function zoneHead(zone, display, allZones = lastSetup?.zones) {
+export function zoneHead(
+  zone: ZoneEntry,
+  display: { name: string; icon: string },
+  allZones: readonly ZoneEntry[] | null | undefined = lastSetup?.zones,
+): LightBarConfig {
   const lamps = Array.isArray(zone.lamps) ? zone.lamps : [];
   const lampIds = lamps.map((l) => l.entity_id).filter(Boolean);
   const hasMembers = lampIds.length > 1 || (zone.is_group && lampIds.length === 1 && lampIds[0] !== zone.light_entity_id);
-  let plugEntities = [];
+  let plugEntities: string[] = [];
   if (!zone.is_group) {
     plugEntities = [...new Set((zone.plugs || []).map((p) => p.entity_id).filter(Boolean))];
-  } else if (zone.umbrella && Array.isArray(allZones)) {
+  } else if (zone.umbrella && allZones?.length) {
     const zoneLampIds = new Set(lampIds);
-    const seen = new Set();
+    const seen = new Set<string>();
     for (const z of allZones) {
       if (z.is_group || !z.plugs?.length) continue;
       const innerMatch = (z.light_entity_id && zoneLampIds.has(z.light_entity_id))
@@ -165,7 +203,10 @@ function zoneHead(zone, display, allZones = lastSetup?.zones) {
   };
 }
 
-function findZone(setup, config) {
+export function findZone(
+  setup: ConfigPayload | null | undefined,
+  config: { zone_id?: string | number | null; entity?: string | null },
+): ZoneEntry | null {
   const zones = setup?.zones || [];
   if (config.zone_id != null && config.zone_id !== "") {
     const want = String(config.zone_id);
@@ -178,7 +219,7 @@ function findZone(setup, config) {
 }
 
 // The rooms (not Whole House) in their usual order: by floor, then name.
-function defaultRoomOrder(zones) {
+export function defaultRoomOrder(zones: readonly ZoneEntry[] | null | undefined): ZoneEntry[] {
   const counts = areaCounts(zones);
   return (zones || []).filter((z) => !z.umbrella).sort((a, b) => {
     const fa = a.floor_level ?? Infinity;
@@ -192,12 +233,20 @@ function defaultRoomOrder(zones) {
 
 // The Lights dashboard is one panel view holding the app; the app loads
 // the setup itself and retries while Home Assistant starts.
-class ScenicZhaStrategy extends HTMLElement {
+export class ScenicZhaStrategy extends HTMLElement {
   // generate() always returns the same static panel view and scenic-zha-app
   // handles live updates itself, so registry/entity changes must not reset it.
-  static registryDependencies = [];
+  static registryDependencies: string[] = [];
 
-  static async generate() {
+  static async generate(): Promise<{
+    views: Array<{
+      title: string;
+      path: string;
+      icon: string;
+      panel: boolean;
+      cards: Array<{ type: string }>;
+    }>;
+  }> {
     return {
       views: [{
         title: "Lights", path: "lights", icon: "mdi:lamps", panel: true,
@@ -207,8 +256,11 @@ class ScenicZhaStrategy extends HTMLElement {
   }
 }
 
-
-async function retryLoad(el, onReady, onMiss) {
+export async function retryLoad(
+  el: RetryableCard,
+  onReady: (setup: ConfigPayload | null) => boolean,
+  onMiss: (setup: ConfigPayload | null) => void,
+): Promise<void> {
   if (!el._hass || !el._config) return;
   const token = (el._token = {});
   const setup = await loadSetup(el._hass, el._tries > 0).catch(() => null);
@@ -219,45 +271,12 @@ async function retryLoad(el, onReady, onMiss) {
     el._retryTimer = setTimeout(() => {
       if (token !== el._token) return;
       el._token = null;
-      retryLoad(el, onReady, onMiss);
+      void retryLoad(el, onReady, onMiss);
     }, CARD_RETRY_S * 1000);
   }
 }
 
-
-class ScenicZhaCard extends HTMLElement {
-  setConfig(config) {
-    this._validate(config);
-    this._config = config;
-    this._seen = null;
-    this._watchIds = null;
-    this._root = this._root || this.attachShadow({ mode: "open" });
-    this._render();
-    this._update();
-  }
-
-  _validate() {}
-
-  getGridOptions() {
-    return { columns: "full", rows: "auto" };
-  }
-
-  set hass(hass) {
-    this._hass = hass;
-    if (!this._config) return;
-    const ids = (this._watchIds = this._watchIds || this._watching());
-    if (statesChanged(this, hass, ids)) this._update();
-  }
-
-  _watching() {
-    return [];
-  }
-
-  _update() {}
-}
-
-
-function refreshBars(zoneId) {
+export function refreshBars(zoneId?: string | number | null): void {
   const want = zoneId != null ? String(zoneId) : "";
   for (const bar of lightBars) {
     if (!want || String(bar._config?.zone_id ?? "") === want || String(bar._config?.entity ?? "") === want) {
@@ -266,7 +285,12 @@ function refreshBars(zoneId) {
   }
 }
 
-function activeZoneScene(hass, zoneId, selectEntityId, fallbackScenes = null) {
+export function activeZoneScene(
+  hass: HomeAssistant | null | undefined,
+  zoneId: string | number | null | undefined,
+  selectEntityId: string | null | undefined,
+  fallbackScenes: readonly SceneEntry[] | null = null,
+): SceneEntry | null {
   const zid = zoneId != null && zoneId !== "" ? String(zoneId) : "";
   const scenes = (zid && shared.data?.zone_scenes?.[zid])
     || (zid && findZone(lastSetup, { zone_id: zid })?.scenes)
@@ -277,25 +301,24 @@ function activeZoneScene(hass, zoneId, selectEntityId, fallbackScenes = null) {
   if (picked) return scenes.find((s) => s.key === picked.scene?.key) || picked.scene || null;
   if (!selectEntityId) return null;
   const selectEntity = hass?.states?.[selectEntityId] || null;
-  if (isStateUnavailable(selectEntity)) return null;
+  if (isStateUnavailable(selectEntity) || !selectEntity) return null;
   return scenes.find((s) => s.name === selectEntity.state || s.key === selectEntity.state) || null;
 }
 
-
-function lampScene(entityId) {
+export function lampScene(entityId: string): SceneEntry | null {
   const own = shared.data?.lamp_scenes?.[entityId];
   return own ? shared.data?.zone_scenes?.[own.zone_id]?.find((s) => s.key === own.key) || null : null;
 }
 
-function listenOnlineWake(onTrigger) {
+export function listenOnlineWake(onTrigger: () => void): () => void {
   let stopped = false;
-  const stop = () => {
+  const stop = (): void => {
     if (stopped) return;
     stopped = true;
     if (typeof window !== "undefined") window.removeEventListener?.("online", onWake);
     if (typeof document !== "undefined") document.removeEventListener?.("visibilitychange", onWake);
   };
-  const onWake = (ev) => {
+  const onWake = (ev?: Event): void => {
     if (ev?.type === "visibilitychange" && typeof document !== "undefined" && document.visibilityState !== "visible") return;
     stop();
     onTrigger();
@@ -305,20 +328,20 @@ function listenOnlineWake(onTrigger) {
   return stop;
 }
 
-function clearSharedWake() {
+function clearSharedWake(): void {
   shared.onWake?.();
   shared.onWake = null;
 }
 
-function notifySharedCards() {
+export function notifySharedCards(): void {
   for (const c of [...shared.cards]) {
     c._sharedChanged();
   }
 }
 
 // Stops listening: a subscription still on its way unsubscribes itself (its generation is old).
-function dropShared() {
-  clearTimeout(shared.retry);
+export function dropShared(): void {
+  if (shared.retry != null) clearTimeout(shared.retry);
   clearSharedWake();
   shared.generation += 1;
   if (shared.onReady) shared.connection?.removeEventListener?.("ready", shared.onReady);
@@ -326,20 +349,21 @@ function dropShared() {
   Object.assign(shared, { connection: null, onReady: null, unsub: null });
 }
 
-function ensureSharedConnection(hass) {
-  if (!hass?.connection || shared.connection === hass.connection) return;
+function ensureSharedConnection(hass: HomeAssistant): void {
+  const conn = hass?.connection;
+  if (!conn || shared.connection === conn) return;
   dropShared();
-  shared.connection = hass.connection;
-  shared.onReady = () => { shared.unsub = null; subscribeShared(hass.connection); };
-  subscribeShared(hass.connection);
-  hass.connection.addEventListener?.("ready", shared.onReady);
+  shared.connection = conn;
+  shared.onReady = () => { shared.unsub = null; subscribeShared(conn); };
+  subscribeShared(conn);
+  conn.addEventListener?.("ready", shared.onReady);
 }
 
 /**
  * Registers `card` for live `scenic_zha/subscribe` updates, ensuring the shared
  * websocket subscription is active and delivering cached data immediately if present.
  */
-function watchShared(hass, card) {
+export function watchShared(hass: HomeAssistant, card: SharedCard): void {
   shared.cards.add(card);
   if (shared.data) card._sharedChanged();
   ensureSharedConnection(hass);
@@ -347,7 +371,7 @@ function watchShared(hass, card) {
 
 // The last card gone (and not just moved: that reconnects it at once), stop listening;
 // the next card to come subscribes afresh.
-function unwatchShared(card) {
+export function unwatchShared(card: SharedCard): void {
   shared.cards.delete(card);
   Promise.resolve().then(() => {
     if (shared.cards.size || !shared.connection) return;
@@ -356,12 +380,12 @@ function unwatchShared(card) {
   });
 }
 
-function subscribeShared(connection, tries = 0) {
-  clearTimeout(shared.retry);
+export function subscribeShared(connection: HassConnection, tries = 0): void {
+  if (shared.retry != null) clearTimeout(shared.retry);
   clearSharedWake();
   const generation = ++shared.generation;
-  const current = () => generation === shared.generation;
-  connection.subscribeMessage((data) => {
+  const current = (): boolean => generation === shared.generation;
+  connection.subscribeMessage<SubscribePayload>((data) => {
     if (!current()) return;
     const prev = shared.data;
     shared.data = data;
@@ -395,7 +419,11 @@ function subscribeShared(connection, tries = 0) {
  * Optimistically mutates a cloned `shared.data` snapshot via `apply` and sends a
  * websocket command, rolling back only if no newer mutation or push replaced it.
  */
-function changeShared(hass, { type, ...message }, apply) {
+export function changeShared(
+  hass: HomeAssistant,
+  { type, ...message }: { type: string; [key: string]: unknown },
+  apply: (data: SubscribePayload) => void,
+): void {
   const prev = shared.data;
   const next = prev && structuredClone(prev);
   if (next) {
@@ -403,7 +431,7 @@ function changeShared(hass, { type, ...message }, apply) {
     shared.data = next;
     notifySharedCards();
   }
-  hass.callWS({ type: `${DOMAIN}/${type}`, ...message }).catch((err) => {
+  hass.callWS({ type: `${DOMAIN}/${type}`, ...message }).catch((err: unknown) => {
     if (next && shared.data === next) {
       shared.data = prev;
       notifySharedCards();
@@ -412,9 +440,13 @@ function changeShared(hass, { type, ...message }, apply) {
   });
 }
 
-function waitForZoneScene(zoneId, sceneKey, timeoutMs = 1500) {
+export function waitForZoneScene(
+  zoneId: string | number,
+  sceneKey: string,
+  timeoutMs = 1500,
+): Promise<SceneEntry | null> {
   const id = String(zoneId);
-  const findMatch = (data) => {
+  const findMatch = (data: SubscribePayload | null): SceneEntry | null => {
     const list = data?.zone_scenes?.[id];
     return Array.isArray(list) ? list.find((s) => s.key === sceneKey && s.scene_entity_id) || null : null;
   };
@@ -423,15 +455,15 @@ function waitForZoneScene(zoneId, sceneKey, timeoutMs = 1500) {
   if (!shared.connection) return Promise.resolve(null);
   return new Promise((resolve) => {
     let done = false;
-    let timer = null;
-    const onUpdate = (data) => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onUpdate = (data: SubscribePayload): void => {
       const match = findMatch(data);
       if (match) finish(match);
     };
-    const finish = (value) => {
+    const finish = (value: SceneEntry | null): void => {
       if (done) return;
       done = true;
-      clearTimeout(timer);
+      if (timer != null) clearTimeout(timer);
       shared.listeners.delete(onUpdate);
       resolve(value);
     };
@@ -440,7 +472,7 @@ function waitForZoneScene(zoneId, sceneKey, timeoutMs = 1500) {
   });
 }
 
-const ERROR_MESSAGES = {
+const ERROR_MESSAGES: Record<string, string> = {
   name_taken: "A scene with that name already exists",
   too_many: "Scene limit reached. Delete one first.",
   scene_in_use: "This scene is in use",
@@ -449,35 +481,39 @@ const ERROR_MESSAGES = {
   not_found: "Room or scene not found",
   not_loaded: "Scenic-ZHA isn't loaded right now",
 };
-const errorText = (err) => err?.message || ERROR_MESSAGES[err?.code] || err?.code || String(err);
 
-function toast(message) {
+export const errorText = (err: unknown): string => {
+  const e = err as HaError | null | undefined;
+  return e?.message || (e?.code ? ERROR_MESSAGES[e.code] : undefined) || e?.code || String(err);
+};
+
+export function toast(message: string): void {
   document.querySelector("home-assistant")?.dispatchEvent(
     new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true }),
   );
 }
 
-function catchToast(promise, onErr) {
-  return Promise.resolve(promise).catch((err) => {
+export function catchToast<T>(
+  promise: Promise<T> | T,
+  onErr?: (err: unknown) => void,
+): Promise<T | void> {
+  return Promise.resolve(promise).catch((err: unknown) => {
     onErr?.(err);
     toast(errorText(err));
   });
 }
 
-function setScenes(hass, zoneId, scenes) {
+export function setScenes(hass: HomeAssistant, zoneId: string, scenes: SceneLayout): void {
   changeShared(hass, { type: "set_scenes", zone_id: zoneId, scenes }, (data) => {
     data.layouts = data.layouts || {};
     data.layouts[zoneId] = scenes;
   });
 }
 
-
 // The library scenes a room offers now (saved scenes belong to the room and aren't part of the list sent).
-const roomSceneKeys = (zoneId) => (shared.data?.zone_scenes?.[zoneId] ?? []).filter((s) => s.kind !== "saved").map((s) => s.key);
+export const roomSceneKeys = (zoneId: string): string[] =>
+  (shared.data?.zone_scenes?.[zoneId] ?? []).filter((s) => s.kind !== "saved").map((s) => s.key);
 
-
-function setRoomsHass(hass) {
+export function setRoomsHass(hass: HomeAssistant | null): void {
   roomsHass = hass;
 }
-
-export { ScenicZhaCard, ScenicZhaStrategy, activeZoneScene, areaCounts, catchToast, changeShared, checkRooms, defaultRoomOrder, dropShared, errorText, findZone, lampScene, lastSetup, listenOnlineWake, loadSetup, mergeZonePlugs, notifySharedCards, refreshBars, retryLoad, roomSceneKeys, setRoomsHass, setScenes, subscribeShared, toast, unwatchShared, waitForZoneScene, watchShared, zoneDisplay, zoneHead };

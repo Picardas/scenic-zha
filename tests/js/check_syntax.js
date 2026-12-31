@@ -3,6 +3,7 @@
 
 import { execFileSync } from "child_process";
 import fs from "fs";
+import { stripTypeScriptTypes } from "node:module";
 import path from "path";
 import { fileURLToPath } from "url";
 import vm from "vm";
@@ -12,7 +13,7 @@ const ROOT = path.resolve(__dirname, "../..");
 const FRONTEND_SRC_DIR = "frontend/src";
 const FRONTEND_SRC_FILES = fs
   .readdirSync(path.join(ROOT, FRONTEND_SRC_DIR))
-  .filter((name) => name.endsWith(".js"))
+  .filter((name) => name.endsWith(".ts"))
   .sort()
   .map((name) => `${FRONTEND_SRC_DIR}/${name}`);
 const FRONTEND_FILES = [
@@ -24,7 +25,7 @@ const TEST_FILES = ["tests/js/test_frontend.js", "tests/js/check_syntax.js"];
 const CHECK_FILES = [...FRONTEND_SRC_FILES, ...BUILD_FILES, ...FRONTEND_FILES, ...TEST_FILES];
 const HYGIENE_FILES = CHECK_FILES;
 const DEBUGGER_RE = /^\s*debugger\s*;?\s*$/m;
-const REGISTRY_DEPS_RE = /static\s+registryDependencies\s*=\s*\[\s*\]/;
+const REGISTRY_DEPS_RE = /static\s+registryDependencies(?:\s*:\s*[^=]+)?\s*=\s*\[\s*\]/;
 
 function checkSourceHygiene(label, source) {
   if (DEBUGGER_RE.test(source)) {
@@ -34,7 +35,12 @@ function checkSourceHygiene(label, source) {
 
 for (const rel of CHECK_FILES) {
   const full = path.join(ROOT, rel);
-  execFileSync(process.execPath, ["--check", full], { stdio: "inherit" });
+  if (rel.endsWith(".ts")) {
+    const source = fs.readFileSync(full, "utf8");
+    stripTypeScriptTypes(source, { mode: "strip" });
+  } else {
+    execFileSync(process.execPath, ["--check", full], { stdio: "inherit" });
+  }
 }
 
 for (const rel of HYGIENE_FILES) {
@@ -42,7 +48,7 @@ for (const rel of HYGIENE_FILES) {
   checkSourceHygiene(rel, source);
   if (
     (rel === "custom_components/scenic_zha/frontend/scenic-zha-loader.js"
-      || rel === "frontend/src/store.js")
+      || rel === "frontend/src/store.ts")
     && !REGISTRY_DEPS_RE.test(source)
   ) {
     throw new Error(`Missing \`static registryDependencies = []\` in ${rel}`);

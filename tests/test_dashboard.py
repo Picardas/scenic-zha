@@ -23,6 +23,7 @@ from homeassistant.helpers import (
     floor_registry as fr,
 )
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.util.color import color_temperature_mired_to_kelvin
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed, async_mock_service
@@ -30,7 +31,6 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from custom_components.scenic_zha import (
     dashboard,
     dashboard_editor,
-    dashboard_payloads,
     dashboard_store,
 )
 from custom_components.scenic_zha.builtin import HUE_EFFECTS, STANDARD_SCENES
@@ -507,40 +507,53 @@ async def test_config_all_five_scene_kinds_and_swatches(
     ]
 
     smart = scenes["natural_light"]
-    assert (smart["kind"], smart["icon"], smart["slot_key"], smart["slot_label"]) == (
+    assert (smart["kind"], smart["slot_key"], smart["slot_label"]) == (
         SceneKind.SMART.value,
-        "mdi:sun-clock",
         "energize",
         "Energize",
     )
-    assert (len(smart["rgb_colors"]), smart["brightness"]) == (1, [100])
+    assert smart["slot_swatch"] == {
+        "brightness": [100],
+        "color_temperature": {
+            "kelvin": color_temperature_mired_to_kelvin(STANDARD_SCENES["energize"].mireds),
+            "brightness": 100,
+        },
+    }
     assert smart["scene_entity_id"] is not None
 
     assert (
         scenes["relax"]["kind"],
-        scenes["relax"]["rgb_colors"],
         scenes["relax"]["brightness"],
+        scenes["relax"]["color_temperature"],
     ) == (
         SceneKind.STANDARD.value,
-        [[255, 152, 51]],
         [round(STANDARD_SCENES["relax"].brightness)],
+        {
+            "kelvin": color_temperature_mired_to_kelvin(STANDARD_SCENES["relax"].mireds),
+            "brightness": round(STANDARD_SCENES["relax"].brightness),
+        },
     )
-    assert (scenes["nightlight"]["rgb_colors"], scenes["nightlight"]["brightness"]) == (
-        [[255, 119, 0]],
+    assert "xy_colors" not in scenes["relax"]
+    assert (
+        scenes["nightlight"]["xy_colors"],
+        scenes["nightlight"]["brightness"],
+        scenes["nightlight"]["color_temperature"],
+    ) == (
+        [[0.561, 0.4042]],
         [10],
+        {
+            "kelvin": color_temperature_mired_to_kelvin(STANDARD_SCENES["nightlight"].mireds),
+            "brightness": 10,
+        },
     )
 
     movie = scenes["captured:movie"]
-    assert (movie["kind"], movie["name"], movie["rgb_colors"], movie["brightness"]) == (
+    assert (movie["kind"], movie["name"], movie["lamps"]) == (
         SceneKind.SAVED.value,
         "Movie night",
-        [[255, 0, 0], [255, 164, 74]],
-        [50, 100],
+        [{"brightness": 50, "xy": [0.68, 0.31]}, {"brightness": 100, "mireds": 400}],
     )
-    assert (scenes["captured:all_off"]["rgb_colors"], scenes["captured:all_off"]["brightness"]) == (
-        [[255, 173, 89]],
-        [1],
-    )
+    assert scenes["captured:all_off"]["lamps"] == []
 
     candle = scenes["candle"]
     assert (
@@ -578,39 +591,36 @@ async def test_config_all_five_scene_kinds_and_swatches(
         0.5,
         [80, 70, 60],
     )
-    assert custom["rgb_colors"] == [[255, 0, 0], [0, 255, 12], [0, 0, 255]]
+    assert custom["xy_colors"] == [[0.68, 0.31], [0.17, 0.7], [0.15, 0.06]]
     assert (scenes["savanna_sunset"]["source"], scenes["savanna_sunset"]["categories"]) == (
         "builtin",
         ["Cosy", "Summer Glow"],
     )
     assert "category" not in scenes["savanna_sunset"]
     assert "categories" not in custom
-    assert len(scenes["savanna_sunset"]["rgb_colors"]) == len(
+    assert len(scenes["savanna_sunset"]["xy_colors"]) == len(
         entry.runtime_data.palettes["savanna_sunset"].colors
     )
+    assert len(scenes["savanna_sunset"]["brightness"]) == len(scenes["savanna_sunset"]["xy_colors"])
 
     for scene in scenes.values():
-        assert scene["rgb_colors"]
-        assert len(scene["rgb_colors"]) == len(scene["brightness"])
-        assert all(
-            len(rgb) == 3 and all(isinstance(ch, int) and 0 <= ch <= 255 for ch in rgb)
-            for rgb in scene["rgb_colors"]
-        )
-        assert all(isinstance(b, int) and 1 <= b <= 100 for b in scene["brightness"])
-
-
-def test_srgb_round_trip_and_planckian_monotonicity() -> None:
-    """Backend xy/rgb/mireds helpers round-trip in sRGB D65 and order temperatures cleanly."""
-    for rgb in ([255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255], [255, 119, 0]):
-        xy = dashboard_payloads.rgb_to_xy(rgb)
-        assert dashboard_payloads.xy_to_rgb(xy) == rgb
-    assert dashboard_payloads.rgb_to_xy([0, 0, 0]) == (0.0, 0.0)
-
-    nl_rgb = dashboard_payloads.xy_to_rgb((0.5610, 0.4042))
-    assert dashboard_payloads.mireds_to_rgb(589) == nl_rgb
-    ramp = [dashboard_payloads.mireds_to_rgb(m) for m in (1000, 600, 589, 500, 447, 370)]
-    assert [rgb[1] for rgb in ramp] == sorted(rgb[1] for rgb in ramp)
-    assert ramp[0][1] < ramp[1][1] < ramp[3][1] < ramp[4][1] < ramp[5][1]
+        assert "icon" not in scene
+        assert "rgb_colors" not in scene
+        if scene["kind"] == SceneKind.SMART.value:
+            assert "brightness" not in scene
+            swatch = scene["slot_swatch"]
+            assert all(isinstance(b, int) and 1 <= b <= 100 for b in swatch["brightness"])
+        elif scene["kind"] == SceneKind.SAVED.value:
+            assert "brightness" not in scene
+            for entry_lamp in scene["lamps"]:
+                assert "ieee" not in entry_lamp
+                assert isinstance(entry_lamp["brightness"], int)
+                assert 1 <= entry_lamp["brightness"] <= 100
+        else:
+            assert scene["brightness"]
+            assert all(isinstance(b, int) and 1 <= b <= 100 for b in scene["brightness"])
+            if "xy_colors" in scene:
+                assert len(scene["xy_colors"]) == len(scene["brightness"])
 
 
 async def test_subscribe_initial_and_live_updates(
@@ -649,11 +659,14 @@ async def test_subscribe_initial_and_live_updates(
             ) == (0, {}, [], [], [], {}, {})
             assert "automations" not in initial
             slot = _smart_scene(initial, ZONE_ID)
-            assert (slot["slot_key"], slot["slot_label"], len(slot["rgb_colors"])) == (
-                "energize",
-                "Energize",
-                1,
-            )
+            assert (slot["slot_key"], slot["slot_label"]) == ("energize", "Energize")
+            assert slot["slot_swatch"] == {
+                "brightness": [100],
+                "color_temperature": {
+                    "kelvin": color_temperature_mired_to_kelvin(STANDARD_SCENES["energize"].mireds),
+                    "brightness": 100,
+                },
+            }
 
             call_ws(
                 hass,
@@ -683,6 +696,13 @@ async def test_subscribe_initial_and_live_updates(
             assert len(await ws_pushed(hass, sub)) == 4
             slot = _smart_scene(ws_events(sub)[-1], ZONE_ID)
             assert (slot["slot_key"], slot["slot_label"]) == ("relax", "Relax")
+            assert slot["slot_swatch"] == {
+                "brightness": [round(STANDARD_SCENES["relax"].brightness)],
+                "color_temperature": {
+                    "kelvin": color_temperature_mired_to_kelvin(STANDARD_SCENES["relax"].mireds),
+                    "brightness": round(STANDARD_SCENES["relax"].brightness),
+                },
+            }
 
             entry.runtime_data.dashboard_state.set_layout(ZONE_ID, None)
             assert (await ws_pushed(hass, sub))[-1]["layouts"] == {}

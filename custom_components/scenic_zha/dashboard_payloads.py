@@ -1,11 +1,11 @@
-"""Dashboard payload, swatch, colour conversion, and room resolution helpers."""
+"""Dashboard payload, colour temperature, and room resolution helpers."""
 
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping, Sequence, Set as AbstractSet
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import ATTR_RESTORED
 from homeassistant.core import HomeAssistant, callback
@@ -35,10 +35,11 @@ from .models import (
     PaletteSource,
     SceneKind,
     SmartSceneSlot,
+    StandardScene,
     TimeSlotKind,
     ZoneConfig,
 )
-from .protocol import DEFAULT_MAX_MIREDS, DEFAULT_MIN_MIREDS, MAX_LEVEL, planckian_xy
+from .protocol import DEFAULT_MAX_MIREDS, DEFAULT_MIN_MIREDS, MAX_LEVEL
 from .routines import (
     RoomTarget,
     collect_labelled_plugs,
@@ -62,58 +63,6 @@ MIN_BRIGHTNESS_PCT = 1
 MAX_BRIGHTNESS_PCT = 100
 MIN_KELVIN = 1000
 MAX_KELVIN = 20000
-_DEFAULT_WARM_MIREDS = 370
-_XY_DECIMALS = 4
-_XY_MIN_Y: Final = 1e-11
-_SRGB_LIN_THRESHOLD: Final = 0.04045
-_SRGB_GAMMA_THRESHOLD: Final = 0.0031308
-_SRGB_SLOPE: Final = 12.92
-_SRGB_OFFSET: Final = 0.055
-_SRGB_SCALE: Final = 1.055
-_SRGB_GAMMA: Final = 2.4
-_SRGB_TO_XYZ_X: Final = (0.4124564, 0.3575761, 0.1804375)
-_SRGB_TO_XYZ_Y: Final = (0.2126729, 0.7151522, 0.0721750)
-_SRGB_TO_XYZ_Z: Final = (0.0193339, 0.1191920, 0.9503041)
-_XYZ_TO_SRGB_R: Final = (3.2404542, -1.5371385, -0.4985314)
-_XYZ_TO_SRGB_G: Final = (-0.9692660, 1.8760108, 0.0415560)
-_XYZ_TO_SRGB_B: Final = (0.0556434, -0.2040259, 1.0572252)
-
-_SMART_ICONS: dict[str, str] = {
-    "natural_light": "mdi:sun-clock",
-    "golden_hours": "mdi:weather-sunset",
-    "natures_colours": "mdi:leaf",
-}
-_STANDARD_ICONS: dict[str, str] = {
-    "dimmed": "mdi:brightness-4",
-    "relax": "mdi:sofa",
-    "read": "mdi:book-open-variant",
-    "bright": "mdi:brightness-7",
-    "nightlight": "mdi:weather-night",
-    "concentrate": "mdi:lightbulb-on",
-    "energize": "mdi:lightning-bolt",
-    "rest": "mdi:candle",
-    "cool_bright": "mdi:white-balance-sunny",
-    "daylight_bright": "mdi:weather-sunny",
-}
-_EFFECT_ICONS: dict[str, str] = {
-    "candle": "mdi:candle",
-    "fire": "mdi:fire",
-    "glisten": "mdi:shimmer",
-    "sparkle": "mdi:creation",
-    "underwater": "mdi:waves",
-    "cosmos": "mdi:star-four-points",
-    "sunbeam": "mdi:weather-sunny",
-    "enchant": "mdi:auto-fix",
-    "prism": "mdi:diamond-stone",
-    "opal": "mdi:blur",
-}
-_KIND_DEFAULT_ICONS: dict[SceneKind, str] = {
-    SceneKind.SMART: "mdi:sun-clock",
-    SceneKind.STANDARD: "mdi:lightbulb-outline",
-    SceneKind.SAVED: "mdi:bookmark-outline",
-    SceneKind.EFFECT: "mdi:shimmer",
-    SceneKind.PALETTE: "mdi:palette",
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,24 +73,6 @@ class _ResolvedZone:
     light_entity_id: str
     lamps: list[Lamp]
     lamp_areas: dict[str, str | None]
-
-
-def rgb_to_xy(
-    rgb: Sequence[int], preserve_xy: tuple[float, float] | None = None
-) -> tuple[float, float]:
-    """Convert `[r, g, b]` to rounded CIE xy (sRGB D65), preserving `preserve_xy` on match."""
-    if preserve_xy is not None and xy_to_rgb(preserve_xy) == list(rgb):
-        return preserve_xy
-    r_lin = _srgb_to_linear(rgb[0])
-    g_lin = _srgb_to_linear(rgb[1])
-    b_lin = _srgb_to_linear(rgb[2])
-    x_val = _SRGB_TO_XYZ_X[0] * r_lin + _SRGB_TO_XYZ_X[1] * g_lin + _SRGB_TO_XYZ_X[2] * b_lin
-    y_val = _SRGB_TO_XYZ_Y[0] * r_lin + _SRGB_TO_XYZ_Y[1] * g_lin + _SRGB_TO_XYZ_Y[2] * b_lin
-    z_val = _SRGB_TO_XYZ_Z[0] * r_lin + _SRGB_TO_XYZ_Z[1] * g_lin + _SRGB_TO_XYZ_Z[2] * b_lin
-    total = x_val + y_val + z_val
-    if total <= 0.0:
-        return (0.0, 0.0)
-    return (round(x_val / total, _XY_DECIMALS), round(y_val / total, _XY_DECIMALS))
 
 
 def kelvin_to_mired(kelvin: int, preserve_mireds: int | None = None) -> int:
@@ -724,157 +655,93 @@ def _zone_icon(
     return "mdi:lightbulb-group" if zone.group_id is not None else "mdi:lightbulb"
 
 
-def _scene_icon(kind: SceneKind, key: str, base: str | None = None) -> str:
-    """Return the MDI icon for a scene by kind and key."""
-    if kind is SceneKind.SMART:
-        return _SMART_ICONS.get(key, _KIND_DEFAULT_ICONS[kind])
-    if kind is SceneKind.STANDARD:
-        return _STANDARD_ICONS.get(key, _KIND_DEFAULT_ICONS[kind])
-    if kind is SceneKind.EFFECT:
-        return _EFFECT_ICONS.get(base or key, _KIND_DEFAULT_ICONS[kind])
-    return _KIND_DEFAULT_ICONS[kind]
-
-
 def clamp_brightness(value: float) -> int:
     """Clamp a brightness percentage to `1..100`."""
     return max(MIN_BRIGHTNESS_PCT, min(MAX_BRIGHTNESS_PCT, round(value)))
 
 
-def _srgb_to_linear(channel: int) -> float:
-    """Convert an sRGB byte channel (`0..255`) to linear light (`0..1`)."""
-    norm = max(0.0, min(1.0, channel / MAX_RGB))
-    if norm <= _SRGB_LIN_THRESHOLD:
-        return norm / _SRGB_SLOPE
-    return float(((norm + _SRGB_OFFSET) / _SRGB_SCALE) ** _SRGB_GAMMA)
-
-
-def _linear_to_srgb_byte(linear: float) -> int:
-    """Encode a non-negative linear channel (`0..1`) to an sRGB byte (`0..255`)."""
-    encoded = (
-        _SRGB_SLOPE * linear
-        if linear <= _SRGB_GAMMA_THRESHOLD
-        else _SRGB_SCALE * (linear ** (1.0 / _SRGB_GAMMA)) - _SRGB_OFFSET
-    )
-    return max(0, min(MAX_RGB, round(encoded * MAX_RGB)))
-
-
-def xy_to_rgb(xy: tuple[float, float]) -> list[int]:
-    """Convert CIE xy coordinates to an `[r, g, b]` list in `0..255` (sRGB D65)."""
-    vy = max(xy[1], _XY_MIN_Y)
-    x_val = xy[0] / vy
-    y_val = 1.0
-    z_val = (1.0 - xy[0] - xy[1]) / vy
-    r_lin = max(
-        0.0, _XYZ_TO_SRGB_R[0] * x_val + _XYZ_TO_SRGB_R[1] * y_val + _XYZ_TO_SRGB_R[2] * z_val
-    )
-    g_lin = max(
-        0.0, _XYZ_TO_SRGB_G[0] * x_val + _XYZ_TO_SRGB_G[1] * y_val + _XYZ_TO_SRGB_G[2] * z_val
-    )
-    b_lin = max(
-        0.0, _XYZ_TO_SRGB_B[0] * x_val + _XYZ_TO_SRGB_B[1] * y_val + _XYZ_TO_SRGB_B[2] * z_val
-    )
-    peak = max(r_lin, g_lin, b_lin)
-    if peak <= 0.0:
-        return [0, 0, 0]
-    return [
-        _linear_to_srgb_byte(r_lin / peak),
-        _linear_to_srgb_byte(g_lin / peak),
-        _linear_to_srgb_byte(b_lin / peak),
-    ]
-
-
-def mireds_to_rgb(mireds: int) -> list[int]:
-    """Convert a mired colour temperature to an `[r, g, b]` list via the Planckian locus."""
-    effective = mireds if mireds > 0 else _DEFAULT_WARM_MIREDS
-    return xy_to_rgb(planckian_xy(effective))
-
-
-def _default_swatch() -> tuple[list[list[int]], list[int]]:
-    """Return a fallback warm-white swatch when a scene has no colour data."""
-    return [mireds_to_rgb(_DEFAULT_WARM_MIREDS)], [MAX_BRIGHTNESS_PCT]
-
-
-def _saved_scene_swatch(zone: ZoneConfig, key: str) -> tuple[list[list[int]], list[int]]:
-    """Compute RGB swatches and brightness percentages for a captured scene."""
+def _saved_scene_lamps(zone: ZoneConfig, key: str) -> list[dict[str, Any]]:
+    """Return deduplicated on & non-excluded lamp state summaries for a captured scene."""
     captured = next((scene for scene in zone.captured_scenes if scene.key == key), None)
     if captured is None:
-        return _default_swatch()
-    rgb_colors: list[list[int]] = []
-    brightness: list[int] = []
-    seen: set[tuple[int, int, int, int]] = set()
+        return []
+    lamps: list[dict[str, Any]] = []
+    seen: set[tuple[tuple[float, float] | None, int | None, int]] = set()
     excluded = zone.excluded_lamps_for(key)
-    for ieee, state in captured.lamps.items():
-        if ieee in excluded or not state.on:
+    for ieee, st in captured.lamps.items():
+        if ieee in excluded or not st.on:
             continue
-        if state.xy is not None:
-            rgb = xy_to_rgb(state.xy)
-        elif state.mireds is not None:
-            rgb = mireds_to_rgb(state.mireds)
-        else:
-            rgb = mireds_to_rgb(_DEFAULT_WARM_MIREDS)
         pct = (
             MAX_BRIGHTNESS_PCT
-            if state.level is None
-            else clamp_brightness(state.level * MAX_BRIGHTNESS_PCT / MAX_LEVEL)
+            if st.level is None
+            else clamp_brightness(st.level * MAX_BRIGHTNESS_PCT / MAX_LEVEL)
         )
-        dedupe_key = (rgb[0], rgb[1], rgb[2], pct)
-        if dedupe_key not in seen:
-            seen.add(dedupe_key)
-            rgb_colors.append(rgb)
-            brightness.append(pct)
-    if not rgb_colors:
-        return [mireds_to_rgb(_DEFAULT_WARM_MIREDS)], [MIN_BRIGHTNESS_PCT]
-    return rgb_colors, brightness
+        dedupe_key = (st.xy, st.mireds, pct)
+        if dedupe_key in seen:
+            continue
+        seen.add(dedupe_key)
+        entry: dict[str, Any] = {"brightness": pct}
+        if st.xy is not None:
+            entry["xy"] = [st.xy[0], st.xy[1]]
+        elif st.mireds is not None:
+            entry["mireds"] = st.mireds
+        lamps.append(entry)
+    return lamps
 
 
-def _non_smart_swatch(
-    manager: ScenicZhaManager,
-    zone: ZoneConfig | None,
-    kind: SceneKind,
-    key: str,
-) -> tuple[list[list[int]], list[int]]:
-    """Compute RGB swatches and brightness percentages for any non-smart scene."""
-    if kind is SceneKind.STANDARD and (raw_std := STANDARD_SCENES.get(key)) is not None:
-        standard, _ = manager.zone_standard_scene(zone, raw_std)
-        rgb = xy_to_rgb(standard.xy) if standard.xy is not None else mireds_to_rgb(standard.mireds)
-        return [rgb], [clamp_brightness(standard.brightness)]
-    if kind is SceneKind.PALETTE and (raw_palette := manager.palettes.get(key)) is not None:
-        palette = manager.zone_palette(zone, raw_palette)
-        if palette.colors:
-            return (
-                [xy_to_rgb(color.xy) for color in palette.colors],
-                [clamp_brightness(color.brightness) for color in palette.colors],
-            )
-        if palette.color_temperature is not None:
-            return (
-                [mireds_to_rgb(palette.color_temperature.mirek)],
-                [clamp_brightness(palette.color_temperature.brightness)],
-            )
-    if kind is SceneKind.EFFECT and (raw_effect := manager.effects.get(key)) is not None:
-        effect = manager.zone_effect(zone, raw_effect)
-        rgb = (
-            xy_to_rgb(effect.xy)
-            if effect.xy is not None
-            else mireds_to_rgb(effect.mireds or _DEFAULT_WARM_MIREDS)
+def _standard_swatch_fields(standard: StandardScene) -> dict[str, Any]:
+    """Build raw colour/brightness fields for a resolved `StandardScene`."""
+    fields: dict[str, Any] = {"brightness": [clamp_brightness(standard.brightness)]}
+    if standard.xy is not None:
+        fields["xy_colors"] = [[*standard.xy]]
+    if (ct := serialize_color_temperature(standard.mireds, standard.brightness)) is not None:
+        fields["color_temperature"] = ct
+    return fields
+
+
+def _palette_swatch_fields(palette: Palette) -> dict[str, Any]:
+    """Build raw colour/brightness fields for a resolved `Palette`."""
+    ct = (
+        serialize_color_temperature(
+            palette.color_temperature.mirek, palette.color_temperature.brightness
         )
-        return [rgb], [clamp_brightness(effect.brightness)]
-    if kind is SceneKind.SAVED and zone is not None:
-        return _saved_scene_swatch(zone, key)
-    return _default_swatch()
+        if palette.color_temperature is not None
+        else None
+    )
+    if palette.colors:
+        brightness = [clamp_brightness(c.brightness) for c in palette.colors]
+    elif ct is not None:
+        brightness = [ct["brightness"]]
+    else:
+        brightness = [MAX_BRIGHTNESS_PCT]
+    fields: dict[str, Any] = {"brightness": brightness}
+    if palette.colors:
+        fields["xy_colors"] = [[c.x, c.y] for c in palette.colors]
+    if ct is not None:
+        fields["color_temperature"] = ct
+    return fields
 
 
-def _smart_slot_swatch(
+def _raw_slot_swatch(
     manager: ScenicZhaManager,
     zone: ZoneConfig | None,
     slot_key: str | None,
-) -> tuple[list[list[int]], list[int]]:
-    """Compute RGB swatches and brightness percentages for a smart scene's active slot."""
+) -> dict[str, Any] | None:
+    """Return raw colour/brightness data for a smart scene's active slot, or None."""
     if slot_key is None:
-        return _default_swatch()
+        return None
     slot_kind = manager.resolve_scene_kind(zone, slot_key)
     if slot_kind not in ALLOWED_SMART_SLOT_KINDS:
-        return _default_swatch()
-    return _non_smart_swatch(manager, zone, slot_kind, slot_key)
+        return None
+    if slot_kind is SceneKind.STANDARD and (raw_std := STANDARD_SCENES.get(slot_key)) is not None:
+        standard, _ = manager.zone_standard_scene(zone, raw_std)
+        return _standard_swatch_fields(standard)
+    if (
+        slot_kind is SceneKind.PALETTE
+        and (raw_palette := manager.palettes.get(slot_key)) is not None
+    ):
+        return _palette_swatch_fields(manager.zone_palette(zone, raw_palette))
+    return None
 
 
 def _serialize_smart_slot(slot: SmartSceneSlot) -> dict[str, Any]:
@@ -892,35 +759,24 @@ def _serialize_smart_slot(slot: SmartSceneSlot) -> dict[str, Any]:
 
 
 def _add_palette_metadata(payload: dict[str, Any], palette: Palette) -> None:
-    """Attach palette source, speed, xy stops, optional CT, and categories to a payload."""
+    """Attach palette source, speed, xy stops, brightness, optional CT, and categories."""
     payload["source"] = palette.source.value
     payload["speed"] = palette.speed
-    if palette.colors:
-        payload["xy_colors"] = [[color.x, color.y] for color in palette.colors]
-    if (
-        palette.color_temperature is not None
-        and (
-            ct := serialize_color_temperature(
-                palette.color_temperature.mirek, palette.color_temperature.brightness
-            )
-        )
-        is not None
-    ):
-        payload["color_temperature"] = ct
+    payload.update(_palette_swatch_fields(palette))
     if palette.source is PaletteSource.BUILTIN and palette.categories:
         payload["categories"] = list(palette.categories)
 
 
 def _add_effect_metadata(payload: dict[str, Any], effect: EffectScene) -> None:
-    """Attach effect icon, speed range, preset and colour metadata to a scene payload."""
+    """Attach effect speed range, preset, brightness and colour metadata to a scene payload."""
     base_effect = HUE_EFFECTS[effect.base]
-    payload["icon"] = _scene_icon(SceneKind.EFFECT, effect.key, effect.base)
     payload["source"] = effect.source.value
     payload["base"] = effect.base
     payload["speed"] = base_effect.default_speed if effect.speed is None else effect.speed
     payload["default_speed"] = base_effect.default_speed
     payload["min_speed"] = base_effect.min_speed
     payload["max_speed"] = base_effect.max_speed
+    payload["brightness"] = [clamp_brightness(effect.brightness)]
     if effect.source is PaletteSource.BUILTIN:
         payload["preset"] = effect.preset
         payload["chip_name"] = effect.name
@@ -941,13 +797,12 @@ def _smart_scene_entry(
 ) -> None:
     """Populate smart-scene fields on a `_scene_entry` payload."""
     slot_key, slot_label = manager.smart_scene_current_slot(zone, key)
-    rgb_colors, brightness = _smart_slot_swatch(manager, zone, slot_key)
     is_custom = key in manager.custom_smart_scenes
-    payload["rgb_colors"] = rgb_colors
-    payload["brightness"] = brightness
     payload["slot_key"] = slot_key
     payload["slot_label"] = slot_label
     payload["source"] = "custom" if is_custom else "builtin"
+    if (swatch := _raw_slot_swatch(manager, zone, slot_key)) is not None:
+        payload["slot_swatch"] = swatch
     if (schedule := manager.resolve_smart_schedule(key, zone)) is not None:
         payload["transition"] = schedule.transition
         payload["slots"] = [_serialize_smart_slot(slot) for slot in schedule.slots]
@@ -1017,29 +872,21 @@ def _scene_entry(
         "key": key,
         "kind": kind.value,
         "name": name,
-        "icon": _scene_icon(kind, key),
     }
     if kind is SceneKind.SMART:
         _smart_scene_entry(manager, zone, payload, key)
-    else:
-        rgb_colors, brightness = _non_smart_swatch(manager, zone, kind, key)
-        payload["rgb_colors"] = rgb_colors
-        payload["brightness"] = brightness
-        if kind is SceneKind.STANDARD and (raw_std := STANDARD_SCENES.get(key)) is not None:
-            standard, _ = manager.zone_standard_scene(zone, raw_std)
-            payload["source"] = "builtin"
-            if standard.xy is not None:
-                payload["xy_colors"] = [[standard.xy[0], standard.xy[1]]]
-            if (
-                ct := serialize_color_temperature(standard.mireds, standard.brightness)
-            ) is not None:
-                payload["color_temperature"] = ct
-            if raw_std.categories:
-                payload["categories"] = list(raw_std.categories)
-        elif kind is SceneKind.EFFECT and (raw_effect := manager.effects.get(key)) is not None:
-            _add_effect_metadata(payload, manager.zone_effect(zone, raw_effect))
-        elif kind is SceneKind.PALETTE and (raw_palette := manager.palettes.get(key)) is not None:
-            _add_palette_metadata(payload, manager.zone_palette(zone, raw_palette))
+    elif kind is SceneKind.STANDARD and (raw_std := STANDARD_SCENES.get(key)) is not None:
+        standard, _ = manager.zone_standard_scene(zone, raw_std)
+        payload["source"] = "builtin"
+        payload.update(_standard_swatch_fields(standard))
+        if raw_std.categories:
+            payload["categories"] = list(raw_std.categories)
+    elif kind is SceneKind.EFFECT and (raw_effect := manager.effects.get(key)) is not None:
+        _add_effect_metadata(payload, manager.zone_effect(zone, raw_effect))
+    elif kind is SceneKind.PALETTE and (raw_palette := manager.palettes.get(key)) is not None:
+        _add_palette_metadata(payload, manager.zone_palette(zone, raw_palette))
+    elif kind is SceneKind.SAVED and zone is not None:
+        payload["lamps"] = _saved_scene_lamps(zone, key)
     _attach_override_flags(manager, zone, key, payload)
     _attach_excluded_lights(manager, zone, key, payload)
     if (image_url := _scene_image_url(manager, kind, key, payload)) is not None:

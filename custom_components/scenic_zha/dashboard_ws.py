@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Coroutine, Iterable
+from collections.abc import Callable, Coroutine, Iterable, Sequence
 import functools
 import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntryState
@@ -24,7 +24,6 @@ from .dashboard_payloads import (
     MIN_BRIGHTNESS_PCT,
     MIN_KELVIN,
     kelvin_to_mired,
-    rgb_to_xy,
 )
 from .dashboard_store import MAX_SCENE_IDS
 from .models import (
@@ -58,6 +57,15 @@ _RGB_LEN = 3
 _XY_LEN = 2
 _MAX_HOUR = 23
 _MAX_MINUTE = 59
+_XY_DECIMALS: Final = 4
+_SRGB_LIN_THRESHOLD: Final = 0.04045
+_SRGB_SLOPE: Final = 12.92
+_SRGB_OFFSET: Final = 0.055
+_SRGB_SCALE: Final = 1.055
+_SRGB_GAMMA: Final = 2.4
+_SRGB_TO_XYZ_X: Final = (0.4124564, 0.3575761, 0.1804375)
+_SRGB_TO_XYZ_Y: Final = (0.2126729, 0.7151522, 0.0721750)
+_SRGB_TO_XYZ_Z: Final = (0.0193339, 0.1191920, 0.9503041)
 
 
 ZONE_ID_SCHEMA = probatio.All(str, probatio.Length(1, _MAX_ZONE_ID_LENGTH))
@@ -233,6 +241,28 @@ async def async_send_or_ha_error(
         connection.send_result(msg["id"], result)
 
 
+def _srgb_to_linear(channel: int) -> float:
+    """Convert an sRGB byte channel (`0..255`) to linear light (`0..1`)."""
+    norm = max(0.0, min(1.0, channel / MAX_RGB))
+    if norm <= _SRGB_LIN_THRESHOLD:
+        return norm / _SRGB_SLOPE
+    return float(((norm + _SRGB_OFFSET) / _SRGB_SCALE) ** _SRGB_GAMMA)
+
+
+def rgb_to_xy(rgb: Sequence[int]) -> tuple[float, float]:
+    """Convert `[r, g, b]` to rounded CIE xy (sRGB D65)."""
+    r_lin = _srgb_to_linear(rgb[0])
+    g_lin = _srgb_to_linear(rgb[1])
+    b_lin = _srgb_to_linear(rgb[2])
+    x_val = _SRGB_TO_XYZ_X[0] * r_lin + _SRGB_TO_XYZ_X[1] * g_lin + _SRGB_TO_XYZ_X[2] * b_lin
+    y_val = _SRGB_TO_XYZ_Y[0] * r_lin + _SRGB_TO_XYZ_Y[1] * g_lin + _SRGB_TO_XYZ_Y[2] * b_lin
+    z_val = _SRGB_TO_XYZ_Z[0] * r_lin + _SRGB_TO_XYZ_Z[1] * g_lin + _SRGB_TO_XYZ_Z[2] * b_lin
+    total = x_val + y_val + z_val
+    if total <= 0.0:
+        return (0.0, 0.0)
+    return (round(x_val / total, _XY_DECIMALS), round(y_val / total, _XY_DECIMALS))
+
+
 def build_effect_color(
     msg: dict[str, Any], existing: EffectScene | None = None
 ) -> tuple[tuple[float, float] | None, int | None] | None:
@@ -244,7 +274,7 @@ def build_effect_color(
     if source == "xy":
         return (msg["xy"], None)
     if source == "rgb":
-        return (rgb_to_xy(msg["rgb"], existing.xy if existing is not None else None), None)
+        return (rgb_to_xy(msg["rgb"]), None)
     return (
         None,
         kelvin_to_mired(msg["kelvin"], existing.mireds if existing is not None else None),

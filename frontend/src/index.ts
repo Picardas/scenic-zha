@@ -22,20 +22,38 @@
 // Each zone's scene order, live smart-scene slots, and the room
 // order are shared across dashboards via websocket (`scenic_zha/subscribe`).
 
+import { ScenicZhaAddScene } from "./add-scene.ts";
+import { ScenicZhaApp, ScenicZhaLightCard, ScenicZhaLightCardEditor } from "./app.ts";
+import { startHaIntegration } from "./ha-integration.ts";
+import { ScenicZhaLightBar } from "./light-bar.ts";
+import { ScenicZhaLightPicker } from "./light-picker.ts";
+import { ScenicZhaLightTile } from "./light-tile.ts";
+import { ScenicZhaRoom } from "./room.ts";
+import { ScenicZhaRoomTile } from "./room-tile.ts";
+import { ScenicZhaRoutine } from "./routines.ts";
+import { ScenicZhaSceneEditor } from "./scene-editor.ts";
+import { ScenicZhaSceneTile } from "./scene-tile.ts";
+import { ScenicZhaSheet } from "./sheet.ts";
+import { ScenicZhaStrategy } from "./store.ts";
 
-import { ScenicZhaApp, ScenicZhaLightCard, ScenicZhaLightCardEditor } from "./app.js";
-import { startHaIntegration } from "./ha-integration.js";
-import { ScenicZhaLightBar, ScenicZhaLightTile, ScenicZhaRoomTile } from "./light-bar.js";
-import { ScenicZhaRoom } from "./room.js";
-import { ScenicZhaRoutine } from "./routines.js";
-import { ScenicZhaSceneTile } from "./scene-tile.js";
-import { ScenicZhaSheet } from "./sheet.js";
-import { ScenicZhaStrategy } from "./store.js";
+interface CustomCardEntry {
+  type: string;
+  name: string;
+  description: string;
+  preview: boolean;
+}
+
+interface ScenicWindow extends Window {
+  __scenicZhaStrategy?: typeof ScenicZhaStrategy;
+  customCards?: CustomCardEntry[];
+}
 
 // ---- Custom elements & card picker registration --------------------------
 
-window.__scenicZhaStrategy = ScenicZhaStrategy;
-for (const [tag, cls] of [
+const win = window as ScenicWindow;
+win.__scenicZhaStrategy = ScenicZhaStrategy;
+
+const elements: ReadonlyArray<readonly [string, CustomElementConstructor]> = [
   ["ll-strategy-dashboard-scenic-zha", ScenicZhaStrategy],
   ["scenic-zha-light-card", ScenicZhaLightCard],
   ["scenic-zha-light-card-editor", ScenicZhaLightCardEditor],
@@ -47,12 +65,18 @@ for (const [tag, cls] of [
   ["scenic-zha-room-tile", ScenicZhaRoomTile],
   ["scenic-zha-routine", ScenicZhaRoutine],
   ["scenic-zha-sheet", ScenicZhaSheet],
-]) {
+  ["scenic-zha-light-picker", ScenicZhaLightPicker],
+  ["scenic-zha-scene-editor", ScenicZhaSceneEditor],
+  ["scenic-zha-add-scene", ScenicZhaAddScene],
+];
+
+for (const [tag, cls] of elements) {
   if (!customElements.get(tag)) customElements.define(tag, cls);
 }
-window.customCards = window.customCards || [];
-if (!window.customCards.some((c) => c.type === "scenic-zha-light-card")) {
-  window.customCards.push({
+
+win.customCards = win.customCards || [];
+if (!win.customCards.some((c) => c.type === "scenic-zha-light-card")) {
+  win.customCards.push({
     type: "scenic-zha-light-card",
     name: "Scenic-ZHA Light",
     description: "One room: on/off, brightness and scenes.",

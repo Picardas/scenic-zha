@@ -429,11 +429,10 @@
       ["prism", "Prism", "mdi:diamond-stone", 100, 0.0, 1.0, [["Default", [0.2116, 0.0759]], ["Pastel", [0.2969, 0.2427]]]],
       ["opal", "Opal", "mdi:blur", 100, 0.3889, 0.5794, [["Default", [0.2969, 0.2427]], ["Purple", [0.2694, 0.1039]]]],
     ];
-    const BUILTIN_EFFECT_CATALOG = EFFECT_DEFS.flatMap(([base, baseName, icon, bri, min_speed, max_speed, chips]) =>
+    const BUILTIN_EFFECT_CATALOG = EFFECT_DEFS.flatMap(([base, baseName, _icon, bri, min_speed, max_speed, chips]) =>
       chips.map(([chipName, xy, mirek], idx) => {
         const preset = idx + 1;
         const key = preset === 1 ? base : `${base}:${preset}`;
-        const rgb = xy ? mockXyToRgb(xy) : mockKelvinToRgb(Math.round(1_000_000 / mirek));
         return {
           key,
           kind: "effect",
@@ -442,8 +441,6 @@
           preset,
           chip_name: chipName,
           name: preset === 1 ? baseName : `${baseName} · ${chipName}`,
-          icon,
-          rgb_colors: [rgb],
           brightness: [bri],
           ...(xy ? { xy_colors: [xy] } : {}),
           ...(mirek ? { color_temperature: mockCt(mirek, bri) } : {}),
@@ -490,15 +487,26 @@
       ],
     };
 
+    const makeSlotSwatch = (ref) => {
+      if (!ref || (ref.kind !== "standard" && ref.kind !== "palette")) return undefined;
+      const swatch = {
+        brightness: Array.isArray(ref.brightness) && ref.brightness.length ? [...ref.brightness] : [100],
+      };
+      if (Array.isArray(ref.xy_colors) && ref.xy_colors.length) {
+        swatch.xy_colors = JSON.parse(JSON.stringify(ref.xy_colors));
+      }
+      if (ref.color_temperature) {
+        swatch.color_temperature = { ...ref.color_temperature };
+      }
+      return swatch;
+    };
+
     const LIBRARY_CATALOG = [
       {
         key: "natural_light",
         kind: "smart",
         source: "builtin",
         name: "Natural light",
-        icon: "mdi:sun-clock",
-        rgb_colors: [[255, 253, 248]],
-        brightness: [100],
         slot_key: "energize",
         slot_label: "Energize",
         transition: 60,
@@ -509,9 +517,6 @@
         kind: "smart",
         source: "builtin",
         name: "Golden hours",
-        icon: "mdi:weather-sunset",
-        rgb_colors: [[255, 196, 110]],
-        brightness: [85],
         slot_key: "shine",
         slot_label: "Shine",
         transition: 60,
@@ -522,89 +527,83 @@
         kind: "smart",
         source: "builtin",
         name: "Nature's colours",
-        icon: "mdi:leaf",
-        rgb_colors: [[138, 226, 152]],
-        brightness: [78],
         slot_key: "blossom",
         slot_label: "Blossom",
         transition: 60,
         slots: BUILTIN_SMART_SLOTS.natures_colours,
       },
       ...[
-        ["energize", "Energize", "mdi:lightning-bolt", [[255, 248, 252]], [100], null, 156],
-        ["concentrate", "Concentrate", "mdi:white-balance-sunny", [[255, 218, 179]], [100], null, 233],
-        ["read", "Read", "mdi:book-open-variant", [[255, 180, 102]], [100], null, 346],
-        ["relax", "Relax", "mdi:sofa", [[255, 152, 51]], [56], null, 447],
-        ["dimmed", "Dimmed", "mdi:brightness-4", [[255, 173, 89]], [30], null, 370],
-        ["nightlight", "Nightlight", "mdi:weather-night", [[255, 119, 0]], [10], [[0.561, 0.4042]], 500],
-        ["bright", "Bright", "mdi:brightness-7", [[255, 173, 89]], [100], null, 370],
-        ["rest", "Rest", "mdi:candle", [[255, 119, 0]], [35], [[0.561, 0.4042]], 500],
-        ["cool_bright", "Cool bright", "mdi:white-balance-sunny", [[255, 211, 165]], [100], null, 250],
-        ["daylight_bright", "Daylight bright", "mdi:weather-sunny", [[255, 249, 255]], [100], null, 153],
-      ].map(([key, name, icon, rgb_colors, brightness, xy_colors, mirek]) => ({
+        ["energize", "Energize", [100], null, 156],
+        ["concentrate", "Concentrate", [100], null, 233],
+        ["read", "Read", [100], null, 346],
+        ["relax", "Relax", [56], null, 447],
+        ["dimmed", "Dimmed", [30], null, 370],
+        ["nightlight", "Nightlight", [10], [[0.561, 0.4042]], 500],
+        ["bright", "Bright", [100], null, 370],
+        ["rest", "Rest", [35], [[0.561, 0.4042]], 500],
+        ["cool_bright", "Cool bright", [100], null, 250],
+        ["daylight_bright", "Daylight bright", [100], null, 153],
+      ].map(([key, name, brightness, xy_colors, mirek]) => ({
         key,
         kind: "standard",
+        source: "builtin",
         name,
-        icon,
-        rgb_colors,
         brightness,
         color_temperature: mockCt(mirek, brightness[0]),
         ...(xy_colors ? { xy_colors } : {}),
       })),
       ...BUILTIN_EFFECT_CATALOG,
       ...[
-        ["arise", "Arise", "mdi:weather-sunset-up", [[255, 245, 225], [255, 238, 204], [255, 231, 186], [255, 224, 167], [255, 220, 143]]],
-        ["nighttime", "Night-time", "mdi:weather-night", [[255, 58, 59], [255, 89, 44], [255, 115, 44], [255, 143, 47], [255, 170, 66]]],
-        ["shine", "Shine", "mdi:weather-sunny", [[255, 217, 135], [255, 202, 105], [255, 193, 88], [255, 182, 67]]],
-        ["sleepy", "Sleepy", "mdi:sleep", [[255, 83, 53], [255, 97, 68], [255, 126, 57], [255, 153, 62], [255, 176, 71]]],
-        ["storybook", "Storybook", "mdi:book-open-page-variant", [[255, 216, 135], [255, 207, 115], [255, 198, 97], [255, 187, 75], [255, 172, 56]]],
-        ["unwind", "Unwind", "mdi:weather-night", [[255, 143, 53], [255, 160, 48], [255, 174, 55], [255, 186, 75], [255, 198, 96]]],
-        ["dreamy_dusk", "Dreamy dusk", "mdi:weather-sunset", [[255, 172, 90], [255, 150, 85], [255, 126, 103], [255, 127, 150], [255, 148, 184]]],
-        ["savanna_sunset", "Savanna sunset", "mdi:weather-sunset-down", [[255, 94, 36], [255, 130, 68], [255, 167, 90], [255, 205, 90], [255, 239, 135]]],
-        ["tropical_twilight", "Tropical twilight", "mdi:palm-tree", [[255, 188, 239], [255, 183, 130], [255, 135, 66], [151, 80, 255], [204, 125, 255]]],
-        ["golden_pond", "Golden pond", "mdi:weather-sunny", [[255, 164, 37], [255, 202, 66], [255, 156, 35], [255, 211, 73], [255, 200, 48]]],
-        ["rolling_hills", "Rolling hills", "mdi:terrain", [[255, 174, 78], [255, 183, 96], [255, 160, 62], [255, 190, 114], [255, 143, 54]]],
-        ["ruby_glow", "Ruby glow", "mdi:fire", [[255, 200, 211], [255, 173, 190], [255, 150, 172], [255, 125, 158], [255, 99, 140]]],
-        ["arctic_aurora", "Arctic Aurora", "mdi:aurora", [[109, 250, 255], [65, 136, 255], [63, 83, 255], [110, 255, 185], [154, 255, 220]]],
-        ["blue_planet", "Blue Planet", "mdi:earth", [[65, 136, 255], [109, 250, 255], [52, 220, 150], [63, 83, 255], [110, 200, 255]]],
-        ["color_burst", "Colour burst", "mdi:palette", [[255, 80, 160], [255, 180, 50], [80, 220, 120], [60, 140, 255], [190, 90, 255]]],
-        ["fall_harvest", "Autumn harvest", "mdi:leaf-maple", [[255, 130, 40], [255, 170, 60], [200, 80, 30], [240, 190, 80], [180, 120, 40]]],
-        ["galaxy", "Galaxy", "mdi:creation", [[255, 147, 185], [255, 125, 162], [239, 125, 255], [255, 111, 169], [255, 134, 116]]],
-        ["nebula", "Nebula", "mdi:orbit", [[255, 181, 230], [222, 168, 255], [151, 162, 255], [179, 127, 255], [108, 21, 255]]],
-        ["moonlight", "Moonlight", "mdi:moon-waning-crescent", [[64, 0, 255], [62, 104, 255], [88, 135, 255], [131, 164, 255], [255, 231, 223]]],
-        ["spring_blossom", "Spring blossom", "mdi:flower-outline", [[255, 223, 233], [255, 179, 231], [255, 204, 235], [255, 145, 125], [255, 127, 192]]],
-        ["ocean_dawn", "Ocean dawn", "mdi:waves", [[255, 208, 222], [255, 199, 148], [200, 184, 255], [255, 214, 146], [255, 204, 174]]],
-        ["blue_lagoon", "Blue lagoon", "mdi:waves", [[62, 244, 255], [255, 182, 141], [170, 255, 246], [215, 255, 216], [255, 251, 149]]],
-        ["pensive", "Pensive", "mdi:weather-cloudy", [[255, 161, 78], [255, 134, 97], [255, 151, 140], [255, 179, 239], [148, 132, 255]]],
-        ["first_light", "First light", "mdi:weather-sunset-up", [[76, 153, 255], [255, 168, 70], [222, 177, 255], [133, 150, 255], [255, 172, 196]]],
-        ["babys_breath", "Baby's breath", "mdi:flower-outline", [[255, 230, 237], [222, 225, 255], [218, 253, 255], [219, 255, 215], [241, 255, 198]]],
-        ["blossom", "Blossom", "mdi:flower", [[165, 211, 255], [195, 229, 255], [255, 236, 165], [255, 217, 127], [255, 188, 69]]],
-        ["autumn_gold", "Autumn gold", "mdi:leaf-maple", [[255, 203, 118], [255, 210, 134], [255, 221, 119], [255, 194, 119], [255, 219, 101]]],
-        ["amber_bloom", "Amber bloom", "mdi:flower-tulip", [[255, 109, 56], [255, 138, 30], [255, 154, 35], [255, 168, 75], [255, 171, 121]]],
-        ["summer_splash", "Summer splash", "mdi:beach", [[255, 101, 195], [255, 223, 190], [255, 151, 156], [255, 197, 180], [255, 224, 166]]],
-        ["chinatown", "Chinatown", "mdi:lantern", [[255, 157, 35], [255, 43, 46], [255, 121, 101], [255, 51, 67], [255, 68, 76]]],
-        ["tokyo", "Tokyo", "mdi:city-variant", [[92, 8, 255], [61, 144, 255], [169, 25, 255], [255, 43, 120], [255, 161, 37]]],
-        ["soho", "Soho", "mdi:city-variant-outline", [[255, 43, 122], [255, 161, 113], [255, 113, 155], [135, 27, 255], [103, 255, 219]]],
-        ["vapor_wave", "Vapor wave", "mdi:sine-wave", [[95, 109, 255], [141, 27, 255], [255, 88, 233], [255, 176, 41], [255, 210, 90]]],
-        ["sunset_allure", "Sunset allure", "mdi:weather-sunset", [[153, 124, 255], [255, 122, 76], [189, 139, 255], [255, 146, 78], [255, 168, 72]]],
-        ["emerald_flutter", "Emerald flutter", "mdi:pine-tree", [[139, 255, 250], [79, 236, 255], [218, 255, 198], [61, 198, 255], [60, 161, 255]]],
-        ["santorini", "Santorini", "mdi:island", [[170, 212, 255], [255, 254, 233], [255, 245, 204], [255, 227, 176], [255, 144, 167]]],
-        ["pumpkin_spice", "Pumpkin spice", "mdi:pumpkin", [[255, 165, 69], [255, 177, 84], [255, 186, 127], [255, 202, 157], [255, 229, 184]]],
-        ["snow_capped", "Snow capped", "mdi:snowflake", [[255, 176, 180], [120, 177, 255], [255, 176, 73], [193, 215, 255], [241, 169, 255]]],
-        ["festive_fun", "Festive fun", "mdi:pine-tree-variant", [[63, 79, 255], [95, 16, 255], [255, 94, 71], [112, 11, 255], [255, 117, 72]]],
-        ["witching_hour", "Witching hour", "mdi:halloween", [[255, 148, 112], [255, 126, 69], [255, 81, 23], [64, 0, 255], [83, 117, 255]]],
-        ["miami", "Miami", "mdi:flag-checkered", [[255, 160, 89], [255, 132, 98], [255, 95, 139], [122, 174, 255], [63, 232, 255]]],
-        ["stadium", "Stadium", "mdi:stadium", [[169, 255, 219], [215, 255, 65], [118, 156, 255], [236, 255, 166], [220, 255, 88]]],
-      ].map(([key, name, icon, rgb_colors]) => ({
+        ["arise", "Arise", [[255, 245, 225], [255, 238, 204], [255, 231, 186], [255, 224, 167], [255, 220, 143]]],
+        ["nighttime", "Night-time", [[255, 58, 59], [255, 89, 44], [255, 115, 44], [255, 143, 47], [255, 170, 66]]],
+        ["shine", "Shine", [[255, 217, 135], [255, 202, 105], [255, 193, 88], [255, 182, 67]]],
+        ["sleepy", "Sleepy", [[255, 83, 53], [255, 97, 68], [255, 126, 57], [255, 153, 62], [255, 176, 71]]],
+        ["storybook", "Storybook", [[255, 216, 135], [255, 207, 115], [255, 198, 97], [255, 187, 75], [255, 172, 56]]],
+        ["unwind", "Unwind", [[255, 143, 53], [255, 160, 48], [255, 174, 55], [255, 186, 75], [255, 198, 96]]],
+        ["dreamy_dusk", "Dreamy dusk", [[255, 172, 90], [255, 150, 85], [255, 126, 103], [255, 127, 150], [255, 148, 184]]],
+        ["savanna_sunset", "Savanna sunset", [[255, 94, 36], [255, 130, 68], [255, 167, 90], [255, 205, 90], [255, 239, 135]]],
+        ["tropical_twilight", "Tropical twilight", [[255, 188, 239], [255, 183, 130], [255, 135, 66], [151, 80, 255], [204, 125, 255]]],
+        ["golden_pond", "Golden pond", [[255, 164, 37], [255, 202, 66], [255, 156, 35], [255, 211, 73], [255, 200, 48]]],
+        ["rolling_hills", "Rolling hills", [[255, 174, 78], [255, 183, 96], [255, 160, 62], [255, 190, 114], [255, 143, 54]]],
+        ["ruby_glow", "Ruby glow", [[255, 200, 211], [255, 173, 190], [255, 150, 172], [255, 125, 158], [255, 99, 140]]],
+        ["arctic_aurora", "Arctic Aurora", [[109, 250, 255], [65, 136, 255], [63, 83, 255], [110, 255, 185], [154, 255, 220]]],
+        ["blue_planet", "Blue Planet", [[65, 136, 255], [109, 250, 255], [52, 220, 150], [63, 83, 255], [110, 200, 255]]],
+        ["color_burst", "Colour burst", [[255, 80, 160], [255, 180, 50], [80, 220, 120], [60, 140, 255], [190, 90, 255]]],
+        ["fall_harvest", "Autumn harvest", [[255, 130, 40], [255, 170, 60], [200, 80, 30], [240, 190, 80], [180, 120, 40]]],
+        ["galaxy", "Galaxy", [[255, 147, 185], [255, 125, 162], [239, 125, 255], [255, 111, 169], [255, 134, 116]]],
+        ["nebula", "Nebula", [[255, 181, 230], [222, 168, 255], [151, 162, 255], [179, 127, 255], [108, 21, 255]]],
+        ["moonlight", "Moonlight", [[64, 0, 255], [62, 104, 255], [88, 135, 255], [131, 164, 255], [255, 231, 223]]],
+        ["spring_blossom", "Spring blossom", [[255, 223, 233], [255, 179, 231], [255, 204, 235], [255, 145, 125], [255, 127, 192]]],
+        ["ocean_dawn", "Ocean dawn", [[255, 208, 222], [255, 199, 148], [200, 184, 255], [255, 214, 146], [255, 204, 174]]],
+        ["blue_lagoon", "Blue lagoon", [[62, 244, 255], [255, 182, 141], [170, 255, 246], [215, 255, 216], [255, 251, 149]]],
+        ["pensive", "Pensive", [[255, 161, 78], [255, 134, 97], [255, 151, 140], [255, 179, 239], [148, 132, 255]]],
+        ["first_light", "First light", [[76, 153, 255], [255, 168, 70], [222, 177, 255], [133, 150, 255], [255, 172, 196]]],
+        ["babys_breath", "Baby's breath", [[255, 230, 237], [222, 225, 255], [218, 253, 255], [219, 255, 215], [241, 255, 198]]],
+        ["blossom", "Blossom", [[165, 211, 255], [195, 229, 255], [255, 236, 165], [255, 217, 127], [255, 188, 69]]],
+        ["autumn_gold", "Autumn gold", [[255, 203, 118], [255, 210, 134], [255, 221, 119], [255, 194, 119], [255, 219, 101]]],
+        ["amber_bloom", "Amber bloom", [[255, 109, 56], [255, 138, 30], [255, 154, 35], [255, 168, 75], [255, 171, 121]]],
+        ["summer_splash", "Summer splash", [[255, 101, 195], [255, 223, 190], [255, 151, 156], [255, 197, 180], [255, 224, 166]]],
+        ["chinatown", "Chinatown", [[255, 157, 35], [255, 43, 46], [255, 121, 101], [255, 51, 67], [255, 68, 76]]],
+        ["tokyo", "Tokyo", [[92, 8, 255], [61, 144, 255], [169, 25, 255], [255, 43, 120], [255, 161, 37]]],
+        ["soho", "Soho", [[255, 43, 122], [255, 161, 113], [255, 113, 155], [135, 27, 255], [103, 255, 219]]],
+        ["vapor_wave", "Vapor wave", [[95, 109, 255], [141, 27, 255], [255, 88, 233], [255, 176, 41], [255, 210, 90]]],
+        ["sunset_allure", "Sunset allure", [[153, 124, 255], [255, 122, 76], [189, 139, 255], [255, 146, 78], [255, 168, 72]]],
+        ["emerald_flutter", "Emerald flutter", [[139, 255, 250], [79, 236, 255], [218, 255, 198], [61, 198, 255], [60, 161, 255]]],
+        ["santorini", "Santorini", [[170, 212, 255], [255, 254, 233], [255, 245, 204], [255, 227, 176], [255, 144, 167]]],
+        ["pumpkin_spice", "Pumpkin spice", [[255, 165, 69], [255, 177, 84], [255, 186, 127], [255, 202, 157], [255, 229, 184]]],
+        ["snow_capped", "Snow capped", [[255, 176, 180], [120, 177, 255], [255, 176, 73], [193, 215, 255], [241, 169, 255]]],
+        ["festive_fun", "Festive fun", [[63, 79, 255], [95, 16, 255], [255, 94, 71], [112, 11, 255], [255, 117, 72]]],
+        ["witching_hour", "Witching hour", [[255, 148, 112], [255, 126, 69], [255, 81, 23], [64, 0, 255], [83, 117, 255]]],
+        ["miami", "Miami", [[255, 160, 89], [255, 132, 98], [255, 95, 139], [122, 174, 255], [63, 232, 255]]],
+        ["stadium", "Stadium", [[169, 255, 219], [215, 255, 65], [118, 156, 255], [236, 255, 166], [220, 255, 88]]],
+      ].map(([key, name, rgb_colors]) => ({
         key,
         kind: "palette",
         source: "builtin",
         categories: PALETTE_CATEGORIES_BY_KEY[key] || [],
         name,
-        icon,
-        rgb_colors,
         xy_colors: rgb_colors.map(rgbToMockXy),
-        brightness: rgb_colors.map(() => PAL_BRI[key] ?? 65),
+        brightness: rgb_colors.map(() => Math.max(1, Math.min(100, Math.round(PAL_BRI[key] ?? 65)))),
         speed: DEFAULT_SPEED,
       })),
     ];
@@ -617,6 +616,12 @@
       "golden_pond", "moonlight",
     ];
     const LIBRARY_BY_KEY = new Map(LIBRARY_CATALOG.map((s) => [s.key, s]));
+    for (const entry of LIBRARY_CATALOG) {
+      if (entry.kind === "smart" && entry.slot_key) {
+        const swatch = makeSlotSwatch(LIBRARY_BY_KEY.get(entry.slot_key));
+        if (swatch) entry.slot_swatch = swatch;
+      }
+    }
     const cloneCatalogScene = (key, prefix, entitySlug = key) => ({
       ...JSON.parse(JSON.stringify(LIBRARY_BY_KEY.get(key))),
       scene_entity_id: `scene.${prefix}_${entitySlug}`,
@@ -628,8 +633,14 @@
       for (const key of ROOM_SCENE_KEYS) {
         if (key === "candle") {
           list.push({
-            key: "saved_movie", kind: "saved", name: "Movie night", icon: "mdi:movie-open-outline",
-            scene_entity_id: `scene.${prefix}_movie_night`, rgb_colors: [[70, 50, 190], [210, 75, 120]], brightness: [25, 30],
+            key: "saved_movie",
+            kind: "saved",
+            name: "Movie night",
+            scene_entity_id: `scene.${prefix}_movie_night`,
+            lamps: [
+              { brightness: 25, xy: [0.30, 0.14] },
+              { brightness: 30, xy: [0.56, 0.28] },
+            ],
           });
         }
         list.push(cloneCatalogScene(key, prefix, key === "fire" ? "fireplace" : key));
@@ -640,9 +651,7 @@
           kind: "palette",
           source: "custom",
           name: "Neon glow",
-          icon: "mdi:palette",
           scene_entity_id: `scene.${prefix}_neon_glow`,
-          rgb_colors: [[255, 50, 160], [60, 180, 255]],
           xy_colors: [[0.4512, 0.1934], [0.1681, 0.2375]],
           brightness: [80, 65],
           speed: 0.55,
@@ -817,7 +826,14 @@
         const cloned = JSON.parse(JSON.stringify(z.scenes));
         if (String(z.zone_id) === "1001") {
           const nat = cloned.find((s) => s.key === "natural_light");
-          if (nat) Object.assign(nat, { slot_key: "relax", slot_label: "Relax", rgb_colors: [[255, 165, 80]] });
+          const relax = LIBRARY_BY_KEY.get("relax");
+          if (nat) {
+            Object.assign(nat, {
+              slot_key: "relax",
+              slot_label: relax?.name || "Relax",
+              ...(relax ? { slot_swatch: makeSlotSwatch(relax) } : {}),
+            });
+          }
         }
         return [String(z.zone_id), cloned];
       })),
@@ -886,11 +902,28 @@
     const captureZoneLights = (zone) => {
       const lampIds = zone.lamps?.length ? zone.lamps.map((l) => l.entity_id) : [zone.light_entity_id];
       const onStates = lampIds.map((id) => states[id]).filter((s) => s && s.state === "on");
-      if (!onStates.length) return { rgb_colors: [[255, 193, 7]], brightness: [70] };
-      return {
-        rgb_colors: onStates.map((s) => (Array.isArray(s.attributes?.rgb_color) ? [...s.attributes.rgb_color] : [255, 193, 7])),
-        brightness: onStates.map((s) => (typeof s.attributes?.brightness === "number" ? Math.max(1, Math.round((s.attributes.brightness / 255) * 100)) : 70)),
-      };
+      if (!onStates.length) return { lamps: [{ brightness: 70, xy: rgbToMockXy([255, 193, 7]) }] };
+      const seen = new Set();
+      const lamps = [];
+      for (const s of onStates) {
+        const attrs = s.attributes || {};
+        const brightness = typeof attrs.brightness === "number"
+          ? Math.max(1, Math.min(100, Math.round((attrs.brightness / 255) * 100)))
+          : 100;
+        const entry = { brightness };
+        if (attrs.color_mode === "color_temp" && typeof attrs.color_temp_kelvin === "number" && attrs.color_temp_kelvin > 0) {
+          entry.mireds = Math.round(1_000_000 / attrs.color_temp_kelvin);
+        } else if (Array.isArray(attrs.xy_color) && attrs.xy_color.length === 2) {
+          entry.xy = [...attrs.xy_color];
+        } else if (Array.isArray(attrs.rgb_color) && attrs.rgb_color.length >= 3) {
+          entry.xy = rgbToMockXy(attrs.rgb_color);
+        }
+        const dedupeKey = JSON.stringify([entry.xy || null, entry.mireds || null, entry.brightness]);
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        lamps.push(entry);
+      }
+      return { lamps };
     };
     const slugify = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "scene";
     const subscribers = new Set();
@@ -917,7 +950,6 @@
     const applyMockOverride = (target, patch) => {
       if ("slots" in patch) target.slots = JSON.parse(JSON.stringify(patch.slots));
       if ("transition" in patch) target.transition = patch.transition;
-      if ("rgb_colors" in patch) target.rgb_colors = JSON.parse(JSON.stringify(patch.rgb_colors));
       if ("xy_colors" in patch) target.xy_colors = JSON.parse(JSON.stringify(patch.xy_colors));
       else if (patch._clear_xy) delete target.xy_colors;
       if ("brightness" in patch) target.brightness = [...patch.brightness];
@@ -958,7 +990,7 @@
         if (liveSlot) {
           copy.slot_key = liveSlot.slot_key;
           copy.slot_label = liveSlot.slot_label;
-          if (liveSlot.rgb_colors?.length) copy.rgb_colors = JSON.parse(JSON.stringify(liveSlot.rgb_colors));
+          if (liveSlot.slot_swatch) copy.slot_swatch = JSON.parse(JSON.stringify(liveSlot.slot_swatch));
         }
         return copy;
       });
@@ -979,7 +1011,7 @@
           if (liveSlot) {
             copy.slot_key = liveSlot.slot_key;
             copy.slot_label = liveSlot.slot_label;
-            if (liveSlot.rgb_colors?.length) copy.rgb_colors = JSON.parse(JSON.stringify(liveSlot.rgb_colors));
+            if (liveSlot.slot_swatch) copy.slot_swatch = JSON.parse(JSON.stringify(liveSlot.slot_swatch));
           }
         }
         items.push(copy);
@@ -1027,7 +1059,7 @@
 
     const isDynamicScene = (zoneId, sceneKey) => {
       const sc = zones.find((z) => String(z.zone_id) === String(zoneId))?.scenes?.find((s) => s.key === sceneKey);
-      return Boolean(sc && sc.kind === "palette" && (sc.rgb_colors?.length ?? 0) >= 2);
+      return Boolean(sc && sc.kind === "palette" && (sc.xy_colors?.length ?? 0) >= 2);
     };
 
     window.hass = {
@@ -1178,28 +1210,30 @@
               if (typeof msg.brightness === "number") patch.brightness = [msg.brightness];
               if (msg.xy) {
                 patch.xy_colors = [[...msg.xy]];
-                patch.rgb_colors = [mockXyToRgb(msg.xy)];
                 patch.color_temperature = null;
               } else if (msg.rgb) {
-                patch.rgb_colors = [[...msg.rgb]];
                 patch.xy_colors = [rgbToMockXy(msg.rgb)];
                 patch.color_temperature = null;
               } else if (typeof msg.kelvin === "number") {
                 patch.color_temperature = mockCt(Math.round(1_000_000 / msg.kelvin), (patch.brightness?.[0] ?? rawBase.brightness[0]));
-                patch.rgb_colors = [mockKelvinToRgb(msg.kelvin)];
                 patch._clear_xy = true;
               }
             } else if (kind === "smart") {
               if (Array.isArray(msg.slots)) patch.slots = JSON.parse(JSON.stringify(msg.slots));
               if (typeof msg.transition === "number") patch.transition = msg.transition;
             } else {
-              if (Array.isArray(msg.colors)) {
-                patch.rgb_colors = msg.colors.map((c) => [...c.rgb]);
-                patch.xy_colors = msg.colors.map((c) => (Array.isArray(c.xy) && c.xy.length === 2 ? [...c.xy] : rgbToMockXy(c.rgb)));
-                patch.brightness = msg.colors.map((c) => Math.min(100, Math.max(1, Math.round(Number(c.brightness) || 70))));
-              }
               if ("color_temperature" in msg) {
                 patch.color_temperature = parseMockCt(msg.color_temperature);
+              }
+              if (Array.isArray(msg.colors)) {
+                if (msg.colors.length) {
+                  patch.xy_colors = msg.colors.map((c) => (Array.isArray(c.xy) && c.xy.length === 2 ? [...c.xy] : rgbToMockXy(c.rgb)));
+                  patch.brightness = msg.colors.map((c) => Math.min(100, Math.max(1, Math.round(Number(c.brightness) || 70))));
+                } else {
+                  patch._clear_xy = true;
+                  const ctBri = ("color_temperature" in patch ? patch.color_temperature?.brightness : rawBase.color_temperature?.brightness);
+                  patch.brightness = [ctBri ?? 100];
+                }
               }
               if (typeof msg.speed === "number") patch.speed = msg.speed;
             }
@@ -1272,17 +1306,15 @@
           const dup = makeLibrary(zone).some((s) => s.key !== msg.effect_key && s.name.toLowerCase() === name.toLowerCase());
           if (dup) throw { code: "name_taken", message: "A scene with that name already exists" };
           if (!effectKey) effectKey = `effect:${Math.random().toString(16).slice(2, 8)}`;
-          const rgb = msg.xy ? mockXyToRgb(msg.xy) : (msg.rgb ? [...msg.rgb] : mockKelvinToRgb(msg.kelvin));
+          const xy = msg.xy ? [...msg.xy] : (msg.rgb ? rgbToMockXy(msg.rgb) : null);
           const baseEntry = {
             key: effectKey,
             kind: "effect",
             source: "custom",
             base: effectiveBase,
             name,
-            icon: baseDef[2],
-            rgb_colors: [rgb],
             brightness: [msg.brightness],
-            ...(msg.xy ? { xy_colors: [msg.xy] } : {}),
+            ...(xy ? { xy_colors: [xy] } : {}),
             ...(msg.kelvin ? { color_temperature: mockCt(Math.round(1_000_000 / msg.kelvin), msg.brightness) } : {}),
             speed: msg.speed,
             default_speed: 0.5,
@@ -1346,7 +1378,6 @@
           const dup = zone.scenes.some((s) => s.key !== msg.palette_id && s.name.toLowerCase() === name.toLowerCase())
             || makeLibrary(zone).some((s) => s.key !== msg.palette_id && s.name.toLowerCase() === name.toLowerCase());
           if (dup) throw { code: "name_taken", message: "A scene with that name already exists" };
-          const rgb_colors = msg.colors.map((c) => [...c.rgb]);
           const xy_colors = msg.colors.map((c) => (Array.isArray(c.xy) && c.xy.length === 2 ? [...c.xy] : rgbToMockXy(c.rgb)));
           const brightness = msg.colors.map((c) => Math.min(100, Math.max(1, Math.round(Number(c.brightness) || 70))));
           const speed = typeof msg.speed === "number" ? Math.min(1, Math.max(0, msg.speed)) : 0.63;
@@ -1366,7 +1397,6 @@
           const existing = zone.scenes.find((s) => s.key === paletteId && s.kind === "palette" && s.source === "custom");
           if (existing) {
             existing.name = name;
-            existing.rgb_colors = JSON.parse(JSON.stringify(rgb_colors));
             existing.xy_colors = JSON.parse(JSON.stringify(xy_colors));
             existing.brightness = [...brightness];
             existing.speed = speed;
@@ -1380,9 +1410,7 @@
               kind: "palette",
               source: "custom",
               name,
-              icon: "mdi:palette",
               scene_entity_id: `scene.${slugify(zone.name)}_${slugify(name)}`,
-              rgb_colors: JSON.parse(JSON.stringify(rgb_colors)),
               xy_colors: JSON.parse(JSON.stringify(xy_colors)),
               brightness: [...brightness],
               speed,
@@ -1482,14 +1510,13 @@
             sceneKey = `smart:${Math.random().toString(16).slice(2, 8)}`;
           }
           const firstRef = catalogByKey.get(normalizedSlots[0].scene_key);
+          const slot_swatch = makeSlotSwatch(firstRef);
           const baseEntry = {
             key: sceneKey,
             kind: "smart",
             source: "custom",
             name,
-            icon: "mdi:sun-clock",
-            rgb_colors: firstRef?.rgb_colors ? JSON.parse(JSON.stringify(firstRef.rgb_colors)) : [[255, 253, 248]],
-            brightness: firstRef?.brightness ? [...firstRef.brightness] : [100],
+            ...(slot_swatch ? { slot_swatch } : {}),
             slot_key: firstRef?.key || normalizedSlots[0].scene_key,
             slot_label: firstRef?.name || normalizedSlots[0].scene_key,
             transition,
@@ -1602,7 +1629,6 @@
               key,
               kind: "saved",
               name,
-              icon: "mdi:lightbulb-group",
               scene_entity_id: `scene.${slugify(zone.name)}_${slugify(name)}`,
               ...captureZoneLights(zone),
             };
@@ -1990,7 +2016,8 @@
         const room = await until(() => appRoot.querySelector("scenic-zha-room"));
         (await until(() => room.shadowRoot.querySelector(".sc-add"))).click();
         const sheet = await until(() => document.querySelector("scenic-zha-sheet"));
-        (await until(() => byText(sheet.shadowRoot, "button", "New dynamic"))).click();
+        const addSceneRoot = await until(() => sheet.shadowRoot?.querySelector("scenic-zha-add-scene")?.shadowRoot);
+        (await until(() => byText(addSceneRoot, "button", "New dynamic"))).click();
       });
     }
   </script>

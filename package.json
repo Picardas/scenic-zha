@@ -4,9 +4,16 @@
   "scripts": {
     "build:frontend": "node frontend/build.mjs",
     "check:frontend": "node frontend/build.mjs --check",
-    "test:frontend": "node tests/js/check_syntax.js && node tests/js/test_frontend.js"
+    "typecheck": "tsc --noEmit",
+    "test:frontend": "node tests/js/check_syntax.js && node tests/js/test_frontend.js",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "lit": "3.3.3"
   },
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "@playwright/test": "1.66.1",
+    "esbuild": "0.28.2",
+    "typescript": "5.8.3"
   }
 }
