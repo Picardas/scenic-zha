@@ -62,7 +62,6 @@ DEFAULT_TIMEOUT_SECONDS: Final[float] = 30.0
 MAX_DOWNLOAD_BYTES: Final[int] = 25 * 1024 * 1024
 
 SCENE_IMAGE_EXTENSIONS: Final[tuple[str, ...]] = (".webp", ".avif", ".jpg", ".jpeg", ".png")
-CONVERT_BASE_EXTENSIONS: Final[frozenset[str]] = frozenset(SCENE_IMAGE_EXTENSIONS)
 
 HTTP_NOT_FOUND: Final[int] = 404
 HTTP_TOO_MANY_REQUESTS: Final[int] = 429
@@ -101,11 +100,8 @@ class StatusReport(TypedDict):
     with_image_source: int
     without_image_source: int
     present: list[str]
-    present_count: int
     missing: list[str]
-    missing_count: int
     present_sourced: list[str]
-    missing_sourced: list[str]
     extra: list[str]
     files: dict[str, str]
 
@@ -274,18 +270,14 @@ def compute_status(
     present = [pid for pid in all_ids if pid in found_files]
     missing = [pid for pid in all_ids if pid not in found_files]
     present_sourced = [pid for pid in sourced_ids if pid in found_files]
-    missing_sourced = [pid for pid in sourced_ids if pid not in found_files]
     extra = sorted(key for key in found_files if key not in all_id_set)
     return {
         "total_palettes": len(all_ids),
         "with_image_source": len(sourced_ids),
         "without_image_source": len(all_ids) - len(sourced_ids),
         "present": present,
-        "present_count": len(present),
         "missing": missing,
-        "missing_count": len(missing),
         "present_sourced": present_sourced,
-        "missing_sourced": missing_sourced,
         "extra": extra,
         "files": found_files,
     }
@@ -425,14 +417,12 @@ def _download_from_plan(
     if plan.provider == "flickr":
         return _download_flickr_plan(scene_key, target, timeout=timeout)
 
-    last_not_found: HTTPError | None = None
     for index, candidate_url in enumerate(plan.candidate_urls):
         try:
             data = _https_get_bytes(candidate_url, timeout=timeout)
         except HTTPError as exc:
             is_last = index + 1 >= len(plan.candidate_urls)
             if exc.code == HTTP_NOT_FOUND and not is_last:
-                last_not_found = exc
                 continue
             raise
         else:
@@ -447,8 +437,6 @@ def _download_from_plan(
             meta.update(target.metadata)
             return data, meta
 
-    if last_not_found is not None:
-        raise last_not_found
     raise ValueError(f"No download candidate URLs resolved for {scene_key}")
 
 
@@ -622,7 +610,7 @@ def _run_fetch(args: argparse.Namespace) -> int:
 
 def _register_optional_heif() -> frozenset[str]:
     """Register `pillow_heif` opener when available and return supported extensions."""
-    exts = set(CONVERT_BASE_EXTENSIONS)
+    exts = set(SCENE_IMAGE_EXTENSIONS)
     if find_spec("pillow_heif") is not None:
         heif_mod = import_module("pillow_heif")
         register = getattr(heif_mod, "register_heif_opener", None)

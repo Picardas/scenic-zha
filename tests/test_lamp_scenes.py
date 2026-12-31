@@ -111,7 +111,7 @@ async def test_start_lamp_scene(
     await manager.async_activate(OTHER_ZONE_ID, "read")
     transport.clear()
 
-    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, key)
+    await manager.lamp_controller.async_start_lamp_scene(ZONE_ID, ENTITY_ID, key)
 
     # one lamp by unicast, nothing to its siblings
     assert _frame_targets(transport) == {LAMP.ieee}
@@ -138,7 +138,9 @@ async def test_lamp_scene_without_the_lamp_is_refused(
 
     # the saved scene has no state for lamp 2
     with pytest.raises(HomeAssistantError) as err:
-        await manager.async_start_lamp_scene(ZONE_ID, lamp(2).entity_id, "captured:a")
+        await manager.lamp_controller.async_start_lamp_scene(
+            ZONE_ID, lamp(2).entity_id, "captured:a"
+        )
 
     assert err.value.translation_key == "nothing_for_light"
     assert manager.zone_record(ZONE_ID).active_key == "relax"
@@ -163,7 +165,7 @@ async def test_lamp_24hr_scene_follows_schedule(
     record.active_kind = SceneKind.SMART
     record.smart_slot_scene = "nightlight"
 
-    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "natural_light")
+    await manager.lamp_controller.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "natural_light")
     assert transport.commands == [
         (LAMP.ieee, CLUSTER_SCENES, CMD_RECALL_SCENE, recall_scene_payload(GROUP, 16, 10))
     ]
@@ -184,7 +186,7 @@ async def test_lamp_24hr_scene_follows_schedule(
     assert LAMP.ieee in manager._smart_scenes._unsub_lamp_timers
 
     manager.async_clear_zone(ZONE_ID)
-    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
+    await manager.lamp_controller.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
     assert manager._smart_scenes._unsub_lamp_timers == {}
 
 
@@ -202,25 +204,25 @@ async def test_lamp_scene_is_dropped(
             SmartSceneSlot(TimeSlotKind.TIME, "relax", 12, 0),
         ),
     )
-    await manager.async_save_custom_smart_scene(ZONE_ID, schedule, add_to_zone=True)
+    await manager.editor.async_save_custom_smart_scene(ZONE_ID, schedule, add_to_zone=True)
     # golden_hours is no default scene, so a reset drops it
-    await manager.async_set_zone_scenes(ZONE_ID, [schedule.key, "golden_hours", "custom:a"])
+    await manager.editor.async_set_zone_scenes(ZONE_ID, [schedule.key, "golden_hours", "custom:a"])
     key = {"delete saved": "captured:a", "reset room": "golden_hours"}.get(how, schedule.key)
-    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, key)
+    await manager.lamp_controller.async_start_lamp_scene(ZONE_ID, ENTITY_ID, key)
     assert manager.lamp_scenes == {LAMP.ieee: LampScene(ZONE_ID, key)}
 
     if how == "delete 24hr":
-        await manager.async_delete_custom_smart_scene(key)
+        await manager.editor.async_delete_custom_smart_scene(key)
     elif how == "delete saved":
-        await manager.async_delete_captured_scene(ZONE_ID, key)
+        await manager.editor.async_delete_captured_scene(ZONE_ID, key)
     elif how == "reset room":
-        await manager.async_reset_zone_scenes(ZONE_ID)
+        await manager.editor.async_reset_zone_scenes(ZONE_ID)
     elif how == "forget lamp":
         manager.forget_lamp(LAMP.ieee)
     elif how == "room scene":
         await manager.async_activate(ZONE_ID, "read")
     else:
-        await manager.async_preview_palette(ZONE_ID, manager.palettes["custom:a"].colors)
+        await manager.previews.async_preview_palette(ZONE_ID, manager.palettes["custom:a"].colors)
 
     assert manager.lamp_scenes == {}
     assert manager._smart_scenes._unsub_lamp_timers == {}
@@ -233,7 +235,7 @@ async def test_lamp_pause_play_and_reload(
     hass_storage: dict[str, Any],
 ) -> None:
     manager = loaded.runtime_data
-    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "custom:a")
+    await manager.lamp_controller.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "custom:a")
     signals = capture_signal(hass, SIGNAL_PLAYBACK_UPDATED)
     transport.clear()
 
@@ -266,7 +268,7 @@ async def test_lamp_pause_play_and_reload(
     assert manager.lamp_scenes[LAMP.ieee].paused is False
 
     # a lamp without a moving scene has nothing to pause
-    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
+    await manager.lamp_controller.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
     with pytest.raises(HomeAssistantError):
         await manager.async_set_playing(ZONE_ID, playing=False, entity_id=ENTITY_ID)
 
@@ -277,12 +279,12 @@ async def test_set_lamp_effect_start_options_and_clears(
     manager = loaded.runtime_data
     await manager.async_activate(ZONE_ID, "relax")
     await manager.async_activate(OTHER_ZONE_ID, "read")
-    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
+    await manager.lamp_controller.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
     signals = capture_signal(hass, SIGNAL_PLAYBACK_UPDATED)
     transport.clear()
 
     # Default chip on candle.
-    await manager.async_set_lamp_effect(ZONE_ID, ENTITY_ID, "candle")
+    await manager.lamp_controller.async_set_lamp_effect(ZONE_ID, ENTITY_ID, "candle")
     candle = HUE_EFFECTS["candle"]
     assert _frame_targets(transport) == {LAMP.ieee}
     assert transport.signify_group_commands == []
@@ -308,7 +310,7 @@ async def test_set_lamp_effect_start_options_and_clears(
 
     # Explicit xy, brightness, and speed on fire stops prior effect first.
     transport.clear()
-    await manager.async_set_lamp_effect(
+    await manager.lamp_controller.async_set_lamp_effect(
         ZONE_ID, ENTITY_ID, "fire", xy=(0.2, 0.3), brightness=50, speed=0.75
     )
     fire = HUE_EFFECTS["fire"]
@@ -332,7 +334,7 @@ async def test_set_lamp_effect_start_options_and_clears(
 
     # Explicit kelvin override on candle.
     transport.clear()
-    await manager.async_set_lamp_effect(ZONE_ID, ENTITY_ID, "candle", mireds=400)
+    await manager.lamp_controller.async_set_lamp_effect(ZONE_ID, ENTITY_ID, "candle", mireds=400)
     assert transport.signify_commands[-1] == (
         LAMP.ieee,
         CLUSTER_HUE_EFFECTS,
@@ -354,24 +356,24 @@ async def test_set_lamp_effect_lamp_capabilities(
     manager = loaded.runtime_data
     ct_lamp = lamp(1, LampKind.COLOR_TEMP, signify=True, hue_effects=True)
     with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[ct_lamp]):
-        await manager.async_set_lamp_effect(ZONE_ID, ct_lamp.entity_id, "candle")
+        await manager.lamp_controller.async_set_lamp_effect(ZONE_ID, ct_lamp.entity_id, "candle")
         assert _frame_targets(transport) == {ct_lamp.ieee}
         assert transport.signify_group_commands == []
         assert manager.lamp_effects[ct_lamp.ieee] == "candle"
 
         transport.clear()
         with pytest.raises(HomeAssistantError):
-            await manager.async_set_lamp_effect(ZONE_ID, ct_lamp.entity_id, "fire")
+            await manager.lamp_controller.async_set_lamp_effect(ZONE_ID, ct_lamp.entity_id, "fire")
         assert not transport.sent
         assert manager.lamp_effects[ct_lamp.ieee] == "candle"
 
     plain = lamp(2, LampKind.COLOR, signify=False, hue_effects=False)
     with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[plain]):
         with pytest.raises(HomeAssistantError):
-            await manager.async_set_lamp_effect(ZONE_ID, plain.entity_id, "candle")
+            await manager.lamp_controller.async_set_lamp_effect(ZONE_ID, plain.entity_id, "candle")
         assert not transport.sent
 
-        await manager.async_set_lamp_effect(ZONE_ID, plain.entity_id, None)
+        await manager.lamp_controller.async_set_lamp_effect(ZONE_ID, plain.entity_id, None)
         assert not transport.sent
         assert plain.ieee not in manager.lamp_effects
 
@@ -385,12 +387,12 @@ async def test_set_lamp_effect_stop_clears_own_scene_and_room_record(
     manager = loaded.runtime_data
 
     # 1. Clears an active effect Own Scene.
-    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "candle")
+    await manager.lamp_controller.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "candle")
     assert manager.lamp_scenes == {LAMP.ieee: LampScene(ZONE_ID, "candle")}
     assert manager.lamp_effects == {LAMP.ieee: "candle"}
 
     transport.clear()
-    await manager.async_set_lamp_effect(ZONE_ID, ENTITY_ID, None)
+    await manager.lamp_controller.async_set_lamp_effect(ZONE_ID, ENTITY_ID, None)
     assert transport.signify_commands == [
         (LAMP.ieee, CLUSTER_HUE_EFFECTS, CMD_HUE_EFFECT, hue_stop_effect_payload())
     ]
@@ -405,7 +407,7 @@ async def test_set_lamp_effect_stop_clears_own_scene_and_room_record(
     assert manager.zone_record(OTHER_ZONE_ID).active_key == "candle"
     transport.clear()
 
-    await manager.async_set_lamp_effect(ZONE_ID, ENTITY_ID, None)
+    await manager.lamp_controller.async_set_lamp_effect(ZONE_ID, ENTITY_ID, None)
     assert transport.signify_commands == [
         (LAMP.ieee, CLUSTER_HUE_EFFECTS, CMD_HUE_EFFECT, hue_stop_effect_payload())
     ]
@@ -418,8 +420,8 @@ async def test_set_lamp_effect_stop_clears_own_scene_and_room_record(
     # 3. Direct async_set_lamp_effect persists effect_bases across reload with cleared records.
     for other_lamp in manager.zone_lamps(manager.zones[ZONE_ID]):
         if other_lamp.ieee != LAMP.ieee:
-            await manager.async_set_lamp_effect(ZONE_ID, other_lamp.entity_id, None)
-    await manager.async_set_lamp_effect(ZONE_ID, ENTITY_ID, "candle")
+            await manager.lamp_controller.async_set_lamp_effect(ZONE_ID, other_lamp.entity_id, None)
+    await manager.lamp_controller.async_set_lamp_effect(ZONE_ID, ENTITY_ID, "candle")
     assert manager.lamp_scenes == {}
     assert manager.zone_record(ZONE_ID).active_key is None
     assert manager.lamp_effects == {LAMP.ieee: "candle"}
@@ -435,7 +437,7 @@ async def test_set_lamp_effect_stop_clears_own_scene_and_room_record(
     with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[LAMP, plain]):
         await reloaded.async_activate(ZONE_ID, "candle")
         signals = capture_signal(hass, SIGNAL_PLAYBACK_UPDATED)
-        await reloaded.async_set_lamp_effect(ZONE_ID, plain.entity_id, None)
+        await reloaded.lamp_controller.async_set_lamp_effect(ZONE_ID, plain.entity_id, None)
     assert reloaded.zone_record(ZONE_ID).active_key == "candle"
     assert signals == []
 
@@ -446,7 +448,7 @@ async def test_lamp_scene_clears_on_off_but_not_unavailable(
 ) -> None:
     manager = loaded.runtime_data
     hass.states.async_set(ENTITY_ID, STATE_ON)
-    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, key)
+    await manager.lamp_controller.async_start_lamp_scene(ZONE_ID, ENTITY_ID, key)
     assert manager.lamp_scenes == {LAMP.ieee: LampScene(ZONE_ID, key)}
     assert manager._lamp_active_keys == {LAMP.ieee: (ZONE_ID, key)}
 
@@ -475,7 +477,7 @@ async def test_lamp_scene_clears_on_manual_color_call(
     manager = loaded.runtime_data
     async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
     hass.states.async_set(ENTITY_ID, STATE_ON)
-    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, key)
+    await manager.lamp_controller.async_start_lamp_scene(ZONE_ID, ENTITY_ID, key)
     assert LAMP.ieee in manager.lamp_scenes
     if key == "natural_light":
         assert LAMP.ieee in manager._smart_scenes._unsub_lamp_timers
@@ -512,7 +514,7 @@ async def test_lamp_scene_colour_drift_and_baseline_adoption(
             ATTR_COLOR_TEMP_KELVIN: color_temperature_mired_to_kelvin(447),
         },
     )
-    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
+    await manager.lamp_controller.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
 
     # Drift during grace period is ignored.
     hass.states.async_set(
@@ -555,7 +557,7 @@ async def test_lamp_scene_colour_drift_and_baseline_adoption(
     assert manager._lamp_active_keys == {}
 
     # XY baseline adoption: first xy report is adopted, subsequent far report clears.
-    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "captured:a")
+    await manager.lamp_controller.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "captured:a")
     freezer.tick(timedelta(seconds=5))
     hass.states.async_set(
         ENTITY_ID,
@@ -579,7 +581,7 @@ async def test_lamp_scene_restore_and_pause_play_tracking(
 ) -> None:
     manager = loaded.runtime_data
     hass.states.async_set(ENTITY_ID, STATE_ON)
-    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "custom:a")
+    await manager.lamp_controller.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "custom:a")
 
     # Pausing and resuming updates animating state without false drift invalidation.
     await manager.async_set_playing(ZONE_ID, playing=False, entity_id=ENTITY_ID)
@@ -594,7 +596,7 @@ async def test_lamp_scene_restore_and_pause_play_tracking(
     assert LAMP.ieee in manager.lamp_scenes
 
     # Reload while lamp is ON restores tracking, then turning off clears it.
-    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
+    await manager.lamp_controller.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
     await manager.async_save()
     hass.states.async_set(ENTITY_ID, STATE_ON)
     assert await hass.config_entries.async_reload(loaded.entry_id)
@@ -606,7 +608,7 @@ async def test_lamp_scene_restore_and_pause_play_tracking(
     assert reloaded.lamp_scenes == {}
 
     # Reload while lamp is OFF clears the stale non-smart Own Scene on restore.
-    await reloaded.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
+    await reloaded.lamp_controller.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "relax")
     await reloaded.async_save()
     hass.states.async_set(ENTITY_ID, STATE_OFF)
     assert await hass.config_entries.async_reload(loaded.entry_id)
@@ -630,7 +632,7 @@ async def test_lamp_24hr_slot_tick_updates_tracking_without_false_clear(
             ATTR_COLOR_TEMP_KELVIN: color_temperature_mired_to_kelvin(156),
         },
     )
-    await manager.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "natural_light")
+    await manager.lamp_controller.async_start_lamp_scene(ZONE_ID, ENTITY_ID, "natural_light")
 
     # 09:59 tick transitions to concentrate (233 mireds) with 60 s transition.
     fire = datetime(2026, 4, 15, 9, 59, tzinfo=UTC)
@@ -680,8 +682,12 @@ async def test_lamp_activation_long_fade_polls_independently(
     hass.states.async_set(zll_one.entity_id, STATE_ON)
     hass.states.async_set(zll_two.entity_id, STATE_ON)
     with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[zll_one, zll_two]):
-        await manager.async_activate_lamps(ZONE_ID, [zll_one.entity_id], "relax", transition=60.0)
-        await manager.async_activate_lamps(ZONE_ID, [zll_two.entity_id], "relax", transition=60.0)
+        await manager.lamp_controller.async_activate_lamps(
+            ZONE_ID, [zll_one.entity_id], "relax", transition=60.0
+        )
+        await manager.lamp_controller.async_activate_lamps(
+            ZONE_ID, [zll_two.entity_id], "relax", transition=60.0
+        )
 
     assert f"lamp:{zll_one.ieee}" in manager._fade_poller._sessions
     assert f"lamp:{zll_two.ieee}" in manager._fade_poller._sessions

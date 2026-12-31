@@ -242,7 +242,7 @@ async def test_manager_preview_palette_boosts_wide_gamut_only(
     with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[wide, narrow]):
         assert await hass.config_entries.async_setup(entry.entry_id)
         manager: ScenicZhaManager = entry.runtime_data
-        await manager.async_preview_palette(ZONE_ID, [PaletteColor(*MINT_XY, 70.0)])
+        await manager.previews.async_preview_palette(ZONE_ID, [PaletteColor(*MINT_XY, 70.0)])
 
     sent = {call.data[ATTR_ENTITY_ID]: tuple(call.data[ATTR_XY_COLOR]) for call in calls}
     assert sent == {wide.entity_id: richer_xy(MINT_XY), narrow.entity_id: MINT_XY}
@@ -446,7 +446,7 @@ async def test_zll_lct015_energize_integration_keeps_scene_active_on_ct_report(
         )
         await hass.async_block_till_done()
         assert manager.zone_record(ZONE_ID).active_key == "energize"
-        assert manager.zone_expected_on(ZONE_ID)
+        assert manager.tracker.expected_on(ZONE_ID)
 
 
 @pytest.mark.parametrize("mixed_group", [False, True], ids=["single_hue", "mixed_group"])

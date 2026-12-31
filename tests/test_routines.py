@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import Mock
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er, label_registry as lr
@@ -461,5 +462,12 @@ async def test_room_automation_helpers_order(
         plug_entity_ids=(),
         inner_zone_ids=(),
     )
-    (routine,) = collect_room_automations(hass, label_id=label.label_id, targets=[target])
+    manager_stub = Mock(
+        zones={},
+        resolve_scene_key=lambda *_args: None,
+        scene_label=lambda *_args: None,
+    )
+    (routine,) = collect_room_automations(
+        hass, label_id=label.label_id, targets=[target], manager=manager_stub
+    )
     assert routine.helpers == expected

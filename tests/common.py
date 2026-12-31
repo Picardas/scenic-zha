@@ -1,7 +1,7 @@
 """Helpers shared by the tests."""
 
 import asyncio
-from collections.abc import AsyncIterator, Generator, Mapping, Sequence
+from collections.abc import AsyncIterator, Generator, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -30,6 +30,7 @@ from zhaquirks.philips.rdm002 import PhilipsRDM002
 from custom_components.scenic_zha import dashboard
 from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN, SERVICE_ACTIVATE_SCENE
 from custom_components.scenic_zha.engine import SceneCache, SceneEngine, TransportError
+from custom_components.scenic_zha.manager import ScenicZhaManager
 from custom_components.scenic_zha.models import (
     ColorTemperature,
     Lamp,
@@ -771,6 +772,13 @@ async def setup_two_zones(
         patch(f"{INTEGRATION}.async_listen_room_changes", return_value=lambda: None),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        entry.runtime_data.async_update_palettes([palette("custom:a", name="Warm Glow")])
+        set_palettes(entry.runtime_data, [palette("custom:a", name="Warm Glow")])
         await hass.async_block_till_done()
         yield entry, zone1_lamps, zone2_lamps
+
+
+def set_palettes(manager: ScenicZhaManager, palettes: Iterable[Palette]) -> None:
+    """Add custom palettes to `manager.palettes` (or replace by id) and notify listeners."""
+    for item in palettes:
+        manager.palettes[item.palette_id] = item
+    manager.library_updated()

@@ -15,7 +15,7 @@ from typing import Any, Final
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_ON, STATE_OFF, STATE_ON
-from homeassistant.core import Context, HomeAssistant, State, callback
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device import async_entity_id_to_device
@@ -49,10 +49,9 @@ from .const import (
     STORAGE_VERSION,
 )
 from .dashboard_state import DashboardState
-from .dashboard_store import normalize_scene_images_path, scan_scene_images
+from .dashboard_store import normalize_scene_images_path
 from .dispatcher import (
     MIN_ANIMATED_COLORS,
-    MIN_LIGHT_TURN_ON_BRIGHTNESS as MIN_LIGHT_TURN_ON_BRIGHTNESS,  # noqa: PLC0414
     SceneDispatcher,
     fade_poll_targets,
     kept_uniform_level,
@@ -62,7 +61,6 @@ from .dispatcher import (
 from .engine import (
     CAPTURED_SCENE_IDS,
     ActivationOutcome,
-    LampTarget,
     SceneCache,
     SceneEngine,
     TransportError,
@@ -71,8 +69,7 @@ from .engine import (
 from .health import LampHealthTracker
 from .lamp_scenes import LampSceneController
 from .library import (
-    BuiltinSceneSettings,
-    OfferedScene as OfferedScene,  # noqa: PLC0414
+    OfferedScene,
     apply_effect_settings,
     apply_palette_settings,
     apply_smart_settings,
@@ -99,22 +96,16 @@ from .models import (
     SMART_SCENE_KEYS,
     BuiltinSceneOverrides,
     CapturedScene,
-    ColorTemperature,
     EffectScene,
-    EffectSettings,
     Lamp,
     LampKind,
     LampScene,
     LampState,
     Palette,
-    PaletteColor,
-    PaletteSettings,
     PaletteSource,
     SceneKind,
     SmartSceneSchedule,
-    SmartSceneSettings,
     StandardScene,
-    StandardSceneSettings,
     ZoneConfig,
     ZoneStateRecord,
     effect_translation_key,
@@ -199,8 +190,6 @@ class Activation:
     :param dynamic: Whether a palette animates, passed as input to lifecycle hooks; None for
         non-palette activations.
     :param color_preset: Optional 1-based colour chip index for a Hue effect.
-    :param verify_owner: Whether owner_key resolved before dispatch and must still resolve in
-        `_after_dispatch`.
     """
 
     zone: ZoneConfig
@@ -217,7 +206,6 @@ class Activation:
     brightness_scale: float | None = None
     dynamic: bool | None = None
     color_preset: int | None = None
-    verify_owner: bool = True
 
 
 class ScenicZhaManager:
@@ -312,7 +300,6 @@ class ScenicZhaManager:
         self._lamp_active_keys: dict[str, tuple[str, str]] = {
             ieee: (own.zone_id, own.key) for ieee, own in self._lamp_scenes.items()
         }
-        self._seed_active_effect_bases()
         self._dispatcher = SceneDispatcher(
             hass,
             entry,
@@ -349,9 +336,8 @@ class ScenicZhaManager:
             schedule_save=self.schedule_save,
             on_change=self.bump_subscribe_cache,
             is_closed=lambda: self.is_closed,
-            get_scene_images_path=lambda: self.scene_images_path,
+            get_scene_images_path=self._scene_images_path,
             get_automations_label=lambda: self.automations_label,
-            on_entry_images_changed=lambda: self.schedule_scene_images_refresh(force=True),
         )
         self._seed_default_layouts(added_zone_ids)
         self._previews = PreviewRunner(self)
@@ -412,6 +398,16 @@ class ScenicZhaManager:
         """Return the per-lamp Own Scene and effect controller."""
         return self._lamp_controller
 
+    @property
+    def editor(self) -> SceneEditor:
+        """Return the scene library and override editor."""
+        return self._editor
+
+    @property
+    def previews(self) -> PreviewRunner:
+        """Return the live scene preview runner."""
+        return self._previews
+
     @callback
     def zone_lock(self, zone_id: str) -> asyncio.Lock:
         """Return the per-zone activation lock."""
@@ -440,7 +436,7 @@ class ScenicZhaManager:
             builtin=await async_builtin_palettes(hass),
             names=await async_scene_names(hass, hass.config.language),
         )
-        await manager.async_refresh_scene_images(notify=False)
+        await manager.dashboard_state.async_refresh_scene_images(notify=False)
         return manager
 
     @callback
@@ -476,8 +472,6 @@ class ScenicZhaManager:
         changed = _room_entities(merged) != _room_entities(self.zones)
         self.zones.clear()
         self.zones.update(merged)
-        if hasattr(self, "_dashboard"):
-            self._seed_default_layouts(added_zone_ids)
         if (
             changed
             and self.hass.config_entries.async_get_entry(self._entry.entry_id) is self._entry
@@ -650,26 +644,6 @@ class ScenicZhaManager:
             resolved = apply_smart_settings(resolved, zone_set)
         return resolved
 
-    @property
-    def global_smart_settings(self) -> Mapping[str, SmartSceneSettings]:
-        """Return a read-only view of global built-in smart scene overrides."""
-        return MappingProxyType(self._global_overrides.smart_scenes)
-
-    @property
-    def global_standard_settings(self) -> Mapping[str, StandardSceneSettings]:
-        """Return a read-only view of global built-in standard scene overrides."""
-        return MappingProxyType(self._global_overrides.standard_scenes)
-
-    @property
-    def global_effect_settings(self) -> Mapping[str, EffectSettings]:
-        """Return a read-only view of global built-in Hue effect overrides."""
-        return MappingProxyType(self._global_overrides.effects)
-
-    @property
-    def global_palette_settings(self) -> Mapping[str, PaletteSettings]:
-        """Return a read-only view of global built-in palette overrides."""
-        return MappingProxyType(self._global_overrides.palettes)
-
     @callback
     def has_global_scene_override(self, key: str) -> bool:
         """Return whether a built-in scene has an active global override."""
@@ -781,30 +755,6 @@ class ScenicZhaManager:
         """Return the entity ids of the plugs in a zone's group through ZHA."""
         return async_zone_plugs(self.hass, zone)
 
-    @callback
-    def _seed_active_effect_bases(self) -> None:
-        """Best-effort seed missing effect bases from loaded lamp scenes and zone records."""
-        for ieee, zone_id in self._active_effect_lamps.items():
-            if ieee in self._active_effect_bases:
-                continue
-            keys: list[str | None] = []
-            if (own := self._lamp_scenes.get(ieee)) is not None:
-                keys.append(own.key)
-            if (record := self._zone_records.get(zone_id)) is not None:
-                keys.append(record.active_key)
-            for other_id, other_record in self._zone_records.items():
-                if (
-                    other_id != zone_id
-                    and other_record.active_kind is SceneKind.EFFECT
-                    and (other := self.zones.get(other_id)) is not None
-                    and ieee in self.zone_ieees(other)
-                ):
-                    keys.append(other_record.active_key)
-            for key in keys:
-                if key is not None and (effect := self.effects.get(key)) is not None:
-                    self._active_effect_bases[ieee] = effect.base
-                    break
-
     @property
     def lamp_scenes(self) -> Mapping[str, LampScene]:
         """Return the Own Scenes by lamp IEEE address."""
@@ -822,33 +772,6 @@ class ScenicZhaManager:
         async_dispatcher_send(self.hass, SIGNAL_PLAYBACK_UPDATED)
 
     @property
-    def dashboard_added(self) -> bool:
-        """Return whether the Lights dashboard has already been claimed."""
-        return self._dashboard.added
-
-    @property
-    def dashboard_layouts(self) -> Mapping[str, dict[str, list[str]]]:
-        """Return a read-only view of stored dashboard scene layouts by zone id."""
-        return MappingProxyType(self._dashboard.layouts)
-
-    @property
-    def room_order(self) -> tuple[str, ...]:
-        """Return the shared stored room order (zone ids); empty means the default order."""
-        return tuple(self._dashboard.room_order)
-
-    @property
-    def automation_order(self) -> tuple[str, ...]:
-        """Return the shared stored automation order; empty means default usefulness order."""
-        return tuple(self._dashboard.automation_order)
-
-    @property
-    def zone_accessory_orders(self) -> Mapping[str, tuple[str, ...]]:
-        """Return a read-only view of stored per-zone accessory orders."""
-        return MappingProxyType(
-            {z: tuple(ids) for z, ids in self._dashboard.zone_accessory_orders.items()}
-        )
-
-    @property
     def is_closed(self) -> bool:
         """Return whether the manager is draining for shutdown or already closed."""
         return self._closed or self._draining
@@ -859,8 +782,8 @@ class ScenicZhaManager:
         value = self._entry.options.get(CONF_AUTOMATIONS_LABEL)
         return value.strip() if isinstance(value, str) and value.strip() else None
 
-    @property
-    def scene_images_path(self) -> str | None:
+    @callback
+    def _scene_images_path(self) -> str | None:
         """Return the normalized relative `www` folder for custom scene images, if configured."""
         try:
             return normalize_scene_images_path(self._entry.options.get(CONF_SCENE_IMAGES_PATH))
@@ -876,55 +799,6 @@ class ScenicZhaManager:
     def bump_subscribe_cache(self) -> None:
         """Invalidate the shared dashboard subscription snapshot cache."""
         self._subscribe_cache_token += 1
-
-    @property
-    def scene_images(self) -> Mapping[str, str]:
-        """Return a read-only map of `<scene_key>` to its cache-busted `/local/...` image URL."""
-        return MappingProxyType(self._dashboard.scene_images)
-
-    async def async_refresh_scene_images(self, *, notify: bool = False) -> None:
-        """Rescan the configured `www` scene images folder in the executor when changed."""
-        await self._dashboard.async_refresh_scene_images(notify=notify, scan_fn=scan_scene_images)
-
-    @callback
-    def schedule_scene_images_refresh(self, *, force: bool = False) -> None:
-        """Coalesce a background refresh of the scene images folder when enabled or clearing."""
-        self._dashboard.schedule_scene_images_refresh(force=force, scan_fn=scan_scene_images)
-
-    @callback
-    def claim_dashboard(self, *, release: bool = False) -> bool:
-        """Claim (or release) the one-time auto-dashboard creation lock."""
-        return self._dashboard.claim(release=release)
-
-    @callback
-    def reset_dashboard_added(self) -> None:
-        """Clear the dashboard-added flag so the dashboard can be added again."""
-        self._dashboard.claim(release=True)
-
-    @callback
-    def set_dashboard_layout(self, zone_id: str, layout: dict[str, list[str]] | None) -> None:
-        """Store a zone's dashboard scene layout, or reset it to defaults with None."""
-        self._dashboard.set_layout(zone_id, layout)
-
-    @callback
-    def set_room_order(self, order: Sequence[str]) -> None:
-        """Store the shared room order and notify subscribers."""
-        self._dashboard.set_room_order(order)
-
-    @callback
-    def set_automation_order(self, order: Sequence[str], *, baseline: Sequence[str] = ()) -> None:
-        """Merge a reordered routine slice into the shared automation order, or clear when empty."""
-        self._dashboard.set_automation_order(order, baseline=baseline)
-
-    @callback
-    def set_zone_accessory_order(self, zone_id: str, order: Sequence[str]) -> None:
-        """Store a room's accessory order, or clear it when empty."""
-        self._dashboard.set_zone_accessory_order(zone_id, order)
-
-    @callback
-    def has_preview(self, zone_id: str, *, owner: object | None = None) -> bool:
-        """Return whether `zone_id` holds an active preview snapshot (optionally for `owner`)."""
-        return self._previews.has_preview(zone_id, owner=owner)
 
     @callback
     def is_name_taken(
@@ -964,11 +838,6 @@ class ScenicZhaManager:
                 ):
                     return True
         return False
-
-    @callback
-    def is_zone_name_taken(self, zone: ZoneConfig, name: str, exclude_key: str) -> bool:
-        """Return whether `name` clashes in `zone`, with a custom scene, or another built-in."""
-        return self.is_name_taken(name, exclude_key, (zone,))
 
     @callback
     def is_scene_in_smart_schedules(self, scene_key: str) -> bool:
@@ -1014,276 +883,23 @@ class ScenicZhaManager:
             return set()
 
     @callback
-    def async_save_custom_palette(
-        self, zone_id: str, palette: Palette, *, add_to_zone: bool = False
-    ) -> None:
-        """Save a custom palette, optionally adding it to its zone without reloading."""
-        self._editor.async_save_custom_palette(zone_id, palette, add_to_zone=add_to_zone)
-
-    async def async_save_custom_smart_scene(
-        self, zone_id: str, schedule: SmartSceneSchedule, *, add_to_zone: bool = False
-    ) -> None:
-        """Save a custom shared smart scene, optionally adding it to its zone."""
-        await self._editor.async_save_custom_smart_scene(zone_id, schedule, add_to_zone=add_to_zone)
-
-    async def async_delete_custom_smart_scene(
-        self, scene_key: str, *, context: Context | None = None
-    ) -> None:
-        """Remove a custom smart scene from all zones, active records, layouts and the library."""
-        await self._editor.async_delete_custom_smart_scene(scene_key, context=context)
-
-    @callback
-    def async_delete_custom_palette(
-        self, palette_id: str, *, context: Context | None = None
-    ) -> None:
-        """Remove a custom palette from all zones, active records, layouts and the library."""
-        self._editor.async_delete_custom_palette(palette_id, context=context)
-
-    @callback
-    def async_save_captured_scene(
-        self, zone_id: str, scene: CapturedScene, *, is_new: bool, replaced: bool = False
-    ) -> None:
-        """Save or update a captured scene on `zone_id` without reloading the entry."""
-        self._editor.async_save_captured_scene(zone_id, scene, is_new=is_new, replaced=replaced)
-
-    async def async_delete_captured_scene(
-        self, zone_id: str, scene_key: str, *, context: Context | None = None
-    ) -> None:
-        """Delete a captured scene from `zone_id` and best-effort remove it from lamps."""
-        await self._editor.async_delete_captured_scene(zone_id, scene_key, context=context)
-
-    async def async_set_zone_scenes(
-        self, zone_id: str, chosen: Sequence[str], *, context: Context | None = None
-    ) -> None:
-        """Replace the library scenes offered by `zone_id` without reloading the entry."""
-        await self._editor.async_set_zone_scenes(zone_id, chosen, context=context)
-
-    async def async_reset_zone_scenes(
-        self, zone_id: str, *, context: Context | None = None
-    ) -> None:
-        """Reset a zone's scenes, per-room overrides and dashboard layout back to defaults."""
-        await self._editor.async_reset_zone_scenes(zone_id, context=context)
-
-    async def async_save_zone_scene(
-        self,
-        zone_id: str,
-        scene_key: str,
-        settings: BuiltinSceneSettings,
-        *,
-        apply: bool = False,
-        context: Context | None = None,
-    ) -> None:
-        """Save per-zone overrides for a built-in scene, offering it first when absent."""
-        await self._editor.async_save_zone_scene(
-            zone_id, scene_key, settings, apply=apply, context=context
-        )
-
-    async def async_reset_zone_scene(
-        self,
-        zone_id: str,
-        scene_key: str,
-        *,
-        apply: bool = False,
-        context: Context | None = None,
-    ) -> None:
-        """Clear per-room overrides for one built-in scene without adding it when absent."""
-        await self._editor.async_reset_zone_scene(zone_id, scene_key, apply=apply, context=context)
-
-    async def async_save_builtin_scene(
-        self,
-        scene_key: str,
-        settings: BuiltinSceneSettings,
-        *,
-        zone_id: str | None = None,
-        apply: bool = False,
-        context: Context | None = None,
-    ) -> None:
-        """Save global (all-room) overrides for a built-in scene and refresh affected rooms."""
-        await self._editor.async_save_builtin_scene(
-            scene_key, settings, zone_id=zone_id, apply=apply, context=context
-        )
-
-    async def async_reset_builtin_scene(
-        self,
-        scene_key: str,
-        *,
-        zone_id: str | None = None,
-        apply: bool = False,
-        context: Context | None = None,
-    ) -> None:
-        """Clear global overrides for one built-in scene and refresh affected rooms."""
-        await self._editor.async_reset_builtin_scene(
-            scene_key, zone_id=zone_id, apply=apply, context=context
-        )
-
-    async def async_reset_builtin_scenes(
-        self, scene_keys: Sequence[str], *, context: Context | None = None
-    ) -> None:
-        """Reset each specified built-in scene that currently has a global override."""
-        await self._editor.async_reset_builtin_scenes(scene_keys, context=context)
-
-    async def async_save_custom_effect(
-        self,
-        zone_id: str,
-        effect: EffectScene,
-        *,
-        add_to_zone: bool = False,
-        context: Context | None = None,
-    ) -> None:
-        """Save a custom Hue effect, optionally offering it and refreshing the rooms running it."""
-        await self._editor.async_save_custom_effect(
-            zone_id, effect, add_to_zone=add_to_zone, context=context
-        )
-
-    @callback
-    def async_delete_custom_effect(
-        self, effect_key: str, *, context: Context | None = None
-    ) -> None:
-        """Remove a custom effect from all zones, active records, layouts and the library."""
-        self._editor.async_delete_custom_effect(effect_key, context=context)
-
-    @callback
-    def lamp_can_pause(self, lamp: Lamp, own: LampScene) -> bool:
-        """Return whether the lamp is a dynamic one running a palette of two or more colours."""
-        return self._lamp_controller.lamp_can_pause(lamp, own)
-
-    @callback
-    def lamp_scene_zone_id(self, zone_id: str, entity_id: str) -> str | None:
-        """Return the room a light's Own Scene was started from, or None when it has none."""
-        return self._lamp_controller.lamp_scene_zone_id(zone_id, entity_id)
-
-    @callback
-    def lamp_active_scene_keys(self, zone: ZoneConfig) -> dict[str, str]:
-        """Return `{light_entity_id: scene_key}` for lamps in `zone` with an active lamp scene."""
-        return self._lamp_controller.lamp_active_scene_keys(zone)
-
-    async def async_start_lamp_scene(
-        self, zone_id: str, entity_id: str, key: str, *, context: Context | None = None
-    ) -> None:
-        """Start a scene on one light of a zone as its Own Scene."""
-        await self._lamp_controller.async_start_lamp_scene(zone_id, entity_id, key, context=context)
-
-    async def async_activate_lamps(
-        self,
-        zone_id: str,
-        entity_ids: Sequence[str],
-        key: str,
-        *,
-        speed: float | None = None,
-        brightness: int | None = None,
-        brightness_scale: float | None = None,
-        transition: float | None = None,
-        dynamic: bool | None = None,
-        color_preset: int | None = None,
-        context: Context | None = None,
-    ) -> None:
-        """Start a library or room scene on specific light(s) of a zone by unicast."""
-        await self._lamp_controller.async_activate_lamps(
-            zone_id,
-            entity_ids,
-            key,
-            speed=speed,
-            brightness=brightness,
-            brightness_scale=brightness_scale,
-            transition=transition,
-            dynamic=dynamic,
-            color_preset=color_preset,
-            context=context,
-        )
-
-    async def async_set_lamp_effect(
-        self,
-        zone_id: str,
-        entity_id: str,
-        base: str | None,
-        *,
-        xy: tuple[float, float] | None = None,
-        mireds: int | None = None,
-        brightness: float | None = None,
-        speed: float | None = None,
-        context: Context | None = None,
-    ) -> None:
-        """Start or stop a native Hue effect on one lamp by unicast."""
-        await self._lamp_controller.async_set_lamp_effect(
-            zone_id,
-            entity_id,
-            base,
-            xy=xy,
-            mireds=mireds,
-            brightness=brightness,
-            speed=speed,
-            context=context,
-        )
-
-    async def async_apply_lamp_smart_slot_locked(
-        self,
-        zone: ZoneConfig,
-        smart_key: str,
-        slot_key: str,
-        lamp: Lamp,
-        all_lamps: Sequence[Lamp],
-        *,
-        transition: float = CATCHUP_TRANSITION_SECONDS,
-    ) -> None:
-        """Apply a 24hr Own Scene slot transition and refresh per-lamp tracking."""
-        await self._lamp_controller.async_apply_smart_slot_locked(
-            zone, smart_key, slot_key, lamp, all_lamps, transition=transition
-        )
-
-    @callback
-    def clear_lamp_scenes(self, ieees: Iterable[str]) -> None:
-        """Forget the Own Scenes of the lamps and tell the subscribers."""
-        self._lamp_controller.clear(ieees)
-
-    async def async_preview_palette(
-        self,
-        zone_id: str,
-        colors: list[PaletteColor],
-        *,
-        color_temperature: ColorTemperature | None = None,
-        owner: object | None = None,
-        context: Context | None = None,
-    ) -> None:
-        """
-        Preview palette colours on `zone_id`, capturing a restore snapshot on first preview.
-
-        :raises HomeAssistantError: The zone's group or light is unknown, or sending failed.
-        """
-        await self._previews.async_preview_palette(
-            zone_id,
-            colors,
-            color_temperature=color_temperature,
-            owner=owner,
-            context=context,
-        )
-
-    async def async_preview_effect(
-        self,
-        zone_id: str,
-        effect: EffectScene,
-        *,
-        owner: object | None = None,
-        context: Context | None = None,
-    ) -> None:
-        """
-        Preview a Hue effect live on `zone_id`, capturing a restore snapshot on first preview.
-
-        :raises HomeAssistantError: The zone's group or light is unknown, or sending failed.
-        """
-        await self._previews.async_preview_effect(zone_id, effect, owner=owner, context=context)
-
-    async def async_end_preview(
-        self,
-        zone_id: str,
-        *,
-        restore: bool,
-        owner: object | None = None,
-        context: Context | None = None,
-    ) -> None:
-        """Finish a palette or effect preview on `zone_id`, restoring prior state when requested."""
-        await self._previews.async_end_preview(
-            zone_id, restore=restore, owner=owner, context=context
-        )
+    def resolve_effect_preset(
+        self, zone: ZoneConfig, key: str, color_preset: int | None
+    ) -> tuple[str, int | None]:
+        """Validate an effect's colour preset and remap offered preset keys."""
+        if color_preset is None:
+            return key, None
+        effect = self.effects[key]
+        if effect.source is PaletteSource.CUSTOM or not 1 <= color_preset <= len(
+            HUE_EFFECTS[effect.base].chips
+        ):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="invalid_color_preset"
+            )
+        target_key = effect.base if color_preset == 1 else f"{effect.base}:{color_preset}"
+        if target_key in zone.effects:
+            return target_key, None
+        return key, color_preset
 
     @callback
     def set_zone_clusters(self, zone_id: str, clusters: list[list[str]]) -> None:
@@ -1341,11 +957,6 @@ class ScenicZhaManager:
                 if earliest is None or next_utc < earliest:
                     earliest = next_utc
         return earliest
-
-    @callback
-    def zone_expected_on(self, zone_id: str) -> frozenset[str]:
-        """Return the lamps the zone's scene switched on; empty when the zone is not watched."""
-        return self._tracker.expected_on(zone_id)
 
     @callback
     def zone_light_entity_id(self, zone: ZoneConfig) -> str | None:
@@ -1686,7 +1297,11 @@ class ScenicZhaManager:
             ]
             if on_dynamic:
                 targets = assign_targets(all_lamps, zone.clusters, palette)
-                brightness = self._toggle_brightness(record, targets, on_dynamic)
+                brightness = kept_uniform_level(
+                    [state for _, state in on_dynamic],
+                    record,
+                    [level_from_percent(targets[lamp.ieee].brightness) for lamp, _ in on_dynamic],
+                )
                 await self.async_activate_locked(
                     zone_id,
                     record.active_key,
@@ -1723,22 +1338,10 @@ class ScenicZhaManager:
             return []
         return [lamp.entity_id for lamp in lamps]
 
-    @property
-    def unresponsive_lamps(self) -> frozenset[str]:
-        """Return lamp IEEEs currently marked unresponsive."""
-        return self._health.unresponsive_ieees
-
     @callback
     def unresponsive_lamp_entity_ids(self) -> list[str]:
         """Return sorted entity ids marked unresponsive while still available in HA."""
         return self._health.unresponsive_entity_ids()
-
-    @callback
-    def mark_lamps_unresponsive(self, ieees: Iterable[str], *, notify: bool = True) -> bool:
-        """Record lamp IEEEs as unresponsive and arm ZDO/state recovery listeners."""
-        if self.is_closed:
-            return False
-        return self._health.mark(ieees, notify=notify)
 
     @callback
     def clear_lamps_unresponsive(self, ieees: Iterable[str], *, notify: bool = True) -> bool:
@@ -1761,7 +1364,7 @@ class ScenicZhaManager:
         try:
             await self._transport.async_ping(lamp)
         except TransportError:
-            self.mark_lamps_unresponsive((lamp.ieee,))
+            self.record_dispatch_health((lamp.ieee,))
             return False
         self.clear_lamps_unresponsive((lamp.ieee,))
         return True
@@ -1787,20 +1390,6 @@ class ScenicZhaManager:
             and palette is not None
             and len(palette.colors) >= MIN_ANIMATED_COLORS
             and record.dynamic is False
-        )
-
-    @callback
-    def _toggle_brightness(
-        self,
-        record: ZoneStateRecord,
-        targets: dict[str, LampTarget],
-        on_dynamic: Sequence[tuple[Lamp, State]],
-    ) -> int | None:
-        """Return the brightness to keep when toggling dynamic playback on an active palette."""
-        return kept_uniform_level(
-            [state for _, state in on_dynamic],
-            record,
-            [level_from_percent(targets[lamp.ieee].brightness) for lamp, _ in on_dynamic],
         )
 
     @callback
@@ -1934,20 +1523,6 @@ class ScenicZhaManager:
         self.async_stop_tracking()
         self._previews.clear()
 
-    @callback
-    def async_update_palettes(self, palettes: Iterable[Palette]) -> None:
-        """Add custom palettes to the library or replace those with the same id."""
-        for palette in palettes:
-            self.palettes[palette.palette_id] = palette
-        self.library_updated()
-
-    @callback
-    def async_remove_palettes(self, palette_ids: Iterable[str]) -> None:
-        """Remove custom palettes from the library."""
-        for palette_id in palette_ids:
-            self.palettes.pop(palette_id, None)
-        self.library_updated()
-
     async def async_remove_scenes_best_effort(
         self, zone: ZoneConfig, scene_ids: Iterable[int]
     ) -> None:
@@ -1995,16 +1570,6 @@ class ScenicZhaManager:
     def forget_group(self, group_id: int) -> None:
         """Forget the scenes stored under a group, so they are written again when used."""
         self._cache.forget_scenes(group_id, ZONE_SCENE_IDS)
-
-    @callback
-    def suppress_lamp(self, zone_id: str, entity_id: str, duration: float) -> None:
-        """Ignore colour-drift reports from `entity_id` on `zone_id` for `duration` seconds."""
-        self._tracker.suppress_lamp(zone_id, entity_id, duration)
-
-    @callback
-    def clear_lamp_expectation(self, zone_id: str, entity_id: str) -> None:
-        """Stop checking colour drift for `entity_id` on `zone_id`."""
-        self._tracker.clear_lamp_expectation(zone_id, entity_id)
 
     @callback
     def mirrored_smart_zones(self, zone_id: str, smart_key: str, entity_id: str) -> list[str]:
@@ -2245,7 +1810,6 @@ class ScenicZhaManager:
             emit_activated=emit_activated,
             dynamic=run_dynamic,
             color_preset=color_preset,
-            verify_owner=owner_key is None or self.resolve_scene_kind(zone, owner_key) is not None,
         )
         activation = self._validate_activation(activation)
         outcome: ActivationOutcome | None = None
@@ -2259,7 +1823,7 @@ class ScenicZhaManager:
                 )
             except TransportError as err:
                 if zone.group_id is None and len(zone_lamps) == 1:
-                    self.mark_lamps_unresponsive((zone_lamps[0].ieee,))
+                    self.record_dispatch_health((zone_lamps[0].ieee,))
                 raise send_failed(err) from err
             self._after_dispatch(activation, outcome, only, sent_only=dispatch_only)
             if activation.emit_activated:
@@ -2321,21 +1885,18 @@ class ScenicZhaManager:
     @callback
     def _validate_activation(self, activation: Activation) -> Activation:
         """Validate an effect's colour preset and remap offered preset keys before dispatch."""
-        if (preset := activation.color_preset) is None or activation.kind is not SceneKind.EFFECT:
+        if activation.color_preset is None or activation.kind is not SceneKind.EFFECT:
             return activation
-        effect = self.effects[activation.key]
-        if effect.source is PaletteSource.CUSTOM or not 1 <= preset <= len(
-            HUE_EFFECTS[effect.base].chips
-        ):
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="invalid_color_preset"
-            )
-        target_key = effect.base if preset == 1 else f"{effect.base}:{preset}"
-        if target_key in activation.zone.effects:
+        target_key, color_preset = self.resolve_effect_preset(
+            activation.zone, activation.key, activation.color_preset
+        )
+        if target_key != activation.key or color_preset != activation.color_preset:
             new_owner = (
                 target_key if activation.owner_key == activation.key else activation.owner_key
             )
-            return replace(activation, key=target_key, owner_key=new_owner, color_preset=None)
+            return replace(
+                activation, key=target_key, owner_key=new_owner, color_preset=color_preset
+            )
         return activation
 
     async def _dispatch_activation(
@@ -2433,10 +1994,7 @@ class ScenicZhaManager:
         if (
             zone is None
             or self.resolve_scene_kind(zone, activation.key) is None
-            or (
-                activation.verify_owner
-                and self.resolve_scene_kind(zone, activation.owner_key) is None
-            )
+            or self.resolve_scene_kind(zone, activation.owner_key) is None
         ):
             self.async_clear_zone(zone_id, activation.context)
             return
@@ -2460,11 +2018,10 @@ class ScenicZhaManager:
         )
         for nested_zone, nested_lamps in nested:
             self._mirror_start(nested_zone, nested_lamps, activation, outcome, keep)
-        sent_filter = sent_only if sent_only is not None else only
         sent_lamps = (
             activation.lamps
-            if sent_filter is None
-            else [lamp for lamp in activation.lamps if lamp in sent_filter]
+            if sent_only is None
+            else [lamp for lamp in activation.lamps if lamp in sent_only]
         )
         self._fade_poller.stop_zone(zone_id)
         self._fade_poller.stop_lamps(lamp.ieee for lamp in sent_lamps)
@@ -2482,7 +2039,7 @@ class ScenicZhaManager:
             )
         # lamps the start skipped (switched off by hand or unresponsive) keep their Own Scene
         self._lamp_controller.clear(
-            lamp.ieee for lamp in lamps if sent_filter is None or lamp in sent_filter
+            lamp.ieee for lamp in lamps if sent_only is None or lamp in sent_only
         )
         self._notify_after_dispatch(
             zone_id, activation, was_smart=was_smart, stopped_smart=stopped_smart
@@ -2631,8 +2188,6 @@ class ScenicZhaManager:
     ) -> None:
         """Show a start of a bigger zone on `zone`, without sending anything to its lamps."""
         zone_id = zone.zone_id
-        if zone_id in self._starting:
-            return
         was_smart = self._record_start(zone_id, activation, outcome)
         # the bigger zone drives the lamps, so this zone runs no timer of its own
         stopped = self._smart_scenes.stop_zone(zone_id)
@@ -2699,7 +2254,17 @@ class ScenicZhaManager:
         except HomeAssistantError as err:
             _LOGGER.debug("Not watching zone %s: %s", zone.zone_id, err)
             return
-        expected = expected_lamps(lamps, self._restored_outcome(zone, lamps, record))
+        expected = expected_lamps(
+            lamps,
+            self.expected_scene_outcome(
+                zone,
+                lamps,
+                record.active_key,
+                record.active_kind,
+                dynamic=record.dynamic,
+                smart_slot_scene=record.smart_slot_scene,
+            ),
+        )
         if zone_is_definitely_off(self.hass, expected.on_entities):
             self.async_clear_zone(zone.zone_id)
             return
@@ -2765,20 +2330,6 @@ class ScenicZhaManager:
                 ),
             )
         return ActivationOutcome()
-
-    @callback
-    def _restored_outcome(
-        self, zone: ZoneConfig, lamps: list[Lamp], record: ZoneStateRecord
-    ) -> ActivationOutcome:
-        """Return what the active scene of a zone set its lamps to, from its definition."""
-        return self.expected_scene_outcome(
-            zone,
-            lamps,
-            record.active_key,
-            record.active_kind,
-            dynamic=record.dynamic,
-            smart_slot_scene=record.smart_slot_scene,
-        )
 
 
 def _room_entities(zones: Mapping[str, ZoneConfig]) -> dict[str, str]:

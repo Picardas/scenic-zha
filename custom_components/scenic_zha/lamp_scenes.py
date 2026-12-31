@@ -13,7 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .builtin import HUE_EFFECTS
-from .const import DOMAIN, SIGNAL_PLAYBACK_UPDATED, SIGNAL_ZONE_LAMPS_UPDATED
+from .const import DOMAIN, SIGNAL_ZONE_LAMPS_UPDATED
 from .dispatcher import (
     MIN_ANIMATED_COLORS,
     build_lamp_effect,
@@ -23,7 +23,7 @@ from .dispatcher import (
     static_target_brightness,
 )
 from .engine import ActivationOutcome, TransportError, assign_targets
-from .models import Lamp, LampKind, LampScene, PaletteSource, SceneKind, ZoneConfig
+from .models import Lamp, LampKind, LampScene, SceneKind, ZoneConfig
 from .protocol import level_from_percent
 from .smart_scenes import CATCHUP_TRANSITION_SECONDS
 from .tracker import FADE_POLL_MIN_TRANSITION, expected_lamps
@@ -121,7 +121,7 @@ class LampSceneController:
                         )
                         self._filter_reached([lamp], outcome)
                     except TransportError as err:
-                        self._manager.mark_lamps_unresponsive((lamp.ieee,))
+                        self._manager.record_dispatch_health((lamp.ieee,))
                         raise send_failed(err) from err
                     if self._manager.closed or self._lamp_scenes.get(lamp.ieee) is not own:
                         return
@@ -135,8 +135,7 @@ class LampSceneController:
                         clear_on_off=True,
                     )
                     self._manager.schedule_save()
-                    self._manager.bump_subscribe_cache()
-                    async_dispatcher_send(self._hass, SIGNAL_PLAYBACK_UPDATED)
+                    self._manager.notify_playback_updated()
                 finally:
                     unmarked_lamps = self._manager.tracker.end_lamp_activation(
                         (lamp.ieee,), activation_context.id
@@ -153,33 +152,79 @@ class LampSceneController:
             return None
 
     @callback
-    def zone_lamp_entity_ids(self, zone: ZoneConfig) -> list[str]:
-        """Return all lamp entity ids currently belonging to `zone`, or `[]` if unavailable."""
-        try:
-            lamps = self._manager.zone_lamps(zone, include_unavailable=True)
-        except HomeAssistantError:
-            return []
-        return [lamp.entity_id for lamp in lamps]
-
-    @callback
     def lamp_active_scene_keys(self, zone: ZoneConfig) -> dict[str, str]:
         """Return `{light_entity_id: scene_key}` for lamps in `zone` with an active lamp scene."""
-        if not self._lamp_active_keys and not self._lamp_scenes:
+        if not self._lamp_active_keys:
             return {}
         try:
             lamps = self._manager.zone_lamps(zone, include_unavailable=True)
         except HomeAssistantError:
             return {}
-        result: dict[str, str] = {}
-        for lamp in lamps:
-            if (active := self._lamp_active_keys.get(lamp.ieee)) is not None:
-                if active[0] == zone.zone_id:
-                    result[lamp.entity_id] = active[1]
-            elif (
-                own := self._lamp_scenes.get(lamp.ieee)
-            ) is not None and own.zone_id == zone.zone_id:
-                result[lamp.entity_id] = own.key
-        return result
+        return {
+            lamp.entity_id: active[1]
+            for lamp in lamps
+            if (active := self._lamp_active_keys.get(lamp.ieee)) is not None
+            and active[0] == zone.zone_id
+        }
+
+    async def _async_activate_resolved_locked(
+        self,
+        zone: ZoneConfig,
+        target_lamps: list[Lamp],
+        all_lamps: list[Lamp],
+        key: str,
+        *,
+        require_offered: bool,
+        speed: float | None = None,
+        brightness: int | None = None,
+        brightness_scale: float | None = None,
+        transition: float | None = None,
+        dynamic: bool | None = None,
+        color_preset: int | None = None,
+        context: Context | None = None,
+    ) -> None:
+        """Validate, dispatch, and commit a unicast activation for resolved `target_lamps`."""
+        offered = any(scene.key == key for scene in self._manager.zone_ordered_scenes(zone))
+        if require_offered and not offered:
+            raise KeyError(key)
+        key, kind, color_preset = self._validate_lamps_activation(
+            zone, target_lamps, key, color_preset
+        )
+        activation_context = context or Context()
+        await self._async_run_lamps_activation(
+            zone,
+            target_lamps,
+            activation_context,
+            send=lambda: self._async_send_lamps_scene(
+                zone,
+                target_lamps,
+                all_lamps,
+                key,
+                kind,
+                speed=speed,
+                brightness=brightness,
+                brightness_scale=brightness_scale,
+                transition=transition,
+                dynamic=dynamic,
+                color_preset=color_preset,
+                context=activation_context,
+            ),
+            on_committed=lambda succeeded: self._commit_lamps_scene(
+                zone, succeeded, key, kind, offered=offered, dynamic=dynamic
+            ),
+            can_commit=None
+            if require_offered
+            else (
+                lambda: (
+                    zone.zone_id in self._manager.zones
+                    and self._manager.resolve_scene_kind(zone, key) is not None
+                )
+            ),
+            kind=kind,
+            transition=transition,
+            brightness=brightness,
+            brightness_scale=brightness_scale,
+        )
 
     async def async_start_lamp_scene(
         self, zone_id: str, entity_id: str, key: str, *, context: Context | None = None
@@ -203,32 +248,8 @@ class LampSceneController:
             zone = self._manager.zones[zone_id]
             all_lamps = self._manager.zone_lamps(zone)
             lamp = self.resolve_zone_lamp(all_lamps, entity_id)
-            if not any(scene.key == key for scene in self._manager.zone_ordered_scenes(zone)):
-                raise KeyError(key)
-            key, kind, _ = self._validate_lamps_activation(zone, [lamp], key, None)
-            activation_context = context or Context()
-            await self._async_run_lamps_activation(
-                zone,
-                [lamp],
-                activation_context,
-                send=lambda: self._async_send_lamps_scene(
-                    zone,
-                    [lamp],
-                    all_lamps,
-                    key,
-                    kind,
-                    speed=None,
-                    brightness=None,
-                    brightness_scale=None,
-                    transition=None,
-                    dynamic=None,
-                    color_preset=None,
-                    context=activation_context,
-                ),
-                on_committed=lambda succeeded: self._commit_lamps_scene(
-                    zone, succeeded, key, kind, offered=True, dynamic=None
-                ),
-                kind=kind,
+            await self._async_activate_resolved_locked(
+                zone, [lamp], all_lamps, key, require_offered=True, context=context
             )
 
     async def async_activate_lamps(
@@ -272,40 +293,19 @@ class LampSceneController:
             target_lamps = [lamp for lamp in resolved_targets if lamp.ieee in available_ieees]
             if not target_lamps:
                 return
-            key, kind, color_preset = self._validate_lamps_activation(
-                zone, target_lamps, key, color_preset
-            )
-            offered = any(scene.key == key for scene in self._manager.zone_ordered_scenes(zone))
-            activation_context = context or Context()
-            await self._async_run_lamps_activation(
+            await self._async_activate_resolved_locked(
                 zone,
                 target_lamps,
-                activation_context,
-                send=lambda: self._async_send_lamps_scene(
-                    zone,
-                    target_lamps,
-                    all_zone_lamps,
-                    key,
-                    kind,
-                    speed=speed,
-                    brightness=brightness,
-                    brightness_scale=brightness_scale,
-                    transition=transition,
-                    dynamic=dynamic,
-                    color_preset=color_preset,
-                    context=activation_context,
-                ),
-                on_committed=lambda succeeded: self._commit_lamps_scene(
-                    zone, succeeded, key, kind, offered=offered, dynamic=dynamic
-                ),
-                can_commit=lambda: (
-                    zone.zone_id in self._manager.zones
-                    and self._manager.resolve_scene_kind(zone, key) is not None
-                ),
-                kind=kind,
-                transition=transition,
+                all_zone_lamps,
+                key,
+                require_offered=False,
+                speed=speed,
                 brightness=brightness,
                 brightness_scale=brightness_scale,
+                transition=transition,
+                dynamic=dynamic,
+                color_preset=color_preset,
+                context=context,
             )
 
     def _validate_lamps_activation(
@@ -320,17 +320,7 @@ class LampSceneController:
         if kind is None:
             raise KeyError(key)
         if kind is SceneKind.EFFECT and color_preset is not None:
-            effect = self._manager.effects[key]
-            if effect.source is PaletteSource.CUSTOM or not 1 <= color_preset <= len(
-                HUE_EFFECTS[effect.base].chips
-            ):
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN, translation_key="invalid_color_preset"
-                )
-            target_key = effect.base if color_preset == 1 else f"{effect.base}:{color_preset}"
-            if target_key in zone.effects:
-                key = target_key
-                color_preset = None
+            key, color_preset = self._manager.resolve_effect_preset(zone, key, color_preset)
         if (
             kind is SceneKind.SAVED
             and not any(
@@ -378,7 +368,7 @@ class LampSceneController:
             try:
                 result = await send()
             except TransportError as err:
-                self._manager.mark_lamps_unresponsive(target_ieees)
+                self._manager.record_dispatch_health(target_ieees)
                 self._finish_aborted_lamp_stop(stopped_prior)
                 raise send_failed(err) from err
             except HomeAssistantError:
@@ -778,20 +768,11 @@ class LampSceneController:
             changed = popped_lamp or popped_base
             affected_lamp_zones: set[str] = set()
             if (
-                own := self._lamp_scenes.get(lamp.ieee)
-            ) is not None and self._manager.resolve_scene_kind(
-                self._manager.zones.get(own.zone_id), own.key
-            ) is SceneKind.EFFECT:
-                self._lamp_scenes.pop(lamp.ieee, None)
-                self._lamp_active_keys.pop(lamp.ieee, None)
-                self._manager.tracker.clear_lamp(lamp.ieee)
-                affected_lamp_zones.add(own.zone_id)
-                changed = True
-            elif (
                 active := self._lamp_active_keys.get(lamp.ieee)
             ) is not None and self._manager.resolve_scene_kind(
                 self._manager.zones.get(active[0]), active[1]
             ) is SceneKind.EFFECT:
+                self._lamp_scenes.pop(lamp.ieee, None)
                 self._lamp_active_keys.pop(lamp.ieee, None)
                 self._manager.tracker.clear_lamp(lamp.ieee)
                 affected_lamp_zones.add(active[0])
@@ -929,8 +910,7 @@ class LampSceneController:
             self._manager.smart_runner.stop_lamp(ieee)
         if changed:
             self._manager.schedule_save()
-            self._manager.bump_subscribe_cache()
-            async_dispatcher_send(self._hass, SIGNAL_PLAYBACK_UPDATED)
+            self._manager.notify_playback_updated()
             self.emit_zone_lamps_updated(affected_zones)
 
     @staticmethod

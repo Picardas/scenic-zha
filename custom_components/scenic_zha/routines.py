@@ -192,7 +192,6 @@ def _routine_helpers_from_config(
         else entities_in_automation(hass, entity_id)
     )
     ordered = _config_helper_order(raw_config) if raw_config is not None else []
-    found.update(ordered)
     helpers = (e for e in found if e.partition(".")[0] in HELPER_DOMAINS)
     rest = sorted(helpers, key=lambda e: (HELPER_DOMAINS.index(e.partition(".")[0]), e))
     return list(dict.fromkeys([*ordered, *rest]))
@@ -341,10 +340,7 @@ def _zone_owned_entities(
 ) -> tuple[str | None, set[str], set[str], set[str]]:
     """Return `(light_id, lamp_ids, lamp_ieees, plug_ids)` for a zone safely."""
     light_id = manager.zone_light_entity_id(zone)
-    try:
-        lamps = manager.zone_lamps(zone, include_unavailable=True)
-    except HomeAssistantError:
-        lamps = []
+    lamps = manager.tracked_lamps(zone, [])
     try:
         plugs = manager.zone_plugs(zone)
     except HomeAssistantError:
@@ -357,17 +353,26 @@ def _zone_owned_entities(
     )
 
 
-def _umbrella_zone_ids(
+def umbrella_zones(
     zones: Sequence[ZoneConfig], ieees_by_zone: Mapping[str, AbstractSet[str]]
-) -> set[str]:
-    """Return group zone IDs whose lamps strictly contain another zone's lamps."""
-    return {
-        zone.zone_id
-        for zone in zones
-        if zone.group_id is not None
-        and len(own := ieees_by_zone[zone.zone_id]) >= _MIN_UMBRELLA_LAMPS
-        and any((other := ieees_by_zone[o.zone_id]) and other < own for o in zones)
-    }
+) -> dict[str, list[ZoneConfig]]:
+    """
+    Map each umbrella (Whole House) zone to the rooms inside it.
+
+    An umbrella is a group whose lamps strictly contain another room's.
+    """
+    umbrellas: dict[str, list[ZoneConfig]] = {}
+    for zone in zones:
+        own = ieees_by_zone[zone.zone_id]
+        if zone.group_id is None or len(own) < _MIN_UMBRELLA_LAMPS:
+            continue
+        if inner := [
+            other
+            for other in zones
+            if (other_ieees := ieees_by_zone[other.zone_id]) and other_ieees < own
+        ]:
+            umbrellas[zone.zone_id] = inner
+    return umbrellas
 
 
 def _off_entity_zones(manager: ScenicZhaManager, off_ids: Iterable[str]) -> tuple[str, ...]:
@@ -377,7 +382,7 @@ def _off_entity_zones(manager: ScenicZhaManager, off_ids: Iterable[str]) -> tupl
         return ()
     zones = tuple(manager.zones.values())
     info = {zone.zone_id: _zone_owned_entities(manager, zone) for zone in zones}
-    umbrellas = _umbrella_zone_ids(zones, {zid: data[2] for zid, data in info.items()})
+    umbrellas = umbrella_zones(zones, {zid: data[2] for zid, data in info.items()})
     matched: list[str] = []
     non_umbrella_entities: set[str] = set()
     for zone_id, (light_id, lamps, _ieees, plugs) in info.items():
@@ -399,20 +404,27 @@ def _off_entity_zones(manager: ScenicZhaManager, off_ids: Iterable[str]) -> tupl
     return tuple(dict.fromkeys(matched))
 
 
-def _collect_detached_switch(
-    entity_id: str,
-    name: str,
-    raw_config: Mapping[str, Any],
-    select_to_zone: Mapping[str, ZoneConfig],
-    manager: ScenicZhaManager,
-) -> Switch | None:
-    """Build a `Switch` for a `detached_switch.yaml` automation targeting a known room."""
-    variables = raw_config.get("variables")
+def _resolve_select_zone(
+    raw_config: Mapping[str, Any], select_to_zone: Mapping[str, ZoneConfig]
+) -> tuple[Mapping[str, Any], ZoneConfig] | None:
+    """Return `(variables, zone)` for a switch blueprint referencing a known select, else None."""
+    variables = submap(raw_config, "variables")
     if (
-        not isinstance(variables, Mapping)
+        not variables
         or (zone := select_to_zone.get(str(variables.get("scene_select", "")).strip())) is None
     ):
         return None
+    return variables, zone
+
+
+def _collect_detached_switch(
+    entity_id: str,
+    name: str,
+    variables: Mapping[str, Any],
+    zone: ZoneConfig,
+    manager: ScenicZhaManager,
+) -> Switch:
+    """Build a `Switch` for a `detached_switch.yaml` automation targeting `zone`."""
     raw_scene = variables.get("scene")
     if isinstance(raw_scene, str) and (stripped := raw_scene.strip()):
         key = manager.resolve_scene_key(zone, stripped)
@@ -466,20 +478,17 @@ def collect_switches(hass: HomeAssistant, manager: ScenicZhaManager) -> list[Swi
         if (kind := _SWITCH_KINDS.get(blueprint)) is None:
             continue
         name = display_name(hass, entity_id)
-        if kind == "hue_dimmer":
-            variables = raw_config.get("variables")
-            if (
-                not isinstance(variables, Mapping)
-                or (zone := select_to_zone.get(str(variables.get("scene_select", "")).strip()))
-                is None
-            ):
-                continue
-            scenes, explicit = _dimmer_scenes(manager, zone, variables)
-            sw: Switch | None = Switch(entity_id, name, kind, (zone.zone_id,), scenes, explicit)
-        elif kind == "detached_switch":
-            sw = _collect_detached_switch(entity_id, name, raw_config, select_to_zone, manager)
-        else:
+        if kind == "tap_dial":
             sw = _collect_tap_dial(entity_id, name, raw_config, entities, manager)
+        elif (resolved := _resolve_select_zone(raw_config, select_to_zone)) is None:
+            continue
+        elif kind == "hue_dimmer":
+            variables, zone = resolved
+            scenes, explicit = _dimmer_scenes(manager, zone, variables)
+            sw = Switch(entity_id, name, kind, (zone.zone_id,), scenes, explicit)
+        else:
+            variables, zone = resolved
+            sw = _collect_detached_switch(entity_id, name, variables, zone, manager)
         if sw is not None:
             switches.append(sw)
     return switches
@@ -832,7 +841,7 @@ def collect_room_automations(
     label_id: str | None,
     targets: Sequence[RoomTarget],
     excluded_entity_ids: AbstractSet[str] = frozenset(),
-    manager: ScenicZhaManager | None = None,
+    manager: ScenicZhaManager,
 ) -> list[RoomAutomation]:
     """Return enabled, non-restored labelled automations and scripts matched to rooms."""
     if not label_id or not targets:
@@ -865,7 +874,6 @@ def collect_room_automations(
             None
             if entry.domain == "script"
             else extract_automation_summary(
-                hass,
                 blueprint,
                 raw_config,
                 targets=targets,
@@ -1014,8 +1022,6 @@ def _routine_matches_key(
     custom_name_only: bool,
 ) -> bool:
     """Return whether a routine's scene names match `key` for the given zone filter."""
-    if not zones:
-        return False
     if zone_id is None:
         return any(
             manager.resolve_scene_key(zone, scene) == key for scene in scene_names for zone in zones

@@ -26,6 +26,7 @@ from .common import (
     fake_astral,
     lamp,
     palette,
+    set_palettes,
     ws_token,
 )
 
@@ -205,7 +206,7 @@ async def loaded(
 ) -> MockConfigEntry:
     """Set up the entry with two palettes in the library."""
     assert await hass.config_entries.async_setup(entry.entry_id)
-    entry.runtime_data.async_update_palettes([palette("custom:a"), palette("custom:b")])
+    set_palettes(entry.runtime_data, [palette("custom:a"), palette("custom:b")])
     await hass.async_block_till_done()
     return entry
 
@@ -241,6 +242,6 @@ async def smart_loaded(
 ) -> MockConfigEntry:
     """Set up `smart_entry` with palette `custom:a` in the library."""
     assert await hass.config_entries.async_setup(smart_entry.entry_id)
-    smart_entry.runtime_data.async_update_palettes([palette("custom:a")])
+    set_palettes(smart_entry.runtime_data, [palette("custom:a")])
     await hass.async_block_till_done()
     return smart_entry

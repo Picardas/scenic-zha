@@ -40,7 +40,6 @@ from custom_components.scenic_zha.const import (
     SIGNAL_SMART_SCENE_SLOT,
 )
 from custom_components.scenic_zha.engine import TransportError
-from custom_components.scenic_zha.health import LampHealthTracker
 from custom_components.scenic_zha.manager import STORE_KEY_DASHBOARD
 from custom_components.scenic_zha.models import (
     CapturedScene,
@@ -64,6 +63,7 @@ from .common import (
     lamp,
     palette,
     register_zha_lamps,
+    set_palettes,
     stored_data,
     subscribed,
     ws_events,
@@ -480,7 +480,7 @@ async def test_config_all_five_scene_kinds_and_swatches(
         return_value=datetime(2026, 4, 15, 8, 30, tzinfo=UTC),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        entry.runtime_data.async_update_palettes([palette("custom:a", name="Mine")])
+        set_palettes(entry.runtime_data, [palette("custom:a", name="Mine")])
         await hass.async_block_till_done()
         result = _last_result(call_ws(hass, dashboard.websocket_config))
 
@@ -610,7 +610,7 @@ async def test_subscribe_initial_and_live_updates(
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         manager = entry.runtime_data
-        manager.async_update_palettes([palette("custom:a"), palette("custom:b")])
+        set_palettes(manager, [palette("custom:a"), palette("custom:b")])
         await hass.async_block_till_done()
 
         with subscribed(hass) as sub:
@@ -642,7 +642,8 @@ async def test_subscribe_initial_and_live_updates(
                 "order": ["bright", "relax", "custom:a"]
             }
 
-            manager.async_remove_palettes(["custom:b"])
+            manager.palettes.pop("custom:b", None)
+            manager.library_updated()
             assert len(await ws_pushed(hass, sub)) == 3
             assert ws_events(sub)[-1]["layouts"][ZONE_ID] == {
                 "order": ["bright", "relax", "custom:a"]
@@ -665,10 +666,10 @@ async def test_subscribe_initial_and_live_updates(
                 ws_events(sub)[-1]["smart_slots"][ZONE_ID]["natural_light"]["slot_label"] == "Relax"
             )
 
-            entry.runtime_data.set_dashboard_layout(ZONE_ID, None)
+            entry.runtime_data.dashboard_state.set_layout(ZONE_ID, None)
             assert (await ws_pushed(hass, sub))[-1]["layouts"] == {}
 
-            await manager.async_start_lamp_scene(ZONE_ID, "light.lamp_01", "relax")
+            await manager.lamp_controller.async_start_lamp_scene(ZONE_ID, "light.lamp_01", "relax")
             assert (await ws_pushed(hass, sub))[-1]["lamp_scenes"] == {
                 "light.lamp_01": {
                     "zone_id": ZONE_ID,
@@ -685,12 +686,12 @@ async def test_subscribe_initial_and_live_updates(
                 ("fire", {"light.lamp_01": "fire"}),
                 (None, {}),
             ):
-                await manager.async_set_lamp_effect(ZONE_ID, "light.lamp_01", base)
+                await manager.lamp_controller.async_set_lamp_effect(ZONE_ID, "light.lamp_01", base)
                 assert (await ws_pushed(hass, sub))[-1]["lamp_effects"] == expected
 
         count_after_unsub = len(ws_events(sub))
         async_dispatcher_send(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), None)
-        entry.runtime_data.set_dashboard_layout(ZONE_ID, {"order": ["relax"]})
+        entry.runtime_data.dashboard_state.set_layout(ZONE_ID, {"order": ["relax"]})
         assert len(ws_events(sub)) == count_after_unsub
 
 
@@ -801,7 +802,7 @@ async def test_claim_and_add_lights_dashboard(hass: HomeAssistant, loaded: MockC
     }
     assert _last_result(call_ws(hass, dashboard.websocket_config))["add_dashboard"] is True
     assert _last_result(call_ws(hass, dashboard.websocket_claim_dashboard)) == {"claimed": True}
-    assert loaded.runtime_data.dashboard_added is True
+    assert loaded.runtime_data.dashboard_state.added is True
 
     # The options offer to add the dashboard only when it was added and is missing.
     for exists, offered in ((True, False), (False, True)):
@@ -818,7 +819,7 @@ async def test_claim_and_add_lights_dashboard(hass: HomeAssistant, loaded: MockC
         flow["flow_id"], {"next_step_id": "confirm_add_dashboard"}
     )
     assert flow["type"] is FlowResultType.CREATE_ENTRY
-    assert loaded.runtime_data.dashboard_added is False
+    assert loaded.runtime_data.dashboard_state.added is False
     assert _last_result(call_ws(hass, dashboard.websocket_config))["add_dashboard"] is True
 
 
@@ -911,9 +912,9 @@ async def test_dashboard_store_roundtrip_and_pruning(
     assert "custom:valid" in manager.palettes
     assert "custom:bad" not in manager.palettes
     assert "Skipping malformed stored palette entry" in caplog.text
-    assert manager.dashboard_added is True
-    assert manager.dashboard_layouts == {ZONE_ID: {"order": ["relax"]}}
-    assert manager.room_order == (ZONE_ID,)
+    assert manager.dashboard_state.added is True
+    assert manager.dashboard_state.layouts == {ZONE_ID: {"order": ["relax"]}}
+    assert manager.dashboard_state.room_order == [ZONE_ID]
 
     # Save & reload preserves cleaned state.
     assert await hass.config_entries.async_reload(entry.entry_id)
@@ -926,9 +927,9 @@ async def test_dashboard_store_roundtrip_and_pruning(
 
     # Resetting to default omits STORE_KEY_DASHBOARD on save.
     manager = entry.runtime_data
-    manager.claim_dashboard(release=True)
-    manager.set_dashboard_layout(ZONE_ID, None)
-    manager.set_room_order([])
+    manager.dashboard_state.claim(release=True)
+    manager.dashboard_state.set_layout(ZONE_ID, None)
+    manager.dashboard_state.set_room_order([])
     await manager.async_save()
     assert STORE_KEY_DASHBOARD not in hass_storage[DOMAIN]["data"]
 
@@ -1008,7 +1009,7 @@ async def _verify_inflight_rescan_and_clear(
         return await real_executor(target, *args, **kwargs)
 
     with patch.object(hass, "async_add_executor_job", side_effect=_gated_executor):
-        manager.schedule_scene_images_refresh(force=True)
+        manager.dashboard_state.schedule_scene_images_refresh(force=True)
         await asyncio.wait_for(entered.wait(), timeout=2)
         hass.config_entries.async_update_entry(
             loaded, options={**loaded.options, CONF_SCENE_IMAGES_PATH: "folder_b"}
@@ -1016,13 +1017,13 @@ async def _verify_inflight_rescan_and_clear(
         release.set()
         await hass.async_block_till_done()
 
-    assert set(manager.scene_images) == {"read"}
-    assert manager.scene_images["read"].startswith("/local/folder_b/read.webp?v=")
+    assert set(manager.dashboard_state.scene_images) == {"read"}
+    assert manager.dashboard_state.scene_images["read"].startswith("/local/folder_b/read.webp?v=")
     hass.config_entries.async_update_entry(
         loaded,
         options={k: v for k, v in loaded.options.items() if k != CONF_SCENE_IMAGES_PATH},
     )
-    await manager.async_refresh_scene_images(notify=True)
+    await manager.dashboard_state.async_refresh_scene_images(notify=True)
     await hass.async_block_till_done()
     cfg2 = _last_result(call_ws(hass, dashboard.websocket_config))
     assert "image" not in {s["key"]: s for s in cfg2["zones"][0]["scenes"]}["relax"]
@@ -1044,9 +1045,9 @@ async def test_scene_images_payloads_and_auto_refresh(
     (folder_b / "read.webp").write_bytes(b"b1")
 
     manager = loaded.runtime_data
-    manager.async_update_palettes([palette("custom:01ARZ123")])
+    set_palettes(manager, [palette("custom:01ARZ123")])
     manager.zones[ZONE_ID].palettes = [*manager.zones[ZONE_ID].palettes, "custom:01ARZ123"]
-    await manager.async_save_custom_effect(
+    await manager.editor.async_save_custom_effect(
         ZONE_ID,
         EffectScene(key="candle:2", base="candle", name="Warm Candle", source=PaletteSource.CUSTOM),
         add_to_zone=True,
@@ -1082,7 +1083,7 @@ async def test_scene_images_payloads_and_auto_refresh(
 
         st = relax_a.stat()
         os.utime(relax_a, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000))
-        manager.schedule_scene_images_refresh(force=True)
+        manager.dashboard_state.schedule_scene_images_refresh(force=True)
         await hass.async_block_till_done()
         last_scenes = (await ws_pushed(hass, conn))[-1]["zone_scenes"][ZONE_ID]
         second_url = {s["key"]: s for s in last_scenes}["relax"]["image"]
@@ -1146,21 +1147,21 @@ async def test_scene_images_refresh_cooldown_and_bypasses(
     )
 
     with (
-        patch("custom_components.scenic_zha.manager.scan_scene_images", scan),
+        patch("custom_components.scenic_zha.dashboard_state.scan_scene_images", scan),
         patch(
             "custom_components.scenic_zha.dashboard_state.time.monotonic",
             side_effect=lambda: now[0],
         ),
     ):
-        await manager.async_refresh_scene_images()
+        await manager.dashboard_state.async_refresh_scene_images()
         assert scan.call_count == 1
 
         now[0] = 102.0
-        manager.schedule_scene_images_refresh()
+        manager.dashboard_state.schedule_scene_images_refresh()
         await hass.async_block_till_done()
         assert scan.call_count == 1
 
-        manager.schedule_scene_images_refresh(force=True)
+        manager.dashboard_state.schedule_scene_images_refresh(force=True)
         await hass.async_block_till_done()
         assert scan.call_count == 2
 
@@ -1168,12 +1169,12 @@ async def test_scene_images_refresh_cooldown_and_bypasses(
         hass.config_entries.async_update_entry(
             loaded, options={**loaded.options, CONF_SCENE_IMAGES_PATH: "folder_b"}
         )
-        manager.schedule_scene_images_refresh()
+        manager.dashboard_state.schedule_scene_images_refresh()
         await hass.async_block_till_done()
         assert scan.call_count == 3
 
         now[0] = 109.0
-        manager.schedule_scene_images_refresh()
+        manager.dashboard_state.schedule_scene_images_refresh()
         await hass.async_block_till_done()
         assert scan.call_count == 4
 
@@ -1425,7 +1426,7 @@ async def test_group_scene_activation_skips_unresponsive_and_marks_failed_fallba
     )
 
     # Mark lamp 2 unresponsive before activating a group scene.
-    manager.mark_lamps_unresponsive((lamp(2).ieee,))
+    manager.record_dispatch_health((lamp(2).ieee,))
     transport.assumed.clear()
     await manager.async_activate(ZONE_ID, "relax")
     await hass.async_block_till_done()
@@ -1434,7 +1435,7 @@ async def test_group_scene_activation_skips_unresponsive_and_marks_failed_fallba
     assumed_ieees = set(transport.assumed)
     assert lamp(2).ieee not in assumed_ieees
     assert lamp(1).ieee in assumed_ieees
-    assert lamp(2).ieee in manager.unresponsive_lamps
+    assert "light.lamp_02" in manager.unresponsive_lamp_entity_ids()
 
     # Palette colour for online lamp 4 stays unchanged when lamp 2 is skipped.
     turn_on_calls.clear()
@@ -1455,11 +1456,10 @@ async def test_group_scene_activation_skips_unresponsive_and_marks_failed_fallba
     hass.services.async_register("light", "turn_on", _fail_lamp3)
     await manager.async_activate(ZONE_ID, "custom:a")
     await hass.async_block_till_done()
-    assert lamp(3).ieee in manager.unresponsive_lamps
     assert "light.lamp_03" in manager.unresponsive_lamp_entity_ids()
 
     # When ALL lamps in a group are marked unresponsive, dispatch still attempts recovery.
-    manager.mark_lamps_unresponsive(lamp(n).ieee for n in range(1, 5))
+    manager.record_dispatch_health(lamp(n).ieee for n in range(1, 5))
     transport.assumed.clear()
     await manager.async_activate(ZONE_ID, "relax")
     await hass.async_block_till_done()
@@ -1475,7 +1475,7 @@ async def test_activate_lamps_partial_failure_preserves_unresponsive_mark(
     manager = loaded.runtime_data
     for n in range(1, 5):
         hass.states.async_set(f"light.lamp_0{n}", "on")
-    manager.mark_lamps_unresponsive((lamp(2).ieee,))
+    manager.record_dispatch_health((lamp(2).ieee,))
 
     async def _fail_lamp1_turn_on(call: Any) -> None:
         if call.data.get("entity_id") == "light.lamp_01":
@@ -1493,77 +1493,13 @@ async def test_activate_lamps_partial_failure_preserves_unresponsive_mark(
         await orig_async_command(target, cluster_id, command_id, payload, **kwargs)
 
     with patch.object(transport, "async_command", side_effect=_fail_lamp1):
-        await manager.async_activate_lamps(ZONE_ID, ["light.lamp_01", "light.lamp_02"], "relax")
+        await manager.lamp_controller.async_activate_lamps(
+            ZONE_ID, ["light.lamp_01", "light.lamp_02"], "relax"
+        )
         await hass.async_block_till_done()
 
-    assert lamp(1).ieee in manager.unresponsive_lamps
-    assert lamp(2).ieee not in manager.unresponsive_lamps
-
-
-async def test_health_tracker_keeps_entries_on_transient_zone_lookup_error(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-) -> None:
-    """Transient HomeAssistantError in zone_lamps does not prune unresponsive lamps."""
-    manager = loaded.runtime_data
-    hass.states.async_set("light.lamp_01", "on")
-    hass.states.async_set("light.lamp_02", "on")
-    manager.mark_lamps_unresponsive((lamp(1).ieee,))
-    assert lamp(1).ieee in manager.unresponsive_lamps
-
-    with patch.object(manager, "zone_lamps", side_effect=HomeAssistantError("zha busy")):
-        manager.mark_lamps_unresponsive((lamp(2).ieee,))
-
-    assert {lamp(1).ieee, lamp(2).ieee}.issubset(manager.unresponsive_lamps)
-
-
-async def test_health_tracker_edge_cases(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-) -> None:
-    """None last_seen does not clear, stale mark returns False, and record_dispatch syncs once."""
-    hass.states.async_set("light.lamp_01", "off")
-    hass.states.async_set("light.lamp_02", "off")
-    notifies = 0
-
-    def _on_change() -> None:
-        nonlocal notifies
-        notifies += 1
-
-    manager = loaded.runtime_data
-    tracker = LampHealthTracker(
-        hass,
-        manager.zones,
-        lambda z: manager.zone_lamps(z, include_unavailable=True),
-        _on_change,
-    )
-    last_seen: dict[str, float | None] = {lamp(1).ieee: None}
-    with (
-        patch(
-            f"{INTEGRATION}.health.device_last_seen",
-            side_effect=lambda _hass, ieee: last_seen.get(ieee),
-        ),
-        patch(
-            f"{INTEGRATION}.health.async_listen_device_announces",
-            return_value=lambda: None,
-        ) as listen_mock,
-    ):
-        assert tracker.mark((lamp(1).ieee,)) is True
-        assert notifies == 1
-        # Assumed-state update while last_seen stays None must keep the lamp unresponsive.
-        hass.states.async_set("light.lamp_01", "on", {"brightness": 180})
-        assert lamp(1).ieee in tracker.unresponsive_ieees
-        assert notifies == 1
-        # Stale IEEE not in any zone returns False and does not notify.
-        assert tracker.mark(("ff:ff:ff:ff:ff:ff:ff:ff",)) is False
-        assert notifies == 1
-        # record_dispatch batches failed + ok mutations into a single listener sync.
-        listen_mock.reset_mock()
-        tracker.record_dispatch((lamp(2).ieee,), (lamp(1).ieee,))
-        assert listen_mock.call_count == 1
-        assert lamp(1).ieee not in tracker.unresponsive_ieees
-        assert lamp(2).ieee in tracker.unresponsive_ieees
-    tracker.stop()
+    assert "light.lamp_01" in manager.unresponsive_lamp_entity_ids()
+    assert "light.lamp_02" not in manager.unresponsive_lamp_entity_ids()
 
 
 async def test_dashboard_state_notifies_on_area_floor_and_light_name_updates(
@@ -1630,11 +1566,11 @@ async def test_concurrent_preview_failure_does_not_end_newer_preview(
     release_first.set()
     await t1
 
-    assert manager.has_preview(ZONE_ID, owner=conn)
+    assert manager.previews.has_preview(ZONE_ID, owner=conn)
     assert (DOMAIN, "preview", ZONE_ID) in conn.subscriptions
     conn.send_result.assert_called_once_with(2)
     conn.send_error.assert_called_once()
-    await manager.async_end_preview(ZONE_ID, restore=False, owner=conn)
+    await manager.previews.async_end_preview(ZONE_ID, restore=False, owner=conn)
 
 
 def test_service_activate_rejects_non_finite_floats_and_bools() -> None:

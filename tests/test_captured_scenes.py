@@ -308,7 +308,7 @@ async def _capture(hass: HomeAssistant, entry: MockConfigEntry, name: str) -> No
     manager = entry.runtime_data
     scene = manager.build_captured_scene(manager.zones[ZONE_ID], None, name)
     assert scene is not None
-    manager.async_save_captured_scene(ZONE_ID, scene, is_new=True)
+    manager.editor.async_save_captured_scene(ZONE_ID, scene, is_new=True)
     await hass.async_block_till_done()
 
 
@@ -320,9 +320,9 @@ async def _edit(
     zone = manager.zones[ZONE_ID]
     existing = next(scene for scene in zone.captured_scenes if scene.name == name)
     if delete:
-        await manager.async_delete_captured_scene(ZONE_ID, existing.key)
+        await manager.editor.async_delete_captured_scene(ZONE_ID, existing.key)
     else:
         scene = manager.build_captured_scene(zone, existing, name, replace=True)
         assert scene is not None
-        manager.async_save_captured_scene(ZONE_ID, scene, is_new=False, replaced=True)
+        manager.editor.async_save_captured_scene(ZONE_ID, scene, is_new=False, replaced=True)
     await hass.async_block_till_done()

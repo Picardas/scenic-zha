@@ -39,7 +39,6 @@ def test_tool_constants_and_skip_keys() -> None:
     assert set(STANDARD_SCENE_KEYS) == SCENE_IMAGES.BUILTIN_STATIC_KEYS
     assert set(SMART_SCENE_KEYS) == SCENE_IMAGES.BUILTIN_SMART_KEYS
     assert SCENE_IMAGES.SCENE_IMAGE_EXTENSIONS == SCENE_IMAGE_EXTENSIONS
-    assert frozenset(SCENE_IMAGE_EXTENSIONS) <= SCENE_IMAGES.CONVERT_BASE_EXTENSIONS
     for key in (*STANDARD_SCENE_KEYS, *SMART_SCENE_KEYS):
         assert SCENE_IMAGES.should_skip_key(key) is True
         assert SCENE_IMAGES.should_skip_key(key.upper()) is True
@@ -124,11 +123,10 @@ def test_compute_status_counts_and_ignores_originals_and_hidden(
     assert status["with_image_source"] == with_src
     assert status["without_image_source"] == without_src
     assert status["present"] == ["adrift", "arise"]
-    assert status["present_count"] == 2
-    assert status["missing_count"] == total - 2
+    assert len(status["present"]) == 2
+    assert len(status["missing"]) == total - 2
     assert "savanna_sunset" in status["missing"]
     assert status["present_sourced"] == ["adrift"]
-    assert len(status["missing_sourced"]) == with_src - 1
     assert status["extra"] == ["custom_scene"]
 
     assert SCENE_IMAGES.main(["status", "-d", str(tmp_path)]) == 0
@@ -277,7 +275,7 @@ def test_symlinks_escaping_root_are_rejected_and_attribution_saves_atomically(
     (image_dir / "escape.webp").symlink_to(outside)
 
     assert SCENE_IMAGES._scan_image_files(image_dir) == {"valid": "valid.webp"}
-    assert SCENE_IMAGES._iter_source_images(image_dir, SCENE_IMAGES.CONVERT_BASE_EXTENSIONS) == [
+    assert SCENE_IMAGES._iter_source_images(image_dir, frozenset(SCENE_IMAGE_EXTENSIONS)) == [
         image_dir / "valid.webp"
     ]
 

@@ -30,7 +30,7 @@ from custom_components.scenic_zha.const import (
     STORAGE_MINOR_VERSION,
     STORAGE_VERSION,
 )
-from custom_components.scenic_zha.dashboard import (
+from custom_components.scenic_zha.dashboard_ws import (
     ERR_INVALID,
     ERR_NAME_TAKEN,
     ERR_SCENE_IN_USE,
@@ -152,7 +152,7 @@ async def test_storage_load_save_and_malformed_custom_smart_scenes_filtered(
     assert (STORAGE_VERSION, STORAGE_MINOR_VERSION) == (1, 2)
 
     # Removing all custom smart scenes omits smart_scenes from saved store payload.
-    await manager.async_delete_custom_smart_scene("smart:valid_a")
+    await manager.editor.async_delete_custom_smart_scene("smart:valid_a")
     assert STORE_KEY_CUSTOM_SMART_SCENES not in manager._data_to_save()
 
     # Load-time parser enforces MAX_CUSTOM_SMART_SCENES cap.
@@ -225,7 +225,7 @@ async def _verify_smart_scene_reload_and_delete(
     assert scene_key not in reloaded.zones[ZONE_ID].smart_scenes
     assert reloaded.zone_record(ZONE_ID).active_key is None
     assert ZONE_ID not in reloaded._smart_scenes._unsub_timers
-    assert scene_key not in reloaded.dashboard_layouts[ZONE_ID]["order"]
+    assert scene_key not in reloaded.dashboard_state.layouts[ZONE_ID]["order"]
     assert entity_registry.async_get(scene_entity_id) is None
     assert scene_key not in {s["key"] for s in (await ws_drain(reader))[-1]["zone_scenes"][ZONE_ID]}
 
@@ -281,7 +281,7 @@ async def test_save_edit_delete_and_persist_smart_scene_lifecycle(
     """Create/edit/persist/reload/delete custom 24hr scenes updates entities, runners, and WS."""
     freezer.move_to(datetime(2026, 4, 15, 9, 0, tzinfo=UTC))
     manager: ScenicZhaManager = loaded.runtime_data
-    manager.set_dashboard_layout(ZONE_ID, {"order": ["relax", "bright"]})
+    manager.dashboard_state.set_layout(ZONE_ID, {"order": ["relax", "bright"]})
 
     admin = ws_clients["admin"]
     reader = ws_clients["reader"]
@@ -303,7 +303,7 @@ async def test_save_edit_delete_and_persist_smart_scene_lifecycle(
 
     assert loaded.runtime_data is manager
     assert scene_key in manager.zones[ZONE_ID].smart_scenes
-    assert manager.dashboard_layouts[ZONE_ID] == {"order": ["relax", "bright", scene_key]}
+    assert manager.dashboard_state.layouts[ZONE_ID] == {"order": ["relax", "bright", scene_key]}
     assert (
         await _code(
             admin, "save_smart_scene", zone_id=ZONE_ID, name="morning to dusk", slots=BASIC_SLOTS
@@ -656,7 +656,7 @@ async def test_set_and_reset_zone_scenes_with_custom_smart_scenes(
     assert zone.palettes == ["custom:a"]
 
     # Resetting restores room scenes to defaults while keeping custom scenes in the library.
-    await manager.async_reset_zone_scenes(ZONE_ID)
+    await manager.editor.async_reset_zone_scenes(ZONE_ID)
     assert zone.smart_scenes == ["natural_light"]
     assert zone.palettes == []
     assert a_key in manager.custom_smart_scenes
@@ -713,13 +713,13 @@ async def test_change_waits_for_inflight_activation(
     ]
     ws_cmd, ws_kwargs = command(key)
     changing = TimedEvent()
-    real_change = getattr(manager, method)
+    real_change = getattr(manager.editor, method)
 
     async def tracked_change(*args: Any, **kwargs: Any) -> None:
         changing.set()
         await real_change(*args, **kwargs)
 
-    with patch.object(manager, method, side_effect=tracked_change):
+    with patch.object(manager.editor, method, side_effect=tracked_change):
         async with gated_group_command(transport) as (entered, gate):
             act_task = hass.async_create_task(manager.async_activate(ZONE_ID, key))
             await entered.wait()
@@ -797,7 +797,7 @@ async def test_transport_scene_id_protection(
 
     # Now drop `key` -> concentrate and rest MUST be removed from lamps.
     transport.clear()
-    await manager.async_set_zone_scenes(ZONE_ID, ["relax"])
+    await manager.editor.async_set_zone_scenes(ZONE_ID, ["relax"])
     await hass.async_block_till_done()
     remove_payloads_cf2 = {
         payload for _, cmd, payload in transport.requests if cmd == CMD_REMOVE_SCENE
@@ -828,7 +828,7 @@ async def test_refresh_off_zone_clears_and_unload_under_lock_skips_dispatch(
         transition=60,
         name="Guard",
     )
-    await manager.async_save_custom_smart_scene(ZONE_ID, initial, add_to_zone=True)
+    await manager.editor.async_save_custom_smart_scene(ZONE_ID, initial, add_to_zone=True)
     await manager.async_activate(ZONE_ID, key)
     record = manager.zone_record(ZONE_ID)
     for entity_id in ("light.lamp_01", "light.lamp_02"):
@@ -865,9 +865,11 @@ async def test_refresh_off_zone_clears_and_unload_under_lock_skips_dispatch(
     ) as refresh_spy:
         async with manager._locks[ZONE_ID]:
             save_task = hass.async_create_task(
-                manager.async_save_custom_smart_scene(ZONE_ID, updated)
+                manager.editor.async_save_custom_smart_scene(ZONE_ID, updated)
             )
-            delete_task = hass.async_create_task(manager.async_delete_custom_smart_scene(key))
+            delete_task = hass.async_create_task(
+                manager.editor.async_delete_custom_smart_scene(key)
+            )
             await asyncio.sleep(0)
             dash_count, lib_count = len(dash_events), len(lib_events)
             assert await hass.config_entries.async_unload(loaded.entry_id)

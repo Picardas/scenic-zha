@@ -9,7 +9,6 @@ from pathlib import PurePosixPath
 import re
 from typing import TYPE_CHECKING, Any, Final, Literal
 
-from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
@@ -61,7 +60,6 @@ _MAX_HOUR: Final = 23
 _MAX_MINUTE: Final = 59
 _MAX_SCHEDULE_TRIGGERS: Final = 2
 _MIN_ALL_LIGHTS_ZONES: Final = 2
-_MIN_EXTRA_TARGETS: Final = 2
 
 
 def submap(mapping: Mapping[str, Any], key: str) -> Mapping[str, Any]:
@@ -216,11 +214,9 @@ def _trigger_by_id(raw_config: Mapping[str, Any], trigger_id: str) -> Mapping[st
 
 
 def _resolve_scene_ref(
-    manager: ScenicZhaManager | None, raw: str, matched_zone_ids: Sequence[str]
+    manager: ScenicZhaManager, raw: str, matched_zone_ids: Sequence[str]
 ) -> dict[str, Any]:
     """Resolve a scene name/key into `{label, by_zone?}` honoring per-room renames."""
-    if manager is None:
-        return {"label": raw}
     base_key = manager.resolve_scene_key(None, raw)
     base_label = (manager.scene_label(None, base_key) or raw) if base_key is not None else raw
     by_zone: dict[str, str] = {}
@@ -268,33 +264,27 @@ def _sunset_offset_sec(raw_config: Mapping[str, Any], bp: Mapping[str, Any], def
     return default if parsed is None else parsed
 
 
-def _summary_wake_up(raw_config: Mapping[str, Any], bp: Mapping[str, Any]) -> dict[str, Any]:
-    """Build the compact summary descriptor for a Wake Up routine."""
+def _summary_daily_time(
+    kind: Literal["wake_up", "bedtime"],
+    raw_config: Mapping[str, Any],
+    bp: Mapping[str, Any],
+    *,
+    time_key: str,
+    helper_key: str,
+    default_time: str,
+    default_weekdays: tuple[str, ...],
+) -> dict[str, Any]:
+    """Build the compact summary descriptor for a Wake Up or Bedtime routine."""
     tv_map = submap(raw_config, "trigger_variables")
     weekdays = _normalize_weekdays(pick(tv_map, "weekdays", bp))
     return {
-        "kind": "wake_up",
+        "kind": kind,
         "time": _descriptor(
-            _parse_hhmm(pick(tv_map, "wake_time", bp)) or "07:00",
-            tv_map.get("wake_time_helper") or bp.get("wake_time_helper"),
+            _parse_hhmm(pick(tv_map, time_key, bp)) or default_time,
+            tv_map.get(helper_key) or bp.get(helper_key),
             ("input_datetime", "time"),
         ),
-        "weekdays": (list(_WEEKDAY_ORDER[:5]) if weekdays is None else weekdays),
-    }
-
-
-def _summary_bedtime(raw_config: Mapping[str, Any], bp: Mapping[str, Any]) -> dict[str, Any]:
-    """Build the compact summary descriptor for a Bedtime routine."""
-    tv_map = submap(raw_config, "trigger_variables")
-    weekdays = _normalize_weekdays(pick(tv_map, "weekdays", bp))
-    return {
-        "kind": "bedtime",
-        "time": _descriptor(
-            _parse_hhmm(pick(tv_map, "bedtime", bp)) or "23:00",
-            tv_map.get("bedtime_helper") or bp.get("bedtime_helper"),
-            ("input_datetime", "time"),
-        ),
-        "weekdays": list(_WEEKDAY_ORDER) if weekdays is None else weekdays,
+        "weekdays": list(default_weekdays) if weekdays is None else weekdays,
     }
 
 
@@ -302,22 +292,17 @@ def _summary_nightlight(
     raw_config: Mapping[str, Any],
     bp: Mapping[str, Any],
     *,
-    targets: Sequence[RoomTarget],
     entities: er.EntityRegistry,
-    manager: ScenicZhaManager | None,
+    manager: ScenicZhaManager,
 ) -> dict[str, Any]:
     """Build the compact summary descriptor for a Nightlight routine."""
     vars_map = submap(raw_config, "variables")
     raw_zones = pick(vars_map, "zones_input", bp, "zones")
-    select_to_zone_id: dict[str, str] = (
-        {
-            eid: zone.zone_id
-            for zone in manager.zones.values()
-            if (eid := entities.async_get_entity_id("select", DOMAIN, zone.unique_id)) is not None
-        }
-        if manager is not None
-        else {eid: t.zone_id for t in targets for eid in t.entity_ids if eid.startswith("select.")}
-    )
+    select_to_zone_id: dict[str, str] = {
+        eid: zone.zone_id
+        for zone in manager.zones.values()
+        if (eid := entities.async_get_entity_id("select", DOMAIN, zone.unique_id)) is not None
+    }
     zone_ids = list(
         dict.fromkeys(
             mapped
@@ -403,20 +388,34 @@ def _extract_blueprint_summary(
     *,
     targets: Sequence[RoomTarget],
     entities: er.EntityRegistry,
-    manager: ScenicZhaManager | None,
+    manager: ScenicZhaManager,
     format_label: Callable[[Sequence[str]], str],
 ) -> dict[str, Any] | None:
     """Extract a compact summary descriptor for one of the Scenic-ZHA routine blueprints."""
     bp = _bp_input(raw_config)
     result: dict[str, Any] | None = None
     if bp_name == "wake_up.yaml":
-        result = _summary_wake_up(raw_config, bp)
-    elif bp_name == "bedtime.yaml":
-        result = _summary_bedtime(raw_config, bp)
-    elif bp_name == "nightlight.yaml":
-        result = _summary_nightlight(
-            raw_config, bp, targets=targets, entities=entities, manager=manager
+        result = _summary_daily_time(
+            "wake_up",
+            raw_config,
+            bp,
+            time_key="wake_time",
+            helper_key="wake_time_helper",
+            default_time="07:00",
+            default_weekdays=_WEEKDAY_ORDER[:5],
         )
+    elif bp_name == "bedtime.yaml":
+        result = _summary_daily_time(
+            "bedtime",
+            raw_config,
+            bp,
+            time_key="bedtime",
+            helper_key="bedtime_helper",
+            default_time="23:00",
+            default_weekdays=_WEEKDAY_ORDER,
+        )
+    elif bp_name == "nightlight.yaml":
+        result = _summary_nightlight(raw_config, bp, entities=entities, manager=manager)
     elif bp_name == "evening_lights.yaml":
         result = _summary_evening_or_coming("evening_lights", raw_config, bp)
     elif bp_name == "coming_home.yaml":
@@ -550,13 +549,12 @@ def _extract_generic_schedule_summary(
 
 
 def extract_automation_summary(
-    hass: HomeAssistant,
     blueprint: object,
     raw_config: Mapping[str, Any] | None,
     *,
     targets: Sequence[RoomTarget],
     entities: er.EntityRegistry,
-    manager: ScenicZhaManager | None,
+    manager: ScenicZhaManager,
     format_label: Callable[[Sequence[str]], str],
 ) -> dict[str, Any] | None:
     """Extract a Hue-style summary for Scenic-ZHA blueprints or simple time/sun automations."""

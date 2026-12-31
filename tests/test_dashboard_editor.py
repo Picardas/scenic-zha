@@ -47,14 +47,15 @@ from custom_components.scenic_zha.builtin import (
     STANDARD_SCENES,
 )
 from custom_components.scenic_zha.const import CONF_DEFAULT_SCENES, CONF_ZONES, DOMAIN
-from custom_components.scenic_zha.dashboard import (
+from custom_components.scenic_zha.dashboard_payloads import mireds_to_rgb, xy_to_rgb, zone_ct_bounds
+from custom_components.scenic_zha.dashboard_ws import (
     ERR_INVALID,
     ERR_NAME_TAKEN,
     ERR_TOO_MANY,
     ERR_UNKNOWN_SCENE,
+    validate_speed,
+    validate_xy,
 )
-from custom_components.scenic_zha.dashboard_payloads import xy_to_rgb, zone_ct_bounds
-from custom_components.scenic_zha.dashboard_ws import validate_speed, validate_xy
 from custom_components.scenic_zha.engine import CAPTURED_SCENE_IDS, TransportError
 from custom_components.scenic_zha.library import zone_stored_scene_ids
 from custom_components.scenic_zha.manager import STORE_KEY_BUILTIN_OVERRIDES
@@ -73,7 +74,6 @@ from custom_components.scenic_zha.models import (
     PaletteSource,
     SceneKind,
     ZoneConfig,
-    ZoneStateRecord,
 )
 from custom_components.scenic_zha.protocol import (
     CLUSTER_HUE_EFFECTS,
@@ -122,7 +122,7 @@ async def test_save_palette_create_no_reload_updates_options_layout_entities_and
     """Creating a palette persists options, updates layout visibly, adds entity without reload."""
     admin, reader = ws_clients["admin"], ws_clients["reader"]
     manager = loaded.runtime_data
-    assert ZONE_ID not in manager.dashboard_layouts
+    assert ZONE_ID not in manager.dashboard_state.layouts
     # Subscribers get the zone's scenes first, then each create, edit and delete live.
     await _ok(reader, "subscribe")
     initial = (await reader.receive_json())["event"]["zone_scenes"][ZONE_ID]
@@ -157,7 +157,7 @@ async def test_save_palette_create_no_reload_updates_options_layout_entities_and
     assert palette_id in persisted_zone["palettes"]
 
     # The first add creates a layout from the room's order, with the new scene last.
-    layout = manager.dashboard_layouts[ZONE_ID]
+    layout = manager.dashboard_state.layouts[ZONE_ID]
     assert layout["order"][-1] == palette_id
     assert set(layout["order"]) == {
         scene.key for scene in manager.zone_ordered_scenes(manager.zones[ZONE_ID])
@@ -219,7 +219,7 @@ async def test_save_palette_edit_preserves_exact_xy_and_color_temp(
         speed=0.4,
         color_temperature=ct,
     )
-    manager.async_save_custom_palette(ZONE_ID, custom, add_to_zone=True)
+    manager.editor.async_save_custom_palette(ZONE_ID, custom, add_to_zone=True)
     await hass.async_block_till_done()
 
     unchanged_rgb = xy_to_rgb(exact_xy)
@@ -678,7 +678,7 @@ async def test_failed_first_preview_restores_room(
 
     assert _error(reply) is not None
     assert manager.zone_record(ZONE_ID).active_key == active
-    assert not manager.has_preview(ZONE_ID)
+    assert not manager.previews.has_preview(ZONE_ID)
 
 
 # ---- save_captured_scene & delete_captured_scene ----------------------------
@@ -696,7 +696,7 @@ async def test_save_captured_scene_crud_and_delete(
     zone = manager.zones[ZONE_ID]
     select_entity_id = entity_registry.async_get_entity_id("select", DOMAIN, f"{GROUP:04x}")
     assert select_entity_id is not None
-    manager.set_dashboard_layout(ZONE_ID, {"order": ["relax"]})
+    manager.dashboard_state.set_layout(ZONE_ID, {"order": ["relax"]})
     await _ok(reader, "subscribe")
     await reader.receive_json()
 
@@ -713,7 +713,7 @@ async def test_save_captured_scene_crud_and_delete(
     assert scene_key.startswith("captured:")
     await hass.async_block_till_done()
     assert loaded.runtime_data is manager
-    assert manager.dashboard_layouts[ZONE_ID]["order"] == ["relax", scene_key]
+    assert manager.dashboard_state.layouts[ZONE_ID]["order"] == ["relax", scene_key]
     assert any(s["key"] == scene_key for s in loaded.options[CONF_ZONES][0]["captured_scenes"])
     scene_entity_id = entity_registry.async_get_entity_id(
         "scene", DOMAIN, f"{GROUP:04x}_{scene_key}"
@@ -761,8 +761,8 @@ async def test_save_captured_scene_crud_and_delete(
 
 async def _verify_mid_preview_disconnect(hass: HomeAssistant, admin: Any, manager: Any) -> None:
     await manager.async_activate(ZONE_ID, "custom:a")
-    orig_preview = manager.async_preview_palette
-    orig_end = manager.async_end_preview
+    orig_preview = manager.previews.async_preview_palette
+    orig_end = manager.previews.async_end_preview
     entered = asyncio.Event()
     proceed = asyncio.Event()
     restored = asyncio.Event()
@@ -780,8 +780,8 @@ async def _verify_mid_preview_disconnect(hass: HomeAssistant, admin: Any, manage
         restored.set()
 
     with (
-        patch.object(manager, "async_preview_palette", side_effect=slow_preview),
-        patch.object(manager, "async_end_preview", side_effect=tracked_end),
+        patch.object(manager.previews, "async_preview_palette", side_effect=slow_preview),
+        patch.object(manager.previews, "async_end_preview", side_effect=tracked_end),
     ):
         await admin.send_json_auto_id(
             {"type": f"{DOMAIN}/preview_palette", "zone_id": ZONE_ID, "colors": COLORS_TWO}
@@ -792,7 +792,7 @@ async def _verify_mid_preview_disconnect(hass: HomeAssistant, admin: Any, manage
         proceed.set()
         await asyncio.wait_for(restored.wait(), timeout=2.0)
     assert ran
-    assert not manager.has_preview(ZONE_ID)
+    assert not manager.previews.has_preview(ZONE_ID)
     assert manager.zone_record(ZONE_ID).active_key == "custom:a"
 
 
@@ -808,18 +808,18 @@ async def test_preview_snapshot_lifecycle_and_disconnect(
 
     await manager.async_activate(ZONE_ID, "custom:a")
     await _ok(admin, "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
-    assert manager.has_preview(ZONE_ID)
+    assert manager.previews.has_preview(ZONE_ID)
     await manager.async_activate(ZONE_ID, "custom:b")
-    assert not manager.has_preview(ZONE_ID)
+    assert not manager.previews.has_preview(ZONE_ID)
     await _ok(admin, "end_preview", zone_id=ZONE_ID, restore=True)
     assert manager.zone_record(ZONE_ID).active_key == "custom:b"
 
     await manager.async_activate(ZONE_ID, "custom:a")
     await _ok(admin, "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
     await manager.async_set_playing(ZONE_ID, playing=False)
-    assert manager.has_preview(ZONE_ID)
+    assert manager.previews.has_preview(ZONE_ID)
     await _ok(admin, "end_preview", zone_id=ZONE_ID, restore=True)
-    assert not manager.has_preview(ZONE_ID)
+    assert not manager.previews.has_preview(ZONE_ID)
     assert manager.zone_record(ZONE_ID).active_key == "custom:a"
 
     admin_group = await hass.auth.async_get_group(GROUP_ID_ADMIN)
@@ -841,11 +841,11 @@ async def test_preview_snapshot_lifecycle_and_disconnect(
     )
     await admin1.close()
     await hass.async_block_till_done()
-    assert manager.has_preview(ZONE_ID)
+    assert manager.previews.has_preview(ZONE_ID)
     # Closing the owning client triggers _cleanup_preview and restores the previous scene.
     await admin2.close()
     await hass.async_block_till_done()
-    assert not manager.has_preview(ZONE_ID)
+    assert not manager.previews.has_preview(ZONE_ID)
     assert manager.zone_record(ZONE_ID).active_key == "custom:a"
 
     await _verify_mid_preview_disconnect(hass, admin, manager)
@@ -868,11 +868,11 @@ async def test_end_preview_ignores_non_owner_admin(
         await manager.async_activate(ZONE_ID, "custom:a")
         await _ok(admin_a, "preview_palette", zone_id=ZONE_ID, colors=COLORS_TWO)
         await _ok(admin_b, "end_preview", zone_id=ZONE_ID, restore=True)
-        assert manager.has_preview(ZONE_ID)
+        assert manager.previews.has_preview(ZONE_ID)
         assert manager.zone_record(ZONE_ID).active_key is None
 
         await _ok(admin_a, "end_preview", zone_id=ZONE_ID, restore=True)
-        assert not manager.has_preview(ZONE_ID)
+        assert not manager.previews.has_preview(ZONE_ID)
         assert manager.zone_record(ZONE_ID).active_key == "custom:a"
     finally:
         await admin_b.close()
@@ -1150,7 +1150,7 @@ async def test_set_zone_scenes_updates_ha_entities_select_layout_and_lamps(
 
     await manager.async_activate(ZONE_ID, "dimmed")
     assert manager.zone_record(ZONE_ID).active_key == "dimmed"
-    manager.set_dashboard_layout(
+    manager.dashboard_state.set_layout(
         ZONE_ID,
         {"order": ["relax", "dimmed", "bright"]},
     )
@@ -1162,8 +1162,20 @@ async def test_set_zone_scenes_updates_ha_entities_select_layout_and_lamps(
     )
     manager.zones[shared.zone_id] = shared
 
-    await _ok(admin, "save_zone_scene", zone_id=ZONE_ID, scene_key="bright", brightness=80)
-    await _ok(admin, "save_zone_scene", zone_id=ZONE_ID, scene_key="dimmed", brightness=20)
+    await _ok(
+        admin,
+        "save_zone_scene",
+        zone_id=ZONE_ID,
+        scene_key="bright",
+        colors=[{"rgb": [255, 220, 180], "brightness": 80}],
+    )
+    await _ok(
+        admin,
+        "save_zone_scene",
+        zone_id=ZONE_ID,
+        scene_key="dimmed",
+        colors=[{"rgb": [255, 200, 150], "brightness": 20}],
+    )
     assert {"bright", "dimmed"} <= zone.standard_settings.keys()
 
     chosen = ["natural_light", "natural_light", "bright", "candle", "savanna_sunset", "custom:b"]
@@ -1196,12 +1208,12 @@ async def test_set_zone_scenes_updates_ha_entities_select_layout_and_lamps(
         any(s.key == saved_key for s in zone.captured_scenes),
         any(s["key"] == saved_key for s in persisted["captured_scenes"]),
         manager.zone_record(ZONE_ID).active_key,
-        manager.dashboard_layouts[ZONE_ID],
+        manager.dashboard_state.layouts[ZONE_ID],
     ) == (True, True, None, {"order": ["bright", "natural_light", "candle", "savanna_sunset"]})
     assert (
         shared.effects,
         "savanna_sunset" in shared.palettes,
-        manager.dashboard_layouts[shared.zone_id]["order"][-1],
+        manager.dashboard_state.layouts[shared.zone_id]["order"][-1],
     ) == (["candle"], True, "savanna_sunset")
 
     expected_keys = ("natural_light", "bright", "candle", "savanna_sunset", "custom:b", saved_key)
@@ -1402,8 +1414,8 @@ async def test_save_zone_scene_standard_modes_cache_forget_and_names(
         "save_zone_scene",
         zone_id=ZONE_ID,
         scene_key="nightlight",
-        brightness=15,
-        kelvin=1000,
+        colors=[{"rgb": xy_to_rgb(nightlight.xy), "brightness": 15}],
+        color_temperature={"kelvin": 1000, "brightness": 15},
     )
     saved = zone.standard_settings["nightlight"]
     assert (saved.brightness, saved.mireds, saved.xy, saved.clear_xy) == (15.0, 1000, None, True)
@@ -1501,7 +1513,7 @@ async def test_save_zone_scene_smart_refresh_and_reset_clears_all(
             wraps=manager._smart_scenes.async_refresh_zone_locked,
         ) as refresh_zone,
     ):
-        await manager.async_reset_zone_scenes(ZONE_ID)
+        await manager.editor.async_reset_zone_scenes(ZONE_ID)
     assert zone.effect_settings == {}
     assert zone.palette_settings == {}
     assert zone.standard_settings == {}
@@ -1693,7 +1705,7 @@ async def test_custom_effect_crud_preview_disconnect_and_reset_preserves(
         color_temperature_kelvin_to_mired(2700)
     )
 
-    await manager.async_reset_zone_scenes(ZONE_ID)
+    await manager.editor.async_reset_zone_scenes(ZONE_ID)
     assert eff_key not in manager.zones[ZONE_ID].effects
     assert eff_key in manager.effects
 
@@ -1708,10 +1720,10 @@ async def test_custom_effect_crud_preview_disconnect_and_reset_preserves(
         speed=0.4,
         rgb=[255, 160, 40],
     )
-    assert manager.has_preview(ZONE_ID)
+    assert manager.previews.has_preview(ZONE_ID)
     await preview_ws.close()
     await hass.async_block_till_done()
-    assert not manager.has_preview(ZONE_ID)
+    assert not manager.previews.has_preview(ZONE_ID)
 
     await _ok(admin, "set_zone_scenes", zone_id=ZONE_ID, scenes=[eff_key])
     await manager.async_activate(ZONE_ID, eff_key)
@@ -1788,10 +1800,12 @@ async def test_single_color_custom_palette_saves_previews_and_shrunk_stays_stati
     assert transport.requests
     assert transport.signify_requests == []
 
-    outcome = manager._restored_outcome(
+    outcome = manager.expected_scene_outcome(
         zone,
         [lamp(1)],
-        ZoneStateRecord(active_key=shrunk_id, active_kind=SceneKind.PALETTE, dynamic=True),
+        shrunk_id,
+        SceneKind.PALETTE,
+        dynamic=True,
     )
     assert outcome.animating == frozenset()
 
@@ -1918,14 +1932,14 @@ async def test_reset_and_first_add_follow_default_scenes_order(
 
     # Seed the room with default scenes and no layout, then append resplendent.
     await _ok(admin, "set_zone_scenes", zone_id=ZONE_ID, scenes=list(DEFAULT_ZONE_SCENES))
-    manager.set_dashboard_layout(ZONE_ID, None)
+    manager.dashboard_state.set_layout(ZONE_ID, None)
     await _ok(
         admin,
         "set_zone_scenes",
         zone_id=ZONE_ID,
         scenes=[*DEFAULT_ZONE_SCENES, "resplendent"],
     )
-    order = manager.dashboard_layouts[ZONE_ID]["order"]
+    order = manager.dashboard_state.layouts[ZONE_ID]["order"]
     assert order == [*DEFAULT_ZONE_SCENES, "resplendent"]
     assert order.index("cool_bright") == 1
 
@@ -1937,8 +1951,8 @@ async def test_reset_and_first_add_follow_default_scenes_order(
     zone.captured_scenes.append(
         CapturedScene(key="captured:keep", name="Keep Me", scene_id=1, lamps={})
     )
-    await manager.async_reset_zone_scenes(ZONE_ID)
-    assert manager.dashboard_layouts[ZONE_ID] == {
+    await manager.editor.async_reset_zone_scenes(ZONE_ID)
+    assert manager.dashboard_state.layouts[ZONE_ID] == {
         "order": [*custom_defaults, "captured:keep"],
     }
 
@@ -1947,8 +1961,8 @@ async def test_reset_and_first_add_follow_default_scenes_order(
     hass.config_entries.async_update_entry(
         loaded, options={**loaded.options, CONF_DEFAULT_SCENES: []}
     )
-    await manager.async_reset_zone_scenes(ZONE_ID)
-    assert ZONE_ID not in manager.dashboard_layouts
+    await manager.editor.async_reset_zone_scenes(ZONE_ID)
+    assert ZONE_ID not in manager.dashboard_state.layouts
 
 
 async def test_global_builtin_overrides_standard_three_tier_inheritance(
@@ -1976,7 +1990,7 @@ async def test_global_builtin_overrides_standard_three_tier_inheritance(
             scene_key="relax",
             scope="global",
             name="My Relax",
-            brightness=40,
+            colors=[{"rgb": [255, 200, 150], "brightness": 40}],
         )
         == ERR_INVALID
     )
@@ -1985,16 +1999,16 @@ async def test_global_builtin_overrides_standard_three_tier_inheritance(
     manager._cache.set_stored(
         lamp(1).ieee, zone1.scene_group, STANDARD_SCENES["relax"].scene_id, None
     )
+    raw_relax = STANDARD_SCENES["relax"]
     await _ok(
         admin,
         "save_zone_scene",
         zone_id=ZONE_ID,
         scene_key="relax",
         scope="global",
-        brightness=40,
-        kelvin=2400,
+        colors=[{"rgb": mireds_to_rgb(raw_relax.mireds), "brightness": 40}],
+        color_temperature={"kelvin": 2400, "brightness": 40},
     )
-    raw_relax = STANDARD_SCENES["relax"]
     assert manager.zone_standard_scene(zone1, raw_relax)[0].brightness == 40.0
     assert manager.zone_standard_scene(zone2, raw_relax)[0].brightness == 40.0
     assert manager.has_global_scene_override("relax")
@@ -2009,7 +2023,9 @@ async def test_global_builtin_overrides_standard_three_tier_inheritance(
         zone_id=ZONE_ID,
         scene_key="relax",
         scope="zone",
-        brightness=round(raw_relax.brightness),
+        colors=[
+            {"rgb": mireds_to_rgb(raw_relax.mireds), "brightness": round(raw_relax.brightness)}
+        ],
         name="Sofa Relax",
     )
     assert zone1.standard_settings["relax"].brightness == float(round(raw_relax.brightness))
@@ -2025,7 +2041,7 @@ async def test_global_builtin_overrides_standard_three_tier_inheritance(
         zone_id=zone2.zone_id,
         scene_key="relax",
         scope="zone",
-        brightness=80,
+        colors=[{"rgb": mireds_to_rgb(raw_relax.mireds), "brightness": 80}],
     )
 
     # Saving global from zone1 strips its non-name override (keeping name) while keeping zone2's.
@@ -2035,7 +2051,7 @@ async def test_global_builtin_overrides_standard_three_tier_inheritance(
         zone_id=ZONE_ID,
         scene_key="relax",
         scope="global",
-        brightness=33,
+        colors=[{"rgb": mireds_to_rgb(raw_relax.mireds), "brightness": 33}],
     )
     assert zone1.standard_settings["relax"].name == "Sofa Relax"
     assert zone1.standard_settings["relax"].brightness is None
@@ -2099,7 +2115,7 @@ async def test_global_builtin_overrides_smart_effect_palette_and_storage(
     assert manager.resolve_smart_schedule("natural_light", zone2).transition == 180
     assert manager.is_scene_in_smart_schedules("custom:a") is True
     assert STANDARD_SCENES["cool_bright"].scene_id in zone_stored_scene_ids(
-        zone1, manager.custom_smart_scenes, manager.global_smart_settings
+        zone1, manager.custom_smart_scenes, manager.global_overrides.smart_scenes
     )
     assert (
         await _code(admin, "delete_palette", zone_id=ZONE_ID, palette_id="custom:a")
@@ -2152,7 +2168,7 @@ async def test_global_builtin_overrides_smart_effect_palette_and_storage(
         parsed.palettes["savanna_sunset"].speed,
     ) == (180, 0.25, 0.75)
 
-    await manager.async_reset_builtin_scenes(["natural_light", "savanna_sunset", "candle"])
+    await manager.editor.async_reset_builtin_scenes(["natural_light", "savanna_sunset", "candle"])
     assert STORE_KEY_BUILTIN_OVERRIDES not in manager._data_to_save()
     assert manager.global_builtin_override_keys() == []
 
@@ -2213,7 +2229,7 @@ async def test_global_reset_forwards_zone_and_apply_b5(
     manager.async_clear_zone(ZONE_ID)
     transport.clear()
     with patch.object(
-        manager, "async_reset_builtin_scene", wraps=manager.async_reset_builtin_scene
+        manager.editor, "async_reset_builtin_scene", wraps=manager.editor.async_reset_builtin_scene
     ) as spy:
         await _ok(
             admin,

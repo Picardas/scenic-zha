@@ -26,6 +26,7 @@ from .dashboard_payloads import (
     kelvin_to_mired,
     rgb_to_xy,
 )
+from .dashboard_store import MAX_SCENE_IDS
 from .models import (
     MAX_NAME_LENGTH,
     MAX_SMART_SCENE_SLOTS,
@@ -50,8 +51,6 @@ ERR_TOO_MANY = "too_many"
 ERR_NAME_TAKEN = "name_taken"
 ERR_INVALID = "invalid"
 ERR_SCENE_IN_USE = "scene_in_use"
-
-MAX_SCENE_IDS = 500
 
 _MAX_ZONE_ID_LENGTH = 255
 _MAX_SCENE_ID_LENGTH = 128

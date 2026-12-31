@@ -13,7 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .builtin import BUILTIN_EFFECT_SCENES, HUE_EFFECTS, STANDARD_SCENES
-from .const import SIGNAL_DASHBOARD_UPDATED, SIGNAL_LIBRARY_UPDATED
+from .const import SIGNAL_LIBRARY_UPDATED
 from .dispatcher import kept_uniform_level, runs_native_effect
 from .library import (
     SETTINGS_TYPE_BY_ATTR,
@@ -135,9 +135,8 @@ class SceneEditor:
         self._manager.palettes[palette.palette_id] = palette
         if self._offer_on_zones(zone_id, palette.palette_id, add_to_zone=add_to_zone):
             self._manager.persist_zones()
-        self._manager.async_update_palettes([palette])
-        self._manager.bump_subscribe_cache()
-        async_dispatcher_send(self._hass, SIGNAL_DASHBOARD_UPDATED)
+        self._manager.library_updated()
+        self._manager.dashboard_state.notify()
 
     async def async_save_custom_smart_scene(
         self,
@@ -155,8 +154,7 @@ class SceneEditor:
         await self._async_refresh_smart_scene(schedule.key)
         if not self._manager.is_closed:
             self._manager.sync_smart_timers()
-            self._manager.bump_subscribe_cache()
-            async_dispatcher_send(self._hass, SIGNAL_DASHBOARD_UPDATED)
+            self._manager.dashboard_state.notify()
 
     def _is_covered_smart_refresh(
         self,
@@ -186,6 +184,7 @@ class SceneEditor:
                 lamp.entity_id for lamp in self._manager.tracked_lamps(zone, [])
             )
             for zone in self._manager.zones.values()
+            # Include offering rooms so an edit waits on an in-flight activation's lock.
             if schedule_key in zone.smart_scenes
             or (
                 (rec := self._manager.zone_record(zone.zone_id)).active_kind is SceneKind.SMART
@@ -259,7 +258,7 @@ class SceneEditor:
             self._manager.zones.values(), palette_id, attr="palettes", context=context
         ):
             self._manager.persist_zones()
-        self._manager.async_remove_palettes([palette_id])
+        self._manager.library_updated()
         self._manager.schedule_release_palettes(palette_id)
 
     @callback
@@ -284,9 +283,8 @@ class SceneEditor:
             if replaced:
                 self._manager.cache.forget_scenes(zone.scene_group, [scene.scene_id], zone.ieee)
         self._manager.persist_zones()
-        self._manager.bump_subscribe_cache()
         async_dispatcher_send(self._hass, SIGNAL_LIBRARY_UPDATED)
-        async_dispatcher_send(self._hass, SIGNAL_DASHBOARD_UPDATED)
+        self._manager.dashboard_state.notify()
 
     async def async_delete_captured_scene(
         self,
@@ -338,9 +336,8 @@ class SceneEditor:
             self._manager.persist_zones()
             self._manager.lamp_controller.drop_stale()
             self._manager.sync_smart_timers()
-            self._manager.bump_subscribe_cache()
             async_dispatcher_send(self._hass, SIGNAL_LIBRARY_UPDATED)
-            async_dispatcher_send(self._hass, SIGNAL_DASHBOARD_UPDATED)
+            self._manager.dashboard_state.notify()
             removed_ids = old_stored_ids - zone_stored_scene_ids(
                 zone, self._manager.custom_smart_scenes, self._manager.global_overrides.smart_scenes
             )
@@ -381,8 +378,7 @@ class SceneEditor:
             self._manager.bump_subscribe_cache()
             async_dispatcher_send(self._hass, SIGNAL_LIBRARY_UPDATED)
             await self._async_refresh_reset_smart_scenes_locked(zone, reset_smart_keys)
-            self._manager.bump_subscribe_cache()
-            async_dispatcher_send(self._hass, SIGNAL_DASHBOARD_UPDATED)
+            self._manager.dashboard_state.notify()
             removed_ids = old_stored_ids - zone_stored_scene_ids(
                 zone, self._manager.custom_smart_scenes, self._manager.global_overrides.smart_scenes
             )
@@ -493,33 +489,54 @@ class SceneEditor:
             raise KeyError(scene_key)
         return target
 
+    async def _async_finish_builtin_common(
+        self,
+        attr: SceneAttr,
+        scene_key: str,
+        before_standards: Mapping[str, StandardScene],
+        *,
+        persist: bool,
+        refresh_smart: Callable[[], Any],
+    ) -> None:
+        """Invalidate caches, persist if needed, refresh smart timers, and notify."""
+        if attr == "standard_scenes":
+            self._forget_changed_standards(scene_key, before_standards)
+        if persist:
+            self._manager.persist_zones()
+        self._manager.library_updated()
+        if attr == "smart_scenes":
+            self._manager.lamp_controller.restart_timers()
+            await refresh_smart()
+            self._manager.sync_smart_timers()
+        elif attr in ("standard_scenes", "palettes"):
+            self._manager.sync_smart_timers()
+        if not self._manager.is_closed:
+            self._manager.dashboard_state.notify()
+
     async def _async_finish_zone_builtin_locked(
         self,
         zone: ZoneConfig,
         attr: SceneAttr,
         scene_key: str,
-        before_standard: StandardScene | None,
-        before_effect: EffectScene | None,
+        before_standards: Mapping[str, StandardScene],
+        before_effects: Mapping[str, EffectScene],
         *,
         apply: bool,
         only_if_active: bool,
         context: Context | None,
     ) -> None:
         """Persist, clear caches, notify, and optionally reapply after a zone built-in edit."""
-        if before_standard is not None:
-            self._forget_changed_standards(scene_key, {zone.zone_id: before_standard})
-        self._manager.persist_zones()
-        self._manager.library_updated()
-        if attr == "smart_scenes":
-            self._manager.lamp_controller.restart_timers()
-            await self._manager.smart_runner.async_refresh_zone_locked(zone, scene_key)
-            self._manager.sync_smart_timers()
-        elif attr in ("standard_scenes", "palettes"):
-            self._manager.sync_smart_timers()
-        if not self._manager.is_closed:
-            self._manager.bump_subscribe_cache()
-            async_dispatcher_send(self._hass, SIGNAL_DASHBOARD_UPDATED)
+        await self._async_finish_builtin_common(
+            attr,
+            scene_key,
+            before_standards,
+            persist=True,
+            refresh_smart=lambda: self._manager.smart_runner.async_refresh_zone_locked(
+                zone, scene_key
+            ),
+        )
         if apply and attr == "effects" and not self._manager.is_closed:
+            before_effect = before_effects.get(zone.zone_id)
             await self._async_apply_updated_effect_locked(
                 zone,
                 self._manager.zone_effect(zone, BUILTIN_EFFECT_SCENES[scene_key]),
@@ -553,18 +570,12 @@ class SceneEditor:
             zone = self._manager.zones.get(zone_id)
             if zone is None:
                 raise KeyError(zone_id)
-            attr, _ = self._builtin_settings_target(zone, scene_key, settings)
-            before_standard = (
-                self._manager.zone_standard_scene(zone, STANDARD_SCENES[scene_key])[0]
-                if attr == "standard_scenes"
-                else None
-            )
-            before_effect = (
-                self._manager.zone_effect(zone, BUILTIN_EFFECT_SCENES[scene_key])
-                if attr == "effects"
-                else None
+            attr, settings_map = self._builtin_settings_target(zone, scene_key, settings)
+            before_standards, before_effects = self._snapshot_builtins(
+                attr, scene_key, zones=(zone,)
             )
             self._ensure_builtin_offered(zone, scene_key, attr)
+            # partition_zone_scenes replaces the zone's settings dicts when adding a key.
             _, settings_map = self._builtin_settings_target(zone, scene_key, settings)
             if settings.is_default():
                 settings_map.pop(scene_key, None)
@@ -574,8 +585,8 @@ class SceneEditor:
                 zone,
                 attr,
                 scene_key,
-                before_standard,
-                before_effect,
+                before_standards,
+                before_effects,
                 apply=apply,
                 only_if_active=False,
                 context=context,
@@ -597,26 +608,30 @@ class SceneEditor:
 
     @callback
     def _snapshot_builtins(
-        self, attr: SceneAttr, scene_key: str
+        self,
+        attr: SceneAttr,
+        scene_key: str,
+        *,
+        zones: Iterable[ZoneConfig] | None = None,
     ) -> tuple[dict[str, StandardScene], dict[str, EffectScene]]:
-        """Snapshot per-zone resolved standard or effect definitions before a global mutation."""
-        before_standards = (
-            {
-                zid: self._manager.zone_standard_scene(zone, STANDARD_SCENES[scene_key])[0]
-                for zid, zone in self._manager.zones.items()
-            }
-            if attr == "standard_scenes"
-            else {}
-        )
-        before_effects = (
-            {
-                zid: self._manager.zone_effect(zone, BUILTIN_EFFECT_SCENES[scene_key])
-                for zid, zone in self._manager.zones.items()
-            }
-            if attr == "effects"
-            else {}
-        )
-        return before_standards, before_effects
+        """Snapshot resolved standard or effect definitions for `zones` (all zones if None)."""
+        target_zones = self._manager.zones.values() if zones is None else zones
+        if attr == "standard_scenes":
+            raw_std = STANDARD_SCENES[scene_key]
+            return (
+                {
+                    zone.zone_id: self._manager.zone_standard_scene(zone, raw_std)[0]
+                    for zone in target_zones
+                },
+                {},
+            )
+        if attr == "effects":
+            raw_eff = BUILTIN_EFFECT_SCENES[scene_key]
+            return (
+                {},
+                {zone.zone_id: self._manager.zone_effect(zone, raw_eff) for zone in target_zones},
+            )
+        return {}, {}
 
     @callback
     def _forget_changed_standards(
@@ -635,8 +650,9 @@ class SceneEditor:
             ):
                 self._manager.cache.forget_scenes(zone.scene_group, [prev.scene_id], zone.ieee)
 
-    def _effect_refresh_sig(self, zone: ZoneConfig, effect: EffectScene) -> tuple[Any, ...]:
-        """Return a comparable signature for an effect's resolved output on `zone`."""
+    @staticmethod
+    def _effect_refresh_sig(effect: EffectScene) -> tuple[Any, ...]:
+        """Return a comparable signature for an effect's resolved output."""
         return (
             effect.base,
             effect.brightness,
@@ -672,7 +688,7 @@ class SceneEditor:
             if (zone := self._manager.zones.get(target_zone_id)) is None:
                 continue
             target_ieees = running[target_zone_id]
-            target_sig = self._effect_refresh_sig(zone, resolve_effect(zone))
+            target_sig = self._effect_refresh_sig(resolve_effect(zone))
             if self._is_covered_effect_refresh(target_ieees, target_sig, refreshed):
                 refreshed_zones.add(target_zone_id)
                 continue
@@ -725,7 +741,7 @@ class SceneEditor:
                     raise
                 _LOGGER.warning("Could not refresh effect on zone %s: %s", target_zone_id, err)
                 return None
-            return self._effect_refresh_sig(zone, effect)
+            return self._effect_refresh_sig(effect)
 
     async def _async_refresh_changed_effects(
         self,
@@ -768,18 +784,13 @@ class SceneEditor:
         context: Context | None = None,
     ) -> None:
         """Invalidate caches, notify listeners, and live-refresh rooms after a global edit."""
-        if attr == "standard_scenes":
-            self._forget_changed_standards(scene_key, before_standards)
-        self._manager.library_updated()
-        if attr == "smart_scenes":
-            self._manager.lamp_controller.restart_timers()
-            await self._async_refresh_smart_scene(scene_key)
-            self._manager.sync_smart_timers()
-        elif attr in ("standard_scenes", "palettes"):
-            self._manager.sync_smart_timers()
-        if not self._manager.is_closed:
-            self._manager.bump_subscribe_cache()
-            async_dispatcher_send(self._hass, SIGNAL_DASHBOARD_UPDATED)
+        await self._async_finish_builtin_common(
+            attr,
+            scene_key,
+            before_standards,
+            persist=False,
+            refresh_smart=lambda: self._async_refresh_smart_scene(scene_key),
+        )
         if attr == "effects" and not self._manager.is_closed:
             await self._async_refresh_changed_effects(
                 scene_key,
@@ -807,15 +818,8 @@ class SceneEditor:
             if target is None:
                 raise KeyError(scene_key)
             attr, settings_map = target
-            before_standard = (
-                self._manager.zone_standard_scene(zone, STANDARD_SCENES[scene_key])[0]
-                if attr == "standard_scenes"
-                else None
-            )
-            before_effect = (
-                self._manager.zone_effect(zone, BUILTIN_EFFECT_SCENES[scene_key])
-                if attr == "effects"
-                else None
+            before_standards, before_effects = self._snapshot_builtins(
+                attr, scene_key, zones=(zone,)
             )
             if settings_map.pop(scene_key, None) is None:
                 return
@@ -823,8 +827,8 @@ class SceneEditor:
                 zone,
                 attr,
                 scene_key,
-                before_standard,
-                before_effect,
+                before_standards,
+                before_effects,
                 apply=apply,
                 only_if_active=True,
                 context=context,
@@ -925,8 +929,7 @@ class SceneEditor:
         if self._offer_on_zones(zone_id, effect.key, add_to_zone=add_to_zone):
             self._manager.persist_zones()
         self._manager.library_updated()
-        self._manager.bump_subscribe_cache()
-        async_dispatcher_send(self._hass, SIGNAL_DASHBOARD_UPDATED)
+        self._manager.dashboard_state.notify()
         if previous_effect is None:
             return
         running = {
@@ -952,5 +955,4 @@ class SceneEditor:
         ):
             self._manager.persist_zones()
         self._manager.library_updated()
-        self._manager.bump_subscribe_cache()
-        async_dispatcher_send(self._hass, SIGNAL_DASHBOARD_UPDATED)
+        self._manager.dashboard_state.notify()

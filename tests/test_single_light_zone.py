@@ -210,14 +210,14 @@ async def test_editing_a_shared_effect_refreshes_every_room_running_it(
         name="Glow",
         source=PaletteSource.CUSTOM,
     )
-    await manager.async_save_custom_effect(IEEE, effect, add_to_zone=True)
+    await manager.editor.async_save_custom_effect(IEEE, effect, add_to_zone=True)
     for item in lamps:
         hass.states.async_set(item.entity_id, STATE_ON)
     await manager.async_activate(str(GROUP), effect.key)
     transport.clear()
 
     # edited from the room of lamp 1, which shows the group's effect
-    await manager.async_save_custom_effect(IEEE, replace(effect, xy=BLUE.xy))
+    await manager.editor.async_save_custom_effect(IEEE, replace(effect, xy=BLUE.xy))
 
     # the whole group is refreshed once, and the room of lamp 1 still mirrors it
     assert {ieee for ieee, *_ in transport.signify_commands} == {item.ieee for item in lamps}

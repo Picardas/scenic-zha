@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Coroutine
+from dataclasses import replace
 import math
 from typing import TYPE_CHECKING, Any, Final
 
@@ -72,7 +73,7 @@ from .protocol import nearest_planckian_mireds
 from .smart_scenes import ALLOWED_SMART_SLOT_KINDS
 
 if TYPE_CHECKING:
-    from .library import BuiltinSceneSettings
+    from .library import BuiltinSceneSettings, SceneAttr
     from .manager import ScenicZhaManager
 
 
@@ -127,7 +128,7 @@ def _resolve_zone_scene_name(
     if (
         name_override is not None
         and name != current_label
-        and manager.is_zone_name_taken(zone, name, exclude_key=scene_key)
+        and manager.is_name_taken(name, scene_key, (zone,))
     ):
         connection.send_error(msg["id"], ERR_NAME_TAKEN, "A scene with that name already exists")
         return False, None
@@ -203,7 +204,7 @@ def _build_zone_palette_settings(
     base = raw if is_global else manager.zone_palette(None, raw)
     resolved = manager.zone_palette(None if is_global else zone, raw)
     existing = (
-        manager.global_palette_settings.get(scene_key)
+        manager.global_overrides.palettes.get(scene_key)
         if is_global
         else zone.palette_settings.get(scene_key)
     )
@@ -275,25 +276,6 @@ def _resolve_standard_xy(data: dict[str, Any], resolved: StandardScene) -> tuple
     return rgb_to_xy(data["rgb"], resolved.xy)
 
 
-def _standard_simple_color_overrides(
-    msg: dict[str, Any],
-    default: StandardScene,
-    resolved: StandardScene,
-    existing: StandardSceneSettings | None,
-) -> tuple[tuple[int | None, tuple[float, float] | None, bool] | None, str | None]:
-    """Resolve `(mireds, xy, clear_xy)` overrides for the simple standard-scene form."""
-    color_keys = [key for key in ("kelvin", "rgb", "xy") if key in msg]
-    if len(color_keys) > 1:
-        return None, "Pick one colour or white temperature."
-    if not color_keys:
-        if existing is not None:
-            return (existing.mireds, existing.xy, existing.clear_xy), None
-        return (None, None, False), None
-    if color_keys[0] == "kelvin":
-        return _standard_ct_override(msg["kelvin"], default, resolved), None
-    return _standard_xy_override(msg, default, resolved), None
-
-
 def _build_zone_standard_settings(
     manager: ScenicZhaManager,
     zone: ZoneConfig,
@@ -308,39 +290,25 @@ def _build_zone_standard_settings(
     base = raw if is_global else manager.zone_standard_scene(None, raw)[0]
     resolved, _ = manager.zone_standard_scene(None if is_global else zone, raw)
     existing = (
-        manager.global_standard_settings.get(scene_key)
+        manager.global_overrides.standard_scenes.get(scene_key)
         if is_global
         else zone.standard_settings.get(scene_key)
     )
-    if "colors" in msg:
-        stops: list[dict[str, Any]] = msg["colors"]
-        if len(stops) != 1:
+    if "colors" not in msg:
+        if any(k in msg for k in ("brightness", "kelvin", "rgb", "xy", "color_temperature")):
             return None, "Standard scenes take a single colour."
-        stop = stops[0]
-        raw_bri: int = stop["brightness"]
-        bri = None if raw_bri == clamp_brightness(base.brightness) else float(raw_bri)
-        mireds, xy, clear_xy = _standard_stop_color_overrides(
-            stop, msg.get("color_temperature"), base, resolved
-        )
-        return (
-            StandardSceneSettings(
-                brightness=bri, mireds=mireds, xy=xy, clear_xy=clear_xy, name=name_override
-            ),
-            None,
-        )
-    bri = (
-        (
-            None
-            if msg["brightness"] == clamp_brightness(base.brightness)
-            else float(msg["brightness"])
-        )
-        if "brightness" in msg
-        else (existing.brightness if existing is not None else None)
+        if existing is not None:
+            return replace(existing, name=name_override), None
+        return StandardSceneSettings(name=name_override), None
+    stops: list[dict[str, Any]] = msg["colors"]
+    if len(stops) != 1:
+        return None, "Standard scenes take a single colour."
+    stop = stops[0]
+    raw_bri: int = stop["brightness"]
+    bri = None if raw_bri == clamp_brightness(base.brightness) else float(raw_bri)
+    mireds, xy, clear_xy = _standard_stop_color_overrides(
+        stop, msg.get("color_temperature"), base, resolved
     )
-    color_overrides, err = _standard_simple_color_overrides(msg, base, resolved, existing)
-    if err is not None or color_overrides is None:
-        return None, err
-    mireds, xy, clear_xy = color_overrides
     return (
         StandardSceneSettings(
             brightness=bri, mireds=mireds, xy=xy, clear_xy=clear_xy, name=name_override
@@ -393,7 +361,7 @@ def _build_zone_effect_settings(
     base_effect = HUE_EFFECTS[raw.base]
     base_speed = base_effect.default_speed if base.speed is None else base.speed
     existing = (
-        manager.global_effect_settings.get(scene_key)
+        manager.global_overrides.effects.get(scene_key)
         if is_global
         else zone.effect_settings.get(scene_key)
     )
@@ -440,7 +408,7 @@ def _build_zone_smart_settings(
     raw = SMART_SCENES[scene_key]
     base = raw if is_global else (manager.resolve_smart_schedule(scene_key, None) or raw)
     existing = (
-        manager.global_smart_settings.get(scene_key)
+        manager.global_overrides.smart_scenes.get(scene_key)
         if is_global
         else zone.smart_scene_settings.get(scene_key)
     )
@@ -485,12 +453,10 @@ def _build_zone_scene_settings(
     msg: dict[str, Any],
     name_override: str | None,
     *,
+    attr: SceneAttr,
     is_global: bool = False,
-) -> tuple[BuiltinSceneSettings | None, str | None, str | None]:
-    """Dispatch per-kind settings builder; return `(settings, error_code, error_msg)`."""
-    if (target := builtin_settings_map(zone, scene_key, manager.palettes)) is None:
-        return None, websocket_api.ERR_NOT_FOUND, "Scene not found"
-    attr, _ = target
+) -> tuple[BuiltinSceneSettings | None, str | None]:
+    """Dispatch per-kind settings builder; return `(settings, error_msg)`."""
     settings: BuiltinSceneSettings | None
     if attr == "smart_scenes":
         settings, err = _build_zone_smart_settings(
@@ -510,8 +476,8 @@ def _build_zone_scene_settings(
         )
         err = None
     if err is not None or settings is None:
-        return None, ERR_INVALID, err or "Invalid settings"
-    return settings, None, None
+        return None, err or "Invalid settings"
+    return settings, None
 
 
 def _resolve_global_scene_name(
@@ -553,14 +519,14 @@ async def _async_reset_builtin_target(
     ):
         return
     action = (
-        manager.async_reset_builtin_scene(
+        manager.editor.async_reset_builtin_scene(
             scene_key,
             zone_id=zone.zone_id,
             apply=msg["apply"],
             context=connection.context(msg),
         )
         if is_global
-        else manager.async_reset_zone_scene(
+        else manager.editor.async_reset_zone_scene(
             zone.zone_id,
             scene_key,
             apply=msg["apply"],
@@ -577,6 +543,7 @@ async def _async_persist_builtin_save(
     zone: ZoneConfig,
     scene_key: str,
     *,
+    attr: SceneAttr,
     is_global: bool,
 ) -> None:
     """Validate name/settings and persist a global or per-room built-in scene save."""
@@ -588,14 +555,14 @@ async def _async_persist_builtin_save(
         name_ok, name_override = _resolve_zone_scene_name(connection, msg, manager, zone, scene_key)
         if not name_ok:
             return
-    settings, err_code, err_msg = _build_zone_scene_settings(
-        manager, zone, scene_key, msg, name_override, is_global=is_global
+    settings, err_msg = _build_zone_scene_settings(
+        manager, zone, scene_key, msg, name_override, attr=attr, is_global=is_global
     )
-    if err_code is not None or settings is None:
-        connection.send_error(msg["id"], err_code or ERR_INVALID, err_msg or "Invalid settings")
+    if err_msg is not None or settings is None:
+        connection.send_error(msg["id"], ERR_INVALID, err_msg or "Invalid settings")
         return
     action = (
-        manager.async_save_builtin_scene(
+        manager.editor.async_save_builtin_scene(
             scene_key,
             settings,
             zone_id=zone.zone_id,
@@ -603,7 +570,7 @@ async def _async_persist_builtin_save(
             context=connection.context(msg),
         )
         if is_global
-        else manager.async_save_zone_scene(
+        else manager.editor.async_save_zone_scene(
             zone.zone_id,
             scene_key,
             settings,
@@ -647,7 +614,7 @@ async def websocket_save_zone_scene(
     if (zone := zone_or_error(connection, manager, msg)) is None:
         return
     scene_key: str = msg["scene_key"]
-    if builtin_settings_map(zone, scene_key, manager.palettes) is None:
+    if (target := builtin_settings_map(zone, scene_key, manager.palettes)) is None:
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
         return
     is_global: bool = msg["scope"] == "global"
@@ -657,7 +624,7 @@ async def websocket_save_zone_scene(
         )
         return
     await _async_persist_builtin_save(
-        connection, msg, manager, zone, scene_key, is_global=is_global
+        connection, msg, manager, zone, scene_key, attr=target[0], is_global=is_global
     )
 
 
@@ -796,17 +763,17 @@ async def websocket_save_custom_effect(
     if (validated := _validate_save_custom_effect(connection, manager, msg)) is None:
         return
     zone, new_effect, is_new = validated
-    try:
-        await manager.async_save_custom_effect(
+    await async_send_or_ha_error(
+        connection,
+        msg,
+        manager.editor.async_save_custom_effect(
             zone.zone_id,
             new_effect,
             add_to_zone=(is_new or msg["add_to_zone"]),
             context=connection.context(msg),
-        )
-    except HomeAssistantError as err:
-        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
-        return
-    connection.send_result(msg["id"], {"effect_key": new_effect.key})
+        ),
+        result={"effect_key": new_effect.key},
+    )
 
 
 @websocket_api.websocket_command(
@@ -837,7 +804,7 @@ def websocket_delete_custom_effect(
     ) is None:
         return
     _zone, effect_key = target
-    manager.async_delete_custom_effect(effect_key, context=connection.context(msg))
+    manager.editor.async_delete_custom_effect(effect_key, context=connection.context(msg))
     connection.send_result(msg["id"])
 
 
@@ -891,7 +858,7 @@ def websocket_save_palette(
         speed=msg.get("speed", existing.speed if existing is not None else DEFAULT_SPEED),
         color_temperature=color_temperature,
     )
-    manager.async_save_custom_palette(
+    manager.editor.async_save_custom_palette(
         zone.zone_id,
         new_palette,
         add_to_zone=(palette_id is None or msg["add_to_zone"]),
@@ -927,7 +894,7 @@ def websocket_delete_palette(
     ) is None:
         return
     _zone, palette_id = target
-    manager.async_delete_custom_palette(palette_id, context=connection.context(msg))
+    manager.editor.async_delete_custom_palette(palette_id, context=connection.context(msg))
     connection.send_result(msg["id"])
 
 
@@ -1040,7 +1007,7 @@ async def websocket_save_smart_scene(
     """Create or edit a custom shared 24-hour smart scene."""
     if (new_schedule := _validate_save_smart_scene(connection, manager, msg)) is None:
         return
-    await manager.async_save_custom_smart_scene(
+    await manager.editor.async_save_custom_smart_scene(
         msg["zone_id"],
         new_schedule,
         add_to_zone=("scene_key" not in msg or msg["add_to_zone"]),
@@ -1076,7 +1043,7 @@ async def websocket_delete_smart_scene(
     ) is None:
         return
     _zone, scene_key = target
-    await manager.async_delete_custom_smart_scene(scene_key, context=connection.context(msg))
+    await manager.editor.async_delete_custom_smart_scene(scene_key, context=connection.context(msg))
     connection.send_result(msg["id"])
 
 
@@ -1103,11 +1070,11 @@ class _PreviewCleanup:
     def __call__(self) -> None:
         """Restore the zone when the owning websocket disconnects."""
         self.disconnected = True
-        if not self._hass.is_stopping and self._manager.has_preview(
+        if not self._hass.is_stopping and self._manager.previews.has_preview(
             self._zone_id, owner=self._connection
         ):
             self._hass.async_create_task(
-                self._manager.async_end_preview(
+                self._manager.previews.async_end_preview(
                     self._zone_id, restore=True, owner=self._connection
                 ),
                 f"{DOMAIN} end preview {self._zone_id}",
@@ -1150,7 +1117,7 @@ async def websocket_preview_palette(
     """Preview palette colours live on a zone's lamps."""
     if (zone := zone_or_error(connection, manager, msg)) is None:
         return
-    preview = manager.async_preview_palette(
+    preview = manager.previews.async_preview_palette(
         zone.zone_id,
         _build_palette_colors(msg["colors"]),
         color_temperature=_build_color_temperature(msg.get("color_temperature")),
@@ -1170,18 +1137,17 @@ async def _async_run_preview(
     zone_id: str = msg["zone_id"]
     sub_key, cleanup = _register_preview_cleanup(manager.hass, connection, manager, zone_id)
     cleanup.in_flight += 1
+    error: HomeAssistantError | None = None
     try:
         await preview
     except HomeAssistantError as err:
-        cleanup.in_flight -= 1
-        if not cleanup.succeeded and cleanup.in_flight == 0:
+        error = err
+        if not cleanup.succeeded and cleanup.in_flight == 1:
             # a failed first preview leaves the room as it was
-            await manager.async_end_preview(zone_id, restore=True, owner=connection)
-            if connection.subscriptions.get(sub_key) is cleanup:
-                connection.subscriptions.pop(sub_key, None)
-        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
-        return
-    except BaseException:
+            await manager.previews.async_end_preview(zone_id, restore=True, owner=connection)
+    else:
+        cleanup.succeeded = True
+    finally:
         cleanup.in_flight -= 1
         if (
             not cleanup.succeeded
@@ -1189,13 +1155,13 @@ async def _async_run_preview(
             and connection.subscriptions.get(sub_key) is cleanup
         ):
             connection.subscriptions.pop(sub_key, None)
-        raise
-    cleanup.in_flight -= 1
-    cleanup.succeeded = True
+    if error is not None:
+        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(error))
+        return
     if (
         cleanup.disconnected or connection.subscriptions.get(sub_key) is not cleanup
-    ) and manager.has_preview(zone_id, owner=connection):
-        await manager.async_end_preview(zone_id, restore=True, owner=connection)
+    ) and manager.previews.has_preview(zone_id, owner=connection):
+        await manager.previews.async_end_preview(zone_id, restore=True, owner=connection)
     connection.send_result(msg["id"])
 
 
@@ -1235,7 +1201,7 @@ async def websocket_preview_effect(
         name="Preview",
         source=PaletteSource.CUSTOM,
     )
-    preview = manager.async_preview_effect(
+    preview = manager.previews.async_preview_effect(
         zone.zone_id, effect, owner=connection, context=connection.context(msg)
     )
     await _async_run_preview(connection, msg, manager, preview)
@@ -1262,7 +1228,7 @@ async def websocket_end_preview(
         return
     zone_id = zone.zone_id
     connection.subscriptions.pop((DOMAIN, "preview", zone_id), None)
-    await manager.async_end_preview(
+    await manager.previews.async_end_preview(
         zone_id,
         restore=msg["restore"],
         owner=connection,
@@ -1315,7 +1281,7 @@ def websocket_save_captured_scene(
     if saved is None:
         connection.send_error(msg["id"], ERR_TOO_MANY, "Scene limit reached. Delete one first.")
         return
-    manager.async_save_captured_scene(
+    manager.editor.async_save_captured_scene(
         zone_id, saved, is_new=(existing is None), replaced=should_replace
     )
     connection.send_result(msg["id"], {"key": saved.key})
@@ -1349,14 +1315,13 @@ async def websocket_delete_captured_scene(
     ) is None:
         return
     zone, scene_key = target
-    try:
-        await manager.async_delete_captured_scene(
+    await async_send_or_ha_error(
+        connection,
+        msg,
+        manager.editor.async_delete_captured_scene(
             zone.zone_id, scene_key, context=connection.context(msg)
-        )
-    except KeyError:
-        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Scene not found")
-        return
-    connection.send_result(msg["id"])
+        ),
+    )
 
 
 def _build_palette_colors(

@@ -449,7 +449,9 @@ class SmartSceneRunner:
         # Arm per-lamp drift suppression synchronously before any await or lock so immediate
         # hardware power-on reports cannot trip manual-change clearing.
         for target_zone_id in self._recovery_zones(zone_id, smart_key, lamp.entity_id):
-            self._manager.suppress_lamp(target_zone_id, lamp.entity_id, CATCHUP_SUPPRESS_SECONDS)
+            self._manager.tracker.suppress_lamp(
+                target_zone_id, lamp.entity_id, CATCHUP_SUPPRESS_SECONDS
+            )
         key = (zone_id, lamp.ieee)
         now = dt_util.utcnow()
         last = self._recovery_debounce.get(key)
@@ -503,7 +505,7 @@ class SmartSceneRunner:
         if not self._is_recovery_active(zone_id, smart_key, epoch, recovery_gen):
             return
         for target_zone_id in self._recovery_zones(zone_id, smart_key, entity_id):
-            self._manager.suppress_lamp(target_zone_id, entity_id, CATCHUP_SUPPRESS_SECONDS)
+            self._manager.tracker.suppress_lamp(target_zone_id, entity_id, CATCHUP_SUPPRESS_SECONDS)
         succeeded = await self._async_attempt_catchup(
             zone_id,
             smart_key,
@@ -521,7 +523,7 @@ class SmartSceneRunner:
             ieee,
         )
         for target_zone_id in self._recovery_zones(zone_id, smart_key, entity_id):
-            self._manager.clear_lamp_expectation(target_zone_id, entity_id)
+            self._manager.tracker.clear_lamp_expectation(target_zone_id, entity_id)
 
     async def _async_attempt_catchup(
         self,
@@ -566,7 +568,7 @@ class SmartSceneRunner:
             if lamp is None:
                 return True
             for target_zone_id in self._recovery_zones(zone_id, smart_key, lamp.entity_id):
-                self._manager.suppress_lamp(
+                self._manager.tracker.suppress_lamp(
                     target_zone_id, lamp.entity_id, CATCHUP_SUPPRESS_SECONDS
                 )
             try:
@@ -710,7 +712,7 @@ class SmartSceneRunner:
                 # a lamp that is off stays off; the next boundary is armed below
                 state = self._hass.states.get(lamp.entity_id) if lamp else None
                 if lamp and (state is None or state.state not in (STATE_OFF, STATE_UNAVAILABLE)):
-                    await manager.async_apply_lamp_smart_slot_locked(
+                    await manager.lamp_controller.async_apply_smart_slot_locked(
                         zone,
                         smart_key,
                         slot.current_slot.scene_key,
@@ -890,7 +892,7 @@ class SmartSceneRunner:
             all_lamps = self._manager.zone_lamps(zone)
         except HomeAssistantError:
             return None, None
-        expected_on = self._manager.zone_expected_on(zone.zone_id)
+        expected_on = self._manager.tracker.expected_on(zone.zone_id)
         send = [
             lamp
             for lamp in all_lamps

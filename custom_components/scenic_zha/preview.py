@@ -115,7 +115,7 @@ class PreviewRunner:
         for other in manager.zones_sharing_lamps(zone):
             manager.async_clear_zone(other.zone_id, context)
         manager.fade_poller.stop_lamps(lamp.ieee for lamp in lamps)
-        manager.clear_lamp_scenes(lamp.ieee for lamp in lamps)
+        manager.lamp_controller.clear(lamp.ieee for lamp in lamps)
         return zone, lamps, first_preview
 
     async def async_preview_palette(

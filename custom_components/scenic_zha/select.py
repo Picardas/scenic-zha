@@ -173,7 +173,7 @@ class ZoneSceneSelect(SelectEntity):
             attributes[ATTR_LIGHT_ENTITY_ID] = light_entity_id
         if lamp_entity_ids := self._manager.zone_lamp_entity_ids(self._zone):
             attributes[ATTR_LAMP_ENTITY_IDS] = lamp_entity_ids
-        if lamp_scenes := self._manager.lamp_active_scene_keys(self._zone):
+        if lamp_scenes := self._manager.lamp_controller.lamp_active_scene_keys(self._zone):
             attributes[ATTR_LAMP_SCENES] = lamp_scenes
         if record.active_key is not None:
             attributes[ATTR_SCENE_KEY] = record.active_key
@@ -227,7 +227,9 @@ class ZoneSceneSelect(SelectEntity):
             "context": self._context,
         }
         if lights := kwargs.get(ATTR_LIGHTS):
-            await self._manager.async_activate_lamps(self._zone.zone_id, lights, key, **params)
+            await self._manager.lamp_controller.async_activate_lamps(
+                self._zone.zone_id, lights, key, **params
+            )
             return
         await self._manager.async_activate(self._zone.zone_id, key, **params)
 

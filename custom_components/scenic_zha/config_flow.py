@@ -190,7 +190,7 @@ class ScenicZhaOptionsFlow(OptionsFlow):
         if (manager := self._loaded_manager()) is None:
             return self.async_abort(reason="not_loaded")
         menu = ["default_scenes", "matched_lights", "light_correction", "home_assistant"]
-        if manager.dashboard_added and await async_dashboard_path(self.hass) is None:
+        if manager.dashboard_state.added and await async_dashboard_path(self.hass) is None:
             menu.append("add_dashboard")
         return self.async_show_menu(step_id="init", menu_options=menu)
 
@@ -218,7 +218,7 @@ class ScenicZhaOptionsFlow(OptionsFlow):
         if user_input is not None:
             selected = [key for key in user_input[CONF_SCENES] if key in override_keys]
             if selected:
-                await manager.async_reset_builtin_scenes(selected)
+                await manager.editor.async_reset_builtin_scenes(selected)
             return await self.async_step_default_scenes()
         options = [
             SelectOptionDict(value=key, label=manager.scene_label(None, key) or key)
@@ -293,7 +293,7 @@ class ScenicZhaOptionsFlow(OptionsFlow):
         if (manager := self._loaded_manager()) is None:
             return self.async_abort(reason="not_loaded")
         assert self._zone_id is not None
-        await manager.async_reset_zone_scenes(self._zone_id)
+        await manager.editor.async_reset_zone_scenes(self._zone_id)
         return await self.async_step_default_scenes()
 
     async def async_step_reset_default_scenes(
@@ -494,7 +494,7 @@ class ScenicZhaOptionsFlow(OptionsFlow):
                 if images_path is not None and images_path == self.config_entry.options.get(
                     CONF_SCENE_IMAGES_PATH
                 ):
-                    manager.schedule_scene_images_refresh(force=True)
+                    manager.dashboard_state.schedule_scene_images_refresh(force=True)
                 return self.async_create_entry(title="", data=new_options)
         schema = probatio.Schema(
             {
@@ -543,5 +543,5 @@ class ScenicZhaOptionsFlow(OptionsFlow):
         """Let the next page load add the Lights dashboard."""
         if (manager := self._loaded_manager()) is None:
             return self.async_abort(reason="not_loaded")
-        manager.reset_dashboard_added()
+        manager.dashboard_state.claim(release=True)
         return self.async_create_entry(title="", data=dict(self.config_entry.options))
