@@ -17,7 +17,7 @@ from custom_components.scenic_zha.models import (
     TimeSlotKind,
 )
 
-from .common import GROUP, ZONE_TWO_ID, FakeTransport, palette, setup_two_zones
+from .common import GROUP, ZONE_TWO_ID, FakeTransport, palette, set_palettes, setup_two_zones
 
 CATALOG_ENTITY = "sensor.scenic_zha_scenes"
 LIBRARY_ENTITY = "sensor.scenic_zha_library"
@@ -58,8 +58,8 @@ async def test_catalog_and_library_sensors_update_live(
         ):
             _assert_diagnostic_enum_sensor(hass, entity_registry, entity_id, unique_id)
 
-        await manager.async_set_zone_scenes(zone_one_id, ["relax", "read"])
-        await manager.async_set_zone_scenes(ZONE_TWO_ID, ["relax", "energize"])
+        await manager.editor.async_set_zone_scenes(zone_one_id, ["relax", "read"])
+        await manager.editor.async_set_zone_scenes(ZONE_TWO_ID, ["relax", "energize"])
         await hass.async_block_till_done()
 
         cat_options = hass.states.get(CATALOG_ENTITY).attributes["options"]
@@ -89,9 +89,9 @@ async def test_catalog_and_library_sensors_update_live(
             transition=60,
             name="My 24hr",
         )
-        await manager.async_save_custom_smart_scene(None, schedule)
-        manager.async_update_palettes([palette("custom:solo", name="Unassigned Glow")])
-        manager.async_save_captured_scene(
+        await manager.editor.async_save_custom_smart_scene(None, schedule)
+        set_palettes(manager, [palette("custom:solo", name="Unassigned Glow")])
+        manager.editor.async_save_captured_scene(
             zone_one_id,
             CapturedScene(key="captured:01JCAP", name="Movie night", scene_id=32, lamps={}),
             is_new=True,
@@ -108,7 +108,7 @@ async def test_catalog_and_library_sensors_update_live(
         assert all("Zone" not in option for option in (*cat_options, *lib_options))
 
         # Assigning custom scenes to a zone adds them to catalog; renaming updates both live.
-        await manager.async_set_zone_scenes(
+        await manager.editor.async_set_zone_scenes(
             zone_one_id, ["relax", "read", "smart:01JCAT", "custom:solo"]
         )
         await hass.async_block_till_done()
@@ -116,7 +116,7 @@ async def test_catalog_and_library_sensors_update_live(
         assert "My 24hr" in cat_options
         assert "Unassigned Glow" in cat_options
 
-        await manager.async_save_custom_smart_scene(
+        await manager.editor.async_save_custom_smart_scene(
             None,
             SmartSceneSchedule(
                 key="smart:01JCAT",
@@ -132,8 +132,8 @@ async def test_catalog_and_library_sensors_update_live(
             assert "Renamed 24hr" in options
 
         # Removing from all zones drops custom scenes from catalog; deleting saved drops both.
-        await manager.async_set_zone_scenes(zone_one_id, ["relax", "read"])
-        await manager.async_delete_captured_scene(zone_one_id, "captured:01JCAP")
+        await manager.editor.async_set_zone_scenes(zone_one_id, ["relax", "read"])
+        await manager.editor.async_delete_captured_scene(zone_one_id, "captured:01JCAP")
         await hass.async_block_till_done()
 
         cat_options = hass.states.get(CATALOG_ENTITY).attributes["options"]

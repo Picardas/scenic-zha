@@ -8,7 +8,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN, LEGACY_DOMAIN
+from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN
 from custom_components.scenic_zha.zigbee import async_listen_scene_losses
 
 from .common import GROUP, INTEGRATION, SELECT, lamp
@@ -19,14 +19,6 @@ async def test_setup_retries_without_zha(hass: HomeAssistant, entry: MockConfigE
     with patch(f"{INTEGRATION}.async_zha_ready", return_value=False):
         await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.SETUP_RETRY
-
-
-async def test_setup_fails_when_zha_scenes_present(
-    hass: HomeAssistant, entry: MockConfigEntry
-) -> None:
-    MockConfigEntry(domain=LEGACY_DOMAIN).add_to_hass(hass)
-    await hass.config_entries.async_setup(entry.entry_id)
-    assert entry.state is ConfigEntryState.SETUP_ERROR
 
 
 async def test_scene_loss_signals(hass: HomeAssistant) -> None:

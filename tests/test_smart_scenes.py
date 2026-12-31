@@ -29,7 +29,8 @@ from custom_components.scenic_zha.const import (
     SIGNAL_ZONE_ACTIVATED,
 )
 from custom_components.scenic_zha.engine import TransportError
-from custom_components.scenic_zha.manager import STORE_KEY_ZONES, OfferedScene, ScenicZhaManager
+from custom_components.scenic_zha.library import OfferedScene
+from custom_components.scenic_zha.manager import STORE_KEY_ZONES, ScenicZhaManager
 from custom_components.scenic_zha.models import (
     CapturedScene,
     SceneKind,
@@ -183,10 +184,10 @@ async def test_slot_change_skips_only_lamps_switched_off_by_hand(
         hass.states.async_set(lamp(n).entity_id, STATE_ON)
     hass.states.async_set(lamp(1).entity_id, STATE_OFF)
     transport.clear()
-    expected_on = manager.zone_expected_on(ZONE_ID)
+    expected_on = manager.tracker.expected_on(ZONE_ID)
     if left_off_by_slot:
         expected_on = expected_on - {lamp(1).entity_id}
-    with patch.object(manager, "zone_expected_on", return_value=expected_on):
+    with patch.object(manager.tracker, "expected_on", return_value=expected_on):
         freezer.move_to(datetime(2026, 4, 15, 9, 59, 0, tzinfo=UTC))
         async_fire_time_changed(hass, datetime(2026, 4, 15, 9, 59, 0, tzinfo=UTC))
         await hass.async_block_till_done()
@@ -405,7 +406,9 @@ async def test_lamp_tick_that_fires_early_arms_the_next_boundary(
     ieee = lamp(1).ieee
     boundary = datetime(2026, 4, 15, 9, 59, tzinfo=UTC)
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
-    await manager.async_start_lamp_scene(ZONE_ID, lamp(1).entity_id, "natural_light")
+    await manager.lamp_controller.async_start_lamp_scene(
+        ZONE_ID, lamp(1).entity_id, "natural_light"
+    )
     # the lamp's timer fires a moment before its boundary and moves it on
     freezer.move_to(boundary - timedelta(milliseconds=5))
     await manager._smart_scenes._async_handle_lamp_tick(ZONE_ID, "natural_light", ieee, boundary)
@@ -429,7 +432,9 @@ async def test_stale_lamp_tick_does_not_overwrite_restarted_timer(
     ieee = lamp(1).ieee
     boundary = datetime(2026, 4, 15, 9, 59, tzinfo=UTC)
     freezer.move_to(datetime(2026, 4, 15, 9, 50, tzinfo=UTC))
-    await manager.async_start_lamp_scene(ZONE_ID, lamp(1).entity_id, "natural_light")
+    await manager.lamp_controller.async_start_lamp_scene(
+        ZONE_ID, lamp(1).entity_id, "natural_light"
+    )
     stale_gen = runner._lamp_generations[ieee]
     transport.clear()
 

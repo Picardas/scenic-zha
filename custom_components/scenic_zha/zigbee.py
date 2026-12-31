@@ -200,7 +200,7 @@ class ZhaSceneTransport:
         with _translate_errors():
             success, _ = await cluster.read_attributes([attr_id], allow_cache=False, retries=0)
         value = success.get(attr_id)
-        if isinstance(value, bool) or not isinstance(value, int):
+        if not isinstance(value, int):
             return None
         return max(0, min(MAX_LEVEL, int(value)))
 
@@ -319,24 +319,22 @@ class ZhaSceneTransport:
         :param lamps: Lamps about to receive raw ZCL scene or effect frames.
         :param transition: Expected fade duration in seconds, or None for the default fade.
         """
-        fade_s = SCENE_TRANSITION / 10 if transition is None else transition
-        if fade_s < 0 or fade_s >= _MAX_GUARDED_TRANSITION:
+        fade_s = _guarded_fade(transition)
+        if fade_s is None:
             yield
             return
         guarded: list[Light] = []
         for lamp in lamps:
             light = _resolve_light(self._hass, lamp.entity_id)
-            if light is not None and hasattr(light, "async_transition_set_flag"):
+            if light is not None:
                 _cancel_transition_listener(light)
-                if hasattr(light, "_transition_brightness_buffer"):
-                    light._transition_brightness_buffer = None  # noqa: SLF001
                 light.async_transition_set_flag()
                 guarded.append(light)
         try:
             yield
         finally:
             for light in guarded:
-                if light.is_transitioning and getattr(light, "_transition_listener", None) is None:
+                if light.is_transitioning and light._transition_listener is None:  # noqa: SLF001
                     _finish_transition(light)
 
     def settle_transition(self, lamp: Lamp, *, transition: float | None = None) -> None:
@@ -350,8 +348,8 @@ class ZhaSceneTransport:
         :param lamp: Lamp that just finished a `light.turn_on` call.
         :param transition: Expected fade duration in seconds, or None for the default fade.
         """
-        fade_s = SCENE_TRANSITION / 10 if transition is None else transition
-        if fade_s < 0 or fade_s >= _MAX_GUARDED_TRANSITION:
+        fade_s = _guarded_fade(transition)
+        if fade_s is None:
             return
         light = _resolve_light(self._hass, lamp.entity_id)
         if light is not None and light.is_transitioning:
@@ -392,10 +390,8 @@ class ZhaSceneTransport:
         on_off.update_attribute(OnOff.AttributeDefs.on_off.id, level is not None)
         if color_updated and light is not None:
             light.maybe_emit_state_changed_event()
-        if light is not None:
-            fade_s = SCENE_TRANSITION / 10 if transition is None else transition
-            if 0 <= fade_s < _MAX_GUARDED_TRANSITION:
-                _arm_transition(light, fade_s + _ASSUME_TRANSITION_BUFFER)
+        if light is not None and (fade_s := _guarded_fade(transition)) is not None:
+            _arm_transition(light, fade_s + _ASSUME_TRANSITION_BUFFER)
 
 
 def _resolve_light(hass: HomeAssistant, entity_id: str) -> Light | None:
@@ -409,35 +405,27 @@ def _resolve_light(hass: HomeAssistant, entity_id: str) -> Light | None:
     return raw_light if isinstance(raw_light, Light) else None
 
 
+def _guarded_fade(transition: float | None) -> float | None:
+    """Return a fade duration in `[0, _MAX_GUARDED_TRANSITION)` seconds, or None."""
+    fade_s = SCENE_TRANSITION / 10 if transition is None else transition
+    return fade_s if 0 <= fade_s < _MAX_GUARDED_TRANSITION else None
+
+
 def _cancel_transition_listener(light: Light) -> None:
     """Cancel any pending transition timer on `light` and drop it from ZHA's handle list."""
-    old_handle = getattr(light, "_transition_listener", None)
-    if hasattr(light, "_async_unsub_transition_listener"):
-        light._async_unsub_transition_listener()  # noqa: SLF001
-    elif old_handle is not None and hasattr(old_handle, "cancel"):
-        old_handle.cancel()
-        if hasattr(light, "_transition_listener"):
-            light._transition_listener = None  # noqa: SLF001
-    if old_handle is not None and isinstance(
-        tracked := getattr(light, "_tracked_handles", None), list
-    ):
+    old_handle = light._transition_listener  # noqa: SLF001
+    light._async_unsub_transition_listener()  # noqa: SLF001
+    if old_handle is not None:
         with suppress(ValueError):
-            tracked.remove(old_handle)
+            light._tracked_handles.remove(old_handle)  # noqa: SLF001
 
 
 def _clear_transition(light: Light) -> None:
     """Clear an in-progress transition on `light` without flushing a stale brightness buffer."""
-    if hasattr(light, "_transition_brightness_buffer"):
-        light._transition_brightness_buffer = None  # noqa: SLF001
-    if hasattr(light, "transition_off"):
-        light.transition_off()  # type: ignore[no-untyped-call]
-    if hasattr(light, "_transitioning_individual") and hasattr(
-        light, "_async_unsub_transition_listener"
-    ):
-        light._transitioning_individual = False  # noqa: SLF001
-        _cancel_transition_listener(light)
-    elif hasattr(light, "async_transition_complete"):
-        light.async_transition_complete()
+    light._transition_brightness_buffer = None  # noqa: SLF001
+    light.transition_off()  # type: ignore[no-untyped-call]
+    light._transitioning_individual = False  # noqa: SLF001
+    _cancel_transition_listener(light)
 
 
 def _finish_transition(light: Light, handle: asyncio.TimerHandle | None = None) -> None:
@@ -447,46 +435,28 @@ def _finish_transition(light: Light, handle: asyncio.TimerHandle | None = None) 
     Honours a buffered 0 (meaning the lamp reported `on_off = False` while guarded) so a light
     that actually turned off is not left optimistically on.
     """
-    buffered = getattr(light, "_transition_brightness_buffer", None)
+    buffered = light._transition_brightness_buffer  # noqa: SLF001
     _clear_transition(light)
-    if handle is not None and isinstance(tracked := getattr(light, "_tracked_handles", None), list):
+    if handle is not None:
         with suppress(ValueError):
-            tracked.remove(handle)
+            light._tracked_handles.remove(handle)  # noqa: SLF001
     if buffered == 0:
-        if hasattr(light, "_state"):
-            light._state = False  # noqa: SLF001
-        if hasattr(light, "maybe_emit_state_changed_event"):
-            light.maybe_emit_state_changed_event()
+        light._state = False  # noqa: SLF001
+        light.maybe_emit_state_changed_event()
 
 
 def _arm_transition(light: Light, duration: float) -> None:
     """Arm a transition guard on `light` for `duration` seconds without flushing mid-fade levels."""
-    if not hasattr(light, "async_transition_set_flag"):
-        return
     _cancel_transition_listener(light)
     light.async_transition_set_flag()
-    if (
-        hasattr(light, "_transition_listener")
-        and hasattr(light, "_transitioning_individual")
-        and hasattr(light, "_async_unsub_transition_listener")
-    ):
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            _clear_transition(light)
-            return
-        handle_box: list[asyncio.TimerHandle] = []
+    handle: asyncio.TimerHandle | None = None
 
-        def _on_complete() -> None:
-            _finish_transition(light, handle_box[0] if handle_box else None)
+    def _on_complete() -> None:
+        _finish_transition(light, handle)
 
-        handle = loop.call_later(duration, _on_complete)
-        handle_box.append(handle)
-        light._transition_listener = handle  # noqa: SLF001
-        if isinstance(tracked := getattr(light, "_tracked_handles", None), list):
-            tracked.append(handle)
-    elif hasattr(light, "async_transition_start_timer"):
-        light.async_transition_start_timer(duration)
+    handle = asyncio.get_running_loop().call_later(duration, _on_complete)
+    light._transition_listener = handle  # noqa: SLF001
+    light._tracked_handles.append(handle)  # noqa: SLF001
 
 
 def _assume_light_color(
@@ -547,23 +517,9 @@ def device_last_seen(hass: HomeAssistant, ieee: str) -> float | None:
     except HomeAssistantError, ValueError:
         return None
     last_seen = getattr(device, "last_seen", None)
-    if isinstance(last_seen, bool) or not isinstance(last_seen, int | float):
+    if not isinstance(last_seen, int | float):
         return None
     return float(last_seen)
-
-
-@callback
-def _async_group_lights(hass: HomeAssistant) -> dict[str, int]:
-    """Return the ZHA group light entity ids with their Zigbee group id."""
-    return {
-        # a plain int: zigpy's group id type prints as hex, which would leak into storage keys
-        ref.ha_entity_id: int(ref.entity_data.group_proxy.group.group_id)
-        for refs in _gateway_proxy(hass).ha_entity_refs.values()
-        for ref in refs
-        if ref.entity_data.group_proxy is not None
-        and ref.entity_data.is_group_entity
-        and isinstance(ref.entity_data.entity, BaseLight)
-    }
 
 
 @callback
@@ -785,12 +741,22 @@ def async_find_rooms(
     single_ieees = all_lights - grouped
 
     zones: list[ZoneConfig] = []
-    for entity_id, group_id in _async_group_lights(hass).items():
-        if group_id in with_entity and (entry := registry.async_get(entity_id)):
-            zones.append(ZoneConfig(group_id=group_id, entity_id=entry.id))
-    for entity_id, ieee in async_device_lights(hass).items():
-        if ieee in single_ieees and (entry := registry.async_get(entity_id)):
-            zones.append(ZoneConfig(group_id=None, entity_id=entry.id, ieee=ieee))
+    for refs in proxy.ha_entity_refs.values():
+        for ref in refs:
+            entity_data = ref.entity_data
+            if (
+                entity_data.group_proxy is not None
+                and entity_data.is_group_entity
+                and isinstance(entity_data.entity, BaseLight)
+            ):
+                # plain int: zigpy's group id type prints as hex, which would leak into storage keys
+                group_id = int(entity_data.group_proxy.group.group_id)
+                if group_id in with_entity and (entry := registry.async_get(ref.ha_entity_id)):
+                    zones.append(ZoneConfig(group_id=group_id, entity_id=entry.id))
+            elif isinstance(entity_data.entity, Light):
+                ieee = str(entity_data.device_proxy.device.ieee)
+                if ieee in single_ieees and (entry := registry.async_get(ref.ha_entity_id)):
+                    zones.append(ZoneConfig(group_id=None, entity_id=entry.id, ieee=ieee))
     known = frozenset(str(group_id) for group_id in gateway.groups) | single_ieees
     return {zone.zone_id: zone for zone in zones}, known
 

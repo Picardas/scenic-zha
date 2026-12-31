@@ -50,14 +50,6 @@ STATUS_INSUFFICIENT_SPACE: Final = 0x89
 MAX_PALETTE_COLORS: Final = 9
 MAX_LEVEL: Final = 254
 
-# style byte of the gradient colours, by Hue `gradient.mode`
-GRADIENT_STYLES: Final = {
-    "interpolated_palette": 0x00,
-    "random_pixelated": 0x02,
-    "interpolated_palette_mirrored": 0x04,
-    "segmented_palette": 0x06,
-}
-
 _FC_CLUSTER_SPECIFIC: Final = 0x01
 _FC_MANUFACTURER_SPECIFIC: Final = 0x04
 _FC_DISABLE_DEFAULT_RESPONSE: Final = 0x10
@@ -157,27 +149,22 @@ class GradientSceneContent:
 
     :param level: Level 1..254.
     :param points: Gradient colours as CIE xy.
-    :param style: Style byte from `GRADIENT_STYLES`.
     """
 
     level: int
     points: tuple[tuple[float, float], ...]
-    style: int
 
     @classmethod
     def from_gradient(
-        cls, points: Sequence[tuple[float, float]], mode: str, brightness: float
+        cls, points: Sequence[tuple[float, float]], brightness: float
     ) -> GradientSceneContent:
         """
         Build the content from a Hue gradient and a Hue style brightness percentage.
 
         :param points: Gradient colours as CIE xy.
-        :param mode: Hue `gradient.mode`.
         :param brightness: Brightness in percent (0..100); 0 is the lowest level, not off.
         """
-        return cls(
-            level=level_from_percent(brightness), points=tuple(points), style=GRADIENT_STYLES[mode]
-        )
+        return cls(level=level_from_percent(brightness), points=tuple(points))
 
 
 def level_from_percent(brightness: float) -> int:
@@ -335,7 +322,7 @@ def dynamic_palette_payload(
         raise ValueError(f"speed must be between 0 and 1, got {speed}")
     flags, fields = _hue_scene_flags_fields(brightness, transition)
     flags |= _FLAG_PALETTE
-    fields += _color_block(colors, style=0x00)
+    fields += _color_block(colors)
     if speed is not None:
         flags |= _FLAG_SPEED
         fields += bytes([min(255, round(speed * 255))])
@@ -476,7 +463,7 @@ def gradient_scene_payload(
     )
     return (
         struct.pack("<HBHBBH", group_id, scene_id, flags, 1, content.level, transition)
-        + _color_block(content.points, style=content.style)
+        + _color_block(content.points)
         # gradient params: scale (the point count as fixed point 5.3) and offset
         + bytes([len(content.points) << 3, 0x00])
     )
@@ -576,9 +563,9 @@ def _zcl_xy(xy: tuple[float, float]) -> tuple[int, int]:
     return _scale_xy(xy, 65536, _ZCL_MAX_XY)
 
 
-def _color_block(colors: Sequence[tuple[float, float]], *, style: int) -> bytes:
+def _color_block(colors: Sequence[tuple[float, float]]) -> bytes:
     """Return a size prefixed block of packed colours, as palettes and gradients send them."""
-    block = bytes([len(colors) << 4, style, 0x00, 0x00]) + b"".join(
+    block = bytes([len(colors) << 4, 0x00, 0x00, 0x00]) + b"".join(
         pack_palette_xy(*xy) for xy in colors
     )
     return bytes([len(block)]) + block

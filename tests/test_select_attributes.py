@@ -69,6 +69,7 @@ from .common import (
     ZONE_TWO_ID,
     FakeTransport,
     palette,
+    set_palettes,
     setup_two_zones,
 )
 
@@ -159,7 +160,7 @@ async def test_scene_key_stays_canonical_under_non_english_locale(
     assert state.attributes[ATTR_ACTIVE_SCENE] == "Ontspannen"
 
     # Enabling `natural_light` and `nightlight` exposes Dutch labels and English fallback aliases.
-    await loaded.runtime_data.async_set_zone_scenes(
+    await loaded.runtime_data.editor.async_set_zone_scenes(
         ZONE_ID, ["natural_light", "nightlight", "relax"]
     )
     await hass.async_block_till_done()
@@ -193,7 +194,7 @@ async def test_scene_registry_rename_and_new_scene_sync(
 
     # Adding a newly offered palette adds its scene entity to scene_entities.
     manager = loaded.runtime_data
-    manager.async_update_palettes([palette("custom:a"), palette("custom:b"), palette("custom:c")])
+    set_palettes(manager, [palette("custom:a"), palette("custom:b"), palette("custom:c")])
     zone = {**loaded.options[CONF_ZONES][0], "palettes": ["custom:a", "custom:b", "custom:c"]}
     hass.config_entries.async_update_entry(loaded, options={CONF_ZONES: [zone]})
     assert await hass.config_entries.async_reload(loaded.entry_id)
@@ -346,7 +347,7 @@ async def test_activate_scene_service_locale_aliases_and_saved_scene_scoping(
         z2,
     ):
         manager = entry.runtime_data
-        manager.async_save_captured_scene(
+        manager.editor.async_save_captured_scene(
             ZONE_TWO_ID,
             CapturedScene(
                 key="captured:01Z2",
@@ -512,7 +513,7 @@ async def test_brightness_scale_saved_scenes_and_validation(
 ) -> None:
     manager = loaded.runtime_data
     # Mixed Saved scene uses unicast per lamp so distinct levels scale proportionally.
-    manager.async_save_captured_scene(
+    manager.editor.async_save_captured_scene(
         ZONE_ID,
         CapturedScene(
             key="captured:01MIX",
@@ -541,7 +542,7 @@ async def test_brightness_scale_saved_scenes_and_validation(
     )
 
     # Uniform Saved scene still uses a single groupcast.
-    manager.async_save_captured_scene(
+    manager.editor.async_save_captured_scene(
         ZONE_ID,
         CapturedScene(
             key="captured:01UNI",
@@ -621,7 +622,7 @@ async def test_select_off_option_state_transitions_and_turn_off(
     assert hass.states.get(SELECT).attributes[ATTR_PREVIOUS_OPTION] == "Relax"
 
     # A saved scene literally named "Off" takes precedence without adding a duplicate `off`.
-    manager.async_save_captured_scene(
+    manager.editor.async_save_captured_scene(
         ZONE_ID,
         CapturedScene(
             key="captured:01OFF",
@@ -680,7 +681,9 @@ async def test_activate_scene_service_with_specific_lights(
     assert hass.states.get(SELECT).attributes["lamp_scenes"] == {main_lamp.entity_id: "relax"}
 
     # Offered 24hr smart scene -> unicast only to main_lamp, Own Scene & smart timer tracked.
-    await manager.async_set_zone_scenes(ZONE_ID, ["natural_light", "relax", "custom:a", "custom:b"])
+    await manager.editor.async_set_zone_scenes(
+        ZONE_ID, ["natural_light", "relax", "custom:a", "custom:b"]
+    )
     transport.clear()
     await _activate_scene(hass, "Natural light", **{ATTR_LIGHTS: [main_lamp.entity_id]})
     assert _targeted_ieees() == {main_lamp.ieee}
@@ -774,14 +777,14 @@ async def test_activate_scene_with_specific_lights_tolerates_partial_delivery_fa
     """A single lamp delivery failure does not abort siblings; total failure raises."""
     manager = loaded.runtime_data
     if scene_kind == "smart":
-        await manager.async_set_zone_scenes(ZONE_ID, ["natural_light", "relax"])
+        await manager.editor.async_set_zone_scenes(ZONE_ID, ["natural_light", "relax"])
         scene_name = "Natural light"
         expected_key = "natural_light"
     elif scene_kind == "palette":
         scene_name = "custom:a"
         expected_key = "custom:a"
     elif scene_kind in ("effect", "effect_mixed"):
-        await manager.async_set_zone_scenes(ZONE_ID, ["candle", "relax"])
+        await manager.editor.async_set_zone_scenes(ZONE_ID, ["candle", "relax"])
         scene_name = "candle"
         expected_key = "candle"
     else:
@@ -906,7 +909,9 @@ async def test_select_refresh_is_scoped_to_zone_lamps_signal(
                 assert writes == []
 
                 # Lamp scene change in zone two writes zone two only.
-                await manager.async_start_lamp_scene(ZONE_TWO_ID, zone2_lamps[0].entity_id, "relax")
+                await manager.lamp_controller.async_start_lamp_scene(
+                    ZONE_TWO_ID, zone2_lamps[0].entity_id, "relax"
+                )
                 await hass.async_block_till_done()
                 assert select_one not in writes
                 assert select_two in writes

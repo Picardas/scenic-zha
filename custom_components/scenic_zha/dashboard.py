@@ -61,12 +61,9 @@ from .dashboard_store import (
 from .dashboard_ws import (
     BRIGHTNESS_SCHEMA,
     EFFECT_COLOR_FIELDS,
-    ERR_INVALID as ERR_INVALID,  # noqa: PLC0414
-    ERR_NAME_TAKEN as ERR_NAME_TAKEN,  # noqa: PLC0414
-    ERR_NOT_LOADED as ERR_NOT_LOADED,  # noqa: PLC0414
-    ERR_SCENE_IN_USE as ERR_SCENE_IN_USE,  # noqa: PLC0414
-    ERR_TOO_MANY as ERR_TOO_MANY,  # noqa: PLC0414
-    ERR_UNKNOWN_SCENE as ERR_UNKNOWN_SCENE,  # noqa: PLC0414
+    ERR_INVALID,
+    ERR_TOO_MANY,
+    ERR_UNKNOWN_SCENE,
     SCENE_ID_SCHEMA,
     SCENE_IDS,
     SCENE_LAYOUT,
@@ -154,7 +151,7 @@ def websocket_config(
     manager: ScenicZhaManager,
 ) -> None:
     """Return dashboard configuration: auto-add flag, zones, lamps and scenes."""
-    manager.schedule_scene_images_refresh()
+    manager.dashboard_state.schedule_scene_images_refresh()
     connection.send_result(msg["id"], build_config(hass, manager))
 
 
@@ -172,7 +169,7 @@ def websocket_library(
     manager: ScenicZhaManager,
 ) -> None:
     """Return the selectable scene library with swatches and kind-specific metadata."""
-    manager.schedule_scene_images_refresh()
+    manager.dashboard_state.schedule_scene_images_refresh()
     zone: ZoneConfig | None = None
     if (zone_id := msg.get("zone_id")) is not None and (zone := manager.zones.get(zone_id)) is None:
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown zone")
@@ -190,8 +187,6 @@ class _SubscribeCache:
         self._epoch = 0
         self._key: tuple[int, int] | None = None
         self._manager_ref: weakref.ReferenceType[ScenicZhaManager] | None = None
-        self._last_scene_images_path: str | None = None
-        self._last_scene_images_manager: weakref.ReferenceType[ScenicZhaManager] | None = None
         self._payloads: dict[bool, dict[str, Any]] = {}
         self._unsubs: list[CALLBACK_TYPE] = [
             async_dispatcher_connect(hass, SIGNAL_DASHBOARD_UPDATED, self.invalidate),
@@ -212,8 +207,7 @@ class _SubscribeCache:
     @callback
     def get(self, manager: ScenicZhaManager, *, is_admin: bool) -> dict[str, Any]:
         """Return the cached subscribe payload for `(manager, token, epoch, is_admin)`."""
-        token = int(getattr(manager, "subscribe_cache_token", 0))
-        key = (token, self._epoch)
+        key = (manager.subscribe_cache_token, self._epoch)
         if key != self._key or self._manager_ref is None or self._manager_ref() is not manager:
             self._payloads.clear()
             self._key = key
@@ -228,27 +222,6 @@ class _SubscribeCache:
         self._count += 1
 
     @callback
-    def sync_scene_images_path(self, manager: ScenicZhaManager) -> None:
-        """Record the initial `scene_images_path` once when the first subscriber attaches."""
-        if self._last_scene_images_manager is None:
-            self._last_scene_images_manager = weakref.ref(manager)
-            self._last_scene_images_path = manager.scene_images_path
-
-    @callback
-    def maybe_refresh_scene_images(self, manager: ScenicZhaManager) -> None:
-        """Schedule a scene-images scan only when the manager or configured path changed."""
-        images_path = manager.scene_images_path
-        same_manager = (
-            self._last_scene_images_manager is not None
-            and self._last_scene_images_manager() is manager
-        )
-        if same_manager and images_path == self._last_scene_images_path:
-            return
-        self._last_scene_images_manager = weakref.ref(manager)
-        self._last_scene_images_path = images_path
-        manager.schedule_scene_images_refresh()
-
-    @callback
     def release(self) -> None:
         """Unregister one subscriber and clean up listeners when none remain."""
         self._count -= 1
@@ -258,8 +231,6 @@ class _SubscribeCache:
             self._unsubs.pop()()
         self._payloads.clear()
         self._manager_ref = None
-        self._last_scene_images_manager = None
-        self._last_scene_images_path = None
         self._hass.data.pop(DATA_SUBSCRIBE_CACHE, None)
 
 
@@ -289,7 +260,6 @@ class _DashboardSubscription:
         self._connection = connection
         self._msg_id = msg_id
         self._cache: _SubscribeCache | None = _acquire_subscribe_cache(hass)
-        self._cache.sync_scene_images_path(manager)
         self._last: dict[str, Any] | None = None
         self._bound_zones: tuple[str, ...] = ()
         self._slot_unsubs: list[CALLBACK_TYPE] = []
@@ -405,11 +375,9 @@ class _DashboardSubscription:
 
     @callback
     def _handle_entry_changed(self, _change: ConfigEntryChange, entry: ConfigEntry) -> None:
-        """Refresh scene images when their path changed, invalidate cache, and resend."""
+        """Invalidate cache and resend when the loaded config entry changes."""
         if entry.domain == DOMAIN and entry.state is ConfigEntryState.LOADED:
             if self._cache is not None:
-                if (current := get_loaded_manager(self._hass)) is not None:
-                    self._cache.maybe_refresh_scene_images(current)
                 self._cache.invalidate()
             self._rebind_and_send()
 
@@ -559,7 +527,9 @@ def websocket_claim_dashboard(
     manager: ScenicZhaManager,
 ) -> None:
     """Claim (or release) the one-time auto-dashboard creation lock."""
-    connection.send_result(msg["id"], {"claimed": manager.claim_dashboard(release=msg["release"])})
+    connection.send_result(
+        msg["id"], {"claimed": manager.dashboard_state.claim(release=msg["release"])}
+    )
 
 
 @websocket_api.websocket_command(
@@ -586,11 +556,12 @@ def websocket_set_scenes(
     if any(scene_id not in valid_keys for scene_id in raw_scenes["order"]):
         connection.send_error(msg["id"], ERR_UNKNOWN_SCENE, "Unknown scene for this zone")
         return
-    if zone_id not in manager.dashboard_layouts and len(manager.dashboard_layouts) >= MAX_LAYOUTS:
+    layouts = manager.dashboard_state.layouts
+    if zone_id not in layouts and len(layouts) >= MAX_LAYOUTS:
         connection.send_error(msg["id"], ERR_TOO_MANY, "Too many saved layouts")
         return
     normalized = sanitize_scene_layout(raw_scenes, valid_keys)
-    manager.set_dashboard_layout(zone_id, normalized)
+    manager.dashboard_state.set_layout(zone_id, normalized)
     connection.send_result(msg["id"])
 
 
@@ -616,7 +587,7 @@ def websocket_set_room_order(
     if any(zone_id not in manager.zones for zone_id in msg["order"]):
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown zone")
         return
-    manager.set_room_order(msg["order"])
+    manager.dashboard_state.set_room_order(msg["order"])
     connection.send_result(msg["id"])
 
 
@@ -672,7 +643,7 @@ def websocket_set_automation_order(
     if not _verify_entities_exist(hass, connection, msg, msg["order"], "Unknown automation"):
         return
     baseline = current_room_automation_ids(manager)
-    manager.set_automation_order(msg["order"], baseline=baseline)
+    manager.dashboard_state.set_automation_order(msg["order"], baseline=baseline)
     connection.send_result(msg["id"])
 
 
@@ -696,14 +667,15 @@ def websocket_set_zone_accessory_order(
         return
     if not _verify_entities_exist(hass, connection, msg, msg["order"], "Unknown accessory"):
         return
+    accessory_orders = manager.dashboard_state.zone_accessory_orders
     if (
         msg["order"]
-        and zone.zone_id not in manager.zone_accessory_orders
-        and len(manager.zone_accessory_orders) >= MAX_LAYOUTS
+        and zone.zone_id not in accessory_orders
+        and len(accessory_orders) >= MAX_LAYOUTS
     ):
         connection.send_error(msg["id"], ERR_TOO_MANY, "Too many saved layouts")
         return
-    manager.set_zone_accessory_order(zone.zone_id, msg["order"])
+    manager.dashboard_state.set_zone_accessory_order(zone.zone_id, msg["order"])
     connection.send_result(msg["id"])
 
 
@@ -744,7 +716,9 @@ async def websocket_set_zone_scenes(
         for key in removed_keys
     ):
         return
-    await manager.async_set_zone_scenes(zone.zone_id, chosen, context=connection.context(msg))
+    await manager.editor.async_set_zone_scenes(
+        zone.zone_id, chosen, context=connection.context(msg)
+    )
     connection.send_result(msg["id"])
 
 
@@ -776,16 +750,12 @@ def _lamp_scene_target(
     """Look up the room and check that the caller may control it and the light."""
     if (zone := zone_or_error(connection, manager, msg)) is None:
         return None
-    user = connection.user
     if not _may_control_zone(connection, manager, zone):
         connection.send_error(
             msg["id"], websocket_api.ERR_UNAUTHORIZED, "You can't control this room"
         )
         return None
-    if not user.is_admin and not user.permissions.check_entity(msg["entity_id"], POLICY_CONTROL):
-        connection.send_error(
-            msg["id"], websocket_api.ERR_UNAUTHORIZED, "You can't control this light"
-        )
+    if not _may_control_lamp(connection, msg):
         return None
     return zone
 
@@ -812,7 +782,7 @@ async def websocket_start_lamp_scene(
     await async_send_or_ha_error(
         connection,
         msg,
-        manager.async_start_lamp_scene(
+        manager.lamp_controller.async_start_lamp_scene(
             zone.zone_id, msg["entity_id"], msg["scene_key"], context=connection.context(msg)
         ),
     )
@@ -838,7 +808,7 @@ async def websocket_set_playing(
     if (zone := _lamp_scene_target(connection, manager, msg)) is None:
         return
     try:
-        own_zone_id = manager.lamp_scene_zone_id(zone.zone_id, msg["entity_id"])
+        own_zone_id = manager.lamp_controller.lamp_scene_zone_id(zone.zone_id, msg["entity_id"])
         if own_zone_id is not None and own_zone_id != zone.zone_id:
             own_zone = manager.zones.get(own_zone_id)
             if own_zone is None or not _may_control_zone(connection, manager, own_zone):
@@ -890,7 +860,7 @@ async def websocket_set_lamp_effect(
     await async_send_or_ha_error(
         connection,
         msg,
-        manager.async_set_lamp_effect(
+        manager.lamp_controller.async_set_lamp_effect(
             zone.zone_id,
             msg["entity_id"],
             msg["base"],

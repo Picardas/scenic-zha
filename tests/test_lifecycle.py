@@ -2,7 +2,6 @@
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import json
 from typing import Literal
@@ -10,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.const import STATE_UNKNOWN
-from homeassistant.core import Context, HomeAssistant
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 import pytest
 from pytest_homeassistant.common import (
@@ -20,17 +19,17 @@ from pytest_homeassistant.common import (
 
 from custom_components.scenic_zha.builtin import HUE_EFFECTS
 from custom_components.scenic_zha.const import DOMAIN, SIGNAL_ZONE_ACTIVATED
+from custom_components.scenic_zha.dispatcher import gather_per_lamp
 from custom_components.scenic_zha.engine import TransportError
+from custom_components.scenic_zha.library import OfferedScene
 from custom_components.scenic_zha.manager import (
     SAVE_DELAY,
     STORE_KEY_ZONES,
-    OfferedScene,
     ScenicZhaManager,
 )
 from custom_components.scenic_zha.models import (
     CapturedScene,
     EffectScene,
-    PaletteColor,
     PaletteSource,
     SceneKind,
     ZoneConfig,
@@ -45,6 +44,7 @@ from .common import (
     gated_group_command,
     lamp,
     palette,
+    set_palettes,
     stored_data,
 )
 
@@ -59,7 +59,7 @@ async def test_zone_records_are_stored_without_defaults(
     )
     manager = await ScenicZhaManager.async_load(hass, entry)
     await manager.async_restore()
-    manager.async_update_palettes([palette()])
+    set_palettes(manager, [palette()])
     await manager.async_save()
     # a zone that shows nothing known stores nothing
     assert STORE_KEY_ZONES not in hass_storage[DOMAIN]["data"]
@@ -116,7 +116,7 @@ async def test_owned_start_records_the_owner_without_signal(
     hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
 ) -> None:
     manager = await ScenicZhaManager.async_load(hass, entry)
-    manager.async_update_palettes([palette()])
+    set_palettes(manager, [palette()])
     signals = capture_signal(hass, SIGNAL_ZONE_ACTIVATED.format(ZONE_ID))
     transport.answers[lamp(2).ieee] = [None]
 
@@ -124,7 +124,7 @@ async def test_owned_start_records_the_owner_without_signal(
         outcome = await manager.async_activate_locked(
             ZONE_ID,
             "custom:a",
-            owner_key="smart:evening",
+            owner_key="natural_light",
             owner_kind=SceneKind.SMART,
             emit_activated=False,
         )
@@ -135,7 +135,7 @@ async def test_owned_start_records_the_owner_without_signal(
     assert outcome.failed == {lamp(2).entity_id}
     assert set(outcome.targets) == {lamp(n).ieee for n in range(1, 5)}
     record = manager.zone_record(ZONE_ID)
-    assert record.active_key == "smart:evening"
+    assert record.active_key == "natural_light"
     assert record.active_kind is SceneKind.SMART
     assert record.smart_slot_scene == "custom:a"
     assert record.dynamic is True
@@ -158,7 +158,7 @@ async def test_failed_activation_leaves_zone_untouched(
     assert manager._tracker._in_flight == {}
     assert manager.zone_record(ZONE_ID).is_default()
 
-    manager.async_update_palettes([palette("custom:a"), palette("custom:b")])
+    set_palettes(manager, [palette("custom:a"), palette("custom:b")])
     await manager.async_activate(ZONE_ID, "custom:a")
     before_record = manager.zone_record(ZONE_ID).to_dict()
     signals = capture_signal(hass, SIGNAL_ZONE_ACTIVATED.format(ZONE_ID))
@@ -179,7 +179,7 @@ async def test_zone_scenes_are_ordered_with_unique_labels(
     zone.standard_scenes = ["read", "relax"]
     zone.palettes.extend(["rolling_hills", "rolling_hills"])
     zone.captured_scenes.append(CapturedScene("captured:1", "evening", 0x20, {}))
-    manager.async_update_palettes([palette("custom:b", name="Evening")])
+    set_palettes(manager, [palette("custom:b", name="Evening")])
     await hass.async_block_till_done()
 
     assert manager.zone_ordered_scenes(zone) == [
@@ -236,7 +236,7 @@ async def test_reload_during_a_start_leaves_no_manager_running(
             gate.set()
             await start
         new = entry.runtime_data
-        new.async_update_palettes([palette("custom:new")])
+        set_palettes(new, [palette("custom:new")])
         await new.async_save()
         freezer.tick(timedelta(seconds=SAVE_DELAY + 1))
         async_fire_time_changed(hass)
@@ -244,62 +244,21 @@ async def test_reload_during_a_start_leaves_no_manager_running(
 
     # the old manager saved, watched and armed nothing after it closed
     assert "custom:new" in json.dumps(hass_storage[DOMAIN]["data"]["palettes"])
-    assert not old.zone_expected_on(ZONE_ID)
+    assert not old.tracker.expected_on(ZONE_ID)
     assert not old._smart_scenes.is_scheduled(ZONE_ID)
     # a start that ended while the entry unloaded carries over to the new manager
     assert new.zone_record(ZONE_ID).active_key == ("natural_light" if drained else None)
     assert new._smart_scenes.is_scheduled(ZONE_ID) is drained
 
 
-async def test_cancelled_error_propagates_from_start_effect_and_preview(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-) -> None:
-    """CancelledError from per-lamp gather calls propagates instead of counting as success."""
-    manager = loaded.runtime_data
-    zone = manager.zones[ZONE_ID]
-    lamps = manager.zone_lamps(zone)
+async def test_gather_per_lamp_propagates_cancelled_error() -> None:
+    """CancelledError from per-lamp gather calls propagates instead of counting as failure."""
 
-    async def _cancel(*_args: object, **_kwargs: object) -> None:
+    async def _cancel() -> None:
         raise asyncio.CancelledError
 
-    with (
-        patch.object(manager._dispatcher, "async_turn_on", side_effect=_cancel),
-        pytest.raises(asyncio.CancelledError),
-    ):
-        await manager._dispatcher.async_start_palette(
-            zone,
-            lamps,
-            palette("custom:cancel"),
-            speed=None,
-            brightness=None,
-            transition=None,
-            dynamic=False,
-            context=Context(),
-        )
-
-    effect = EffectScene(key="candle", base="candle", name="Candle", source=PaletteSource.BUILTIN)
-    non_effect_lamp = replace(lamps[0], hue_effects=False)
-    with (
-        patch.object(manager._dispatcher, "_async_turn_on_effect_fallback", side_effect=_cancel),
-        pytest.raises(asyncio.CancelledError),
-    ):
-        await manager._dispatcher.async_start_effect(
-            zone,
-            [non_effect_lamp],
-            effect,
-            speed=None,
-            brightness=None,
-            transition=None,
-            color_preset=None,
-            context=Context(),
-        )
-
-    with (
-        patch.object(manager._dispatcher, "async_turn_on", side_effect=_cancel),
-        pytest.raises(asyncio.CancelledError),
-    ):
-        await manager.async_preview_palette(ZONE_ID, [PaletteColor(x=0.3, y=0.3, brightness=80)])
+    with pytest.raises(asyncio.CancelledError):
+        await gather_per_lamp([lamp(1)], [_cancel()], "failed %s: %s")
 
 
 async def test_activate_lamps_handles_palette_deleted_mid_send(
@@ -309,20 +268,22 @@ async def test_activate_lamps_handles_palette_deleted_mid_send(
     """Deleting a custom palette while unicast send awaits does not crash with KeyError."""
     manager = loaded.runtime_data
     custom = palette("custom:gone")
-    manager.async_update_palettes([custom])
+    set_palettes(manager, [custom])
     manager.zones[ZONE_ID].palettes = [*manager.zones[ZONE_ID].palettes, custom.palette_id]
     hass.states.async_set(lamp(1).entity_id, "on")
     real_send = manager._lamp_controller._async_send_lamps_scene
 
     async def _delete_during_send(*args: object, **kwargs: object) -> object:
         result = await real_send(*args, **kwargs)  # type: ignore[arg-type]
-        manager.async_delete_custom_palette(custom.palette_id)
+        manager.editor.async_delete_custom_palette(custom.palette_id)
         return result
 
     with patch.object(
         manager._lamp_controller, "_async_send_lamps_scene", side_effect=_delete_during_send
     ):
-        await manager.async_activate_lamps(ZONE_ID, [lamp(1).entity_id], custom.palette_id)
+        await manager.lamp_controller.async_activate_lamps(
+            ZONE_ID, [lamp(1).entity_id], custom.palette_id
+        )
     assert custom.palette_id not in manager.palettes
     assert lamp(1).ieee not in manager._lamp_scenes
 

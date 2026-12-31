@@ -22,14 +22,13 @@ from custom_components.scenic_zha.const import (
     DOMAIN,
     SIGNAL_PLAYBACK_UPDATED,
 )
-from custom_components.scenic_zha.dashboard import (
+from custom_components.scenic_zha.dashboard_store import MAX_AUTOMATION_ORDER, MAX_LAYOUTS
+from custom_components.scenic_zha.dashboard_ws import (
     ERR_INVALID,
     ERR_NOT_LOADED,
     ERR_TOO_MANY,
     ERR_UNKNOWN_SCENE,
 )
-from custom_components.scenic_zha.dashboard_store import MAX_AUTOMATION_ORDER, MAX_LAYOUTS
-from custom_components.scenic_zha.models import LampScene
 
 from .common import (
     BASIC_SLOTS,
@@ -369,13 +368,16 @@ async def test_layout_and_order_validation_errors(
     assert (
         await _ok(admin, "set_automation_order", order=[script.entity_id, auto.entity_id]) is None
     )
-    assert loaded.runtime_data.automation_order == (script.entity_id, auto.entity_id)
+    assert loaded.runtime_data.dashboard_state.automation_order == [
+        script.entity_id,
+        auto.entity_id,
+    ]
     assert await _ok(admin, "set_automation_order", order=[]) is None
-    assert loaded.runtime_data.automation_order == ()
+    assert loaded.runtime_data.dashboard_state.automation_order == []
 
     manager = loaded.runtime_data
-    manager.set_dashboard_layout("other_zone", {"order": []})
-    manager.set_zone_accessory_order("other_zone", [plug.entity_id])
+    manager.dashboard_state.set_layout("other_zone", {"order": []})
+    manager.dashboard_state.set_zone_accessory_order("other_zone", [plug.entity_id])
     with patch("custom_components.scenic_zha.dashboard.MAX_LAYOUTS", 1):
         assert (
             await _code(admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": ["relax"]})
@@ -385,8 +387,8 @@ async def test_layout_and_order_validation_errors(
             await _code(admin, "set_zone_accessory_order", zone_id=ZONE_ID, order=[plug.entity_id])
             == ERR_TOO_MANY
         )
-        manager.set_dashboard_layout("other_zone", None)
-        manager.set_dashboard_layout(ZONE_ID, {"order": ["bright"]})
+        manager.dashboard_state.set_layout("other_zone", None)
+        manager.dashboard_state.set_layout(ZONE_ID, {"order": ["bright"]})
         await _ok(admin, "set_scenes", zone_id=ZONE_ID, scenes={"order": ["relax"]})
 
 
@@ -551,7 +553,25 @@ async def test_set_playing_cross_zone_own_scene_auth_and_roundtrip(
         )
 
         # Own Scene belonging to zone 2 is denied for a user who only controls zone 1's lamp.
-        manager._lamp_scenes[lamp1.ieee] = LampScene(ZONE_TWO_ID, "custom:a")
+        real_zone_lamps = manager.zone_lamps
+        zone_two = manager.zones[ZONE_TWO_ID]
+        orig_zone_two_palettes = list(zone_two.palettes)
+        zone_two.palettes.append("custom:a")
+        try:
+            with patch.object(
+                manager,
+                "zone_lamps",
+                side_effect=lambda zone, include_unavailable=False: (
+                    [lamp1, *_zone2_lamps]
+                    if zone.zone_id == ZONE_TWO_ID
+                    else real_zone_lamps(zone, include_unavailable=include_unavailable)
+                ),
+            ):
+                await manager.lamp_controller.async_start_lamp_scene(
+                    ZONE_TWO_ID, lamp1.entity_id, "custom:a"
+                )
+        finally:
+            zone_two.palettes = orig_zone_two_palettes
         assert (
             await _code(
                 client_z1,
@@ -564,7 +584,7 @@ async def test_set_playing_cross_zone_own_scene_auth_and_roundtrip(
         )
 
         # Real start_lamp_scene + set_playing roundtrip succeeds for authorized user.
-        manager._lamp_scenes.pop(lamp1.ieee, None)
+        manager.lamp_controller.clear((lamp1.ieee,))
         assert (
             await _ok(
                 client_z1,

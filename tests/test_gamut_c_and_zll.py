@@ -27,7 +27,6 @@ from custom_components.scenic_zha.engine import (
     SCENE_GROUP,
     SceneCache,
     SceneEngine,
-    TransportError,
     assign_targets,
 )
 from custom_components.scenic_zha.manager import ScenicZhaManager
@@ -153,8 +152,8 @@ def test_assign_targets_boosts_custom_vivid_only_for_wide_gamut() -> None:
     assert targets[ikea.ieee].xy == NEBULA_BLUE
 
     # Gradient points are boosted for wide_gamut and untouched for narrow_gamut (same order)
-    narrow_pts = targets[narrow.ieee].gradient.points
-    wide_pts = targets[wide.ieee].gradient.points
+    narrow_pts = targets[narrow.ieee].gradient
+    wide_pts = targets[wide.ieee].gradient
     assert set(narrow_pts) == {AURORA_GREEN, NEBULA_BLUE, AURORA_VIOLET}
     assert wide_pts == tuple(richer_xy(point) or point for point in narrow_pts)
     assert set(wide_pts) == {AURORA_GREEN_RICH, NEBULA_BLUE_RICH, AURORA_VIOLET}
@@ -243,7 +242,7 @@ async def test_manager_preview_palette_boosts_wide_gamut_only(
     with patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[wide, narrow]):
         assert await hass.config_entries.async_setup(entry.entry_id)
         manager: ScenicZhaManager = entry.runtime_data
-        await manager.async_preview_palette(ZONE_ID, [PaletteColor(*MINT_XY, 70.0)])
+        await manager.previews.async_preview_palette(ZONE_ID, [PaletteColor(*MINT_XY, 70.0)])
 
     sent = {call.data[ATTR_ENTITY_ID]: tuple(call.data[ATTR_XY_COLOR]) for call in calls}
     assert sent == {wide.entity_id: richer_xy(MINT_XY), narrow.entity_id: MINT_XY}
@@ -275,7 +274,9 @@ async def test_zll_ct_scene_store_and_cache_upgrade(
     transport, cache, engine = make_engine(initial)
     setter = Setter(transport)
     if single_lamp:
-        await engine.async_recall_single_lamp(LIGHT_ZONE, scene.scene_id, zll_lamp, content, setter)
+        await engine.async_recall(
+            LIGHT_ZONE, scene.scene_id, [(zll_lamp, content)], setter, groupcast=False
+        )
     else:
         targets = [(zll_lamp, content)] + ([(zha_lamp, content)] if preseed_old else [])
         await engine.async_recall(ZONE, scene.scene_id, targets, setter)
@@ -304,8 +305,8 @@ async def test_zll_ct_scene_store_and_cache_upgrade(
     transport.requests.clear()
     setter.calls.clear()
     if single_lamp:
-        await engine_after.async_recall_single_lamp(
-            LIGHT_ZONE, scene.scene_id, zll_lamp, content, setter
+        await engine_after.async_recall(
+            LIGHT_ZONE, scene.scene_id, [(zll_lamp, content)], setter, groupcast=False
         )
     else:
         targets = [(zll_lamp, content)] + ([(zha_lamp, content)] if preseed_old else [])
@@ -370,23 +371,6 @@ async def test_zll_xy_off_zha30_and_white_ambiance_keep_direct_enhanced_add() ->
             add_static_scene_payload(GROUP, 16, ct_content, 4, fill_xy=True),
         ),
     ]
-
-
-async def test_single_lamp_storage_failure_fallback() -> None:
-    transport, cache, engine = make_engine()
-    target = lamp(1, zll=True)
-    setter = Setter(transport, failing=frozenset({target.ieee}))
-    content = StaticSceneContent(level=254, mireds=156)
-
-    with pytest.raises(TransportError):
-        await engine.async_recall_single_lamp(LIGHT_ZONE, 16, target, content, setter)
-
-    assert cache.stored(target.ieee, SCENE_GROUP, 16) is None
-    assert transport.requests == [
-        (target.ieee, CMD_ENHANCED_ADD_SCENE, add_empty_scene_payload(SCENE_GROUP, 16, 4))
-    ]
-    assert transport.unicasts == []
-    assert transport.commands == []
 
 
 @pytest.mark.usefixtures("zha", "group_device")
@@ -462,7 +446,7 @@ async def test_zll_lct015_energize_integration_keeps_scene_active_on_ct_report(
         )
         await hass.async_block_till_done()
         assert manager.zone_record(ZONE_ID).active_key == "energize"
-        assert manager.zone_expected_on(ZONE_ID)
+        assert manager.tracker.expected_on(ZONE_ID)
 
 
 @pytest.mark.parametrize("mixed_group", [False, True], ids=["single_hue", "mixed_group"])

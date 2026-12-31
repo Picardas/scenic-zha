@@ -24,7 +24,6 @@ from custom_components.scenic_zha.dashboard_store import (
     parse_automation_order,
     parse_zone_accessory_orders,
     sanitize_accessory_order,
-    sanitize_automation_order,
 )
 from custom_components.scenic_zha.manager import STORE_KEY_DASHBOARD
 from custom_components.scenic_zha.routine_summaries import (
@@ -70,7 +69,7 @@ async def test_unset_label_hides_all_and_ignores_legacy_storage(
     entity_registry: er.EntityRegistry,
     hass_storage: dict[str, Any],
 ) -> None:
-    """Unset label yields empty room_automations; legacy zone orders migrate into shared order."""
+    """Unset label yields empty room_automations and ignores legacy zone_automation_orders."""
     del zha, group_device
     hass_storage[DOMAIN] = stored_data(
         {
@@ -103,19 +102,19 @@ async def test_unset_label_hides_all_and_ignores_legacy_storage(
         event = ws_events(sub)[0]
         assert "automations" not in event
         assert event["room_automations"] == []
-        assert event["automation_order"] == ["script.legacy"]
+        assert event["automation_order"] == []
 
     manager = entry.runtime_data
     assert manager.automations_label is None
-    assert manager.automation_order == ("script.legacy",)
+    assert manager.dashboard_state.automation_order == []
     await manager.async_save()
     saved_dash = hass_storage[DOMAIN]["data"][STORE_KEY_DASHBOARD]
     assert saved_dash == {
         "added": False,
         "layouts": {ZONE_ID: {"order": ["relax"]}},
-        "automation_order": ["script.legacy"],
     }
     assert "automations" not in saved_dash
+    assert "automation_order" not in saved_dash
     assert "zone_automation_orders" not in saved_dash
 
 
@@ -675,23 +674,25 @@ async def test_subscribe_finds_helpers_for_blueprints_and_scripts(
 
 def test_order_sanitizers_parsers_and_sync_guards() -> None:
     """Order sanitizers, parsers, subset merge, and `_sync_entity_order_list` enforce guards."""
-    assert sanitize_automation_order(None) == []
-    assert sanitize_automation_order("bad") == []
-    assert sanitize_automation_order(
-        [
-            "light.lamp_01",
-            "automation._bad",
-            "automation.bad_",
-            "script.two__underscores",
-            "automation.BAD",
-            123,
-            "automation.alpha",
-            "script.beta",
-            "automation.alpha",
-        ]
+    assert parse_automation_order({"automation_order": None}) == []
+    assert parse_automation_order({"automation_order": "bad"}) == []
+    assert parse_automation_order(
+        {
+            "automation_order": [
+                "light.lamp_01",
+                "automation._bad",
+                "automation.bad_",
+                "script.two__underscores",
+                "automation.BAD",
+                123,
+                "automation.alpha",
+                "script.beta",
+                "automation.alpha",
+            ]
+        }
     ) == ["automation.alpha", "script.beta"]
-    capped = sanitize_automation_order(
-        [f"automation.a_{idx}" for idx in range(MAX_AUTOMATION_ORDER + 5)]
+    capped = parse_automation_order(
+        {"automation_order": [f"automation.a_{idx}" for idx in range(MAX_AUTOMATION_ORDER + 5)]}
     )
     assert (len(capped), capped[0], capped[-1]) == (
         MAX_AUTOMATION_ORDER,
@@ -702,15 +703,6 @@ def test_order_sanitizers_parsers_and_sync_guards() -> None:
     assert parse_automation_order({"automation_order": ["script.b", "light.bad", "script.b"]}) == [
         "script.b"
     ]
-    assert parse_automation_order(
-        {
-            "zone_automation_orders": {
-                ZONE_ID: ["script.beta", "light.bad", "automation.alpha"],
-                "other": ["automation.alpha", "automation.gamma"],
-                "bad": "nope",
-            }
-        }
-    ) == ["script.beta", "automation.alpha", "automation.gamma"]
     assert parse_automation_order(None) == []
     assert parse_automation_order({"automation_order": "bad"}) == []
 
@@ -810,14 +802,18 @@ async def test_order_subscribe_storage_and_registry_sync(
     def _wrap(ids: list[str]) -> Any:
         return ids if is_auto else {ZONE_ID: ids}
 
-    def _read(mgr: Any) -> tuple[str, ...]:
-        return mgr.automation_order if is_auto else mgr.zone_accessory_orders.get(ZONE_ID, ())
+    def _read(mgr: Any) -> list[str]:
+        return (
+            mgr.dashboard_state.automation_order
+            if is_auto
+            else mgr.dashboard_state.zone_accessory_orders.get(ZONE_ID, [])
+        )
 
     def _write(mgr: Any, ids: list[str]) -> None:
         if is_auto:
-            mgr.set_automation_order(ids)
+            mgr.dashboard_state.set_automation_order(ids)
         else:
-            mgr.set_zone_accessory_order(ZONE_ID, ids)
+            mgr.dashboard_state.set_zone_accessory_order(ZONE_ID, ids)
 
     await hass.async_block_till_done()
     with subscribed(hass) as sub:
@@ -827,12 +823,12 @@ async def test_order_subscribe_storage_and_registry_sync(
         )
 
         entity_registry.async_update_entity(second.entity_id, new_entity_id=renamed)
-        assert _read(loaded.runtime_data) == (first.entity_id, renamed)
+        assert _read(loaded.runtime_data) == [first.entity_id, renamed]
         assert (await ws_pushed(hass, sub))[-1][store_key] == _wrap([first.entity_id, renamed])
 
         entity_registry.async_remove(renamed)
         await hass.async_block_till_done()
-        assert _read(loaded.runtime_data) == (first.entity_id,)
+        assert _read(loaded.runtime_data) == [first.entity_id]
 
     manager = loaded.runtime_data
     _write(manager, [first.entity_id])
@@ -841,7 +837,7 @@ async def test_order_subscribe_storage_and_registry_sync(
     assert await hass.config_entries.async_reload(loaded.entry_id)
     await hass.async_block_till_done()
     manager = loaded.runtime_data
-    assert _read(manager) == (first.entity_id,)
+    assert _read(manager) == [first.entity_id]
     _write(manager, [])
     await manager.async_save()
     assert STORE_KEY_DASHBOARD not in hass_storage[DOMAIN]["data"]
@@ -1114,7 +1110,6 @@ async def test_routine_summary_edge_cases_b15(
             }
         },
         {},
-        targets=(),
         entities=entity_registry,
         manager=manager,
     )

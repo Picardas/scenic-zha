@@ -35,14 +35,7 @@ def _sanitize_entity_order(value: object, predicate: Callable[[object], bool]) -
     """Return deduplicated entity ids matching `predicate`, capped at `MAX_AUTOMATION_ORDER`."""
     if not isinstance(value, list):
         return []
-    return list(dict.fromkeys(eid for eid in value if isinstance(eid, str) and predicate(eid)))[
-        :MAX_AUTOMATION_ORDER
-    ]
-
-
-def sanitize_automation_order(value: object) -> list[str]:
-    """Return deduplicated valid routine entity ids capped at `MAX_AUTOMATION_ORDER`."""
-    return _sanitize_entity_order(value, is_routine_entity_id)
+    return list(dict.fromkeys(eid for eid in value if predicate(eid)))[:MAX_AUTOMATION_ORDER]
 
 
 def sanitize_accessory_order(value: object) -> list[str]:
@@ -51,19 +44,10 @@ def sanitize_accessory_order(value: object) -> list[str]:
 
 
 def parse_automation_order(raw: object) -> list[str]:
-    """Parse stored shared automation order, migrating legacy `zone_automation_orders`."""
+    """Parse stored shared automation order."""
     if not isinstance(raw, dict):
         return []
-    if cleaned := sanitize_automation_order(raw.get("automation_order")):
-        return cleaned
-    legacy = raw.get("zone_automation_orders")
-    if isinstance(legacy, dict):
-        flattened: list[object] = []
-        for value in legacy.values():
-            if isinstance(value, list):
-                flattened.extend(value)
-        return sanitize_automation_order(flattened)
-    return []
+    return _sanitize_entity_order(raw.get("automation_order"), is_routine_entity_id)
 
 
 def merge_automation_order(
@@ -72,7 +56,7 @@ def merge_automation_order(
     baseline: Collection[str] = (),
 ) -> list[str]:
     """Merge a reordered room slice into the shared order without demoting unseen items."""
-    cleaned = sanitize_automation_order(list(subset))
+    cleaned = _sanitize_entity_order(list(subset), is_routine_entity_id)
     if not cleaned:
         return []
     seeded = list(dict.fromkeys([*current, *baseline, *cleaned]))
@@ -128,20 +112,7 @@ def sanitize_scene_layout(
 
 def append_to_layout(layout: dict[str, list[str]], key: str) -> dict[str, list[str]]:
     """Return a layout copy with `key` appended to order."""
-    candidate: dict[str, list[str]] = {
-        "order": [*(item for item in layout["order"] if item != key), key],
-    }
-    cleaned = sanitize_scene_layout(candidate)
-    assert cleaned is not None
-    return cleaned
-
-
-def drop_from_layout(layout: dict[str, list[str]], key: str) -> dict[str, list[str]]:
-    """Return a layout copy with `key` removed from order."""
-    valid = {item for item in layout["order"] if item != key}
-    cleaned = sanitize_scene_layout(layout, valid)
-    assert cleaned is not None
-    return cleaned
+    return {"order": [*(item for item in layout["order"] if item != key), key][:MAX_SCENE_IDS]}
 
 
 def parse_dashboard_store(
@@ -212,8 +183,8 @@ def normalize_scene_images_path(value: object) -> str | None:
     return "/".join(segments)
 
 
-def _resolve_scene_images_dir(www_root: Path, rel_path: str) -> Path | None:
-    """Resolve `www_root / rel_path`, returning None when missing or outside `www_root`."""
+def _resolve_scene_images_dir(www_root: Path, rel_path: str) -> tuple[Path, Path] | None:
+    """Resolve `www_root / rel_path`, returning `(root, target)` or None when missing/outside."""
     try:
         root = www_root.resolve()
         target = (www_root / rel_path).resolve()
@@ -221,7 +192,7 @@ def _resolve_scene_images_dir(www_root: Path, rel_path: str) -> Path | None:
         return None
     if not target.is_relative_to(root) or not target.is_dir():
         return None
-    return target
+    return root, target
 
 
 def _scene_image_mtime(entry: os.DirEntry[str], root: Path) -> int | None:
@@ -246,10 +217,10 @@ def scan_scene_images(www_root: Path, rel_path: str) -> dict[str, str]:
     Prefers `.webp` > `.avif` > `.jpg` > `.jpeg` > `.png`, then exact lowercase names,
     ignores `*_original.*` and hidden files, and rejects symlinks escaping `www_root`.
     """
-    if (target := _resolve_scene_images_dir(www_root, rel_path)) is None:
+    if (resolved := _resolve_scene_images_dir(www_root, rel_path)) is None:
         return {}
+    root, target = resolved
     try:
-        root = www_root.resolve()
         best: dict[str, tuple[tuple[int, bool, str], str]] = {}
         url_dir = quote(rel_path, safe="/")
         with os.scandir(target) as entries:

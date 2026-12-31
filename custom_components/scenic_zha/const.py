@@ -6,7 +6,6 @@ from homeassistant.core import Context
 from homeassistant.util.signal_type import SignalTypeFormat
 
 DOMAIN: Final = "scenic_zha"
-LEGACY_DOMAIN: Final = "zha_scenes"
 
 CONF_ZONES: Final = "zones"
 CONF_DEFAULT_SCENES: Final = "default_scenes"

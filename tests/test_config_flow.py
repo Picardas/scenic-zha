@@ -25,7 +25,6 @@ from custom_components.scenic_zha.const import (
     CONF_SCENE_IMAGES_PATH,
     CONF_ZONES,
     DOMAIN,
-    LEGACY_DOMAIN,
 )
 from custom_components.scenic_zha.models import (
     DEFAULT_ZONE_SCENES,
@@ -55,13 +54,6 @@ async def test_user_flow_without_zha(hass: HomeAssistant) -> None:
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "zha_not_ready"
-
-
-async def test_user_flow_aborts_when_zha_scenes_present(hass: HomeAssistant) -> None:
-    MockConfigEntry(domain=LEGACY_DOMAIN).add_to_hass(hass)
-    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "zha_scenes_present"
 
 
 async def test_light_correction(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
@@ -218,7 +210,7 @@ async def test_default_scenes_config_flow_and_reset(
     assert result["step_id"] == "reset_room_ask"
     assert result["menu_options"] == ["confirm_reset_room", "default_scenes"]
     assert result["description_placeholders"] == {"room": "Zone group"}
-    with patch.object(manager, "async_reset_zone_scenes") as reset:
+    with patch.object(manager.editor, "async_reset_zone_scenes") as reset:
         result = await _flow_steps(result, hass, {"next_step_id": "confirm_reset_room"})
     reset.assert_awaited_once_with(ZONE_ID)
     assert result["step_id"] == "default_scenes"
@@ -364,8 +356,10 @@ async def test_default_scenes_reset_builtin_overrides(
     result = await _menu(hass, loaded, "default_scenes")
     assert "reset_builtin_overrides" not in result["menu_options"]
 
-    await manager.async_save_builtin_scene("relax", StandardSceneSettings(brightness=42.0))
-    await manager.async_save_builtin_scene("natural_light", SmartSceneSettings(transition=120))
+    await manager.editor.async_save_builtin_scene("relax", StandardSceneSettings(brightness=42.0))
+    await manager.editor.async_save_builtin_scene(
+        "natural_light", SmartSceneSettings(transition=120)
+    )
     assert manager.global_builtin_override_keys() == ["natural_light", "relax"]
 
     result = await _menu(hass, loaded, "default_scenes")
@@ -409,8 +403,8 @@ async def test_reset_builtin_overrides_continues_past_unreachable_effect(
 ) -> None:
     """Batch reset keeps clearing remaining overrides if refreshing an active effect fails."""
     manager = loaded.runtime_data
-    await manager.async_save_builtin_scene("candle", EffectSettings(brightness=42.0))
-    await manager.async_save_builtin_scene("relax", StandardSceneSettings(brightness=42.0))
+    await manager.editor.async_save_builtin_scene("candle", EffectSettings(brightness=42.0))
+    await manager.editor.async_save_builtin_scene("relax", StandardSceneSettings(brightness=42.0))
     await manager.async_activate(ZONE_ID, "candle")
     transport.clear()
     hass.states.async_set(lamp(1).entity_id, "on")
@@ -438,7 +432,7 @@ async def test_home_assistant_options_single_write_and_coalesced_refresh(
     real_update = hass.config_entries.async_update_entry
     with (
         patch.object(hass.config_entries, "async_update_entry", wraps=real_update) as spy_update,
-        patch.object(manager, "schedule_scene_images_refresh") as spy_schedule,
+        patch.object(manager.dashboard_state, "schedule_scene_images_refresh") as spy_schedule,
     ):
         result = await _menu(hass, loaded, "home_assistant")
         result = await _flow_steps(
@@ -459,7 +453,7 @@ async def test_home_assistant_options_single_write_and_coalesced_refresh(
     # Re-submitting the same path still triggers a forced coalesced rescan with one write.
     with (
         patch.object(hass.config_entries, "async_update_entry", wraps=real_update) as spy_update,
-        patch.object(manager, "schedule_scene_images_refresh") as spy_schedule,
+        patch.object(manager.dashboard_state, "schedule_scene_images_refresh") as spy_schedule,
     ):
         result = await _menu(hass, loaded, "home_assistant")
         result = await _flow_steps(

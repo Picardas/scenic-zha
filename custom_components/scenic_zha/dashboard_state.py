@@ -36,7 +36,6 @@ from homeassistant.helpers.event import TrackStates, async_track_state_change_fi
 from .const import DOMAIN, SIGNAL_DASHBOARD_UPDATED
 from .dashboard_store import (
     append_to_layout,
-    drop_from_layout,
     is_accessory_entity_id,
     is_routine_entity_id,
     merge_automation_order,
@@ -46,8 +45,6 @@ from .dashboard_store import (
     sanitize_accessory_order,
     scan_scene_images,
 )
-
-type SceneImageScanFn = Callable[[Path, str], dict[str, str]]
 
 SCENE_IMAGES_REFRESH_COOLDOWN: Final[float] = 5.0
 
@@ -71,7 +68,6 @@ class DashboardState:
         is_closed: Callable[[], bool],
         get_scene_images_path: Callable[[], str | None],
         get_automations_label: Callable[[], str | None],
-        on_entry_images_changed: Callable[[], None] | None = None,
     ) -> None:
         """Initialize dashboard state from the stored `dashboard` payload."""
         self._hass = hass
@@ -80,7 +76,6 @@ class DashboardState:
         self._is_closed = is_closed
         self._get_scene_images_path = get_scene_images_path
         self._get_automations_label = get_automations_label
-        self._on_entry_images_changed = on_entry_images_changed
         valid_zone_ids = set(zones)
         self.added, self.layouts, self.room_order = parse_dashboard_store(
             raw_dashboard, valid_zone_ids
@@ -96,14 +91,8 @@ class DashboardState:
         self._last_scene_images_scan_at: float | None = None
         self._inflight_scene_images_path: str | None = None
         self._scene_images_task: asyncio.Task[None] | None = None
-        self._unsub_entity_registry: CALLBACK_TYPE | None = None
-        self._unsub_device_registry: CALLBACK_TYPE | None = None
-        self._unsub_area_registry: CALLBACK_TYPE | None = None
-        self._unsub_floor_registry: CALLBACK_TYPE | None = None
-        self._unsub_automation_reloaded: CALLBACK_TYPE | None = None
-        self._unsub_script_states: CALLBACK_TYPE | None = None
+        self._unsubs: list[CALLBACK_TYPE] = []
         self._unsub_ha_started: CALLBACK_TYPE | None = None
-        self._unsub_entry_changed: CALLBACK_TYPE | None = None
 
     @callback
     def notify(self) -> None:
@@ -152,9 +141,10 @@ class DashboardState:
         """Remove `keys` from `zone_id`'s layout if present; return whether a layout existed."""
         if (layout := self.layouts.get(zone_id)) is None:
             return False
-        for key in keys:
-            layout = drop_from_layout(layout, key)
-        self.layouts[zone_id] = layout
+        drop_set = set(keys)
+        self.layouts[zone_id] = {
+            "order": [item for item in layout["order"] if item not in drop_set]
+        }
         if schedule_save:
             self._schedule_save()
         return True
@@ -212,19 +202,14 @@ class DashboardState:
             }
         return data
 
-    async def async_refresh_scene_images(
-        self,
-        *,
-        notify: bool = False,
-        scan_fn: SceneImageScanFn = scan_scene_images,
-    ) -> None:
+    async def async_refresh_scene_images(self, *, notify: bool = False) -> None:
         """Rescan the configured `www` scene images folder in the executor when changed."""
         rel = self._get_scene_images_path()
         if rel is None:
             images: dict[str, str] = {}
         else:
             www_root = Path(self._hass.config.path("www"))
-            images = await self._hass.async_add_executor_job(scan_fn, www_root, rel)
+            images = await self._hass.async_add_executor_job(scan_scene_images, www_root, rel)
             if self._is_closed() or self._get_scene_images_path() != rel:
                 return
         self._last_scene_images_path = rel
@@ -237,12 +222,7 @@ class DashboardState:
             async_dispatcher_send(self._hass, SIGNAL_DASHBOARD_UPDATED)
 
     @callback
-    def schedule_scene_images_refresh(
-        self,
-        *,
-        force: bool = False,
-        scan_fn: SceneImageScanFn = scan_scene_images,
-    ) -> None:
+    def schedule_scene_images_refresh(self, *, force: bool = False) -> None:
         """Coalesce a background refresh of the scene images folder when enabled or clearing."""
         if self._is_closed():
             return
@@ -264,9 +244,7 @@ class DashboardState:
         self._scene_images_rescan = False
         self._scene_images_rescan_force = False
         self._inflight_scene_images_path = rel
-        task = self._hass.async_create_task(
-            self.async_refresh_scene_images(notify=True, scan_fn=scan_fn)
-        )
+        task = self._hass.async_create_task(self.async_refresh_scene_images(notify=True))
         self._scene_images_task = task
 
         def _clear(done_task: asyncio.Task[None]) -> None:
@@ -277,64 +255,54 @@ class DashboardState:
                     rescan_force = self._scene_images_rescan_force
                     self._scene_images_rescan = False
                     self._scene_images_rescan_force = False
-                    self.schedule_scene_images_refresh(force=rescan_force, scan_fn=scan_fn)
+                    self.schedule_scene_images_refresh(force=rescan_force)
 
         task.add_done_callback(_clear)
 
     @callback
     def start_listeners(self) -> None:
         """Attach registry, config-entry, automation, script, and startup listeners."""
-        if self._unsub_entity_registry is None:
-            self._unsub_entity_registry = self._hass.bus.async_listen(
-                er.EVENT_ENTITY_REGISTRY_UPDATED, self._handle_entity_registry_updated
+        if not self._unsubs:
+            self._unsubs.extend(
+                (
+                    self._hass.bus.async_listen(
+                        er.EVENT_ENTITY_REGISTRY_UPDATED, self._handle_entity_registry_updated
+                    ),
+                    self._hass.bus.async_listen(
+                        dr.EVENT_DEVICE_REGISTRY_UPDATED, self._handle_device_registry_updated
+                    ),
+                    self._hass.bus.async_listen(
+                        ar.EVENT_AREA_REGISTRY_UPDATED, self._handle_layout_registry_updated
+                    ),
+                    self._hass.bus.async_listen(
+                        fr.EVENT_FLOOR_REGISTRY_UPDATED, self._handle_layout_registry_updated
+                    ),
+                    self._hass.bus.async_listen(
+                        EVENT_AUTOMATION_RELOADED, self._handle_automations_changed
+                    ),
+                    async_track_state_change_filtered(
+                        self._hass,
+                        TrackStates(all_states=False, entities=set(), domains={"script"}),
+                        self._handle_script_state_changed,
+                    ).async_remove,
+                    async_dispatcher_connect(
+                        self._hass, SIGNAL_CONFIG_ENTRY_CHANGED, self._handle_entry_changed
+                    ),
+                )
             )
-        if self._unsub_device_registry is None:
-            self._unsub_device_registry = self._hass.bus.async_listen(
-                dr.EVENT_DEVICE_REGISTRY_UPDATED, self._handle_device_registry_updated
-            )
-        if self._unsub_area_registry is None:
-            self._unsub_area_registry = self._hass.bus.async_listen(
-                ar.EVENT_AREA_REGISTRY_UPDATED, self._handle_layout_registry_updated
-            )
-        if self._unsub_floor_registry is None:
-            self._unsub_floor_registry = self._hass.bus.async_listen(
-                fr.EVENT_FLOOR_REGISTRY_UPDATED, self._handle_layout_registry_updated
-            )
-        if self._unsub_automation_reloaded is None:
-            self._unsub_automation_reloaded = self._hass.bus.async_listen(
-                EVENT_AUTOMATION_RELOADED, self._handle_automations_changed
-            )
-        if self._unsub_script_states is None:
-            self._unsub_script_states = async_track_state_change_filtered(
-                self._hass,
-                TrackStates(all_states=False, entities=set(), domains={"script"}),
-                self._handle_script_state_changed,
-            ).async_remove
         if self._hass.state is not CoreState.running and self._unsub_ha_started is None:
             self._unsub_ha_started = self._hass.bus.async_listen_once(
                 EVENT_HOMEASSISTANT_STARTED, self._handle_ha_started
-            )
-        if self._on_entry_images_changed is not None and self._unsub_entry_changed is None:
-            self._unsub_entry_changed = async_dispatcher_connect(
-                self._hass, SIGNAL_CONFIG_ENTRY_CHANGED, self._handle_entry_changed
             )
 
     @callback
     def stop_listeners(self) -> None:
         """Detach all dashboard listeners and cancel any in-flight scene-image scan."""
-        for attr in (
-            "_unsub_entity_registry",
-            "_unsub_device_registry",
-            "_unsub_area_registry",
-            "_unsub_floor_registry",
-            "_unsub_automation_reloaded",
-            "_unsub_script_states",
-            "_unsub_ha_started",
-            "_unsub_entry_changed",
-        ):
-            if (unsub := getattr(self, attr)) is not None:
-                unsub()
-                setattr(self, attr, None)
+        while self._unsubs:
+            self._unsubs.pop()()
+        if self._unsub_ha_started is not None:
+            self._unsub_ha_started()
+            self._unsub_ha_started = None
         self._scene_images_rescan = False
         self._scene_images_rescan_force = False
         self._inflight_scene_images_path = None
@@ -347,13 +315,12 @@ class DashboardState:
         """Schedule a coalesced scene-image refresh when the configured path changes."""
         if (
             self._is_closed()
-            or self._on_entry_images_changed is None
             or entry.domain != DOMAIN
             or entry.state is not ConfigEntryState.LOADED
         ):
             return
         if self._get_scene_images_path() != self._last_scene_images_path:
-            self._on_entry_images_changed()
+            self.schedule_scene_images_refresh(force=True)
 
     @callback
     def _handle_layout_registry_updated(self, _event: Event[Any]) -> None:

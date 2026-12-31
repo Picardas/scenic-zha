@@ -37,9 +37,8 @@ from .models import (
     SmartSceneSlot,
     TimeSlotKind,
     ZoneConfig,
-    resolve_effect_speed,
 )
-from .protocol import DEFAULT_MAX_MIREDS, DEFAULT_MIN_MIREDS
+from .protocol import DEFAULT_MAX_MIREDS, DEFAULT_MIN_MIREDS, MAX_LEVEL
 from .routines import (
     RoomTarget,
     collect_labelled_plugs,
@@ -47,6 +46,7 @@ from .routines import (
     collect_switches,
     display_name,
     format_entity_list_label,
+    umbrella_zones,
 )
 from .smart_scenes import ALLOWED_SMART_SLOT_KINDS
 from .zigbee import entity_area_id
@@ -56,13 +56,11 @@ if TYPE_CHECKING:
     from .manager import ScenicZhaManager
 
 MAX_RGB = 255
-_MAX_LEVEL = 254
 MIN_BRIGHTNESS_PCT = 1
 MAX_BRIGHTNESS_PCT = 100
 MIN_KELVIN = 1000
 MAX_KELVIN = 20000
 _DEFAULT_WARM_MIREDS = 370
-_MIN_UMBRELLA_LAMPS = 2
 _XY_DECIMALS = 4
 
 _SMART_ICONS: dict[str, str] = {
@@ -157,31 +155,15 @@ def safe_zone_plugs(manager: ScenicZhaManager, zone: ZoneConfig) -> list[str]:
 @callback
 def safe_zone_lamps(manager: ScenicZhaManager, zone: ZoneConfig) -> list[Lamp]:
     """Return all lamps of a zone including unavailable ones, falling back to an empty list."""
-    try:
-        return manager.zone_lamps(zone, include_unavailable=True)
-    except HomeAssistantError:
-        return []
+    return manager.tracked_lamps(zone, [])
 
 
 def _umbrella_zones(zones_info: list[_ResolvedZone]) -> dict[str, list[ZoneConfig]]:
-    """
-    Map each umbrella (Whole House) zone to the rooms inside it.
-
-    An umbrella is a group whose lamps strictly contain another room's.
-    """
-    ieees_by_zone = {info.zone.zone_id: {lamp.ieee for lamp in info.lamps} for info in zones_info}
-    umbrellas: dict[str, list[ZoneConfig]] = {}
-    for info in zones_info:
-        own = ieees_by_zone[info.zone.zone_id]
-        if info.zone.group_id is None or len(own) < _MIN_UMBRELLA_LAMPS:
-            continue
-        if inner := [
-            other.zone
-            for other in zones_info
-            if (other_ieees := ieees_by_zone[other.zone.zone_id]) and other_ieees < own
-        ]:
-            umbrellas[info.zone.zone_id] = inner
-    return umbrellas
+    """Map each umbrella (Whole House) zone to the rooms inside it."""
+    return umbrella_zones(
+        [info.zone for info in zones_info],
+        {info.zone.zone_id: {lamp.ieee for lamp in info.lamps} for info in zones_info},
+    )
 
 
 def _floor_level(
@@ -260,7 +242,7 @@ def build_config(hass: HomeAssistant, manager: ScenicZhaManager) -> dict[str, An
         for info in resolved
     ]
     return {
-        "add_dashboard": not manager.dashboard_added,
+        "add_dashboard": not manager.dashboard_state.added,
         "zones": zones_payload,
     }
 
@@ -496,7 +478,7 @@ def subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str,
     }
 
     layouts: dict[str, dict[str, list[str]]] = {}
-    for zone_id, layout in manager.dashboard_layouts.items():
+    for zone_id, layout in manager.dashboard_state.layouts.items():
         if (scenes := zone_scenes.get(zone_id)) is None:
             continue
         valid_keys = {scene["key"] for scene in scenes}
@@ -517,7 +499,9 @@ def subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str,
         if zone_slots:
             smart_slots[zone_id] = zone_slots
 
-    stored_order = [zone_id for zone_id in manager.room_order if zone_id in zone_scenes]
+    stored_order = [
+        zone_id for zone_id in manager.dashboard_state.room_order if zone_id in zone_scenes
+    ]
     room_order = list(
         dict.fromkeys(
             (
@@ -585,18 +569,13 @@ def subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str,
         "room_automations": room_automations,
         "switches": switches,
         "labelled_plugs": labelled_plugs,
-        "automation_order": list(manager.automation_order),
+        "automation_order": list(manager.dashboard_state.automation_order),
         "zone_accessory_orders": {
             zone_id: list(order)
-            for zone_id, order in manager.zone_accessory_orders.items()
+            for zone_id, order in manager.dashboard_state.zone_accessory_orders.items()
             if zone_id in zone_scenes
         },
     }
-
-
-def _format_off_label(hass: HomeAssistant, entity_ids: Sequence[str]) -> str:
-    """Format one or more turn-off target entity IDs for the switch panel."""
-    return format_entity_list_label(hass, entity_ids)
 
 
 def _switch_scene_entry(
@@ -605,7 +584,7 @@ def _switch_scene_entry(
     off_ids: tuple[str, ...],
 ) -> dict[str, Any] | None:
     """Build one button entry for a switch in `scenic_zha/subscribe`."""
-    off_label = _format_off_label(manager.hass, off_ids) if off_ids else None
+    off_label = format_entity_list_label(manager.hass, off_ids) if off_ids else None
     if scene is not None:
         entry: dict[str, Any] = {
             "zone_id": scene[0],
@@ -637,7 +616,7 @@ def _lamp_scenes_payload(manager: ScenicZhaManager) -> dict[str, dict[str, Any]]
                     "zone_id": own.zone_id,
                     "key": own.key,
                     "paused": own.paused,
-                    "can_pause": manager.lamp_can_pause(lamp, own),
+                    "can_pause": manager.lamp_controller.lamp_can_pause(lamp, own),
                 }
     return payload
 
@@ -750,7 +729,7 @@ def _saved_scene_swatch(zone: ZoneConfig, key: str) -> tuple[list[list[int]], li
         pct = (
             MAX_BRIGHTNESS_PCT
             if state.level is None
-            else clamp_brightness(state.level * MAX_BRIGHTNESS_PCT / _MAX_LEVEL)
+            else clamp_brightness(state.level * MAX_BRIGHTNESS_PCT / MAX_LEVEL)
         )
         dedupe_key = (rgb[0], rgb[1], rgb[2], pct)
         if dedupe_key not in seen:
@@ -767,17 +746,14 @@ def _non_smart_swatch(
     zone: ZoneConfig | None,
     kind: SceneKind,
     key: str,
-    *,
-    zone_settings: bool = False,
 ) -> tuple[list[list[int]], list[int]]:
     """Compute RGB swatches and brightness percentages for any non-smart scene."""
-    eff_zone = zone if zone_settings else None
     if kind is SceneKind.STANDARD and (raw_std := STANDARD_SCENES.get(key)) is not None:
-        standard, _ = manager.zone_standard_scene(eff_zone, raw_std)
+        standard, _ = manager.zone_standard_scene(zone, raw_std)
         rgb = xy_to_rgb(standard.xy) if standard.xy is not None else mireds_to_rgb(standard.mireds)
         return [rgb], [clamp_brightness(standard.brightness)]
     if kind is SceneKind.PALETTE and (raw_palette := manager.palettes.get(key)) is not None:
-        palette = manager.zone_palette(eff_zone, raw_palette)
+        palette = manager.zone_palette(zone, raw_palette)
         if palette.colors:
             return (
                 [xy_to_rgb(color.xy) for color in palette.colors],
@@ -789,7 +765,7 @@ def _non_smart_swatch(
                 [clamp_brightness(palette.color_temperature.brightness)],
             )
     if kind is SceneKind.EFFECT and (raw_effect := manager.effects.get(key)) is not None:
-        effect = manager.zone_effect(eff_zone, raw_effect)
+        effect = manager.zone_effect(zone, raw_effect)
         rgb = (
             xy_to_rgb(effect.xy)
             if effect.xy is not None
@@ -805,8 +781,6 @@ def _smart_slot_swatch(
     manager: ScenicZhaManager,
     zone: ZoneConfig | None,
     slot_key: str | None,
-    *,
-    zone_settings: bool = False,
 ) -> tuple[list[list[int]], list[int]]:
     """Compute RGB swatches and brightness percentages for a smart scene's active slot."""
     if slot_key is None:
@@ -814,7 +788,7 @@ def _smart_slot_swatch(
     slot_kind = manager.resolve_scene_kind(zone, slot_key)
     if slot_kind not in ALLOWED_SMART_SLOT_KINDS:
         return _default_swatch()
-    return _non_smart_swatch(manager, zone, slot_kind, slot_key, zone_settings=zone_settings)
+    return _non_smart_swatch(manager, zone, slot_kind, slot_key)
 
 
 def _serialize_smart_slot(slot: SmartSceneSlot) -> dict[str, Any]:
@@ -851,15 +825,13 @@ def _add_palette_metadata(payload: dict[str, Any], palette: Palette) -> None:
         payload["categories"] = list(palette.categories)
 
 
-def _add_effect_metadata(
-    payload: dict[str, Any], zone: ZoneConfig | None, effect: EffectScene
-) -> None:
+def _add_effect_metadata(payload: dict[str, Any], effect: EffectScene) -> None:
     """Attach effect icon, speed range, preset and colour metadata to a scene payload."""
     base_effect = HUE_EFFECTS[effect.base]
     payload["icon"] = _scene_icon(SceneKind.EFFECT, effect.key, effect.base)
     payload["source"] = effect.source.value
     payload["base"] = effect.base
-    payload["speed"] = resolve_effect_speed(zone, effect, base_effect)
+    payload["speed"] = base_effect.default_speed if effect.speed is None else effect.speed
     payload["default_speed"] = base_effect.default_speed
     payload["min_speed"] = base_effect.min_speed
     payload["max_speed"] = base_effect.max_speed
@@ -880,22 +852,17 @@ def _smart_scene_entry(
     zone: ZoneConfig | None,
     payload: dict[str, Any],
     key: str,
-    *,
-    zone_settings: bool,
 ) -> None:
     """Populate smart-scene fields on a `_scene_entry` payload."""
-    eff_zone = zone if zone_settings else None
-    slot_key, slot_label = manager.smart_scene_current_slot(eff_zone, key)
-    rgb_colors, brightness = _smart_slot_swatch(
-        manager, eff_zone, slot_key, zone_settings=zone_settings
-    )
+    slot_key, slot_label = manager.smart_scene_current_slot(zone, key)
+    rgb_colors, brightness = _smart_slot_swatch(manager, zone, slot_key)
     is_custom = key in manager.custom_smart_scenes
     payload["rgb_colors"] = rgb_colors
     payload["brightness"] = brightness
     payload["slot_key"] = slot_key
     payload["slot_label"] = slot_label
     payload["source"] = "custom" if is_custom else "builtin"
-    if (schedule := manager.resolve_smart_schedule(key, eff_zone)) is not None:
+    if (schedule := manager.resolve_smart_schedule(key, zone)) is not None:
         payload["transition"] = schedule.transition
         payload["slots"] = [_serialize_smart_slot(slot) for slot in schedule.slots]
         if not is_custom and schedule.categories:
@@ -907,16 +874,14 @@ def _attach_override_flags(
     zone: ZoneConfig | None,
     key: str,
     payload: dict[str, Any],
-    *,
-    zone_settings: bool,
 ) -> None:
     """Attach customization flags and canonical `default_name` for overridden built-ins."""
-    if zone_settings and manager.zone_has_scene_override(zone, key):
+    if zone is not None and manager.zone_has_scene_override(zone, key):
         payload["customized"] = True
     if manager.has_global_scene_override(key):
         payload["global_customized"] = True
     if (
-        zone_settings
+        zone is not None
         and manager.zone_custom_name(zone, key) is not None
         and (default_label := manager.scene_label(None, key)) is not None
     ):
@@ -929,11 +894,8 @@ def _scene_entry(
     kind: SceneKind,
     key: str,
     name: str,
-    *,
-    zone_settings: bool,
 ) -> dict[str, Any]:
     """Build scene metadata shared by `scenic_zha/config`, `subscribe` and `library`."""
-    eff_zone = zone if zone_settings else None
     payload: dict[str, Any] = {
         "key": key,
         "kind": kind.value,
@@ -941,15 +903,13 @@ def _scene_entry(
         "icon": _scene_icon(kind, key),
     }
     if kind is SceneKind.SMART:
-        _smart_scene_entry(manager, zone, payload, key, zone_settings=zone_settings)
+        _smart_scene_entry(manager, zone, payload, key)
     else:
-        rgb_colors, brightness = _non_smart_swatch(
-            manager, zone, kind, key, zone_settings=zone_settings
-        )
+        rgb_colors, brightness = _non_smart_swatch(manager, zone, kind, key)
         payload["rgb_colors"] = rgb_colors
         payload["brightness"] = brightness
         if kind is SceneKind.STANDARD and (raw_std := STANDARD_SCENES.get(key)) is not None:
-            standard, _ = manager.zone_standard_scene(eff_zone, raw_std)
+            standard, _ = manager.zone_standard_scene(zone, raw_std)
             payload["source"] = "builtin"
             if standard.xy is not None:
                 payload["xy_colors"] = [[standard.xy[0], standard.xy[1]]]
@@ -960,11 +920,13 @@ def _scene_entry(
             if raw_std.categories:
                 payload["categories"] = list(raw_std.categories)
         elif kind is SceneKind.EFFECT and (raw_effect := manager.effects.get(key)) is not None:
-            _add_effect_metadata(payload, eff_zone, manager.zone_effect(eff_zone, raw_effect))
+            _add_effect_metadata(payload, manager.zone_effect(zone, raw_effect))
         elif kind is SceneKind.PALETTE and (raw_palette := manager.palettes.get(key)) is not None:
-            _add_palette_metadata(payload, manager.zone_palette(eff_zone, raw_palette))
-    _attach_override_flags(manager, zone, key, payload, zone_settings=zone_settings)
-    if (image_url := manager.scene_images.get(key.replace(":", "_").lower())) is not None:
+            _add_palette_metadata(payload, manager.zone_palette(zone, raw_palette))
+    _attach_override_flags(manager, zone, key, payload)
+    if (
+        image_url := manager.dashboard_state.scene_images.get(key.replace(":", "_").lower())
+    ) is not None:
         payload["image"] = image_url
     return payload
 
@@ -988,7 +950,7 @@ def build_library(manager: ScenicZhaManager, zone: ZoneConfig | None) -> dict[st
         if filtered:
             effect_categories.append({"key": key, "name": name, "effects": filtered})
     scenes = [
-        _scene_entry(manager, zone, kind, key, label, zone_settings=False)
+        _scene_entry(manager, None, kind, key, label)
         for kind, key, label in manager.available_scene_options()
         if not (
             ct_only
@@ -1011,7 +973,7 @@ def _scene_payload(
     entities: er.EntityRegistry,
 ) -> dict[str, Any]:
     """Build one scene entry for `scenic_zha/config` and `subscribe`."""
-    payload = _scene_entry(manager, zone, scene.kind, scene.key, scene.label, zone_settings=True)
+    payload = _scene_entry(manager, zone, scene.kind, scene.key, scene.label)
     payload["scene_entity_id"] = entities.async_get_entity_id(
         "scene", DOMAIN, f"{zone.unique_id}_{scene.key}"
     )

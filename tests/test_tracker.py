@@ -65,6 +65,7 @@ from .common import (
     capture_signal,
     lamp,
     palette,
+    set_palettes,
     stored_data,
 )
 
@@ -199,7 +200,7 @@ async def test_all_expected_lamps_off_clears_the_zone(
     assert state.state == STATE_UNKNOWN
     assert state.attributes["previous_option"] == "Relax"
     assert state.context.id == off.id
-    assert not manager.zone_expected_on(ZONE_ID)
+    assert not manager.tracker.expected_on(ZONE_ID)
 
 
 @pytest.mark.parametrize("key", ["relax", "custom:a"])
@@ -446,7 +447,7 @@ async def overlapping(
     )
     assert await hass.config_entries.async_setup(entry.entry_id)
     manager: ScenicZhaManager = entry.runtime_data
-    manager.async_update_palettes([palette("custom:a")])
+    set_palettes(manager, [palette("custom:a")])
     await hass.async_block_till_done()
     _fake_lights(hass)
     return manager
@@ -623,7 +624,8 @@ async def test_color_temp_lamp_tracks_planckian_mireds(
         assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
         return
 
-    manager.async_update_palettes(
+    set_palettes(
+        manager,
         [
             Palette(
                 palette_id="custom:red",
@@ -633,7 +635,7 @@ async def test_color_temp_lamp_tracks_planckian_mireds(
                 speed=0.5,
                 color_temperature=None,
             )
-        ]
+        ],
     )
     _report(hass, 3, mireds=250)
     await hass.async_block_till_done()

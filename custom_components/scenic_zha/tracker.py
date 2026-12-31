@@ -566,7 +566,6 @@ class ZoneStateTracker:
         self._in_flight.clear()
         self._in_flight_lamps.clear()
         self._nested_flights.clear()
-        self._maybe_stop_service_listener()
 
     @callback
     def _ensure_service_listener(self) -> None:
@@ -719,8 +718,7 @@ class ZoneStateTracker:
     def _handle_member_state(self, zone_id: str, event: Event[EventStateChangedData]) -> None:
         """End a zone's scene when its lamps are switched off or show a colour that misfits."""
         state = self._active.get(zone_id)
-        zone = self._zones.get(zone_id)
-        if state is None or zone is None:
+        if state is None or zone_id not in self._zones:
             return
         if zone_id in self._in_flight or (new_state := event.data["new_state"]) is None:
             return
@@ -924,10 +922,7 @@ class FadePoller:
     ) -> None:
         """Start polling `targets` for `zone_id` over `transition` seconds if long enough."""
         key = zone_id if session_key is None else session_key
-        if session_key is None:
-            self.stop_zone(zone_id)
-        else:
-            self._stop_session(key)
+        self._stop_session(key)
         self.stop_lamps(lamp.ieee for lamp, _ in targets)
         offsets = fade_poll_offsets(transition)
         if not offsets or not targets:
@@ -992,9 +987,6 @@ class FadePoller:
         """Cancel all active fade polls and detach the service listener."""
         for key in list(self._sessions):
             self._stop_session(key)
-        if self._unsub_service is not None:
-            self._unsub_service()
-            self._unsub_service = None
 
     @callback
     def _schedule_next(self, session: _FadeSession) -> None:
@@ -1213,8 +1205,6 @@ def _check_color_misfit(
         return False, None
     if expected.mireds is not None:
         return _mireds_misfit(expected.mireds, new_state), expected
-    if expected.xy is None:
-        return False, expected
     return _xy_misfit(expected, new_state)
 
 

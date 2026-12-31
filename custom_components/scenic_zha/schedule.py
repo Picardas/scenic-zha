@@ -32,15 +32,14 @@ class ScheduleWindow:
     The active slot and the next scheduled transition at a point in time.
 
     :param current_slot: The slot active at `now_utc`.
-    :param next_fire_utc: UTC instant when the lead-in transition to `next_slot` should start, or
-        None when no later slot resolves within the lookahead window.
-    :param next_slot: The next slot to transition to, or None when `next_fire_utc` is None.
+    :param next_fire_utc: UTC instant when the lead-in transition to `next_slot` should start.
+    :param next_slot: The next slot to transition to.
     :param transition: Effective lead-in transition duration in seconds for `next_slot`.
     """
 
     current_slot: SmartSceneSlot
-    next_fire_utc: datetime | None
-    next_slot: SmartSceneSlot | None
+    next_fire_utc: datetime
+    next_slot: SmartSceneSlot
     transition: float
 
 
@@ -72,15 +71,14 @@ def resolve_day_slots(
     next_day_first: datetime | None = None
     if any(slot.kind is not TimeSlotKind.TIME for slot in slots):
         sunrise_utc, sunset_utc = solar(day)
-        if fixed_utc:
-            first_fixed = slots[min(fixed_utc)]
-            last_fixed = slots[max(fixed_utc)]
-            prev_day_last = _resolve_local_time(
-                day - timedelta(days=1), last_fixed.hour, last_fixed.minute, tz
-            )
-            next_day_first = _resolve_local_time(
-                day + timedelta(days=1), first_fixed.hour, first_fixed.minute, tz
-            )
+        first_fixed = slots[min(fixed_utc)]
+        last_fixed = slots[max(fixed_utc)]
+        prev_day_last = _resolve_local_time(
+            day - timedelta(days=1), last_fixed.hour, last_fixed.minute, tz
+        )
+        next_day_first = _resolve_local_time(
+            day + timedelta(days=1), first_fixed.hour, first_fixed.minute, tz
+        )
 
     resolved: list[tuple[datetime, int, SmartSceneSlot]] = []
     for index, slot in enumerate(slots):
@@ -90,6 +88,8 @@ def resolve_day_slots(
         base = sunrise_utc if slot.kind is TimeSlotKind.SUNRISE else sunset_utc
         if base is None:
             continue
+        assert prev_day_last is not None
+        assert next_day_first is not None
         start_utc = _clamp_solar_start(
             base.astimezone(UTC) + timedelta(minutes=slot.offset_minutes),
             index,
@@ -114,29 +114,18 @@ def current_and_next_slot(
     """
     Return the active slot and next boundary transition for `schedule` at `now_utc`.
 
-    Builds a 3-day combined UTC timeline (`day - 1`, `day`, `day + 1` in `tz`) with cross-day
+    Builds a 4-day combined UTC timeline (`day - 1` through `day + 2` in `tz`) with cross-day
     timestamp collision deduplication (dropping the earlier zero-length slot), then applies
     Hue's lead-in transition (`lead = min(schedule.transition, prev_gap_seconds)`,
     `fire_utc = next_slot.start_utc - timedelta(seconds=lead)`). At `now_utc >= fire_utc` the
     boundary has been crossed, so the transitioned-to slot is active and the next slot follows.
-
-    :raises ValueError: No slot resolves before or at `now_utc`.
     """
     now = now_utc.astimezone(UTC)
     local_day = now.astimezone(tz).date()
-    timeline = _build_timeline(local_day, (-1, 0, 1), schedule.slots, tz, solar)
-    if not timeline:
-        raise ValueError(f"Smart scene {schedule.key!r} has no resolvable slots")
-
+    # Extending through day + 2 guarantees a future fixed slot even near midnight with a long
+    # transition and skipped polar solar slots.
+    timeline = _build_timeline(local_day, (-1, 0, 1, 2), schedule.slots, tz, solar)
     triggers = _build_triggers(timeline, schedule.transition)
-    if now < triggers[0][0]:
-        # extreme positive solar offset on day - 1 can land after now; check day - 2
-        timeline = _build_timeline(local_day, (-2, -1, 0, 1), schedule.slots, tz, solar)
-        triggers = _build_triggers(timeline, schedule.transition)
-        if not triggers or now < triggers[0][0]:
-            raise ValueError(
-                f"Smart scene {schedule.key!r} has no active slot at {now.isoformat()}"
-            )
 
     active_index = 0
     for index, (fire_utc, _, _) in enumerate(triggers):
@@ -146,19 +135,12 @@ def current_and_next_slot(
             break
 
     current_slot = triggers[active_index][2].slot
-    if active_index + 1 < len(triggers):
-        next_fire_utc, next_transition, next_resolved = triggers[active_index + 1]
-        return ScheduleWindow(
-            current_slot=current_slot,
-            next_fire_utc=next_fire_utc,
-            next_slot=next_resolved.slot,
-            transition=next_transition,
-        )
+    next_fire_utc, next_transition, next_resolved = triggers[active_index + 1]
     return ScheduleWindow(
         current_slot=current_slot,
-        next_fire_utc=None,
-        next_slot=None,
-        transition=0.0,
+        next_fire_utc=next_fire_utc,
+        next_slot=next_resolved.slot,
+        transition=next_transition,
     )
 
 
@@ -209,19 +191,17 @@ def _clamp_solar_start(
     start_utc: datetime,
     index: int,
     fixed_utc: dict[int, datetime],
-    prev_day_last: datetime | None,
-    next_day_first: datetime | None,
+    prev_day_last: datetime,
+    next_day_first: datetime,
 ) -> datetime:
     """Clamp a solar slot's UTC start against its surrounding fixed boundaries."""
     prev_idx = max((i for i in fixed_utc if i < index), default=None)
     lower = prev_day_last if prev_idx is None else fixed_utc[prev_idx]
     next_idx = min((i for i in fixed_utc if i > index), default=None)
     upper = next_day_first if next_idx is None else fixed_utc[next_idx]
-    if lower is None or upper is None or lower <= upper:
-        if lower is not None and start_utc < lower:
-            start_utc = lower
-        if upper is not None and start_utc > upper:
-            start_utc = upper
+    if lower <= upper:
+        start_utc = max(start_utc, lower)
+        start_utc = min(start_utc, upper)
     return start_utc
 
 

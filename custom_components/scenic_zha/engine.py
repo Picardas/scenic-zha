@@ -13,7 +13,7 @@ import logging
 import math
 from typing import Any, Final, Protocol
 
-from .models import SCENE_GROUP, Gradient, Lamp, LampKind, Palette, PaletteSource, ZoneConfig
+from .models import SCENE_GROUP, Lamp, LampKind, Palette, PaletteSource, ZoneConfig
 from .protocol import (
     CLUSTER_HUE_EFFECTS,
     CLUSTER_LEVEL,
@@ -91,13 +91,6 @@ class SceneTransport(Protocol):
         Read the Hue features bitmap of one lamp.
 
         :raises TransportError: The lamp did not answer or did not report the bitmap.
-        """
-
-    async def async_read_level(self, lamp: Lamp) -> int | None:
-        """
-        Read the current level (`0..254`) of one lamp, or None when unavailable.
-
-        :raises TransportError: The lamp did not answer or did not expose Level Control.
         """
 
     async def async_start_dynamic(self, group_id: int, payload: bytes) -> None:
@@ -192,7 +185,7 @@ class LampTarget:
 
     xy: tuple[float, float]
     brightness: float
-    gradient: Gradient
+    gradient: tuple[tuple[float, float], ...]
     mirek: int | None = None
     ct_brightness: float | None = None
 
@@ -247,12 +240,10 @@ def assign_targets(
     )
 
     spread = itertools.cycle(palette.colors)
-    palette_gradient = Gradient(
-        points=_shortest_path([color.xy for color in palette.colors[:MAX_GRADIENT_POINTS]])
-    )
+    palette_gradient = _shortest_path([color.xy for color in palette.colors[:MAX_GRADIENT_POINTS]])
     boost_wide_gamut = palette.source is PaletteSource.CUSTOM
     rich_gradient = (
-        Gradient(points=tuple(richer_xy(point) or point for point in palette_gradient.points))
+        tuple(richer_xy(point) or point for point in palette_gradient)
         if boost_wide_gamut
         else palette_gradient
     )
@@ -631,44 +622,6 @@ class SceneEngine:
                         )
             return failed
 
-    async def async_start_single_lamp(
-        self,
-        zone: ZoneConfig,
-        palette: Palette,
-        lamp: Lamp,
-        content: PaletteContent,
-        *,
-        brightness: int | None = None,
-        transition: int | None = None,
-    ) -> bool:
-        """
-        Statically recall a palette on one lamp by unicast, leaving its siblings alone.
-
-        A lamp out of space does not free the slot of another palette.
-
-        :param zone: Zone owning the palette slot.
-        :param palette: Palette to recall.
-        :param lamp: Target dynamic lamp.
-        :param content: Scene or gradient content for `lamp`.
-        :param brightness: Optional level 1..254 instead of the stored level.
-        :param transition: Optional transition time in 1/10 s.
-        :return: False if `lamp` could not store the scene and got nothing (caller should fall
-            back to `light.turn_on`), True once the unicast recall was sent.
-        :raises TransportError: The unicast recall could not be sent.
-        """
-        failed = await self.async_start(
-            zone,
-            palette,
-            [(lamp, content)],
-            speed=0.0,
-            brightness=brightness,
-            transition=transition,
-            dynamic=False,
-            groupcast=False,
-            evict=False,
-        )
-        return not failed
-
     async def async_recall(
         self,
         zone: ZoneConfig,
@@ -860,7 +813,7 @@ class SceneEngine:
             ]
             hue_ieees = {lamp.ieee for lamp in hue}
             if heterogeneous:
-                failed_hue = await _async_each_lamp(
+                failed_hue = await self._async_each_lamp(
                     hue,
                     lambda lamp: self._transport.async_start_dynamic_lamp(
                         lamp,
@@ -871,7 +824,6 @@ class SceneEngine:
                             transition=transition,
                         ),
                     ),
-                    sem=self._unicast_sem,
                 )
             else:
                 payload = hue_recall_payload(
@@ -916,41 +868,6 @@ class SceneEngine:
             failed_ieees.update(lamp.ieee for lamp in failed_level)
         return [(lamp, content) for lamp, content in dimmable if lamp.ieee in failed_ieees]
 
-    async def async_recall_single_lamp(
-        self,
-        zone: ZoneConfig,
-        scene_id: int,
-        lamp: Lamp,
-        content: StaticSceneContent,
-        set_lamp: LampSetter,
-        *,
-        brightness: int | None = None,
-        transition: int | None = None,
-    ) -> None:
-        """
-        Recall a standard or saved scene on one lamp by unicast, leaving its siblings alone.
-
-        :param zone: Zone owning the scene.
-        :param scene_id: ZCL scene id stored under the zone's group (or `0x0000` for a single
-            light).
-        :param lamp: Target lamp.
-        :param content: Scene content for `lamp`.
-        :param set_lamp: Sets `lamp` through Home Assistant.
-        :param brightness: Optional level 1..254 instead of the scene's.
-        :param transition: Optional transition time in 1/10 s.
-        :raises TransportError: The unicast recall or fallback `set_lamp` failed.
-        """
-        if await self.async_recall(
-            zone,
-            scene_id,
-            [(lamp, content)],
-            set_lamp,
-            brightness=brightness,
-            transition=transition,
-            groupcast=False,
-        ):
-            raise TransportError(f"could not set {lamp.entity_id}")
-
     async def async_start_effect(
         self,
         zone: ZoneConfig,
@@ -981,10 +898,9 @@ class SceneEngine:
             return []
         distinct = {payload for _, payload in payloads}
         fade_s = (SCENE_TRANSITION if transition is None else transition) / 10
+        lamps = [lamp for lamp, _ in payloads]
         async with self._locks[zone.zone_id]:
-            with self._transport.guard_transition(
-                [lamp for lamp, _ in payloads], transition=fade_s
-            ):
+            with self._transport.guard_transition(lamps, transition=fade_s):
                 if groupcast and zone.group_id is not None and len(distinct) == 1:
                     await self._transport.async_group_command(
                         zone.group_id,
@@ -993,32 +909,23 @@ class SceneEngine:
                         payloads[0][1],
                         manufacturer=MANUFACTURER_SIGNIFY,
                     )
-                    _assume_effect_lamps(
-                        self._transport,
-                        [lamp for lamp, _ in payloads],
-                        assume_levels,
-                        assume_colors,
-                        transition=fade_s,
+                    failed: list[Lamp] = []
+                else:
+                    payload_by_ieee = {lamp.ieee: payload for lamp, payload in payloads}
+                    failed = await self._async_each_lamp(
+                        lamps,
+                        lambda lamp: self._transport.async_command(
+                            lamp,
+                            CLUSTER_HUE_EFFECTS,
+                            CMD_HUE_EFFECT,
+                            payload_by_ieee[lamp.ieee],
+                            manufacturer=MANUFACTURER_SIGNIFY,
+                        ),
                     )
-                    return []
-                errors = await asyncio.gather(
-                    *(
-                        self._async_effect_lamp(zone.zone_id, lamp, payload, verb="start")
-                        for lamp, payload in payloads
-                    )
-                )
-                succeeded = [
-                    lamp for (lamp, _), err in zip(payloads, errors, strict=True) if err is None
-                ]
-                failed = [
-                    lamp for (lamp, _), err in zip(payloads, errors, strict=True) if err is not None
-                ]
-                if not succeeded:
-                    first_error = next(err for err in errors if err is not None)
-                    raise first_error
+                failed_ieees = {lamp.ieee for lamp in failed}
                 _assume_effect_lamps(
                     self._transport,
-                    succeeded,
+                    [lamp for lamp in lamps if lamp.ieee not in failed_ieees],
                     assume_levels,
                     assume_colors,
                     transition=fade_s,
@@ -1242,12 +1149,11 @@ class SceneEngine:
             if all(lamp.wide_gamut for lamp in lamps):
                 return await self._async_send(zone, lamps, rich_payload, groupcast=groupcast)
             base_payload = build(base_colors)
-            return await _async_each_lamp(
+            return await self._async_each_lamp(
                 lamps,
                 lambda lamp: self._transport.async_start_dynamic_lamp(
                     lamp, rich_payload if lamp.wide_gamut else base_payload
                 ),
-                sem=self._unicast_sem,
             )
         return await self._async_send(zone, lamps, build(base_colors), groupcast=groupcast)
 
@@ -1279,17 +1185,44 @@ class SceneEngine:
                 )
             return []
         if command is None:
-            return await _async_each_lamp(
+            return await self._async_each_lamp(
                 lamps,
                 lambda lamp: self._transport.async_start_dynamic_lamp(lamp, payload),
-                sem=self._unicast_sem,
             )
         cluster_id, command_id = command
-        return await _async_each_lamp(
+        return await self._async_each_lamp(
             lamps,
             lambda lamp: self._transport.async_command(lamp, cluster_id, command_id, payload),
-            sem=self._unicast_sem,
         )
+
+    async def _async_each_lamp(
+        self,
+        lamps: Sequence[Lamp],
+        send: Callable[[Lamp], Awaitable[None]],
+    ) -> list[Lamp]:
+        """
+        Unicast to every lamp, so one lamp cut at the wall does not keep the others from it.
+
+        :return: Lamps whose unicast failed.
+        :raises TransportError: No lamp got it.
+        """
+        if not lamps:
+            return []
+
+        async def _send_one(lamp: Lamp) -> TransportError | None:
+            try:
+                async with self._unicast_sem:
+                    await send(lamp)
+            except TransportError as err:
+                _LOGGER.warning("%s did not get the command: %s", lamp.entity_id, err)
+                return err
+            return None
+
+        results = await asyncio.gather(*(_send_one(lamp) for lamp in lamps))
+        errors = [err for err in results if err is not None]
+        if errors and len(errors) == len(lamps):
+            raise errors[0]
+        return [lamp for lamp, err in zip(lamps, results, strict=True) if err is not None]
 
     async def _async_effect_lamp(
         self, zone_id: str, lamp: Lamp, payload: bytes, *, verb: str
@@ -1432,40 +1365,6 @@ def _level_for(
     return brightness
 
 
-async def _async_each_lamp(
-    lamps: Sequence[Lamp],
-    send: Callable[[Lamp], Awaitable[None]],
-    *,
-    sem: asyncio.Semaphore | None = None,
-) -> list[Lamp]:
-    """
-    Unicast to every lamp, so one lamp cut at the wall does not keep the others from it.
-
-    :return: Lamps whose unicast failed.
-    :raises TransportError: No lamp got it.
-    """
-    if not lamps:
-        return []
-
-    async def _send_one(lamp: Lamp) -> TransportError | None:
-        try:
-            if sem is not None:
-                async with sem:
-                    await send(lamp)
-            else:
-                await send(lamp)
-        except TransportError as err:
-            _LOGGER.warning("%s did not get the command: %s", lamp.entity_id, err)
-            return err
-        return None
-
-    results = await asyncio.gather(*(_send_one(lamp) for lamp in lamps))
-    errors = [err for err in results if err is not None]
-    if errors and len(errors) == len(lamps):
-        raise errors[0]
-    return [lamp for lamp, err in zip(lamps, results, strict=True) if err is not None]
-
-
 def _assume_effect_lamps(
     transport: SceneTransport,
     lamps: Sequence[Lamp],
@@ -1548,7 +1447,6 @@ def _content_to_json(content: StoredContent) -> list[int] | dict[str, Any]:
         return {
             "level": content.level,
             "points": [list(point) for point in content.points],
-            "style": content.style,
         }
     if isinstance(content, StaticSceneContent):
         data: dict[str, Any] = {"level": content.level, "mireds": content.mireds}
@@ -1568,10 +1466,10 @@ def _content_from_json(data: list[int] | dict[str, Any]) -> StoredContent:
     if isinstance(data, list):
         return SceneContent(*data)
     if "points" in data:
+        # Ignore legacy "style" keys written before GradientMode was removed.
         return GradientSceneContent(
             level=data["level"],
             points=tuple((x, y) for x, y in data["points"]),
-            style=data["style"],
         )
     xy = data.get("xy")
     return StaticSceneContent(

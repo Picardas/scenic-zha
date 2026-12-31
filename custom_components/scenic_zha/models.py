@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
+from functools import partial
 from itertools import pairwise
 import math
-from typing import Any, Final, Protocol
+from typing import Any, Final
 
 # like the Hue bridge: scenes of a real group would be lost when a lamp leaves that group
 # or when a Remove All Scenes is sent to it
@@ -137,12 +138,6 @@ class LampKind(StrEnum):
     ON_OFF = "on_off"  # no brightness
 
 
-class GradientMode(StrEnum):
-    """How a gradient lamp spreads the gradient points, as Hue names it."""
-
-    INTERPOLATED_PALETTE = "interpolated_palette"
-
-
 @dataclass(frozen=True, slots=True)
 class PaletteColor:
     """
@@ -169,19 +164,6 @@ class ColorTemperature:
 
     mirek: int
     brightness: float
-
-
-@dataclass(frozen=True, slots=True)
-class Gradient:
-    """
-    Colours a gradient lamp shows along its length.
-
-    :param points: Colours as CIE xy, from one end to the other.
-    :param mode: How the lamp spreads the points.
-    """
-
-    points: tuple[tuple[float, float], ...]
-    mode: GradientMode = GradientMode.INTERPOLATED_PALETTE
 
 
 @dataclass(slots=True)
@@ -221,21 +203,13 @@ class Palette:
         palette_id = data["palette_id"]
         if not isinstance(palette_id, str) or not palette_id:
             raise ValueError("Invalid palette id")
-        name_ok, name = _parse_optional_name(data["name"])
-        if not name_ok or name is None:
-            raise ValueError("Invalid palette name")
-        colors_ok, colors = _parse_palette_colors(data["colors"])
-        if not colors_ok or colors is None:
-            raise ValueError("Invalid palette colors")
-        speed_ok, speed = _parse_optional_float(data["speed"], 0.0, 1.0)
-        if not speed_ok or speed is None:
-            raise ValueError("Invalid palette speed")
+        name = _parse_optional_name(data["name"])
+        colors = _parse_palette_colors(data["colors"])
+        speed = _parse_optional_float(data["speed"], 0.0, 1.0)
+        if name is None or colors is None or speed is None:
+            raise ValueError("Invalid palette metadata")
         raw_ct = data.get("color_temperature")
-        ct_ok, color_temperature = (
-            _parse_color_temperature(raw_ct) if raw_ct is not None else (True, None)
-        )
-        if not ct_ok:
-            raise ValueError("Invalid palette color_temperature")
+        color_temperature = _parse_color_temperature(raw_ct) if raw_ct is not None else None
         raw_categories = data.get("categories")
         categories = (
             tuple(cat for cat in raw_categories if isinstance(cat, str))
@@ -366,17 +340,13 @@ class EffectScene:
             or base not in EFFECT_KEYS
         ):
             raise ValueError("Invalid custom effect metadata")
-        name_ok, name = _parse_optional_name(data["name"])
-        if not name_ok or name is None:
-            raise ValueError("Invalid custom effect metadata")
-        bri_ok, brightness = _parse_optional_float(
+        name = _parse_optional_name(data["name"])
+        brightness = _parse_optional_float(
             data["brightness"], _MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT
         )
-        if not bri_ok or brightness is None:
-            raise ValueError("Invalid custom effect brightness")
-        speed_ok, speed = _parse_optional_float(data["speed"], 0.0, 1.0)
-        if not speed_ok or speed is None:
-            raise ValueError("Invalid custom effect speed")
+        speed = _parse_optional_float(data["speed"], 0.0, 1.0)
+        if name is None or brightness is None or speed is None:
+            raise ValueError("Invalid custom effect metadata")
         raw_xy = data.get("xy")
         raw_mireds = data.get("mireds")
         if (raw_xy is None) == (raw_mireds is None):
@@ -384,12 +354,12 @@ class EffectScene:
         xy: tuple[float, float] | None = None
         mireds: int | None = None
         if raw_xy is not None:
-            xy_ok, xy = _parse_optional_xy(raw_xy)
-            if not xy_ok or xy is None:
+            xy = _parse_optional_xy(raw_xy)
+            if xy is None:
                 raise ValueError("Invalid custom effect xy")
         else:
-            mireds_ok, mireds = _parse_optional_int(raw_mireds, _MIN_MIREDS, _MAX_MIREDS)
-            if not mireds_ok or mireds is None:
+            mireds = _parse_optional_int(raw_mireds, _MIN_MIREDS, _MAX_MIREDS)
+            if mireds is None:
                 raise ValueError("Invalid custom effect mireds")
         return cls(
             key=key,
@@ -409,8 +379,34 @@ def _sparse_dict(**items: object) -> dict[str, Any]:
     return {key: value for key, value in items.items() if value is not None}
 
 
+class _SparseModel:
+    """Mixin for models whose empty serialized dict means default state."""
+
+    __slots__ = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON serializable dict containing only non-default fields."""
+        raise NotImplementedError
+
+    def is_default(self) -> bool:
+        """Return whether every field matches the default."""
+        return not self.to_dict()
+
+
+def _is_smart_key(key: str) -> bool:
+    return key in SMART_SCENE_KEYS
+
+
+def _is_standard_key(key: str) -> bool:
+    return key in STANDARD_SCENE_KEYS
+
+
+def _is_builtin_palette_key(key: str) -> bool:
+    return bool(key) and not key.startswith("custom:")
+
+
 @dataclass(frozen=True, slots=True)
-class EffectSettings:
+class EffectSettings(_SparseModel):
     """
     Per-zone saved overrides for a built-in Hue effect preset.
 
@@ -427,10 +423,6 @@ class EffectSettings:
     mireds: int | None = None
     name: str | None = None
 
-    def is_default(self) -> bool:
-        """Return whether every field matches the effect default."""
-        return not self.to_dict()
-
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON serializable dict containing only non-default overrides."""
         return _sparse_dict(
@@ -443,7 +435,7 @@ class EffectSettings:
 
 
 @dataclass(frozen=True, slots=True)
-class PaletteSettings:
+class PaletteSettings(_SparseModel):
     """
     Per-zone saved overrides for a built-in palette scene.
 
@@ -460,27 +452,22 @@ class PaletteSettings:
     has_ct: bool = False
     name: str | None = None
 
-    def is_default(self) -> bool:
-        """Return whether every field matches the palette default."""
-        return not self.to_dict()
-
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON serializable dict containing only non-default overrides."""
         data = _sparse_dict(
             colors=None if self.colors is None else [asdict(color) for color in self.colors],
             speed=self.speed,
+            name=self.name,
         )
         if self.has_ct:
             data["color_temperature"] = (
                 None if self.color_temperature is None else asdict(self.color_temperature)
             )
-        if self.name is not None:
-            data["name"] = self.name
         return data
 
 
 @dataclass(frozen=True, slots=True)
-class StandardSceneSettings:
+class StandardSceneSettings(_SparseModel):
     """
     Per-zone saved overrides for a built-in standard white scene.
 
@@ -497,10 +484,6 @@ class StandardSceneSettings:
     clear_xy: bool = False
     name: str | None = None
 
-    def is_default(self) -> bool:
-        """Return whether every field matches the standard scene default."""
-        return not self.to_dict()
-
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON serializable dict containing only non-default overrides."""
         return _sparse_dict(
@@ -513,7 +496,7 @@ class StandardSceneSettings:
 
 
 @dataclass(frozen=True, slots=True)
-class SmartSceneSettings:
+class SmartSceneSettings(_SparseModel):
     """
     Per-zone saved overrides for a built-in 24-hour smart scene.
 
@@ -525,10 +508,6 @@ class SmartSceneSettings:
     slots: tuple[SmartSceneSlot, ...] | None = None
     transition: int | None = None
     name: str | None = None
-
-    def is_default(self) -> bool:
-        """Return whether every field matches the smart scene default."""
-        return not self.to_dict()
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON serializable dict containing only non-default overrides."""
@@ -574,19 +553,15 @@ class BuiltinSceneOverrides:
         """Create global built-in scene overrides from a stored dict, stripping custom names."""
         if not isinstance(raw, dict):
             return cls()
-
-        def _parse_global_smart(value: object) -> SmartSceneSettings | None:
-            return _parse_one_smart_settings(value, fallback_transition=DEFAULT_SMART_TRANSITION)
-
         return cls(
             smart_scenes=_parse_settings_map(
                 raw.get("smart_scenes"),
-                lambda key: key in SMART_SCENE_KEYS,
-                _without_name(_parse_global_smart),
+                _is_smart_key,
+                _without_name(_parse_one_smart_settings),
             ),
             standard_scenes=_parse_settings_map(
                 raw.get("standard_scenes"),
-                lambda key: key in STANDARD_SCENE_KEYS,
+                _is_standard_key,
                 _without_name(_parse_one_standard_settings),
             ),
             effects=_parse_settings_map(
@@ -596,7 +571,7 @@ class BuiltinSceneOverrides:
             ),
             palettes=_parse_settings_map(
                 raw.get("palettes"),
-                lambda key: bool(key) and not key.startswith("custom:"),
+                _is_builtin_palette_key,
                 _without_name(_parse_one_palette_settings),
             ),
         )
@@ -672,22 +647,17 @@ class SmartSceneSchedule:
         }
         if self.name:
             data["name"] = self.name
-        if self.categories:
-            data["categories"] = list(self.categories)
         return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SmartSceneSchedule:
         """Create from the stored dict."""
         name = raw if isinstance(raw := data.get("name"), str) else ""
-        raw_categories = data.get("categories")
-        categories = tuple(raw_categories) if isinstance(raw_categories, list | tuple) else ()
         return cls(
             key=data["key"],
             slots=tuple(SmartSceneSlot.from_dict(slot) for slot in data["slots"]),
             transition=int(data.get("transition", DEFAULT_SMART_TRANSITION)),
             name=name,
-            categories=categories,
         )
 
 
@@ -852,10 +822,6 @@ class ZoneConfig:
     def from_dict(cls, data: dict[str, Any]) -> ZoneConfig:
         """Create from the stored dict."""
         group_id = data.get("group_id")
-
-        def _parse_zone_smart(value: object) -> SmartSceneSettings | None:
-            return _parse_one_smart_settings(value, fallback_transition=0)
-
         return cls(
             group_id=None if group_id is None else int(group_id),
             entity_id=data["entity_id"],
@@ -882,18 +848,18 @@ class ZoneConfig:
             ),
             palette_settings=_parse_settings_map(
                 data.get("palette_settings"),
-                lambda key: bool(key) and not key.startswith("custom:"),
+                _is_builtin_palette_key,
                 _parse_one_palette_settings,
             ),
             standard_settings=_parse_settings_map(
                 data.get("standard_settings"),
-                lambda key: key in STANDARD_SCENE_KEYS,
+                _is_standard_key,
                 _parse_one_standard_settings,
             ),
             smart_scene_settings=_parse_settings_map(
                 data.get("smart_scene_settings"),
-                lambda key: key in SMART_SCENE_KEYS,
-                _parse_zone_smart,
+                _is_smart_key,
+                partial(_parse_one_smart_settings, fallback_transition=0),
             ),
             smart_scenes=[
                 key
@@ -907,149 +873,130 @@ class ZoneConfig:
         )
 
 
-def resolve_effect_speed(
-    zone: ZoneConfig | None, scene: EffectScene, base_effect: HueEffect
-) -> float:
-    """Return the effective animation speed `0..1` for `scene` on `zone`."""
-    if scene.source is PaletteSource.CUSTOM:
-        return base_effect.default_speed if scene.speed is None else scene.speed
-    saved = zone.effect_settings.get(scene.key) if zone is not None else None
-    if saved is not None and saved.speed is not None:
-        return saved.speed
-    return base_effect.default_speed if scene.speed is None else scene.speed
-
-
-def _parse_optional_float(value: object, lo: float, hi: float) -> tuple[bool, float | None]:
+def _parse_optional_float(value: object, lo: float, hi: float) -> float | None:
     """Parse None or a finite float in `lo..hi` (rejecting bool)."""
     if value is None:
-        return (True, None)
+        return None
     if isinstance(value, bool) or not isinstance(value, int | float):
-        return (False, None)
+        raise TypeError("Invalid float")
     parsed = float(value)
     if not math.isfinite(parsed) or not lo <= parsed <= hi:
-        return (False, None)
-    return (True, parsed)
+        raise ValueError("Float out of range")
+    return parsed
 
 
-def _parse_optional_int(value: object, lo: int, hi: int) -> tuple[bool, int | None]:
+def _parse_optional_int(value: object, lo: int, hi: int) -> int | None:
     """Parse None or a strict integer in `lo..hi` (rejecting bool)."""
     if value is None:
-        return (True, None)
+        return None
     if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
-        return (False, None)
-    return (True, value)
+        raise ValueError("Invalid int")
+    return value
 
 
-def _parse_optional_xy(value: object) -> tuple[bool, tuple[float, float] | None]:
+def _parse_optional_xy(value: object) -> tuple[float, float] | None:
     """Parse None or a CIE xy float pair in `0..1`."""
     if value is None:
-        return (True, None)
+        return None
     if not isinstance(value, list | tuple) or len(value) != _XY_PAIR_LEN:
-        return (False, None)
-    x_ok, x_val = _parse_optional_float(value[0], 0.0, 1.0)
-    y_ok, y_val = _parse_optional_float(value[1], 0.0, 1.0)
-    if not x_ok or not y_ok or x_val is None or y_val is None:
-        return (False, None)
-    return (True, (x_val, y_val))
+        raise ValueError("Invalid xy pair")
+    x_val = _parse_optional_float(value[0], 0.0, 1.0)
+    y_val = _parse_optional_float(value[1], 0.0, 1.0)
+    if x_val is None or y_val is None:
+        raise ValueError("Invalid xy coordinate")
+    return (x_val, y_val)
 
 
-def _parse_optional_name(value: object) -> tuple[bool, str | None]:
+def _parse_optional_name(value: object) -> str | None:
     """Parse None or a non-empty stripped string up to `MAX_NAME_LENGTH`."""
     if value is None:
-        return (True, None)
+        return None
     if not isinstance(value, str):
-        return (False, None)
+        raise TypeError("Invalid name")
     stripped = value.strip()
     if not stripped or len(stripped) > MAX_NAME_LENGTH:
-        return (False, None)
-    return (True, stripped)
+        raise ValueError("Name length out of range")
+    return stripped
 
 
-def _parse_palette_colors(value: object) -> tuple[bool, tuple[PaletteColor, ...] | None]:
+def _parse_palette_colors(value: object) -> tuple[PaletteColor, ...] | None:
     """Parse None or a list of 1..9 valid `PaletteColor` dicts."""
     if value is None:
-        return (True, None)
+        return None
     if (
         not isinstance(value, list | tuple)
         or not _MIN_PALETTE_STOPS <= len(value) <= _MAX_PALETTE_STOPS
     ):
-        return (False, None)
+        raise ValueError("Invalid palette colors")
     colors: list[PaletteColor] = []
     for item in value:
         if not isinstance(item, dict):
-            return (False, None)
-        x_ok, x_val = _parse_optional_float(item.get("x"), 0.0, 1.0)
-        y_ok, y_val = _parse_optional_float(item.get("y"), 0.0, 1.0)
-        bri_ok, bri_val = _parse_optional_float(
+            raise TypeError("Invalid palette color entry")
+        x_val = _parse_optional_float(item.get("x"), 0.0, 1.0)
+        y_val = _parse_optional_float(item.get("y"), 0.0, 1.0)
+        bri_val = _parse_optional_float(
             item.get("brightness"), _MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT
         )
-        if not x_ok or not y_ok or not bri_ok or x_val is None or y_val is None or bri_val is None:
-            return (False, None)
+        if x_val is None or y_val is None or bri_val is None:
+            raise ValueError("Missing palette color field")
         colors.append(PaletteColor(x=x_val, y=y_val, brightness=bri_val))
-    return (True, tuple(colors))
+    return tuple(colors)
 
 
-def _parse_color_temperature(value: object) -> tuple[bool, ColorTemperature | None]:
+def _parse_color_temperature(value: object) -> ColorTemperature | None:
     """Parse None or a valid `ColorTemperature` dict."""
     if value is None:
-        return (True, None)
+        return None
     if not isinstance(value, dict):
-        return (False, None)
-    mirek_ok, mirek_val = _parse_optional_int(value.get("mirek"), _MIN_MIREDS, _MAX_MIREDS)
-    bri_ok, bri_val = _parse_optional_float(
+        raise TypeError("Invalid color_temperature")
+    mirek_val = _parse_optional_int(value.get("mirek"), _MIN_MIREDS, _MAX_MIREDS)
+    bri_val = _parse_optional_float(
         value.get("brightness"), _MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT
     )
-    if not mirek_ok or not bri_ok or mirek_val is None or bri_val is None:
-        return (False, None)
-    return (True, ColorTemperature(mirek=mirek_val, brightness=bri_val))
+    if mirek_val is None or bri_val is None:
+        raise ValueError("Missing color_temperature field")
+    return ColorTemperature(mirek=mirek_val, brightness=bri_val)
 
 
-def _parse_smart_slots(value: object) -> tuple[bool, tuple[SmartSceneSlot, ...] | None]:
+def _parse_smart_slots(value: object) -> tuple[SmartSceneSlot, ...] | None:
     """Parse None or a sequence of valid `SmartSceneSlot` dicts."""
     if value is None:
-        return (True, None)
+        return None
     if not isinstance(value, list | tuple):
-        return (False, None)
+        raise TypeError("Invalid smart slots")
     slots: list[SmartSceneSlot] = []
     for item in value:
         if not isinstance(item, dict) or not valid_raw_slot_ints(item):
-            return (False, None)
-        try:
-            slots.append(SmartSceneSlot.from_dict(item))
-        except KeyError, TypeError, ValueError:
-            return (False, None)
-    return (True, tuple(slots))
+            raise ValueError("Invalid smart slot entry")
+        slots.append(SmartSceneSlot.from_dict(item))
+    return tuple(slots)
 
 
-def _parse_one_effect_settings(value: object) -> EffectSettings | None:
-    """Parse one stored effect settings mapping, returning None if malformed."""
+def _parse_one_effect_settings(value: object) -> EffectSettings:
+    """Parse one stored effect settings mapping, raising if malformed."""
     if not isinstance(value, dict):
-        return None
-    speed_ok, speed = _parse_optional_float(value.get("speed"), 0.0, 1.0)
-    bri_ok, brightness = _parse_optional_float(
+        raise TypeError("Expected mapping")
+    speed = _parse_optional_float(value.get("speed"), 0.0, 1.0)
+    brightness = _parse_optional_float(
         value.get("brightness"), _MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT
     )
-    xy_ok, xy = _parse_optional_xy(value.get("xy"))
-    mireds_ok, mireds = _parse_optional_int(value.get("mireds"), _MIN_MIREDS, _MAX_MIREDS)
-    name_ok, name = _parse_optional_name(value.get("name"))
-    if not all((speed_ok, bri_ok, xy_ok, mireds_ok, name_ok)) or (
-        xy is not None and mireds is not None
-    ):
-        return None
+    xy = _parse_optional_xy(value.get("xy"))
+    mireds = _parse_optional_int(value.get("mireds"), _MIN_MIREDS, _MAX_MIREDS)
+    name = _parse_optional_name(value.get("name"))
+    if xy is not None and mireds is not None:
+        raise ValueError("Both xy and mireds set")
     return EffectSettings(speed=speed, brightness=brightness, xy=xy, mireds=mireds, name=name)
 
 
-def _parse_one_palette_settings(value: object) -> PaletteSettings | None:
-    """Parse one stored palette settings mapping, returning None if malformed."""
+def _parse_one_palette_settings(value: object) -> PaletteSettings:
+    """Parse one stored palette settings mapping, raising if malformed."""
     if not isinstance(value, dict):
-        return None
-    colors_ok, colors = _parse_palette_colors(value.get("colors"))
-    speed_ok, speed = _parse_optional_float(value.get("speed"), 0.0, 1.0)
+        raise TypeError("Expected mapping")
+    colors = _parse_palette_colors(value.get("colors"))
+    speed = _parse_optional_float(value.get("speed"), 0.0, 1.0)
     has_ct = "color_temperature" in value
-    ct_ok, ct = _parse_color_temperature(value.get("color_temperature")) if has_ct else (True, None)
-    name_ok, name = _parse_optional_name(value.get("name"))
-    if not all((colors_ok, speed_ok, ct_ok, name_ok)):
-        return None
+    ct = _parse_color_temperature(value.get("color_temperature")) if has_ct else None
+    name = _parse_optional_name(value.get("name"))
     return PaletteSettings(
         colors=colors,
         speed=speed,
@@ -1059,23 +1006,19 @@ def _parse_one_palette_settings(value: object) -> PaletteSettings | None:
     )
 
 
-def _parse_one_standard_settings(value: object) -> StandardSceneSettings | None:
-    """Parse one stored standard scene settings mapping, returning None if malformed."""
+def _parse_one_standard_settings(value: object) -> StandardSceneSettings:
+    """Parse one stored standard scene settings mapping, raising if malformed."""
     if not isinstance(value, dict):
-        return None
-    bri_ok, brightness = _parse_optional_float(
+        raise TypeError("Expected mapping")
+    brightness = _parse_optional_float(
         value.get("brightness"), _MIN_BRIGHTNESS_PCT, _MAX_BRIGHTNESS_PCT
     )
-    mireds_ok, mireds = _parse_optional_int(value.get("mireds"), _MIN_MIREDS, _MAX_MIREDS)
-    xy_ok, xy = _parse_optional_xy(value.get("xy"))
+    mireds = _parse_optional_int(value.get("mireds"), _MIN_MIREDS, _MAX_MIREDS)
+    xy = _parse_optional_xy(value.get("xy"))
     raw_clear_xy = value.get("clear_xy", False)
-    name_ok, name = _parse_optional_name(value.get("name"))
-    if (
-        not all((bri_ok, mireds_ok, xy_ok, name_ok))
-        or not isinstance(raw_clear_xy, bool)
-        or (xy is not None and raw_clear_xy)
-    ):
-        return None
+    name = _parse_optional_name(value.get("name"))
+    if not isinstance(raw_clear_xy, bool) or (xy is not None and raw_clear_xy):
+        raise ValueError("Invalid clear_xy")
     return StandardSceneSettings(
         brightness=brightness,
         mireds=mireds,
@@ -1087,21 +1030,17 @@ def _parse_one_standard_settings(value: object) -> StandardSceneSettings | None:
 
 def _parse_one_smart_settings(
     value: object, *, fallback_transition: int = DEFAULT_SMART_TRANSITION
-) -> SmartSceneSettings | None:
-    """Parse one stored smart scene settings mapping, returning None if malformed."""
+) -> SmartSceneSettings:
+    """Parse one stored smart scene settings mapping, raising if malformed."""
     if not isinstance(value, dict):
-        return None
-    slots_ok, slots = _parse_smart_slots(value.get("slots"))
-    transition_ok, transition = _parse_optional_int(
-        value.get("transition"), 0, MAX_SMART_TRANSITION
-    )
-    name_ok, name = _parse_optional_name(value.get("name"))
-    if not all((slots_ok, transition_ok, name_ok)):
-        return None
+        raise TypeError("Expected mapping")
+    slots = _parse_smart_slots(value.get("slots"))
+    transition = _parse_optional_int(value.get("transition"), 0, MAX_SMART_TRANSITION)
+    name = _parse_optional_name(value.get("name"))
     if slots is not None:
         effective_transition = fallback_transition if transition is None else transition
         if smart_schedule_error(slots, effective_transition) is not None:
-            return None
+            raise ValueError("Invalid smart schedule")
     return SmartSceneSettings(slots=slots, transition=transition, name=name)
 
 
@@ -1113,42 +1052,26 @@ def _without_name[
         PaletteSettings,
     )
 ](
-    parse_one: Callable[[object], SettingsT | None],
-) -> Callable[[object], SettingsT | None]:
+    parse_one: Callable[[object], SettingsT],
+) -> Callable[[object], SettingsT]:
     """Wrap a settings parser so stored custom display names are stripped."""
 
-    def _parse(value: object) -> SettingsT | None:
+    def _parse(value: object) -> SettingsT:
         parsed = parse_one(value)
-        return (
-            replace(parsed, name=None) if parsed is not None and parsed.name is not None else parsed
-        )
+        return replace(parsed, name=None) if parsed.name is not None else parsed
 
     return _parse
 
 
-class _Defaultable(Protocol):
-    """Settings object that can report defaultness and serialize itself."""
-
-    def is_default(self) -> bool:
-        """Return whether every field matches the default."""
-
-    def to_dict(self) -> dict[str, Any]:
-        """Return a JSON serializable dict of non-default fields."""
-
-
-def _serialize_settings_map(settings_map: Mapping[str, _Defaultable]) -> dict[str, dict[str, Any]]:
+def _serialize_settings_map(settings_map: Mapping[str, _SparseModel]) -> dict[str, dict[str, Any]]:
     """Return non-default settings serialized by scene key."""
-    return {
-        key: settings.to_dict()
-        for key, settings in settings_map.items()
-        if not settings.is_default()
-    }
+    return {key: data for key, settings in settings_map.items() if (data := settings.to_dict())}
 
 
-def _parse_settings_map[SettingsT: _Defaultable](
+def _parse_settings_map[SettingsT: _SparseModel](
     raw: object,
     valid_key: Callable[[str], bool],
-    parse_one: Callable[[object], SettingsT | None],
+    parse_one: Callable[[object], SettingsT],
 ) -> dict[str, SettingsT]:
     """Defensively parse per-zone built-in scene settings, skipping malformed entries."""
     if not isinstance(raw, dict):
@@ -1156,8 +1079,11 @@ def _parse_settings_map[SettingsT: _Defaultable](
     parsed: dict[str, SettingsT] = {}
     for key, value in raw.items():
         if isinstance(key, str) and valid_key(key):
-            settings = parse_one(value)
-            if settings is not None and not settings.is_default():
+            try:
+                settings = parse_one(value)
+            except KeyError, TypeError, ValueError:
+                continue
+            if not settings.is_default():
                 parsed[key] = settings
     return parsed
 
@@ -1273,7 +1199,7 @@ class Lamp:
 
 
 @dataclass(slots=True)
-class ZoneStateRecord:
+class ZoneStateRecord(_SparseModel):
     """
     What a zone shows, as far as the integration knows: lamps do not report what they run.
 
@@ -1297,10 +1223,6 @@ class ZoneStateRecord:
     brightness: int | None = None
     updated_at: str | None = None
 
-    def is_default(self) -> bool:
-        """Return whether the record holds nothing worth storing."""
-        return not self.to_dict()
-
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON serializable dict without the fields that hold their default."""
         return _sparse_dict(
@@ -1322,11 +1244,9 @@ class ZoneStateRecord:
         raw_kind = data.get("active_kind")
         active_kind: SceneKind | None = None
         if raw_kind is not None:
-            if not isinstance(raw_kind, str):
-                return cls()
             try:
                 active_kind = SceneKind(raw_kind)
-            except ValueError:
+            except TypeError, ValueError:
                 return cls()
         if not _valid_zone_record_fields(data):
             return cls()
@@ -1344,20 +1264,16 @@ class ZoneStateRecord:
 
 def _valid_zone_record_fields(data: Mapping[str, object]) -> bool:
     """Return whether optional fields of a stored zone state record have valid types."""
-    for name in ("active_key", "previous_key", "smart_slot_scene", "updated_at"):
-        val = data.get(name)
-        if val is not None and not isinstance(val, str):
-            return False
-    dynamic = data.get("dynamic")
-    if dynamic is not None and not isinstance(dynamic, bool):
-        return False
-    speed = data.get("speed")
-    if speed is not None and (
-        isinstance(speed, bool) or not isinstance(speed, int | float) or not math.isfinite(speed)
+    if any(
+        (val := data.get(name)) is not None and not isinstance(val, str)
+        for name in ("active_key", "previous_key", "smart_slot_scene", "updated_at")
     ):
         return False
-    brightness = data.get("brightness")
-    return brightness is None or (not isinstance(brightness, bool) and isinstance(brightness, int))
+    return (
+        ((d := data.get("dynamic")) is None or isinstance(d, bool))
+        and ((s := data.get("speed")) is None or isinstance(s, int | float))
+        and ((b := data.get("brightness")) is None or isinstance(b, int))
+    )
 
 
 @dataclass(slots=True)

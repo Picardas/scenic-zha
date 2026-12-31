@@ -31,6 +31,7 @@ from .common import (
     FakeTransport,
     palette,
     register_zha_lamps,
+    set_palettes,
 )
 
 SCENE_A = "scene.zone_group_custom_a"
@@ -188,8 +189,9 @@ async def test_scenes_follow_the_library(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     manager = loaded.runtime_data
-    manager.async_update_palettes([palette("custom:b", name="Renamed")])
-    manager.async_remove_palettes(["custom:a"])
+    set_palettes(manager, [palette("custom:b", name="Renamed")])
+    manager.palettes.pop("custom:a", None)
+    manager.library_updated()
     await hass.async_block_till_done()
 
     assert hass.states.get(SCENE_A) is None
@@ -197,7 +199,7 @@ async def test_scenes_follow_the_library(
     assert hass.states.get(SCENE_B).name == "Zone group Renamed"
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
 
-    manager.async_update_palettes([palette("custom:a")])
+    set_palettes(manager, [palette("custom:a")])
     await hass.async_block_till_done()
     assert hass.states.get(SCENE_A) is not None
 
@@ -296,7 +298,9 @@ async def test_scene_exposes_unrecorded_scene_key(
         transition=60,
         name="My 24hr",
     )
-    await loaded.runtime_data.async_save_custom_smart_scene(ZONE_ID, schedule, add_to_zone=True)
+    await loaded.runtime_data.editor.async_save_custom_smart_scene(
+        ZONE_ID, schedule, add_to_zone=True
+    )
     await hass.async_block_till_done()
     smart_entity = entity_registry.async_get_entity_id(
         "scene", DOMAIN, f"{GROUP:04x}_smart:test_24hr"

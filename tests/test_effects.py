@@ -23,7 +23,7 @@ from pytest_homeassistant.common import (
     async_mock_service,
 )
 
-from custom_components.scenic_zha.builtin import BUILTIN_EFFECT_SCENES, HUE_EFFECTS
+from custom_components.scenic_zha.builtin import HUE_EFFECTS
 from custom_components.scenic_zha.const import DOMAIN
 from custom_components.scenic_zha.engine import TransportError
 from custom_components.scenic_zha.manager import (
@@ -44,7 +44,6 @@ from custom_components.scenic_zha.models import (
     PaletteSource,
     SceneKind,
     ZoneConfig,
-    ZoneStateRecord,
 )
 from custom_components.scenic_zha.protocol import (
     CLUSTER_HUE_EFFECTS,
@@ -66,6 +65,7 @@ from .common import (
     FakeTransport,
     lamp,
     palette,
+    set_palettes,
     stored_data,
 )
 
@@ -268,7 +268,7 @@ async def test_switching_from_effect_stops_effect_lamps_before_new_scene(
     hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
 ) -> None:
     manager = await ScenicZhaManager.async_load(hass, entry)
-    manager.async_update_palettes([palette()])
+    set_palettes(manager, [palette()])
 
     # lamps 1 to 3 run the effect; lamp 4 has no Hue effects and was set statically
     for next_key in ("custom:a", "relax"):
@@ -370,7 +370,7 @@ async def test_effect_zone_restore_ct_report_and_off_clear(
     await hass.async_block_till_done()
 
     manager = effect_entry.runtime_data
-    assert manager.zone_expected_on(ZONE_ID) == {lamp(n).entity_id for n in range(1, 5)}
+    assert manager.tracker.expected_on(ZONE_ID) == {lamp(n).entity_id for n in range(1, 5)}
     # a Hue effect with a colour temperature preset may show white without ending
     for attributes in (
         {ATTR_COLOR_MODE: ColorMode.XY, ATTR_XY_COLOR: (0.5, 0.4)},
@@ -586,10 +586,10 @@ async def test_custom_effect_persistence_brightness_preset_reject_and_preview_st
         name="Preview",
         source=PaletteSource.CUSTOM,
     )
-    await manager.async_preview_effect(ZONE_ID, preview)
+    await manager.previews.async_preview_effect(ZONE_ID, preview)
     assert all(item.ieee in manager._active_effect_lamps for item in lamps)
     transport.clear()
-    await manager.async_end_preview(ZONE_ID, restore=True)
+    await manager.previews.async_end_preview(ZONE_ID, restore=True)
     stop = hue_stop_effect_payload()
     assert (lamp(1).ieee, CLUSTER_HUE_EFFECTS, CMD_HUE_EFFECT, stop) in transport.signify_commands
     assert (lamp(2).ieee, CLUSTER_HUE_EFFECTS, CMD_HUE_EFFECT, stop) in transport.signify_commands
@@ -614,17 +614,6 @@ async def test_color_only_effect_mixed_lamps_activation_and_restore(
     assert transport.signify_group_commands == []
     assert [cmd[0] for cmd in transport.signify_commands] == [color_lamp.ieee]
     assert [call.data[ATTR_ENTITY_ID] for call in calls] == [ct_lamp.entity_id]
-
-    zone = manager.zones[ZONE_ID]
-    zone.effect_settings["fire"] = EffectSettings(brightness=40.0, mireds=450)
-    record = ZoneStateRecord(active_key="fire", active_kind=SceneKind.EFFECT)
-    outcome = manager._restored_outcome(zone, lamps, record)
-
-    assert outcome.animating == frozenset({color_lamp.entity_id})
-    assert outcome.static_contents[color_lamp.ieee].level == level_from_percent(40.0)
-    assert outcome.static_contents[color_lamp.ieee].mireds == 450
-    assert outcome.static_contents[color_lamp.ieee].xy is None
-    assert BUILTIN_EFFECT_SCENES["fire"].xy is not None
 
 
 @pytest.mark.usefixtures("zha")
@@ -656,7 +645,7 @@ async def test_wide_temp_palette_clamps_on_classic_ct_lamp(
             speed=DEFAULT_EFFECT_SPEED,
             color_temperature=ColorTemperature(mirek=mirek, brightness=50.0),
         )
-        manager.async_update_palettes([custom])
+        set_palettes(manager, [custom])
         await manager.async_activate(ZONE_ID, custom.palette_id)
         by_entity = {call.data[ATTR_ENTITY_ID]: call.data for call in calls}
         assert by_entity[wide.entity_id][ATTR_COLOR_TEMP_KELVIN] == expected_wide
@@ -726,7 +715,7 @@ async def test_live_effect_brightness_edit_sends_new_level(
     assert manager.zone_record(ZONE_ID).brightness == 180
 
     transport.clear()
-    await manager.async_save_zone_scene(
+    await manager.editor.async_save_zone_scene(
         ZONE_ID, "candle", EffectSettings(brightness=80.0), apply=True
     )
     assert transport.signify_group_commands == [
@@ -768,7 +757,7 @@ async def test_partial_effect_reapply_skips_off_nested_room(
         assert manager.zone_record(ZONE_TWO_ID).active_key is None
 
         transport.clear()
-        await manager.async_save_zone_scene(
+        await manager.editor.async_save_zone_scene(
             ZONE_ID, "candle", EffectSettings(speed=0.3), apply=True
         )
         assert manager.zone_record(ZONE_TWO_ID).active_key is None
@@ -828,12 +817,12 @@ async def test_preview_effect_clears_overlap_and_palette_preview_stops_effect(
             name="Preview",
             source=PaletteSource.CUSTOM,
         )
-        await manager.async_preview_effect(ZONE_ID, preview)
+        await manager.previews.async_preview_effect(ZONE_ID, preview)
         assert manager.zone_record(ZONE_TWO_ID).active_key is None
         assert {l1.ieee, l2.ieee} <= manager._active_effect_lamps.keys()
 
         transport.clear()
-        await manager.async_preview_palette(ZONE_ID, [PaletteColor(0.5, 0.4, 80.0)])
+        await manager.previews.async_preview_palette(ZONE_ID, [PaletteColor(0.5, 0.4, 80.0)])
         stop = hue_stop_effect_payload()
         assert transport.signify_commands == [
             (l1.ieee, CLUSTER_HUE_EFFECTS, CMD_HUE_EFFECT, stop),
