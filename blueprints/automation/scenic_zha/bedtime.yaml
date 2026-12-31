@@ -1,8 +1,8 @@
 blueprint:
   name: "Scenic-ZHA: Bedtime"
   description: >-
-    Fades lights (and optional plugs) off to finish by bedtime. Use Start event or End event under
-    Advanced to trigger Nightlight automations.
+    Fades lights (and optional plugs) off to finish by bedtime. Emits scenic_zha_routine events
+    (started and finished) that can trigger Nightlight automations.
   domain: automation
   source_url: https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/bedtime.yaml
   homeassistant:
@@ -102,36 +102,6 @@ blueprint:
                 - domain:
                     - input_datetime
                     - time
-        start_event:
-          name: Start event
-          description: >-
-            Fire an event when fade-off begins, for other automations (such as Nightlight). Auto
-            names it <automation_name>_started.
-          default: "off"
-          selector:
-            select:
-              custom_value: true
-              mode: dropdown
-              options:
-                - label: "Off"
-                  value: "off"
-                - label: Auto
-                  value: auto
-        end_event:
-          name: End event
-          description: >-
-            Fire an event when fade-off finishes at Bedtime, for other automations (such as
-            Nightlight). Auto names it <automation_name>_ended.
-          default: "off"
-          selector:
-            select:
-              custom_value: true
-              mode: dropdown
-              options:
-                - label: "Off"
-                  value: "off"
-                - label: Auto
-                  value: auto
 
 mode: restart
 
@@ -180,13 +150,6 @@ variables:
   fade_minutes: !input fade_minutes
   only_when_home: !input only_when_home
   presence_entity: !input presence_entity
-  auto_slug: "{{ ((this.attributes.friendly_name | default(this.object_id, true) | slugify)[:56] | regex_replace('_+$', '')) or 'scenic_zha' }}"
-  start_event_raw: !input start_event
-  start_event_name: >-
-    {{ '' if start_event_raw in ['', 'off', false, none] else (auto_slug ~ '_started' if start_event_raw == 'auto' else (start_event_raw | string | trim)) }}
-  end_event_raw: !input end_event
-  end_event_name: >-
-    {{ '' if end_event_raw in ['', 'off', false, none] else (auto_slug ~ '_ended' if end_event_raw == 'auto' else (end_event_raw | string | trim)) }}
 
 conditions:
   - condition: template
@@ -203,13 +166,6 @@ actions:
       switches_list: >-
         {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
       on_lights: "{{ lights_list | select('is_state', 'on') | list }}"
-  - event: scenic_zha_routine
-    event_data:
-      routine: bedtime
-      phase: started
-      reason: "{{ run_reason }}"
-      source: "{{ this.entity_id }}"
-      zones: []
   - if:
       - condition: template
         value_template: "{{ on_lights | length > 0 }}"
@@ -220,19 +176,13 @@ actions:
           entity_id: "{{ on_lights }}"
         data:
           transition: "{{ fade_minutes | int(15) * 60 }}"
-  - if:
-      - condition: template
-        value_template: "{{ start_event_name != '' }}"
-    then:
-      - action: scenic_zha.fire_routine_event
-        continue_on_error: true
-        data:
-          event_type: "{{ start_event_name }}"
-          event_data:
-            source: "{{ this.entity_id }}"
-            automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
-            phase: started
-            reason: "{{ run_reason }}"
+  - event: scenic_zha_routine
+    event_data:
+      routine: bedtime
+      phase: started
+      reason: "{{ run_reason }}"
+      source: "{{ this.entity_id }}"
+      zones: []
   - if:
       - condition: template
         value_template: "{{ fade_minutes | int(15) > 0 }}"
@@ -256,16 +206,3 @@ actions:
       reason: "{{ run_reason }}"
       source: "{{ this.entity_id }}"
       zones: []
-  - if:
-      - condition: template
-        value_template: "{{ end_event_name != '' }}"
-    then:
-      - action: scenic_zha.fire_routine_event
-        continue_on_error: true
-        data:
-          event_type: "{{ end_event_name }}"
-          event_data:
-            source: "{{ this.entity_id }}"
-            automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
-            phase: ended
-            reason: "{{ run_reason }}"

@@ -109,7 +109,11 @@ async def test_scene_in_use_refusals(
                     "bedtime",
                     "Bedtime",
                     {
-                        "start_trigger": {"trigger": "event", "event_type": "bedtime_started"},
+                        "start_trigger": {
+                            "trigger": "event",
+                            "event_type": "scenic_zha_routine",
+                            "event_data": {"routine": "bedtime", "phase": "started"},
+                        },
                         "zones": [SELECT],
                         "scene": "custom:a",
                     },
@@ -300,7 +304,11 @@ async def test_builtin_room_custom_name_routine_refusals(
                         "bedtime_custom",
                         "Bedtime Custom",
                         {
-                            "start_trigger": {"trigger": "event", "event_type": "bedtime_started"},
+                            "start_trigger": {
+                                "trigger": "event",
+                                "event_type": "scenic_zha_routine",
+                                "event_data": {"routine": "bedtime", "phase": "started"},
+                            },
                             "zones": [select_one],
                             "scene": "Sleep Glow",
                         },
@@ -311,7 +319,11 @@ async def test_builtin_room_custom_name_routine_refusals(
                         "bedtime_default",
                         "Bedtime Default",
                         {
-                            "start_trigger": {"trigger": "event", "event_type": "bedtime_started"},
+                            "start_trigger": {
+                                "trigger": "event",
+                                "event_type": "scenic_zha_routine",
+                                "event_data": {"routine": "bedtime", "phase": "started"},
+                            },
                             "zones": [select_one],
                             "scene": "Blossom",
                         },
@@ -322,7 +334,11 @@ async def test_builtin_room_custom_name_routine_refusals(
                         "bedtime_other",
                         "Bedtime Other",
                         {
-                            "start_trigger": {"trigger": "event", "event_type": "bedtime_started"},
+                            "start_trigger": {
+                                "trigger": "event",
+                                "event_type": "scenic_zha_routine",
+                                "event_data": {"routine": "bedtime", "phase": "started"},
+                            },
                             "zones": [select_two],
                             "scene": "North Glow",
                         },
@@ -584,7 +600,11 @@ async def test_room_automation_helpers_order(
             "nightlight",
             "Nightlight",
             {
-                "start_trigger": {"trigger": "event", "event_type": "bedtime_started"},
+                "start_trigger": {
+                    "trigger": "event",
+                    "event_type": "scenic_zha_routine",
+                    "event_data": {"routine": "bedtime", "phase": "started"},
+                },
                 "zones": [SELECT],
                 "auto_off_minutes_helper": "input_number.nightlight_minutes",
                 "auto_off_helper": "input_boolean.nightlight_auto_off",

@@ -16,7 +16,6 @@ from .const import (
     EVENT_ROUTINE,
     SERVICE_ACTIVATE,
     SERVICE_ACTIVATE_SCENE,
-    SERVICE_FIRE_ROUTINE_EVENT,
 )
 
 if TYPE_CHECKING:
@@ -25,8 +24,7 @@ if TYPE_CHECKING:
 
 _ACTIVATE_ACTION: Final = f"{DOMAIN}.{SERVICE_ACTIVATE}"
 _ACTIVATE_SCENE_ACTION: Final = f"{DOMAIN}.{SERVICE_ACTIVATE_SCENE}"
-_FIRE_EVENT_ACTION: Final = f"{DOMAIN}.{SERVICE_FIRE_ROUTINE_EVENT}"
-_ACTIONS: Final = (_ACTIVATE_ACTION, _ACTIVATE_SCENE_ACTION, _FIRE_EVENT_ACTION)
+_ACTIONS: Final = (_ACTIVATE_ACTION, _ACTIVATE_SCENE_ACTION)
 
 # The helpers the dashboard shows on a routine's page, in this order
 HELPER_DOMAINS: Final = ("input_datetime", "time", "input_number", "input_select", "input_boolean")

@@ -43,7 +43,7 @@ custom_components/scenic_zha/
   __init__.py         setup, unload, entry removal, room and scene-loss listeners
   const.py            domain, config/storage keys, service/signal names, palette/effect limits
   manifest.json       integration metadata, dependencies, version
-  services.yaml       service schemas for activate, activate_scene, rewrite_scenes, fire_routine_event
+  services.yaml       service schemas for activate, activate_scene, rewrite_scenes
   palettes.json       133 built-in Hue palettes (read once, never written to storage)
   translations/       en.json and nl.json (must share identical key sets)
   icons.json          entity and service icon mappings
@@ -70,7 +70,7 @@ custom_components/scenic_zha/
   switch.py           per-zone dynamic playback switch
   routine_summaries.py  compact dashboard routine summaries and shared config-parsing helpers
   routines.py         reads labelled automations/scripts and standalone plugs, switches, scene_users, format_entity_list_label
-  services.py         activate, activate_scene, rewrite_scenes, fire_routine_event
+  services.py         activate, activate_scene, rewrite_scenes
   dashboard_store.py  stdlib-only store normalization (layouts, orders) and scan_scene_images
   dashboard_state.py  dashboard state, async scene-image refresh (5 s cooldown), registry/routine listeners
   dashboard_payloads.py  config/library/subscribe payloads, swatches, colour conversions, umbrella detection
@@ -388,8 +388,8 @@ checks (`_is_within_root`), and atomic writes (`_write_bytes_atomic`) for tiles 
 
 ## Routine events & blueprints
 
-`services.py` provides `scenic_zha.fire_routine_event` (validating slugs and blocking reserved HA event
-names/prefixes via `_validate_routine_event_type`). `ScenicZhaCatalogSensor` (`sensor.scenic_zha_scenes`) lists
+Routine blueprints emit `scenic_zha_routine` bus events (`routine`, `phase`, `reason`, `source`, `zones`).
+`ScenicZhaCatalogSensor` (`sensor.scenic_zha_scenes`) lists
 scenes offered across rooms (falling back to `DEFAULT_ZONE_SCENES`). Routine and remote blueprints pick from
 `sensor.scenic_zha_scenes` and call `scenic_zha.activate_scene` on room `select` entities (reading the
 select's `scene_key` only for active-state checks). `routines.py` reads these automations (never modifying them), exports `format_entity_list_label`, computes

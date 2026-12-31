@@ -168,36 +168,6 @@ blueprint:
             entity:
               filter:
                 - domain: input_number
-        start_event:
-          name: Start event
-          description: >-
-            Fire an event when this starts, for other automations. Auto names it
-            <automation_name>_started.
-          default: "off"
-          selector:
-            select:
-              custom_value: true
-              mode: dropdown
-              options:
-                - label: "Off"
-                  value: "off"
-                - label: Auto
-                  value: auto
-        end_event:
-          name: End event
-          description: >-
-            Fire an event when this ends, for other automations. Auto names it
-            <automation_name>_ended.
-          default: "off"
-          selector:
-            select:
-              custom_value: true
-              mode: dropdown
-              options:
-                - label: "Off"
-                  value: "off"
-                - label: Auto
-                  value: auto
 
 mode: restart
 
@@ -252,13 +222,6 @@ variables:
   off_after_helper: !input off_after_helper
   only_when_home: !input only_when_home
   presence_entity: !input presence_entity
-  auto_slug: "{{ ((this.attributes.friendly_name | default(this.object_id, true) | slugify)[:56] | regex_replace('_+$', '')) or 'scenic_zha' }}"
-  start_event_raw: !input start_event
-  start_event_name: >-
-    {{ '' if start_event_raw in ['', 'off', false, none] else (auto_slug ~ '_started' if start_event_raw == 'auto' else (start_event_raw | string | trim)) }}
-  end_event_raw: !input end_event
-  end_event_name: >-
-    {{ '' if end_event_raw in ['', 'off', false, none] else (auto_slug ~ '_ended' if end_event_raw == 'auto' else (end_event_raw | string | trim)) }}
 
 conditions:
   - condition: template
@@ -321,19 +284,6 @@ actions:
       reason: "{{ reason }}"
       source: "{{ this.entity_id }}"
       zones: "{{ eligible_all_zones }}"
-  - if:
-      - condition: template
-        value_template: "{{ start_event_name != '' }}"
-    then:
-      - action: scenic_zha.fire_routine_event
-        continue_on_error: true
-        data:
-          event_type: "{{ start_event_name }}"
-          event_data:
-            source: "{{ this.entity_id }}"
-            automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
-            phase: started
-            reason: "{{ reason }}"
   - variables:
       active: "{{ eligible }}"
       active_lamps: "{{ eligible_lamps }}"
@@ -415,20 +365,6 @@ actions:
                 reason: "{{ reason }}"
                 source: "{{ this.entity_id }}"
                 zones: "{{ eligible_all_zones }}"
-            - &fire_end_cancelled
-              if:
-                - condition: template
-                  value_template: "{{ end_event_name != '' }}"
-              then:
-                - action: scenic_zha.fire_routine_event
-                  continue_on_error: true
-                  data:
-                    event_type: "{{ end_event_name }}"
-                    event_data:
-                      source: "{{ this.entity_id }}"
-                      automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
-                      phase: ended
-                      reason: cancelled
             - stop: Wake-up cancelled
         - variables:
             step_next: "{{ repeat.item.next }}"
@@ -497,7 +433,6 @@ actions:
         value_template: "{{ finished_zones | length == 0 }}"
     then:
       - *wake_up_cancelled_event
-      - *fire_end_cancelled
       - stop: Wake-up cancelled during finish step
   - event: scenic_zha_routine
     event_data:
@@ -506,19 +441,6 @@ actions:
       reason: "{{ reason }}"
       source: "{{ this.entity_id }}"
       zones: "{{ finished_zones }}"
-  - if:
-      - condition: template
-        value_template: "{{ end_event_name != '' }}"
-    then:
-      - action: scenic_zha.fire_routine_event
-        continue_on_error: true
-        data:
-          event_type: "{{ end_event_name }}"
-          event_data:
-            source: "{{ this.entity_id }}"
-            automation: "{{ this.attributes.friendly_name | default(this.entity_id, true) }}"
-            phase: ended
-            reason: "{{ reason }}"
   - if:
       - condition: template
         value_template: >-
