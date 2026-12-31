@@ -54,7 +54,7 @@ Shared conventions:
 - **Leaving Home** and **Bedtime** fade off `light.*` entities.
 - **Wake Up** finishes on one of 6 fixed whites (`Bright`, `Read`, `Cool bright`, `Concentrate`, `Energize`, `Daylight bright`) after `Nightlight` → `Rest` → `Relax` → `Bright`.
 - **Evening Lights**, **Coming Home**, **Nightlight**, and **Away** pick from `sensor.scenic_zha_scenes` and call `scenic_zha.activate_scene` (room-only Saved scenes apply only to their own room).
-- **Wake Up**, **Evening Lights**, **Coming Home**, and **Nightlight** accept an optional **Lights** list to limit selected room(s) to specific bulbs (e.g. table/bedside lamps while leaving ceiling lights off); rooms with no listed light still act as whole rooms.
+- **Wake Up** accepts an optional **Lights** list to limit selected room(s) to specific bulbs (e.g. table/bedside lamps while leaving ceiling lights off); rooms with no listed light still act as whole rooms. **Evening Lights**, **Coming Home**, and **Nightlight** use per-room light exclusions configured in the scene editor (**Lights** chips).
 - Safe across timezone and DST changes.
 - Optional **Advanced** inputs add dashboard helpers (overriding typed values while set) and **Switches / plugs** (Evening Lights, Coming Home, Leaving Home, Bedtime).
 
@@ -102,7 +102,7 @@ Fades lights off to finish at **Bedtime** (times before `05:00` count as the pre
 
 ### Scenic-ZHA: Nightlight (`nightlight.yaml`)
 
-Starts a dim scene on selected rooms or specific lights from any trigger (such as Bedtime's `scenic_zha_routine` event with `routine: bedtime` and `phase: started` or `finished`, a fixed time, or a switch) and optionally fades them off later if untouched. Create separate Nightlight automations when some lights should auto-turn off (e.g. upstairs landing) and others should stay on (e.g. a bedside lamp).
+Starts a dim scene on selected rooms from any trigger (such as Bedtime's `scenic_zha_routine` event with `routine: bedtime` and `phase: started` or `finished`, a fixed time, or a switch) and optionally fades them off later if untouched. Create separate Nightlight automations when some lights should auto-turn off (e.g. upstairs landing) and others should stay on (e.g. a bedside lamp).
 
 - **Defaults:** `Nightlight`, `5 s` fade, **Only if already on** `off`, **Turn off afterwards** `on` (`30 min`), **Only when someone is home** `on`.
 - **Helpers:** Turn off afterwards, Nightlight time (minutes).

@@ -1,7 +1,7 @@
 blueprint:
   name: "Scenic-ZHA: Nightlight"
   description: >-
-    Starts a dim nightlight scene on rooms or specific light(s) from any trigger (such as Bedtime's
+    Starts a dim nightlight scene on rooms from any trigger (such as Bedtime's
     scenic_zha_routine event, a time, or a switch) and optionally fades them off later if untouched.
   domain: automation
   source_url: https://github.com/Picardas/scenic-zha/blob/main/blueprints/automation/scenic_zha/nightlight.yaml
@@ -24,17 +24,6 @@ blueprint:
           filter:
             - integration: scenic_zha
               domain: select
-    lights:
-      name: Lights (optional)
-      description: >-
-        Limit selected room(s) to specific light(s) (e.g. a bedside lamp or upstairs light). Rooms
-        with no light listed here use the whole room.
-      default: []
-      selector:
-        entity:
-          multiple: true
-          filter:
-            - domain: light
     scene:
       name: Scene
       description: Scene to activate for the nightlight.
@@ -48,15 +37,15 @@ blueprint:
     only_if_on:
       name: Only if already on
       description: >-
-        Only switch lights/rooms that are already lit to the nightlight scene (skip lights that are
-        off). Turn off to turn lights on even if they are off.
+        Only switch rooms that are already lit to the nightlight scene (skip rooms that are
+        off). Turn off to turn rooms on even if they are off.
       default: false
       selector:
         boolean: {}
     auto_off:
       name: Turn off afterwards
       description: >-
-        Fade nightlight rooms/lights off after Nightlight time if untouched. Turn off to leave them
+        Fade nightlight rooms off after Nightlight time if untouched. Turn off to leave them
         on until you switch them off yourself.
       default: true
       selector:
@@ -129,7 +118,6 @@ triggers: !input start_trigger
 
 variables:
   zones_input: !input zones
-  lights_input: !input lights
   scene_key: !input scene
   only_if_on: !input only_if_on
   auto_off: !input auto_off
@@ -160,169 +148,76 @@ actions:
       run_reason: "{{ trigger.platform if trigger is defined and trigger.platform is defined else 'manual' }}"
       zones_list: >-
         {{ ([zones_input] if zones_input else []) if zones_input is string else (zones_input or []) }}
-      lights_list: >-
-        {{ ([lights_input] if lights_input else []) if lights_input is string else (lights_input or []) }}
       req_scene: "{{ (scene_key or '') | string | trim }}"
       require_on: "{{ only_if_on | bool(false) }}"
-      target_plan: >-
-        {%- set ns = namespace(zones=[], lamps=[]) -%}
+      target_zones: >-
+        {%- set ns = namespace(zones=[]) -%}
         {%- if req_scene != '' -%}
           {%- for z in zones_list -%}
-            {%- set room_lamps = state_attr(z, 'lamp_entity_ids') -%}
-            {%- if lights_list | length > 0 -%}
-              {%- if room_lamps is iterable and room_lamps is not string -%}
-                {%- set chosen = lights_list | select('in', room_lamps) | list -%}
-              {%- elif zones_list | length == 1 -%}
-                {%- set chosen = lights_list -%}
-              {%- else -%}
-                {%- set chosen = [] -%}
-              {%- endif -%}
-            {%- else -%}
-              {%- set chosen = [] -%}
-            {%- endif -%}
-            {%- if chosen | length > 0 -%}
-              {%- set eligible_chosen = (chosen | select('is_state', 'on') | list) if (require_on | bool(false)) else chosen -%}
-              {%- if eligible_chosen | length > 0 -%}
-                {%- set ns.lamps = ns.lamps + [{'zone': z, 'lights': eligible_chosen}] -%}
-              {%- endif -%}
-            {%- else -%}
-              {%- set light_id = state_attr(z, 'light_entity_id') -%}
-              {%- if light_id is not none and (not (require_on | bool(false)) or is_state(light_id, 'on')) -%}
-                {%- set ns.zones = ns.zones + [z] -%}
-              {%- endif -%}
+            {%- set light_id = state_attr(z, 'light_entity_id') -%}
+            {%- if light_id is not none and (not (require_on | bool(false)) or is_state(light_id, 'on')) -%}
+              {%- set ns.zones = ns.zones + [z] -%}
             {%- endif -%}
           {%- endfor -%}
         {%- endif -%}
-        {{ {'zones': ns.zones, 'lamps': ns.lamps} }}
-      target_zones: "{{ target_plan.zones }}"
-      target_lamp_entries: "{{ target_plan.lamps }}"
-      active_all_zones: "{{ target_zones + (target_lamp_entries | map(attribute='zone') | list) }}"
-      started_keys: {}
-      started_lamp_keys: {}
-      failed_zones: []
-      failed_lamps: []
+        {{ ns.zones }}
   - if:
       - condition: template
-        value_template: "{{ active_all_zones | length == 0 }}"
+        value_template: "{{ target_zones | length == 0 }}"
     then:
       - stop: No eligible nightlight targets
-  - if:
-      - condition: template
-        value_template: "{{ target_zones | length > 0 }}"
-    then:
-      - variables:
-          prev_keys: >-
-            {%- set ns = namespace(map={}) -%}
-            {%- for z in target_zones -%}
-              {%- set sk = state_attr(z, 'scene_key') | default('', true) | string -%}
-              {%- set ns.map = dict(ns.map, **{z: sk}) -%}
-            {%- endfor -%}
-            {{ ns.map }}
-      - action: scenic_zha.activate_scene
-        continue_on_error: true
-        target:
-          entity_id: "{{ target_zones }}"
-        data:
-          scene: "{{ req_scene }}"
-          transition: "{{ transition | float(5) }}"
-      - variables:
-          started_keys: >-
-            {%- set ns = namespace(map={}) -%}
-            {%- for z in target_zones -%}
-              {%- set sk = state_attr(z, 'scene_key') | default('', true) | string -%}
-              {%- set ns.map = dict(ns.map, **{z: sk}) -%}
-            {%- endfor -%}
-            {{ ns.map }}
-          failed_zones: >-
-            {%- set ns = namespace(items=[]) -%}
-            {%- set prev = prev_keys if prev_keys is mapping else {} -%}
-            {%- set want = req_scene | lower -%}
-            {%- for z in target_zones -%}
-              {%- set pk = prev.get(z, '') | default('', true) | string -%}
-              {%- set cur_key = state_attr(z, 'scene_key') | default('', true) | string -%}
-              {%- set cur_active = state_attr(z, 'active_scene') | default('', true) | string -%}
-              {%- set se = state_attr(z, 'scene_entities') -%}
-              {%- set se = se if se is mapping else {} -%}
-              {%- set sbn = state_attr(z, 'scene_entities_by_name') -%}
-              {%- set sbn = sbn if sbn is mapping else {} -%}
-              {%- set want_ent = sbn.get(req_scene, '') | default('', true) | string -%}
-              {%- set nl_target_match = (cur_key | lower) == want
-                or (cur_active | lower) == want
-                or (cur_key | lower) == want.replace(' ', '_')
-                or (want_ent != '' and se.get(cur_key, '') == want_ent) -%}
-              {%- if pk != '' and cur_key == pk and not nl_target_match -%}
-                {%- set ns.items = ns.items + [z] -%}
-              {%- endif -%}
-            {%- endfor -%}
-            {{ ns.items }}
-  - if:
-      - condition: template
-        value_template: "{{ target_lamp_entries | length > 0 }}"
-    then:
-      - variables:
-          prev_lamp_keys: >-
-            {%- set ns = namespace(map={}) -%}
-            {%- for entry in target_lamp_entries -%}
-              {%- set lmap = state_attr(entry.zone, 'lamp_scenes') -%}
-              {%- set lmap = lmap if lmap is mapping else {} -%}
-              {%- for l in entry.lights -%}
-                {%- set ns.map = dict(ns.map, **{l: (lmap.get(l, '') | default('', true) | string)}) -%}
-              {%- endfor -%}
-            {%- endfor -%}
-            {{ ns.map }}
-      - repeat:
-          for_each: "{{ target_lamp_entries }}"
-          sequence:
-            - action: scenic_zha.activate_scene
-              continue_on_error: true
-              target:
-                entity_id: "{{ repeat.item.zone }}"
-              data:
-                scene: "{{ req_scene }}"
-                lights: "{{ repeat.item.lights }}"
-                transition: "{{ transition | float(5) }}"
-      - variables:
-          started_lamp_keys: >-
-            {%- set ns = namespace(map={}) -%}
-            {%- for entry in target_lamp_entries -%}
-              {%- set lmap = state_attr(entry.zone, 'lamp_scenes') -%}
-              {%- set lmap = lmap if lmap is mapping else {} -%}
-              {%- for l in entry.lights -%}
-                {%- set ns.map = dict(ns.map, **{l: (lmap.get(l, '') | default('', true) | string)}) -%}
-              {%- endfor -%}
-            {%- endfor -%}
-            {{ ns.map }}
-          failed_lamps: >-
-            {%- set ns = namespace(items=[]) -%}
-            {%- set prev = prev_lamp_keys if prev_lamp_keys is mapping else {} -%}
-            {%- set want = req_scene | lower -%}
-            {%- for entry in target_lamp_entries -%}
-              {%- set lmap = state_attr(entry.zone, 'lamp_scenes') -%}
-              {%- set lmap = lmap if lmap is mapping else {} -%}
-              {%- set se = state_attr(entry.zone, 'scene_entities') -%}
-              {%- set se = se if se is mapping else {} -%}
-              {%- set sbn = state_attr(entry.zone, 'scene_entities_by_name') -%}
-              {%- set sbn = sbn if sbn is mapping else {} -%}
-              {%- set want_ent = sbn.get(req_scene, '') | default('', true) | string -%}
-              {%- for l in entry.lights -%}
-                {%- set pk = prev.get(l, '') | default('', true) | string -%}
-                {%- set cur_key = lmap.get(l, '') | default('', true) | string -%}
-                {%- set nl_target_match = (cur_key | lower) == want
-                  or (cur_key | lower) == want.replace(' ', '_')
-                  or (want_ent != '' and se.get(cur_key, '') == want_ent) -%}
-                {%- if pk != '' and cur_key == pk and not nl_target_match -%}
-                  {%- set ns.items = ns.items + [l] -%}
-                {%- endif -%}
-              {%- endfor -%}
-            {%- endfor -%}
-            {{ ns.items }}
+  - variables:
+      prev_keys: >-
+        {%- set ns = namespace(map={}) -%}
+        {%- for z in target_zones -%}
+          {%- set sk = state_attr(z, 'scene_key') | default('', true) | string -%}
+          {%- set ns.map = dict(ns.map, **{z: sk}) -%}
+        {%- endfor -%}
+        {{ ns.map }}
+  - action: scenic_zha.activate_scene
+    continue_on_error: true
+    target:
+      entity_id: "{{ target_zones }}"
+    data:
+      scene: "{{ req_scene }}"
+      transition: "{{ transition | float(5) }}"
+  - variables:
+      started_keys: >-
+        {%- set ns = namespace(map={}) -%}
+        {%- for z in target_zones -%}
+          {%- set sk = state_attr(z, 'scene_key') | default('', true) | string -%}
+          {%- set ns.map = dict(ns.map, **{z: sk}) -%}
+        {%- endfor -%}
+        {{ ns.map }}
+      failed_zones: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- set prev = prev_keys if prev_keys is mapping else {} -%}
+        {%- set want = req_scene | lower -%}
+        {%- for z in target_zones -%}
+          {%- set pk = prev.get(z, '') | default('', true) | string -%}
+          {%- set cur_key = state_attr(z, 'scene_key') | default('', true) | string -%}
+          {%- set cur_active = state_attr(z, 'active_scene') | default('', true) | string -%}
+          {%- set se = state_attr(z, 'scene_entities') -%}
+          {%- set se = se if se is mapping else {} -%}
+          {%- set sbn = state_attr(z, 'scene_entities_by_name') -%}
+          {%- set sbn = sbn if sbn is mapping else {} -%}
+          {%- set want_ent = sbn.get(req_scene, '') | default('', true) | string -%}
+          {%- set nl_target_match = (cur_key | lower) == want
+            or (cur_active | lower) == want
+            or (cur_key | lower) == want.replace(' ', '_')
+            or (want_ent != '' and se.get(cur_key, '') == want_ent) -%}
+          {%- if pk != '' and cur_key == pk and not nl_target_match -%}
+            {%- set ns.items = ns.items + [z] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
   - event: scenic_zha_routine
     event_data:
       routine: nightlight
       phase: started
       reason: "{{ run_reason }}"
       source: "{{ this.entity_id }}"
-      zones: "{{ active_all_zones }}"
+      zones: "{{ target_zones }}"
   - if:
       - condition: template
         value_template: >-
@@ -345,9 +240,7 @@ actions:
           still_nl_lights: >-
             {%- set ns = namespace(items=[]) -%}
             {%- set keys = started_keys if started_keys is mapping else {} -%}
-            {%- set lamp_keys = started_lamp_keys if started_lamp_keys is mapping else {} -%}
             {%- set f_zones = failed_zones if failed_zones is iterable and failed_zones is not string else [] -%}
-            {%- set f_lamps = failed_lamps if failed_lamps is iterable and failed_lamps is not string else [] -%}
             {%- set want = req_scene | lower -%}
             {%- for z in target_zones -%}
               {%- set light_id = state_attr(z, 'light_entity_id') -%}
@@ -369,27 +262,6 @@ actions:
                 {%- set ns.items = ns.items + [light_id] -%}
               {%- endif -%}
             {%- endfor -%}
-            {%- for entry in target_lamp_entries -%}
-              {%- set lmap = state_attr(entry.zone, 'lamp_scenes') -%}
-              {%- set lmap = lmap if lmap is mapping else {} -%}
-              {%- set se = state_attr(entry.zone, 'scene_entities') -%}
-              {%- set se = se if se is mapping else {} -%}
-              {%- set sbn = state_attr(entry.zone, 'scene_entities_by_name') -%}
-              {%- set sbn = sbn if sbn is mapping else {} -%}
-              {%- set want_ent = sbn.get(req_scene, '') | default('', true) | string -%}
-              {%- for l in entry.lights -%}
-                {%- set sk = lamp_keys.get(l, '') | default('', true) | string -%}
-                {%- set cur_key = lmap.get(l, '') | default('', true) | string -%}
-                {%- set nl_match = (cur_key == sk) if sk != '' else (
-                  (cur_key | lower) == want
-                  or (cur_key | lower) == want.replace(' ', '_')
-                  or (want_ent != '' and se.get(cur_key, '') == want_ent)
-                ) -%}
-                {%- if l not in f_lamps and is_state(l, 'on') and nl_match -%}
-                  {%- set ns.items = ns.items + [l] -%}
-                {%- endif -%}
-              {%- endfor -%}
-            {%- endfor -%}
             {{ ns.items }}
       - if:
           - condition: template
@@ -407,4 +279,4 @@ actions:
       phase: finished
       reason: "{{ run_reason }}"
       source: "{{ this.entity_id }}"
-      zones: "{{ active_all_zones }}"
+      zones: "{{ target_zones }}"
