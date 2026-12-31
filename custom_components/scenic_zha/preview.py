@@ -115,8 +115,8 @@ class PreviewRunner:
         manager.async_clear_zone(zone_id, context)
         for other in manager.zones_sharing_lamps(zone):
             manager.async_clear_zone(other.zone_id, context)
-        manager._fade_poller.stop_lamps(lamp.ieee for lamp in lamps)  # noqa: SLF001
-        manager._clear_lamp_scenes(lamp.ieee for lamp in lamps)  # noqa: SLF001
+        manager.fade_poller.stop_lamps(lamp.ieee for lamp in lamps)
+        manager.clear_lamp_scenes(lamp.ieee for lamp in lamps)
         return zone, lamps, first_preview
 
     async def async_preview_palette(
@@ -134,12 +134,12 @@ class PreviewRunner:
         :raises HomeAssistantError: The zone's group or light is unknown, or sending failed.
         """
         manager = self._manager
-        async with manager._locks[zone_id]:  # noqa: SLF001
+        async with manager.zone_lock(zone_id):
             if manager.is_closed:
                 return
             zone, lamps, _ = self._prepare_preview(zone_id, owner, context)
             try:
-                await manager._async_stop_tracked_effect_lamps(zone_id, lamps)  # noqa: SLF001
+                await manager.dispatcher.async_stop_effect_lamps(zone_id, lamps)
             except TransportError as err:
                 raise send_failed(err) from err
             preview_palette = Palette(
@@ -153,9 +153,7 @@ class PreviewRunner:
             targets = assign_targets(lamps, zone.clusters, preview_palette)
             dynamic_lamps = [lamp for lamp in lamps if lamp.kind is LampKind.DYNAMIC]
             gradient_lamps = (
-                await manager._engine.async_gradient_lamps(dynamic_lamps)  # noqa: SLF001
-                if dynamic_lamps
-                else set()
+                await manager.engine.async_gradient_lamps(dynamic_lamps) if dynamic_lamps else set()
             )
             for lamp in dynamic_lamps:
                 if lamp.ieee in gradient_lamps:
@@ -163,9 +161,7 @@ class PreviewRunner:
                     targets[lamp.ieee] = replace(target, xy=target.gradient.points[0])
             results = await asyncio.gather(
                 *(
-                    manager._async_turn_on(  # noqa: SLF001
-                        lamp, targets[lamp.ieee], None, None, context
-                    )
+                    manager.dispatcher.async_turn_on(lamp, targets[lamp.ieee], None, None, context)
                     for lamp in lamps
                 ),
                 return_exceptions=True,
@@ -190,15 +186,15 @@ class PreviewRunner:
         :raises HomeAssistantError: The zone's group or light is unknown, or sending failed.
         """
         manager = self._manager
-        async with manager._locks[zone_id]:  # noqa: SLF001
+        async with manager.zone_lock(zone_id):
             if manager.is_closed:
                 return
             zone, lamps, first_preview = self._prepare_preview(zone_id, owner, context)
             preview_context = Context() if context is None else context
             try:
                 if first_preview:
-                    await manager._async_stop_tracked_effect_lamps(zone_id, lamps)  # noqa: SLF001
-                await manager._async_start_effect(  # noqa: SLF001
+                    await manager.dispatcher.async_stop_effect_lamps(zone_id, lamps)
+                await manager.dispatcher.async_start_effect(
                     zone,
                     lamps,
                     effect,
@@ -209,7 +205,7 @@ class PreviewRunner:
                     context=preview_context,
                 )
                 if not manager.is_closed:
-                    manager._notify_playback_updated()  # noqa: SLF001
+                    manager.notify_playback_updated()
             except TransportError as err:
                 raise send_failed(err) from err
 
@@ -223,7 +219,7 @@ class PreviewRunner:
     ) -> None:
         """Finish a palette or effect preview on `zone_id`, restoring prior state when requested."""
         manager = self._manager
-        async with manager._locks[zone_id]:  # noqa: SLF001
+        async with manager.zone_lock(zone_id):
             if manager.is_closed:
                 return
             if owner is not None and (
@@ -247,7 +243,7 @@ class PreviewRunner:
                 )
                 return
             try:
-                await manager._async_stop_tracked_effect_lamps(zone_id, lamps)  # noqa: SLF001
+                await manager.dispatcher.async_stop_effect_lamps(zone_id, lamps)
             except TransportError as err:
                 _LOGGER.warning(
                     "Could not stop the effect on zone %s after preview: %s", zone_id, err
@@ -270,7 +266,7 @@ class PreviewRunner:
         ):
             return False
         try:
-            await manager._async_activate_locked(  # noqa: SLF001
+            await manager.async_activate_locked(
                 zone.zone_id,
                 snapshot.active_key,
                 brightness=snapshot.brightness,
@@ -298,7 +294,7 @@ class PreviewRunner:
         manager = self._manager
         await asyncio.gather(
             *(
-                manager._async_set_lamp(  # noqa: SLF001
+                manager.dispatcher.async_set_lamp(
                     lamp,
                     captured_content(lamp_states[lamp.ieee]),
                     SCENE_TRANSITION,

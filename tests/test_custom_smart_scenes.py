@@ -23,6 +23,7 @@ from custom_components.scenic_zha.builtin import SMART_SCENES, STANDARD_SCENES
 from custom_components.scenic_zha.const import (
     CONF_ZONES,
     DOMAIN,
+    MAX_CUSTOM_SMART_SCENES,
     SIGNAL_DASHBOARD_UPDATED,
     SIGNAL_LIBRARY_UPDATED,
     SIGNAL_SMART_SCENE_SLOT,
@@ -34,7 +35,6 @@ from custom_components.scenic_zha.dashboard import (
     ERR_NAME_TAKEN,
     ERR_SCENE_IN_USE,
     ERR_TOO_MANY,
-    MAX_CUSTOM_SMART_SCENES,
 )
 from custom_components.scenic_zha.engine import TransportError
 from custom_components.scenic_zha.library import parse_custom_smart_scenes
@@ -476,7 +476,7 @@ async def test_save_and_delete_smart_scene_validation_errors(
         )
     )["scene_key"]
 
-    with patch("custom_components.scenic_zha.dashboard.MAX_CUSTOM_SMART_SCENES", 1):
+    with patch("custom_components.scenic_zha.dashboard_editor.MAX_CUSTOM_SMART_SCENES", 1):
         assert (
             await _code(
                 admin, "save_smart_scene", zone_id=ZONE_ID, name="Second Custom", slots=BASIC_SLOTS

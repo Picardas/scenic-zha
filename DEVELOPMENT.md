@@ -59,17 +59,24 @@ custom_components/scenic_zha/
   smart_scenes.py     runtime 24hr scheduler: UTC timers, deferred restore catch-up, power recovery
   tracker.py          active-scene tracking (events, service calls, grace period) and FadePoller
   health.py           LampHealthTracker: runtime unresponsive lamps and ZDO/state recovery
-  manager.py          runtime orchestration, storage, zone records, lifecycle; never imports .dashboard
+  dispatcher.py       SceneDispatcher and pure dispatch/brightness helpers; zero imports from manager
+  lamp_scenes.py      LampSceneController: Own Scenes, targeted unicast starts, single-lamp effects
+  scene_editor.py     SceneEditor: custom CRUD, built-in overrides, zone scene offerings/resets
+  manager.py          runtime orchestration, storage, zone records, lifecycle; never imports .dashboard*
   config_flow.py      setup and Configure options flow
   scene.py            scene entity per offered smart/standard/saved scene, effect preset, and palette
   select.py           per-zone select entity with blueprint/state metadata attributes
   sensor.py           diagnostic enum catalogs (sensor.scenic_zha_scenes, sensor.scenic_zha_library)
   switch.py           per-zone dynamic playback switch
-  routines.py         reads labelled automations/scripts and standalone plugs, switches, summaries, scene_users, format_entity_list_label
+  routine_summaries.py  compact dashboard routine summaries and shared config-parsing helpers
+  routines.py         reads labelled automations/scripts and standalone plugs, switches, scene_users, format_entity_list_label
   services.py         activate, activate_scene, rewrite_scenes, fire_routine_event
   dashboard_store.py  stdlib-only store normalization (layouts, orders) and scan_scene_images
   dashboard_state.py  dashboard state, async scene-image refresh (5 s cooldown), registry/routine listeners
-  dashboard.py        static frontend registration, umbrella detection, 27 WS commands (manager TYPE_CHECKING-only)
+  dashboard_payloads.py  config/library/subscribe payloads, swatches, colour conversions, umbrella detection
+  dashboard_ws.py     shared WS error codes, probatio schemas, auth/target helpers, manager decorators
+  dashboard_editor.py 12 WS commands for scene editing, custom CRUD, and live preview
+  dashboard.py        static frontend registration, subscriptions, 15 core/layout/lamp WS commands (27 total)
   frontend/           scenic-zha-loader.js (ES module) and scenic-zha.js (classic IIFE dashboard)
 blueprints/automation/scenic_zha/
   dimmer_switch.yaml, tap_dial.yaml, detached_switch.yaml, bound_switch_sync.yaml, wake_up.yaml,
@@ -81,8 +88,12 @@ tools/
 Layering rules: `protocol.py`, `models.py`, and `dashboard_store.py` are stdlib-only; `schedule.py` imports
 only `.models`; `library.py` holds pure built-in overlay helpers (`apply_*_settings`, `builtin_settings_map`,
 `builtin_override_map`, `effect_signature`, `strip_zone_non_name_override`, `drop_zone_attr_key`,
-`zone_stored_scene_ids`) and public `parse_*` loaders; `manager.py` never imports `.dashboard`; `dashboard.py` imports `manager` only under `TYPE_CHECKING`; `health.py` (`LampHealthTracker`) tracks
-runtime unresponsive lamps and ZDO/state recovery outside `manager.py`.
+`zone_stored_scene_ids`) and public `parse_*` loaders; `routine_summaries.py` sits below `routines.py`
+(importing `routines` only under `TYPE_CHECKING`); `dispatcher.py` has zero imports from `manager.py`;
+`manager.py` never imports `.dashboard*`; `dashboard_payloads.py` -> `dashboard_ws.py` ->
+`dashboard_editor.py` -> `dashboard.py` form a strictly acyclic chain importing `manager` only under
+`TYPE_CHECKING`; `health.py` (`LampHealthTracker`) tracks runtime unresponsive lamps and ZDO/state recovery
+outside `manager.py`.
 
 ## Rooms
 
@@ -153,7 +164,7 @@ On/Off, shutting Hue `LCA008` lamps off); raw Zigbee frames keep level `1`.
 
 ## Activation lifecycle
 
-Every start passes through `ScenicZhaManager._async_activate_locked` under the zone lock: resolve key to
+Every start passes through `ScenicZhaManager.async_activate_locked` under the zone lock: resolve key to
 `SceneKind`, dispatch, record state, and send `SIGNAL_ZONE_ACTIVATED` with the start context. Owned starts
 (e.g. smart-scene slots) pass `owner_key`/`owner_kind` and optional `emit_activated=False`. Dispatches return
 `ActivationOutcome` (`engine.py`) with start states, animating lamps, store-fallback lamps, and expected
@@ -308,7 +319,7 @@ classic IIFE) with a content-hash `?v=` query string on entry setup and removes 
 `layouts`, `room_order`, `smart_slots`, `zone_scenes`, `lamp_scenes`, `lamp_effects`, `unresponsive_lamps`,
 `switches`, `room_automations` (with non-admin-safe `summary` descriptors; `config_id` admin-only),
 `labelled_plugs`, `automation_order`, and `zone_accessory_orders`; `scenic_zha/ui_options` streams
-`recolour_light_cards`, `redirect_overview_lights`, and `dashboard_path`. `_zone_payload` exposes `area_id`,
+`recolour_light_cards`, `redirect_overview_lights`, and `dashboard_path`. `_zone_payload` (`dashboard_payloads.py`) exposes `area_id`,
 `area_name`, `area_icon`, `lamps[].hue_effects`, `ct_min_kelvin`/`ct_max_kelvin`/`has_color`, `plugs`,
 `dynamic_switch_entity_id`, `umbrella`, and scene `image` URLs — never `lamp.ieee`, `lamp.area_id`,
 `zone.unique_id`, or `zone.has_dynamic`. Mutations go through optimistic `changeShared` with rollback on error.
@@ -328,7 +339,7 @@ refresh), automation reloads, script add/remove/`ATTR_RESTORED` transitions, and
 refreshing scene images with a 5 s monotonic cooldown (`SCENE_IMAGES_REFRESH_COOLDOWN = 5.0`, bypassed by
 `force=True` or path change).
 
-**WebSocket API (`scenic_zha/*`, 27 commands):**
+**WebSocket API (`scenic_zha/*`, 27 commands across `dashboard.py` and `dashboard_editor.py`):**
 
 | Command | Auth | Purpose / key notes |
 |---|---|---|
@@ -349,7 +360,7 @@ refreshing scene images with a 5 s monotonic cooldown (`SCENE_IMAGES_REFRESH_COO
 | `ping_lamp` | Room + light | Probe a zone lamp via Zigbee ping (`reachable`) and update health |
 | `save_zone_scene` | Admin | Save/reset (`reset=True`) built-in override (`scope: "zone" \| "global"`, global forbids `name`) |
 | `save_palette` | Admin | Create/edit custom palette (max `MAX_CUSTOM_PALETTES = 50`) |
-| `delete_palette` | Admin | Delete custom palette; `_resolve_custom_delete_target` checks smart schedules + switch/routine `scene_in_use` |
+| `delete_palette` | Admin | Delete custom palette; `dashboard_editor._resolve_custom_delete_target` checks smart schedules + switch/routine `scene_in_use` |
 | `save_custom_effect` | Admin | Create/edit custom Hue effect (max `MAX_CUSTOM_EFFECTS = 50`) |
 | `delete_custom_effect` | Admin | Delete custom Hue effect; enforces switch/routine `scene_in_use` via `_resolve_custom_delete_target` |
 | `save_smart_scene` | Admin | Create/edit custom 24hr smart scene (max `MAX_CUSTOM_SMART_SCENES = 50`) |
@@ -378,7 +389,7 @@ scenes offered across rooms (falling back to `DEFAULT_ZONE_SCENES`). Routine and
 `sensor.scenic_zha_scenes` and call `scenic_zha.activate_scene` on room `select` entities (reading the
 select's `scene_key` only for active-state checks). `routines.py` reads these automations (never modifying them), exports `format_entity_list_label`, computes
 helpers internally (`_routine_helpers_from_config`; `routine_helpers` removed), and implements `scene_users`
-for `dashboard._refuse_in_use`.
+for `dashboard_ws.refuse_in_use`.
 
 ## Tests and checks
 

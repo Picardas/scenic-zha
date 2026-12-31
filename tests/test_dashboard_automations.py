@@ -27,13 +27,13 @@ from custom_components.scenic_zha.dashboard_store import (
     sanitize_automation_order,
 )
 from custom_components.scenic_zha.manager import STORE_KEY_DASHBOARD
-from custom_components.scenic_zha.routines import (
-    Switch,
+from custom_components.scenic_zha.routine_summaries import (
     _extract_schedule_day_filter,
     _parse_duration_sec,
     _parse_time_at_entry,
     _summary_nightlight,
 )
+from custom_components.scenic_zha.routines import Switch
 
 from .common import (
     GROUP,
@@ -448,7 +448,7 @@ async def test_room_automations_matching_and_umbrella_propagation(
         remote = Switch("automation.switch_labelled", "Switch", "hue_dimmer", (living_id,), ())
         with (
             patch(
-                "custom_components.scenic_zha.dashboard.collect_switches",
+                "custom_components.scenic_zha.dashboard_payloads.collect_switches",
                 return_value=[remote],
             ),
             subscribed(hass) as sub,

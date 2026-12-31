@@ -165,7 +165,7 @@ class SmartSceneRunner:
                 translation_key="invalid_smart_slot",
                 translation_placeholders={"scene": slot.scene_key},
             )
-        return await self._manager._async_activate_locked(  # noqa: SLF001
+        return await self._manager.async_activate_locked(
             zone.zone_id,
             slot.scene_key,
             brightness=brightness,
@@ -543,7 +543,7 @@ class SmartSceneRunner:
         recovery_gen: int,
     ) -> bool:
         """Try once under the zone lock to catch up `ieee`; return whether it succeeded."""
-        async with self._manager._locks[zone_id]:  # noqa: SLF001
+        async with self._manager.zone_lock(zone_id):
             if not self._is_recovery_active(zone_id, smart_key, epoch, recovery_gen):
                 return True
             zone = self._manager.zones[zone_id]
@@ -707,7 +707,7 @@ class SmartSceneRunner:
         manager = self._manager
         tick_epoch = self._stop_epoch if epoch is None else epoch
         tick_generation = self._lamp_generations.get(ieee) if generation is None else generation
-        async with manager._locks[zone_id]:  # noqa: SLF001
+        async with manager.zone_lock(zone_id):
             if (
                 self._stop_epoch != tick_epoch
                 or self._lamp_generations.get(ieee) != tick_generation
@@ -782,7 +782,7 @@ class SmartSceneRunner:
         generation: int,
     ) -> None:
         """Apply a scheduled slot boundary under the zone lock and arm the following boundary."""
-        async with self._manager._locks[zone_id]:  # noqa: SLF001
+        async with self._manager.zone_lock(zone_id):
             if not self._is_still_active(zone_id, smart_key, epoch, generation):
                 return
             zone = self._manager.zones[zone_id]
@@ -822,7 +822,7 @@ class SmartSceneRunner:
         generation: int,
     ) -> None:
         """Catch up a restored smart scene whose slot changed while Home Assistant was stopped."""
-        async with self._manager._locks[zone_id]:  # noqa: SLF001
+        async with self._manager.zone_lock(zone_id):
             if not self._is_still_active(zone_id, smart_key, epoch, generation):
                 return
             zone = self._manager.zones[zone_id]
