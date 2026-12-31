@@ -920,7 +920,11 @@ def async_listen_device_announces(
 
     registered: list[tuple[Any, _DeviceAnnounceListener]] = []
     for ieee in dict.fromkeys(ieees):
-        if (device := proxy.gateway.devices.get(EUI64.convert(ieee))) is None:
+        try:
+            eui = EUI64.convert(ieee)
+        except ValueError:
+            continue
+        if (device := proxy.gateway.devices.get(eui)) is None:
             continue
         zdo = device.device.zdo
         listener = _DeviceAnnounceListener(ieee, on_announce)

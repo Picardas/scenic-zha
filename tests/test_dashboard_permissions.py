@@ -478,15 +478,17 @@ async def test_subscribe_cache_separates_admin_and_cleans_up(
             await client.send_json_auto_id({"type": "ping"})
             assert (await client.receive_json())["type"] == "pong"
 
-        # Floor registry updates invalidate the shared subscribe cache without other signals.
+        # Floor registry updates invalidate the cache and push to active admin + non-admin clients;
+        # user_c then reuses the cached non-admin payload.
         calls_before = spy.call_count
         fr.async_get(hass).async_create("Ground Floor", level=0)
         await hass.async_block_till_done()
+        assert spy.call_count == calls_before + 2
         user_c = ws_clients["user"]
         sub_u = await _send(user_c, type=f"{DOMAIN}/subscribe")
         assert sub_u["success"]
         await user_c.receive_json()
-        assert spy.call_count == calls_before + 1
+        assert spy.call_count == calls_before + 2
 
         for client, sub in (
             (admin_a, sub_a),

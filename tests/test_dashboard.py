@@ -7,7 +7,6 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 import os
 from pathlib import Path
-import threading
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -24,8 +23,10 @@ from homeassistant.helpers import (
     floor_registry as fr,
 )
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed, async_mock_service
+from zigpy.types.named import EUI64
 
 from custom_components.scenic_zha import dashboard, dashboard_store
 from custom_components.scenic_zha.builtin import HUE_EFFECTS, STANDARD_SCENES
@@ -39,6 +40,7 @@ from custom_components.scenic_zha.const import (
     SIGNAL_SMART_SCENE_SLOT,
 )
 from custom_components.scenic_zha.engine import TransportError
+from custom_components.scenic_zha.health import LampHealthTracker
 from custom_components.scenic_zha.manager import STORE_KEY_DASHBOARD
 from custom_components.scenic_zha.models import (
     CapturedScene,
@@ -50,6 +52,8 @@ from custom_components.scenic_zha.models import (
     SceneKind,
     ZoneConfig,
 )
+from custom_components.scenic_zha.services import _ACTIVATE_OVERRIDE_SCHEMA
+from custom_components.scenic_zha.zigbee import async_listen_device_announces
 
 from .common import (
     GROUP,
@@ -992,19 +996,20 @@ def test_scene_images_path_and_scanner(tmp_path: Path) -> None:
 async def _verify_inflight_rescan_and_clear(
     hass: HomeAssistant, loaded: MockConfigEntry, manager: Any
 ) -> None:
-    entered = threading.Event()
-    release = threading.Event()
+    entered = asyncio.Event()
+    release = asyncio.Event()
     real_scan = dashboard_store.scan_scene_images
+    real_executor = hass.async_add_executor_job
 
-    def _gated_scan(root: Path, rel: str) -> dict[str, str]:
-        if rel == "folder_a":
+    async def _gated_executor(target: Any, *args: Any, **kwargs: Any) -> Any:
+        if target is real_scan and len(args) >= 2 and args[1] == "folder_a":
             entered.set()
-            release.wait(timeout=5)
-        return real_scan(root, rel)
+            await release.wait()
+        return await real_executor(target, *args, **kwargs)
 
-    with patch("custom_components.scenic_zha.manager.scan_scene_images", side_effect=_gated_scan):
+    with patch.object(hass, "async_add_executor_job", side_effect=_gated_executor):
         manager.schedule_scene_images_refresh(force=True)
-        assert await hass.async_add_executor_job(entered.wait, 5)
+        await asyncio.wait_for(entered.wait(), timeout=2)
         hass.config_entries.async_update_entry(
             loaded, options={**loaded.options, CONF_SCENE_IMAGES_PATH: "folder_b"}
         )
@@ -1510,3 +1515,153 @@ async def test_health_tracker_keeps_entries_on_transient_zone_lookup_error(
         manager.mark_lamps_unresponsive((lamp(2).ieee,))
 
     assert {lamp(1).ieee, lamp(2).ieee}.issubset(manager.unresponsive_lamps)
+
+
+async def test_health_tracker_edge_cases(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+) -> None:
+    """None last_seen does not clear, stale mark returns False, and record_dispatch syncs once."""
+    hass.states.async_set("light.lamp_01", "off")
+    hass.states.async_set("light.lamp_02", "off")
+    notifies = 0
+
+    def _on_change() -> None:
+        nonlocal notifies
+        notifies += 1
+
+    manager = loaded.runtime_data
+    tracker = LampHealthTracker(
+        hass,
+        manager.zones,
+        lambda z: manager.zone_lamps(z, include_unavailable=True),
+        _on_change,
+    )
+    last_seen: dict[str, float | None] = {lamp(1).ieee: None}
+    with (
+        patch(
+            f"{INTEGRATION}.health.device_last_seen",
+            side_effect=lambda _hass, ieee: last_seen.get(ieee),
+        ),
+        patch(
+            f"{INTEGRATION}.health.async_listen_device_announces",
+            return_value=lambda: None,
+        ) as listen_mock,
+    ):
+        assert tracker.mark((lamp(1).ieee,)) is True
+        assert notifies == 1
+        # Assumed-state update while last_seen stays None must keep the lamp unresponsive.
+        hass.states.async_set("light.lamp_01", "on", {"brightness": 180})
+        assert lamp(1).ieee in tracker.unresponsive_ieees
+        assert notifies == 1
+        # Stale IEEE not in any zone returns False and does not notify.
+        assert tracker.mark(("ff:ff:ff:ff:ff:ff:ff:ff",)) is False
+        assert notifies == 1
+        # record_dispatch batches failed + ok mutations into a single listener sync.
+        listen_mock.reset_mock()
+        tracker.record_dispatch((lamp(2).ieee,), (lamp(1).ieee,))
+        assert listen_mock.call_count == 1
+        assert lamp(1).ieee not in tracker.unresponsive_ieees
+        assert lamp(2).ieee in tracker.unresponsive_ieees
+    tracker.stop()
+
+
+async def test_dashboard_state_notifies_on_area_floor_and_light_name_updates(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+) -> None:
+    """Area, floor, and light device name_by_user updates push dashboard updates."""
+    area_reg = ar.async_get(hass)
+    floor_reg = fr.async_get(hass)
+    device_reg = dr.async_get(hass)
+    entity_reg = er.async_get(hass)
+    lamp_entries = register_zha_lamps(hass, device_reg, entity_reg, [lamp(1)])
+    assert lamp_entries[0].device_id is not None
+    device_id = lamp_entries[0].device_id
+
+    with subscribed(hass) as sub:
+        area = area_reg.async_create("Test Area")
+        await hass.async_block_till_done()
+        count_after_area = len(ws_events(sub))
+        area_reg.async_update(area.id, name="Renamed Area")
+        await hass.async_block_till_done()
+        assert len(ws_events(sub)) >= count_after_area
+
+        floor = floor_reg.async_create("Test Floor")
+        await hass.async_block_till_done()
+        floor_reg.async_update(floor.floor_id, name="Renamed Floor")
+        await hass.async_block_till_done()
+
+        # Verify DashboardState.notify actually fired for all three event types.
+        manager = loaded.runtime_data
+        with patch.object(manager._dashboard, "notify") as spy_notify:
+            area_reg.async_update(area.id, name="Area 2")
+            floor_reg.async_update(floor.floor_id, name="Floor 2")
+            device_reg.async_update_device(device_id, name_by_user="Sofa Lamp")
+            await hass.async_block_till_done()
+        assert spy_notify.call_count >= 3
+
+
+async def test_concurrent_preview_failure_does_not_end_newer_preview(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+) -> None:
+    """If preview call 1 fails while call 2 succeeds on the same connection, call 2 stays live."""
+    manager = loaded.runtime_data
+    conn = Mock(subscriptions={})
+    release_first = asyncio.Event()
+
+    async def _fail_first() -> None:
+        await release_first.wait()
+        raise HomeAssistantError("first failed")
+
+    async def _succeed_second() -> None:
+        manager._previews.snapshots[ZONE_ID] = Mock(owner=conn)
+
+    t1 = hass.async_create_task(
+        dashboard._async_run_preview(conn, {"id": 1, "zone_id": ZONE_ID}, manager, _fail_first())
+    )
+    await asyncio.sleep(0)
+    await dashboard._async_run_preview(
+        conn, {"id": 2, "zone_id": ZONE_ID}, manager, _succeed_second()
+    )
+    release_first.set()
+    await t1
+
+    assert manager.has_preview(ZONE_ID, owner=conn)
+    assert (DOMAIN, "preview", ZONE_ID) in conn.subscriptions
+    conn.send_result.assert_called_once_with(2)
+    conn.send_error.assert_called_once()
+    await manager.async_end_preview(ZONE_ID, restore=False, owner=conn)
+
+
+def test_service_activate_rejects_non_finite_floats_and_bools() -> None:
+    """services._ACTIVATE_OVERRIDE_SCHEMA rejects bool, NaN, and Inf numeric overrides."""
+    schema = probatio.Schema(_ACTIVATE_OVERRIDE_SCHEMA)
+    for field in ("speed", "brightness_scale", "transition"):
+        for bad in (True, False, float("nan"), float("inf"), float("-inf")):
+            with pytest.raises(probatio.Invalid):
+                schema({field: bad})
+    assert schema({"speed": 0.5, "brightness_scale": 0.5, "transition": 1.5}) == {
+        "speed": 0.5,
+        "brightness_scale": 0.5,
+        "transition": 1.5,
+    }
+
+
+def test_async_listen_device_announces_skips_invalid_ieee_without_leaking(
+    hass: HomeAssistant,
+) -> None:
+    """Invalid IEEE entries are skipped without aborting or leaking earlier ZDO listeners."""
+    valid_ieee = lamp(1).ieee
+    zdo = Mock()
+    fake_device = Mock()
+    fake_device.device.zdo = zdo
+    proxy = Mock()
+    proxy.gateway.devices = {EUI64.convert(valid_ieee): fake_device}
+
+    with patch(f"{INTEGRATION}.zigbee._gateway_proxy", return_value=proxy):
+        unsub = async_listen_device_announces(hass, [valid_ieee, "not-an-ieee"], lambda _ieee: None)
+    assert zdo.add_listener.call_count == 1
+    unsub()
+    assert zdo.remove_listener.call_count == 1

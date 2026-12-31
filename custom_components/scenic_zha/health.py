@@ -78,15 +78,17 @@ class LampHealthTracker:
     @callback
     def mark(self, ieees: Iterable[str], *, notify: bool = True) -> bool:
         """Record lamp IEEEs as unresponsive and arm ZDO/state recovery listeners."""
-        changed = False
+        before = set(self._unresponsive)
+        added = False
         for ieee in ieees:
             if ieee not in self._unresponsive:
                 self._unresponsive[ieee] = device_last_seen(self._hass, ieee)
-                changed = True
-        if changed:
+                added = True
+        if added:
             self._sync_listeners()
-            if notify:
-                self._on_change()
+        changed = set(self._unresponsive) != before
+        if changed and notify:
+            self._on_change()
         return changed
 
     @callback
@@ -110,13 +112,26 @@ class LampHealthTracker:
         *,
         notify: bool = True,
     ) -> None:
-        """Update unresponsive status from per-lamp dispatch outcomes with a single notify."""
-        failed = list(failed_ieees)
-        ok = list(ok_ieees)
-        marked = self.mark(failed, notify=False) if failed else False
-        cleared = self.clear(ok, notify=False) if ok else False
-        if (marked or cleared) and notify:
+        """Update unresponsive status from per-lamp dispatch outcomes with a single sync/notify."""
+        before = set(self._unresponsive)
+        mutated = False
+        for ieee in failed_ieees:
+            if ieee not in self._unresponsive:
+                self._unresponsive[ieee] = device_last_seen(self._hass, ieee)
+                mutated = True
+        for ieee in ok_ieees:
+            if self._unresponsive.pop(ieee, None) is not None:
+                mutated = True
+        if mutated:
+            self._sync_listeners()
+        if set(self._unresponsive) != before and notify:
             self._on_change()
+
+    @callback
+    def refresh_listeners(self) -> None:
+        """Refresh recovery listeners and prune unresponsive lamps removed from all zones."""
+        if self._unresponsive:
+            self._sync_listeners()
 
     @callback
     def report_entity(self, entity_id: str) -> bool:
@@ -207,5 +222,5 @@ class LampHealthTracker:
             recorded = self._unresponsive.get(ieee)
             current = device_last_seen(self._hass, ieee)
             # Ignore synthetic ZHA group assumed-state updates where last_seen did not advance.
-            if recorded is None or (current is not None and current > recorded):
+            if current is not None and (recorded is None or current > recorded):
                 self.clear((ieee,))

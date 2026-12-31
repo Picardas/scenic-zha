@@ -242,7 +242,7 @@ actions:
         {%- set helper = stop_time_helper | default('', true) | string | trim -%}
         {%- set helper_val = (states(helper) | string | trim) if (helper and '.' in helper) else '' -%}
         {%- set bed_raw = helper_val if helper_val not in ['', 'unknown', 'unavailable', 'none'] else (stop_time | default('', true) | string | trim) -%}
-        {%- set bed_time_part = bed_raw.split(' ')[-1] -%}
+        {%- set bed_time_part = bed_raw.replace('T', ' ').split(' ')[-1] -%}
         {%- set bed_parts = bed_time_part.split(':') -%}
         {%- if next_set is none or bed_raw in ['unknown', 'unavailable', 'none', ''] or bed_parts | length < 2 or not (bed_parts[0].isdigit() and bed_parts[1].isdigit()) -%}
           false
@@ -393,7 +393,7 @@ actions:
                         {%- set helper = stop_time_helper | default('', true) | string | trim -%}
                         {%- set helper_val = (states(helper) | string | trim) if (helper and '.' in helper) else '' -%}
                         {%- set bed_raw = helper_val if helper_val not in ['', 'unknown', 'unavailable', 'none'] else (stop_time | default('', true) | string | trim) -%}
-                        {%- set bed_time_part = bed_raw.split(' ')[-1] -%}
+                        {%- set bed_time_part = bed_raw.replace('T', ' ').split(' ')[-1] -%}
                         {%- set bed_parts = bed_time_part.split(':') -%}
                         {%- if next_set is none or bed_raw in ['unknown', 'unavailable', 'none', ''] or bed_parts | length < 2 or not (bed_parts[0].isdigit() and bed_parts[1].isdigit()) -%}
                           true

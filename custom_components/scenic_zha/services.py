@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any, Final
 
@@ -92,16 +93,27 @@ def _strict_int(value: object) -> int:
     raise probatio.Invalid("expected an integer")
 
 
+def _finite_float(value: object) -> float:
+    """Return `value` as a finite float, rejecting bools, NaN, and Inf."""
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        raise probatio.Invalid("expected a finite number")
+    try:
+        parsed = float(value)
+    except ValueError as err:
+        raise probatio.Invalid("expected a finite number") from err
+    if not math.isfinite(parsed):
+        raise probatio.Invalid("expected a finite number")
+    return parsed
+
+
 _ACTIVATE_OVERRIDE_SCHEMA: Final[dict[Any, Any]] = {
-    probatio.Optional(ATTR_SPEED): probatio.All(
-        probatio.Coerce(float), probatio.Range(min=0, max=1)
-    ),
+    probatio.Optional(ATTR_SPEED): probatio.All(_finite_float, probatio.Range(min=0, max=1)),
     probatio.Optional(ATTR_BRIGHTNESS): probatio.All(_strict_int, probatio.Range(min=1, max=255)),
     probatio.Optional(ATTR_BRIGHTNESS_SCALE): probatio.All(
-        probatio.Coerce(float), probatio.Range(min=0.01, max=1.0)
+        _finite_float, probatio.Range(min=0.01, max=1.0)
     ),
     probatio.Optional(ATTR_TRANSITION): probatio.All(
-        probatio.Coerce(float), probatio.Range(min=0, max=6553)
+        _finite_float, probatio.Range(min=0, max=6553)
     ),
     probatio.Optional(ATTR_DYNAMIC): cv.boolean,
     probatio.Optional(ATTR_COLOR_PRESET): probatio.All(_strict_int, probatio.Range(min=1, max=4)),

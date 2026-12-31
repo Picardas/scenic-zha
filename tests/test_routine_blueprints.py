@@ -2717,3 +2717,160 @@ async def test_wake_up_with_specific_lights_sunrise_cancel_and_auto_off(
     await _advance(hass, freezer, timedelta(seconds=240))
     assert len(activate_calls) == 2
     assert [e.data["phase"] for e in events] == ["started", "cancelled"]
+
+
+async def test_nightlight_matches_localized_scene_via_scene_entities_map(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Nightlight detects success and auto-off via scene_entities_by_name / scene_entities."""
+    freezer.move_to(datetime(2026, 12, 18, 23, 0, 0, tzinfo=UTC))
+    off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+
+    async def _activate_localized(call: ServiceCall) -> None:
+        if call.data.get("lights"):
+            state = hass.states.get("select.bedroom_scene")
+            assert state is not None
+            hass.states.async_set(
+                "select.bedroom_scene",
+                "unknown",
+                {
+                    **state.attributes,
+                    "lamp_scenes": {"light.bedroom_lamp": "nachtlicht"},
+                },
+            )
+            return
+        state = hass.states.get("select.hall_scene")
+        assert state is not None
+        hass.states.async_set(
+            "select.hall_scene",
+            "nachtlicht",
+            {**state.attributes, "scene_key": "nachtlicht"},
+        )
+
+    hass.services.async_register(DOMAIN, SERVICE_ACTIVATE_SCENE, _activate_localized)
+    hass.states.async_set("zone.home", "1")
+    hass.states.async_set("light.hall", STATE_ON)
+    hass.states.async_set(
+        "select.hall_scene",
+        "read",
+        {
+            "light_entity_id": "light.hall",
+            "scene_key": "read",
+            "scene_entities": {"read": "scene.hall_read", "nachtlicht": "scene.hall_nl"},
+            "scene_entities_by_name": {"Sanftes Licht": "scene.hall_nl"},
+        },
+    )
+    hass.states.async_set("light.bedroom", STATE_ON)
+    hass.states.async_set("light.bedroom_lamp", STATE_ON)
+    hass.states.async_set(
+        "select.bedroom_scene",
+        "unknown",
+        {
+            "light_entity_id": "light.bedroom",
+            "lamp_entity_ids": ["light.bedroom_lamp"],
+            "lamp_scenes": {"light.bedroom_lamp": "read"},
+            "scene_entities": {"read": "scene.bed_read", "nachtlicht": "scene.bed_nl"},
+            "scene_entities_by_name": {"Sanftes Licht": "scene.bed_nl"},
+        },
+    )
+
+    await _setup_blueprints(
+        hass,
+        [
+            (
+                "nightlight.yaml",
+                "nl_localized",
+                "Nightlight Localized",
+                {
+                    "start_trigger": [{"trigger": "event", "event_type": "go_nl_loc"}],
+                    "zones": ["select.hall_scene", "select.bedroom_scene"],
+                    "lights": ["light.bedroom_lamp"],
+                    "scene": "Sanftes Licht",
+                    "auto_off": True,
+                    "auto_off_minutes": 10,
+                },
+            )
+        ],
+    )
+    hass.bus.async_fire("go_nl_loc")
+    await _settle()
+    await _advance(hass, freezer, timedelta(minutes=10))
+    assert len(off_calls) == 1
+    assert set(off_calls[0].data[ATTR_ENTITY_ID]) == {"light.hall", "light.bedroom_lamp"}
+
+
+async def test_coming_home_skips_lamp_with_cleared_scene_key_when_sk_empty(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Coming Home does not continue fading a lamp whose lamp_scenes entry was never recorded."""
+    freezer.move_to(datetime(2026, 12, 15, 16, 0, 0, tzinfo=UTC))
+    hass.states.async_set("sun.sun", "above_horizon", {"next_setting": "2026-12-15T16:30:00+00:00"})
+    hass.states.async_set("zone.home", "0")
+    calls: list[ServiceCall] = []
+
+    async def _no_lamp_key(call: ServiceCall) -> None:
+        calls.append(call)
+        hass.states.async_set("light.living_lamp_1", STATE_ON)
+
+    hass.services.async_register(DOMAIN, SERVICE_ACTIVATE_SCENE, _no_lamp_key)
+    hass.states.async_set("light.living", STATE_OFF)
+    hass.states.async_set("light.living_lamp_1", STATE_OFF)
+    hass.states.async_set(
+        "select.living_scene",
+        STATE_OFF,
+        {"light_entity_id": "light.living", "lamp_entity_ids": ["light.living_lamp_1"]},
+    )
+
+    await _setup_blueprints(
+        hass,
+        [
+            (
+                "coming_home.yaml",
+                "coming_home_empty_sk",
+                "Coming Home Empty Key",
+                {
+                    "zones": ["select.living_scene"],
+                    "lights": ["light.living_lamp_1"],
+                    "scene": "Natural light",
+                    "sunset_offset": {"hours": -1, "minutes": 0, "seconds": 0},
+                    "fade_in_minutes": 60,
+                    "transition": 5,
+                },
+            )
+        ],
+    )
+    hass.states.async_set("zone.home", "1")
+    await _settle()
+    assert len(calls) == 1
+    await _advance(hass, freezer, timedelta(seconds=6))
+    assert len(calls) == 1
+
+
+async def test_bedtime_accepts_iso_t_datetime_helper(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Bedtime schedule trigger parses ISO timestamps with a T separator."""
+    freezer.move_to(datetime(2026, 12, 14, 22, 24, 0, tzinfo=UTC))
+    off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+    hass.states.async_set("zone.home", "1")
+    _set_zone(hass, "bedroom", on=True, scene_key="relax")
+    hass.states.async_set("input_datetime.bed", "2026-12-14T22:30:00")
+
+    await _setup_blueprints(
+        hass,
+        [
+            (
+                "bedtime.yaml",
+                "bedtime_iso_t",
+                "Bedtime ISO T",
+                {
+                    "lights": ["light.bedroom"],
+                    "bedtime_helper": "input_datetime.bed",
+                    "fade_minutes": 5,
+                },
+            )
+        ],
+    )
+    await _advance(hass, freezer, timedelta(minutes=1))
+    assert len(off_calls) == 1
+    assert off_calls[0].data == {ATTR_ENTITY_ID: ["light.bedroom"], "transition": 300}

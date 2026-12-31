@@ -2306,30 +2306,54 @@ async def websocket_delete_smart_scene(
     connection.send_result(msg["id"])
 
 
+class _PreviewCleanup:
+    """Tracks preview calls tied to one websocket connection and zone."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        connection: websocket_api.ActiveConnection,
+        manager: ScenicZhaManager,
+        zone_id: str,
+    ) -> None:
+        """Initialize preview cleanup state for one connection/zone pair."""
+        self._hass = hass
+        self._connection = connection
+        self._manager = manager
+        self._zone_id = zone_id
+        self.in_flight = 0
+        self.succeeded = False
+        self.disconnected = False
+
+    @callback
+    def __call__(self) -> None:
+        """Restore the zone when the owning websocket disconnects."""
+        self.disconnected = True
+        if not self._hass.is_stopping and self._manager.has_preview(
+            self._zone_id, owner=self._connection
+        ):
+            self._hass.async_create_task(
+                self._manager.async_end_preview(
+                    self._zone_id, restore=True, owner=self._connection
+                ),
+                f"{DOMAIN} end preview {self._zone_id}",
+            )
+
+
 def _register_preview_cleanup(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     manager: ScenicZhaManager,
     zone_id: str,
-) -> tuple[tuple[str, str, str], bool]:
+) -> tuple[tuple[str, str, str], _PreviewCleanup]:
     """Ensure closing the websocket restores any active preview snapshot owned by `connection`."""
     sub_key = (DOMAIN, "preview", zone_id)
-    registered = sub_key not in connection.subscriptions
-    if registered:
-
-        @callback
-        def _cleanup_preview(
-            _zone_id: str = zone_id,
-            _conn: websocket_api.ActiveConnection = connection,
-        ) -> None:
-            if not hass.is_stopping and manager.has_preview(_zone_id, owner=_conn):
-                hass.async_create_task(
-                    manager.async_end_preview(_zone_id, restore=True, owner=_conn),
-                    f"{DOMAIN} end preview {_zone_id}",
-                )
-
-        connection.subscriptions[sub_key] = _cleanup_preview
-    return sub_key, registered
+    existing = connection.subscriptions.get(sub_key)
+    if isinstance(existing, _PreviewCleanup):
+        return sub_key, existing
+    cleanup = _PreviewCleanup(hass, connection, manager, zone_id)
+    connection.subscriptions[sub_key] = cleanup
+    return sub_key, cleanup
 
 
 @websocket_api.websocket_command(
@@ -2370,17 +2394,33 @@ async def _async_run_preview(
 ) -> None:
     """Run a preview on `msg['zone_id']`, tied to the connection, and reply."""
     zone_id: str = msg["zone_id"]
-    sub_key, registered = _register_preview_cleanup(manager.hass, connection, manager, zone_id)
+    sub_key, cleanup = _register_preview_cleanup(manager.hass, connection, manager, zone_id)
+    cleanup.in_flight += 1
     try:
         await preview
     except HomeAssistantError as err:
-        if registered:
+        cleanup.in_flight -= 1
+        if not cleanup.succeeded and cleanup.in_flight == 0:
             # a failed first preview leaves the room as it was
             await manager.async_end_preview(zone_id, restore=True, owner=connection)
-            connection.subscriptions.pop(sub_key, None)
+            if connection.subscriptions.get(sub_key) is cleanup:
+                connection.subscriptions.pop(sub_key, None)
         connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
         return
-    if sub_key not in connection.subscriptions and manager.has_preview(zone_id, owner=connection):
+    except BaseException:
+        cleanup.in_flight -= 1
+        if (
+            not cleanup.succeeded
+            and cleanup.in_flight == 0
+            and connection.subscriptions.get(sub_key) is cleanup
+        ):
+            connection.subscriptions.pop(sub_key, None)
+        raise
+    cleanup.in_flight -= 1
+    cleanup.succeeded = True
+    if (
+        cleanup.disconnected or connection.subscriptions.get(sub_key) is not cleanup
+    ) and manager.has_preview(zone_id, owner=connection):
         await manager.async_end_preview(zone_id, restore=True, owner=connection)
     connection.send_result(msg["id"])
 

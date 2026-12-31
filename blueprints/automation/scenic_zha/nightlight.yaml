@@ -278,9 +278,15 @@ actions:
               {%- set pk = prev.get(z, '') | default('', true) | string -%}
               {%- set cur_key = state_attr(z, 'scene_key') | default('', true) | string -%}
               {%- set cur_active = state_attr(z, 'active_scene') | default('', true) | string -%}
+              {%- set se = state_attr(z, 'scene_entities') -%}
+              {%- set se = se if se is mapping else {} -%}
+              {%- set sbn = state_attr(z, 'scene_entities_by_name') -%}
+              {%- set sbn = sbn if sbn is mapping else {} -%}
+              {%- set want_ent = sbn.get(req_scene, '') | default('', true) | string -%}
               {%- set nl_target_match = (cur_key | lower) == want
                 or (cur_active | lower) == want
-                or (want in ['nightlight', 'natural light', 'dimmed'] and (cur_key | lower) == want.replace(' ', '_')) -%}
+                or (cur_key | lower) == want.replace(' ', '_')
+                or (want_ent != '' and se.get(cur_key, '') == want_ent) -%}
               {%- if pk != '' and cur_key == pk and not nl_target_match -%}
                 {%- set ns.items = ns.items + [z] -%}
               {%- endif -%}
@@ -330,11 +336,17 @@ actions:
             {%- for entry in target_lamp_entries -%}
               {%- set lmap = state_attr(entry.zone, 'lamp_scenes') -%}
               {%- set lmap = lmap if lmap is mapping else {} -%}
+              {%- set se = state_attr(entry.zone, 'scene_entities') -%}
+              {%- set se = se if se is mapping else {} -%}
+              {%- set sbn = state_attr(entry.zone, 'scene_entities_by_name') -%}
+              {%- set sbn = sbn if sbn is mapping else {} -%}
+              {%- set want_ent = sbn.get(req_scene, '') | default('', true) | string -%}
               {%- for l in entry.lights -%}
                 {%- set pk = prev.get(l, '') | default('', true) | string -%}
                 {%- set cur_key = lmap.get(l, '') | default('', true) | string -%}
                 {%- set nl_target_match = (cur_key | lower) == want
-                  or (want in ['nightlight', 'natural light', 'dimmed'] and (cur_key | lower) == want.replace(' ', '_')) -%}
+                  or (cur_key | lower) == want.replace(' ', '_')
+                  or (want_ent != '' and se.get(cur_key, '') == want_ent) -%}
                 {%- if pk != '' and cur_key == pk and not nl_target_match -%}
                   {%- set ns.items = ns.items + [l] -%}
                 {%- endif -%}
@@ -392,10 +404,16 @@ actions:
               {%- set sk = keys.get(z, '') | default('', true) | string -%}
               {%- set cur_key = state_attr(z, 'scene_key') | default('', true) | string -%}
               {%- set cur_active = state_attr(z, 'active_scene') | default('', true) | string -%}
+              {%- set se = state_attr(z, 'scene_entities') -%}
+              {%- set se = se if se is mapping else {} -%}
+              {%- set sbn = state_attr(z, 'scene_entities_by_name') -%}
+              {%- set sbn = sbn if sbn is mapping else {} -%}
+              {%- set want_ent = sbn.get(req_scene, '') | default('', true) | string -%}
               {%- set nl_match = (cur_key == sk) if sk != '' else (
                 (cur_key | lower) == want
                 or (cur_active | lower) == want
-                or (want in ['nightlight', 'natural light', 'dimmed'] and (cur_key | lower) == want.replace(' ', '_'))
+                or (cur_key | lower) == want.replace(' ', '_')
+                or (want_ent != '' and se.get(cur_key, '') == want_ent)
               ) -%}
               {%- if z not in f_zones and light_id is not none and is_state(light_id, 'on') and nl_match -%}
                 {%- set ns.items = ns.items + [light_id] -%}
@@ -404,12 +422,18 @@ actions:
             {%- for entry in target_lamp_entries -%}
               {%- set lmap = state_attr(entry.zone, 'lamp_scenes') -%}
               {%- set lmap = lmap if lmap is mapping else {} -%}
+              {%- set se = state_attr(entry.zone, 'scene_entities') -%}
+              {%- set se = se if se is mapping else {} -%}
+              {%- set sbn = state_attr(entry.zone, 'scene_entities_by_name') -%}
+              {%- set sbn = sbn if sbn is mapping else {} -%}
+              {%- set want_ent = sbn.get(req_scene, '') | default('', true) | string -%}
               {%- for l in entry.lights -%}
                 {%- set sk = lamp_keys.get(l, '') | default('', true) | string -%}
                 {%- set cur_key = lmap.get(l, '') | default('', true) | string -%}
                 {%- set nl_match = (cur_key == sk) if sk != '' else (
                   (cur_key | lower) == want
-                  or (want in ['nightlight', 'natural light', 'dimmed'] and (cur_key | lower) == want.replace(' ', '_'))
+                  or (cur_key | lower) == want.replace(' ', '_')
+                  or (want_ent != '' and se.get(cur_key, '') == want_ent)
                 ) -%}
                 {%- if l not in f_lamps and is_state(l, 'on') and nl_match -%}
                   {%- set ns.items = ns.items + [l] -%}

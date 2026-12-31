@@ -392,6 +392,7 @@ class ScenicZhaManager:
             is_closed=lambda: self.is_closed,
             get_scene_images_path=lambda: self.scene_images_path,
             get_automations_label=lambda: self.automations_label,
+            on_entry_images_changed=lambda: self.schedule_scene_images_refresh(force=True),
         )
         self._seed_default_layouts(added_zone_ids)
         self._previews = PreviewRunner(hass, self)
@@ -555,6 +556,10 @@ class ScenicZhaManager:
                 if membership.get(zid) != self._membership_signature.get(zid)
             ]
             self._membership_signature = membership
+            self._health.refresh_listeners()
+            for zid in changed_zones:
+                if (zone := self.zones.get(zid)) is not None:
+                    self._smart_scenes.refresh_zone_recovery(zone)
             self._config_revision += 1
             self.bump_subscribe_cache()
             async_dispatcher_send(self.hass, SIGNAL_DASHBOARD_UPDATED)
@@ -1548,6 +1553,27 @@ class ScenicZhaManager:
             ):
                 self._cache.forget_scenes(zone.scene_group, [prev.scene_id], zone.ieee)
 
+    def _effect_refresh_sig(self, zone: ZoneConfig, effect: EffectScene) -> tuple[Any, ...]:
+        """Return a comparable signature for an effect's resolved output on `zone`."""
+        return (
+            effect.base,
+            effect.brightness,
+            resolve_effect_speed(zone, effect, HUE_EFFECTS[effect.base]),
+            effect.xy,
+            effect.mireds,
+        )
+
+    @staticmethod
+    def _is_covered_effect_refresh(
+        target_ieees: set[str],
+        target_sig: tuple[Any, ...],
+        refreshed: Sequence[tuple[tuple[Any, ...], set[str]]],
+    ) -> bool:
+        """Return whether an already-refreshed outer zone applied the same effect to all lamps."""
+        return bool(target_ieees) and any(
+            target_ieees <= ieees and target_sig == applied_sig for applied_sig, ieees in refreshed
+        )
+
     async def _async_refresh_active_effects(
         self,
         running: Mapping[str, set[str]],
@@ -1558,44 +1584,66 @@ class ScenicZhaManager:
         context: Context | None = None,
     ) -> None:
         """Refresh active effect rooms outermost-first; re-raise only for `apply_zone_id`."""
-        refreshed: list[set[str]] = []
+        refreshed: list[tuple[tuple[Any, ...], set[str]]] = []
         refreshed_zones: set[str] = set()
         for target_zone_id in sorted(running, key=lambda zid: len(running[zid]), reverse=True):
-            if any(running[target_zone_id] <= ieees for ieees in refreshed):
+            if (zone := self.zones.get(target_zone_id)) is None:
+                continue
+            target_ieees = running[target_zone_id]
+            target_sig = self._effect_refresh_sig(zone, resolve_effect(zone))
+            if self._is_covered_effect_refresh(target_ieees, target_sig, refreshed):
                 refreshed_zones.add(target_zone_id)
                 continue
-            applied = False
-            async with self._locks[target_zone_id]:
-                if not self.is_closed and (zone := self.zones.get(target_zone_id)) is not None:
-                    try:
-                        await self._async_apply_updated_effect_locked(
-                            zone,
-                            resolve_effect(zone),
-                            only_if_active=True,
-                            previous_brightness=previous_brightness(target_zone_id),
-                            context=context,
-                        )
-                    except HomeAssistantError as err:
-                        if target_zone_id == apply_zone_id:
-                            raise
-                        _LOGGER.warning(
-                            "Could not refresh effect on zone %s: %s", target_zone_id, err
-                        )
-                    else:
-                        applied = True
-            if applied:
-                refreshed.append(running[target_zone_id])
+            applied_sig = await self._async_refresh_one_effect_zone(
+                target_zone_id,
+                resolve_effect,
+                previous_brightness(target_zone_id),
+                only_if_active=True,
+                reraise=target_zone_id == apply_zone_id,
+                context=context,
+            )
+            if applied_sig is not None:
+                refreshed.append((applied_sig, target_ieees))
                 refreshed_zones.add(target_zone_id)
         if apply_zone_id is not None and apply_zone_id not in refreshed_zones:
-            async with self._locks[apply_zone_id]:
-                if not self.is_closed and (zone := self.zones.get(apply_zone_id)) is not None:
-                    await self._async_apply_updated_effect_locked(
-                        zone,
-                        resolve_effect(zone),
-                        only_if_active=False,
-                        previous_brightness=previous_brightness(apply_zone_id),
-                        context=context,
-                    )
+            await self._async_refresh_one_effect_zone(
+                apply_zone_id,
+                resolve_effect,
+                previous_brightness(apply_zone_id),
+                only_if_active=False,
+                reraise=True,
+                context=context,
+            )
+
+    async def _async_refresh_one_effect_zone(
+        self,
+        target_zone_id: str,
+        resolve_effect: Callable[[ZoneConfig], EffectScene],
+        prev_brightness: float | None,
+        *,
+        only_if_active: bool,
+        reraise: bool,
+        context: Context | None,
+    ) -> tuple[Any, ...] | None:
+        """Refresh a single effect zone under its lock; return the applied signature or None."""
+        async with self._locks[target_zone_id]:
+            if self.is_closed or (zone := self.zones.get(target_zone_id)) is None:
+                return None
+            effect = resolve_effect(zone)
+            try:
+                await self._async_apply_updated_effect_locked(
+                    zone,
+                    effect,
+                    only_if_active=only_if_active,
+                    previous_brightness=prev_brightness,
+                    context=context,
+                )
+            except HomeAssistantError as err:
+                if reraise:
+                    raise
+                _LOGGER.warning("Could not refresh effect on zone %s: %s", target_zone_id, err)
+                return None
+            return self._effect_refresh_sig(zone, effect)
 
     async def _async_refresh_changed_effects(
         self,
@@ -2299,7 +2347,7 @@ class ScenicZhaManager:
                     except TransportError as err:
                         self.mark_lamps_unresponsive((lamp.ieee,))
                         raise send_failed(err) from err
-                    if self._closed:
+                    if self._closed or self._lamp_scenes.get(lamp.ieee) is not own:
                         return
                     own.paused = not playing
                     self._tracker.record_lamp_activation(
@@ -2611,6 +2659,9 @@ class ScenicZhaManager:
                 on_committed=lambda succeeded: self._commit_lamps_scene(
                     zone, succeeded, key, kind, offered=offered, dynamic=dynamic
                 ),
+                can_commit=lambda: (
+                    zone.zone_id in self.zones and self.resolve_scene_kind(zone, key) is not None
+                ),
                 kind=kind,
                 transition=transition,
                 brightness=brightness,
@@ -2662,6 +2713,7 @@ class ScenicZhaManager:
         *,
         send: Callable[[], Awaitable[tuple[ActivationOutcome, list[Lamp]] | None]],
         on_committed: Callable[[list[Lamp]], None],
+        can_commit: Callable[[], bool] | None = None,
         kind: SceneKind | None = None,
         transition: float | None = None,
         brightness: int | None = None,
@@ -2697,14 +2749,10 @@ class ScenicZhaManager:
                 return
             succeeded = result[1] if result is not None else list(target_lamps)
             self.clear_lamps_unresponsive((lamp.ieee for lamp in succeeded), notify=False)
-            succeeded_ieees = {lamp.ieee for lamp in succeeded}
-            cleared_overlapping = [
-                other_id
-                for other_id in overlapping
-                if (other := self.zones.get(other_id)) is not None
-                and succeeded_ieees & self._zone_ieees(other)
-            ]
-            for cleared_id in (zone_id, *cleared_overlapping):
+            if can_commit is not None and not can_commit():
+                self._finish_aborted_lamp_stop(stopped_prior)
+                return
+            for cleared_id in self._cleared_overlapping_zones(zone_id, overlapping, succeeded):
                 self.async_clear_zone(cleared_id, context)
             on_committed(succeeded)
             if result is not None and kind is not None and succeeded:
@@ -2721,13 +2769,33 @@ class ScenicZhaManager:
             self._schedule_save()
             self._notify_playback_updated()
         finally:
-            self._starting.discard(zone_id)
-            unmarked = self._tracker.end_activation(zone_id, context.id)
-            for zid in unmarked:
-                self._tracker.check_zone_off(zid)
-            unmarked_lamps = self._tracker.end_lamp_activation(target_ieees, context.id)
-            for ieee in unmarked_lamps:
-                self._tracker.check_lamp_off(ieee)
+            self._end_lamps_activation(zone_id, target_ieees, context.id)
+
+    @callback
+    def _end_lamps_activation(self, zone_id: str, target_ieees: set[str], context_id: str) -> None:
+        """Clear in-flight activation tracking and check for zones/lamps switched off meanwhile."""
+        self._starting.discard(zone_id)
+        unmarked = self._tracker.end_activation(zone_id, context_id)
+        for zid in unmarked:
+            self._tracker.check_zone_off(zid)
+        unmarked_lamps = self._tracker.end_lamp_activation(target_ieees, context_id)
+        for ieee in unmarked_lamps:
+            self._tracker.check_lamp_off(ieee)
+
+    def _cleared_overlapping_zones(
+        self, zone_id: str, overlapping: Sequence[str], succeeded: Sequence[Lamp]
+    ) -> list[str]:
+        """Return `zone_id` plus any overlapping zones touched by `succeeded` lamps."""
+        succeeded_ieees = {lamp.ieee for lamp in succeeded}
+        return [
+            zone_id,
+            *(
+                other_id
+                for other_id in overlapping
+                if (other := self.zones.get(other_id)) is not None
+                and succeeded_ieees & self._zone_ieees(other)
+            ),
+        ]
 
     @callback
     def _track_lamps_activation(
@@ -3559,7 +3627,17 @@ class ScenicZhaManager:
                 transition=transition,
                 context=activation_context,
             )
-            if self.is_closed:
+            if self._closed:
+                return
+            current_own = self._lamp_scenes.get(lamp.ieee)
+            if (
+                current_own is None
+                or current_own.zone_id != zone.zone_id
+                or current_own.key != smart_key
+                or zone.zone_id not in self.zones
+                or self.resolve_scene_kind(zone, smart_key) is not SceneKind.SMART
+                or self.resolve_scene_kind(zone, slot_key) is None
+            ):
                 return
             outcome = self._expected_scene_outcome(
                 zone, all_lamps, smart_key, SceneKind.SMART, smart_slot_scene=slot_key
@@ -4563,6 +4641,8 @@ class ScenicZhaManager:
         turn_on_failed_ieees: list[str] = []
         ok_ieees: list[str] = []
         for lamp, result in zip(static, results, strict=True):
+            if isinstance(result, BaseException) and not isinstance(result, Exception):
+                raise result
             if isinstance(result, Exception):
                 _LOGGER.warning("Could not set %s to its start state: %s", lamp.entity_id, result)
                 turn_on_failed_set.add(lamp.entity_id)
@@ -4702,6 +4782,8 @@ class ScenicZhaManager:
         fallback_failed_ieees: set[str] = set()
         fallback_ok_ieees: list[str] = []
         for lamp, result in zip(fallback_lamps, results, strict=True):
+            if isinstance(result, BaseException) and not isinstance(result, Exception):
+                raise result
             if isinstance(result, Exception):
                 _LOGGER.warning("Could not set %s for effect: %s", lamp.entity_id, result)
                 fallback_failed_entities.add(lamp.entity_id)

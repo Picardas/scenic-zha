@@ -430,6 +430,54 @@ async def test_reset_builtin_overrides_continues_past_unreachable_effect(
     assert manager.global_builtin_override_keys() == []
 
 
+async def test_home_assistant_options_single_write_and_coalesced_refresh(
+    hass: HomeAssistant, loaded: MockConfigEntry
+) -> None:
+    """Submitting Home Assistant options writes entry options once and schedules coalesced scan."""
+    manager = loaded.runtime_data
+    real_update = hass.config_entries.async_update_entry
+    with (
+        patch.object(hass.config_entries, "async_update_entry", wraps=real_update) as spy_update,
+        patch.object(manager, "schedule_scene_images_refresh") as spy_schedule,
+    ):
+        result = await _menu(hass, loaded, "home_assistant")
+        result = await _flow_steps(
+            result,
+            hass,
+            {
+                CONF_RECOLOUR_LIGHT_CARDS: True,
+                CONF_REDIRECT_OVERVIEW_LIGHTS: False,
+                CONF_SCENE_IMAGES_PATH: "scenic_zha/scenes",
+            },
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert spy_update.call_count == 1
+    assert spy_schedule.call_count == 1
+    assert spy_schedule.call_args.kwargs == {"force": True}
+
+    # Re-submitting the same path still triggers a forced coalesced rescan with one write.
+    with (
+        patch.object(hass.config_entries, "async_update_entry", wraps=real_update) as spy_update,
+        patch.object(manager, "schedule_scene_images_refresh") as spy_schedule,
+    ):
+        result = await _menu(hass, loaded, "home_assistant")
+        result = await _flow_steps(
+            result,
+            hass,
+            {
+                CONF_RECOLOUR_LIGHT_CARDS: True,
+                CONF_REDIRECT_OVERVIEW_LIGHTS: False,
+                CONF_SCENE_IMAGES_PATH: "scenic_zha/scenes",
+            },
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert spy_update.call_count == 1
+    assert spy_schedule.call_count == 1
+    assert spy_schedule.call_args.kwargs == {"force": True}
+
+
 async def _menu(hass: HomeAssistant, entry: MockConfigEntry, step: str) -> dict:
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.MENU

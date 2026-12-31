@@ -171,6 +171,8 @@ class PreviewRunner:
                 return_exceptions=True,
             )
             for lamp, result in zip(lamps, results, strict=True):
+                if isinstance(result, BaseException) and not isinstance(result, Exception):
+                    raise result
                 if isinstance(result, Exception):
                     _LOGGER.warning("Could not preview palette on %s: %s", lamp.entity_id, result)
 

@@ -233,7 +233,7 @@ variables:
     {%- set helper = late_start_helper | default('', true) | string | trim -%}
     {%- set helper_val = (states(helper) | string | trim) if (helper and '.' in helper) else '' -%}
     {%- set raw = helper_val if helper_val not in ['', 'unknown', 'unavailable', 'none'] else (late_start_typed | default('', true) | string | trim) -%}
-    {%- set time_part = raw.split(' ')[-1] -%}
+    {%- set time_part = raw.replace('T', ' ').split(' ')[-1] -%}
     {%- set parts = time_part.split(':') -%}
     {%- if not (sun_below | bool(false)) or raw in ['unknown', 'unavailable', 'none', ''] or parts | length < 2 or not (parts[0].isdigit() and parts[1].isdigit()) -%}
       false
@@ -478,11 +478,20 @@ actions:
             {%- for entry in target_lamp_entries -%}
               {%- set lmap = state_attr(entry.zone, 'lamp_scenes') -%}
               {%- set lmap = lmap if lmap is mapping else {} -%}
+              {%- set se = state_attr(entry.zone, 'scene_entities') -%}
+              {%- set se = se if se is mapping else {} -%}
+              {%- set sbn = state_attr(entry.zone, 'scene_entities_by_name') -%}
+              {%- set sbn = sbn if sbn is mapping else {} -%}
+              {%- set want_ent = sbn.get(active_scene, '') | default('', true) | string -%}
               {%- set kept = namespace(lights=[]) -%}
               {%- for l in entry.lights -%}
                 {%- set sk = keys.get(l, '') | default('', true) | string -%}
                 {%- set cur_key = lmap.get(l, '') | default('', true) | string -%}
-                {%- set matches = (cur_key == sk) if sk != '' else (cur_key == '' or (cur_key | lower) == want) -%}
+                {%- set matches = (cur_key == sk) if sk != '' else (
+                  (cur_key | lower) == want
+                  or (cur_key | lower) == want.replace(' ', '_')
+                  or (want_ent != '' and se.get(cur_key, '') == want_ent)
+                ) -%}
                 {%- if is_state(l, 'on') and matches -%}
                   {%- set kept.lights = kept.lights + [l] -%}
                 {%- endif -%}
