@@ -52,6 +52,7 @@ custom_components/scenic_zha/
   models.py           data models and constants, stdlib-only
   schedule.py         pure 24hr schedule math (DST, solar clamping, lead-in); imports only .models
   engine.py           start colours, scene cache, palette/effect/standard/saved dispatch; imports .protocol/.models
+  zha_compat.py       guarded adapter isolating private ZHA Light internals and runtime compat probes
   zigbee.py           ZHA/zigpy access: rooms, plugs, capabilities, raw frame transport
   builtin.py          built-in smart/standard scenes, Hue effects, palettes.json loader, categories
   library.py          pure overlay helpers, public parse_* functions, scene ordering, labels, merge_rooms
@@ -89,7 +90,8 @@ tools/
 ```
 
 Layering rules: `protocol.py`, `models.py`, and `dashboard_store.py` are stdlib-only; `schedule.py` imports
-only `.models`; `library.py` holds pure built-in overlay helpers (`apply_*_settings`, `builtin_settings_map`,
+only `.models`; `zha_compat.py` isolates private ZHA `Light` accesses with zero imports from `manager` or
+`.dashboard*`; `library.py` holds pure built-in overlay helpers (`apply_*_settings`, `builtin_settings_map`,
 `builtin_override_map`, `effect_signature`, `strip_zone_non_name_override`, `drop_zone_attr_key`,
 `zone_stored_scene_ids`) and public `parse_*` loaders; `routine_summaries.py` sits below `routines.py`
 (importing `routines` only under `TYPE_CHECKING`); `dispatcher.py` has zero imports from `manager.py`;
