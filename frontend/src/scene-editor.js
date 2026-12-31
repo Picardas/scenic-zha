@@ -19,6 +19,8 @@ const EDITOR_CSS = `
   .f { display: flex; flex-direction: column; gap: 12px; padding: 8px 24px 12px; }
   .r { display: flex; align-items: center; gap: 10px; min-height: 40px; font-size: 14px; }
   .r > span:first-child { flex: none; width: 84px; color: var(--secondary-text-color); }
+  .r-lbl { display: flex; flex-direction: column; gap: 1px; line-height: 1.2; }
+  .r-sub { font-size: 11.5px; opacity: 0.72; }
   .presets { flex: 1; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;
              --chip-h: 30px; --chip-pad: 4px 12px; --chip-r: 15px; --chip-w: 400; --chip-on-bg: transparent; }
   ${CHIP_CSS}
@@ -362,7 +364,7 @@ class SceneEditor {
       if (kind === "dynamic") {
         this.selectedStop = Math.max(0, Math.min(f.colours.length - 1, this.selectedStop || 0));
       }
-      let dynBriLabel = null;
+      let dynBriSub = null;
       let dynBriInput = null;
       let dynBriSync = null;
       let dynBriReadout = null;
@@ -371,7 +373,7 @@ class SceneEditor {
         this.selectedStop = Math.max(0, Math.min(f.colours.length - 1, idx));
         stopWraps.forEach((w, j) => w.setAttribute("data-active", String(j === this.selectedStop)));
         const stop = f.colours[this.selectedStop];
-        if (dynBriLabel) dynBriLabel.textContent = f.colours.length > 1 ? `Stop ${this.selectedStop + 1}` : "Brightness";
+        if (dynBriSub) dynBriSub.textContent = `Colour ${this.selectedStop + 1}`;
         if (dynBriInput) {
           dynBriInput.value = stop.brightness;
           dynBriInput.setAttribute("aria-label", `Brightness of colour ${this.selectedStop + 1}`);
@@ -437,16 +439,41 @@ class SceneEditor {
       // Select the dynamic Speed slider by `ariaLabel === "Speed"` in tests,
       // and never call queuePreview() from Speed changes.
       if (kind === "static") {
+        const briReadout = mk("span", { className: "val-lbl", textContent: `${f.colours[0].brightness}%` });
         const { wrap } = makeRangeSlider({
           min: 1, max: 100, step: 1, value: f.colours[0].brightness, ariaLabel: "Brightness",
           onInput: (v) => {
             f.colours[0].brightness = v;
             if (this.ct) this.ct = { kelvin: this.ct.kelvin, brightness: v };
+            briReadout.textContent = `${v}%`;
             this.queuePreview();
           },
         });
-        rows.push(row("Brightness", wrap));
+        rows.push(row("Brightness", wrap, briReadout));
       } else {
+        const stop = f.colours[this.selectedStop];
+        let dynBriLabel;
+        if (f.colours.length > 1) {
+          dynBriSub = mk("span", { className: "r-sub", textContent: `Colour ${this.selectedStop + 1}` });
+          dynBriLabel = mk("span", { className: "r-lbl" }, mk("span", { textContent: "Brightness" }), dynBriSub);
+        } else {
+          dynBriLabel = mk("span", { textContent: "Brightness" });
+        }
+        dynBriReadout = mk("span", { className: "val-lbl", textContent: `${stop.brightness}%` });
+        const { wrap: briWrap, input: briInput, sync: briSync } = makeRangeSlider({
+          min: 1, max: 100, step: 1, value: stop.brightness,
+          ariaLabel: `Brightness of colour ${this.selectedStop + 1}`,
+          onInput: (v) => {
+            const cur = f.colours[this.selectedStop];
+            cur.brightness = v;
+            dynBriReadout.textContent = `${v}%`;
+            this.queuePreview();
+          },
+        });
+        dynBriInput = briInput;
+        dynBriSync = briSync;
+        rows.push(mk("label", { className: "r" }, dynBriLabel, briWrap, dynBriReadout));
+
         const stepCount = DYNAMIC_SPEED_STEPS.length;
         const initialStep = nearestDynamicSpeedStep(f.speed);
         const speedReadout = mk("span", { className: "val-lbl", textContent: `${initialStep} / ${stepCount}` });
@@ -458,24 +485,6 @@ class SceneEditor {
           },
         });
         rows.push(row("Speed", wrap, speedReadout));
-      }
-      if (kind === "dynamic") {
-        const stop = f.colours[this.selectedStop];
-        dynBriLabel = mk("span", { textContent: f.colours.length > 1 ? `Stop ${this.selectedStop + 1}` : "Brightness" });
-        dynBriReadout = mk("span", { className: "val-lbl", textContent: `${stop.brightness}%` });
-        const { wrap, input, sync } = makeRangeSlider({
-          min: 1, max: 100, step: 1, value: stop.brightness,
-          ariaLabel: `Brightness of colour ${this.selectedStop + 1}`,
-          onInput: (v) => {
-            const cur = f.colours[this.selectedStop];
-            cur.brightness = v;
-            dynBriReadout.textContent = `${v}%`;
-            this.queuePreview();
-          },
-        });
-        dynBriInput = input;
-        dynBriSync = sync;
-        rows.push(mk("label", { className: "r" }, dynBriLabel, wrap, dynBriReadout));
       }
       if (kind === "static" && this.hasCt) {
         rows.push(whiteRow(this.ct?.kelvin, (k) => {
@@ -533,6 +542,16 @@ class SceneEditor {
           syncPresetActive();
         }));
       }
+      const briReadout = mk("span", { className: "val-lbl", textContent: `${f.bri}%` });
+      const { wrap: briWrap } = makeRangeSlider({
+        min: 1, max: 100, step: 1, value: f.bri, ariaLabel: "Brightness",
+        onInput: (v) => {
+          f.bri = v;
+          briReadout.textContent = `${v}%`;
+          this.queuePreview();
+        },
+      });
+      rows.push(row("Brightness", briWrap, briReadout));
       const range = this.range();
       const initialStep = nearestEffectSpeedStep(f.speed, range);
       const speedReadout = mk("span", { className: "val-lbl", textContent: `${initialStep} / ${EFFECT_SPEED_STEPS}` });
