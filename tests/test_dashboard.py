@@ -1074,6 +1074,80 @@ async def test_scene_images_payloads_and_auto_refresh(
         assert "image" not in {s["key"]: s for s in cfg2["zones"][0]["scenes"]}["relax"]
 
 
+async def test_effect_scene_image_base_fallback(
+    hass: HomeAssistant, loaded: MockConfigEntry, tmp_path: Path
+) -> None:
+    """Effect presets and custom effects fall back to base effect image when exact key is absent."""
+    www = tmp_path / "www"
+    folder = www / "fx"
+    folder.mkdir(parents=True)
+    (folder / "candle.webp").write_bytes(b"candle-base")
+    (folder / "candle_2.webp").write_bytes(b"candle-2")
+    (folder / "fire.webp").write_bytes(b"fire-base")
+    (folder / "custom_effect_exact1.webp").write_bytes(b"custom-exact")
+
+    manager = loaded.runtime_data
+    await manager.editor.async_save_custom_effect(
+        ZONE_ID,
+        EffectScene(
+            key="custom_effect:FALLBACK1",
+            base="fire",
+            name="Purple Blaze",
+            source=PaletteSource.CUSTOM,
+        ),
+        add_to_zone=True,
+    )
+    await manager.editor.async_save_custom_effect(
+        ZONE_ID,
+        EffectScene(
+            key="custom_effect:EXACT1",
+            base="fire",
+            name="Custom Blaze",
+            source=PaletteSource.CUSTOM,
+        ),
+        add_to_zone=True,
+    )
+    await manager.editor.async_save_custom_effect(
+        ZONE_ID,
+        EffectScene(
+            key="custom_effect:NONE1",
+            base="prism",
+            name="Plain Prism",
+            source=PaletteSource.CUSTOM,
+        ),
+        add_to_zone=True,
+    )
+    # Also offer built-in candle:2 and fire:2 in the zone
+    zone = manager.zones[ZONE_ID]
+    zone.effects = [*zone.effects, "candle:2", "fire:2"]
+
+    with patch.object(hass.config, "path", return_value=str(www)):
+        hass.config_entries.async_update_entry(
+            loaded, options={**loaded.options, CONF_SCENE_IMAGES_PATH: "fx"}
+        )
+        await manager.dashboard_state.async_refresh_scene_images(notify=False)
+
+        cfg_scenes = {
+            s["key"]: s
+            for s in _last_result(call_ws(hass, dashboard.websocket_config))["zones"][0]["scenes"]
+        }
+        lib_scenes = {
+            s["key"]: s for s in _last_result(call_ws(hass, dashboard.websocket_library))["scenes"]
+        }
+
+        for source_name, scenes in (("config", cfg_scenes), ("library", lib_scenes)):
+            assert scenes["candle:2"]["image"].startswith("/local/fx/candle_2.webp?v="), source_name
+            assert scenes["fire:2"]["image"].startswith("/local/fx/fire.webp?v="), source_name
+            assert scenes["custom_effect:FALLBACK1"]["image"].startswith(
+                "/local/fx/fire.webp?v="
+            ), source_name
+            assert scenes["custom_effect:EXACT1"]["image"].startswith(
+                "/local/fx/custom_effect_exact1.webp?v="
+            ), source_name
+            assert "image" not in scenes["custom_effect:NONE1"], source_name
+        assert "image" not in lib_scenes["prism"]
+
+
 async def test_scene_images_refresh_cooldown_and_bypasses(
     hass: HomeAssistant, loaded: MockConfigEntry
 ) -> None:

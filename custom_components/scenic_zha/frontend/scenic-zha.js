@@ -4877,6 +4877,16 @@
                                     background: color-mix(in srgb, var(--primary-color) 12%, var(--tt-card));
                                     box-shadow: 0 2px 8px -3px color-mix(in srgb, var(--primary-color) 45%, transparent); }
   .lp-fx-btn[aria-pressed="true"] ha-icon { color: var(--primary-color); }
+  .lp-fx-btn.has-img { padding: 7px 10px 7px 8px; gap: 7px; }
+  .lp-fx-thumb { position: relative; width: 26px; height: 26px; border-radius: 50%; flex: none; overflow: hidden;
+                 display: grid; place-items: center;
+                 background: color-mix(in srgb, var(--primary-text-color) 8%, transparent);
+                 box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28), inset 0 0 0 1px rgba(255, 255, 255, 0.22); }
+  .lp-fx-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; opacity: 0; }
+  .lp-fx-img.ready { opacity: 1; }
+  .lp-fx-btn[aria-pressed="true"] .lp-fx-thumb {
+    box-shadow: 0 0 0 1.5px var(--primary-color), 0 2px 6px rgba(0, 0, 0, 0.28);
+  }
   .lp-fx-btn:focus { outline: none; }
   .lp-fx-btn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
   .lp-fx-ctl { margin-top: 14px; padding: 12px 14px; border-radius: 14px; display: flex; flex-direction: column; gap: 12px;
@@ -5018,6 +5028,9 @@
     _effectBaseIcon(base) {
       return this._basesByKey.get(base)?.icon || EFFECT_META[base]?.icon || "mdi:shimmer";
     }
+    _effectBaseImage(base) {
+      return sceneImageUrl(this._basesByKey.get(base)) || sceneImageUrl(this._zoneScenes().find((s) => s.kind === "effect" && s.key === base)) || null;
+    }
     _currentBrightnessPct() {
       if (this._briCtl.value != null) return this._briCtl.value;
       const st = this._entityState();
@@ -5106,6 +5119,7 @@
         const { basesByKey, presetsByBase } = indexLibraryEffects(res?.scenes);
         this._basesByKey = basesByKey;
         this._presetsByBase = presetsByBase;
+        preloadSceneImages(basesByKey.values());
         this._libraryLoaded = true;
         if (this._fxDraft && !this._fxDraft.fromLibrary) {
           const base = this._fxDraft.base;
@@ -5747,16 +5761,42 @@
         this._fxDraft = this._draftFromPreset(activeBase, presets2[0] || this._basesByKey.get(activeBase));
       }
       const chosenBase = activeBase || this._selectedEffectBase;
-      const gridSig = JSON.stringify([caps.effectKeys, this._libraryLoaded]);
+      const baseImages = caps.effectKeys.map((base) => this._effectBaseImage(base));
+      const gridSig = JSON.stringify([caps.effectKeys, this._libraryLoaded, baseImages]);
       if (gridSig !== this._fxGridSig) {
         this._fxGridSig = gridSig;
-        const fxButtons = caps.effectKeys.map((base) => {
-          const btn = mk(
-            "button",
-            { type: "button", className: "lp-fx-btn" },
-            haIcon(this._effectBaseIcon(base)),
-            mk("span", { textContent: this._effectBaseName(base) })
-          );
+        const fxButtons = caps.effectKeys.map((base, idx) => {
+          const btn = mk("button", { type: "button", className: "lp-fx-btn" });
+          const iconEl = haIcon(this._effectBaseIcon(base));
+          const imgUrl = baseImages[idx];
+          if (imgUrl) {
+            btn.classList.add("has-img");
+            iconEl.hidden = true;
+            const imgProps = { className: "lp-fx-img", alt: "", width: 26, height: 26 };
+            if (!decodedSceneImages.has(imgUrl)) {
+              imgProps.loading = "lazy";
+              imgProps.decoding = "async";
+            }
+            const img = mk("img", imgProps);
+            const thumb = mk("span", { className: "lp-fx-thumb" }, img);
+            img.addEventListener("load", () => {
+              decodedSceneImages.add(imgUrl);
+              img.classList.add("ready");
+            }, { once: true });
+            img.addEventListener("error", () => {
+              btn.classList.remove("has-img");
+              thumb.hidden = true;
+              iconEl.hidden = false;
+            }, { once: true });
+            img.src = imgUrl;
+            if (decodedSceneImages.has(imgUrl) || img.complete && img.naturalWidth > 0) {
+              decodedSceneImages.add(imgUrl);
+              img.classList.add("ready");
+            }
+            btn.append(thumb, iconEl, mk("span", { textContent: this._effectBaseName(base) }));
+          } else {
+            btn.append(iconEl, mk("span", { textContent: this._effectBaseName(base) }));
+          }
           btn.dataset.base = base;
           btn.addEventListener("click", () => {
             if (this._isOffline()) return;
