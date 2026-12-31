@@ -1,6 +1,6 @@
 import { hex, hsvToRgb, rgbToHsv, shownColour } from "./colors.js";
 import { DOMAIN, SHARED_RETRY_S, SHARED_TRIES, STRATEGY } from "./constants.js";
-import { loadSetup } from "./store.js";
+import { listenOnlineWake, loadSetup } from "./store.js";
 
 // ---- Our colours in Home Assistant's own light cards -----------------------
 //
@@ -306,12 +306,10 @@ async function followUiOptions() {
     else redirect.disable();
   };
   uiState.applyRedirect = applyRedirect;
-  let onWake = null;
+  let stopWake = null;
   const clearWake = () => {
-    if (!onWake) return;
-    if (typeof window !== "undefined") window.removeEventListener?.("online", onWake);
-    if (typeof document !== "undefined") document.removeEventListener?.("visibilitychange", onWake);
-    onWake = null;
+    stopWake?.();
+    stopWake = null;
   };
   const subscribe = (tries = 0) => {
     clearWake();
@@ -326,13 +324,10 @@ async function followUiOptions() {
         setTimeout(() => subscribe(tries + 1), SHARED_RETRY_S * 1000);
         return;
       }
-      onWake = (ev) => {
-        if (ev?.type === "visibilitychange" && typeof document !== "undefined" && document.visibilityState !== "visible") return;
-        clearWake();
+      stopWake = listenOnlineWake(() => {
+        stopWake = null;
         subscribe(0);
-      };
-      if (typeof window !== "undefined") window.addEventListener?.("online", onWake);
-      if (typeof document !== "undefined") document.addEventListener?.("visibilitychange", onWake);
+      });
     });
   };
   subscribe();

@@ -15,7 +15,6 @@ class ScenicZhaSceneTile extends ScenicZhaCard {
     }
     this._scene = {
       ...config.scene,
-      id: config.scene.key,
       name: config.scene.name || config.scene.key,
       icon: config.scene.icon || "mdi:palette",
     };
@@ -75,7 +74,7 @@ class ScenicZhaSceneTile extends ScenicZhaCard {
     const id = this._config.select_entity_id;
     const st = id && this._hass.states[id];
     const light = this._config.room_light;
-    return Boolean(st && st.state !== "unknown" && st.state !== "unavailable" && st.state === this._scene.name
+    return Boolean(st && !isStateUnavailable(st) && st.state === this._scene.name
       && (!light || this._hass.states[light]?.state === "on"));
   }
 
@@ -341,7 +340,7 @@ class ScenicZhaSceneTile extends ScenicZhaCard {
   _update() {
     if (!this._card) return;
     this._syncImage();
-    const rgbs = sceneColours(this._scene, this._config.zone_id);
+    const rgbs = sceneColours(this._scene);
     const raw = this._scene.kind === "effect";
     const bri = sceneBri(this._scene);
     const colourKey = JSON.stringify([rgbs || null, raw, bri]);
@@ -360,10 +359,9 @@ class ScenicZhaSceneTile extends ScenicZhaCard {
     // A 24hr scene shows its current step under the name.
     let step = "";
     if (this._scene.kind === "smart") {
-      const slot = shared.data?.smart_slots?.[String(this._config.zone_id ?? "")]?.[this._scene.key];
       const id = this._config.select_entity_id;
       const st = id && this._hass.states[id];
-      step = slot ? slot.slot_label || "" : (actual && st?.attributes?.smart_scene_slot) || this._scene.slot_label || "";
+      step = this._scene.slot_label || (actual && st?.attributes?.smart_scene_slot) || "";
     }
     this._nowEl.textContent = step;
     this._card.classList.toggle("step", Boolean(step));

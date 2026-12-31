@@ -1010,7 +1010,6 @@ async def test_library_catalog_order_fields_and_smart_slots(
         ["Waking Up", "All-Day Scenes"],
         {
             "kelvin": color_temperature_mired_to_kelvin(STANDARD_SCENES["relax"].mireds),
-            "mirek": STANDARD_SCENES["relax"].mireds,
             "brightness": round(STANDARD_SCENES["relax"].brightness),
         },
         ["All-Day Scenes", "Harvest Hues"],
@@ -1063,7 +1062,7 @@ async def test_library_catalog_order_fields_and_smart_slots(
         "custom",
         0.45,
         1,
-        {"kelvin": color_temperature_mired_to_kelvin(350), "mirek": 350, "brightness": 70},
+        {"kelvin": color_temperature_mired_to_kelvin(350), "brightness": 70},
         False,
     )
 
@@ -1851,7 +1850,6 @@ async def test_palette_color_temperature_and_wide_kelvin_bounds(
     by_key = {s["key"]: s for s in (await _ok(reader, "config"))["zones"][0]["scenes"]}
     assert by_key[pid]["color_temperature"] == {
         "kelvin": color_temperature_mired_to_kelvin(expected_mirek),
-        "mirek": expected_mirek,
         "brightness": 45,
     }
 

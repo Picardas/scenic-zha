@@ -320,8 +320,8 @@ async def test_save_edit_delete_and_persist_smart_scene_lifecycle(
     assert entity_state.attributes["friendly_name"].endswith("Morning to Dusk")
 
     last_event = (await ws_drain(reader))[-1]
-    assert last_event["smart_slots"][ZONE_ID][scene_key]["slot_key"] == "read"
     sub_scenes = {s["key"]: s for s in last_event["zone_scenes"][ZONE_ID]}
+    assert sub_scenes[scene_key]["slot_key"] == "read"
     assert sub_scenes[scene_key]["source"] == "custom"
     assert sub_scenes[scene_key]["transition"] == 120
     assert sub_scenes[scene_key]["slots"] == SOLAR_SLOTS

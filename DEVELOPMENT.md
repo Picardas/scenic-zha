@@ -410,9 +410,6 @@ node tests/js/check_syntax.js
 node tests/js/test_frontend.js
 ```
 
-On macOS without `node`, use `/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc`
-for `tests/js/test_frontend.js` and syntax checks (`new Function(...)` for classic/inline scripts,
-`checkModuleSyntax(...)` for `scenic-zha-loader.js`). `tests/js/test_frontend.js` hooks into
-`globalThis.__scenicZhaTest`; open [`tests/harness/index.html`](tests/harness/index.html) over HTTP from the
-repo root (`?dark`, `?phone`, `?readonly`, `?empty`, `?editor`, `?shot=overview|room|light`) to test the UI
+Open [`tests/harness/index.html`](tests/harness/index.html) over HTTP from the repo root
+(`?dark`, `?phone`, `?readonly`, `?empty`, `?editor`, `?shot=overview|room|light`) to test the UI
 without Home Assistant.

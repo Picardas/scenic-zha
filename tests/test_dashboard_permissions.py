@@ -141,7 +141,6 @@ async def test_config_and_subscribe_allowed_for_all_authenticated_users(
             "config_revision": 0,
             "layouts": {},
             "room_order": [ZONE_ID],
-            "smart_slots": {},
             "zone_scenes": {ZONE_ID: zone["scenes"]},
             "lamp_scenes": {},
             "lamp_effects": {},

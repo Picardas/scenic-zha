@@ -1,13 +1,13 @@
 // Syntax and basic hygiene checks for Scenic-ZHA JS files and harness inline scripts.
 // Run from the repo root: `node tests/js/check_syntax.js`
 
-"use strict";
+import { execFileSync } from "child_process";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+import vm from "vm";
 
-const { execFileSync } = require("child_process");
-const fs = require("fs");
-const path = require("path");
-const vm = require("vm");
-
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../..");
 const FRONTEND_SRC_DIR = "frontend/src";
 const FRONTEND_SRC_FILES = fs
@@ -20,15 +20,11 @@ const FRONTEND_FILES = [
   "custom_components/scenic_zha/frontend/scenic-zha-loader.js",
 ];
 const BUILD_FILES = ["frontend/build.mjs"];
-const CHECK_FILES = [
-  ...FRONTEND_SRC_FILES,
-  ...BUILD_FILES,
-  ...FRONTEND_FILES,
-  "tests/js/test_frontend.js",
-  "tests/js/check_syntax.js",
-];
-const HYGIENE_FILES = [...FRONTEND_SRC_FILES, ...BUILD_FILES, ...FRONTEND_FILES];
+const TEST_FILES = ["tests/js/test_frontend.js", "tests/js/check_syntax.js"];
+const CHECK_FILES = [...FRONTEND_SRC_FILES, ...BUILD_FILES, ...FRONTEND_FILES, ...TEST_FILES];
+const HYGIENE_FILES = CHECK_FILES;
 const DEBUGGER_RE = /^\s*debugger\s*;?\s*$/m;
+const REGISTRY_DEPS_RE = /static\s+registryDependencies\s*=\s*\[\s*\]/;
 
 function checkSourceHygiene(label, source) {
   if (DEBUGGER_RE.test(source)) {
@@ -44,8 +40,12 @@ for (const rel of CHECK_FILES) {
 for (const rel of HYGIENE_FILES) {
   const source = fs.readFileSync(path.join(ROOT, rel), "utf8");
   checkSourceHygiene(rel, source);
-  if (rel.endsWith("scenic-zha.js") && !source.slice(0, 2000).includes('"use strict";')) {
-    throw new Error(`Missing "use strict"; near top of ${rel}`);
+  if (
+    (rel === "custom_components/scenic_zha/frontend/scenic-zha-loader.js"
+      || rel === "frontend/src/store.js")
+    && !REGISTRY_DEPS_RE.test(source)
+  ) {
+    throw new Error(`Missing \`static registryDependencies = []\` in ${rel}`);
   }
 }
 

@@ -1,5 +1,3 @@
-import { shared } from "./state.js";
-
 // ---- Colours -------------------------------------------------------------
 
 // How a light's colour shows on its icon, its slider, and its scene's tile:
@@ -158,18 +156,15 @@ function liveLightStates(entityState, onMembers) {
  * Computes the primary RGB badge colour and optional slider gradient stops
  * for a room or lamp header bar from its active scene or live member states.
  */
-function barColourState(scene, zoneId, entityState, onMembers) {
+function barColourState(scene, entityState, onMembers) {
   if (scene?.kind === "effect") {
     const { chip, stops } = effectStops(scene);
     return { rgb: chip, gradient: stops };
   }
   if (scene?.kind === "smart" || scene?.kind === "palette") {
-    const slot = scene.kind === "smart"
-      ? shared.data?.smart_slots?.[String(zoneId || "")]?.[scene.key]
-      : null;
-    const slotKey = scene.kind === "smart" ? (slot?.slot_key ?? scene.slot_key) : null;
+    const slotKey = scene.kind === "smart" ? scene.slot_key : null;
     const isCapturedSlot = typeof slotKey === "string" && slotKey.startsWith("captured:");
-    const raw = slot?.rgb_colors?.length ? slot.rgb_colors : scene.rgb_colors;
+    const raw = scene.rgb_colors;
     const validRaw = Array.isArray(raw) ? raw.map(cleanRgb).filter(Boolean) : [];
     const stops = distinctShownColours(validRaw, 4, isCapturedSlot ? coloursDiffer : paletteColoursDiffer);
     if (stops.length >= 2) return { rgb: stops[0], gradient: stops };
@@ -267,15 +262,10 @@ function sceneLook(rgbs, { raw = false, bri = null } = {}) {
 }
 
 // A scene's colours as shown: its 24hr slot's, an effect's stops, or its own.
-function sceneColours(scene, zoneId) {
-  const slot = scene.kind === "smart" ? shared.data?.smart_slots?.[zoneId]?.[scene.key] : null;
-  if (slot?.rgb_colors?.length) return slot.rgb_colors;
+function sceneColours(scene) {
   if (scene.kind === "effect") return effectStops(scene).stops;
   return scene.rgb_colors;
 }
-
-// Free scrolling: touch and trackpads scroll natively; a mouse drag scrolls
-// too and glides on with friction. The click that ends a drag is swallowed.
 
 const CT_MIN_KELVIN = 2000;
 const CT_MAX_KELVIN = 6500;
@@ -297,10 +287,7 @@ function kelvinToRgb(kelvin) {
 function colorTempFromScene(scene) {
   const raw = scene?.color_temperature;
   if (!raw || typeof raw !== "object") return null;
-  let kelvin = Number(raw.kelvin);
-  if ((!Number.isFinite(kelvin) || kelvin <= 0) && Number.isFinite(Number(raw.mirek)) && Number(raw.mirek) > 0) {
-    kelvin = 1_000_000 / Number(raw.mirek);
-  }
+  const kelvin = Number(raw.kelvin);
   if (!Number.isFinite(kelvin) || kelvin <= 0) return null;
   const fallbackBri = Array.isArray(scene?.brightness) && Number.isFinite(Number(scene.brightness[0]))
     ? Number(scene.brightness[0])

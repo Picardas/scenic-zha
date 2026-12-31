@@ -23,23 +23,14 @@
 // order are shared across dashboards via websocket (`scenic_zha/subscribe`).
 
 
-import { smartCardSlotStops } from "./add-scene.js";
 import { ScenicZhaApp, ScenicZhaLightCard, ScenicZhaLightCardEditor } from "./app.js";
-import { effectStops, hsvToRgb, rgbToHsv, sceneLook, shownColour } from "./colors.js";
-import { createLightRecolour, createOverviewLightsRedirect, isOverviewLightsPath, startHaIntegration } from "./ha-integration.js";
-import { preloadSceneImages, sceneImageUrl } from "./images.js";
-import { DEFAULT_SPEED, DYNAMIC_SPEED_STEPS, buildEffectSections, buildGallerySections, dynamicSpeedFromStep, filterEffectPresets, gallerySectionRows, groupLibraryScenes, indexLibraryEffects, matchesLibrarySearch, matchesSubCategory, nearestDynamicSpeedStep, normalizeSmartSlot, parseSlotTime, sceneOrder, smartFixedMinGapSeconds, smartSlotNominalMinutes, sortSmartSlots, stripRows, stripSizes, subCategoriesForSplit } from "./library.js";
-import { ScenicZhaLightBar, ScenicZhaLightTile, ScenicZhaRoomTile, pctToBri, roomTileSubtitle, scaleBrightnessProportional } from "./light-bar.js";
-import { ALL_EFFECT_KEYS, CT_ONLY_EFFECTS, LightPickerSheet, ctDiscPointToKelvin, ctSliderFractionToKelvin, hsToWheelPct, initialPickerTab, kelvinQuickChips, kelvinToCtSliderFraction, lampCapabilities, wheelPointToHs } from "./light-picker.js";
-import { clearLocalUnresponsive, isDeliveryError, isLampUnresponsive, isLightOffline, isStateUnavailable, markLightUnresponsive, reconcileUnresponsive } from "./offline.js";
+import { startHaIntegration } from "./ha-integration.js";
+import { ScenicZhaLightBar, ScenicZhaLightTile, ScenicZhaRoomTile } from "./light-bar.js";
 import { ScenicZhaRoom } from "./room.js";
-import { ScenicZhaRoutine, automationIcon, controlWidgetKind, formatClockTime, formatRoutineSummary, formatSolarOffset, formatWeekdays, mergeAutomationOrder, roomAutomationsFor, routineOn, summaryHelperIds, toggleRoutine } from "./routines.js";
-import { SceneEditor } from "./scene-editor.js";
+import { ScenicZhaRoutine } from "./routines.js";
 import { ScenicZhaSceneTile } from "./scene-tile.js";
-import { ScenicZhaSheet, shouldDismissSheetDrag } from "./sheet.js";
-import { localUnresponsive, shared } from "./state.js";
-import { ScenicZhaStrategy, changeShared, checkRooms, dropShared, loadSetup, mergeZonePlugs, subscribeShared, unwatchShared, waitForZoneScene, watchShared, zoneHead } from "./store.js";
-import { applyEntityOrder, attachScrollButtons, freeScroll, sortable } from "./ui.js";
+import { ScenicZhaSheet } from "./sheet.js";
+import { ScenicZhaStrategy } from "./store.js";
 
 // ---- Custom elements & card picker registration --------------------------
 
@@ -70,23 +61,3 @@ if (!window.customCards.some((c) => c.type === "scenic-zha-light-card")) {
 }
 
 startHaIntegration();
-
-// tests/js/test_frontend.js sets this before loading the script, to reach its helpers.
-const testExports = {
-  rgbToHsv, hsvToRgb, shownColour, sceneLook, effectStops, controlWidgetKind, SceneEditor, ScenicZhaStrategy,
-  DYNAMIC_SPEED_STEPS, DEFAULT_SPEED, nearestDynamicSpeedStep, dynamicSpeedFromStep,
-  groupLibraryScenes, subCategoriesForSplit, matchesSubCategory,
-  matchesLibrarySearch, sceneImageUrl, preloadSceneImages, stripRows, stripSizes,
-  gallerySectionRows, buildGallerySections, buildEffectSections,
-  createLightRecolour, isOverviewLightsPath, createOverviewLightsRedirect, applyEntityOrder, roomAutomationsFor, mergeAutomationOrder, formatClockTime, formatSolarOffset, formatWeekdays, formatRoutineSummary, summaryHelperIds, automationIcon, sceneOrder, sortable, freeScroll, shared, watchShared, unwatchShared, subscribeShared, dropShared, loadSetup, checkRooms, attachScrollButtons,
-  pctToBri, scaleBrightnessProportional, ScenicZhaLightBar, changeShared, waitForZoneScene, normalizeSmartSlot, parseSlotTime, smartFixedMinGapSeconds, smartSlotNominalMinutes, sortSmartSlots,
-  roomTileSubtitle, smartCardSlotStops,
-  CT_ONLY_EFFECTS, ALL_EFFECT_KEYS, wheelPointToHs, hsToWheelPct,
-  ctSliderFractionToKelvin, kelvinToCtSliderFraction, ctDiscPointToKelvin, lampCapabilities, initialPickerTab, kelvinQuickChips,
-  zoneHead, mergeZonePlugs, indexLibraryEffects, filterEffectPresets,
-  LightPickerSheet, ScenicZhaRoutine, ScenicZhaSheet, shouldDismissSheetDrag, toggleRoutine, routineOn,
-  ScenicZhaRoomTile, ScenicZhaSceneTile, ScenicZhaLightTile, ScenicZhaApp,
-  isStateUnavailable, isLampUnresponsive, isLightOffline, isDeliveryError,
-  markLightUnresponsive, clearLocalUnresponsive, reconcileUnresponsive, localUnresponsive,
-};
-if (globalThis.__scenicZhaTest) Object.assign(globalThis.__scenicZhaTest, testExports);

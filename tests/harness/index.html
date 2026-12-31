@@ -335,7 +335,6 @@
     };
     const mockCt = (mirek, brightness) => ({
       kelvin: Math.floor(1_000_000 / mirek),
-      mirek,
       brightness,
     });
     const DEFAULT_SPEED = 0.6269841;
@@ -802,11 +801,14 @@
           scenes: [{ zone_id: "1001", key: "read", name: "Read" }, { zone_id: "1002", key: "natural_light", name: "Natural light" }],
         },
       ],
-      smart_slots: {
-        "56722": { natural_light: { slot_key: "energize", slot_label: "Energize", rgb_colors: [[255, 253, 248]] } },
-        "1001": { natural_light: { slot_key: "relax", slot_label: "Relax", rgb_colors: [[255, 165, 80]] } },
-      },
-      zone_scenes: Object.fromEntries(zones.map((z) => [String(z.zone_id), JSON.parse(JSON.stringify(z.scenes))])),
+      zone_scenes: Object.fromEntries(zones.map((z) => {
+        const cloned = JSON.parse(JSON.stringify(z.scenes));
+        if (String(z.zone_id) === "1001") {
+          const nat = cloned.find((s) => s.key === "natural_light");
+          if (nat) Object.assign(nat, { slot_key: "relax", slot_label: "Relax", rgb_colors: [[255, 165, 80]] });
+        }
+        return [String(z.zone_id), cloned];
+      })),
       room_automations: [
         {
           entity_id: "automation.wake_up",
@@ -837,9 +839,6 @@
             kind: "bedtime",
             time: { value: "23:00", helper: "input_datetime.bedtime" },
             weekdays: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
-            nightlight_zone_ids: ["1003"],
-            use_nightlights: { value: true },
-            nightlight_scene: { label: "Nightlight" },
           },
           config_id: "1797200000007",
         },
@@ -918,7 +917,11 @@
     };
     const makeLibrary = (zone = null) => {
       const zoneId = zone ? String(zone.zone_id) : null;
-      const smartSlots = zoneId ? window.sharedData.smart_slots?.[zoneId] : null;
+      const zoneSmart = new Map(
+        (zoneId ? window.sharedData.zone_scenes?.[zoneId] || [] : [])
+          .filter((s) => s.kind === "smart")
+          .map((s) => [s.key, s]),
+      );
       const items = LIBRARY_CATALOG.map((entry) => {
         const copy = JSON.parse(JSON.stringify(entry));
         const globalPatch = globalBuiltinOverrides.get(copy.key);
@@ -926,7 +929,7 @@
           applyMockOverride(copy, globalPatch);
           copy.global_customized = true;
         }
-        const liveSlot = copy.kind === "smart" ? smartSlots?.[copy.key] : null;
+        const liveSlot = copy.kind === "smart" ? zoneSmart.get(copy.key) : null;
         if (liveSlot) {
           copy.slot_key = liveSlot.slot_key;
           copy.slot_label = liveSlot.slot_label;
@@ -947,7 +950,7 @@
         const copy = JSON.parse(JSON.stringify(p));
         delete copy.scene_entity_id;
         if (copy.kind === "smart") {
-          const liveSlot = smartSlots?.[copy.key];
+          const liveSlot = zoneSmart.get(copy.key);
           if (liveSlot) {
             copy.slot_key = liveSlot.slot_key;
             copy.slot_label = liveSlot.slot_label;

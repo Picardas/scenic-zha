@@ -18,7 +18,6 @@ const pickedTiles = new Map();
 // Shared across every dashboard via `scenic_zha/subscribe`:
 //   layouts:                { "<zone_id>": { order: [...] } }
 //   room_order:             [ "<zone_id>", ... ]
-//   smart_slots:            { "<zone_id>": { "<smart_key>": { slot_key, slot_label, rgb_colors } } }
 //   zone_scenes:            { "<zone_id>": [ { key, kind, name, icon, ... }, ... ] }
 //   lamp_scenes:            { "<entity_id>": { ... } }
 //   lamp_effects:           { "<entity_id>": string }

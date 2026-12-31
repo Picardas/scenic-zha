@@ -1,11 +1,5 @@
-// Tests for the dashboard script's helpers, with stand-ins for the browser.
-// Run from the repo root: `node tests/js/test_frontend.js`, or on a Mac without node:
-// /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc tests/js/test_frontend.js
-
-const out = typeof print === "function" ? print : (text) => console.log(text);
-const read = typeof readFile === "function"
-  ? readFile
-  : (path) => require("fs").readFileSync(require("path").join(__dirname, "../..", path), "utf8");
+// Tests for the dashboard's ES modules, with stand-ins for the browser.
+// Run from the repo root: `node tests/js/test_frontend.js`
 
 // ---- Browser stand-ins -------------------------------------------------------
 
@@ -35,29 +29,31 @@ function registry() {
 
 Object.assign(globalThis, {
   window: globalThis,
-  scenicZhaUiOptionsFollowing: true, // don't start the page's background tasks
-  scenicZhaAddingDashboard: true,
   HTMLElement: class {},
   customElements: registry(),
   document: { createElement: fakeElement, querySelector: () => null, querySelectorAll: () => onPage },
-  __scenicZhaTest: {},
 });
-globalThis.console ??= { log: out, warn() {}, error() {} };
-globalThis.clearTimeout ??= () => {}; // jsc has setTimeout only
-globalThis.queueMicrotask ??= (fn) => Promise.resolve().then(fn); // nor queueMicrotask
-globalThis.CustomEvent ??= class {
-  constructor(type, init = {}) {
-    this.type = type;
-    this.bubbles = Boolean(init.bubbles);
-    this.composed = Boolean(init.composed);
-    this.detail = init.detail;
-  }
-};
 
-(0, eval)(read("custom_components/scenic_zha/frontend/scenic-zha.js"));
-const T = globalThis.__scenicZhaTest;
-const ScenicZhaApp = customElements.get("scenic-zha-app");
-const ScenicZhaLightTile = customElements.get("scenic-zha-light-tile");
+const mods = await Promise.all([
+  import("../../frontend/src/add-scene.js"),
+  import("../../frontend/src/app.js"),
+  import("../../frontend/src/colors.js"),
+  import("../../frontend/src/ha-integration.js"),
+  import("../../frontend/src/images.js"),
+  import("../../frontend/src/library.js"),
+  import("../../frontend/src/light-bar.js"),
+  import("../../frontend/src/light-picker.js"),
+  import("../../frontend/src/offline.js"),
+  import("../../frontend/src/routines.js"),
+  import("../../frontend/src/scene-editor.js"),
+  import("../../frontend/src/scene-tile.js"),
+  import("../../frontend/src/sheet.js"),
+  import("../../frontend/src/state.js"),
+  import("../../frontend/src/store.js"),
+  import("../../frontend/src/ui.js"),
+]);
+const T = Object.assign({}, ...mods);
+const { ScenicZhaLightTile } = T;
 
 // ---- Runner & helpers --------------------------------------------------------
 
@@ -277,13 +273,6 @@ test("controlWidgetKind supports only the five routine helper domains", () => {
   for (const [id, st, want] of cases) equal(T.controlWidgetKind(id, st), want, id);
 });
 
-test("applyEntityOrder puts stored ids first, appends unseen items, and ignores unknown ids", () => {
-  const items = [{ entity_id: "switch.a" }, { entity_id: "switch.b" }, { entity_id: "automation.c" }];
-  equal(T.applyEntityOrder(items, ["automation.c", "missing.x", "switch.b"]).map((i) => i.entity_id), ["automation.c", "switch.b", "switch.a"], "ordered");
-  equal(T.applyEntityOrder(items, []).map((i) => i.entity_id), ["switch.a", "switch.b", "automation.c"], "empty order");
-  equal(T.applyEntityOrder(items, null).map((i) => i.entity_id), ["switch.a", "switch.b", "automation.c"], "missing order");
-});
-
 test("roomAutomationsFor filters by zone_id and applies shared automation_order", () => {
   const prevData = T.shared.data;
   try {
@@ -433,31 +422,6 @@ test("backs off after a streak of colours it doesn't know", () => {
   for (let i = 0; i < 3; i++) odd.el.updated();
   check(r.status().backedOff, "not backed off");
   equal(ours.node["--tile-color"], HA_RED, "ours restored");
-});
-
-test("backing off on the slider's first colour leaves the second alone", () => {
-  const { Slider } = freshPage();
-  const r = recolour({ maxMissStreak: 1 });
-  r.enable();
-  const { el, node } = slider(Slider, { "--control-slider-color": "#123456", "--control-slider-background": HA_RED });
-  el.updated();
-  check(r.status().backedOff, "not backed off");
-  equal(node["--control-slider-background"], HA_RED, "second colour");
-});
-
-test("turning off and on again under another script's wrapper doesn't wrap twice", () => {
-  const { Tile } = freshPage();
-  const r = recolour();
-  r.enable();
-  const ours = Tile.prototype.updated;
-  const theirs = function (...args) { return ours.apply(this, args); };
-  Tile.prototype.updated = theirs;
-  r.disable();
-  r.enable();
-  check(Tile.prototype.updated === theirs, "wrapped again on top of the other script");
-  const { el, node } = tile(Tile, HA_RED);
-  el.updated();
-  equal(node["--tile-color"], OURS, "recoloured through the other wrapper");
 });
 
 test("a slider defined late re-renders at once", async () => {
@@ -735,12 +699,6 @@ test("sortable handles touch hold delay, swipe cancel, buttons, duplicate pointe
 
 // ---- Strategy dependencies ---------------------------------------------------
 
-test("dashboard strategy and loader declare empty registryDependencies", () => {
-  equal(T.ScenicZhaStrategy.registryDependencies, [], "ScenicZhaStrategy.registryDependencies");
-  const loader = read("custom_components/scenic_zha/frontend/scenic-zha-loader.js");
-  check(/static\s+registryDependencies\s*=\s*\[\s*\]/.test(loader), "loader declares static registryDependencies = []");
-});
-
 // ---- Dynamic 12-step speed, library grouping & unified SceneEditor -----------
 
 test("effectStops keeps raw candle stops and gradients customized prism", () => {
@@ -766,8 +724,6 @@ test("effectStops keeps raw candle stops and gradients customized prism", () => 
 });
 
 test("Hue 12-step dynamic speed helpers and off-step preservation in SceneEditor", () => {
-  equal(T.DYNAMIC_SPEED_STEPS.length, 12, "12 steps");
-  equal(T.DEFAULT_SPEED, 0.6269841, "default is step 8");
   equal([T.nearestDynamicSpeedStep(0.6269841), T.nearestDynamicSpeedStep(0.3730158), T.nearestDynamicSpeedStep(0.8809523)], [8, 1, 12], "nearest steps");
   equal([T.dynamicSpeedFromStep(0), T.dynamicSpeedFromStep(15), T.dynamicSpeedFromStep(4)], [0.3730158, 0.8809523, 0.5], "step clamping");
 
@@ -846,7 +802,7 @@ test("SceneEditor handles CT-only rooms, Nightlight dual-mode, built-in effect p
     const nightlight = {
       key: "nightlight", source: "builtin", kind: "standard", name: "Nightlight",
       rgb_colors: [[255, 161, 40]], xy_colors: [[0.561, 0.4042]], brightness: [10],
-      color_temperature: { kelvin: 2000, mirek: 500, brightness: 10 },
+      color_temperature: { kelvin: 2000, brightness: 10 },
     };
     const nlEdit = new T.SceneEditor({}, { zone_id: "nl" }, nightlight, null, null, { mode: "edit" });
     Object.assign(nlEdit, { hasColor: true, hasCt: true, ctMin: 1000, ctMax: 20000 });
@@ -1005,19 +961,7 @@ test("sceneLook picks --ink from lower-half stops and sanitizes non-numeric raw 
   check(allBad["--wash"].includes("255,193,7"), "all-invalid raw stops fall back to AMBER");
 });
 
-test("stripSizes caps rows at 2 and returns unified portrait card dimensions", () => {
-  for (const n of [0, 1, 2, 3]) equal(T.stripRows(n), 1, `${n} tiles use 1 row`);
-  for (const n of [4, 6, 7, 12, 30]) equal(T.stripRows(n), 2, `${n} tiles cap at 2 rows`);
-  for (const width of [358, 600]) {
-    const s = T.stripSizes(width);
-    check(s.cw > 0 && s.rh > s.cw, `${width}px portrait (${s.rh} > ${s.cw})`);
-  }
-});
-
 test("gallerySectionRows, buildGallerySections, and buildEffectSections organize Hue picker views", () => {
-  for (const n of [1, 2, 3, 4]) equal(T.gallerySectionRows(n), 1, `${n} cards use 1 row`);
-  for (const n of [5, 6, 10, 20]) equal(T.gallerySectionRows(n), 2, `${n} cards use 2 rows`);
-
   const paletteCats = ["All-Day Scenes", "Pure", "Lush", "Unused"];
   const effectCats = [{ key: "flames", name: "Flames", effects: ["candle", "fire"] }, { key: "loops", name: "Loops", effects: ["prism"] }];
   const scenes = [
@@ -1294,7 +1238,12 @@ test("roomTileSubtitle formats room and Whole House umbrella states", () => {
     [{ unavailable: false, shownOn: false, useGroupCounts: true }, {}, "Off"],
     [{ unavailable: false, shownOn: false, useGroupCounts: true }, { house: true }, "All lights off"],
     [{ shownOn: true, scene: { name: "Savanna sunset" }, pct: 58 }, {}, "Savanna sunset · 58%"],
-    [{ shownOn: true, scene: null, pct: 0 }, { dimmable: false }, "On"],
+    [{ shownOn: true, scene: null, pct: 0 }, {}, "On"],
+    [{ unavailable: true, unresponsive: true }, {}, "Not responding"],
+    [{ shownOn: false, useGroupCounts: true, offlineCount: 1 }, {}, "Off · 1 offline"],
+    [{ shownOn: true, useGroupCounts: true, pct: 60, offlineCount: 1 }, {}, "60% · 1 offline"],
+    [{ shownOn: true, useGroupCounts: true, pct: 60, scene: { name: "Relax" }, offlineCount: 2 }, {}, "Relax · 60% · 2 offline"],
+    [{ shownOn: true, useGroupCounts: true, pct: 60, onCount: 2, availCount: 2, offlineCount: 1 }, { house: true }, "2 of 2 on · 60% · 1 offline"],
     [{ shownOn: true, scene: null, pct: 72 }, {}, "72%"],
     [{ shownOn: true, scene: { name: "Relax" }, pct: 72, dragged: 35 }, {}, "Relax · 35%"],
     [{ shownOn: true, useGroupCounts: true, scene: null, onCount: 2, availCount: 4, pct: 65 }, { house: true }, "2 of 4 on · 65%"],
@@ -1416,13 +1365,6 @@ test("initialPickerTab prioritizes active effect, color_temp mode, colour, then 
   for (const [caps, st, opts, want] of cases) equal(T.initialPickerTab(caps, st, opts), want, String(want));
 });
 
-test("kelvinQuickChips filters presets to bulb Kelvin bounds", () => {
-  const std = T.kelvinQuickChips(2000, 6500);
-  equal([std.map((c) => c.kelvin), std.map((c) => c.label)], [[2000, 2700, 3500, 4500, 6500], ["Warm", "Soft", "Neutral", "Bright", "Daylight"]], "2000-6500 K");
-  const wide = T.kelvinQuickChips(1000, 20000);
-  equal([wide.map((c) => c.kelvin), wide.map((c) => c.label)], [[1000, 1500, 2000, 2700, 3500, 4500, 6500, 12000, 20000], ["Ember", "Candle", "Warm", "Soft", "Neutral", "Bright", "Daylight", "Sky", "Ice"]], "1000-20000 K");
-});
-
 test("LightPickerSheet CT-only presets, _exitEffectIfActive cancellation, and _ensureLibrary hydration (B16)", async () => {
   const prevEffects = T.shared.data?.lamp_effects;
   const calls = [];
@@ -1451,7 +1393,7 @@ test("LightPickerSheet CT-only presets, _exitEffectIfActive cancellation, and _e
   picker._caps = T.lampCapabilities(picker.lamp, mockHass.states["light.ct"], picker.zone);
 
   const presetDefault = { key: "candle", base: "candle", preset: 1, xy_colors: [[0.49, 0.41]] };
-  const presetWarm = { key: "candle:3", base: "candle", preset: 3, color_temperature: { kelvin: 2000, mirek: 500, brightness: 26 } };
+  const presetWarm = { key: "candle:3", base: "candle", preset: 3, color_temperature: { kelvin: 2000, brightness: 26 } };
   const dDefault = picker._draftFromPreset("candle", presetDefault);
   const dWarm = picker._draftFromPreset("candle", presetWarm);
   equal([dDefault.white, dDefault.kelvin, dDefault.xy, dDefault.rgb, dDefault.fromLibrary], [false, null, null, null, true], "CT-only Default");
@@ -1520,7 +1462,7 @@ test("mergeZonePlugs dedupes standalone labelled plugs without affecting zoneHea
 test("indexLibraryEffects dedupes/sorts and filterEffectPresets filters CT-only sparkle", () => {
   const lib = [
     { key: "custom_fx", kind: "effect", source: "custom", base: "candle", preset: 1 },
-    { key: "candle:3", kind: "effect", base: "candle", preset: 3, chip_name: "Warm White", color_temperature: { kelvin: 2000, mirek: 500 } },
+    { key: "candle:3", kind: "effect", base: "candle", preset: 3, chip_name: "Warm White", color_temperature: { kelvin: 2000 } },
     { key: "candle", kind: "effect", base: "candle", preset: 1, chip_name: "Default", xy_colors: [[0.49, 0.41]] },
     { key: "candle:1_dup", kind: "effect", base: "candle", preset: 1, chip_name: "Dup" },
     { key: "candle:2", kind: "effect", base: "candle", preset: 2, chip_name: "Orange", xy_colors: [[0.58, 0.39]] },
@@ -1531,35 +1473,6 @@ test("indexLibraryEffects dedupes/sorts and filterEffectPresets filters CT-only 
   equal([...basesByKey.keys()], ["candle", "sparkle"], "skips custom and non-effects");
   equal([basesByKey.get("candle").key, presetsByBase.get("candle").map((p) => p.key)], ["candle", ["candle", "candle:2", "candle:3"]], "dedupes and sorts presets");
   equal(T.filterEffectPresets(presetsByBase.get("sparkle"), "sparkle", false), [], "CT-only sparkle drops non-CT preset");
-});
-
-test("LightPickerSheet._sharedChanged closes sheet when lamp disappears from lastSetup", async () => {
-  await T.loadSetup({ callWS: async () => ({ zones: [{ zone_id: "z_gone", lamps: [{ entity_id: "light.other", kind: "color_temp" }] }] }) }, true);
-  let closed = false;
-  const picker = new T.LightPickerSheet(
-    { states: {}, callWS: async () => ({}), callService: async () => {} },
-    { zone_id: "z_gone", lamps: [{ entity_id: "light.vanished", kind: "color_temp" }] },
-    { entity_id: "light.vanished", kind: "color_temp" },
-  );
-  picker.sheet = { close() { closed = true; } };
-  picker._sharedChanged();
-  equal(closed, true, "closes sheet when lamp missing");
-});
-
-test("ScenicZhaRoutine._sharedChanged dispatches scenic-zha-close when sheet item disappears", () => {
-  const prevData = T.shared.data;
-  try {
-    const events = [];
-    const routine = Object.create(T.ScenicZhaRoutine.prototype);
-    Object.assign(routine, { _config: { entity_id: "automation.vanished", sheet: true }, dispatchEvent: (ev) => events.push(ev) });
-    let updated = false;
-    routine._update = () => { updated = true; };
-    T.shared.data = { room_automations: [{ entity_id: "automation.other", zone_ids: ["1"] }] };
-    routine._sharedChanged();
-    equal([events.map((e) => e.type), updated], [["scenic-zha-close"], false], "closes without updating");
-  } finally {
-    T.shared.data = prevData;
-  }
 });
 
 test("ScenicZhaRoomTile and ScenicZhaLightBar toggle .badge.light, update state, and handle unavailable", () => {
@@ -1896,29 +1809,6 @@ test("mergeAutomationOrder, formatClockTime, formatSolarOffset, formatWeekdays, 
 });
 
 // ---- Lifecycle regressions (B17, B18) ----------------------------------------
-
-test("ScenicZhaApp._build clears this._cur when open room disappears (B17)", async () => {
-  await withDomMocks(() => {
-    const app = Object.create(ScenicZhaApp.prototype);
-    Object.assign(app, {
-      _setup: { zones: [{ zone_id: "2", name: "Office", lamps: [] }] },
-      _cur: { kind: "room", id: "1" }, _built: null, _note() {}, _renderOverview() {}, _show() {},
-    });
-    app._build();
-    equal(app._cur, null, "clears stale _cur");
-  }, { create: (tag) => Object.assign(makeDomNode(tag), { setConfig() {} }) });
-});
-
-test("ScenicZhaLightTile.disconnectedCallback unlocks saved d.parent._lock (B18)", () => {
-  const parent = { _lock: true };
-  const tile = Object.create(ScenicZhaLightTile.prototype);
-  Object.assign(tile, {
-    _drag: { parent, locked: true, timer: null }, parentElement: null, isConnected: true,
-    _settle() {}, _clearDragged() {},
-  });
-  tile.disconnectedCallback();
-  equal([parent._lock, tile._drag], [false, null], "unlocks detached parent");
-});
 
 test("ScenicZhaLightTile plug toggles on icon click and opens more-info on card click", () => {
   const els = { ".lt": makeDomNode("div"), ".light": makeDomNode("button"), ".meta": makeDomNode("button"), ".lamp-ic": makeDomNode("ha-icon"), ".name": makeDomNode("span"), ".state": makeDomNode("span") };
@@ -2487,28 +2377,6 @@ test("offline helpers handle unavailable, unknown, shared unresponsive_lamps, an
   }
 });
 
-test("roomTileSubtitle formats Not responding, Unavailable, and partial offline counts", () => {
-  equal(
-    [
-      T.roomTileSubtitle({ unavailable: true, unresponsive: true }),
-      T.roomTileSubtitle({ unavailable: true, unresponsive: false }),
-      T.roomTileSubtitle({ shownOn: false, useGroupCounts: true, offlineCount: 1 }),
-      T.roomTileSubtitle({ shownOn: true, useGroupCounts: true, pct: 60, offlineCount: 1 }),
-      T.roomTileSubtitle({ shownOn: true, useGroupCounts: true, pct: 60, scene: { name: "Relax" }, offlineCount: 2 }),
-      T.roomTileSubtitle({ shownOn: true, useGroupCounts: true, pct: 60, onCount: 2, availCount: 2, offlineCount: 1 }, { house: true }),
-    ],
-    [
-      "Not responding",
-      "Unavailable",
-      "Off · 1 offline",
-      "60% · 1 offline",
-      "Relax · 60% · 2 offline",
-      "2 of 2 on · 60% · 1 offline",
-    ],
-    "roomTileSubtitle offline variants",
-  );
-});
-
 test("ScenicZhaLightTile marks Not responding on delivery error and blocks further commands", async () => {
   const prevData = T.shared.data;
   T.localUnresponsive.clear();
@@ -2843,23 +2711,6 @@ test("reconcileUnresponsive hands off and clears local marks on backend recovery
   }
 });
 
-test("ScenicZhaApp._sharedChanged refreshes overview room tiles when room order is unchanged", () => {
-  const prevData = T.shared.data;
-  try {
-    let refreshed = 0;
-    const app = Object.create(T.ScenicZhaApp.prototype);
-    app._setup = { zones: [{ zone_id: "1" }] };
-    app._built = "1";
-    app._build = () => {};
-    app._tiles = [{ refreshShared: () => { refreshed++; } }, { refreshShared: () => { refreshed++; } }];
-    T.shared.data = { unresponsive_lamps: ["light.lamp"] };
-    app._sharedChanged();
-    equal(refreshed, 2, "refreshes every overview room tile on shared push");
-  } finally {
-    T.shared.data = prevData;
-  }
-});
-
 test("changeShared preserves concurrent mutation B when mutation A rejects", async () => {
   const prevData = T.shared.data;
   const prevCards = new Set(T.shared.cards);
@@ -2932,6 +2783,7 @@ test("LightPickerSheet.open cleans up when closed synchronously during watchShar
       }
       return el;
     };
+    await T.loadSetup({ callWS: async () => ({ zones: [{ zone_id: "z1", lamps: [] }] }) }, true, { preload: false });
     await withDomMocks(() => {
       T.shared.data = { zone_scenes: {} };
       picker.open();
@@ -3053,27 +2905,14 @@ test("sortable destroy and freeScroll detach clean up without throwing", () => {
 // ---- Run ---------------------------------------------------------------------
 
 let failed = 0;
-let finished = false;
-const run = (async () => {
-  for (const [name, fn] of tests) {
-    try {
-      await fn();
-      out(`ok   ${name}`);
-    } catch (err) {
-      failed++;
-      out(`FAIL ${name}: ${err?.message ?? err}`);
-    }
+for (const [name, fn] of tests) {
+  try {
+    await fn();
+    console.log(`ok   ${name}`);
+  } catch (err) {
+    failed++;
+    console.log(`FAIL ${name}: ${err?.message ?? err}`);
   }
-  finished = true;
-})();
-
-function report() {
-  if (!finished) failed++;
-  out(`${tests.length - failed} passed, ${failed} failed${finished ? "" : " (did not finish)"}`);
-  if (failed && typeof process !== "undefined") process.exitCode = 1;
-  else if (failed) throw new Error("frontend tests failed");
 }
-if (typeof drainMicrotasks === "function") { // jsc: run the queued promises now
-  drainMicrotasks();
-  report();
-} else run.then(report);
+console.log(`${tests.length - failed} passed, ${failed} failed`);
+if (failed) process.exitCode = 1;

@@ -30,11 +30,9 @@ const STRIP_CSS = `
   .strip { -webkit-tap-highlight-color: transparent; }
   ${SNAV_CSS}`;
 
-// Desktop-only left/right arrows mounted in a section header slot for an overflowing strip.
-
 class SceneStrip {
-  constructor(holder, { zoneId, roomName = "", selectEntityId = null, roomLight = null, memberEntities = null, dynamicSwitch = null, target = { kind: "room" }, admin = false }) {
-    Object.assign(this, { holder, zoneId: String(zoneId), roomName, selectEntityId, roomLight, memberEntities, dynamicSwitch, target, admin });
+  constructor(holder, { zoneId, roomName = "", selectEntityId = null, roomLight = null, memberEntities = null, dynamicSwitch = null, admin = false }) {
+    Object.assign(this, { holder, zoneId: String(zoneId), roomName, selectEntityId, roomLight, memberEntities, dynamicSwitch, admin });
     this.tiles = [];
     this.editing = false;
     this.grid = mk("div", { className: "strip" });
@@ -115,17 +113,16 @@ class SceneStrip {
         room_light: this.roomLight,
         ...(Array.isArray(this.memberEntities) && this.memberEntities.length ? { member_entities: this.memberEntities } : {}),
         dynamic_switch: this.dynamicSwitch,
-        target: this.target,
+        target: { kind: "room" },
       };
       const tile = known.get(scene.key);
       const sceneJson = JSON.stringify(scene);
       if (!tile) {
         const card = this.holder._card(config);
         card.dataset.id = scene.key;
-        return { id: scene.key, config, sceneJson, card, controls: null };
+        return { id: scene.key, sceneJson, card, controls: null };
       }
       if (sceneJson !== tile.sceneJson) {
-        tile.config = config;
         tile.sceneJson = sceneJson;
         tile.card.setConfig(config);
         tile.controls = null;

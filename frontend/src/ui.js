@@ -437,11 +437,6 @@ function makeGripHandle(title = "Hold and drag to move") {
   return handle;
 }
 
-// One room's (or one lamp's) scenes as tiles in a free-scrolling strip.
-// `holder` makes the tile cards (`_card`) and lets go of them (`_forget`).
-
-// ---- Routines (automations and scripts) ----------------------------------
-
 // Opens an automation or script in Home Assistant's own editor.
 function openHaEditor(domain, configId) {
   const safeDomain = domain === "script" ? "script" : "automation";
@@ -465,9 +460,5 @@ function navigateHa(path) {
   history.pushState(null, "", path);
   window.dispatchEvent(new CustomEvent("location-changed"));
 }
-
-// The dashboard: the overview of rooms beside the open room (two panes from
-// 870 px wide), or one pane at a time on a phone. It loads the setup itself
-// and retries while Home Assistant starts, as the light card does.
 
 export { BADGE_BASE_CSS, CHIP_CSS, FOCUS_CSS, HA_SW_CSS, HEAD_PEN_CSS, ICON_BADGE_CSS, RUN_BTN_CSS, SNAV_CSS, TACTILE_CSS, applyEntityOrder, attachScrollButtons, freeScroll, keepFocus, makeEditPenButton, makeGripHandle, makeHaSwitch, navigateHa, onActivate, openHaEditor, scrollingAncestor, sortable, statesChanged, syncEditPenButton };

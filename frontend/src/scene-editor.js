@@ -235,10 +235,6 @@ class SceneEditor {
     if (Number.isFinite(bri) && bri >= 1) f.bri = Math.min(100, Math.round(bri));
   }
 
-  _effectPresets(base) {
-    return filterEffectPresets(this.presetsByBase?.get(base), base, this.hasColor);
-  }
-
   _isPresetActive(p) {
     return isEffectPresetActive(p, this.fx, { hasColor: this.hasColor, base: this.f.base });
   }
@@ -438,7 +434,7 @@ class SceneEditor {
           });
           rows.push(mk("div", { className: "r" }, mk("span", { textContent: f.colours.length > 1 ? "Colours" : "Colour" }), mk("div", { className: "stops" }, ...stopWraps, minusBtn, plusBtn)));
         } else {
-          rows.push(row(f.colours.length > 1 ? "Colours" : "Colour", ...colorInputs));
+          rows.push(row("Colour", ...colorInputs));
         }
       }
       // Select the dynamic Speed slider by `ariaLabel === "Speed"` in tests,
@@ -493,7 +489,7 @@ class SceneEditor {
           this.queuePreview();
         }, "grow")));
       }
-      const presets = this._effectPresets(f.base);
+      const presets = filterEffectPresets(this.presetsByBase?.get(f.base), f.base, this.hasColor);
       const presetButtons = presets.map((p) => chipButton(
         p.chip_name || p.name || "Default",
         () => {

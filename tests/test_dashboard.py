@@ -72,6 +72,11 @@ from .common import (
 )
 
 
+def _smart_scene(event: dict[str, Any], zone_id: str, key: str = "natural_light") -> dict[str, Any]:
+    """Return the smart scene entry `key` from a subscribe event's `zone_scenes`."""
+    return next(s for s in event["zone_scenes"][zone_id] if s["key"] == key)
+
+
 def _last_result(conn: Mock) -> Any:
     """Return the payload passed to the most recent `send_result` call."""
     assert conn.send_result.call_count >= 1
@@ -626,7 +631,7 @@ async def test_subscribe_initial_and_live_updates(
                 initial["lamp_effects"],
             ) == (0, {}, [], [], [], {}, {})
             assert "automations" not in initial
-            slot = initial["smart_slots"][ZONE_ID]["natural_light"]
+            slot = _smart_scene(initial, ZONE_ID)
             assert (slot["slot_key"], slot["slot_label"], len(slot["rgb_colors"])) == (
                 "energize",
                 "Energize",
@@ -659,12 +664,8 @@ async def test_subscribe_initial_and_live_updates(
             async_dispatcher_send(hass, SIGNAL_SMART_SCENE_SLOT.format(ZONE_ID), "relax")
             async_dispatcher_send(hass, SIGNAL_PLAYBACK_UPDATED)
             assert len(await ws_pushed(hass, sub)) == 4
-            assert (
-                ws_events(sub)[-1]["smart_slots"][ZONE_ID]["natural_light"]["slot_key"] == "relax"
-            )
-            assert (
-                ws_events(sub)[-1]["smart_slots"][ZONE_ID]["natural_light"]["slot_label"] == "Relax"
-            )
+            slot = _smart_scene(ws_events(sub)[-1], ZONE_ID)
+            assert (slot["slot_key"], slot["slot_label"]) == ("relax", "Relax")
 
             entry.runtime_data.dashboard_state.set_layout(ZONE_ID, None)
             assert (await ws_pushed(hass, sub))[-1]["layouts"] == {}
@@ -727,10 +728,10 @@ async def test_subscribe_rebinds_slot_listeners_across_zone_changes(
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
         count_after_add_reload = len(ws_events(sub))
-        assert zone2_id in ws_events(sub)[-1]["smart_slots"]
+        assert zone2_id in ws_events(sub)[-1]["zone_scenes"]
 
         record2 = entry.runtime_data._ensure_record(zone2_id)
-        current_slot = ws_events(sub)[-1]["smart_slots"][zone2_id]["natural_light"]["slot_key"]
+        current_slot = _smart_scene(ws_events(sub)[-1], zone2_id)["slot_key"]
         next_slot = "relax" if current_slot != "relax" else "energize"
         record2.active_key = "natural_light"
         record2.active_kind = SceneKind.SMART
@@ -745,7 +746,7 @@ async def test_subscribe_rebinds_slot_listeners_across_zone_changes(
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
         count_after_remove_reload = len(ws_events(sub))
-        assert zone2_id not in ws_events(sub)[-1]["smart_slots"]
+        assert zone2_id not in ws_events(sub)[-1]["zone_scenes"]
 
         record2 = entry.runtime_data._ensure_record(zone2_id)
         record2.active_key = "natural_light"
@@ -762,7 +763,7 @@ async def test_subscribe_pushes_on_inactive_smart_scene_boundary(
     group_device: dr.DeviceEntry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Inactive smart scenes still push updated smart_slots across time boundaries."""
+    """Inactive smart scenes still push updated slot metadata across time boundaries."""
     entry = make_entry(smart_scenes=["natural_light"], standard_scenes=["nightlight", "energize"])
     freezer.move_to(datetime(2026, 4, 15, 6, 58, tzinfo=UTC))
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -770,9 +771,7 @@ async def test_subscribe_pushes_on_inactive_smart_scene_boundary(
 
     with subscribed(hass) as sub:
         assert len(ws_events(sub)) == 1
-        assert (
-            ws_events(sub)[0]["smart_slots"][ZONE_ID]["natural_light"]["slot_key"] == "nightlight"
-        )
+        assert _smart_scene(ws_events(sub)[0], ZONE_ID)["slot_key"] == "nightlight"
 
         # Crossing 06:59 UTC (07:00 - 60s lead-in) updates the inactive smart slot live.
         after = datetime(2026, 4, 15, 6, 59, 5, tzinfo=UTC)
@@ -781,7 +780,7 @@ async def test_subscribe_pushes_on_inactive_smart_scene_boundary(
         await hass.async_block_till_done()
 
         assert len(ws_events(sub)) == 2
-        slot = ws_events(sub)[-1]["smart_slots"][ZONE_ID]["natural_light"]
+        slot = _smart_scene(ws_events(sub)[-1], ZONE_ID)
         assert (slot["slot_key"], slot["slot_label"]) == ("energize", "Energize")
 
 
