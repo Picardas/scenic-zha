@@ -267,6 +267,45 @@ async def test_assume_state(hass: HomeAssistant, endpoint: MagicMock) -> None:
     assert on_off.update_attribute.call_args.args == (0x0000, False)
 
 
+async def test_ping_reads_on_off_and_translates_errors(
+    hass: HomeAssistant, endpoint: MagicMock
+) -> None:
+    """async_ping reads on_off uncached with zero retries and translates zigpy errors."""
+    on_off = MagicMock()
+    on_off.read_attributes = AsyncMock(return_value=({OnOff.AttributeDefs.on_off.id: True}, {}))
+    endpoint.in_clusters = {CLUSTER_ON_OFF: on_off}
+    transport = ZhaSceneTransport(hass)
+
+    await transport.async_ping(lamp(1))
+    on_off.read_attributes.assert_awaited_once_with(
+        [OnOff.AttributeDefs.on_off.id], allow_cache=False, retries=0
+    )
+
+    on_off.read_attributes = AsyncMock(side_effect=DeliveryError("Send failed: MAC_NO_ACK"))
+    with pytest.raises(TransportError, match="MAC_NO_ACK"):
+        await transport.async_ping(lamp(1))
+
+
+async def test_device_last_seen(hass: HomeAssistant) -> None:
+    """device_last_seen returns numeric timestamps and None when unavailable or non-numeric."""
+    dev = MagicMock(last_seen=1234.5)
+    proxy = MagicMock()
+    proxy.gateway.devices = {EUI64.convert(lamp(1).ieee): dev}
+    with patch(f"{INTEGRATION}.zigbee.get_zha_gateway_proxy", return_value=proxy):
+        assert zigbee.device_last_seen(hass, lamp(1).ieee) == 1234.5
+        assert zigbee.device_last_seen(hass, lamp(2).ieee) is None
+        dev.last_seen = True
+        assert zigbee.device_last_seen(hass, lamp(1).ieee) is None
+        dev.last_seen = None
+        assert zigbee.device_last_seen(hass, lamp(1).ieee) is None
+        assert zigbee.device_last_seen(hass, "not-an-ieee") is None
+
+    with patch(
+        f"{INTEGRATION}.zigbee.get_zha_gateway_proxy", side_effect=HomeAssistantError("not ready")
+    ):
+        assert zigbee.device_last_seen(hass, lamp(1).ieee) is None
+
+
 @pytest.mark.parametrize("group_fade", [False, True])
 async def test_assume_state_ends_a_running_fade(
     hass: HomeAssistant, endpoint: MagicMock, group_fade: bool

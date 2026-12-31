@@ -785,6 +785,98 @@
       background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, var(--thumb-shadow-def, 0 1px 5px rgba(0, 0, 0, 0.35))); }`;
 
   const lightBars = new Set();
+  const sceneTiles = new Set();
+
+  // Local immediate unresponsive marks (entity_id -> hass.states[id] reference at failure),
+  // layered with backend-synced `shared.data.unresponsive_lamps`. Cleared automatically
+  // if the entity's HA state object changes, or when a ping/command succeeds.
+  const localUnresponsive = new Map();
+  const NON_DELIVERY_ERROR_CODES = new Set([
+    "unauthorized",
+    "invalid",
+    "invalid_format",
+    "not_found",
+    "not_loaded",
+    "scene_in_use",
+    "unknown_scene",
+    "name_taken",
+    "too_many",
+    "service_validation_error",
+  ]);
+
+  function isStateUnavailable(state) {
+    return !state || state.state === "unavailable" || state.state === "unknown";
+  }
+
+  function isLampUnresponsive(entityId, state) {
+    if (!entityId) return false;
+    if (isStateUnavailable(state)) {
+      if (localUnresponsive.has(entityId) && localUnresponsive.get(entityId) !== state) {
+        localUnresponsive.delete(entityId);
+      }
+      return false;
+    }
+    if (localUnresponsive.has(entityId)) {
+      if (localUnresponsive.get(entityId) === state) return true;
+      localUnresponsive.delete(entityId);
+    }
+    const list = shared.data?.unresponsive_lamps;
+    return Array.isArray(list) && list.includes(entityId);
+  }
+
+  function isLightOffline(entityId, state) {
+    return isStateUnavailable(state) || isLampUnresponsive(entityId, state);
+  }
+
+  const DELIVERY_ERROR_RE = /failed to (?:deliver|send|issue cluster command)|device did not respond|no[_\s-]?ack|no[_\s-]?route|delivery[_\s-]?fail|request failed after|not responding|unreachable|timed?\s*out|could not (?:start the scene|set light\.|send)|kon niet worden gestart|device has left/i;
+
+  function isDeliveryError(err) {
+    if (!err) return false;
+    const code = typeof err.code === "string" ? err.code : "";
+    if (code && NON_DELIVERY_ERROR_CODES.has(code)) return false;
+    if (err.translation_key === "send_failed" || code === "timeout") return true;
+    const msg = typeof err === "string" ? err : (typeof err.message === "string" ? err.message : "");
+    return Boolean(msg && DELIVERY_ERROR_RE.test(msg));
+  }
+
+  function reconcileUnresponsive(prevData, nextData) {
+    if (!localUnresponsive.size) return;
+    const prevSet = new Set(Array.isArray(prevData?.unresponsive_lamps) ? prevData.unresponsive_lamps : []);
+    const nextSet = new Set(Array.isArray(nextData?.unresponsive_lamps) ? nextData.unresponsive_lamps : []);
+    for (const id of [...localUnresponsive.keys()]) {
+      // Drop optimistic local marks once backend confirms or explicitly clears them.
+      if (nextSet.has(id) || (prevSet.has(id) && !nextSet.has(id))) {
+        localUnresponsive.delete(id);
+      }
+    }
+  }
+
+  function refreshOfflineViews() {
+    for (const bar of lightBars) bar.refreshShared();
+    for (const tile of sceneTiles) tile.refreshShared();
+    for (const picker of openPickers) picker._sync();
+  }
+
+  function markLightUnresponsive(hass, entityId, { report = true } = {}) {
+    if (!entityId) return;
+    const st = hass?.states?.[entityId];
+    if (isStateUnavailable(st)) return;
+    const backendList = shared.data?.unresponsive_lamps;
+    if (!(Array.isArray(backendList) && backendList.includes(entityId))) {
+      localUnresponsive.set(entityId, st);
+    }
+    refreshOfflineViews();
+    if (report && entityId.startsWith("light.") && typeof hass?.callWS === "function") {
+      Promise.resolve(
+        hass.callWS({ type: `${DOMAIN}/report_lamp_unresponsive`, entity_id: entityId }),
+      ).catch(() => {});
+    }
+  }
+
+  function clearLocalUnresponsive(entityId) {
+    if (!entityId) return;
+    if (localUnresponsive.delete(entityId)) refreshOfflineViews();
+  }
 
   // The tile last tapped per zone_id, shown optimistically until the select
   // entity reports it or PENDING_MS elapses.
@@ -958,8 +1050,11 @@
           .back:hover { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.14); }
           .back:active { background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.2); }
           .room-ic { flex: none; --mdc-icon-size: 22px; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; }
-          .name { flex: 1; min-width: 0; font-size: 20px; font-weight: 600; line-height: 26px; letter-spacing: -0.01em;
+          .head-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+          .name { min-width: 0; font-size: 20px; font-weight: 600; line-height: 26px; letter-spacing: -0.01em;
                   color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+          .sub { min-width: 0; font-size: 12px; line-height: 15px; color: var(--secondary-text-color);
+                 white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
           .hd:not(.on) input[type="range"] { --fill: 150, 150, 150; --thumb: transparent; --thumb-shadow: none; }
           input[type="range"] { display: block; width: 100%; margin-top: 6px; }
           ${THIN_SLIDER_CSS}
@@ -969,13 +1064,13 @@
           <div class="top">
             ${this._config.back ? `<button type="button" class="back" aria-label="Back"><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : ""}
             <button type="button" class="badge light"><ha-icon class="room-ic"></ha-icon></button>
-            <div class="name"></div>
+            <div class="head-meta"><div class="name"></div><div class="sub" hidden></div></div>
           </div>
           <input type="range" min="1" max="100" step="1">
         </div>`;
 
       const $ = (sel) => this._root.querySelector(sel);
-      this._el = { card: $(".hd"), light: $(".light"), icon: $(".room-ic"), name: $(".name"), slider: $("input") };
+      this._el = { card: $(".hd"), light: $(".light"), icon: $(".room-ic"), name: $(".name"), sub: $(".sub"), slider: $("input") };
       const { card, light, slider } = this._el;
       $(".back")?.addEventListener("click", () => {
         this.dispatchEvent(new CustomEvent("scenic-zha-back", { bubbles: true, composed: true }));
@@ -1026,7 +1121,7 @@
       const out = [];
       for (const id of this._members) {
         const state = this._hass.states[id];
-        if (state?.state === "on" && this._memberDimmable(id, state) && typeof state.attributes?.brightness === "number") {
+        if (!isLightOffline(id, state) && state?.state === "on" && this._memberDimmable(id, state) && typeof state.attributes?.brightness === "number") {
           out.push({ id, state, bri: state.attributes.brightness });
         }
       }
@@ -1074,11 +1169,16 @@
     _callLight(service, data, target) {
       const dragged = this._dragged;
       const propBase = this._propBase;
-      catchToast(this._hass.callService("light", service, data, target), () => {
+      catchToast(this._hass.callService("light", service, data, target), (err) => {
         let changed = false;
         if (dragged && this._dragged === dragged) { this._clearDragged(); changed = true; }
         if (propBase && this._propBase === propBase) { this._propBase = null; changed = true; }
-        if (changed) this._update();
+        const singleId = typeof target?.entity_id === "string" ? target.entity_id : null;
+        if (singleId && (!this._members || singleId !== this._config.entity) && isDeliveryError(err)) {
+          markLightUnresponsive(this._hass, singleId);
+        } else if (changed) {
+          this._update();
+        }
       });
     }
 
@@ -1098,16 +1198,15 @@
     _applyBrightness(pct) {
       const clampedPct = Math.max(1, Math.min(100, Math.round(pct)));
       if (!this._members) {
+        if (isLightOffline(this._config.entity, this._hass.states[this._config.entity])) return;
         const brightness = pctToBri(clampedPct, Boolean(this._config.has_signify));
         this._startDragHold(clampedPct, [this._config.entity], new Map([[this._config.entity, brightness]]));
         this._callLight("turn_on", { brightness }, { entity_id: this._config.entity });
         return;
       }
 
-      const availableMembers = this._members.filter((id) => {
-        const state = this._hass.states[id];
-        return state && state.state !== "unavailable";
-      });
+      const availableMembers = this._members.filter((id) => !isLightOffline(id, this._hass.states[id]));
+      if (!availableMembers.length) return;
       const onDim = this._onDimmableMembers();
       if (!this._pending && onDim.length > 0) {
         const reuse = this._canReusePropBase(onDim);
@@ -1175,18 +1274,47 @@
     }
 
     _snapshot() {
-      const entityState = this._hass?.states[this._config.entity];
-      const memberStates = this._members
-        ? this._members.map((id) => this._hass?.states[id]).filter(Boolean)
+      const entityId = this._config.entity;
+      const entityState = this._hass?.states[entityId];
+      const memberIds = this._members;
+      const memberEntries = memberIds
+        ? memberIds.map((id) => {
+          const state = this._hass?.states[id];
+          const unavail = isStateUnavailable(state);
+          const unresp = !unavail && isLampUnresponsive(id, state);
+          return { id, state, unavailable: unavail, unresponsive: unresp, offline: unavail || unresp };
+        })
         : [];
-      const useGroupCounts = memberStates.length > 0;
-      const groupStates = useGroupCounts ? memberStates : (entityState ? [entityState] : []);
-      const onMembers = groupStates.filter((s) => s.state === "on");
-      const unavailable = !groupStates.length
-        || groupStates.every((s) => s.state === "unavailable")
-        || entityState?.state === "unavailable";
-      const actualOn = useGroupCounts ? onMembers.length > 0 : entityState?.state === "on";
-      return { entityState, memberStates, useGroupCounts, onMembers, unavailable, actualOn };
+      const memberStates = memberEntries.map((m) => m.state).filter(Boolean);
+      const useGroupCounts = memberIds !== null && memberStates.length > 0;
+      const availableMembers = useGroupCounts
+        ? memberEntries.filter((m) => !m.offline).map((m) => m.state)
+        : [];
+      const offlineMembers = useGroupCounts ? memberEntries.filter((m) => m.offline) : [];
+      const entityUnavail = isStateUnavailable(entityState);
+      const entityUnresp = !entityUnavail && !useGroupCounts && isLampUnresponsive(entityId, entityState);
+      const onMembers = useGroupCounts
+        ? availableMembers.filter((s) => s.state === "on")
+        : (!entityUnavail && !entityUnresp && entityState?.state === "on" ? [entityState] : []);
+      const unavailable = useGroupCounts
+        ? (availableMembers.length === 0 || entityUnavail)
+        : (entityUnavail || entityUnresp);
+      const unresponsive = useGroupCounts
+        ? (unavailable && !entityUnavail && offlineMembers.length > 0 && offlineMembers.every((m) => m.unresponsive))
+        : entityUnresp;
+      const actualOn = !unavailable && (useGroupCounts ? onMembers.length > 0 : entityState?.state === "on");
+      return {
+        entityState,
+        memberStates,
+        availableMembers,
+        useGroupCounts,
+        onMembers,
+        unavailable,
+        unresponsive,
+        offlineCount: useGroupCounts ? offlineMembers.length : (unavailable ? 1 : 0),
+        totalCount: useGroupCounts ? memberEntries.length : 1,
+        actualOn,
+      };
     }
 
     _toggle() {
@@ -1206,9 +1334,11 @@
       this._pending = pending;
       catchToast(
         this._hass.callService(this._config.entity.split(".")[0], nextOn ? "turn_on" : "turn_off", {}, { entity_id: this._config.entity }),
-        () => {
-          if (this._pending === pending) {
-            this._settle();
+        (err) => {
+          if (this._pending === pending) this._settle();
+          if (!this._members && isDeliveryError(err)) {
+            markLightUnresponsive(this._hass, this._config.entity);
+          } else {
             this._update();
           }
         },
@@ -1265,20 +1395,36 @@
     _update() {
       if (!this._el || !this._hass) return;
       const { card } = this._el;
-      const { entityState, memberStates, useGroupCounts, onMembers, unavailable, actualOn } = this._snapshot();
+      const {
+        entityState,
+        availableMembers,
+        useGroupCounts,
+        onMembers,
+        unavailable,
+        unresponsive,
+        offlineCount,
+        totalCount,
+        actualOn,
+      } = this._snapshot();
       const lightIds = this._lightIds();
 
-      this._syncPropBase();
+      if (unavailable) {
+        this._settle();
+        this._clearDragged();
+        this._dragging = null;
+        this._propBase = null;
+      } else {
+        this._syncPropBase();
+      }
 
       let brightnessVals = onMembers.map((s) => s.attributes?.brightness).filter((b) => typeof b === "number");
-      if (!brightnessVals.length && entityState?.state === "on" && typeof entityState.attributes?.brightness === "number") {
+      if (!brightnessVals.length && actualOn && entityState?.state === "on" && typeof entityState.attributes?.brightness === "number") {
         brightnessVals = [entityState.attributes.brightness];
       }
       const pct = brightnessVals.length
         ? Math.max(1, Math.round((brightnessVals.reduce((a, b) => a + b, 0) / brightnessVals.length / 255) * 100))
         : 0;
 
-      const availableMembers = useGroupCounts ? memberStates.filter((s) => s.state !== "unavailable") : [];
       const allAvailableOn = availableMembers.length ? availableMembers.every((s) => s.state === "on") : actualOn;
       const reported = this._pending && lightIds.some((id) => this._hass.states[id] !== this._pending.seen.get(id));
       const pendingSettled = this._pending && (this._pending.on ? allAvailableOn : !actualOn);
@@ -1310,17 +1456,17 @@
           this._dragged.timer = setTimeout(() => { this._dragged = null; this._update(); }, DRAG_STRAGGLER_MS);
         }
       }
-      const dragged = pending ? null : this._dragging ?? this._dragged?.pct;
+      const dragged = unavailable || pending ? null : this._dragging ?? this._dragged?.pct;
 
-      const shownOn = pending ? pending.on : actualOn || dragged != null;
+      const shownOn = unavailable ? false : (pending ? pending.on : actualOn || dragged != null);
       card.classList.toggle("on", shownOn);
       card.classList.toggle("unavailable", unavailable);
       card.classList.toggle("adj", this._dragging != null);
 
-      const scene = this._config.plug ? null : this._activeScene();
+      const scene = this._config.plug || unavailable ? null : this._activeScene();
       const { rgb: rawRgb, gradient: rawGradient } = this._config.plug
         ? { rgb: AMBER, gradient: [] }
-        : barColourState(scene, this._config.zone_id, entityState, onMembers);
+        : barColourState(scene, this._config.zone_id, actualOn ? entityState : null, onMembers);
       const rgb = cleanRgb(rawRgb) || AMBER;
       const gradient = Array.isArray(rawGradient) ? rawGradient.map(cleanRgb).filter(Boolean) : [];
       card.style.setProperty("--light-rgb", rgb.join(", "));
@@ -1335,6 +1481,9 @@
         entityState,
         useGroupCounts,
         unavailable,
+        unresponsive,
+        offlineCount,
+        totalCount,
         actualOn,
         pending,
         dragged,
@@ -1351,11 +1500,13 @@
       return this._config.name || this._hass.states[this._config.entity]?.attributes?.friendly_name || this._config.entity;
     }
 
-    _icon({ entityState, useGroupCounts, actualOn }) {
-      return this._config.icon || (useGroupCounts
-        ? "mdi:lightbulb-group"
-        : entityState?.attributes?.icon
-          || (this._config.plug ? "mdi:power-socket-eu" : actualOn ? "mdi:lightbulb" : "mdi:lightbulb-outline"));
+    _icon({ entityState, useGroupCounts, actualOn, unavailable, unresponsive }) {
+      if (this._config.icon) return this._config.icon;
+      if (useGroupCounts) return unavailable ? "mdi:lightbulb-group-off-outline" : "mdi:lightbulb-group";
+      if (entityState?.attributes?.icon) return entityState.attributes.icon;
+      if (this._config.plug) return "mdi:power-socket-eu";
+      if (unavailable) return unresponsive ? "mdi:lightbulb-alert-outline" : "mdi:lightbulb-off-outline";
+      return actualOn ? "mdi:lightbulb" : "mdi:lightbulb-outline";
     }
 
     _paintTint(s) {
@@ -1373,9 +1524,18 @@
 
     // The header: clickable circular icon badge, name, and brightness slider (none without a dimmable light).
     _paint(s) {
-      const { card, light, icon, name, slider } = this._el;
+      const { card, light, icon, name, sub, slider } = this._el;
       icon.setAttribute("icon", this._icon(s));
       name.textContent = this._name();
+      if (sub) {
+        const note = s.unavailable
+          ? (s.unresponsive ? "Not responding" : "Unavailable")
+          : (s.useGroupCounts && s.offlineCount > 0
+            ? `${s.offlineCount} ${s.offlineCount === 1 ? "light" : "lights"} offline`
+            : "");
+        sub.textContent = note;
+        sub.hidden = !note;
+      }
       light.disabled = s.unavailable;
       light.setAttribute("aria-pressed", String(s.shownOn));
       light.setAttribute("aria-label", `Toggle ${name.textContent}`);
@@ -1390,10 +1550,10 @@
       slider.hidden = !dimmable;
       slider.disabled = unavailable;
       slider.setAttribute("aria-label", `Brightness of ${name.textContent}`);
-      if (this._dragging != null) {
+      if (this._dragging != null && !unavailable) {
         slider.style.setProperty("--pct", `${this._dragging}%`);
       } else {
-        const shown = dragged ?? (pending?.on === false ? 0 : actualOn ? pct : 0);
+        const shown = unavailable ? 0 : (dragged ?? (pending?.on === false ? 0 : actualOn ? pct : 0));
         slider.value = shown || 1;
         slider.style.setProperty("--pct", `${shown}%`);
       }
@@ -1597,7 +1757,7 @@
 
     _paint(s) {
       const { card, open, light, icon, name, state } = this._el;
-      const { entityState, unavailable, actualOn, dragged, pct, shownOn } = s;
+      const { entityState, unavailable, unresponsive, actualOn, dragged, pct, shownOn } = s;
       const dimmable = !this._config.plug && this._memberDimmable(this._config.entity, entityState);
       const level = dimmable ? dragged ?? pct : 0;
       card.classList.toggle("dim", dimmable);
@@ -1607,7 +1767,7 @@
       light.setAttribute("aria-pressed", String(shownOn));
       light.setAttribute("aria-label", `Toggle ${name.textContent}`);
       open?.setAttribute("aria-label", `Open ${name.textContent}`);
-      state.textContent = unavailable ? "Unavailable" : !shownOn ? "Off" : level ? `${level}%` : "On";
+      state.textContent = unavailable ? (unresponsive ? "Not responding" : "Unavailable") : !shownOn ? "Off" : level ? `${level}%` : "On";
       card.style.setProperty("--lvl-f", String((level ? Math.max(4, level) : 100) / 100));
       this._pct = actualOn ? pct : 0;
     }
@@ -1702,17 +1862,40 @@
       return this._config.target?.kind === "lamp" ? this._config.target.entity_id : null;
     }
 
+    connectedCallback() {
+      sceneTiles.add(this);
+    }
+
     refreshShared() {
       this._update();
     }
 
     _watching() {
-      return [this._config.select_entity_id, this._config.room_light, this._config.dynamic_switch, this._lamp].filter(Boolean);
+      return [...new Set([
+        this._config.select_entity_id,
+        this._config.room_light,
+        this._config.dynamic_switch,
+        this._lamp,
+        ...(Array.isArray(this._config.member_entities) ? this._config.member_entities : []),
+      ].filter(Boolean))];
+    }
+
+    _unavailable() {
+      if (!this._hass) return false;
+      const lamp = this._lamp;
+      if (lamp) return isLightOffline(lamp, this._hass.states[lamp]);
+      const members = Array.isArray(this._config.member_entities) && this._config.member_entities.length
+        ? this._config.member_entities
+        : null;
+      if (members && members.every((id) => isLightOffline(id, this._hass.states[id]))) return true;
+      const light = this._config.room_light;
+      if (!light) return false;
+      return members ? isStateUnavailable(this._hass.states[light]) : isLightOffline(light, this._hass.states[light]);
     }
 
     // Running: the room's select shows this scene and the room is on, or the lamp's own scene is this one and it is on.
     _marked() {
-      if (!this._hass) return false;
+      if (!this._hass || this._unavailable()) return false;
       const lamp = this._lamp;
       if (lamp) {
         return shared.data?.lamp_scenes?.[lamp]?.key === this._scene.key && this._hass.states[lamp]?.state === "on";
@@ -1740,13 +1923,15 @@
                user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
                background: var(--card-bg); box-shadow: var(--tt-rim), var(--tt-raise);
                transition: translate 120ms, scale 120ms, box-shadow 160ms, background 180ms; }
+          .t.unavailable { opacity: 0.48; filter: grayscale(0.8); cursor: default; box-shadow: var(--tt-rim); }
+          :host([editing]) .t.unavailable { opacity: 1; filter: none; }
           .t-main { box-sizing: border-box; width: 100%; height: 100%; border: 0; border-radius: inherit; background: none;
                     color: inherit; font: inherit; cursor: inherit; padding: 12px 8px 10px;
                     display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
                     gap: 8px; text-align: center; }
           .t-main:focus { outline: none; }
           .t-main:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-          :host(:not([editing])) .t:active:not(:has(.pp:active)) { translate: 0 2px; scale: 0.985;
+          :host(:not([editing])) .t:not(.unavailable):active:not(:has(.pp:active)) { translate: 0 2px; scale: 0.985;
                box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08), var(--tt-sink); }
           .t.run { background: var(--wash, none), var(--card-bg);
                    box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--c0) 55%, rgba(255, 255, 255, 0.4)),
@@ -1757,7 +1942,7 @@
                           opacity: 0; animation: breathe 5s ease-in-out infinite; }
           @keyframes breathe { 50% { opacity: 0.7; } }
           @media (prefers-reduced-motion: reduce) { .t.run::after { animation: none; opacity: 0; } .t, .pp, .med { transition: none !important; } }
-          :host(:not([editing])) .t.run:active:not(:has(.pp:active)) {
+          :host(:not([editing])) .t.run:not(.unavailable):active:not(:has(.pp:active)) {
                box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--c0) 55%, rgba(255, 255, 255, 0.4)), var(--tt-sink); }
           .med { position: relative; width: 56px; height: 56px; border-radius: 50%; flex: none; overflow: hidden;
                  display: grid; place-items: center;
@@ -1905,6 +2090,7 @@
     }
 
     _pause() {
+      if (this._unavailable()) return;
       const paused = this._paused();
       if (paused === null) return;
       this._ppIcon.setAttribute("icon", paused ? "mdi:pause" : "mdi:play");
@@ -1912,12 +2098,17 @@
       const done = lamp
         ? this._hass.callWS({ type: `${DOMAIN}/set_playing`, zone_id: this._config.zone_id, entity_id: lamp, playing: paused })
         : this._hass.callService("switch", paused ? "turn_on" : "turn_off", {}, { entity_id: this._config.dynamic_switch });
-      catchToast(done, () => this._update());
+      catchToast(done, (err) => {
+        if (lamp && isDeliveryError(err)) markLightUnresponsive(this._hass, lamp, { report: false });
+        else this._update();
+      });
     }
 
     _press() {
-      if (!this._hass || this.hasAttribute("editing")) return;
+      if (!this._hass || this.hasAttribute("editing") || this._unavailable()) return;
       const lamp = this._lamp;
+      const members = Array.isArray(this._config.member_entities) ? this._config.member_entities : null;
+      const singleTarget = lamp || (members?.length === 1 ? members[0] : null);
       const key = lamp || String(this._config.zone_id ?? this._config.select_entity_id ?? "");
       const last = pickedTiles.get(key);
       if (last && last !== this) {
@@ -1942,9 +2133,11 @@
             ? this._hass.callService("select", "select_option", { option: this._scene.name }, { entity_id: this._config.select_entity_id })
             : null;
       if (call) {
-        catchToast(call, () => {
-          if (this._pickedToken === token) {
-            this._settle();
+        catchToast(call, (err) => {
+          if (this._pickedToken === token) this._settle();
+          if (singleTarget && isDeliveryError(err)) {
+            markLightUnresponsive(this._hass, singleTarget, { report: false });
+          } else {
             this._update();
           }
         });
@@ -1966,7 +2159,10 @@
 
     disconnectedCallback() {
       queueMicrotask(() => {
-        if (!this.isConnected) this._settle();
+        if (!this.isConnected) {
+          sceneTiles.delete(this);
+          this._settle();
+        }
       });
     }
 
@@ -1982,10 +2178,13 @@
         for (const [name, value] of Object.entries(sceneLook(rgbs, { raw, bri }))) this._card.style.setProperty(name, value);
       }
       if (!this._hass) return;
+      const unavailable = this._unavailable();
+      if (unavailable) this._settle();
       const actual = this._marked();
       if (actual) this._settle();
-      const marked = actual || Boolean(this._picked);
+      const marked = !unavailable && (actual || Boolean(this._picked));
       this._card.classList.toggle("run", marked);
+      this._card.classList.toggle("unavailable", unavailable);
       // A 24hr scene shows its current step under the name.
       let step = "";
       if (this._scene.kind === "smart") {
@@ -1996,16 +2195,22 @@
       }
       this._nowEl.textContent = step;
       this._card.classList.toggle("step", Boolean(step));
-      const paused = this._paused();
+      const paused = unavailable ? null : this._paused();
       this._card.classList.toggle("dyn", paused !== null);
+      if (this._pp) this._pp.disabled = unavailable;
       if (paused !== null) {
         const label = paused ? "Play" : "Pause";
         this._ppIcon.setAttribute("icon", paused ? "mdi:play" : "mdi:pause");
         this._pp.setAttribute("aria-label", label);
         this._pp.title = label;
       }
+      this._main.disabled = unavailable && !this.hasAttribute("editing");
       this._main.setAttribute("aria-pressed", String(marked));
-      this._main.title = marked ? `${this._scene.name} (current)` : this._scene.name;
+      this._main.title = unavailable
+        ? `${this._scene.name} (unavailable)`
+        : marked
+          ? `${this._scene.name} (current)`
+          : this._scene.name;
     }
   }
 
@@ -2189,7 +2394,9 @@
     const current = () => generation === shared.generation;
     connection.subscribeMessage((data) => {
       if (!current()) return;
+      const prev = shared.data;
       shared.data = data;
+      reconcileUnresponsive(prev, data);
       preloadSceneImages(Object.values(data?.zone_scenes || {}).flat());
       notifySharedCards();
       checkRooms();
@@ -2441,8 +2648,8 @@
   // One room's (or one lamp's) scenes as tiles in a free-scrolling strip.
   // `holder` makes the tile cards (`_card`) and lets go of them (`_forget`).
   class SceneStrip {
-    constructor(holder, { zoneId, roomName = "", selectEntityId = null, roomLight = null, dynamicSwitch = null, target = { kind: "room" }, admin = false }) {
-      Object.assign(this, { holder, zoneId: String(zoneId), roomName, selectEntityId, roomLight, dynamicSwitch, target, admin });
+    constructor(holder, { zoneId, roomName = "", selectEntityId = null, roomLight = null, memberEntities = null, dynamicSwitch = null, target = { kind: "room" }, admin = false }) {
+      Object.assign(this, { holder, zoneId: String(zoneId), roomName, selectEntityId, roomLight, memberEntities, dynamicSwitch, target, admin });
       this.tiles = [];
       this.editing = false;
       this.grid = mk("div", { className: "strip" });
@@ -2517,6 +2724,7 @@
           scene,
           select_entity_id: this.selectEntityId,
           room_light: this.roomLight,
+          ...(Array.isArray(this.memberEntities) && this.memberEntities.length ? { member_entities: this.memberEntities } : {}),
           dynamic_switch: this.dynamicSwitch,
           target: this.target,
         };
@@ -2539,7 +2747,9 @@
       const cards = new Map(this.tiles.map((t) => [t.id, t.card]));
       for (const tile of this.tiles) {
         const { card } = tile;
+        const wasEditing = card.hasAttribute("editing");
         card.toggleAttribute("editing", this.editing);
+        if (wasEditing !== this.editing) card.refreshShared?.();
         if (this.editing) {
           if (!tile.controls) tile.controls = this._controls(card.scene);
           const ctrls = tile.controls;
@@ -5926,6 +6136,18 @@
     .lp-tab:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
     .lp-panel { padding: 16px 20px 4px; }
     .lp.unavailable .lp-panel { opacity: 0.45; pointer-events: none; }
+    .lp-offline { display: flex; align-items: center; gap: 10px; margin: 12px 20px 0; padding: 10px 12px;
+                  border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent);
+                  font-size: 13px; line-height: 17px; color: var(--secondary-text-color); }
+    .lp-offline ha-icon { flex: none; --mdc-icon-size: 18px; color: var(--warning-color, var(--secondary-text-color)); }
+    .lp-offline-msg { flex: 1; min-width: 0; }
+    .lp-retry { flex: none; border: 1px solid var(--divider-color); border-radius: 999px; padding: 5px 12px;
+                background: var(--tt-card); color: var(--primary-color); font: inherit; font-size: 12.5px; font-weight: 600;
+                cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background 140ms, border-color 140ms; }
+    .lp-retry:hover:not(:disabled) { border-color: color-mix(in srgb, var(--primary-color) 45%, var(--divider-color)); }
+    .lp-retry:disabled { opacity: 0.55; cursor: default; }
+    .lp-retry:focus { outline: none; }
+    .lp-retry:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
     /* Colour wheel */
     .lp-wheel-wrap { display: flex; flex-direction: column; align-items: center; gap: 16px; }
     .lp-wheel { position: relative; width: 216px; height: 216px; border-radius: 50%; touch-action: none; cursor: crosshair;
@@ -6246,6 +6468,31 @@
       }
     }
 
+    _isOffline() {
+      return isLightOffline(this.entityId, this._entityState());
+    }
+
+    async _pingLamp() {
+      if (this._closed || !this.hass || this._pinging) return;
+      this._pinging = true;
+      this._sync();
+      try {
+        const res = await this.hass.callWS({ type: `${DOMAIN}/ping_lamp`, entity_id: this.entityId });
+        if (this._closed) return;
+        if (res?.reachable) {
+          clearLocalUnresponsive(this.entityId);
+        } else {
+          markLightUnresponsive(this.hass, this.entityId, { report: false });
+          toast(`${this._lampName()} is still not responding`);
+        }
+      } catch (err) {
+        if (!this._closed) toast(errorText(err));
+      } finally {
+        this._pinging = false;
+        if (!this._closed) this._sync();
+      }
+    }
+
     async _exitEffectIfActive() {
       if (!this._activeEffect()) return true;
       if (!this._clearingEffect) {
@@ -6261,6 +6508,7 @@
           return true;
         }, (err) => {
           toast(errorText(err));
+          if (isDeliveryError(err)) markLightUnresponsive(this.hass, this.entityId, { report: false });
           return false;
         }).finally(() => {
           this._clearingEffect = null;
@@ -6270,7 +6518,7 @@
     }
 
     async _sendLightCommand(data) {
-      if (this._closed || !this.hass) return;
+      if (this._closed || !this.hass || this._isOffline()) return;
       this._fxSpeedCtl.cancelThrottle();
       const seq = ++this._cmdSeq;
       const ok = await this._exitEffectIfActive();
@@ -6279,17 +6527,21 @@
         await this.hass.callService("light", "turn_on", data, { entity_id: this.entityId });
       } catch (err) {
         toast(errorText(err));
+        if (isDeliveryError(err)) markLightUnresponsive(this.hass, this.entityId);
       }
     }
 
     _sendBrightness(pct) {
-      if (this._closed || !this.hass) return;
+      if (this._closed || !this.hass || this._isOffline()) return;
       const brightness = pctToBri(pct, Boolean(this.lamp?.signify));
-      catchToast(this.hass.callService("light", "turn_on", { brightness }, { entity_id: this.entityId }));
+      catchToast(
+        this.hass.callService("light", "turn_on", { brightness }, { entity_id: this.entityId }),
+        (err) => { if (isDeliveryError(err)) markLightUnresponsive(this.hass, this.entityId); },
+      );
     }
 
     _sendEffect(draft) {
-      if (this._closed || !this.hass || !draft?.base) return;
+      if (this._closed || !this.hass || !draft?.base || this._isOffline()) return;
       ++this._cmdSeq;
       const bri = this._currentBrightnessPct();
       const msg = {
@@ -6301,19 +6553,25 @@
         ...(bri ? { brightness: bri } : {}),
         ...effectColourPayload(draft),
       };
-      catchToast(this.hass.callWS(msg));
+      catchToast(
+        this.hass.callWS(msg),
+        (err) => { if (isDeliveryError(err)) markLightUnresponsive(this.hass, this.entityId, { report: false }); },
+      );
     }
 
     _stopEffect() {
-      if (this._closed || !this.hass) return;
+      if (this._closed || !this.hass || this._isOffline()) return;
       ++this._cmdSeq;
       this._fxSpeedCtl.cancelThrottle();
-      catchToast(this.hass.callWS({
-        type: `${DOMAIN}/set_lamp_effect`,
-        zone_id: this.zid,
-        entity_id: this.entityId,
-        base: null,
-      }));
+      catchToast(
+        this.hass.callWS({
+          type: `${DOMAIN}/set_lamp_effect`,
+          zone_id: this.zid,
+          entity_id: this.entityId,
+          base: null,
+        }),
+        (err) => { if (isDeliveryError(err)) markLightUnresponsive(this.hass, this.entityId, { report: false }); },
+      );
     }
 
     _effectPresets(base) {
@@ -6352,11 +6610,14 @@
       const iconBtn = mk("button", { type: "button", className: "badge light lp-ic" }, headIcon);
       iconBtn.addEventListener("click", () => {
         const st = this._entityState();
-        if (!this.hass || st?.state === "unavailable") return;
+        if (!this.hass || this._isOffline()) return;
         ++this._cmdSeq;
         this._cancelPendingTimers();
         const nextSvc = st?.state === "on" ? "turn_off" : "turn_on";
-        catchToast(this.hass.callService("light", nextSvc, {}, { entity_id: this.entityId }));
+        catchToast(
+          this.hass.callService("light", nextSvc, {}, { entity_id: this.entityId }),
+          (err) => { if (isDeliveryError(err)) markLightUnresponsive(this.hass, this.entityId); },
+        );
       });
       const nameEl = mk("div", { className: "lp-name" });
       const subEl = mk("div", { className: "lp-sub" });
@@ -6442,7 +6703,7 @@
         this._sync();
       };
       wheel.addEventListener("pointerdown", (ev) => {
-        if (ev.button !== 0 || this._entityState()?.state === "unavailable") return;
+        if (ev.button !== 0 || this._isOffline()) return;
         ev.preventDefault();
         this._wheelPointer = ev.pointerId;
         try { wheel.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
@@ -6469,7 +6730,7 @@
         btn.setAttribute("aria-label", sw.name);
         btn.style.background = `rgb(${rgb.join(", ")})`;
         btn.addEventListener("click", () => {
-          if (this._entityState()?.state === "unavailable") return;
+          if (this._isOffline()) return;
           this._hsCtl.commit({ h: sw.hs[0], s: sw.hs[1] });
           this._sync();
         });
@@ -6502,7 +6763,7 @@
         this._sync();
       };
       ctDisc.addEventListener("pointerdown", (ev) => {
-        if (ev.button !== 0 || this._entityState()?.state === "unavailable") return;
+        if (ev.button !== 0 || this._isOffline()) return;
         ev.preventDefault();
         this._ctPointer = ev.pointerId;
         try { ctDisc.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
@@ -6524,7 +6785,7 @@
       ctDisc.addEventListener("pointerup", endCt);
       ctDisc.addEventListener("pointercancel", endCt);
       ctDisc.addEventListener("keydown", (ev) => {
-        if (this._entityState()?.state === "unavailable" || !this._caps) return;
+        if (this._isOffline() || !this._caps) return;
         const cur = this._ctCtl.value ?? this._entityState()?.attributes?.color_temp_kelvin ?? 2700;
         let nextFrac = null;
         if (ev.key === "ArrowUp" || ev.key === "ArrowLeft") {
@@ -6559,10 +6820,17 @@
       const scenesGrid = mk("div", { className: "lp-scenes" });
       const scenesPanel = mk("div", { className: "lp-panel" }, scenesGrid);
 
+      // Offline / unresponsive status banner with explicit Retry check
+      const offlineMsg = mk("span", { className: "lp-offline-msg" });
+      const retryBtn = mk("button", { type: "button", className: "lp-retry", textContent: "Retry" });
+      retryBtn.addEventListener("click", () => this._pingLamp());
+      const offlineBar = mk("div", { className: "lp-offline", hidden: true }, haIcon("mdi:alert-circle-outline"), offlineMsg, retryBtn);
+
       const root = mk(
         "div", { className: "lp" },
         style,
         head,
+        offlineBar,
         bar,
         tabBar,
         colorPanel,
@@ -6572,7 +6840,7 @@
       );
       this._wrap = root;
       this._el = {
-        root, iconBtn, headIcon, nameEl, subEl, bar, briSlider, pctEl,
+        root, iconBtn, headIcon, nameEl, subEl, offlineBar, offlineMsg, retryBtn, bar, briSlider, pctEl,
         tabBar, tabBtns,
         panels: { color: colorPanel, temp: tempPanel, effects: effectsPanel, scenes: scenesPanel },
         wheel, wheelThumb, swatchBtns,
@@ -6594,13 +6862,15 @@
       const st = this._entityState();
       const caps = (this._caps = lampCapabilities(this.lamp, st, this.zone));
       const zoneScenes = this._zoneScenes();
-      const unavailable = !st || st.state === "unavailable";
+      const stUnavailable = isStateUnavailable(st);
+      const unresponsive = !stUnavailable && isLampUnresponsive(this.entityId, st);
+      const unavailable = stUnavailable || unresponsive;
       const actualOn = st?.state === "on";
       const shownOn = !unavailable && (actualOn || this._briCtl.dragging || this._wheelPointer != null || this._ctPointer != null || this._ctCtl.dragging);
       const activeEffect = shownOn ? this._activeEffect() : null;
       const rgb = this._liveRgb(st, shownOn);
       const {
-        root, iconBtn, headIcon, nameEl, subEl, bar, briSlider, pctEl,
+        root, iconBtn, headIcon, nameEl, subEl, offlineBar, offlineMsg, retryBtn, bar, briSlider, pctEl,
         tabBar, tabBtns, panels, wheelThumb, swatchBtns, kelvinValEl, ctDisc, ctThumb, kChipsWrap,
         fxGrid, fxCtl, scenesGrid,
       } = this._el;
@@ -6612,12 +6882,28 @@
 
       const label = this._lampName();
       nameEl.textContent = label;
-      headIcon.setAttribute("icon", st?.attributes?.icon || (shownOn ? "mdi:lightbulb" : "mdi:lightbulb-outline"));
+      headIcon.setAttribute(
+        "icon",
+        st?.attributes?.icon || (unavailable
+          ? (unresponsive ? "mdi:lightbulb-alert-outline" : "mdi:lightbulb-off-outline")
+          : (shownOn ? "mdi:lightbulb" : "mdi:lightbulb-outline")),
+      );
+
+      if (offlineBar) {
+        offlineBar.hidden = !unavailable;
+        if (unavailable) {
+          offlineMsg.textContent = unresponsive
+            ? "Light isn't responding to commands"
+            : "Light is offline or unavailable";
+          retryBtn.disabled = Boolean(this._pinging);
+          retryBtn.textContent = this._pinging ? "Checking…" : "Retry";
+        }
+      }
 
       const livePct = this._currentBrightnessPct();
       let subtitle;
       if (unavailable) {
-        subtitle = "Unavailable";
+        subtitle = unresponsive ? "Not responding" : "Unavailable";
       } else if (!shownOn) {
         subtitle = "Off";
       } else {
@@ -6734,7 +7020,7 @@
             );
             btn.dataset.kelvin = String(chip.kelvin);
             btn.addEventListener("click", () => {
-              if (this._entityState()?.state === "unavailable") return;
+              if (this._isOffline()) return;
               this._ctX = null;
               this._ctCtl.commit(chip.kelvin);
               this._sync();
@@ -6781,7 +7067,7 @@
           );
           btn.dataset.base = base;
           btn.addEventListener("click", () => {
-            if (this._entityState()?.state === "unavailable") return;
+            if (this._isOffline()) return;
             this._selectedEffectBase = base;
             this._fxSpeedTouched = false;
             const presets = this._effectPresets(base);
@@ -6824,7 +7110,7 @@
           const btn = chipButton(
             p.chip_name || p.name || "Default",
             () => {
-              if (this._entityState()?.state === "unavailable") return;
+              if (this._isOffline()) return;
               this._fxDraft = this._draftFromPreset(chosenBase, p);
               this._fxCtlSig = null;
               this._sync();
@@ -6887,6 +7173,7 @@
             scene,
             select_entity_id: this.zone?.select_entity_id || null,
             room_light: this.zone?.light_entity_id || null,
+            ...(singleRoom ? { member_entities: [this.entityId] } : {}),
             dynamic_switch: this.zone?.dynamic_switch_entity_id || null,
             target,
           };
@@ -7195,6 +7482,7 @@
         roomName: this._display.name,
         selectEntityId: zone.select_entity_id,
         roomLight: zone.light_entity_id,
+        memberEntities: lamps.map((l) => l.entity_id).filter(Boolean),
         dynamicSwitch: zone.dynamic_switch_entity_id || null,
         target: { kind: "room" },
         admin: Boolean(this._hass?.user?.is_admin),
@@ -7582,13 +7870,18 @@
   }
 
   function roomTileSubtitle(s, { house = false, dimmable = true } = {}) {
-    if (s?.unavailable) return "Unavailable";
-    if (!s?.shownOn) return house && s?.useGroupCounts ? "All lights off" : "Off";
+    if (s?.unavailable) return s.unresponsive ? "Not responding" : "Unavailable";
+    const offlineNote = s?.useGroupCounts && s.offlineCount > 0 ? `${s.offlineCount} offline` : null;
+    if (!s?.shownOn) {
+      const base = house && s?.useGroupCounts ? "All lights off" : "Off";
+      return [base, offlineNote].filter(Boolean).join(" · ");
+    }
     const level = s.dragged != null ? s.dragged : s.pct;
     const prefix = house && s.useGroupCounts && !s.scene
       ? (s.onCount > 0 && s.availCount > 0 ? `${s.onCount} of ${s.availCount} on` : "On")
       : (s.scene?.name || null);
-    return [prefix, level ? `${level}%` : (!dimmable && !prefix ? "On" : null)].filter(Boolean).join(" · ") || "On";
+    const main = [prefix, level ? `${level}%` : (!dimmable && !prefix ? "On" : null)].filter(Boolean).join(" · ") || "On";
+    return [main, offlineNote].filter(Boolean).join(" · ");
   }
 
   // The overview's tactile card surface and metadata layout, shared by room and routine tiles.
@@ -7886,6 +8179,7 @@
         this._roomsStateTracker = { _seen: null };
       } else if (!shared.data) return;
       this._build();
+      for (const tile of this._tiles || []) tile.refreshShared?.();
     }
 
     _build() {
@@ -8683,7 +8977,9 @@
     ctSliderFractionToKelvin, kelvinToCtSliderFraction, ctDiscPointToKelvin, lampCapabilities, initialPickerTab, kelvinQuickChips,
     zoneHead, mergeZonePlugs, indexLibraryEffects, filterEffectPresets,
     LightPickerSheet, ScenicZhaRoutine, ScenicZhaSheet, shouldDismissSheetDrag,
-    ScenicZhaRoomTile, ScenicZhaSceneTile,
+    ScenicZhaRoomTile, ScenicZhaSceneTile, ScenicZhaLightTile, ScenicZhaApp,
+    isStateUnavailable, isLampUnresponsive, isLightOffline, isDeliveryError,
+    markLightUnresponsive, clearLocalUnresponsive, reconcileUnresponsive, localUnresponsive,
   };
   if (globalThis.__scenicZhaTest) Object.assign(globalThis.__scenicZhaTest, testExports);
 })();

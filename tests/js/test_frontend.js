@@ -2425,6 +2425,441 @@ test("ScenicZhaSheet cleans up active drag listeners and timers on close and dis
   }, { mobile: true, reduced: false, height: 400 });
 });
 
+// ---- Offline & unresponsive lights -------------------------------------------
+
+test("offline helpers handle unavailable, unknown, shared unresponsive_lamps, and local state-ref auto-clear", () => {
+  const prevData = T.shared.data;
+  T.localUnresponsive.clear();
+  try {
+    T.shared.data = { unresponsive_lamps: ["light.shared_dead"] };
+    const stOn = { state: "on", attributes: { brightness: 200 } };
+    const stOff = { state: "off", attributes: {} };
+    const stUnavail = { state: "unavailable", attributes: {} };
+    const stUnk = { state: "unknown", attributes: {} };
+    equal(
+      [
+        T.isStateUnavailable(null),
+        T.isStateUnavailable(stUnavail),
+        T.isStateUnavailable(stUnk),
+        T.isStateUnavailable(stOn),
+      ],
+      [true, true, true, false],
+      "isStateUnavailable covers missing, unavailable, unknown",
+    );
+    equal(
+      [
+        T.isLampUnresponsive("light.shared_dead", stOn),
+        T.isLampUnresponsive("light.ok", stOn),
+        T.isLightOffline("light.shared_dead", stOn),
+        T.isLightOffline("light.unavail", stUnavail),
+        T.isLightOffline("light.unk", stUnk),
+        T.isLightOffline("light.ok", stOn),
+      ],
+      [true, false, true, true, true, false],
+      "shared unresponsive_lamps and HA unavailability",
+    );
+
+    // Local unresponsive fallback auto-clears when HA state object reference changes.
+    T.localUnresponsive.set("light.local_dead", stOn);
+    equal(T.isLampUnresponsive("light.local_dead", stOn), true, "localUnresponsive active on matching ref");
+    equal(T.isLampUnresponsive("light.local_dead", stOff), false, "localUnresponsive auto-clears on new state ref");
+    equal(T.localUnresponsive.has("light.local_dead"), false, "stale localUnresponsive entry deleted");
+
+    equal(
+      [
+        T.isDeliveryError({ message: "Failed to deliver message: MAC_NO_ACK" }),
+        T.isDeliveryError({ message: "Failed to send request: device did not respond" }),
+        T.isDeliveryError({ code: "home_assistant_error", translation_key: "send_failed", message: "Could not start the scene" }),
+        T.isDeliveryError({ code: "timeout", message: "Request failed" }),
+        T.isDeliveryError({ code: "unauthorized", message: "Unauthorized" }),
+        T.isDeliveryError({ code: "invalid_format", message: "Invalid format" }),
+        T.isDeliveryError({ code: "home_assistant_error", message: "This light has no moving scene of its own to pause or play." }),
+        T.isDeliveryError({ code: "home_assistant_error", message: "light.lamp does not support candle" }),
+        T.isDeliveryError({ code: "home_assistant_error", message: "Warm has nothing for this light." }),
+        T.isDeliveryError({ code: "connection_lost", message: "Connection lost" }),
+      ],
+      [true, true, true, true, false, false, false, false, false, false],
+      "isDeliveryError matches delivery errors and ignores business/connection errors",
+    );
+  } finally {
+    T.shared.data = prevData;
+    T.localUnresponsive.clear();
+  }
+});
+
+test("roomTileSubtitle formats Not responding, Unavailable, and partial offline counts", () => {
+  equal(
+    [
+      T.roomTileSubtitle({ unavailable: true, unresponsive: true }),
+      T.roomTileSubtitle({ unavailable: true, unresponsive: false }),
+      T.roomTileSubtitle({ shownOn: false, useGroupCounts: true, offlineCount: 1 }),
+      T.roomTileSubtitle({ shownOn: true, useGroupCounts: true, pct: 60, offlineCount: 1 }),
+      T.roomTileSubtitle({ shownOn: true, useGroupCounts: true, pct: 60, scene: { name: "Relax" }, offlineCount: 2 }),
+      T.roomTileSubtitle({ shownOn: true, useGroupCounts: true, pct: 60, onCount: 2, availCount: 2, offlineCount: 1 }, { house: true }),
+    ],
+    [
+      "Not responding",
+      "Unavailable",
+      "Off · 1 offline",
+      "60% · 1 offline",
+      "Relax · 60% · 2 offline",
+      "2 of 2 on · 60% · 1 offline",
+    ],
+    "roomTileSubtitle offline variants",
+  );
+});
+
+test("ScenicZhaLightTile marks Not responding on delivery error and blocks further commands", async () => {
+  const prevData = T.shared.data;
+  T.localUnresponsive.clear();
+  try {
+    T.shared.data = { unresponsive_lamps: [] };
+    const els = {
+      ".lt": makeDomNode("div"),
+      ".light": makeDomNode("button"),
+      ".lamp-ic": makeDomNode("ha-icon"),
+      ".meta": makeDomNode("button"),
+      ".name": makeDomNode("span"),
+      ".state": makeDomNode("span"),
+    };
+    const svcCalls = [];
+    const wsCalls = [];
+    const tile = Object.create(T.ScenicZhaLightTile.prototype);
+    let failNext = true;
+    Object.assign(tile, {
+      _root: mockShadowRoot(els),
+      _config: { entity: "light.lamp_a", name: "Lamp A" },
+      hasAttribute: () => false,
+      _clearDragged: () => {},
+      _clearDragTimer: () => {},
+      _wireDrag: () => {},
+      _hass: {
+        states: { "light.lamp_a": { state: "on", attributes: { brightness: 204, supported_color_modes: ["xy"] } } },
+        callService: async (d, s, data, target) => {
+          svcCalls.push([d, s, data, target]);
+          if (failNext) throw new Error("Failed to deliver message: MAC_NO_ACK");
+        },
+        callWS: async (msg) => {
+          wsCalls.push(msg);
+          return null;
+        },
+      },
+    });
+    tile.connectedCallback();
+    tile._render();
+    tile._update();
+    equal([els[".lt"].classList.contains("on"), els[".state"].textContent, els[".light"].disabled], [true, "80%", false], "initially online");
+
+    els[".light"].click();
+    await flush();
+    equal(wsCalls, [{ type: "scenic_zha/report_lamp_unresponsive", entity_id: "light.lamp_a" }], "reports delivery error to backend");
+    equal(
+      [els[".lt"].classList.contains("on"), els[".state"].textContent, els[".light"].disabled, els[".lamp-ic"].getAttribute("icon")],
+      [false, "Not responding", true, "mdi:lightbulb-alert-outline"],
+      "renders Not responding and disables toggle",
+    );
+
+    // Further clicks do not issue commands while unresponsive.
+    failNext = false;
+    svcCalls.length = 0;
+    els[".light"].click();
+    await flush();
+    equal(svcCalls.length, 0, "blocks commands while unresponsive");
+  } finally {
+    T.shared.data = prevData;
+    T.localUnresponsive.clear();
+  }
+});
+
+test("ScenicZhaLightBar and ScenicZhaRoomTile handle partial-offline and all-offline ZHA groups", async () => {
+  const prevData = T.shared.data;
+  T.localUnresponsive.clear();
+  try {
+    T.shared.data = { unresponsive_lamps: ["light.m2"] };
+    const states = {
+      "light.living_group": { state: "on", attributes: { brightness: 255, supported_color_modes: ["xy"] } },
+      "light.m1": { state: "on", attributes: { brightness: 128, supported_color_modes: ["xy"] } },
+      "light.m2": { state: "on", attributes: { brightness: 255, supported_color_modes: ["xy"] } },
+    };
+
+    // Partially offline room header excludes stale m2 from brightness average and shows offline count.
+    const bEls = {
+      ".hd": makeDomNode("div"),
+      ".light": makeDomNode("button"),
+      ".room-ic": makeDomNode("ha-icon"),
+      ".name": makeDomNode("div"),
+      ".sub": makeDomNode("div"),
+      input: makeDomNode("input"),
+    };
+    const barCalls = [];
+    const bar = Object.create(T.ScenicZhaLightBar.prototype);
+    Object.assign(bar, {
+      _root: mockShadowRoot(bEls),
+      _config: { entity: "light.living_group", name: "Living", member_entities: ["light.m1", "light.m2"] },
+      _clearDragged: () => {},
+      _wireSlider: () => {},
+      _hass: { states, callService: async (d, s, data, target) => barCalls.push([d, s, data, target]) },
+    });
+    bar._render();
+    bar._update();
+    equal([bEls[".hd"].classList.contains("on"), bEls[".light"].disabled, bEls[".sub"].textContent, bEls[".sub"].hidden], [true, false, "1 light offline", false], "partial-offline header remains controllable and shows subtitle");
+    equal(Number(bEls.input.value), 50, "partial-offline brightness excludes unresponsive lamp");
+
+    // Partial-offline room tile ignores stale on state of unresponsive member.
+    const rEls = {
+      ".tl": makeDomNode("div"),
+      ".open": makeDomNode("button"),
+      ".light": makeDomNode("button"),
+      ".room-ic": makeDomNode("ha-icon"),
+      ".name": makeDomNode("span"),
+      ".sub": makeDomNode("span"),
+      input: makeDomNode("input"),
+    };
+    const roomTile = Object.create(T.ScenicZhaRoomTile.prototype);
+    Object.assign(roomTile, {
+      _root: mockShadowRoot(rEls),
+      _config: { zone_id: "1", entity: "light.living_group", name: "Living", member_entities: ["light.m1", "light.m2"] },
+      _clearDragged: () => {},
+      _wireSlider: () => {},
+      _hass: {
+        states: { ...states, "light.m1": { state: "off", attributes: { supported_color_modes: ["xy"] } } },
+        callService: async () => {},
+      },
+    });
+    roomTile._render();
+    roomTile._update();
+    equal([rEls[".tl"].classList.contains("on"), rEls[".sub"].textContent], [false, "Off · 1 offline"], "room tile ignores stale on state of unresponsive member");
+
+    // All members offline (m1 unavailable, m2 unresponsive) -> group disabled even while group entity is stale on.
+    bar._hass = {
+      ...bar._hass,
+      states: {
+        ...states,
+        "light.m1": { state: "unavailable", attributes: { supported_color_modes: ["xy"] } },
+      },
+    };
+    bar._update();
+    equal([bEls[".hd"].classList.contains("on"), bEls[".light"].disabled, bEls[".sub"].textContent], [false, true, "Unavailable"], "mixed unavailable+unresponsive group header disabled");
+    // All members unresponsive -> shows "Not responding".
+    T.shared.data = { unresponsive_lamps: ["light.m1", "light.m2"] };
+    bar._hass = { ...bar._hass, states };
+    bar._update();
+    equal([bEls[".hd"].classList.contains("on"), bEls[".light"].disabled, bEls[".sub"].textContent], [false, true, "Not responding"], "all-unresponsive group header disabled");
+    barCalls.length = 0;
+    bar._toggle();
+    bar._applyBrightness(50);
+    await flush();
+    equal(barCalls.length, 0, "all-offline group sends zero commands");
+  } finally {
+    T.shared.data = prevData;
+    T.localUnresponsive.clear();
+  }
+});
+
+test("ScenicZhaSceneTile disables and blocks activation when all room lights or target lamp are offline", async () => {
+  const prevData = T.shared.data;
+  T.localUnresponsive.clear();
+  try {
+    T.shared.data = { unresponsive_lamps: ["light.m1", "light.m2"] };
+    const card = makeDomNode("div");
+    const main = makeDomNode("button");
+    const ppIcon = makeDomNode("ha-icon");
+    const pp = makeDomNode("button");
+    pp.querySelector = (sel) => (sel === "ha-icon" ? ppIcon : null);
+    const els = {
+      ".icon": makeDomNode("ha-icon"),
+      ".name": makeDomNode("span"),
+      ".t": card,
+      ".t-main": main,
+      ".photo": makeDomNode("img"),
+      ".now": makeDomNode("span"),
+      ".pp": pp,
+    };
+    const calls = [];
+    let editing = false;
+    const tile = Object.create(T.ScenicZhaSceneTile.prototype);
+    Object.assign(tile, {
+      _scene: { key: "savanna_sunset", name: "Savanna sunset", icon: "mdi:weather-sunset", kind: "palette", rgb_colors: [[255, 100, 50], [200, 50, 120]] },
+      _config: {
+        zone_id: "1001",
+        select_entity_id: "select.living_scene",
+        room_light: "light.living",
+        member_entities: ["light.m1", "light.m2"],
+        dynamic_switch: "switch.living_dynamic",
+      },
+      hasAttribute: (name) => (name === "editing" ? editing : false),
+      _root: mockShadowRoot(els),
+      _hass: {
+        states: {
+          "select.living_scene": { state: "Savanna sunset" },
+          "light.living": { state: "on" },
+          "light.m1": { state: "on" },
+          "light.m2": { state: "on" },
+          "switch.living_dynamic": { state: "on" },
+        },
+        callService: async (d, s, data, target) => calls.push([d, s, data, target]),
+        callWS: async (msg) => calls.push(["ws", msg]),
+      },
+    });
+    tile._render();
+    tile._update();
+    equal(
+      [card.classList.contains("unavailable"), card.classList.contains("run"), main.disabled, pp.disabled],
+      [true, false, true, true],
+      "all-offline room disables scene tile and strips active state",
+    );
+    tile._press();
+    tile._pause();
+    await flush();
+    equal(calls.length, 0, "all-offline scene tile issues zero commands");
+
+    // In Manage mode, tile stays clickable for editing even while the room is offline.
+    editing = true;
+    tile._update();
+    equal([main.disabled, card.classList.contains("unavailable")], [false, true], "editable in Manage mode");
+
+    // Single-lamp picker mode: offline target lamp disables scene tile.
+    editing = false;
+    tile._config = { zone_id: "1001", target: { kind: "lamp", entity_id: "light.m1" } };
+    tile._update();
+    equal([card.classList.contains("unavailable"), main.disabled], [true, true], "offline target lamp disables picker scene tile");
+    tile._press();
+    await flush();
+    equal(calls.length, 0, "offline picker scene tile issues zero commands");
+  } finally {
+    T.shared.data = prevData;
+    T.localUnresponsive.clear();
+  }
+});
+
+test("LightPickerSheet shows offline banner with Retry ping and marks unresponsive on delivery failure", async () => {
+  const prevData = T.shared.data;
+  T.localUnresponsive.clear();
+  try {
+    await withDomMocks(async () => {
+      T.shared.data = { unresponsive_lamps: ["light.lamp"] };
+      const svcCalls = [];
+      const wsCalls = [];
+      let pingReachable = false;
+      let failService = false;
+      const mockHass = {
+        states: { "light.lamp": { state: "on", attributes: { brightness: 180, supported_color_modes: ["xy"] } } },
+        callWS: async (msg) => {
+          wsCalls.push(msg);
+          if (msg.type === "scenic_zha/ping_lamp") {
+            if (pingReachable) T.shared.data = { ...T.shared.data, unresponsive_lamps: [] };
+            return { reachable: pingReachable };
+          }
+          return {};
+        },
+        callService: async (d, s, data, target) => {
+          svcCalls.push([d, s, data, target]);
+          if (failService) throw new Error("Failed to deliver message: MAC_NO_ACK");
+        },
+      };
+      const picker = new T.LightPickerSheet(
+        mockHass,
+        { zone_id: "z1", lamps: [{ entity_id: "light.lamp", kind: "dynamic" }] },
+        { entity_id: "light.lamp", kind: "dynamic" },
+      );
+      picker._buildDom();
+      picker._sync();
+
+      equal(
+        [picker._el.offlineBar.hidden, picker._el.subEl.textContent, picker._el.iconBtn.disabled],
+        [false, "Not responding", true],
+        "shows offline banner and disables controls when unresponsive",
+      );
+
+      // Commands are blocked while offline.
+      picker._el.iconBtn.click();
+      await picker._sendLightCommand({ hs_color: [120, 80] });
+      equal(svcCalls.length, 0, "blocks service calls while offline");
+
+      // Retry with reachable: false keeps banner visible.
+      picker._el.retryBtn.click();
+      await flush();
+      equal(wsCalls[0], { type: "scenic_zha/ping_lamp", entity_id: "light.lamp" }, "Retry pings backend");
+      equal(picker._el.offlineBar.hidden, false, "stays offline when ping fails");
+
+      // Retry with reachable: true restores controls.
+      pingReachable = true;
+      picker._el.retryBtn.click();
+      await flush();
+      equal([picker._el.offlineBar.hidden, picker._el.iconBtn.disabled], [true, false], "restores controls when ping succeeds");
+
+      // Delivery error on toggle marks unresponsive and reveals banner again.
+      failService = true;
+      wsCalls.length = 0;
+      picker._el.iconBtn.click();
+      await flush();
+      picker._sync();
+      equal(wsCalls, [{ type: "scenic_zha/report_lamp_unresponsive", entity_id: "light.lamp" }], "reports picker delivery error");
+      equal([picker._el.offlineBar.hidden, picker._el.iconBtn.disabled], [false, true], "re-enters offline state on delivery error");
+    });
+  } finally {
+    T.shared.data = prevData;
+    T.localUnresponsive.clear();
+  }
+});
+
+test("reconcileUnresponsive hands off and clears local marks on backend recovery without HA state change", () => {
+  const prevData = T.shared.data;
+  T.localUnresponsive.clear();
+  try {
+    const stOn = { state: "on", attributes: { brightness: 180 } };
+    const hass = { states: { "light.lamp": stOn } };
+    T.shared.data = { unresponsive_lamps: [] };
+
+    // Local mark applies immediately when backend has not reported it yet.
+    T.markLightUnresponsive(hass, "light.lamp", { report: false });
+    equal([T.localUnresponsive.has("light.lamp"), T.isLampUnresponsive("light.lamp", stOn)], [true, true], "local mark active");
+
+    // Backend confirms the unresponsive lamp -> local mark handed off to shared.data.
+    const confirmed = { unresponsive_lamps: ["light.lamp"] };
+    T.reconcileUnresponsive(T.shared.data, confirmed);
+    T.shared.data = confirmed;
+    equal([T.localUnresponsive.has("light.lamp"), T.isLampUnresponsive("light.lamp", stOn)], [false, true], "handed off to backend");
+
+    // Backend recovers lamp (e.g. ZDO announce) with unchanged HA state object -> clears immediately.
+    const recovered = { unresponsive_lamps: [] };
+    T.reconcileUnresponsive(T.shared.data, recovered);
+    T.shared.data = recovered;
+    equal(T.isLampUnresponsive("light.lamp", stOn), false, "clears immediately on backend recovery");
+
+    // If backend already lists the lamp, markLightUnresponsive does not duplicate into localUnresponsive.
+    T.shared.data = confirmed;
+    T.markLightUnresponsive(hass, "light.lamp", { report: false });
+    equal(T.localUnresponsive.has("light.lamp"), false, "no local duplicate when backend already tracks lamp");
+
+    // Backend clearing directly while an unconfirmed local mark existed also clears on prev->next drop.
+    T.localUnresponsive.set("light.lamp", stOn);
+    T.reconcileUnresponsive(confirmed, recovered);
+    T.shared.data = recovered;
+    equal([T.localUnresponsive.has("light.lamp"), T.isLampUnresponsive("light.lamp", stOn)], [false, false], "clears local mark when backend removes lamp");
+  } finally {
+    T.shared.data = prevData;
+    T.localUnresponsive.clear();
+  }
+});
+
+test("ScenicZhaApp._sharedChanged refreshes overview room tiles when room order is unchanged", () => {
+  const prevData = T.shared.data;
+  try {
+    let refreshed = 0;
+    const app = Object.create(T.ScenicZhaApp.prototype);
+    app._setup = { zones: [{ zone_id: "1" }] };
+    app._built = "1";
+    app._build = () => {};
+    app._tiles = [{ refreshShared: () => { refreshed++; } }, { refreshShared: () => { refreshed++; } }];
+    T.shared.data = { unresponsive_lamps: ["light.lamp"] };
+    app._sharedChanged();
+    equal(refreshed, 2, "refreshes every overview room tile on shared push");
+  } finally {
+    T.shared.data = prevData;
+  }
+});
+
 // ---- Run ---------------------------------------------------------------------
 
 let failed = 0;

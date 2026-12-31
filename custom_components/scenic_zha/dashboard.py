@@ -331,6 +331,8 @@ async def async_register(hass: HomeAssistant) -> None:
         websocket_start_lamp_scene,
         websocket_set_playing,
         websocket_set_lamp_effect,
+        websocket_report_lamp_unresponsive,
+        websocket_ping_lamp,
         websocket_save_palette,
         websocket_delete_palette,
         websocket_save_smart_scene,
@@ -1192,6 +1194,73 @@ async def websocket_set_lamp_effect(
         ),
         not_found_msg="Effect not found",
     )
+
+
+@callback
+def _may_control_lamp(
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> bool:
+    """Return whether the caller may control `msg['entity_id']`, else send `unauthorized`."""
+    user = connection.user
+    if not user.is_admin and not user.permissions.check_entity(msg["entity_id"], POLICY_CONTROL):
+        connection.send_error(
+            msg["id"], websocket_api.ERR_UNAUTHORIZED, "You can't control this light"
+        )
+        return False
+    return True
+
+
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): f"{DOMAIN}/report_lamp_unresponsive",
+        probatio.Required("entity_id"): _ZONE_ID_SCHEMA,
+    }
+)
+@_with_manager
+def websocket_report_lamp_unresponsive(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ScenicZhaManager,
+) -> None:
+    """Record a zone lamp as unresponsive after a failed dashboard light command."""
+    if not _may_control_lamp(connection, msg):
+        return
+    try:
+        manager.report_lamp_unresponsive(msg["entity_id"])
+    except KeyError:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Light not found")
+        return
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): f"{DOMAIN}/ping_lamp",
+        probatio.Required("entity_id"): _ZONE_ID_SCHEMA,
+    }
+)
+@websocket_api.async_response
+@_with_async_manager
+async def websocket_ping_lamp(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    manager: ScenicZhaManager,
+) -> None:
+    """Ping a zone lamp on Zigbee to check reachability and clear unresponsive status."""
+    if not _may_control_lamp(connection, msg):
+        return
+    try:
+        reachable = await manager.async_ping_lamp(msg["entity_id"])
+    except KeyError:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Light not found")
+        return
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
+        return
+    connection.send_result(msg["id"], {"reachable": reachable})
 
 
 def _xy_matches(a: tuple[float, float], b: tuple[float, float]) -> bool:
@@ -3035,6 +3104,7 @@ def _subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str
         "zone_scenes": zone_scenes,
         "lamp_scenes": _lamp_scenes_payload(manager),
         "lamp_effects": _lamp_effects_payload(manager),
+        "unresponsive_lamps": manager.unresponsive_lamp_entity_ids(),
         "room_automations": room_automations,
         "switches": switches,
         "labelled_plugs": labelled_plugs,

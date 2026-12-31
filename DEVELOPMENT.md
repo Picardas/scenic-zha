@@ -80,8 +80,8 @@ tools/
 Layering rules: `protocol.py`, `models.py`, and `dashboard_store.py` are stdlib-only; `schedule.py` imports
 only `.models`; `library.py` holds pure built-in overlay helpers (`apply_*_settings`, `builtin_settings_map`,
 `builtin_override_map`, `effect_signature`, `strip_zone_non_name_override`, `drop_zone_attr_key`,
-`zone_stored_scene_ids`) and public `parse_*` loaders; `manager.py` never imports `.dashboard`; `dashboard.py`
-imports `manager` only under `TYPE_CHECKING`.
+`zone_stored_scene_ids`) and public `parse_*` loaders; `manager.py` never imports `.dashboard`; `dashboard.py` imports `manager` only under `TYPE_CHECKING`; `health.py` (`LampHealthTracker`) tracks
+runtime unresponsive lamps and ZDO/state recovery outside `manager.py`.
 
 ## Rooms
 
