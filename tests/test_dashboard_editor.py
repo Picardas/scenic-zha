@@ -1427,8 +1427,14 @@ async def test_save_zone_scene_standard_modes_cache_forget_and_names(
     assert ct_overridden is True
     wide_lamp = lamp(1, LampKind.COLOR_TEMP, signify=False, max_mireds=1000)
     classic_lamp = lamp(2, LampKind.COLOR_TEMP, signify=False, max_mireds=500)
-    assert manager._standard_content(wide_lamp, overridden, ct_overridden=True).mireds == 1000
-    assert manager._standard_content(classic_lamp, overridden, ct_overridden=True).mireds == 500
+    assert (
+        manager._dispatcher.standard_content(wide_lamp, overridden, ct_overridden=True).mireds
+        == 1000
+    )
+    assert (
+        manager._dispatcher.standard_content(classic_lamp, overridden, ct_overridden=True).mireds
+        == 500
+    )
 
     # Explicit RGB sets xy and nearest Planckian mireds.
     await _ok(
@@ -1501,7 +1507,9 @@ async def test_save_zone_scene_smart_refresh_and_reset_clears_all(
 
     with (
         patch.object(
-            manager, "_restart_lamp_timers", wraps=manager._restart_lamp_timers
+            manager._lamp_controller,
+            "restart_timers",
+            wraps=manager._lamp_controller.restart_timers,
         ) as restart_timers,
         patch.object(
             manager._smart_scenes,
@@ -2126,7 +2134,7 @@ async def test_global_builtin_overrides_smart_effect_palette_and_storage(
 
     manager._ensure_record(zone2.zone_id).active_key = "candle"
     manager._ensure_record(zone2.zone_id).active_kind = SceneKind.EFFECT
-    with patch.object(manager, "_async_apply_updated_effect_locked") as reapply:
+    with patch.object(manager._editor, "_async_apply_updated_effect_locked") as reapply:
         await _ok(
             admin,
             "save_zone_scene",

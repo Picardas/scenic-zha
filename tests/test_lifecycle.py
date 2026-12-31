@@ -121,7 +121,7 @@ async def test_owned_start_records_the_owner_without_signal(
     transport.answers[lamp(2).ieee] = [None]
 
     async with manager._locks[ZONE_ID]:
-        outcome = await manager._async_activate_locked(
+        outcome = await manager.async_activate_locked(
             ZONE_ID,
             "custom:a",
             owner_key="smart:evening",
@@ -264,10 +264,10 @@ async def test_cancelled_error_propagates_from_start_effect_and_preview(
         raise asyncio.CancelledError
 
     with (
-        patch.object(manager, "_async_turn_on", side_effect=_cancel),
+        patch.object(manager._dispatcher, "async_turn_on", side_effect=_cancel),
         pytest.raises(asyncio.CancelledError),
     ):
-        await manager._async_start(
+        await manager._dispatcher.async_start_palette(
             zone,
             lamps,
             palette("custom:cancel"),
@@ -281,10 +281,10 @@ async def test_cancelled_error_propagates_from_start_effect_and_preview(
     effect = EffectScene(key="candle", base="candle", name="Candle", source=PaletteSource.BUILTIN)
     non_effect_lamp = replace(lamps[0], hue_effects=False)
     with (
-        patch.object(manager, "_async_turn_on_effect_fallback", side_effect=_cancel),
+        patch.object(manager._dispatcher, "_async_turn_on_effect_fallback", side_effect=_cancel),
         pytest.raises(asyncio.CancelledError),
     ):
-        await manager._async_start_effect(
+        await manager._dispatcher.async_start_effect(
             zone,
             [non_effect_lamp],
             effect,
@@ -296,7 +296,7 @@ async def test_cancelled_error_propagates_from_start_effect_and_preview(
         )
 
     with (
-        patch.object(manager, "_async_turn_on", side_effect=_cancel),
+        patch.object(manager._dispatcher, "async_turn_on", side_effect=_cancel),
         pytest.raises(asyncio.CancelledError),
     ):
         await manager.async_preview_palette(ZONE_ID, [PaletteColor(x=0.3, y=0.3, brightness=80)])
@@ -312,14 +312,16 @@ async def test_activate_lamps_handles_palette_deleted_mid_send(
     manager.async_update_palettes([custom])
     manager.zones[ZONE_ID].palettes = [*manager.zones[ZONE_ID].palettes, custom.palette_id]
     hass.states.async_set(lamp(1).entity_id, "on")
-    real_send = manager._async_send_lamps_scene
+    real_send = manager._lamp_controller._async_send_lamps_scene
 
     async def _delete_during_send(*args: object, **kwargs: object) -> object:
         result = await real_send(*args, **kwargs)  # type: ignore[arg-type]
         manager.async_delete_custom_palette(custom.palette_id)
         return result
 
-    with patch.object(manager, "_async_send_lamps_scene", side_effect=_delete_during_send):
+    with patch.object(
+        manager._lamp_controller, "_async_send_lamps_scene", side_effect=_delete_during_send
+    ):
         await manager.async_activate_lamps(ZONE_ID, [lamp(1).entity_id], custom.palette_id)
     assert custom.palette_id not in manager.palettes
     assert lamp(1).ieee not in manager._lamp_scenes
@@ -352,8 +354,10 @@ async def test_refresh_active_effects_refreshes_distinct_inner_override_and_empt
         applied.append(zone.zone_id)
 
     assert "candle" in HUE_EFFECTS
-    with patch.object(manager, "_async_apply_updated_effect_locked", side_effect=_record_apply):
-        await manager._async_refresh_active_effects(
+    with patch.object(
+        manager._editor, "_async_apply_updated_effect_locked", side_effect=_record_apply
+    ):
+        await manager._editor._async_refresh_active_effects(
             {
                 outer.zone_id: {lamp(1).ieee, lamp(2).ieee},
                 inner_id: {lamp(1).ieee},
@@ -364,7 +368,7 @@ async def test_refresh_active_effects_refreshes_distinct_inner_override_and_empt
         assert applied == [outer.zone_id, inner_id]
 
         applied.clear()
-        await manager._async_refresh_active_effects(
+        await manager._editor._async_refresh_active_effects(
             {outer.zone_id: {lamp(1).ieee}, inner_id: set()},
             lambda _z: outer_effect,
             lambda _zid: None,

@@ -88,7 +88,7 @@ async def test_groupcast_when_homogeneous_hue_effects_lamps(
 ) -> None:
     manager = await ScenicZhaManager.async_load(hass, entry)
     async with manager._locks[ZONE_ID]:
-        outcome = await manager._async_activate_locked(ZONE_ID, "candle")
+        outcome = await manager.async_activate_locked(ZONE_ID, "candle")
 
     candle = HUE_EFFECTS["candle"]
     expected_level = level_from_percent(candle.default_brightness)

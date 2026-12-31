@@ -337,7 +337,7 @@ async def test_color_temp_lamp_without_palette_ct_uses_planckian_kelvin(
 
     calls.clear()
     with patch.object(manager._transport, "settle_transition") as settle:
-        await manager._async_set_lamp(
+        await manager._dispatcher.async_set_lamp(
             ct_lamp,
             StaticSceneContent(level=180, mireds=None, xy=deep_red),
             4,

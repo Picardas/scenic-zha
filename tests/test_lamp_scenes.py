@@ -704,6 +704,6 @@ async def test_drop_stale_lamp_active_keys(hass: HomeAssistant, loaded: MockConf
     manager._lamp_active_keys[lamp(3).ieee] = (ZONE_ID, "nonexistent_scene")
     manager._lamp_active_keys[LAMP.ieee] = (ZONE_ID, "relax")
 
-    manager._drop_stale_lamp_scenes()
+    manager._lamp_controller.drop_stale()
 
     assert manager._lamp_active_keys == {LAMP.ieee: (ZONE_ID, "relax")}

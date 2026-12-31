@@ -225,10 +225,10 @@ async def test_smart_scene_mismatch_when_slot_scene_customized(
     manager = loaded.runtime_data
     whole = manager.zones[ZONE_ID]
     room = manager.zones[ROOMS[0]]
-    assert manager._zone_scene_matches(whole, room, "natural_light") is True
+    assert manager.zone_scene_matches(whole, room, "natural_light") is True
 
     room.standard_settings["relax"] = StandardSceneSettings(brightness=15.0)
-    assert manager._zone_scene_matches(whole, room, "natural_light") is False
+    assert manager.zone_scene_matches(whole, room, "natural_light") is False
 
     whole.standard_settings["relax"] = StandardSceneSettings(brightness=15.0)
-    assert manager._zone_scene_matches(whole, room, "natural_light") is True
+    assert manager.zone_scene_matches(whole, room, "natural_light") is True

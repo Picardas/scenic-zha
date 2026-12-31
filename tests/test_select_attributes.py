@@ -854,7 +854,7 @@ async def test_activate_scene_with_specific_lights_tolerates_partial_delivery_fa
         }
 
         # Total failure: raises HomeAssistantError and leaves nothing newly committed.
-        manager._clear_lamp_scenes((lamp_two.ieee,))
+        manager._lamp_controller.clear((lamp_two.ieee,))
         fail_entities = {lamp_one.entity_id, lamp_two.entity_id}
         with pytest.raises(HomeAssistantError):
             await _activate_scene(hass, scene_name, **{ATTR_LIGHTS: target_ids})
