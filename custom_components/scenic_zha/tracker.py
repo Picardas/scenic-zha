@@ -118,6 +118,8 @@ COLOR_SERVICE_ATTRIBUTES: Final = frozenset(
 _INDIRECT_TARGETS: Final = (ATTR_DEVICE_ID, ATTR_AREA_ID, ATTR_FLOOR_ID, ATTR_LABEL_ID)
 # colour modes in which a lamp reports a colour rather than a colour temperature
 _COLOR_MODES: Final = frozenset({ColorMode.XY, ColorMode.HS})
+# effect attribute values representing no active firmware effect
+_NO_EFFECT_VALUES: Final = frozenset({"", "none", "off"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -740,7 +742,7 @@ class ZoneStateTracker:
             or old_state.state != STATE_ON
             # right after a scene recall ZHA reports the new brightness with the colour
             # attributes of before the recall, until the next poll
-            or not _color_changed(old_state, new_state)
+            or not (_color_changed(old_state, new_state) or _effect_changed(old_state, new_state))
         ):
             return
         if _misfits(state, entity_id, old_state, new_state):
@@ -764,7 +766,7 @@ class ZoneStateTracker:
             now < state.grace_until
             or old_state is None
             or old_state.state != STATE_ON
-            or not _color_changed(old_state, new_state)
+            or not (_color_changed(old_state, new_state) or _effect_changed(old_state, new_state))
         ):
             return
         misfit, updated = _check_color_misfit(
@@ -1179,6 +1181,38 @@ def _color_changed(old_state: State, new_state: State) -> bool:
     return max(abs(old_xy[0] - new_xy[0]), abs(old_xy[1] - new_xy[1])) > XY_CHANGE_EPSILON
 
 
+def _reported_effect(state: State) -> str | None:
+    """Return the normalized active effect name reported by a light, or None if inactive."""
+    effect = state.attributes.get(ATTR_EFFECT)
+    if not isinstance(effect, str):
+        return None
+    normalized = effect.strip().casefold()
+    return None if normalized in _NO_EFFECT_VALUES else normalized
+
+
+def _effect_changed(old_state: State, new_state: State) -> bool:
+    """Return whether a light reports a different active native effect."""
+    return _reported_effect(old_state) != _reported_effect(new_state)
+
+
+def _effect_misfit(
+    animating: bool,
+    allow_animating_color_temp: bool,
+    old_state: State,
+    new_state: State,
+) -> bool:
+    """Return whether a reported native effect transition ends the active scene."""
+    old_eff = _reported_effect(old_state)
+    new_eff = _reported_effect(new_state)
+    if old_eff == new_eff:
+        return False
+    if animating and allow_animating_color_temp:
+        # ZHA reporting the effect Scenic-ZHA just started must not clear the scene.
+        return not (old_eff is None and new_eff is not None)
+    # External effect start clears static/palette scenes; stale effect clearing does not.
+    return new_eff is not None
+
+
 def _check_color_misfit(
     animating: bool,
     allow_animating_color_temp: bool,
@@ -1187,17 +1221,20 @@ def _check_color_misfit(
     new_state: State,
 ) -> tuple[bool, ExpectedColor | None]:
     """
-    Return `(misfit, updated_expected)` for a lamp's new colour report.
+    Return `(misfit, updated_expected)` for a lamp's new colour or effect report.
 
     The first colour a lamp that shows one still reports is adopted as the scene's baseline.
     """
+    if _effect_misfit(animating, allow_animating_color_temp, old_state, new_state):
+        return True, expected
+    if not _color_changed(old_state, new_state):
+        return False, expected
     new_mode = new_state.attributes.get(ATTR_COLOR_MODE)
     if animating:
-        if allow_animating_color_temp:
-            return False, expected
         # an animating lamp reports ever new colours; only a colour temperature ends it
         return (
-            old_state.attributes.get(ATTR_COLOR_MODE) in _COLOR_MODES
+            not allow_animating_color_temp
+            and old_state.attributes.get(ATTR_COLOR_MODE) in _COLOR_MODES
             and new_mode == ColorMode.COLOR_TEMP,
             expected,
         )
