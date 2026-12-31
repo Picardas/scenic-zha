@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
+import functools
 import hashlib
+import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 import weakref
@@ -397,18 +400,64 @@ def websocket_subscribe(
     subscription.send(manager)
 
 
+_LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class _LovelaceCompatState:
+    """Tracks whether inspecting Home Assistant Lovelace dashboard internals has degraded."""
+
+    degraded: bool = False
+
+
+_lovelace_compat = _LovelaceCompatState()
+
+
+@functools.cache
+def _warn_lovelace_changed(reason: str) -> None:
+    """Log once per reason that Home Assistant's Lovelace data shape changed."""
+    _lovelace_compat.degraded = True
+    _LOGGER.warning(
+        "Can't inspect Home Assistant's Lovelace dashboards (%s): dashboard lookup degraded "
+        "until Scenic-ZHA is updated",
+        reason,
+    )
+
+
+def lovelace_compat_degraded() -> bool:
+    """Return whether Lovelace `LOVELACE_DATA` inspection has degraded."""
+    return _lovelace_compat.degraded
+
+
+def reset_lovelace_compat() -> None:
+    """Reset Lovelace compatibility degradation state and warning cache (for tests)."""
+    _lovelace_compat.degraded = False
+    _warn_lovelace_changed.cache_clear()
+
+
 async def async_dashboard_path(hass: HomeAssistant) -> str | None:
     """Return the URL path of the first storage dashboard using the Scenic-ZHA strategy."""
     if (lovelace := hass.data.get(LOVELACE_DATA)) is None:
         return None
-    for url_path, dash in lovelace.dashboards.items():
+    dashboards = getattr(lovelace, "dashboards", None)
+    if not isinstance(dashboards, Mapping):
+        _warn_lovelace_changed("missing dashboards mapping")
+        return None
+    for url_path, dash in dashboards.items():
         if not isinstance(url_path, str):
             continue
-        try:
-            config = await dash.async_load(force=False)
-        except HomeAssistantError:  # no config yet, or a broken YAML dashboard
+        async_load = getattr(dash, "async_load", None)
+        if not callable(async_load):
+            _warn_lovelace_changed("dashboard missing async_load")
             continue
-        if config.get("strategy", {}).get("type") == _DASHBOARD_STRATEGY:
+        try:
+            config = await async_load(force=False)
+        except HomeAssistantError, AttributeError, TypeError:
+            continue
+        if not isinstance(config, Mapping):
+            continue
+        strategy = config.get("strategy")
+        if isinstance(strategy, Mapping) and strategy.get("type") == _DASHBOARD_STRATEGY:
             return f"/{url_path}"
     return None
 
