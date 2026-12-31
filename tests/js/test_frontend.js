@@ -916,6 +916,117 @@ test("LightPickerSheet._syncEffects renders 12-step Effect speed slider and send
   });
 });
 
+test("LightPickerSheet switches active effects directly without Stop, tracks pending state, and rolls back on failure", async () => {
+  await withDomMocks(async () => {
+    const prevSharedData = T.shared.data;
+    const candle = { key: "candle", base: "candle", preset: 1, chip_name: "Default", name: "Candle", brightness: [26], default_speed: 0.5, min_speed: 0, max_speed: 1 };
+    const underwater1 = { key: "underwater", base: "underwater", preset: 1, chip_name: "Blue", name: "Underwater", rgb_colors: [[0, 120, 255]], brightness: [100], default_speed: 0.5, min_speed: 0.1984, max_speed: 0.5 };
+    const underwater2 = { key: "underwater:2", base: "underwater", preset: 2, chip_name: "Lagoon", name: "Underwater · Lagoon", rgb_colors: [[0, 200, 180]], brightness: [100], default_speed: 0.5, min_speed: 0.1984, max_speed: 0.5 };
+    const fire = { key: "fire", base: "fire", preset: 1, chip_name: "Default", name: "Fireplace", brightness: [80], default_speed: 0.5, min_speed: 0, max_speed: 1 };
+
+    const wsCalls = [];
+    const deferred = [];
+    const mockHass = {
+      states: { "light.fx": { state: "on", attributes: { supported_color_modes: ["xy"], brightness: 164 } } },
+      callWS: (msg) => {
+        wsCalls.push(msg);
+        return new Promise((resolve, reject) => deferred.push({ msg, resolve, reject }));
+      },
+      callService: async () => {},
+    };
+    const flush = () => new Promise((r) => setTimeout(r, 0));
+
+    T.shared.data = { ...(prevSharedData || {}), lamp_effects: { "light.fx": "candle" } };
+    const lamp = { entity_id: "light.fx", kind: "color", hue_effects: true };
+    const picker = new T.LightPickerSheet(mockHass, { zone_id: "z1", lamps: [lamp] }, lamp);
+    picker._caps = T.lampCapabilities(lamp, mockHass.states["light.fx"], picker.zone);
+    picker._basesByKey = new Map([["candle", candle], ["underwater", underwater1], ["fire", fire]]);
+    picker._presetsByBase = new Map([["candle", [candle]], ["underwater", [underwater1, underwater2]], ["fire", [fire]]]);
+    picker._libraryLoaded = true;
+    picker._tab = "effects";
+    picker._buildDom();
+
+    const fxBtn = (base) => findAll(picker._el.fxGrid, (n) => n.className === "lp-fx-btn" && n.dataset.base === base)[0];
+    const spdReadout = () => findAll(picker._el.fxCtl, (n) => n.className === "lp-pct")[0]?.textContent;
+    const stopBtn = () => findAll(picker._el.fxCtl, (n) => n.className === "lp-fx-stop")[0];
+
+    try {
+      picker._sync();
+      equal([fxBtn("candle").getAttribute("aria-pressed"), fxBtn("underwater").getAttribute("aria-pressed"), spdReadout()], ["true", "false", "6 / 12"], "initial active effect is Candle");
+
+      // 1. Direct switch Candle -> Underwater while Candle is still active in shared.data
+      fxBtn("underwater").click();
+      equal(wsCalls.at(-1).base, "underwater", "sends set_lamp_effect with underwater directly");
+      equal([fxBtn("underwater").getAttribute("aria-pressed"), fxBtn("candle").getAttribute("aria-pressed"), spdReadout()], ["true", "false", "12 / 12"], "optimistically selects Underwater");
+      check(picker._el.subEl.textContent.includes("Underwater"), "subtitle updates optimistically to Underwater");
+
+      picker._sync();
+      equal([fxBtn("underwater").getAttribute("aria-pressed"), fxBtn("candle").getAttribute("aria-pressed"), spdReadout()], ["true", "false", "12 / 12"], "survives intermediate _sync with stale Candle server state");
+
+      // 2. Server catch-up clears _pendingEffect
+      deferred[0].resolve(null);
+      T.shared.data.lamp_effects["light.fx"] = "underwater";
+      picker._sync();
+      equal(picker._pendingEffect, null, "clears _pendingEffect once server catches up to Underwater");
+      equal(fxBtn("underwater").getAttribute("aria-pressed"), "true", "Underwater remains active after catch-up");
+
+      // 3. Rejection rolls back to Underwater
+      fxBtn("fire").click();
+      equal([wsCalls.at(-1).base, fxBtn("fire").getAttribute("aria-pressed"), fxBtn("underwater").getAttribute("aria-pressed")], ["fire", "true", "false"], "optimistically selects Fire");
+      deferred[1].reject(new Error("boom"));
+      await flush();
+      equal(picker._pendingEffect, null, "clears _pendingEffect on rejection");
+      equal([fxBtn("underwater").getAttribute("aria-pressed"), fxBtn("fire").getAttribute("aria-pressed"), spdReadout()], ["true", "false", "12 / 12"], "rolls back to Underwater on rejection");
+      check(picker._el.subEl.textContent.includes("Underwater"), "subtitle rolls back to Underwater");
+
+      // 4. Superseded switch ignores stale rejection and intermediate server push
+      fxBtn("candle").click();
+      const staleCandle = deferred[2];
+      fxBtn("fire").click();
+      const latestFire = deferred[3];
+      equal([wsCalls[2].base, wsCalls[3].base, fxBtn("fire").getAttribute("aria-pressed")], ["candle", "fire", "true"], "latest switch wins immediately");
+      staleCandle.reject(new Error("stale"));
+      await flush();
+      equal([fxBtn("fire").getAttribute("aria-pressed"), picker._pendingEffect?.base], ["true", "fire"], "stale rejection leaves pending Fire intact");
+      T.shared.data.lamp_effects["light.fx"] = "candle";
+      picker._sync();
+      equal([fxBtn("fire").getAttribute("aria-pressed"), picker._pendingEffect?.base], ["true", "fire"], "intermediate Candle push leaves pending Fire intact");
+      latestFire.resolve(null);
+      T.shared.data.lamp_effects["light.fx"] = "fire";
+      picker._sync();
+      equal([picker._pendingEffect, fxBtn("fire").getAttribute("aria-pressed")], [null, "true"], "clears _pendingEffect when Fire lands");
+
+      // 5. Direct Stop effect hides optimistically, rolls back on rejection, clears on server removal
+      stopBtn().click();
+      equal([wsCalls.at(-1).base, fxBtn("fire").getAttribute("aria-pressed"), stopBtn()], [null, "false", undefined], "optimistically stops Fire and hides Stop effect");
+      deferred[4].reject(new Error("stop failed"));
+      await flush();
+      equal([picker._pendingEffect, fxBtn("fire").getAttribute("aria-pressed"), Boolean(stopBtn())], [null, "true", true], "rolls back to Fire when stop fails");
+
+      stopBtn().click();
+      equal([wsCalls.at(-1).base, stopBtn()], [null, undefined], "sends stop again");
+      deferred[5].resolve(null);
+      delete T.shared.data.lamp_effects["light.fx"];
+      picker._sync();
+      equal([picker._pendingEffect, fxBtn("fire").getAttribute("aria-pressed"), stopBtn()], [null, "false", undefined], "clears _pendingEffect when server removes effect");
+
+      // 6. Pending throttled speed drag on Candle is cancelled before direct switch to Underwater
+      T.shared.data.lamp_effects["light.fx"] = "candle";
+      picker._sync();
+      const countBefore = wsCalls.length;
+      picker._fxSpeedCtl.input({ ...candle, speed: 0.9 });
+      fxBtn("underwater").click();
+      deferred[6].resolve(null);
+      await new Promise((r) => setTimeout(r, 200));
+      equal(wsCalls.slice(countBefore).map((m) => m.base), ["underwater"], "cancels pending Candle speed throttle on switch");
+    } finally {
+      picker._cleanup();
+      if (prevSharedData === undefined) delete T.shared.data;
+      else T.shared.data = prevSharedData;
+    }
+  });
+});
+
 test("groupLibraryScenes, subCategoriesForSplit, matchesSubCategory, and multi-category search", () => {
   const paletteCats = ["Cozy", "Relax", "Unused"];
   const effectCats = [
