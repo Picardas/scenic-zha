@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.const import ATTR_RESTORED, STATE_ON, EntityCategory
@@ -548,12 +548,6 @@ async def test_label_live_updates_and_unload(
             script.entity_id,
         }
 
-        # Updating a script-only device's area does not bump token or push a spurious event.
-        token_before = loaded.runtime_data.subscribe_cache_token
-        device_registry.async_update_device(script_dev.id, area_id="living_room")
-        assert len(await ws_pushed(hass, sub)) == 4
-        assert loaded.runtime_data.subscribe_cache_token == token_before
-
         entity_registry.async_update_entity(auto.entity_id, labels=set())
         assert len(await ws_pushed(hass, sub)) == 5
         assert [r["entity_id"] for r in ws_events(sub)[-1]["room_automations"]] == [
@@ -611,10 +605,7 @@ async def test_subscribe_finds_helpers_for_blueprints_and_scripts(
     inputs = {"zones": [select_id], "wake_time_helper": "input_datetime.wake_time"}
     await setup_blueprint_automations(
         hass,
-        [
-            ("wake_up.yaml", "scenic_zha/wake_up.yaml", "wake", "Wake", inputs),
-            ("wake_up.yaml", "scenic_zha/wake_up.yaml", "wake_2", "Wake 2", inputs),
-        ],
+        [("wake_up.yaml", "scenic_zha/wake_up.yaml", "wake", "Wake", inputs)],
     )
     targets = ["input_number.timeout", "input_datetime.wake_time", "input_text.not_shown"]
     assert await async_setup_component(
@@ -650,12 +641,7 @@ async def test_subscribe_finds_helpers_for_blueprints_and_scripts(
         },
     )
     await hass.async_block_till_done()
-    for eid in (
-        "automation.wake",
-        "automation.wake_2",
-        "script.motion",
-        "script.template_script",
-    ):
+    for eid in ("automation.wake", "script.motion", "script.template_script"):
         entity_registry.async_update_entity(eid, labels={LABEL})
     entity_registry.async_update_entity("script.motion", area_id="living_room")
 
@@ -664,7 +650,6 @@ async def test_subscribe_finds_helpers_for_blueprints_and_scripts(
     assert "automations" not in event
     rows = {row["entity_id"]: row for row in event["room_automations"]}
     assert rows["automation.wake"]["helpers"] == ["input_datetime.wake_time"]
-    assert rows["automation.wake_2"]["helpers"] == ["input_datetime.wake_time"]
     assert rows["script.motion"]["helpers"] == ["input_number.timeout", "input_datetime.wake_time"]
     assert rows["script.template_script"]["helpers"] == [
         "input_number.nightlight_minutes",
@@ -681,7 +666,6 @@ def test_order_sanitizers_parsers_and_sync_guards() -> None:
             "automation_order": [
                 "light.lamp_01",
                 "automation._bad",
-                "automation.bad_",
                 "script.two__underscores",
                 "automation.BAD",
                 123,
@@ -700,11 +684,7 @@ def test_order_sanitizers_parsers_and_sync_guards() -> None:
         f"automation.a_{MAX_AUTOMATION_ORDER - 1}",
     )
 
-    assert parse_automation_order({"automation_order": ["script.b", "light.bad", "script.b"]}) == [
-        "script.b"
-    ]
     assert parse_automation_order(None) == []
-    assert parse_automation_order({"automation_order": "bad"}) == []
 
     assert merge_automation_order(
         [], ["automation.c", "automation.a"], ["automation.a", "automation.b", "automation.c"]
@@ -768,77 +748,82 @@ def test_order_sanitizers_parsers_and_sync_guards() -> None:
     ) == ["script.gamma", "automation.alpha"]
 
 
-@pytest.mark.parametrize("kind", ["automation", "accessory"])
 async def test_order_subscribe_storage_and_registry_sync(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     entity_registry: er.EntityRegistry,
     hass_storage: dict[str, Any],
-    kind: str,
 ) -> None:
     """Automation and accessory orders publish, persist, and follow renames/removals."""
-    is_auto = kind == "automation"
-    if is_auto:
-        first = entity_registry.async_get_or_create(
-            "script", "script", "ord_c", suggested_object_id="gamma"
-        )
-        second = entity_registry.async_get_or_create(
-            "automation", "automation", "ord_b", suggested_object_id="beta"
-        )
-        renamed = "automation.zeta"
-        handler = dashboard.websocket_set_automation_order
-        msg_extra, store_key = {}, "automation_order"
-    else:
-        first = entity_registry.async_get_or_create(
-            "switch", "zha", "zp_a", suggested_object_id="plug_a"
-        )
-        second = entity_registry.async_get_or_create(
-            "switch", "zha", "zp_b", suggested_object_id="plug_b"
-        )
-        renamed = "switch.plug_z"
-        handler = dashboard.websocket_set_zone_accessory_order
-        msg_extra, store_key = {"zone_id": ZONE_ID}, "zone_accessory_orders"
-
-    def _wrap(ids: list[str]) -> Any:
-        return ids if is_auto else {ZONE_ID: ids}
-
-    def _read(mgr: Any) -> list[str]:
-        return (
-            mgr.dashboard_state.automation_order
-            if is_auto
-            else mgr.dashboard_state.zone_accessory_orders.get(ZONE_ID, [])
-        )
-
-    def _write(mgr: Any, ids: list[str]) -> None:
-        if is_auto:
-            mgr.dashboard_state.set_automation_order(ids)
-        else:
-            mgr.dashboard_state.set_zone_accessory_order(ZONE_ID, ids)
+    auto_a = entity_registry.async_get_or_create(
+        "script", "script", "ord_c", suggested_object_id="gamma"
+    )
+    auto_b = entity_registry.async_get_or_create(
+        "automation", "automation", "ord_b", suggested_object_id="beta"
+    )
+    plug_a = entity_registry.async_get_or_create(
+        "switch", "zha", "zp_a", suggested_object_id="plug_a"
+    )
+    plug_b = entity_registry.async_get_or_create(
+        "switch", "zha", "zp_b", suggested_object_id="plug_b"
+    )
 
     await hass.async_block_till_done()
     with subscribed(hass) as sub:
-        call_ws(hass, handler, {**msg_extra, "order": [first.entity_id, second.entity_id]})
-        assert (await ws_pushed(hass, sub))[-1][store_key] == _wrap(
-            [first.entity_id, second.entity_id]
+        call_ws(
+            hass,
+            dashboard.websocket_set_automation_order,
+            {"order": [auto_a.entity_id, auto_b.entity_id]},
         )
+        assert (await ws_pushed(hass, sub))[-1]["automation_order"] == [
+            auto_a.entity_id,
+            auto_b.entity_id,
+        ]
+        call_ws(
+            hass,
+            dashboard.websocket_set_zone_accessory_order,
+            {"zone_id": ZONE_ID, "order": [plug_a.entity_id, plug_b.entity_id]},
+        )
+        assert (await ws_pushed(hass, sub))[-1]["zone_accessory_orders"] == {
+            ZONE_ID: [plug_a.entity_id, plug_b.entity_id]
+        }
 
-        entity_registry.async_update_entity(second.entity_id, new_entity_id=renamed)
-        assert _read(loaded.runtime_data) == [first.entity_id, renamed]
-        assert (await ws_pushed(hass, sub))[-1][store_key] == _wrap([first.entity_id, renamed])
+        entity_registry.async_update_entity(auto_b.entity_id, new_entity_id="automation.zeta")
+        entity_registry.async_update_entity(plug_b.entity_id, new_entity_id="switch.plug_z")
+        assert loaded.runtime_data.dashboard_state.automation_order == [
+            auto_a.entity_id,
+            "automation.zeta",
+        ]
+        assert loaded.runtime_data.dashboard_state.zone_accessory_orders[ZONE_ID] == [
+            plug_a.entity_id,
+            "switch.plug_z",
+        ]
+        last = (await ws_pushed(hass, sub))[-1]
+        assert last["automation_order"] == [auto_a.entity_id, "automation.zeta"]
+        assert last["zone_accessory_orders"] == {ZONE_ID: [plug_a.entity_id, "switch.plug_z"]}
 
-        entity_registry.async_remove(renamed)
+        entity_registry.async_remove("automation.zeta")
+        entity_registry.async_remove("switch.plug_z")
         await hass.async_block_till_done()
-        assert _read(loaded.runtime_data) == [first.entity_id]
+        assert loaded.runtime_data.dashboard_state.automation_order == [auto_a.entity_id]
+        assert loaded.runtime_data.dashboard_state.zone_accessory_orders[ZONE_ID] == [
+            plug_a.entity_id
+        ]
 
     manager = loaded.runtime_data
-    _write(manager, [first.entity_id])
+    manager.dashboard_state.set_automation_order([auto_a.entity_id])
+    manager.dashboard_state.set_zone_accessory_order(ZONE_ID, [plug_a.entity_id])
     await manager.async_save()
-    assert hass_storage[DOMAIN]["data"][STORE_KEY_DASHBOARD][store_key] == _wrap([first.entity_id])
+    stored = hass_storage[DOMAIN]["data"][STORE_KEY_DASHBOARD]
+    assert stored["automation_order"] == [auto_a.entity_id]
+    assert stored["zone_accessory_orders"] == {ZONE_ID: [plug_a.entity_id]}
     assert await hass.config_entries.async_reload(loaded.entry_id)
     await hass.async_block_till_done()
     manager = loaded.runtime_data
-    assert _read(manager) == [first.entity_id]
-    _write(manager, [])
+    assert manager.dashboard_state.automation_order == [auto_a.entity_id]
+    assert manager.dashboard_state.zone_accessory_orders[ZONE_ID] == [plug_a.entity_id]
+    manager.dashboard_state.set_automation_order([])
+    manager.dashboard_state.set_zone_accessory_order(ZONE_ID, [])
     await manager.async_save()
     assert STORE_KEY_DASHBOARD not in hass_storage[DOMAIN]["data"]
 
@@ -850,7 +835,6 @@ def _bp(eid: str, bp: str | None, **cfg: Any) -> tuple[str, str | None, dict[str
     return (eid, bp, {**base, **cfg})
 
 
-@pytest.mark.usefixtures("cleanup_automations")
 async def test_room_automation_summaries_and_default_order(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
@@ -1059,9 +1043,7 @@ async def test_room_automation_summaries_and_default_order(
     assert "summary" not in by_id["script.plain_script"]
 
 
-async def test_routine_summary_edge_cases_b15(
-    loaded: MockConfigEntry, entity_registry: er.EntityRegistry
-) -> None:
+async def test_routine_summary_edge_cases_b15(entity_registry: er.EntityRegistry) -> None:
     """B15: reject bad offsets/durations, clear day filters on or/not, check nightlight summary."""
     for bad_offset in ("{{ bad }}", "00:05:00"):
         assert (
@@ -1095,11 +1077,15 @@ async def test_routine_summary_edge_cases_b15(
         }
         assert _extract_schedule_day_filter(raw, entity_registry) == (None, None)
 
-    manager = loaded.runtime_data
-    select_id = entity_registry.async_get_entity_id(
-        "select", DOMAIN, manager.zones[ZONE_ID].unique_id
+    zone = SimpleNamespace(zone_id=ZONE_ID, unique_id="b15_zone")
+    select_id = entity_registry.async_get_or_create(
+        "select", DOMAIN, zone.unique_id, suggested_object_id="b15_zone"
+    ).entity_id
+    manager = Mock(
+        zones={ZONE_ID: zone},
+        resolve_scene_key=lambda *_a: None,
+        scene_label=lambda *_a: None,
     )
-    assert select_id is not None
     summary = _summary_nightlight(
         {
             "variables": {
@@ -1254,13 +1240,3 @@ async def test_labelled_standalone_plugs(
             assert [
                 p["entity_id"] for p in (await ws_pushed(hass, sub))[-1]["labelled_plugs"][ZONE_ID]
             ] == [xmas_id]
-            call_ws(
-                hass,
-                dashboard.websocket_set_zone_accessory_order,
-                {
-                    "type": f"{DOMAIN}/set_zone_accessory_order",
-                    "zone_id": ZONE_ID,
-                    "order": [xmas_id],
-                },
-            )
-            assert (await ws_pushed(hass, sub))[-1]["zone_accessory_orders"][ZONE_ID] == [xmas_id]

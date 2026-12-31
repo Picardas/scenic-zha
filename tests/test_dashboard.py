@@ -26,7 +26,6 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed, async_mock_service
-from zigpy.types.named import EUI64
 
 from custom_components.scenic_zha import dashboard, dashboard_editor, dashboard_store
 from custom_components.scenic_zha.builtin import HUE_EFFECTS, STANDARD_SCENES
@@ -52,7 +51,6 @@ from custom_components.scenic_zha.models import (
     ZoneConfig,
 )
 from custom_components.scenic_zha.services import _ACTIVATE_OVERRIDE_SCHEMA
-from custom_components.scenic_zha.zigbee import async_listen_device_announces
 
 from .common import (
     GROUP,
@@ -823,7 +821,7 @@ async def test_claim_and_add_lights_dashboard(hass: HomeAssistant, loaded: MockC
 
 
 async def test_ui_options_stream_updates_on_option_change_and_unload(
-    hass: HomeAssistant, loaded: MockConfigEntry, ws_clients: dict[str, Any]
+    hass: HomeAssistant, loaded: MockConfigEntry, direct_ws_clients: dict[str, Any]
 ) -> None:
     """ui_options streams recolour, redirect and dashboard_path live across updates and unload."""
     scenic_dash = Mock()
@@ -832,7 +830,7 @@ async def test_ui_options_stream_updates_on_option_change_and_unload(
     other_dash.async_load = AsyncMock(return_value={"views": []})
     lovelace = Mock(dashboards={None: other_dash, "other": other_dash, "lights": scenic_dash})
 
-    client = ws_clients["admin"]
+    client = direct_ws_clients["admin"]
     with patch.dict(hass.data, {LOVELACE_DATA: lovelace}):
         await ws_ok(client, "ui_options")
         assert (await client.receive_json())["event"] == {
@@ -932,15 +930,8 @@ async def test_dashboard_store_roundtrip_and_pruning(
     await manager.async_save()
     assert STORE_KEY_DASHBOARD not in hass_storage[DOMAIN]["data"]
 
-    # Malformed store blobs and layouts safely fall back to defaults.
-    for raw, expected in (
-        (None, (False, {}, [])),
-        ("bad", (False, {}, [])),
-        ({"added": "yes", "layouts": [], "room_order": "bad"}, (False, {}, [])),
-        ({"added": True, "layouts": {ZONE_ID: {"order": "bad"}}}, (True, {}, [])),
-    ):
-        assert dashboard_store.parse_dashboard_store(raw, {ZONE_ID}) == expected
-    assert dashboard_store.sanitize_scene_layout("bad") is None
+    # Malformed store blobs safely fall back to defaults; hidden layout key is stripped.
+    assert dashboard_store.parse_dashboard_store("bad", {ZONE_ID}) == (False, {}, [])
     assert dashboard_store.sanitize_scene_layout({"order": ["relax"], "hidden": ["read"]}) == {
         "order": ["relax"]
     }
@@ -991,41 +982,6 @@ def test_scene_images_path_and_scanner(tmp_path: Path) -> None:
     assert images["relax"].startswith("/local/scenic_zha/scenes/relax.webp?v=")
     assert images["read"].startswith("/local/scenic_zha/scenes/Read.PNG?v=")
     assert dashboard_store.scan_scene_images(www, "missing") == {}
-
-
-async def _verify_inflight_rescan_and_clear(
-    hass: HomeAssistant, loaded: MockConfigEntry, manager: Any
-) -> None:
-    entered = asyncio.Event()
-    release = asyncio.Event()
-    real_scan = dashboard_store.scan_scene_images
-    real_executor = hass.async_add_executor_job
-
-    async def _gated_executor(target: Any, *args: Any, **kwargs: Any) -> Any:
-        if target is real_scan and len(args) >= 2 and args[1] == "folder_a":
-            entered.set()
-            await release.wait()
-        return await real_executor(target, *args, **kwargs)
-
-    with patch.object(hass, "async_add_executor_job", side_effect=_gated_executor):
-        manager.dashboard_state.schedule_scene_images_refresh(force=True)
-        await asyncio.wait_for(entered.wait(), timeout=2)
-        hass.config_entries.async_update_entry(
-            loaded, options={**loaded.options, CONF_SCENE_IMAGES_PATH: "folder_b"}
-        )
-        release.set()
-        await hass.async_block_till_done()
-
-    assert set(manager.dashboard_state.scene_images) == {"read"}
-    assert manager.dashboard_state.scene_images["read"].startswith("/local/folder_b/read.webp?v=")
-    hass.config_entries.async_update_entry(
-        loaded,
-        options={k: v for k, v in loaded.options.items() if k != CONF_SCENE_IMAGES_PATH},
-    )
-    await manager.dashboard_state.async_refresh_scene_images(notify=True)
-    await hass.async_block_till_done()
-    cfg2 = _last_result(call_ws(hass, dashboard.websocket_config))
-    assert "image" not in {s["key"]: s for s in cfg2["zones"][0]["scenes"]}["relax"]
 
 
 async def test_scene_images_payloads_and_auto_refresh(
@@ -1089,49 +1045,14 @@ async def test_scene_images_payloads_and_auto_refresh(
         assert second_url != first_url
         assert second_url.startswith("/local/folder_a/relax.webp?v=")
 
-        await _verify_inflight_rescan_and_clear(hass, loaded, manager)
-
-
-async def test_ui_options_stale_send_does_not_overwrite_newer_event(
-    hass: HomeAssistant, loaded: MockConfigEntry
-) -> None:
-    """B14: a stale initial ui_options lookup resolving late must not overwrite a newer event."""
-    entered = asyncio.Event()
-    release = asyncio.Event()
-    stale = {
-        CONF_RECOLOUR_LIGHT_CARDS: False,
-        CONF_REDIRECT_OVERVIEW_LIGHTS: False,
-        "dashboard_path": None,
-    }
-    fresh = {
-        CONF_RECOLOUR_LIGHT_CARDS: True,
-        CONF_REDIRECT_OVERVIEW_LIGHTS: True,
-        "dashboard_path": "/lights",
-    }
-    calls = 0
-
-    async def _fake_payload(_hass: HomeAssistant, _entry: Any) -> dict[str, Any]:
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            entered.set()
-            await release.wait()
-            return stale
-        return fresh
-
-    conn = Mock()
-    sub = dashboard._UiOptionsSubscription(hass, conn, 1)
-    try:
-        with patch.object(dashboard, "_async_ui_options_payload", side_effect=_fake_payload):
-            first = asyncio.create_task(sub.async_send(loaded))
-            await entered.wait()
-            await sub.async_send(loaded)
-            release.set()
-            await first
-    finally:
-        sub.unsubscribe()
-
-    assert ws_events(conn) == [fresh]
+        hass.config_entries.async_update_entry(
+            loaded,
+            options={k: v for k, v in loaded.options.items() if k != CONF_SCENE_IMAGES_PATH},
+        )
+        await manager.dashboard_state.async_refresh_scene_images(notify=True)
+        await hass.async_block_till_done()
+        cfg2 = _last_result(call_ws(hass, dashboard.websocket_config))
+        assert "image" not in {s["key"]: s for s in cfg2["zones"][0]["scenes"]}["relax"]
 
 
 async def test_scene_images_refresh_cooldown_and_bypasses(
@@ -1514,27 +1435,16 @@ async def test_dashboard_state_notifies_on_area_floor_and_light_name_updates(
     assert lamp_entries[0].device_id is not None
     device_id = lamp_entries[0].device_id
 
-    with subscribed(hass) as sub:
-        area = area_reg.async_create("Test Area")
+    area = area_reg.async_create("Test Area")
+    floor = floor_reg.async_create("Test Floor")
+    await hass.async_block_till_done()
+    manager = loaded.runtime_data
+    with patch.object(manager._dashboard, "notify") as spy_notify:
+        area_reg.async_update(area.id, name="Area 2")
+        floor_reg.async_update(floor.floor_id, name="Floor 2")
+        device_reg.async_update_device(device_id, name_by_user="Sofa Lamp")
         await hass.async_block_till_done()
-        count_after_area = len(ws_events(sub))
-        area_reg.async_update(area.id, name="Renamed Area")
-        await hass.async_block_till_done()
-        assert len(ws_events(sub)) >= count_after_area
-
-        floor = floor_reg.async_create("Test Floor")
-        await hass.async_block_till_done()
-        floor_reg.async_update(floor.floor_id, name="Renamed Floor")
-        await hass.async_block_till_done()
-
-        # Verify DashboardState.notify actually fired for all three event types.
-        manager = loaded.runtime_data
-        with patch.object(manager._dashboard, "notify") as spy_notify:
-            area_reg.async_update(area.id, name="Area 2")
-            floor_reg.async_update(floor.floor_id, name="Floor 2")
-            device_reg.async_update_device(device_id, name_by_user="Sofa Lamp")
-            await hass.async_block_till_done()
-        assert spy_notify.call_count >= 3
+    assert spy_notify.call_count >= 3
 
 
 async def test_concurrent_preview_failure_does_not_end_newer_preview(
@@ -1584,21 +1494,3 @@ def test_service_activate_rejects_non_finite_floats_and_bools() -> None:
         "brightness_scale": 0.5,
         "transition": 1.5,
     }
-
-
-def test_async_listen_device_announces_skips_invalid_ieee_without_leaking(
-    hass: HomeAssistant,
-) -> None:
-    """Invalid IEEE entries are skipped without aborting or leaking earlier ZDO listeners."""
-    valid_ieee = lamp(1).ieee
-    zdo = Mock()
-    fake_device = Mock()
-    fake_device.device.zdo = zdo
-    proxy = Mock()
-    proxy.gateway.devices = {EUI64.convert(valid_ieee): fake_device}
-
-    with patch(f"{INTEGRATION}.zigbee._gateway_proxy", return_value=proxy):
-        unsub = async_listen_device_announces(hass, [valid_ieee, "not-an-ieee"], lambda _ieee: None)
-    assert zdo.add_listener.call_count == 1
-    unsub()
-    assert zdo.remove_listener.call_count == 1

@@ -15,13 +15,18 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser, async_mock_service
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from custom_components.scenic_zha import engine as engine_module, tracker as tracker_module
+from custom_components.scenic_zha import (
+    dashboard,
+    engine as engine_module,
+    tracker as tracker_module,
+)
 from custom_components.scenic_zha.const import CONF_ZONES, DOMAIN
 from custom_components.scenic_zha.models import Lamp, LampKind, ZoneConfig
 
 from .common import (
     GROUP,
     INTEGRATION,
+    DirectWSClient,
     FakeTransport,
     fake_astral,
     lamp,
@@ -29,6 +34,8 @@ from .common import (
     set_palettes,
     ws_token,
 )
+
+_CACHED_FRONTEND_BYTES = dashboard._read_frontend_bytes()
 
 
 @pytest.fixture
@@ -42,6 +49,7 @@ def no_settle(monkeypatch: pytest.MonkeyPatch) -> None:
     """Do not sleep during Store Scene settle delays or fade poll lamp spacing."""
     monkeypatch.setattr(engine_module, "SETTLE_TIME", 0)
     monkeypatch.setattr(tracker_module, "FADE_POLL_LAMP_GAP", 0)
+    monkeypatch.setattr(dashboard, "_read_frontend_bytes", lambda: _CACHED_FRONTEND_BYTES)
 
 
 @pytest.fixture
@@ -85,6 +93,27 @@ async def ws_clients(
     return {
         role: await hass_ws_client(hass, await ws_token(hass, user)) for role, user in users.items()
     }
+
+
+@pytest.fixture
+async def direct_ws_clients(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    hass_admin_user: MockUser,
+    hass_read_only_user: MockUser,
+) -> AsyncIterator[dict[str, DirectWSClient]]:
+    """Return in-process websocket clients (no HTTP server/TCP) for admin, user, and reader."""
+    ordinary = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
+    clients = {
+        "admin": DirectWSClient(hass, hass_admin_user),
+        "user": DirectWSClient(hass, ordinary),
+        "reader": DirectWSClient(hass, hass_read_only_user),
+    }
+    try:
+        yield clients
+    finally:
+        for client in clients.values():
+            await client.close()
 
 
 @pytest.fixture

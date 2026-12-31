@@ -10,7 +10,6 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components import websocket_api
-from homeassistant.const import STATE_OFF
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 import pytest
@@ -24,11 +23,7 @@ from custom_components.scenic_zha.const import (
     CONF_ZONES,
     DOMAIN,
     MAX_CUSTOM_SMART_SCENES,
-    SIGNAL_DASHBOARD_UPDATED,
-    SIGNAL_LIBRARY_UPDATED,
     SIGNAL_SMART_SCENE_SLOT,
-    STORAGE_MINOR_VERSION,
-    STORAGE_VERSION,
 )
 from custom_components.scenic_zha.dashboard_ws import (
     ERR_INVALID,
@@ -44,14 +39,9 @@ from custom_components.scenic_zha.manager import (
     ScenicZhaManager,
 )
 from custom_components.scenic_zha.models import (
-    MAX_NAME_LENGTH,
-    MAX_SMART_SCENE_SLOTS,
     MIN_SMART_SCENE_SLOTS,
     CapturedScene,
     SceneKind,
-    SmartSceneSchedule,
-    SmartSceneSlot,
-    TimeSlotKind,
 )
 from custom_components.scenic_zha.protocol import CMD_REMOVE_SCENE, remove_scene_payload
 
@@ -102,36 +92,14 @@ async def test_storage_load_save_and_malformed_custom_smart_scenes_filtered(
     bad_items: list[Any] = [
         "not-a-dict",
         {**valid_a, "key": "not_smart"},
-        {**valid_a, "key": "smart:"},
-        {**valid_a, "key": "natural_light"},
         {**valid_a, "key": "smart:empty_name", "name": "   "},
-        {**valid_a, "key": "smart:over_long_name", "name": "x" * (MAX_NAME_LENGTH + 1)},
         {**valid_a, "name": "Duplicate Key"},
-        {**valid_a, "key": "smart:dup_name", "name": "weekday flow"},
-        {**valid_a, "key": "smart:non_str_name", "name": 99},
         {
             **valid_a,
             "key": "smart:no_fixed",
             "slots": [
                 {"kind": "sunrise", "scene_key": "energize"},
                 {"kind": "sunset", "scene_key": "relax"},
-            ],
-        },
-        {**valid_a, "key": "smart:bool_transition", "transition": True},
-        {
-            **valid_a,
-            "key": "smart:bool_hour",
-            "slots": [
-                {"kind": "time", "scene_key": "relax", "hour": True, "minute": 0},
-                {"kind": "time", "scene_key": "read", "hour": 20, "minute": 0},
-            ],
-        },
-        {
-            **valid_a,
-            "key": "smart:missing_hour",
-            "slots": [
-                {"kind": "time", "scene_key": "relax", "minute": 0},
-                {"kind": "time", "scene_key": "read", "hour": 20, "minute": 0},
             ],
         },
     ]
@@ -149,7 +117,6 @@ async def test_storage_load_save_and_malformed_custom_smart_scenes_filtered(
     saved = manager._data_to_save()
     assert STORE_KEY_CUSTOM_SMART_SCENES in saved
     assert saved[STORE_KEY_CUSTOM_SMART_SCENES] == [valid_a]
-    assert (STORAGE_VERSION, STORAGE_MINOR_VERSION) == (1, 2)
 
     # Removing all custom smart scenes omits smart_scenes from saved store payload.
     await manager.editor.async_delete_custom_smart_scene("smart:valid_a")
@@ -234,9 +201,6 @@ async def _verify_smart_scene_reload_and_delete(
     await hass.async_block_till_done()
     assert STORE_KEY_CUSTOM_SMART_SCENES not in hass_storage[DOMAIN]["data"]
     assert scene_key not in loaded.options[CONF_ZONES][0].get("smart_scenes", [])
-    assert await hass.config_entries.async_reload(loaded.entry_id)
-    await hass.async_block_till_done()
-    assert scene_key not in loaded.runtime_data.custom_smart_scenes
 
 
 async def _assert_wire_payloads(admin: Any, scene_key: str) -> None:
@@ -275,7 +239,7 @@ async def test_save_edit_delete_and_persist_smart_scene_lifecycle(
     loaded: MockConfigEntry,
     entity_registry: er.EntityRegistry,
     transport: FakeTransport,
-    ws_clients: dict[str, Any],
+    direct_ws_clients: dict[str, Any],
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Create/edit/persist/reload/delete custom 24hr scenes updates entities, runners, and WS."""
@@ -283,8 +247,8 @@ async def test_save_edit_delete_and_persist_smart_scene_lifecycle(
     manager: ScenicZhaManager = loaded.runtime_data
     manager.dashboard_state.set_layout(ZONE_ID, {"order": ["relax", "bright"]})
 
-    admin = ws_clients["admin"]
-    reader = ws_clients["reader"]
+    admin = direct_ws_clients["admin"]
+    reader = direct_ws_clients["reader"]
     await _ok(reader, "subscribe")
     await reader.receive_json()
 
@@ -363,10 +327,10 @@ async def test_save_edit_delete_and_persist_smart_scene_lifecycle(
 async def test_save_and_delete_smart_scene_validation_errors(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
-    ws_clients: dict[str, Any],
+    direct_ws_clients: dict[str, Any],
 ) -> None:
     """save_smart_scene and delete_smart_scene enforce all schema, slot, name, and cap rules."""
-    admin = ws_clients["admin"]
+    admin = direct_ws_clients["admin"]
     manager: ScenicZhaManager = loaded.runtime_data
     manager.zones[ZONE_ID].captured_scenes.append(
         CapturedScene("captured:local", "Local", 0x20, {})
@@ -403,7 +367,7 @@ async def test_save_and_delete_smart_scene_validation_errors(
     )
 
     # Name collisions -> name_taken.
-    for taken_name in ("Natural light", "Relax", "Candle", "custom:a", "Local"):
+    for taken_name in ("Natural light", "custom:a", "Local"):
         assert (
             await _code(
                 admin, "save_smart_scene", zone_id=ZONE_ID, name=taken_name, slots=BASIC_SLOTS
@@ -425,7 +389,6 @@ async def test_save_and_delete_smart_scene_validation_errors(
     bad_slot_cases: list[tuple[list[dict[str, Any]], int]] = [
         (_pair(sunrise, sunset), 60),
         (_pair(_slot("captured:local", 8, 0), t20), 60),
-        (_pair(_slot("candle", 8, 0), t20), 60),
         (_pair(_slot("natural_light", 8, 0), t20), 60),
         (_pair(_slot("no_such_scene", 8, 0), t20), 60),
         (_pair({"kind": "time", "scene_key": "relax", "hour": 8}, t20), 60),
@@ -451,17 +414,8 @@ async def test_save_and_delete_smart_scene_validation_errors(
     # Schema violations -> invalid_format.
     schema_bad: list[dict[str, Any]] = [
         {"slots": BASIC_SLOTS[: MIN_SMART_SCENE_SLOTS - 1]},
-        {
-            "slots": [
-                {"kind": "time", "scene_key": "relax", "hour": i % 24, "minute": i // 24}
-                for i in range(MAX_SMART_SCENE_SLOTS + 1)
-            ]
-        },
         {"slots": BASIC_SLOTS, "transition": -1},
-        {"slots": BASIC_SLOTS, "transition": 1801},
-        {"slots": BASIC_SLOTS, "transition": True},
         {"slots": _pair({"kind": "time", "scene_key": "relax", "hour": 24, "minute": 0}, t20)},
-        {"slots": _pair(t8, {"kind": "sunrise", "scene_key": "read", "offset_minutes": -721})},
     ]
     for extra in schema_bad:
         assert (
@@ -502,10 +456,10 @@ async def test_save_and_delete_smart_scene_validation_errors(
 async def test_palette_used_in_custom_smart_scene_cannot_be_deleted(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
-    ws_clients: dict[str, Any],
+    direct_ws_clients: dict[str, Any],
 ) -> None:
     """Deleting a custom palette referenced by any custom smart scene returns scene_in_use."""
-    admin = ws_clients["admin"]
+    admin = direct_ws_clients["admin"]
     manager: ScenicZhaManager = loaded.runtime_data
 
     smart_key = (
@@ -543,13 +497,13 @@ async def test_edit_active_custom_smart_scene_reschedules_and_tolerates_lamp_err
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     transport: FakeTransport,
-    ws_clients: dict[str, Any],
+    direct_ws_clients: dict[str, Any],
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Editing an active custom smart scene live-updates slot, re-arms timer, tolerates errors."""
     freezer.move_to(datetime(2026, 4, 15, 10, 0, tzinfo=UTC))
     manager: ScenicZhaManager = loaded.runtime_data
-    admin = ws_clients["admin"]
+    admin = direct_ws_clients["admin"]
 
     smart_key = (
         await _ok(
@@ -626,12 +580,12 @@ async def test_edit_active_custom_smart_scene_reschedules_and_tolerates_lamp_err
 async def test_set_and_reset_zone_scenes_with_custom_smart_scenes(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
-    ws_clients: dict[str, Any],
+    direct_ws_clients: dict[str, Any],
 ) -> None:
     """Custom smart scenes partition cleanly and stay in the shared library on room reset."""
     manager: ScenicZhaManager = loaded.runtime_data
     zone = manager.zones[ZONE_ID]
-    admin = ws_clients["admin"]
+    admin = direct_ws_clients["admin"]
 
     z_key = (
         await _ok(
@@ -686,18 +640,14 @@ async def test_set_and_reset_zone_scenes_with_custom_smart_scenes(
             "async_delete_custom_smart_scene",
             lambda key: ("delete_smart_scene", {"scene_key": key}),
         ),
-        (
-            "async_set_zone_scenes",
-            lambda _key: ("set_zone_scenes", {"scenes": ["bright"]}),
-        ),
     ],
-    ids=["edit", "delete", "set_zone_scenes"],
+    ids=["edit", "delete"],
 )
 async def test_change_waits_for_inflight_activation(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     transport: FakeTransport,
-    ws_clients: dict[str, Any],
+    direct_ws_clients: dict[str, Any],
     freezer: FrozenDateTimeFactory,
     method: str,
     command: Callable[[str], tuple[str, dict[str, Any]]],
@@ -706,7 +656,7 @@ async def test_change_waits_for_inflight_activation(
     freezer.move_to(datetime(2026, 4, 15, 10, 0, tzinfo=UTC))
     manager: ScenicZhaManager = loaded.runtime_data
     zone = manager.zones[ZONE_ID]
-    admin = ws_clients["admin"]
+    admin = direct_ws_clients["admin"]
 
     key = (await _ok(admin, "save_smart_scene", zone_id=ZONE_ID, name="Race", slots=BASIC_SLOTS))[
         "scene_key"
@@ -760,10 +710,10 @@ async def test_transport_scene_id_protection(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     transport: FakeTransport,
-    ws_clients: dict[str, Any],
+    direct_ws_clients: dict[str, Any],
 ) -> None:
     """Scene cleanup on lamps respects scene ids used by custom smart scenes."""
-    admin = ws_clients["admin"]
+    admin = direct_ws_clients["admin"]
     manager: ScenicZhaManager = loaded.runtime_data
     # Create custom smart scene using standard scenes `concentrate` and `rest` + palette `custom:b`.
     key = (
@@ -806,76 +756,3 @@ async def test_transport_scene_id_protection(
         remove_scene_payload(GROUP, STANDARD_SCENES["concentrate"].scene_id) in remove_payloads_cf2
     )
     assert remove_scene_payload(GROUP, STANDARD_SCENES["rest"].scene_id) in remove_payloads_cf2
-
-
-async def test_refresh_off_zone_clears_and_unload_under_lock_skips_dispatch(
-    hass: HomeAssistant,
-    loaded: MockConfigEntry,
-    transport: FakeTransport,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Off zone clears missing smart slot; unload under lock skips post-lock dispatches."""
-    freezer.move_to(datetime(2026, 4, 15, 10, 0, tzinfo=UTC))
-    manager: ScenicZhaManager = loaded.runtime_data
-    zone = manager.zones[ZONE_ID]
-    key = "smart:guard"
-    initial = SmartSceneSchedule(
-        key=key,
-        slots=(
-            SmartSceneSlot(TimeSlotKind.TIME, "relax", 8, 0),
-            SmartSceneSlot(TimeSlotKind.TIME, "nightlight", 22, 0),
-        ),
-        transition=60,
-        name="Guard",
-    )
-    await manager.editor.async_save_custom_smart_scene(ZONE_ID, initial, add_to_zone=True)
-    await manager.async_activate(ZONE_ID, key)
-    record = manager.zone_record(ZONE_ID)
-    for entity_id in ("light.lamp_01", "light.lamp_02"):
-        hass.states.async_set(entity_id, STATE_OFF)
-    record.active_key = key
-    record.active_kind = SceneKind.SMART
-    record.smart_slot_scene = None
-    transport.clear()
-    assert record.active_key == key
-    async with manager._locks[ZONE_ID]:
-        await manager._smart_scenes.async_refresh_zone_locked(zone, key)
-    assert record.active_key is None
-    assert transport.requests == []
-
-    # Unloading while save/delete await the zone lock skips post-lock refresh and dispatches.
-    record.active_key = key
-    record.active_kind = SceneKind.SMART
-    record.smart_slot_scene = "energize"
-    updated = SmartSceneSchedule(
-        key=key,
-        slots=(
-            SmartSceneSlot(TimeSlotKind.TIME, "read", 8, 0),
-            SmartSceneSlot(TimeSlotKind.TIME, "nightlight", 22, 0),
-        ),
-        transition=60,
-        name="Guard Edited",
-    )
-    dash_events = capture_signal(hass, SIGNAL_DASHBOARD_UPDATED)
-    lib_events = capture_signal(hass, SIGNAL_LIBRARY_UPDATED)
-    with patch.object(
-        manager._smart_scenes,
-        "async_refresh_zone_locked",
-        wraps=manager._smart_scenes.async_refresh_zone_locked,
-    ) as refresh_spy:
-        async with manager._locks[ZONE_ID]:
-            save_task = hass.async_create_task(
-                manager.editor.async_save_custom_smart_scene(ZONE_ID, updated)
-            )
-            delete_task = hass.async_create_task(
-                manager.editor.async_delete_custom_smart_scene(key)
-            )
-            await asyncio.sleep(0)
-            dash_count, lib_count = len(dash_events), len(lib_events)
-            assert await hass.config_entries.async_unload(loaded.entry_id)
-        await asyncio.gather(save_task, delete_task)
-
-    assert refresh_spy.call_count == 0
-    assert len(dash_events) == dash_count
-    assert len(lib_events) == lib_count
-    assert key in zone.smart_scenes

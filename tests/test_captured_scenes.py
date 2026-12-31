@@ -105,28 +105,26 @@ async def test_capture_stores_the_lamp_states_and_offers_the_scene(
     ]
 
 
-@pytest.mark.parametrize(
-    ("attributes", "stored"),
-    [
-        # a lamp that just rejoined reports no brightness or colour yet
-        (
-            {"brightness": None, "color_mode": "color_temp", "color_temp_kelvin": None},
-            {"on": True, "level": 254},
-        ),
-        ({"brightness": 0, "color_mode": "xy", "xy_color": None}, {"on": True, "level": 1}),
-    ],
-)
 async def test_capture_of_a_lamp_without_brightness_or_colour(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
-    attributes: dict[str, Any],
-    stored: dict[str, Any],
 ) -> None:
-    hass.states.async_set(HUE_COLOR.entity_id, "on", attributes)
+    # lamps that just rejoined may report no brightness/colour yet or brightness 0
+    hass.states.async_set(
+        HUE_COLOR.entity_id,
+        "on",
+        {"brightness": None, "color_mode": "color_temp", "color_temp_kelvin": None},
+    )
+    hass.states.async_set(
+        HUE_AMBIANCE.entity_id,
+        "on",
+        {"brightness": 0, "color_mode": "xy", "xy_color": None},
+    )
     await _capture(hass, loaded, "Evening")
 
     (scene,) = loaded.options[CONF_ZONES][0]["captured_scenes"]
-    assert scene["lamps"][HUE_COLOR.ieee] == stored
+    assert scene["lamps"][HUE_COLOR.ieee] == {"on": True, "level": 254}
+    assert scene["lamps"][HUE_AMBIANCE.ieee] == {"on": True, "level": 1}
 
 
 async def test_first_activation_stores_the_scene_then_recalls_it(
@@ -286,15 +284,12 @@ async def test_delete_removes_the_scene_from_the_lamps(
     assert HUE_WHITE.ieee not in {ieee for ieee, _, _ in transport.requests}
     assert HUE_WHITE.ieee not in {ieee for ieee, _, _, _ in transport.commands}
 
-
-async def test_saved_scenes_get_the_lowest_free_id(
-    hass: HomeAssistant, loaded: MockConfigEntry
-) -> None:
+    # Additional captures reuse the lowest free scene id (after deleting the middle one).
+    await _edit(hass, loaded, "Morning", delete=True)
     for name in ("One", "Two", "Three"):
         await _capture(hass, loaded, name)
     await _edit(hass, loaded, "Two", delete=True)
     await _capture(hass, loaded, "Four")
-
     scenes = loaded.options[CONF_ZONES][0]["captured_scenes"]
     assert [(scene["name"], scene["scene_id"]) for scene in scenes] == [
         ("One", 0x20),
