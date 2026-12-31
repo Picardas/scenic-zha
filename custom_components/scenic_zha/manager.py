@@ -45,8 +45,6 @@ from .const import (
     SIGNAL_SMART_SCENE_SLOT,
     SIGNAL_ZONE_ACTIVATED,
     SIGNAL_ZONE_CLEARED,
-    STORAGE_MINOR_VERSION,
-    STORAGE_VERSION,
 )
 from .dashboard_state import DashboardState
 from .dashboard_store import normalize_scene_images_path
@@ -119,6 +117,18 @@ from .smart_scenes import (
     CATCHUP_TRANSITION_SECONDS,
     SmartSceneRunner,
 )
+from .storage import (
+    SAVE_DELAY as SAVE_DELAY,  # noqa: PLC0414
+    STORE_KEY_BUILTIN_OVERRIDES as STORE_KEY_BUILTIN_OVERRIDES,  # noqa: PLC0414
+    STORE_KEY_CUSTOM_EFFECTS as STORE_KEY_CUSTOM_EFFECTS,  # noqa: PLC0414
+    STORE_KEY_CUSTOM_SMART_SCENES as STORE_KEY_CUSTOM_SMART_SCENES,  # noqa: PLC0414
+    STORE_KEY_DASHBOARD as STORE_KEY_DASHBOARD,  # noqa: PLC0414
+    STORE_KEY_EFFECT_BASES as STORE_KEY_EFFECT_BASES,  # noqa: PLC0414
+    STORE_KEY_EFFECT_LAMPS as STORE_KEY_EFFECT_LAMPS,  # noqa: PLC0414
+    STORE_KEY_LAMP_SCENES as STORE_KEY_LAMP_SCENES,  # noqa: PLC0414
+    STORE_KEY_ZONES as STORE_KEY_ZONES,  # noqa: PLC0414
+    ScenicStore,
+)
 from .tracker import (
     FADE_POLL_MIN_TRANSITION,
     FadePoller,
@@ -145,7 +155,6 @@ type _ZoneSignature = tuple[
     tuple[str, ...],
 ]
 
-SAVE_DELAY: Final = 5
 # longest wait for the starts in flight when the entry unloads, in seconds
 SHUTDOWN_DRAIN: Final = 10
 # ids of the standard and saved scenes, stored under the zone's group
@@ -153,17 +162,6 @@ ZONE_SCENE_IDS: Final[list[int]] = [
     *(scene.scene_id for scene in STANDARD_SCENES.values()),
     *CAPTURED_SCENE_IDS,
 ]
-# optional additive store keys (absent keys load as empty defaults): zone records, active
-# 0xFC03 effect lamp/base maps, dashboard state, custom smart scenes/effects, lamp Own Scenes,
-# and global built-in overrides
-STORE_KEY_ZONES: Final = "zones"
-STORE_KEY_EFFECT_LAMPS: Final = "effect_lamps"
-STORE_KEY_EFFECT_BASES: Final = "effect_bases"
-STORE_KEY_DASHBOARD: Final = "dashboard"
-STORE_KEY_CUSTOM_SMART_SCENES: Final = "smart_scenes"
-STORE_KEY_CUSTOM_EFFECTS: Final = "custom_effects"
-STORE_KEY_LAMP_SCENES: Final = "lamp_scenes"
-STORE_KEY_BUILTIN_OVERRIDES: Final = "builtin_overrides"
 # empty zone used to evaluate built-in smart scene schedules without zone overrides
 _DEFAULT_ZONE: Final = ZoneConfig(group_id=None, entity_id="")
 # canonical English fallbacks for routine/dimmer display names when HA runs in another locale
@@ -267,15 +265,17 @@ class ScenicZhaManager:
         self._dropped_zones: list[ZoneConfig] = []
         added_zone_ids = self._sync_rooms(async_find_rooms(hass, self.zones.keys()))
         self._names = names
-        self._store = store
+        self._storage = ScenicStore(
+            store,
+            # records of deleted zones are dropped; malformed entries load as defaults
+            parse_zone_records(data.get(STORE_KEY_ZONES), set(self.zones)),
+            is_closed=lambda: self._closed,
+        )
+        self._zone_records: dict[str, ZoneStateRecord] = self._storage.zone_records
         self._cache = SceneCache(data, self.schedule_save)
         self._transport = ZhaSceneTransport(hass)
         self._engine = SceneEngine(self._transport, self._cache)
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
-        # records of deleted zones are dropped; malformed entries load as defaults
-        self._zone_records: dict[str, ZoneStateRecord] = parse_zone_records(
-            data.get(STORE_KEY_ZONES), set(self.zones)
-        )
         raw_effect_lamps = data.get(STORE_KEY_EFFECT_LAMPS)
         effect_lamps_data = raw_effect_lamps if isinstance(raw_effect_lamps, dict) else {}
         # keep lamps even from deleted zones so a surviving overlapping zone still stops them
@@ -339,9 +339,25 @@ class ScenicZhaManager:
             get_scene_images_path=self._scene_images_path,
             get_automations_label=lambda: self.automations_label,
         )
+        self._storage.attach(
+            palettes=self.palettes,
+            custom_smart_scenes=self.custom_smart_scenes,
+            effects=self.effects,
+            cache=self._cache,
+            active_effect_lamps=self._active_effect_lamps,
+            active_effect_bases=self._active_effect_bases,
+            lamp_scenes=self._lamp_scenes,
+            dashboard=self._dashboard,
+            global_overrides=self._global_overrides,
+        )
         self._seed_default_layouts(added_zone_ids)
         self._previews = PreviewRunner(self)
         self._membership_signature = self._zone_membership_signature()
+
+    @property
+    def storage(self) -> ScenicStore:
+        """Return the persistent storage and zone record owner."""
+        return self._storage
 
     @property
     def closed(self) -> bool:
@@ -425,9 +441,7 @@ class ScenicZhaManager:
     @classmethod
     async def async_load(cls, hass: HomeAssistant, entry: ConfigEntry) -> ScenicZhaManager:
         """Create the manager with the palette library, the scene cache and the zone records."""
-        store = Store[dict[str, Any]](
-            hass, STORAGE_VERSION, DOMAIN, minor_version=STORAGE_MINOR_VERSION
-        )
+        store = ScenicStore.create_store(hass)
         manager = cls(
             hass,
             entry,
@@ -1022,14 +1036,12 @@ class ScenicZhaManager:
 
         Callers must not mutate the returned record.
         """
-        if (record := self._zone_records.get(zone_id)) is not None:
-            return record
-        return ZoneStateRecord()
+        return self._storage.record(zone_id)
 
     @callback
     def _ensure_record(self, zone_id: str) -> ZoneStateRecord:
         """Return the live record of a zone, creating one if missing."""
-        return self._zone_records.setdefault(zone_id, ZoneStateRecord())
+        return self._storage.ensure_record(zone_id)
 
     @callback
     def resolve_scene_kind(self, zone: ZoneConfig | None, key: str) -> SceneKind | None:
@@ -1661,7 +1673,7 @@ class ScenicZhaManager:
 
     async def async_save(self) -> None:
         """Save the custom library, scene cache, zone records, overrides and dashboard state now."""
-        await self._store.async_save(self._data_to_save())
+        await self._storage.async_save()
 
     @callback
     def library_updated(self) -> None:
@@ -1674,54 +1686,12 @@ class ScenicZhaManager:
     @callback
     def schedule_save(self) -> None:
         """Save the manager state soon, unless closed."""
-        if not self._closed:
-            self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
+        self._storage.schedule_save()
 
     @callback
     def _data_to_save(self) -> dict[str, Any]:
         """Return the custom library, scene cache, zone records, overrides and dashboard state."""
-        data: dict[str, Any] = {
-            "palettes": [
-                palette.to_dict()
-                for palette in self.palettes.values()
-                if palette.source is PaletteSource.CUSTOM
-            ],
-            **self._cache.as_dict(),
-        }
-        if self.custom_smart_scenes:
-            data[STORE_KEY_CUSTOM_SMART_SCENES] = [
-                schedule.to_dict() for schedule in self.custom_smart_scenes.values()
-            ]
-        if custom_effects := [
-            effect.to_dict()
-            for effect in self.effects.values()
-            if effect.source is PaletteSource.CUSTOM
-        ]:
-            data[STORE_KEY_CUSTOM_EFFECTS] = custom_effects
-        # zones that show nothing known store nothing
-        if saved_zones := {
-            zone_id: record.to_dict()
-            for zone_id, record in self._zone_records.items()
-            if not record.is_default()
-        }:
-            data[STORE_KEY_ZONES] = saved_zones
-        if self._active_effect_lamps:
-            data[STORE_KEY_EFFECT_LAMPS] = dict(self._active_effect_lamps)
-        if saved_bases := {
-            ieee: base
-            for ieee, base in self._active_effect_bases.items()
-            if ieee in self._active_effect_lamps
-        }:
-            data[STORE_KEY_EFFECT_BASES] = saved_bases
-        if self._lamp_scenes:
-            data[STORE_KEY_LAMP_SCENES] = {
-                ieee: own.to_dict() for ieee, own in self._lamp_scenes.items()
-            }
-        if (dashboard_data := self._dashboard.serialize()) is not None:
-            data[STORE_KEY_DASHBOARD] = dashboard_data
-        if not self._global_overrides.is_empty():
-            data[STORE_KEY_BUILTIN_OVERRIDES] = self._global_overrides.to_dict()
-        return data
+        return self._storage.data_to_save()
 
     async def async_activate_locked(
         self,
