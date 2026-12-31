@@ -33,7 +33,7 @@ Only administrators see the edit pencils.
 - **Manage room (room pencil):** Toggle the **SCENES** pencil to drag **Scenes**, **Accessories**, and **Automations** into a new order (press and hold on touch screens). Tap a scene's pencil to edit it or its cross to remove/delete it.
   - Built-in scenes offer an **Applies to: This room / All rooms** toggle (global edits keep canonical names for blueprints) and **Reset** / **Reset to built-in** when overridden.
   - Saved scenes include **Update to current lights**. Scenes used by a switch or routine cannot be removed, deleted, or renamed.
-- **Browse or add scenes:** **Scene gallery** (categorized carousels, search, type tabs including **Effects**, **Dynamic** sub-category pills) or **+** (**Add a scene**: **Scene gallery**, **Effects**, **New dynamic**, **New static**, **New effect**, **New 24hr**, **Save current lights**). Selecting a scene opens live preview, a 12-step speed slider, and a bulb-clamped **White** slider (`1000–20000 K`). Custom scenes can also be deleted from **Scene gallery** or **Effects**.
+- **Browse or add scenes:** **Scene gallery** (categorized carousels, search, type tabs (**All**, **24hr**, **Static**, **Dynamic**) and **Dynamic** sub-category pills) or **+** (**Add a scene**: **Scene gallery**, **Effects**, **New dynamic**, **New static**, **New effect**, **New 24hr**, **Save current lights**). Selecting a scene opens live preview, a 12-step speed slider, and a bulb-clamped **White** slider (`1000–20000 K`). Custom scenes can also be deleted from **Scene gallery** or **Effects**.
 - **Reorder rooms (overview pencil):** Toggle the **ROOMS** pencil to drag rooms into a shared order.
 
 ## Light card for any dashboard
