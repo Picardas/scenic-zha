@@ -230,7 +230,9 @@ async def test_mutual_stop_and_failed_replacement_preserves_smart_scene(
     # a failing replacement must NOT stop the smart scene or its timer
     with (
         patch.object(
-            manager, "_dispatch_activation", AsyncMock(side_effect=TransportError("down"))
+            manager.activation,
+            "_dispatch_activation",
+            AsyncMock(side_effect=TransportError("down")),
         ),
         pytest.raises(HomeAssistantError),
     ):
