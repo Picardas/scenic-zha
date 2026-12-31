@@ -332,7 +332,7 @@ class SceneCache:
             return slot["scene_id"]
         return None
 
-    def _slot_or_allocate(self, zone_id: str, palette_id: str) -> int:
+    def slot_or_allocate(self, zone_id: str, palette_id: str) -> int:
         """Return the scene id of a palette in a zone, touching on hit or allocating on miss."""
         if (scene_id := self.slot(zone_id, palette_id)) is not None:
             self.touch(zone_id, palette_id)
@@ -368,7 +368,7 @@ class SceneCache:
         """Return the scene id of each palette that has a slot in a zone."""
         return {palette: slot["scene_id"] for palette, slot in self._slots.get(zone_id, {}).items()}
 
-    def _eviction_victim(
+    def eviction_victim(
         self,
         zone_id: str,
         exclude: str,
@@ -567,7 +567,7 @@ class SceneEngine:
         zone_id = zone.zone_id
         async with self._locks[zone_id]:
             lamps = [lamp for lamp, _ in contents]
-            scene_id = self._cache._slot_or_allocate(zone_id, palette.palette_id)  # noqa: SLF001
+            scene_id = self._cache.slot_or_allocate(zone_id, palette.palette_id)
             pending = [
                 (lamp, content)
                 for lamp, content in contents
@@ -1068,9 +1068,7 @@ class SceneEngine:
     ) -> bool:
         """Free one non-busy victim slot while holding its owning zone's lock."""
         busy = {z for z, lock in list(self._locks.items()) if z != zone_id and lock.locked()}
-        victim = self._cache._eviction_victim(  # noqa: SLF001
-            zone_id, palette_id, full_ieees, skip_zones=busy
-        )
+        victim = self._cache.eviction_victim(zone_id, palette_id, full_ieees, skip_zones=busy)
         if victim is None:
             return False
         victim_zone_id, victim_palette_id = victim
