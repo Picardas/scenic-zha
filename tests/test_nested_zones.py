@@ -217,3 +217,12 @@ async def test_pausing_whole_house_and_customized_slot_mismatch(
         assert manager.zone_scene_matches(whole, room, "natural_light") is False
         whole.standard_settings["relax"] = StandardSceneSettings(brightness=15.0)
         assert manager.zone_scene_matches(whole, room, "natural_light") is True
+
+        # Excluding a non-shared lamp on the umbrella keeps the inner room matching;
+        # excluding the shared lamp breaks the match until both match.
+        whole.scene_excluded_lamps["natural_light"] = [lamp(1).ieee]
+        assert manager.zone_scene_matches(whole, room, "natural_light") is True
+        whole.scene_excluded_lamps["natural_light"] = [lamp(3).ieee]
+        assert manager.zone_scene_matches(whole, room, "natural_light") is False
+        room.scene_excluded_lamps["natural_light"] = [lamp(3).ieee]
+        assert manager.zone_scene_matches(whole, room, "natural_light") is True

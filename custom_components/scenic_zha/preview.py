@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 import logging
 from typing import TYPE_CHECKING
@@ -51,6 +51,7 @@ class _PreviewSnapshot:
     dynamic: bool | None
     lamp_states: dict[str, LampState]
     owner: object | None = None
+    previewed_ieees: frozenset[str] = frozenset()
 
 
 class PreviewRunner:
@@ -98,25 +99,40 @@ class PreviewRunner:
             self.snapshots[zone_id] = replace(existing, owner=owner)
         return False
 
-    @callback
-    def _prepare_preview(
+    async def _async_prepare_preview(
         self,
         zone_id: str,
         owner: object | None,
         context: Context | None,
-    ) -> tuple[ZoneConfig, list[Lamp], bool]:
-        """Capture a snapshot once, clear the zone and overlapping zones, and stop fades."""
+        excluded_ieees: Collection[str] = (),
+    ) -> tuple[ZoneConfig, list[Lamp], bool, bool]:
+        """Capture a snapshot once, restore newly excluded lamps, and prep included lamps."""
         manager = self._manager
         if (zone := manager.zones.get(zone_id)) is None:
             raise HomeAssistantError(f"Unknown zone {zone_id}")
         lamps = manager.zone_lamps(zone)
+        excluded_set = frozenset(excluded_ieees)
+        included = [lamp for lamp in lamps if lamp.ieee not in excluded_set]
         first_preview = self._capture_snapshot(zone, owner)
+        snapshot = self.snapshots[zone_id]
+        to_restore = [
+            lamp for lamp in lamps if lamp.ieee in (snapshot.previewed_ieees & excluded_set)
+        ]
+        if to_restore:
+            await manager.dispatcher.async_stop_effect_lamps(zone_id, to_restore)
+            await self._async_restore_lamp_states(to_restore, snapshot.lamp_states, context)
+        restored_ieees = {lamp.ieee for lamp in to_restore}
+        updated_previewed = (snapshot.previewed_ieees - restored_ieees) | {
+            lamp.ieee for lamp in included
+        }
+        if updated_previewed != snapshot.previewed_ieees:
+            self.snapshots[zone_id] = replace(snapshot, previewed_ieees=updated_previewed)
         manager.async_clear_zone(zone_id, context)
         for other in manager.zones_sharing_lamps(zone):
             manager.async_clear_zone(other.zone_id, context)
-        manager.fade_poller.stop_lamps(lamp.ieee for lamp in lamps)
-        manager.lamp_controller.clear(lamp.ieee for lamp in lamps)
-        return zone, lamps, first_preview
+        manager.fade_poller.stop_lamps(lamp.ieee for lamp in included)
+        manager.lamp_controller.clear(lamp.ieee for lamp in included)
+        return zone, included, first_preview, bool(excluded_set)
 
     async def async_preview_palette(
         self,
@@ -124,6 +140,7 @@ class PreviewRunner:
         colors: list[PaletteColor],
         *,
         color_temperature: ColorTemperature | None = None,
+        excluded_ieees: Collection[str] = (),
         owner: object | None = None,
         context: Context | None = None,
     ) -> None:
@@ -136,7 +153,11 @@ class PreviewRunner:
         async with manager.zone_lock(zone_id):
             if manager.is_closed:
                 return
-            zone, lamps, _ = self._prepare_preview(zone_id, owner, context)
+            zone, lamps, _, _ = await self._async_prepare_preview(
+                zone_id, owner, context, excluded_ieees
+            )
+            if not lamps:
+                return
             await manager.dispatcher.async_stop_effect_lamps(zone_id, lamps)
             preview_palette = Palette(
                 palette_id="_preview",
@@ -173,6 +194,7 @@ class PreviewRunner:
         zone_id: str,
         effect: EffectScene,
         *,
+        excluded_ieees: Collection[str] = (),
         owner: object | None = None,
         context: Context | None = None,
     ) -> None:
@@ -185,7 +207,11 @@ class PreviewRunner:
         async with manager.zone_lock(zone_id):
             if manager.is_closed:
                 return
-            zone, lamps, first_preview = self._prepare_preview(zone_id, owner, context)
+            zone, lamps, first_preview, has_exclusions = await self._async_prepare_preview(
+                zone_id, owner, context, excluded_ieees
+            )
+            if not lamps:
+                return
             preview_context = Context() if context is None else context
             try:
                 if first_preview:
@@ -199,6 +225,7 @@ class PreviewRunner:
                     transition=None,
                     color_preset=None,
                     context=preview_context,
+                    groupcast=not has_exclusions,
                 )
                 if not manager.is_closed:
                     manager.notify_playback_updated()
@@ -238,8 +265,13 @@ class PreviewRunner:
                     "Could not resolve lamps for zone %s after preview: %s", zone.zone_id, err
                 )
                 return
-            await manager.dispatcher.async_stop_effect_lamps(zone_id, lamps)
-            await self._async_restore_lamp_states(lamps, snapshot.lamp_states, context)
+            restore_lamps = (
+                [lamp for lamp in lamps if lamp.ieee in snapshot.previewed_ieees]
+                if snapshot.previewed_ieees
+                else lamps
+            )
+            await manager.dispatcher.async_stop_effect_lamps(zone_id, restore_lamps)
+            await self._async_restore_lamp_states(restore_lamps, snapshot.lamp_states, context)
 
     async def _async_restore_preview_scene(
         self,

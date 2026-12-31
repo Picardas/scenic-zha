@@ -758,8 +758,9 @@ def _saved_scene_swatch(zone: ZoneConfig, key: str) -> tuple[list[list[int]], li
     rgb_colors: list[list[int]] = []
     brightness: list[int] = []
     seen: set[tuple[int, int, int, int]] = set()
-    for state in captured.lamps.values():
-        if not state.on:
+    excluded = zone.excluded_lamps_for(key)
+    for ieee, state in captured.lamps.items():
+        if ieee in excluded or not state.on:
             continue
         if state.xy is not None:
             rgb = xy_to_rgb(state.xy)
@@ -929,6 +930,22 @@ def _attach_override_flags(
         payload["default_name"] = default_label
 
 
+def _attach_excluded_lights(
+    manager: ScenicZhaManager,
+    zone: ZoneConfig | None,
+    key: str,
+    payload: dict[str, Any],
+) -> None:
+    """Attach room-scoped `excluded_lights` entity IDs to `payload` when exclusions exist."""
+    if zone is None or not (excluded := zone.excluded_lamps_for(key)):
+        return
+    excluded_lights = [
+        lamp.entity_id for lamp in safe_zone_lamps(manager, zone) if lamp.ieee in excluded
+    ]
+    if excluded_lights:
+        payload["excluded_lights"] = excluded_lights
+
+
 def _scene_entry(
     manager: ScenicZhaManager,
     zone: ZoneConfig | None,
@@ -965,6 +982,7 @@ def _scene_entry(
         elif kind is SceneKind.PALETTE and (raw_palette := manager.palettes.get(key)) is not None:
             _add_palette_metadata(payload, manager.zone_palette(zone, raw_palette))
     _attach_override_flags(manager, zone, key, payload)
+    _attach_excluded_lights(manager, zone, key, payload)
     if (
         image_url := manager.dashboard_state.scene_images.get(key.replace(":", "_").lower())
     ) is not None:

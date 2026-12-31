@@ -2023,7 +2023,7 @@ test("SceneEditor supports scope switching, Reset, and live previewed reset (B5)
       key: "natural_light", source: "builtin", kind: "smart", name: "Natural light", global_customized: true, transition: 120,
       slots: [{ kind: "time", scene_key: "energize", hour: 7, minute: 0 }, { kind: "sunset", scene_key: "relax", offset_minutes: 0 }],
     };
-    const edGlobal = new T.SceneEditor({}, { zone_id: "9" }, globalScene, null, null, { mode: "edit", library: [] });
+    const edGlobal = new T.SceneEditor({ callWS: async () => null }, { zone_id: "9" }, globalScene, null, null, { mode: "edit", library: [] });
     Object.assign(edGlobal, { options: [["energize", "Energize"], ["relax", "Relax"]], resetBtn: { hidden: false, textContent: "" } });
     renderEditor(edGlobal);
     equal([edGlobal.scope, edGlobal.resetBtn.hidden, edGlobal.resetBtn.textContent], ["global", false, "Reset to built-in"], "global defaults");
@@ -2034,6 +2034,7 @@ test("SceneEditor supports scope switching, Reset, and live previewed reset (B5)
     equal([saved.msg.scope, "name" in saved.msg], ["global", false], "global save omits name");
 
     findAll(edGlobal.body, (n) => n.className === "seg-btn")[0].onclick();
+    clearTimeout(edGlobal.timer);
     equal([edGlobal.scope, edGlobal.resetBtn.hidden], ["zone", true], "switches to zone scope");
     equal(findAll(edGlobal.body, (n) => n.localName === "input" && n.className === "grow")[0].disabled, false, "Name enabled on zone scope");
     edGlobal.save();
@@ -2044,12 +2045,13 @@ test("SceneEditor supports scope switching, Reset, and live previewed reset (B5)
       customized: true, global_customized: true, rgb_colors: [[255, 180, 100]], brightness: [50],
       color_temperature: { kelvin: 2200, brightness: 50 },
     };
-    const edRoom = new T.SceneEditor({}, { zone_id: "9" }, roomScene, null, null, { mode: "edit" });
+    const edRoom = new T.SceneEditor({ callWS: async () => null }, { zone_id: "9" }, roomScene, null, null, { mode: "edit" });
     Object.assign(edRoom, { resetBtn: { hidden: false, textContent: "" } });
     renderEditor(edRoom);
     equal([edRoom.scope, edRoom.resetBtn.textContent], ["zone", "Reset"], "zone override default");
     const roomRadios = findAll(edRoom.body, (n) => n.className === "seg-btn");
     roomRadios[1].onclick();
+    clearTimeout(edRoom.timer);
     equal(findAll(edRoom.body, (n) => n.localName === "input" && n.className === "grow")[0].value, "Relax", "global scope shows default_name");
 
     const origCreate = document.createElement;
@@ -2080,6 +2082,7 @@ test("SceneEditor supports scope switching, Reset, and live previewed reset (B5)
     }
 
     roomRadios[0].onclick();
+    clearTimeout(edRoom.timer);
     edRoom.render();
     equal(findAll(edRoom.body, (n) => n.localName === "input" && n.className === "grow")[0].value, "Cozy Sofa", "restores room name");
   }, { create: makeSheetDom });
@@ -3232,6 +3235,133 @@ test("sortable destroy and freeScroll detach clean up without throwing", () => {
     globalThis.window = prevWin;
     globalThis.cancelAnimationFrame = prevRaf;
   }
+});
+
+test("SceneEditor Lights chips cover all scene kinds, guards, previews, and saves", async () => {
+  await withDomMocks(async () => {
+    const lamps3 = [
+      { entity_id: "light.ceiling", name: "Ceiling" },
+      { entity_id: "light.floor", name: "Floor" },
+      { entity_id: "light.desk", name: "Desk" },
+    ];
+    await T.loadSetup({
+      callWS: async () => ({
+        zones: [
+          { zone_id: "z_multi", name: "Living", lamps: lamps3, has_color: true, ct_min_kelvin: 2000, ct_max_kelvin: 6500 },
+          { zone_id: "z_single", name: "Study", lamps: [lamps3[0]], has_color: true, ct_min_kelvin: 2000, ct_max_kelvin: 6500 },
+        ],
+      }),
+    }, true, { preload: false });
+
+    const lightsRow = (ed) => findAll(ed.body, (n) => n.className === "r").find((r) => r.children?.[0]?.textContent === "Lights");
+    const lightChips = (ed) => {
+      const row = lightsRow(ed);
+      return row ? findAll(row, (n) => n.localName === "button") : [];
+    };
+
+    // Single-lamp room hides Lights chips and omits excluded_lights from save/preview.
+    const singleStatic = {
+      key: "relax", source: "builtin", kind: "standard", name: "Relax",
+      rgb_colors: [[255, 180, 100]], brightness: [50], color_temperature: { kelvin: 2700, brightness: 50 },
+    };
+    const edSingle = new T.SceneEditor({}, { zone_id: "z_single" }, singleStatic, null, null, { mode: "edit" });
+    renderEditor(edSingle);
+    equal(lightsRow(edSingle), undefined, "hidden in 1-lamp room");
+    let singleSaved = null;
+    edSingle.send = (msg) => (singleSaved = msg);
+    edSingle.save();
+    equal("excluded_lights" in singleSaved, false, "1-lamp save omits excluded_lights");
+    equal("excluded_lights" in edSingle.previewMessage(), false, "1-lamp preview omits excluded_lights");
+
+    // Multi-lamp built-in static scene: initializes from excluded_lights, toggles, last-lamp guard, scope hide.
+    const multiStatic = {
+      ...singleStatic,
+      excluded_lights: ["light.floor"],
+    };
+    const edStatic = new T.SceneEditor({ callWS: async () => null }, { zone_id: "z_multi" }, multiStatic, null, null, { mode: "edit" });
+    renderEditor(edStatic);
+    let chips = lightChips(edStatic);
+    equal(chips.map((c) => c.getAttribute("aria-pressed")), ["true", "false", "true"], "initial pressed state");
+    equal(chips.map((c) => Boolean(c.disabled)), [false, false, false], "none disabled with 2 included");
+    equal(edStatic._isDirty(), false, "clean initially");
+
+    // Exclude Desk -> only Ceiling remains, so Ceiling becomes disabled.
+    chips[2].onclick();
+    clearTimeout(edStatic.timer);
+    chips = lightChips(edStatic);
+    equal(chips.map((c) => c.getAttribute("aria-pressed")), ["true", "false", "false"], "Desk unchecked");
+    equal(chips.map((c) => Boolean(c.disabled)), [true, false, false], "last included chip disabled");
+    equal(edStatic._isDirty(), true, "dirty after toggling lamp");
+    equal(edStatic.previewMessage().excluded_lights, ["light.desk", "light.floor"], "preview sends sorted excluded_lights");
+
+    // Clicking disabled Ceiling guard does not empty the included set.
+    chips[0].onclick();
+    clearTimeout(edStatic.timer);
+    equal(edStatic.previewMessage().excluded_lights, ["light.desk", "light.floor"], "guard keeps at least 1 lamp");
+
+    let savedMsg = null;
+    edStatic.send = (msg) => (savedMsg = msg);
+    edStatic.save();
+    equal(savedMsg.excluded_lights, ["light.desk", "light.floor"], "static save includes excluded_lights");
+
+    // Switching to All rooms hides Lights row, omits excluded_lights, and re-queues preview.
+    let previewQueued = 0;
+    edStatic.queuePreview = () => { previewQueued++; };
+    findAll(edStatic.body, (n) => n.className === "seg-btn")[1].onclick();
+    equal(lightsRow(edStatic), undefined, "hidden on global scope");
+    equal(previewQueued, 1, "scope switch re-queues preview");
+    edStatic.save();
+    equal("excluded_lights" in savedMsg, false, "global save omits excluded_lights");
+    equal("excluded_lights" in edStatic.previewMessage(), false, "global preview omits excluded_lights");
+
+    // Dynamic palette, effect, smart, and saved scenes (incl. Update to current lights) all send excluded_lights.
+    const dynScene = {
+      key: "savanna_sunset", source: "builtin", kind: "palette", name: "Savanna sunset",
+      rgb_colors: [[255, 120, 40], [200, 50, 90]], brightness: [80, 70], speed: 0.5, excluded_lights: ["light.desk"],
+    };
+    const edDyn = new T.SceneEditor({}, { zone_id: "z_multi" }, dynScene, null, null, { mode: "edit" });
+    renderEditor(edDyn);
+    let dynSaved = null;
+    edDyn.send = (msg) => (dynSaved = msg);
+    edDyn.save();
+    equal(dynSaved.excluded_lights, ["light.desk"], "dynamic save includes excluded_lights");
+
+    const effScene = {
+      key: "candle", source: "builtin", kind: "effect", base: "candle", name: "Candle",
+      rgb_colors: [[255, 160, 80]], brightness: [60], speed: 0.5, min_speed: 0, max_speed: 1, excluded_lights: ["light.floor"],
+    };
+    const edEff = new T.SceneEditor({}, { zone_id: "z_multi" }, effScene, null, null, { mode: "edit", library: [effScene] });
+    renderEditor(edEff);
+    let effSaved = null;
+    edEff.send = (msg) => (effSaved = msg);
+    edEff.save();
+    equal(effSaved.excluded_lights, ["light.floor"], "effect save includes excluded_lights");
+
+    const smartScene = {
+      key: "natural_light", source: "builtin", kind: "smart", name: "Natural light", transition: 60,
+      slots: [{ kind: "time", scene_key: "relax", hour: 7, minute: 0 }, { kind: "sunset", scene_key: "read", offset_minutes: 0 }],
+      excluded_lights: ["light.desk"],
+    };
+    const edSmart = new T.SceneEditor({}, { zone_id: "z_multi" }, smartScene, null, null, { mode: "edit", library: [] });
+    edSmart.options = [["relax", "Relax"], ["read", "Read"]];
+    renderEditor(edSmart);
+    let smartSaved = null;
+    edSmart.send = (msg) => (smartSaved = msg);
+    edSmart.save();
+    equal(smartSaved.excluded_lights, ["light.desk"], "smart save includes excluded_lights");
+
+    const capturedScene = {
+      key: "captured:1", kind: "saved", name: "Movie", rgb_colors: [[255, 200, 150]], brightness: [40], excluded_lights: ["light.floor"],
+    };
+    const edSaved = new T.SceneEditor({}, { zone_id: "z_multi" }, capturedScene, null, null, { mode: "edit" });
+    renderEditor(edSaved);
+    let capSaved = null;
+    edSaved.send = (msg) => (capSaved = msg);
+    edSaved.save();
+    equal(capSaved.excluded_lights, ["light.floor"], "captured save includes excluded_lights");
+    findAll(edSaved.body, (n) => n.textContent === "Update to current lights")[0].onclick();
+    equal([capSaved.replace, capSaved.excluded_lights], [true, ["light.floor"]], "Update to current lights includes excluded_lights");
+  }, { create: makeSheetDom });
 });
 
 // ---- Run ---------------------------------------------------------------------
