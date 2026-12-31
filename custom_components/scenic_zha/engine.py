@@ -19,6 +19,7 @@ from .protocol import (
     CLUSTER_LEVEL,
     CLUSTER_SCENES,
     CMD_ADD_HUE_SCENE,
+    CMD_ADD_SCENE,
     CMD_ENHANCED_ADD_SCENE,
     CMD_HUE_EFFECT,
     CMD_MOVE_TO_LEVEL,
@@ -30,12 +31,18 @@ from .protocol import (
     FEATURE_GRADIENT,
     MANUFACTURER_SIGNIFY,
     STATUS_INSUFFICIENT_SPACE,
+    STATUS_INVALID_FIELD,
     STATUS_SUCCESS,
+    STATUS_UNSUP_CLUSTER_COMMAND,
+    STATUS_UNSUP_MANUF_CLUSTER_COMMAND,
+    STATUS_UNSUPPORTED_CLUSTER,
+    UNSUPPORTED_SCENE_STATUSES,
     GradientSceneContent,
     SceneContent,
     StaticSceneContent,
     add_empty_scene_payload,
     add_scene_payload,
+    add_standard_empty_scene_payload,
     add_static_scene_payload,
     dynamic_palette_payload,
     gradient_scene_payload,
@@ -60,6 +67,16 @@ MAX_GRADIENT_POINTS: Final = 5  # what current Hue gradient lamps take
 SETTLE_TIME: Final = 1.0
 # colour temperatures in mired up to this one are not corrected
 CORRECTION_PIVOT: Final = 300
+_STANDARD_FALLBACK_STATUSES: Final[frozenset[int]] = frozenset(
+    {
+        STATUS_UNSUP_CLUSTER_COMMAND,
+        STATUS_UNSUP_MANUF_CLUSTER_COMMAND,
+        STATUS_INVALID_FIELD,
+    }
+)
+_DIRECT_FALLBACK_STATUSES: Final[frozenset[int]] = UNSUPPORTED_SCENE_STATUSES | frozenset(
+    {STATUS_INVALID_FIELD}
+)
 
 type PaletteContent = SceneContent | GradientSceneContent
 type StoredContent = PaletteContent | StaticSceneContent
@@ -320,11 +337,42 @@ class SceneCache:
         self._scenes: dict[str, dict[str, list[int] | dict[str, Any]]] = data.get("scenes", {})
         # ieee -> whether the lamp shows gradients
         self._gradient: dict[str, bool] = data.get("gradient", {})
+        raw_scene_mode = data.get("scene_mode", {})
+        # ieee -> "standard" | "direct"
+        self._scene_mode: dict[str, str] = (
+            {
+                k: v
+                for k, v in raw_scene_mode.items()
+                if isinstance(k, str) and isinstance(v, str) and v in ("standard", "direct")
+            }
+            if isinstance(raw_scene_mode, dict)
+            else {}
+        )
+        raw_scene_limits = data.get("scene_limits", {})
+        # ieee -> observed maximum stored scene count (> 0)
+        self._scene_limits: dict[str, int] = (
+            {
+                k: v
+                for k, v in raw_scene_limits.items()
+                if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v > 0
+            }
+            if isinstance(raw_scene_limits, dict)
+            else {}
+        )
         self._save = save
 
     def as_dict(self) -> dict[str, Any]:
         """Return the state to persist."""
-        return {"slots": self._slots, "scenes": self._scenes, "gradient": self._gradient}
+        data: dict[str, Any] = {
+            "slots": self._slots,
+            "scenes": self._scenes,
+            "gradient": self._gradient,
+        }
+        if self._scene_mode:
+            data["scene_mode"] = self._scene_mode
+        if self._scene_limits:
+            data["scene_limits"] = self._scene_limits
+        return data
 
     def stats(self) -> dict[str, int]:
         """Return redacted cache counts without exposing IEEE addresses or scene keys."""
@@ -332,6 +380,13 @@ class SceneCache:
             "lamps": len(self._scenes),
             "stored_scenes": sum(len(entries) for entries in self._scenes.values()),
             "gradient_lamps": len(self._gradient),
+            "standard_add_lamps": sum(
+                1 for mode in self._scene_mode.values() if mode == "standard"
+            ),
+            "direct_fallback_lamps": sum(
+                1 for mode in self._scene_mode.values() if mode == "direct"
+            ),
+            "limited_table_lamps": len(self._scene_limits),
         }
 
     def slot(self, zone_id: str, palette_id: str) -> int | None:
@@ -481,11 +536,72 @@ class SceneCache:
         self._gradient[ieee] = gradient
         self._save()
 
+    def scene_mode(self, ieee: str) -> str | None:
+        """Return the learned ZCL scene mode (`'standard'`, `'direct'`, or None)."""
+        return self._scene_mode.get(ieee)
+
+    def set_scene_mode(self, ieee: str, mode: str | None) -> None:
+        """Record or clear a lamp's ZCL scene mode (`'standard'`, `'direct'`, or None)."""
+        if mode is None:
+            if self._scene_mode.pop(ieee, None) is not None:
+                self._save()
+            return
+        if mode not in ("standard", "direct"):
+            raise ValueError(f"Invalid scene mode: {mode}")
+        if self._scene_mode.get(ieee) == mode:
+            return
+        self._scene_mode[ieee] = mode
+        self._save()
+
+    def scene_limit(self, ieee: str) -> int | None:
+        """Return the observed scene-table capacity limit for `ieee`, or None."""
+        return self._scene_limits.get(ieee)
+
+    def record_scene_limit(self, ieee: str, limit: int) -> None:
+        """Record an observed scene-table capacity limit for `ieee` when `limit > 0`."""
+        if isinstance(limit, bool) or limit <= 0:
+            return
+        existing = self._scene_limits.get(ieee)
+        new_limit = limit if existing is None else min(existing, limit)
+        if new_limit == existing:
+            return
+        self._scene_limits[ieee] = new_limit
+        self._save()
+
+    def clear_scene_limit_if_exceeded(self, ieee: str) -> None:
+        """Clear a recorded scene-table limit when `ieee` now stores more scenes than it."""
+        limit = self._scene_limits.get(ieee)
+        if limit is not None and self.stored_count(ieee) > limit:
+            self._scene_limits.pop(ieee, None)
+            self._save()
+
+    def stored_count(self, ieee: str) -> int:
+        """Return the number of scenes cached as stored in `ieee`."""
+        return len(self._scenes.get(ieee, ()))
+
+    def forget_capabilities(self, ieees: Iterable[str]) -> None:
+        """Forget learned scene mode and table-limit capabilities for `ieees`."""
+        changed = False
+        for ieee in ieees:
+            if self._scene_mode.pop(ieee, None) is not None:
+                changed = True
+            if self._scene_limits.pop(ieee, None) is not None:
+                changed = True
+        if changed:
+            self._save()
+
     def forget_lamp(self, ieee: str) -> None:
-        """Forget all scenes and the gradient support of a lamp, e.g. after it was reset."""
+        """Forget all scenes and learned capabilities of a lamp, e.g. after it was reset."""
         scenes = self._scenes.pop(ieee, None)
         gradient = self._gradient.pop(ieee, None)
-        if scenes is not None or gradient is not None:
+        scene_mode = self._scene_mode.pop(ieee, None)
+        scene_limits = self._scene_limits.pop(ieee, None)
+        if (
+            scenes is not None
+            or gradient is not None
+            or scene_mode is not None
+            or scene_limits is not None
+        ):
             self._save()
 
     def forget_zone(self, zone_id: str) -> None:
@@ -687,9 +803,13 @@ class SceneEngine:
         ]
 
         async with self._locks[zone.zone_id]:
+            direct = [entry for entry in dimmable if _uses_direct_fallback(entry[0], self._cache)]
+            capable = [
+                entry for entry in dimmable if not _uses_direct_fallback(entry[0], self._cache)
+            ]
             pending = [
                 (lamp, content)
-                for lamp, content in dimmable
+                for lamp, content in capable
                 if self._cache.stored(lamp.ieee, group_id, scene_id)
                 != _cached_static_content(lamp, content)
             ]
@@ -703,7 +823,7 @@ class SceneEngine:
                     for lamp, content in ordered
                 )
             )
-            missing: list[tuple[Lamp, StaticSceneContent]] = []
+            missing: list[tuple[Lamp, StaticSceneContent]] = list(direct)
             to_store: list[tuple[Lamp, StaticSceneContent]] = []
             for (lamp, content), status in zip(ordered, added, strict=True):
                 if status == STATUS_SUCCESS and not _direct_static_add(lamp, content):
@@ -718,9 +838,7 @@ class SceneEngine:
                 ):
                     missing.append((lamp, content))
             missing += await self._async_store_state(zone, group_id, scene_id, to_store, set_lamp)
-            with self._transport.guard_transition(
-                [lamp for lamp, _ in dimmable], transition=fade_s
-            ):
+            with self._transport.guard_transition([lamp for lamp, _ in capable], transition=fade_s):
                 missing += await self._async_dispatch_recall(
                     zone,
                     group_id,
@@ -794,6 +912,8 @@ class SceneEngine:
             )
             return [entry for entry, ok in zip(targets, sent, strict=True) if not ok]
 
+        if all(lamp.ieee in skipped for lamp, _ in dimmable):
+            return []
         # a lamp without the scene would recall an empty or stale slot
         reached_all = [lamp for lamp, _ in dimmable if not (unicast and lamp.ieee in skipped)]
         distinct_levels = {_level_for(lamp, brightness, lamp_brightness) for lamp in reached_all}
@@ -976,7 +1096,7 @@ class SceneEngine:
         removals = [
             (lamp, scene_id)
             for lamp in lamps
-            if lamp.kind is not LampKind.ON_OFF
+            if lamp.kind is not LampKind.ON_OFF and not _uses_direct_fallback(lamp, self._cache)
             for scene_id in ids
         ]
         async with self._locks[zone.zone_id]:
@@ -1031,6 +1151,7 @@ class SceneEngine:
         :param lamps: The lamps to remove a freed slot's scene from when a lamp is out of space;
             None frees no slot.
         """
+        await self._async_evict_to_limit(zone_id, palette_id, scene_id, pending, lamps)
         statuses = list(
             await asyncio.gather(
                 *(self._async_add(lamp, scene_id, content) for lamp, content in pending)
@@ -1066,6 +1187,26 @@ class SceneEngine:
                 _log_store_failure(lamp, scene_id, zone_id, status)
                 failed.append(lamp)
         return failed
+
+    async def _async_evict_to_limit(
+        self,
+        zone_id: str,
+        palette_id: str,
+        scene_id: int,
+        pending: Sequence[tuple[Lamp, PaletteContent]],
+        lamps: Sequence[Lamp] | None,
+    ) -> None:
+        """Proactively evict LRU palette slots for new writes that would exceed a known limit."""
+        if lamps is None:
+            return
+        for lamp, _ in pending:
+            if self._cache.stored(lamp.ieee, SCENE_GROUP, scene_id) is not None:
+                continue
+            while (
+                limit := self._cache.scene_limit(lamp.ieee)
+            ) is not None and self._cache.stored_count(lamp.ieee) >= limit:
+                if not await self._async_evict_one(zone_id, palette_id, {lamp.ieee}, lamps):
+                    break
 
     async def _async_evict_one(
         self,
@@ -1115,13 +1256,20 @@ class SceneEngine:
                 for lamp, _ in to_store
             )
         )
-        return unset + [
-            (lamp, content)
-            for (lamp, content), status in zip(to_store, statuses, strict=True)
+        failed: list[tuple[Lamp, StaticSceneContent]] = list(unset)
+        for (lamp, content), status in zip(to_store, statuses, strict=True):
+            if not lamp.signify and status is not None and status in _DIRECT_FALLBACK_STATUSES:
+                self._cache.set_scene_mode(lamp.ieee, "direct")
             if not self._record(
-                zone, lamp, group_id, scene_id, _cached_static_content(lamp, content), status=status
-            )
-        ]
+                zone,
+                lamp,
+                group_id,
+                scene_id,
+                _cached_static_content(lamp, content),
+                status=status,
+            ):
+                failed.append((lamp, content))
+        return failed
 
     async def _async_start_dynamic(
         self,
@@ -1272,7 +1420,7 @@ class SceneEngine:
     async def _async_add_static(
         self, lamp: Lamp, group_id: int, scene_id: int, content: StaticSceneContent
     ) -> int | None:
-        """Send Enhanced Add Scene for a static scene, with state when the lamp takes it."""
+        """Send Enhanced or standard Add Scene for a static scene, downgrading on rejection."""
         if _direct_static_add(lamp, content):
             payload = add_static_scene_payload(
                 group_id,
@@ -1283,9 +1431,37 @@ class SceneEngine:
                 # colour lamps would recall a scene with xy in xy mode
                 fill_xy=lamp.kind is LampKind.COLOR_TEMP,
             )
-        else:
+            return await self._async_request(lamp, CMD_ENHANCED_ADD_SCENE, payload)
+        if lamp.signify:
             payload = add_empty_scene_payload(group_id, scene_id, SCENE_TRANSITION)
-        return await self._async_request(lamp, CMD_ENHANCED_ADD_SCENE, payload)
+            return await self._async_request(lamp, CMD_ENHANCED_ADD_SCENE, payload)
+
+        transition_s = round(SCENE_TRANSITION / 10)
+        if self._cache.scene_mode(lamp.ieee) == "standard":
+            payload = add_standard_empty_scene_payload(group_id, scene_id, transition_s)
+            status = await self._async_request(lamp, CMD_ADD_SCENE, payload)
+            if status is not None and status in _DIRECT_FALLBACK_STATUSES:
+                self._cache.set_scene_mode(lamp.ieee, "direct")
+            return status
+
+        payload = add_empty_scene_payload(group_id, scene_id, SCENE_TRANSITION)
+        status = await self._async_request(lamp, CMD_ENHANCED_ADD_SCENE, payload)
+        if status == STATUS_UNSUPPORTED_CLUSTER:
+            self._cache.set_scene_mode(lamp.ieee, "direct")
+            return status
+        if status is not None and status in _STANDARD_FALLBACK_STATUSES:
+            _LOGGER.info(
+                "%s rejected Enhanced Add Scene (status 0x%02x);"
+                " falling back to standard Add Scene",
+                lamp.entity_id,
+                status,
+            )
+            self._cache.set_scene_mode(lamp.ieee, "standard")
+            standard_payload = add_standard_empty_scene_payload(group_id, scene_id, transition_s)
+            status = await self._async_request(lamp, CMD_ADD_SCENE, standard_payload)
+            if status is not None and status in _DIRECT_FALLBACK_STATUSES:
+                self._cache.set_scene_mode(lamp.ieee, "direct")
+        return status
 
     async def _async_request(self, lamp: Lamp, command_id: int, payload: bytes) -> int | None:
         """Send a Scenes command to one lamp; return the ZCL status, None without response."""
@@ -1308,21 +1484,56 @@ class SceneEngine:
         """Record what a lamp stores after a write and return whether the write succeeded."""
         if status == STATUS_SUCCESS:
             self._cache.set_stored(lamp.ieee, group_id, scene_id, content)
+            self._cache.clear_scene_limit_if_exceeded(lamp.ieee)
             return True
         self._cache.set_stored(lamp.ieee, group_id, scene_id, None)
+        if (
+            status == STATUS_INSUFFICIENT_SPACE
+            and (count := self._cache.stored_count(lamp.ieee)) > 0
+        ):
+            self._cache.record_scene_limit(lamp.ieee, count)
         _log_store_failure(lamp, scene_id, zone.zone_id, status)
         return False
 
+    async def _async_add_gradient_or_fallback(
+        self, lamp: Lamp, scene_id: int, content: GradientSceneContent
+    ) -> tuple[int, PaletteContent]:
+        """Add gradient content, falling back once to a single-colour scene if unsupported."""
+        if self._cache.gradient(lamp.ieee) is False and content.points:
+            fallback = SceneContent.from_xy_level(content.points[0], content.level)
+            status = await self._transport.async_scene_request(
+                lamp,
+                CMD_ENHANCED_ADD_SCENE,
+                add_scene_payload(SCENE_GROUP, scene_id, fallback, SCENE_TRANSITION),
+            )
+            return status, fallback
+        status = await self._transport.async_scene_request(
+            lamp,
+            CMD_ADD_HUE_SCENE,
+            gradient_scene_payload(SCENE_GROUP, scene_id, content, SCENE_TRANSITION),
+            manufacturer=MANUFACTURER_SIGNIFY,
+        )
+        if status in _DIRECT_FALLBACK_STATUSES:
+            self._cache.set_gradient(lamp.ieee, gradient=False)
+            if content.points:
+                fallback = SceneContent.from_xy_level(content.points[0], content.level)
+                status = await self._transport.async_scene_request(
+                    lamp,
+                    CMD_ENHANCED_ADD_SCENE,
+                    add_scene_payload(SCENE_GROUP, scene_id, fallback, SCENE_TRANSITION),
+                )
+                return status, fallback
+        return status, content
+
     async def _async_add(self, lamp: Lamp, scene_id: int, content: PaletteContent) -> int | None:
         """Add the scene to one lamp; return the ZCL status, None without response."""
+        status: int | None
+        stored_content: PaletteContent = content
         try:
             async with self._unicast_sem:
                 if isinstance(content, GradientSceneContent):
-                    status = await self._transport.async_scene_request(
-                        lamp,
-                        CMD_ADD_HUE_SCENE,
-                        gradient_scene_payload(SCENE_GROUP, scene_id, content, SCENE_TRANSITION),
-                        manufacturer=MANUFACTURER_SIGNIFY,
+                    status, stored_content = await self._async_add_gradient_or_fallback(
+                        lamp, scene_id, content
                     )
                 else:
                     status = await self._transport.async_scene_request(
@@ -1333,8 +1544,15 @@ class SceneEngine:
         except TransportError:
             status = None
         self._cache.set_stored(
-            lamp.ieee, SCENE_GROUP, scene_id, content if status == STATUS_SUCCESS else None
+            lamp.ieee, SCENE_GROUP, scene_id, stored_content if status == STATUS_SUCCESS else None
         )
+        if status == STATUS_SUCCESS:
+            self._cache.clear_scene_limit_if_exceeded(lamp.ieee)
+        elif (
+            status == STATUS_INSUFFICIENT_SPACE
+            and (count := self._cache.stored_count(lamp.ieee)) > 0
+        ):
+            self._cache.record_scene_limit(lamp.ieee, count)
         return status
 
     async def _async_release(self, zone_id: str, palette_id: str, lamps: Sequence[Lamp]) -> None:
@@ -1424,6 +1642,11 @@ def _log_store_failure(lamp: Lamp, scene_id: int, zone_id: str, status: int | No
         zone_id,
         "no response" if status is None else f"status 0x{status:02x}",
     )
+
+
+def _uses_direct_fallback(lamp: Lamp, cache: SceneCache) -> bool:
+    """Return whether a non-Signify lamp should bypass ZCL Scenes and use Home Assistant."""
+    return not lamp.signify and (not lamp.scenes_cluster or cache.scene_mode(lamp.ieee) == "direct")
 
 
 def _direct_static_add(lamp: Lamp, content: StaticSceneContent) -> bool:

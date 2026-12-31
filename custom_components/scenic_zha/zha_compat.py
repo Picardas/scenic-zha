@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 import functools
@@ -83,6 +83,39 @@ class _CompatState:
 
 
 _compat_state = _CompatState()
+_compat_listeners: list[Callable[[], None]] = []
+
+
+def transition_guard_degraded() -> bool:
+    """Return whether ZHA transition-guard compatibility has degraded."""
+    return _compat_state.transition_degraded
+
+
+def color_cache_degraded() -> bool:
+    """Return whether ZHA colour-cache compatibility has degraded."""
+    return _compat_state.color_degraded
+
+
+def add_compat_listener(cb: Callable[[], None]) -> Callable[[], None]:
+    """Subscribe `cb` to compatibility degradation transitions; return idempotent unsubscribe."""
+    _compat_listeners.append(cb)
+    removed = False
+
+    def _unsub() -> None:
+        nonlocal removed
+        if removed:
+            return
+        removed = True
+        with suppress(ValueError):
+            _compat_listeners.remove(cb)
+
+    return _unsub
+
+
+def _notify_compat_listeners() -> None:
+    """Invoke registered compatibility listeners on a snapshot."""
+    for listener in tuple(_compat_listeners):
+        listener()
 
 
 @functools.cache
@@ -105,20 +138,27 @@ def _warn_light_changed() -> None:
 
 def _mark_transition_degraded() -> None:
     """Record transition-guard degradation and emit a single warning."""
+    was_degraded = _compat_state.transition_degraded
     _compat_state.transition_degraded = True
     _warn_transition_changed()
+    if not was_degraded:
+        _notify_compat_listeners()
 
 
 def _mark_color_degraded() -> None:
     """Record colour-cache degradation and emit a single warning."""
+    was_degraded = _compat_state.color_degraded
     _compat_state.color_degraded = True
     _warn_light_changed()
+    if not was_degraded:
+        _notify_compat_listeners()
 
 
 def reset_compat_state() -> None:
     """Reset runtime degradation flags and once-only warning caches (for tests)."""
     _compat_state.transition_degraded = False
     _compat_state.color_degraded = False
+    _compat_listeners.clear()
     _warn_transition_changed.cache_clear()
     _warn_light_changed.cache_clear()
 

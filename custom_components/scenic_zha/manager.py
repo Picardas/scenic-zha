@@ -1106,6 +1106,10 @@ class ScenicZhaManager:
         zone = self.zones[zone_id]
         self._cache.forget_zone(zone_id)
         self._cache.forget_scenes(zone.scene_group, ZONE_SCENE_IDS, zone.ieee)
+        with contextlib.suppress(HomeAssistantError):
+            self._cache.forget_capabilities(
+                [lamp.ieee for lamp in self.zone_lamps(zone, include_unavailable=True)]
+            )
 
     @callback
     def forget_lamp(self, ieee: str) -> None:

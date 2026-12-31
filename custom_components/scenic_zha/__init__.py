@@ -14,6 +14,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from . import dashboard
 from .const import DOMAIN, STORAGE_VERSION
+from .issues import async_listen_compat_issues, clear_all_issues, sync_compat_issues
 from .manager import ScenicZhaManager
 from .services import async_setup_services
 from .zigbee import async_listen_room_changes, async_listen_scene_losses, async_zha_ready
@@ -47,6 +48,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ScenicZhaConfigEntry) ->
     entry.async_on_unload(dashboard.async_add_script(hass))
     # the zones' records must fit the zones and the library before the entities read them
     await manager.async_restore()
+    sync_compat_issues(hass, entry.entry_id)
+    entry.async_on_unload(async_listen_compat_issues(hass, entry.entry_id))
     entry.async_on_unload(
         async_listen_scene_losses(hass, manager.forget_lamp, manager.forget_group)
     )
@@ -65,4 +68,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ScenicZhaConfigEntry) -
 
 async def async_remove_entry(hass: HomeAssistant, entry: ScenicZhaConfigEntry) -> None:
     """Remove stored palettes, smart scenes, dashboard data, scene cache and zone records."""
+    clear_all_issues(hass)
     await Store[dict[str, Any]](hass, STORAGE_VERSION, DOMAIN).async_remove()

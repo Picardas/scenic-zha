@@ -34,6 +34,7 @@ SIGNAL_LIBRARY_UPDATED: Final = f"{DOMAIN}_library_updated"
 SIGNAL_DASHBOARD_UPDATED: Final = f"{DOMAIN}_dashboard_updated"
 # a zone's palette was paused or resumed
 SIGNAL_PLAYBACK_UPDATED: Final = f"{DOMAIN}_playback_updated"
+SIGNAL_HEALTH_UPDATED: Final = f"{DOMAIN}_health_updated"
 # per zone (zone id), with the key of the started scene and the context that started it
 SIGNAL_ZONE_ACTIVATED: Final = SignalTypeFormat[str, Context | None](
     f"{DOMAIN}_zone_activated_{{}}"
@@ -44,6 +45,19 @@ SIGNAL_ZONE_CLEARED: Final = SignalTypeFormat[Context | None](f"{DOMAIN}_zone_cl
 SIGNAL_SMART_SCENE_SLOT: Final = SignalTypeFormat[str | None](f"{DOMAIN}_smart_scene_slot_{{}}")
 # per zone (zone id), when its lamp membership or per-lamp active scenes change
 SIGNAL_ZONE_LAMPS_UPDATED: Final = SignalTypeFormat[()](f"{DOMAIN}_zone_lamps_updated_{{}}")
+
+ISSUE_ZHA_TRANSITION: Final = "zha_compat_transition"
+ISSUE_ZHA_COLOR: Final = "zha_compat_color"
+ISSUE_ZHA_CLASS: Final = "zha_compat_class"
+ISSUE_LOVELACE_COMPAT: Final = "lovelace_compat_degraded"
+ISSUE_AUTOMATIONS_COMPAT: Final = "automations_compat_degraded"
+ALL_COMPAT_ISSUES: Final[tuple[str, ...]] = (
+    ISSUE_ZHA_TRANSITION,
+    ISSUE_ZHA_COLOR,
+    ISSUE_ZHA_CLASS,
+    ISSUE_LOVELACE_COMPAT,
+    ISSUE_AUTOMATIONS_COMPAT,
+)
 
 STORAGE_VERSION: Final = 1
 STORAGE_MINOR_VERSION: Final = 2

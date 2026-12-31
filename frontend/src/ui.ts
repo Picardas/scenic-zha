@@ -1,4 +1,5 @@
 import { PICK_UP_MS, haIcon, mk } from "./constants.ts";
+import { t, type LangSource } from "./i18n.ts";
 import type { HassState, HomeAssistant } from "./types.ts";
 
 interface ScrollElement extends HTMLElement {
@@ -12,6 +13,7 @@ export type HaSwitchElement = (HTMLElement & { checked: boolean; disabled: boole
 export interface EditPenOptions {
   editLabel?: string;
   doneLabel?: string;
+  lang?: LangSource;
 }
 
 export interface SortableOptions {
@@ -132,18 +134,20 @@ export function makeHaSwitch(className = "ha-sw"): HaSwitchElement {
 export function syncEditPenButton(
   btn: HTMLButtonElement,
   editing: boolean,
-  { editLabel = "Edit", doneLabel = "Done" }: EditPenOptions = {},
+  { editLabel, doneLabel, lang = "en" }: EditPenOptions = {},
 ): HTMLButtonElement {
+  const resolvedEdit = editLabel ?? t("common_edit", lang);
+  const resolvedDone = doneLabel ?? t("common_done", lang);
   const on = Boolean(editing);
   btn.classList.toggle("done", on);
   if (on) {
-    btn.textContent = "Done";
-    btn.title = "Done";
-    btn.setAttribute("aria-label", doneLabel);
+    btn.textContent = resolvedDone;
+    btn.title = resolvedDone;
+    btn.setAttribute("aria-label", resolvedDone);
   } else {
     btn.replaceChildren(haIcon("mdi:pencil"));
-    btn.title = editLabel;
-    btn.setAttribute("aria-label", editLabel);
+    btn.title = resolvedEdit;
+    btn.setAttribute("aria-label", resolvedEdit);
   }
   return btn;
 }
@@ -378,11 +382,17 @@ export function attachScrollButtons(
   el: ScrollElement,
   slot: Element,
   label: string,
+  lang: LangSource = "en",
 ): ScrollButtonsHandle {
   const nav = mk("div", { className: "snav", hidden: true });
-  const makeBtn = (icon: string, dir: number, verb: string): HTMLButtonElement => {
-    const btn = mk("button", { type: "button", className: "sbtn", title: `Scroll ${verb}` }, haIcon(`mdi:${icon}`));
-    btn.setAttribute("aria-label", `Scroll ${label} ${verb}`);
+  const makeBtn = (
+    icon: string,
+    dir: number,
+    titleKey: "ui_scroll_left" | "ui_scroll_right",
+    labelKey: "ui_scroll_label_left" | "ui_scroll_label_right",
+  ): HTMLButtonElement => {
+    const btn = mk("button", { type: "button", className: "sbtn", title: t(titleKey, lang) }, haIcon(`mdi:${icon}`));
+    btn.setAttribute("aria-label", t(labelKey, lang, { label }));
     btn.addEventListener("click", () => scrollByDir(dir));
     return btn;
   };
@@ -415,8 +425,8 @@ export function attachScrollButtons(
     }
     sync();
   };
-  const prev = makeBtn("chevron-left", -1, "left");
-  const next = makeBtn("chevron-right", 1, "right");
+  const prev = makeBtn("chevron-left", -1, "ui_scroll_left", "ui_scroll_label_left");
+  const next = makeBtn("chevron-right", 1, "ui_scroll_right", "ui_scroll_label_right");
   nav.append(prev, next);
   slot.append(nav);
   const finePointer = typeof matchMedia !== "function" || matchMedia("(hover: hover) and (pointer: fine)").matches;
@@ -436,8 +446,8 @@ export function applyEntityOrder<T>(
   return [...items].sort((a, b) => (at.get(String(getId(a))) ?? order.length) - (at.get(String(getId(b))) ?? order.length));
 }
 
-export function makeGripHandle(title = "Hold and drag to move"): HTMLSpanElement {
-  const handle = mk("span", { className: "handle", title });
+export function makeGripHandle(title?: string, lang: LangSource = "en"): HTMLSpanElement {
+  const handle = mk("span", { className: "handle", title: title ?? t("ui_hold_drag_move", lang) });
   handle.setAttribute("aria-hidden", "true");
   handle.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg>`;
   return handle;

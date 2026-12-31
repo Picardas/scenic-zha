@@ -2,6 +2,7 @@ import { LitElement, css, html, type CSSResultGroup, type PropertyDeclarations, 
 import { TRIO_GRADIENTS, makeTrioDiscs, smartCardSlotStops } from "./add-scene-logic.ts";
 import { rawEffectChip, sceneBri, sceneColours, sceneLook } from "./colors.ts";
 import { DOMAIN, haIcon, mk, sceneIcon } from "./constants.ts";
+import { t } from "./i18n.ts";
 import { decodedSceneImages, sceneImageUrl } from "./images.ts";
 import {
   buildEffectSections,
@@ -257,7 +258,11 @@ class ScenicZhaAddScene extends LitElement {
   }
 
   viewTitle(): string {
-    return this.view === "gallery" ? "Scene gallery" : this.view === "effects" ? "Effects" : "Add a scene";
+    return this.view === "gallery"
+      ? t("add_scene_gallery", this.hass)
+      : this.view === "effects"
+        ? t("add_scene_effects", this.hass)
+        : t("add_scene_title", this.hass);
   }
 
   onLibraryLoaded(res: LibraryPayload): void {
@@ -297,7 +302,7 @@ class ScenicZhaAddScene extends LitElement {
           <button
             type="button"
             class="ic-btn back-btn"
-            aria-label="Back"
+            aria-label=${t("common_back", this.hass)}
             ?hidden=${this.view === this.rootView}
             @click=${this._onBackClick}
           >
@@ -307,30 +312,30 @@ class ScenicZhaAddScene extends LitElement {
           <button
             type="button"
             class="ic-btn search-btn"
-            aria-label="Search"
+            aria-label=${t("common_search", this.hass)}
             ?hidden=${this.view !== "gallery"}
             @click=${this._onSearchToggle}
           >
             <ha-icon icon="mdi:magnify"></ha-icon>
           </button>
-          <button type="button" class="ic-btn close-btn" aria-label="Close" @click=${this._onCloseClick}>
+          <button type="button" class="ic-btn close-btn" aria-label=${t("common_close", this.hass)} @click=${this._onCloseClick}>
             <ha-icon icon="mdi:close"></ha-icon>
           </button>
         </div>
         <div class="view-hub" ?hidden=${this.view !== "hub"}>
           <div class="hero">
-            <h2 class="hero-title">Add a scene</h2>
+            <h2 class="hero-title">${t("add_scene_title", this.hass)}</h2>
             <p class="hero-sub"></p>
           </div>
           <div class="hub-grid"></div>
         </div>
         <div class="view-gallery" ?hidden=${this.view !== "gallery"}>
-          <div class="hero"><h2 class="hero-title">Scene gallery</h2></div>
+          <div class="hero"><h2 class="hero-title">${t("add_scene_gallery", this.hass)}</h2></div>
           <div class="q">
             <input
               type="search"
-              placeholder="Search scenes, categories…"
-              aria-label="Search"
+              placeholder=${t("add_scene_search_placeholder", this.hass)}
+              aria-label=${t("common_search", this.hass)}
               autocomplete="off"
               @input=${this._onSearchInput}
             />
@@ -341,8 +346,8 @@ class ScenicZhaAddScene extends LitElement {
         </div>
         <div class="view-effects" ?hidden=${this.view !== "effects"}>
           <div class="hero">
-            <h2 class="hero-title">Effects</h2>
-            <p class="hero-sub">Animations built into Hue bulbs.</p>
+            <h2 class="hero-title">${t("add_scene_effects", this.hass)}</h2>
+            <p class="hero-sub">${t("add_scene_effects_sub", this.hass)}</p>
           </div>
           <div class="chips fx-chips" hidden></div>
           <div class="gal fx-content"></div>
@@ -372,17 +377,17 @@ class ScenicZhaAddScene extends LitElement {
     };
     this._els = els;
 
-    els.hubSub.textContent = `Pick or create a scene for ${this.room.name}.`;
+    els.hubSub.textContent = t("add_scene_subtitle", this.hass, { room: this.room.name });
     els.input.value = this.query;
     freeScroll(els.galChips);
     freeScroll(els.galSubChips);
     freeScroll(els.fxChips);
 
     for (const [key, label] of [
-      ["all", "All"],
-      ["smart", "24hr"],
-      ["static", "Static"],
-      ["dynamic", "Dynamic"],
+      ["all", t("add_scene_chip_all", this.hass)],
+      ["smart", t("add_scene_chip_24hr", this.hass)],
+      ["static", t("add_scene_chip_static", this.hass)],
+      ["dynamic", t("add_scene_chip_dynamic", this.hass)],
     ] as const) {
       els.galChips.append(
         chipButton(
@@ -490,27 +495,27 @@ class ScenicZhaAddScene extends LitElement {
     if (!this._els) return;
     const trio = makeTrioDiscs("div");
     const fxBadge = mk("span", { className: "fx-badge" }, haIcon("mdi:shimmer"));
-    const galleryCard = this._makeHubCard("Scene gallery", trio, () => this.setView("gallery", { moveFocus: true }));
+    const galleryCard = this._makeHubCard(t("add_scene_gallery", this.hass), trio, () => this.setView("gallery", { moveFocus: true }));
     galleryCard.dataset.hub = "gallery";
-    const effectsCard = this._makeHubCard("Effects", fxBadge, () => this.setView("effects", { moveFocus: true }));
+    const effectsCard = this._makeHubCard(t("add_scene_effects", this.hass), fxBadge, () => this.setView("effects", { moveFocus: true }));
     effectsCard.dataset.hub = "effects";
 
     this._els.hubGrid.replaceChildren(
       galleryCard,
       effectsCard,
-      this._makeHubCard("New dynamic", haIcon("mdi:animation-outline"), () =>
+      this._makeHubCard(t("add_scene_new_dynamic", this.hass), haIcon("mdi:animation-outline"), () =>
         this._openNewEditor("dynamic", { view: "hub", rootView: this.rootView, libRes: this.libRes }),
       ),
-      this._makeHubCard("New static", haIcon("mdi:pencil"), () =>
+      this._makeHubCard(t("add_scene_new_static", this.hass), haIcon("mdi:pencil"), () =>
         this._openNewEditor("static", { view: "hub", rootView: this.rootView, libRes: this.libRes }),
       ),
-      this._makeHubCard("New effect", haIcon("mdi:auto-fix"), () =>
+      this._makeHubCard(t("add_scene_new_effect", this.hass), haIcon("mdi:auto-fix"), () =>
         this._openNewEditor("effect", { view: "hub", rootView: this.rootView, libRes: this.libRes }),
       ),
-      this._makeHubCard("New 24hr", haIcon("mdi:sun-clock"), () =>
+      this._makeHubCard(t("add_scene_new_24hr", this.hass), haIcon("mdi:sun-clock"), () =>
         this._openNewEditor("smart", { view: "hub", rootView: this.rootView, libRes: this.libRes }),
       ),
-      this._makeHubCard("Save current lights", haIcon("mdi:camera-outline"), () =>
+      this._makeHubCard(t("add_scene_save_current", this.hass), haIcon("mdi:camera-outline"), () =>
         this._openNewEditor("saved", { view: "hub", rootView: this.rootView, libRes: this.libRes }),
       ),
     );
@@ -583,7 +588,7 @@ class ScenicZhaAddScene extends LitElement {
         }
       }
     }
-    if (scene.kind === "smart") row.append(mk("span", { className: "badge-24h", textContent: "24H" }));
+    if (scene.kind === "smart") row.append(mk("span", { className: "badge-24h", textContent: t("add_scene_badge_24h", this.hass) }));
     if (showPresets && scene.kind === "effect" && Array.isArray(scene.presets) && scene.presets.length > 1) {
       row.append(
         mk(
@@ -639,6 +644,22 @@ class ScenicZhaAddScene extends LitElement {
     return row;
   }
 
+  private _subChipLabel(key: string, fallback: string): string {
+    if (key === "all") return t("common_all", this.hass);
+    if (key === "__custom__") return t("common_custom", this.hass);
+    return fallback;
+  }
+
+  private _sectionTitle(key: string, fallback: string): string {
+    if (key === "smart" || key === "all_day") return t("lib_all_day_scenes", this.hass);
+    if (key === "custom_smart") return t("lib_custom_24hr", this.hass);
+    if (key === "defaults") return t("lib_defaults", this.hass);
+    if (key === "custom_static") return t("lib_custom_static", this.hass);
+    if (key === "custom_dynamic" || key === "custom" || key === "__custom__") return t("common_custom", this.hass);
+    if (key === "__other__") return t("add_scene_effects", this.hass);
+    return fallback;
+  }
+
   renderGallery(): void {
     if (!this._els) return;
     const { input, qWrap, searchBtn, galSubChips, galChips, galContent } = this._els;
@@ -653,7 +674,7 @@ class ScenicZhaAddScene extends LitElement {
     galSubChips.replaceChildren(
       ...subItems.map(([key, label]) =>
         chipButton(
-          label,
+          this._subChipLabel(key, label),
           () => {
             this.subChip = key;
             this.renderGallery();
@@ -681,7 +702,7 @@ class ScenicZhaAddScene extends LitElement {
         return;
       }
       if (!found.length) {
-        galContent.innerHTML = `<div class="empty">No matching scenes</div>`;
+        galContent.replaceChildren(mk("div", { className: "empty", textContent: t("add_scene_no_matching_scenes", this.hass) }));
         return;
       }
       galContent.replaceChildren(
@@ -698,14 +719,17 @@ class ScenicZhaAddScene extends LitElement {
     }
     if (!sections.length) {
       this.galleryCarousels = [];
-      galContent.innerHTML = `<div class="empty">No matching scenes</div>`;
+      galContent.replaceChildren(mk("div", { className: "empty", textContent: t("add_scene_no_matching_scenes", this.hass) }));
       return;
     }
     const carousels: CarouselStrip[] = [];
     galContent.replaceChildren(
       ...sections.map((section) => {
         const cards = section.scenes.map((s) => this._getSceneCard(s, { sceneByKey }, used));
-        const { wrap, strip } = gallerySection(section.title, cards, { carousel: section.carousel });
+        const { wrap, strip } = gallerySection(this._sectionTitle(section.key, section.title), cards, {
+          carousel: section.carousel,
+          lang: this.hass,
+        });
         if (strip) carousels.push(strip as CarouselStrip);
         return wrap;
       }),
@@ -726,7 +750,7 @@ class ScenicZhaAddScene extends LitElement {
     fxChips.replaceChildren(
       ...subItems.map(([key, label]) =>
         chipButton(
-          label,
+          this._subChipLabel(key, label),
           () => {
             this.effectChip = key;
             this.renderEffects();
@@ -744,16 +768,16 @@ class ScenicZhaAddScene extends LitElement {
       nodes.push(
         mk("div", {
           className: "empty",
-          textContent: available.length ? "No matching effects" : "All available effects are already in this room",
+          textContent: t(available.length ? "add_scene_no_matching_effects" : "add_scene_all_effects_in_room", this.hass),
         }),
       );
     } else {
       for (const section of filtered) {
         const cards = section.scenes.map((s) => this._getSceneCard(s, { showPresets: true }, used));
-        nodes.push(gallerySection(section.title, cards).wrap);
+        nodes.push(gallerySection(this._sectionTitle(section.key, section.title), cards, { lang: this.hass }).wrap);
       }
     }
-    const newFxBtn = this._makeHubCard("New effect", haIcon("mdi:auto-fix"), () =>
+    const newFxBtn = this._makeHubCard(t("add_scene_new_effect", this.hass), haIcon("mdi:auto-fix"), () =>
       this._openNewEditor("effect", {
         view: "effects",
         rootView: this.rootView,
@@ -811,7 +835,7 @@ function addSceneSheet(hass: HomeAssistant, room: AddSceneRoom, initialState: Ad
     hass.callWS({ type: `${DOMAIN}/library`, zone_id: el.zid }).then(
       (res) => el.onLibraryLoaded(res),
       (err) => {
-        if (!el.closed) toast(errorText(err));
+        if (!el.closed) toast(errorText(err, hass));
       },
     );
   }

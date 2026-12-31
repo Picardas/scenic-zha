@@ -2,6 +2,7 @@ import { css, html, nothing, unsafeCSS, type CSSResultGroup, type TemplateResult
 import { live } from "lit/directives/live.js";
 import { styleMap } from "lit/directives/style-map.js";
 import { AMBER, inkFor } from "./colors.ts";
+import { t } from "./i18n.ts";
 import { ScenicZhaLightBarBase } from "./light-bar.ts";
 import { roomTileSubtitle } from "./light-bar-math.ts";
 import { ICON_BADGE_CSS, SLIDER_CSS, TACTILE_CSS, THIN_SLIDER_CSS, TILE_CSS } from "./styles.ts";
@@ -140,7 +141,7 @@ export class ScenicZhaRoomTile extends ScenicZhaLightBarBase {
           : (dragged ?? (pending?.on === false ? 0 : actualOn ? pct : 0));
     const sliderVal = this._dragging != null && !unavailable ? null : sliderPct || 1;
 
-    const subText = roomTileSubtitle(s, { house: Boolean(cfg.umbrella) });
+    const subText = roomTileSubtitle(s, { house: Boolean(cfg.umbrella), lang: this._hass });
 
     const cardClasses = [
       "tl",
@@ -167,7 +168,7 @@ export class ScenicZhaRoomTile extends ScenicZhaLightBarBase {
             class="badge light"
             ?disabled=${unavailable}
             aria-pressed=${String(shownOn)}
-            aria-label=${`Toggle ${name}`}
+            aria-label=${t("state_toggle_name", this._hass, { name })}
             @click=${this._onLightClick}
           >
             <ha-icon class="room-ic" icon=${icon}></ha-icon>
@@ -175,7 +176,7 @@ export class ScenicZhaRoomTile extends ScenicZhaLightBarBase {
           <button
             type="button"
             class="open"
-            aria-label=${`Open ${name}`}
+            aria-label=${t("state_open_name", this._hass, { name })}
             @click=${this._onOpenClick}
           >
             <span class="meta">
@@ -191,7 +192,9 @@ export class ScenicZhaRoomTile extends ScenicZhaLightBarBase {
           step="1"
           ?hidden=${!dimmable}
           ?disabled=${unavailable}
-          aria-label=${`Brightness of ${name}`}
+          aria-label=${t("state_brightness_of_name", this._hass, { name })}
+          aria-valuetext=${unavailable ? t("state_unavailable", this._hass) : shownOn ? `${sliderPct}%` : t("state_off", this._hass)}
+          value=${sliderVal != null ? String(sliderVal) : nothing}
           .value=${sliderVal != null ? live(String(sliderVal)) : nothing}
           style=${`--pct: ${sliderPct}%`}
           @click=${this._onSliderClick}

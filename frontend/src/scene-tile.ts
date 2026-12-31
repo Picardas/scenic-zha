@@ -3,6 +3,7 @@ import { styleMap } from "lit/directives/style-map.js";
 import { ScenicZhaCard } from "./base-card.ts";
 import { isDynamicScene, sceneBri, sceneColours, sceneLook } from "./colors.ts";
 import { DOMAIN, PENDING_MS, sceneIcon } from "./constants.ts";
+import { t } from "./i18n.ts";
 import { decodedSceneImages, sceneImageUrl } from "./images.ts";
 import { isDeliveryError, isLightOffline, isStateUnavailable, markLightUnresponsive } from "./offline.ts";
 import { pickedTiles, sceneTiles, shared } from "./state.ts";
@@ -633,7 +634,7 @@ export class ScenicZhaSceneTile extends ScenicZhaCard implements PickedTileEntry
 
     const rawPaused = !hasHass || unavailable ? null : this._paused();
     const paused = rawPaused === null ? null : (this._pendingPaused ?? rawPaused);
-    const ppLabel = paused === null ? "" : paused ? "Play" : "Pause";
+    const ppLabel = paused === null ? "" : paused ? t("scene_play", this._hass) : t("scene_pause", this._hass);
     const ppIcon = paused ? "mdi:play" : "mdi:pause";
 
     const showImg = Boolean(this._imgUrl && !this._imgFailed);
@@ -642,9 +643,9 @@ export class ScenicZhaSceneTile extends ScenicZhaCard implements PickedTileEntry
 
     const editing = this.hasAttribute("editing");
     const title = unavailable
-      ? `${scene.name} (unavailable)`
+      ? t("scene_title_unavailable", this._hass, { name: scene.name })
       : marked
-        ? `${scene.name} (current)`
+        ? t("scene_title_current", this._hass, { name: scene.name })
         : scene.name;
 
     const cardClasses = [

@@ -20,6 +20,7 @@ CLUSTER_SCENES: Final = 0x0005
 CLUSTER_COLOR: Final = 0x0300
 CLUSTER_HUE_EFFECTS: Final = 0xFC03
 
+CMD_ADD_SCENE: Final = 0x00
 CMD_REMOVE_SCENE: Final = 0x02
 CMD_STORE_SCENE: Final = 0x04
 CMD_RECALL_SCENE: Final = 0x05
@@ -46,7 +47,18 @@ EFFECT_SUNBEAM: Final = 0x10
 EFFECT_ENCHANT: Final = 0x11
 
 STATUS_SUCCESS: Final = 0x00
+STATUS_UNSUP_CLUSTER_COMMAND: Final = 0x81
+STATUS_UNSUP_MANUF_CLUSTER_COMMAND: Final = 0x83
+STATUS_INVALID_FIELD: Final = 0x85
 STATUS_INSUFFICIENT_SPACE: Final = 0x89
+STATUS_UNSUPPORTED_CLUSTER: Final = 0xC3
+UNSUPPORTED_SCENE_STATUSES: Final[frozenset[int]] = frozenset(
+    {
+        STATUS_UNSUP_CLUSTER_COMMAND,
+        STATUS_UNSUP_MANUF_CLUSTER_COMMAND,
+        STATUS_UNSUPPORTED_CLUSTER,
+    }
+)
 
 MAX_PALETTE_COLORS: Final = 9
 MAX_LEVEL: Final = 254
@@ -133,6 +145,17 @@ class SceneContent:
         """
         x, y = _zcl_xy(xy)
         return cls(level=level_from_percent(brightness), x=x, y=y)
+
+    @classmethod
+    def from_xy_level(cls, xy: tuple[float, float], level: int) -> SceneContent:
+        """
+        Build the content from CIE xy and a ZCL level (`1..254`).
+
+        :param xy: CIE 1931 colour.
+        :param level: ZCL level, clamped into `1..254`.
+        """
+        x, y = _zcl_xy(xy)
+        return cls(level=max(1, min(MAX_LEVEL, level)), x=x, y=y)
 
 
 @dataclass(frozen=True, slots=True)
@@ -440,6 +463,15 @@ def add_empty_scene_payload(group_id: int, scene_id: int, transition: int) -> by
     :param transition: Transition time in 1/10 s used when the scene is applied.
     """
     return struct.pack("<HBHB", group_id, scene_id, transition, 0)  # empty scene name
+
+
+def add_standard_empty_scene_payload(group_id: int, scene_id: int, transition_s: int) -> bytes:
+    """
+    Return the payload of a standard Add Scene without state, to be filled by Store Scene.
+
+    :param transition_s: Transition time in whole seconds (ZCL Add Scene uses seconds).
+    """
+    return struct.pack("<HBHB", group_id, scene_id, max(0, min(0xFFFF, transition_s)), 0)
 
 
 def store_scene_payload(group_id: int, scene_id: int) -> bytes:

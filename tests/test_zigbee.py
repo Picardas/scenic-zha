@@ -1,6 +1,7 @@
 """Frames and reads through ZHA's zigpy application, with zigpy's own response parsing."""
 
 from collections.abc import Generator
+from dataclasses import replace
 from datetime import timedelta
 from functools import partial
 from typing import Any
@@ -501,7 +502,9 @@ async def test_missing_zha_objects_and_not_ready_raise_transport_error(hass: Hom
     transport = ZhaSceneTransport(hass)
     for missing in ("device", "endpoint", "group", "cluster"):
         ep = MagicMock(
-            in_clusters={} if missing == "cluster" else {CLUSTER_HUE_EFFECTS: MagicMock()}
+            in_clusters={}
+            if missing == "cluster"
+            else {CLUSTER_HUE_EFFECTS: MagicMock(), CLUSTER_SCENES: MagicMock()}
         )
         device = MagicMock()
         device.device.endpoints = {} if missing == "endpoint" else {lamp(1).endpoint_id: ep}
@@ -540,7 +543,8 @@ def light_proxy() -> Generator[MagicMock]:
     The group's light is light.zone_group.
     """
     zigpy_endpoint = MagicMock(
-        profile_id=zha_profile.PROFILE_ID, in_clusters={CLUSTER_HUE_EFFECTS: MagicMock()}
+        profile_id=zha_profile.PROFILE_ID,
+        in_clusters={CLUSTER_HUE_EFFECTS: MagicMock(), CLUSTER_SCENES: MagicMock()},
     )
     device = _dev(lamp(1).ieee, available=True, manufacturer="Signify Netherlands B.V.", model=None)
     device.device.endpoints = {11: zigpy_endpoint}
@@ -651,12 +655,40 @@ async def test_lamp_classification(
         light.device.model = model
         light.supported_color_modes = modes
         ep.profile_id = profile_id
-        ep.in_clusters = {CLUSTER_HUE_EFFECTS: MagicMock()} if has_effects else {}
+        ep.in_clusters = (
+            {CLUSTER_SCENES: MagicMock(), CLUSTER_HUE_EFFECTS: MagicMock()}
+            if has_effects
+            else {CLUSTER_SCENES: MagicMock()}
+        )
         ct_map = {"light.lamp_01": expected} if ColorMode.COLOR_TEMP in modes else {}
         assert async_device_lights(hass) == {"light.lamp_01": lamp(1).ieee}
         assert async_color_temperature_lights(hass) == ct_map
         assert async_zone_lamps(hass, group_zone) == [expected]
         assert async_zone_lamps(hass, light_zone) == [expected]
+
+
+async def test_lamp_scenes_cluster_detection(
+    hass: HomeAssistant, light_proxy: MagicMock, light_zone: ZoneConfig
+) -> None:
+    light = light_proxy.get_entity_reference("light.lamp_01").entity_data.entity
+    ep = light.device.device.endpoints[11]
+    light.device.manufacturer = "GLEDOPTO"
+    light.device.model = "GL-C-008"
+    light.supported_color_modes = {ColorMode.COLOR_TEMP}
+    group_zone = ZoneConfig(group_id=GROUP, entity_id="light.zone_group")
+    base = lamp(1, LampKind.COLOR_TEMP, signify=False, hue_effects=False)
+
+    ep.in_clusters = {CLUSTER_SCENES: MagicMock()}
+    expected_with_scenes = replace(base, scenes_cluster=True)
+    assert async_zone_lamps(hass, group_zone) == [expected_with_scenes]
+    assert async_zone_lamps(hass, light_zone) == [expected_with_scenes]
+    assert async_color_temperature_lights(hass) == {"light.lamp_01": expected_with_scenes}
+
+    ep.in_clusters = {}
+    expected_without_scenes = replace(base, scenes_cluster=False)
+    assert async_zone_lamps(hass, group_zone) == [expected_without_scenes]
+    assert async_zone_lamps(hass, light_zone) == [expected_without_scenes]
+    assert async_color_temperature_lights(hass) == {"light.lamp_01": expected_without_scenes}
 
 
 async def test_unavailable_and_unknown_zone_lamps(

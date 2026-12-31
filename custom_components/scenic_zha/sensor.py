@@ -9,7 +9,8 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import ScenicZhaConfigEntry
-from .const import DOMAIN, SIGNAL_LIBRARY_UPDATED
+from .const import DOMAIN, SIGNAL_HEALTH_UPDATED, SIGNAL_LIBRARY_UPDATED, SIGNAL_PLAYBACK_UPDATED
+from .issues import degraded_compat_seams
 from .manager import ScenicZhaManager
 from .models import DEFAULT_ZONE_SCENES
 
@@ -21,9 +22,15 @@ async def async_setup_entry(
     entry: ScenicZhaConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the Scenic-ZHA hub catalog and full library sensors."""
+    """Set up the Scenic-ZHA hub catalog, full library, and health sensors."""
     manager = entry.runtime_data
-    async_add_entities([ScenicZhaCatalogSensor(manager), ScenicZhaLibrarySensor(manager)])
+    async_add_entities(
+        [
+            ScenicZhaCatalogSensor(manager),
+            ScenicZhaLibrarySensor(manager),
+            ScenicZhaHealthSensor(manager),
+        ]
+    )
 
 
 class _ScenicZhaOptionSensor(SensorEntity):
@@ -108,3 +115,54 @@ class ScenicZhaLibrarySensor(_ScenicZhaOptionSensor):
             for captured in zone.captured_scenes:
                 seen.setdefault(captured.name, None)
         self._attr_options = list(seen)
+
+
+class ScenicZhaHealthSensor(SensorEntity):
+    """Diagnostic sensor summarizing lamp reachability, compat seams, and cache capability stats."""
+
+    _attr_has_entity_name = True
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_should_poll = False
+    _attr_translation_key = "health"
+    _attr_unique_id = f"{DOMAIN}_health"
+    _unrecorded_attributes = frozenset({"degraded_seams", "unresponsive_lamps"})
+
+    def __init__(self, manager: ScenicZhaManager) -> None:
+        """Initialize the health sensor."""
+        self._manager = manager
+        self._attr_options = ["healthy", "lamps_unresponsive", "compat_degraded"]
+        self.entity_id = f"sensor.{DOMAIN}_health"
+
+    async def async_added_to_hass(self) -> None:
+        """Populate initial health state and listen for playback and compatibility updates."""
+        await super().async_added_to_hass()
+        self._refresh_health()
+        for signal in (SIGNAL_PLAYBACK_UPDATED, SIGNAL_HEALTH_UPDATED):
+            self.async_on_remove(
+                async_dispatcher_connect(self.hass, signal, self._handle_health_updated)
+            )
+
+    @callback
+    def _handle_health_updated(self) -> None:
+        """Refresh the sensor state and attributes when reachability or compat changes."""
+        self._refresh_health()
+        self.async_write_ha_state()
+
+    @callback
+    def _refresh_health(self) -> None:
+        """Update native state and diagnostic attributes from manager and compat state."""
+        seams = degraded_compat_seams()
+        unresponsive = self._manager.unresponsive_lamp_entity_ids()
+        stats = self._manager.cache.stats()
+        self._attr_native_value = (
+            "compat_degraded" if seams else "lamps_unresponsive" if unresponsive else "healthy"
+        )
+        self._attr_extra_state_attributes = {
+            "unresponsive_count": len(unresponsive),
+            "unresponsive_lamps": unresponsive,
+            "degraded_seams": seams,
+            "standard_add_lamps": stats["standard_add_lamps"],
+            "direct_fallback_lamps": stats["direct_fallback_lamps"],
+            "limited_table_lamps": stats["limited_table_lamps"],
+        }

@@ -9,11 +9,13 @@ from custom_components.scenic_zha.protocol import (
     EFFECT_FIRE,
     EFFECT_SPARKLE,
     MANUFACTURER_SIGNIFY,
+    MAX_LEVEL,
     GradientSceneContent,
     SceneContent,
     StaticSceneContent,
     add_empty_scene_payload,
     add_scene_payload,
+    add_standard_empty_scene_payload,
     add_static_scene_payload,
     deciseconds,
     dynamic_palette_payload,
@@ -300,3 +302,22 @@ def test_xy_packing_and_input_validation() -> None:
             dynamic_palette_payload(0, 0x80, [(0.3, 0.3)] * count)
     with pytest.raises(ValueError, match="positive"):
         planckian_xy(0)
+
+
+def test_add_standard_empty_scene_payload() -> None:
+    assert add_standard_empty_scene_payload(0xDD92, 0x0A, 4).hex() == "92dd0a" + "0400" + "00"
+    assert add_standard_empty_scene_payload(0x0001, 0x20, 300).hex() == "010020" + "2c01" + "00"
+    assert add_standard_empty_scene_payload(0xDD92, 0x0A, -5).hex() == "92dd0a" + "0000" + "00"
+    assert add_standard_empty_scene_payload(0xDD92, 0x0A, 0x10000).hex() == "92dd0a" + "ffff" + "00"
+
+
+def test_scene_content_from_xy_level() -> None:
+    assert SceneContent.from_xy_level((0.5, 0.25), 200) == SceneContent(
+        level=200, x=0x8000, y=0x4000
+    )
+    assert SceneContent.from_xy_level((0.5, 0.25), 0).level == 1
+    assert SceneContent.from_xy_level((0.5, 0.25), -10).level == 1
+    assert SceneContent.from_xy_level((0.5, 0.25), 300).level == MAX_LEVEL
+    assert SceneContent.from_xy_level((-0.2, 1.4), 200) == SceneContent.from_xy_level(
+        (0.0, 1.0), 200
+    )

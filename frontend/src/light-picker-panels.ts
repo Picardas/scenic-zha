@@ -2,8 +2,15 @@ import { html, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import { styleMap } from "lit/directives/style-map.js";
 import { hsvToRgb, kelvinToRgb } from "./colors.ts";
+import { t, type LangSource } from "./i18n.ts";
 import { EFFECT_SPEED_STEPS, isEffectPresetActive } from "./library.ts";
-import { COLOR_QUICK_SWATCHES, type ColorQuickSwatch, type KelvinQuickChip } from "./light-picker-math.ts";
+import {
+  COLOR_QUICK_SWATCHES,
+  colorSwatchName,
+  kelvinChipLabel,
+  type ColorQuickSwatch,
+  type KelvinQuickChip,
+} from "./light-picker-math.ts";
 import type { ScenicZhaSceneTile } from "./scene-tile.ts";
 import type { EffectBaseKey, EffectSceneEntry, RgbTuple, XyTuple } from "./types.ts";
 
@@ -33,13 +40,16 @@ export interface ColorPanelProps {
   hidden: boolean;
   inert: boolean;
   unavailable: boolean;
+  hs: { h: number; s: number };
   thumbLeftPct: number;
   thumbTopPct: number;
   thumbRgb: RgbTuple;
+  lang?: LangSource;
   onWheelPointerDown: (ev: PointerEvent) => void;
   onWheelPointerMove: (ev: PointerEvent) => void;
   onWheelPointerUp: (ev: PointerEvent) => void;
   onWheelPointerCancel: (ev: PointerEvent) => void;
+  onWheelKeyDown: (ev: KeyboardEvent) => void;
   onSwatchClick: (sw: ColorQuickSwatch) => void;
 }
 
@@ -56,6 +66,7 @@ export interface TempPanelProps {
   thumbRgb: RgbTuple;
   shownOn: boolean;
   chips: KelvinQuickChip[];
+  lang?: LangSource;
   onDiscPointerDown: (ev: PointerEvent) => void;
   onDiscPointerMove: (ev: PointerEvent) => void;
   onDiscPointerUp: (ev: PointerEvent) => void;
@@ -75,6 +86,7 @@ export interface EffectsPanelProps {
   draft: EffectDraft | null;
   hasColor: boolean;
   spdStep: number;
+  lang?: LangSource;
   onSelectEffect: (base: EffectBaseKey) => void;
   onImgLoad: (imgUrl: string, ev: Event) => void;
   onImgError: (imgUrl: string) => void;
@@ -89,19 +101,40 @@ export interface ScenesPanelProps {
   inert: boolean;
   unavailable: boolean;
   tiles: ScenicZhaSceneTile[];
+  lang?: LangSource;
 }
 
 export function renderColorPanel(opts: ColorPanelProps): TemplateResult {
+  const lang = opts.lang ?? "en";
+  const hue = Math.round(opts.hs.h);
+  const sat = Math.round(opts.hs.s);
+
   return html`
-    <div class="lp-panel" ?hidden=${opts.hidden} ?inert=${opts.inert}>
+    <div
+      class="lp-panel"
+      role="tabpanel"
+      id="lp-panel-color"
+      aria-labelledby="lp-tab-color"
+      tabindex="0"
+      ?hidden=${opts.hidden}
+      ?inert=${opts.inert}
+    >
       <div class="lp-wheel-wrap">
         <div
           class="lp-wheel"
-          aria-label="Colour wheel"
+          tabindex=${opts.unavailable ? -1 : 0}
+          role="slider"
+          aria-label=${t("picker_colour_wheel", lang)}
+          aria-valuemin="0"
+          aria-valuemax="360"
+          aria-valuenow=${String(hue)}
+          aria-valuetext=${t("picker_hue_sat_valuetext", lang, { hue, sat })}
+          aria-disabled=${opts.unavailable ? "true" : "false"}
           @pointerdown=${opts.onWheelPointerDown}
           @pointermove=${opts.onWheelPointerMove}
           @pointerup=${opts.onWheelPointerUp}
           @pointercancel=${opts.onWheelPointerCancel}
+          @keydown=${opts.onWheelKeyDown}
         >
           <span
             class="lp-thumb"
@@ -115,12 +148,13 @@ export function renderColorPanel(opts: ColorPanelProps): TemplateResult {
         <div class="lp-swatches">
           ${COLOR_QUICK_SWATCHES.map((sw) => {
             const rgb = hsvToRgb(sw.hs[0], sw.hs[1] / 100, 255);
+            const swName = colorSwatchName(sw, lang);
             return html`
               <button
                 type="button"
                 class="lp-sw"
-                title=${sw.name}
-                aria-label=${sw.name}
+                title=${swName}
+                aria-label=${swName}
                 ?disabled=${opts.unavailable}
                 style=${`background: rgb(${rgb.join(", ")})`}
                 @click=${() => opts.onSwatchClick(sw)}
@@ -134,14 +168,24 @@ export function renderColorPanel(opts: ColorPanelProps): TemplateResult {
 }
 
 export function renderTempPanel(opts: TempPanelProps): TemplateResult {
+  const lang = opts.lang ?? "en";
+
   return html`
-    <div class="lp-panel" ?hidden=${opts.hidden} ?inert=${opts.inert}>
+    <div
+      class="lp-panel"
+      role="tabpanel"
+      id="lp-panel-temp"
+      aria-labelledby="lp-tab-temp"
+      tabindex="0"
+      ?hidden=${opts.hidden}
+      ?inert=${opts.inert}
+    >
       <div class="lp-temp-wrap">
         <div
           class="lp-ct-disc"
           tabindex=${opts.unavailable ? -1 : 0}
           role="slider"
-          aria-label="Colour temperature"
+          aria-label=${t("picker_colour_temp", lang)}
           aria-valuemin=${String(opts.ctMin)}
           aria-valuemax=${String(opts.ctMax)}
           aria-valuenow=${String(opts.kelvin)}
@@ -168,6 +212,7 @@ export function renderTempPanel(opts: TempPanelProps): TemplateResult {
           ${opts.chips.map((chip) => {
             const dotRgb = kelvinToRgb(chip.kelvin) || [255, 220, 180];
             const pressed = opts.shownOn && Math.abs(chip.kelvin - opts.kelvin) <= 60;
+            const chipLabel = opts.lang !== undefined ? kelvinChipLabel(chip.kelvin, lang) : chip.label;
             return html`
               <button
                 type="button"
@@ -178,7 +223,7 @@ export function renderTempPanel(opts: TempPanelProps): TemplateResult {
                 @click=${() => opts.onChipClick(chip.kelvin)}
               >
                 <span class="lp-k-dot" style=${`background: rgb(${dotRgb.join(", ")})`}></span>
-                <span>${chip.label}</span>
+                <span>${chipLabel}</span>
                 <span class="lp-k-num">${chip.kelvin} K</span>
               </button>
             `;
@@ -190,13 +235,22 @@ export function renderTempPanel(opts: TempPanelProps): TemplateResult {
 }
 
 export function renderEffectsPanel(opts: EffectsPanelProps): TemplateResult {
+  const lang = opts.lang ?? "en";
   const showCtl = Boolean(opts.chosenBase);
   const span = EFFECT_SPEED_STEPS - 1;
   const frac = span > 0 ? Math.max(0, Math.min(1, (opts.spdStep - 1) / span)) : 0;
   const activeIdx = Math.round(frac * span);
 
   return html`
-    <div class="lp-panel" ?hidden=${opts.hidden} ?inert=${opts.inert}>
+    <div
+      class="lp-panel"
+      role="tabpanel"
+      id="lp-panel-effects"
+      aria-labelledby="lp-tab-effects"
+      tabindex="0"
+      ?hidden=${opts.hidden}
+      ?inert=${opts.inert}
+    >
       <div class="lp-fx-grid">
         ${opts.effectButtons.map((btn) => {
           const hasImg = Boolean(btn.imgUrl && !btn.imgFailed);
@@ -249,7 +303,7 @@ export function renderEffectsPanel(opts: EffectsPanelProps): TemplateResult {
                       aria-pressed=${String(Boolean(pressed))}
                       @click=${() => opts.onSelectPreset(p)}
                     >
-                      ${p.chip_name || p.name || "Default"}
+                      ${p.chip_name || p.name || t("common_default", lang)}
                     </button>
                   `;
                 })}
@@ -259,7 +313,7 @@ export function renderEffectsPanel(opts: EffectsPanelProps): TemplateResult {
         ${showCtl
           ? html`
               <label class="lp-fx-row">
-                <span class="lp-fx-lbl">Speed</span>
+                <span class="lp-fx-lbl">${t("picker_speed", lang)}</span>
                 <span
                   class="rng stepped"
                   style=${`--frac: ${frac}`}
@@ -286,8 +340,10 @@ export function renderEffectsPanel(opts: EffectsPanelProps): TemplateResult {
                     min="1"
                     max=${String(EFFECT_SPEED_STEPS)}
                     step="1"
+                    value=${String(opts.spdStep)}
                     .value=${live(String(opts.spdStep))}
-                    aria-label="Effect speed"
+                    aria-label=${t("picker_effect_speed", lang)}
+                    aria-valuetext=${`${opts.spdStep} / ${EFFECT_SPEED_STEPS}`}
                     ?disabled=${opts.unavailable}
                     @input=${(ev: Event) => {
                       const val = Number((ev.currentTarget as HTMLInputElement).value);
@@ -311,7 +367,7 @@ export function renderEffectsPanel(opts: EffectsPanelProps): TemplateResult {
                 ?disabled=${opts.unavailable}
                 @click=${opts.onStopEffect}
               >
-                Stop effect
+                ${t("picker_stop_effect", lang)}
               </button>
             `
           : nothing}
@@ -321,9 +377,21 @@ export function renderEffectsPanel(opts: EffectsPanelProps): TemplateResult {
 }
 
 export function renderScenesPanel(opts: ScenesPanelProps): TemplateResult {
+  const lang = opts.lang ?? "en";
+
   return html`
-    <div class="lp-panel" ?hidden=${opts.hidden} ?inert=${opts.inert}>
-      <div class="lp-scenes" aria-disabled=${String(opts.unavailable)}>${opts.tiles}</div>
+    <div
+      class="lp-panel"
+      role="tabpanel"
+      id="lp-panel-scenes"
+      aria-labelledby="lp-tab-scenes"
+      tabindex="0"
+      ?hidden=${opts.hidden}
+      ?inert=${opts.inert}
+    >
+      <div class="lp-scenes" aria-label=${t("picker_own_scenes", lang)} aria-disabled=${String(opts.unavailable)}>
+        ${opts.tiles}
+      </div>
     </div>
   `;
 }

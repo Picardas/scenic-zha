@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 import functools
@@ -411,17 +412,38 @@ class _LovelaceCompatState:
 
 
 _lovelace_compat = _LovelaceCompatState()
+_lovelace_compat_listeners: list[Callable[[], None]] = []
+
+
+def add_lovelace_compat_listener(cb: Callable[[], None]) -> Callable[[], None]:
+    """Subscribe `cb` to Lovelace degradation transitions; return idempotent unsubscribe."""
+    _lovelace_compat_listeners.append(cb)
+    removed = False
+
+    def _unsub() -> None:
+        nonlocal removed
+        if removed:
+            return
+        removed = True
+        with suppress(ValueError):
+            _lovelace_compat_listeners.remove(cb)
+
+    return _unsub
 
 
 @functools.cache
 def _warn_lovelace_changed(reason: str) -> None:
     """Log once per reason that Home Assistant's Lovelace data shape changed."""
+    was_degraded = _lovelace_compat.degraded
     _lovelace_compat.degraded = True
     _LOGGER.warning(
         "Can't inspect Home Assistant's Lovelace dashboards (%s): dashboard lookup degraded "
         "until Scenic-ZHA is updated",
         reason,
     )
+    if not was_degraded:
+        for listener in tuple(_lovelace_compat_listeners):
+            listener()
 
 
 def lovelace_compat_degraded() -> bool:
@@ -432,6 +454,7 @@ def lovelace_compat_degraded() -> bool:
 def reset_lovelace_compat() -> None:
     """Reset Lovelace compatibility degradation state and warning cache (for tests)."""
     _lovelace_compat.degraded = False
+    _lovelace_compat_listeners.clear()
     _warn_lovelace_changed.cache_clear()
 
 

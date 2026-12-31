@@ -13,44 +13,44 @@
   var s = /* @__PURE__ */ Symbol();
   var o = /* @__PURE__ */ new WeakMap();
   var n = class {
-    constructor(t5, e5, o6) {
+    constructor(t6, e5, o6) {
       if (this._$cssResult$ = true, o6 !== s) throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");
-      this.cssText = t5, this.t = e5;
+      this.cssText = t6, this.t = e5;
     }
     get styleSheet() {
-      let t5 = this.o;
+      let t6 = this.o;
       const s4 = this.t;
-      if (e && void 0 === t5) {
+      if (e && void 0 === t6) {
         const e5 = void 0 !== s4 && 1 === s4.length;
-        e5 && (t5 = o.get(s4)), void 0 === t5 && ((this.o = t5 = new CSSStyleSheet()).replaceSync(this.cssText), e5 && o.set(s4, t5));
+        e5 && (t6 = o.get(s4)), void 0 === t6 && ((this.o = t6 = new CSSStyleSheet()).replaceSync(this.cssText), e5 && o.set(s4, t6));
       }
-      return t5;
+      return t6;
     }
     toString() {
       return this.cssText;
     }
   };
-  var r = (t5) => new n("string" == typeof t5 ? t5 : t5 + "", void 0, s);
-  var i = (t5, ...e5) => {
-    const o6 = 1 === t5.length ? t5[0] : e5.reduce((e6, s4, o7) => e6 + ((t6) => {
-      if (true === t6._$cssResult$) return t6.cssText;
-      if ("number" == typeof t6) return t6;
-      throw Error("Value passed to 'css' function must be a 'css' function result: " + t6 + ". Use 'unsafeCSS' to pass non-literal values, but take care to ensure page security.");
-    })(s4) + t5[o7 + 1], t5[0]);
-    return new n(o6, t5, s);
+  var r = (t6) => new n("string" == typeof t6 ? t6 : t6 + "", void 0, s);
+  var i = (t6, ...e5) => {
+    const o6 = 1 === t6.length ? t6[0] : e5.reduce((e6, s4, o7) => e6 + ((t7) => {
+      if (true === t7._$cssResult$) return t7.cssText;
+      if ("number" == typeof t7) return t7;
+      throw Error("Value passed to 'css' function must be a 'css' function result: " + t7 + ". Use 'unsafeCSS' to pass non-literal values, but take care to ensure page security.");
+    })(s4) + t6[o7 + 1], t6[0]);
+    return new n(o6, t6, s);
   };
   var S = (s4, o6) => {
-    if (e) s4.adoptedStyleSheets = o6.map((t5) => t5 instanceof CSSStyleSheet ? t5 : t5.styleSheet);
+    if (e) s4.adoptedStyleSheets = o6.map((t6) => t6 instanceof CSSStyleSheet ? t6 : t6.styleSheet);
     else for (const e5 of o6) {
       const o7 = document.createElement("style"), n5 = t.litNonce;
       void 0 !== n5 && o7.setAttribute("nonce", n5), o7.textContent = e5.cssText, s4.appendChild(o7);
     }
   };
-  var c = e ? (t5) => t5 : (t5) => t5 instanceof CSSStyleSheet ? ((t6) => {
+  var c = e ? (t6) => t6 : (t6) => t6 instanceof CSSStyleSheet ? ((t7) => {
     let e5 = "";
-    for (const s4 of t6.cssRules) e5 += s4.cssText;
+    for (const s4 of t7.cssRules) e5 += s4.cssText;
     return r(e5);
-  })(t5) : t5;
+  })(t6) : t6;
 
   // node_modules/@lit/reactive-element/reactive-element.js
   /**
@@ -63,86 +63,86 @@
   var c2 = a.trustedTypes;
   var l = c2 ? c2.emptyScript : "";
   var p = a.reactiveElementPolyfillSupport;
-  var d = (t5, s4) => t5;
-  var u = { toAttribute(t5, s4) {
+  var d = (t6, s4) => t6;
+  var u = { toAttribute(t6, s4) {
     switch (s4) {
       case Boolean:
-        t5 = t5 ? l : null;
+        t6 = t6 ? l : null;
         break;
       case Object:
       case Array:
-        t5 = null == t5 ? t5 : JSON.stringify(t5);
+        t6 = null == t6 ? t6 : JSON.stringify(t6);
     }
-    return t5;
-  }, fromAttribute(t5, s4) {
-    let i7 = t5;
+    return t6;
+  }, fromAttribute(t6, s4) {
+    let i7 = t6;
     switch (s4) {
       case Boolean:
-        i7 = null !== t5;
+        i7 = null !== t6;
         break;
       case Number:
-        i7 = null === t5 ? null : Number(t5);
+        i7 = null === t6 ? null : Number(t6);
         break;
       case Object:
       case Array:
         try {
-          i7 = JSON.parse(t5);
-        } catch (t6) {
+          i7 = JSON.parse(t6);
+        } catch (t7) {
           i7 = null;
         }
     }
     return i7;
   } };
-  var f = (t5, s4) => !i2(t5, s4);
+  var f = (t6, s4) => !i2(t6, s4);
   var b = { attribute: true, type: String, converter: u, reflect: false, useDefault: false, hasChanged: f };
   Symbol.metadata ??= /* @__PURE__ */ Symbol("metadata"), a.litPropertyMetadata ??= /* @__PURE__ */ new WeakMap();
   var y = class extends HTMLElement {
-    static addInitializer(t5) {
-      this._$Ei(), (this.l ??= []).push(t5);
+    static addInitializer(t6) {
+      this._$Ei(), (this.l ??= []).push(t6);
     }
     static get observedAttributes() {
       return this.finalize(), this._$Eh && [...this._$Eh.keys()];
     }
-    static createProperty(t5, s4 = b) {
-      if (s4.state && (s4.attribute = false), this._$Ei(), this.prototype.hasOwnProperty(t5) && ((s4 = Object.create(s4)).wrapped = true), this.elementProperties.set(t5, s4), !s4.noAccessor) {
-        const i7 = /* @__PURE__ */ Symbol(), h3 = this.getPropertyDescriptor(t5, i7, s4);
-        void 0 !== h3 && e2(this.prototype, t5, h3);
+    static createProperty(t6, s4 = b) {
+      if (s4.state && (s4.attribute = false), this._$Ei(), this.prototype.hasOwnProperty(t6) && ((s4 = Object.create(s4)).wrapped = true), this.elementProperties.set(t6, s4), !s4.noAccessor) {
+        const i7 = /* @__PURE__ */ Symbol(), h3 = this.getPropertyDescriptor(t6, i7, s4);
+        void 0 !== h3 && e2(this.prototype, t6, h3);
       }
     }
-    static getPropertyDescriptor(t5, s4, i7) {
-      const { get: e5, set: r5 } = h(this.prototype, t5) ?? { get() {
+    static getPropertyDescriptor(t6, s4, i7) {
+      const { get: e5, set: r5 } = h(this.prototype, t6) ?? { get() {
         return this[s4];
-      }, set(t6) {
-        this[s4] = t6;
+      }, set(t7) {
+        this[s4] = t7;
       } };
       return { get: e5, set(s5) {
         const h3 = e5?.call(this);
-        r5?.call(this, s5), this.requestUpdate(t5, h3, i7);
+        r5?.call(this, s5), this.requestUpdate(t6, h3, i7);
       }, configurable: true, enumerable: true };
     }
-    static getPropertyOptions(t5) {
-      return this.elementProperties.get(t5) ?? b;
+    static getPropertyOptions(t6) {
+      return this.elementProperties.get(t6) ?? b;
     }
     static _$Ei() {
       if (this.hasOwnProperty(d("elementProperties"))) return;
-      const t5 = n2(this);
-      t5.finalize(), void 0 !== t5.l && (this.l = [...t5.l]), this.elementProperties = new Map(t5.elementProperties);
+      const t6 = n2(this);
+      t6.finalize(), void 0 !== t6.l && (this.l = [...t6.l]), this.elementProperties = new Map(t6.elementProperties);
     }
     static finalize() {
       if (this.hasOwnProperty(d("finalized"))) return;
       if (this.finalized = true, this._$Ei(), this.hasOwnProperty(d("properties"))) {
-        const t6 = this.properties, s4 = [...r2(t6), ...o2(t6)];
-        for (const i7 of s4) this.createProperty(i7, t6[i7]);
+        const t7 = this.properties, s4 = [...r2(t7), ...o2(t7)];
+        for (const i7 of s4) this.createProperty(i7, t7[i7]);
       }
-      const t5 = this[Symbol.metadata];
-      if (null !== t5) {
-        const s4 = litPropertyMetadata.get(t5);
-        if (void 0 !== s4) for (const [t6, i7] of s4) this.elementProperties.set(t6, i7);
+      const t6 = this[Symbol.metadata];
+      if (null !== t6) {
+        const s4 = litPropertyMetadata.get(t6);
+        if (void 0 !== s4) for (const [t7, i7] of s4) this.elementProperties.set(t7, i7);
       }
       this._$Eh = /* @__PURE__ */ new Map();
-      for (const [t6, s4] of this.elementProperties) {
-        const i7 = this._$Eu(t6, s4);
-        void 0 !== i7 && this._$Eh.set(i7, t6);
+      for (const [t7, s4] of this.elementProperties) {
+        const i7 = this._$Eu(t7, s4);
+        void 0 !== i7 && this._$Eh.set(i7, t7);
       }
       this.elementStyles = this.finalizeStyles(this.styles);
     }
@@ -154,78 +154,78 @@
       } else void 0 !== s4 && i7.push(c(s4));
       return i7;
     }
-    static _$Eu(t5, s4) {
+    static _$Eu(t6, s4) {
       const i7 = s4.attribute;
-      return false === i7 ? void 0 : "string" == typeof i7 ? i7 : "string" == typeof t5 ? t5.toLowerCase() : void 0;
+      return false === i7 ? void 0 : "string" == typeof i7 ? i7 : "string" == typeof t6 ? t6.toLowerCase() : void 0;
     }
     constructor() {
       super(), this._$Ep = void 0, this.isUpdatePending = false, this.hasUpdated = false, this._$Em = null, this._$Ev();
     }
     _$Ev() {
-      this._$ES = new Promise((t5) => this.enableUpdating = t5), this._$AL = /* @__PURE__ */ new Map(), this._$E_(), this.requestUpdate(), this.constructor.l?.forEach((t5) => t5(this));
+      this._$ES = new Promise((t6) => this.enableUpdating = t6), this._$AL = /* @__PURE__ */ new Map(), this._$E_(), this.requestUpdate(), this.constructor.l?.forEach((t6) => t6(this));
     }
-    addController(t5) {
-      (this._$EO ??= /* @__PURE__ */ new Set()).add(t5), void 0 !== this.renderRoot && this.isConnected && t5.hostConnected?.();
+    addController(t6) {
+      (this._$EO ??= /* @__PURE__ */ new Set()).add(t6), void 0 !== this.renderRoot && this.isConnected && t6.hostConnected?.();
     }
-    removeController(t5) {
-      this._$EO?.delete(t5);
+    removeController(t6) {
+      this._$EO?.delete(t6);
     }
     _$E_() {
-      const t5 = /* @__PURE__ */ new Map(), s4 = this.constructor.elementProperties;
-      for (const i7 of s4.keys()) this.hasOwnProperty(i7) && (t5.set(i7, this[i7]), delete this[i7]);
-      t5.size > 0 && (this._$Ep = t5);
+      const t6 = /* @__PURE__ */ new Map(), s4 = this.constructor.elementProperties;
+      for (const i7 of s4.keys()) this.hasOwnProperty(i7) && (t6.set(i7, this[i7]), delete this[i7]);
+      t6.size > 0 && (this._$Ep = t6);
     }
     createRenderRoot() {
-      const t5 = this.shadowRoot ?? this.attachShadow(this.constructor.shadowRootOptions);
-      return S(t5, this.constructor.elementStyles), t5;
+      const t6 = this.shadowRoot ?? this.attachShadow(this.constructor.shadowRootOptions);
+      return S(t6, this.constructor.elementStyles), t6;
     }
     connectedCallback() {
-      this.renderRoot ??= this.createRenderRoot(), this.enableUpdating(true), this._$EO?.forEach((t5) => t5.hostConnected?.());
+      this.renderRoot ??= this.createRenderRoot(), this.enableUpdating(true), this._$EO?.forEach((t6) => t6.hostConnected?.());
     }
-    enableUpdating(t5) {
+    enableUpdating(t6) {
     }
     disconnectedCallback() {
-      this._$EO?.forEach((t5) => t5.hostDisconnected?.());
+      this._$EO?.forEach((t6) => t6.hostDisconnected?.());
     }
-    attributeChangedCallback(t5, s4, i7) {
-      this._$AK(t5, i7);
+    attributeChangedCallback(t6, s4, i7) {
+      this._$AK(t6, i7);
     }
-    _$ET(t5, s4) {
-      const i7 = this.constructor.elementProperties.get(t5), e5 = this.constructor._$Eu(t5, i7);
+    _$ET(t6, s4) {
+      const i7 = this.constructor.elementProperties.get(t6), e5 = this.constructor._$Eu(t6, i7);
       if (void 0 !== e5 && true === i7.reflect) {
         const h3 = (void 0 !== i7.converter?.toAttribute ? i7.converter : u).toAttribute(s4, i7.type);
-        this._$Em = t5, null == h3 ? this.removeAttribute(e5) : this.setAttribute(e5, h3), this._$Em = null;
+        this._$Em = t6, null == h3 ? this.removeAttribute(e5) : this.setAttribute(e5, h3), this._$Em = null;
       }
     }
-    _$AK(t5, s4) {
-      const i7 = this.constructor, e5 = i7._$Eh.get(t5);
+    _$AK(t6, s4) {
+      const i7 = this.constructor, e5 = i7._$Eh.get(t6);
       if (void 0 !== e5 && this._$Em !== e5) {
-        const t6 = i7.getPropertyOptions(e5), h3 = "function" == typeof t6.converter ? { fromAttribute: t6.converter } : void 0 !== t6.converter?.fromAttribute ? t6.converter : u;
+        const t7 = i7.getPropertyOptions(e5), h3 = "function" == typeof t7.converter ? { fromAttribute: t7.converter } : void 0 !== t7.converter?.fromAttribute ? t7.converter : u;
         this._$Em = e5;
-        const r5 = h3.fromAttribute(s4, t6.type);
+        const r5 = h3.fromAttribute(s4, t7.type);
         this[e5] = r5 ?? this._$Ej?.get(e5) ?? r5, this._$Em = null;
       }
     }
-    requestUpdate(t5, s4, i7, e5 = false, h3) {
-      if (void 0 !== t5) {
+    requestUpdate(t6, s4, i7, e5 = false, h3) {
+      if (void 0 !== t6) {
         const r5 = this.constructor;
-        if (false === e5 && (h3 = this[t5]), i7 ??= r5.getPropertyOptions(t5), !((i7.hasChanged ?? f)(h3, s4) || i7.useDefault && i7.reflect && h3 === this._$Ej?.get(t5) && !this.hasAttribute(r5._$Eu(t5, i7)))) return;
-        this.C(t5, s4, i7);
+        if (false === e5 && (h3 = this[t6]), i7 ??= r5.getPropertyOptions(t6), !((i7.hasChanged ?? f)(h3, s4) || i7.useDefault && i7.reflect && h3 === this._$Ej?.get(t6) && !this.hasAttribute(r5._$Eu(t6, i7)))) return;
+        this.C(t6, s4, i7);
       }
       false === this.isUpdatePending && (this._$ES = this._$EP());
     }
-    C(t5, s4, { useDefault: i7, reflect: e5, wrapped: h3 }, r5) {
-      i7 && !(this._$Ej ??= /* @__PURE__ */ new Map()).has(t5) && (this._$Ej.set(t5, r5 ?? s4 ?? this[t5]), true !== h3 || void 0 !== r5) || (this._$AL.has(t5) || (this.hasUpdated || i7 || (s4 = void 0), this._$AL.set(t5, s4)), true === e5 && this._$Em !== t5 && (this._$Eq ??= /* @__PURE__ */ new Set()).add(t5));
+    C(t6, s4, { useDefault: i7, reflect: e5, wrapped: h3 }, r5) {
+      i7 && !(this._$Ej ??= /* @__PURE__ */ new Map()).has(t6) && (this._$Ej.set(t6, r5 ?? s4 ?? this[t6]), true !== h3 || void 0 !== r5) || (this._$AL.has(t6) || (this.hasUpdated || i7 || (s4 = void 0), this._$AL.set(t6, s4)), true === e5 && this._$Em !== t6 && (this._$Eq ??= /* @__PURE__ */ new Set()).add(t6));
     }
     async _$EP() {
       this.isUpdatePending = true;
       try {
         await this._$ES;
-      } catch (t6) {
-        Promise.reject(t6);
+      } catch (t7) {
+        Promise.reject(t7);
       }
-      const t5 = this.scheduleUpdate();
-      return null != t5 && await t5, !this.isUpdatePending;
+      const t6 = this.scheduleUpdate();
+      return null != t6 && await t6, !this.isUpdatePending;
     }
     scheduleUpdate() {
       return this.performUpdate();
@@ -234,28 +234,28 @@
       if (!this.isUpdatePending) return;
       if (!this.hasUpdated) {
         if (this.renderRoot ??= this.createRenderRoot(), this._$Ep) {
-          for (const [t7, s5] of this._$Ep) this[t7] = s5;
+          for (const [t8, s5] of this._$Ep) this[t8] = s5;
           this._$Ep = void 0;
         }
-        const t6 = this.constructor.elementProperties;
-        if (t6.size > 0) for (const [s5, i7] of t6) {
-          const { wrapped: t7 } = i7, e5 = this[s5];
-          true !== t7 || this._$AL.has(s5) || void 0 === e5 || this.C(s5, void 0, i7, e5);
+        const t7 = this.constructor.elementProperties;
+        if (t7.size > 0) for (const [s5, i7] of t7) {
+          const { wrapped: t8 } = i7, e5 = this[s5];
+          true !== t8 || this._$AL.has(s5) || void 0 === e5 || this.C(s5, void 0, i7, e5);
         }
       }
-      let t5 = false;
+      let t6 = false;
       const s4 = this._$AL;
       try {
-        t5 = this.shouldUpdate(s4), t5 ? (this.willUpdate(s4), this._$EO?.forEach((t6) => t6.hostUpdate?.()), this.update(s4)) : this._$EM();
+        t6 = this.shouldUpdate(s4), t6 ? (this.willUpdate(s4), this._$EO?.forEach((t7) => t7.hostUpdate?.()), this.update(s4)) : this._$EM();
       } catch (s5) {
-        throw t5 = false, this._$EM(), s5;
+        throw t6 = false, this._$EM(), s5;
       }
-      t5 && this._$AE(s4);
+      t6 && this._$AE(s4);
     }
-    willUpdate(t5) {
+    willUpdate(t6) {
     }
-    _$AE(t5) {
-      this._$EO?.forEach((t6) => t6.hostUpdated?.()), this.hasUpdated || (this.hasUpdated = true, this.firstUpdated(t5)), this.updated(t5);
+    _$AE(t6) {
+      this._$EO?.forEach((t7) => t7.hostUpdated?.()), this.hasUpdated || (this.hasUpdated = true, this.firstUpdated(t6)), this.updated(t6);
     }
     _$EM() {
       this._$AL = /* @__PURE__ */ new Map(), this.isUpdatePending = false;
@@ -266,15 +266,15 @@
     getUpdateComplete() {
       return this._$ES;
     }
-    shouldUpdate(t5) {
+    shouldUpdate(t6) {
       return true;
     }
-    update(t5) {
-      this._$Eq &&= this._$Eq.forEach((t6) => this._$ET(t6, this[t6])), this._$EM();
+    update(t6) {
+      this._$Eq &&= this._$Eq.forEach((t7) => this._$ET(t7, this[t7])), this._$EM();
     }
-    updated(t5) {
+    updated(t6) {
     }
-    firstUpdated(t5) {
+    firstUpdated(t6) {
     }
   };
   y.elementStyles = [], y.shadowRootOptions = { mode: "open" }, y[d("elementProperties")] = /* @__PURE__ */ new Map(), y[d("finalized")] = /* @__PURE__ */ new Map(), p?.({ ReactiveElement: y }), (a.reactiveElementVersions ??= []).push("2.1.2");
@@ -286,18 +286,18 @@
    * SPDX-License-Identifier: BSD-3-Clause
    */
   var t2 = globalThis;
-  var i3 = (t5) => t5;
+  var i3 = (t6) => t6;
   var s2 = t2.trustedTypes;
-  var e3 = s2 ? s2.createPolicy("lit-html", { createHTML: (t5) => t5 }) : void 0;
+  var e3 = s2 ? s2.createPolicy("lit-html", { createHTML: (t6) => t6 }) : void 0;
   var h2 = "$lit$";
   var o3 = `lit$${Math.random().toFixed(9).slice(2)}$`;
   var n3 = "?" + o3;
   var r3 = `<${n3}>`;
   var l2 = document;
   var c3 = () => l2.createComment("");
-  var a2 = (t5) => null === t5 || "object" != typeof t5 && "function" != typeof t5;
+  var a2 = (t6) => null === t6 || "object" != typeof t6 && "function" != typeof t6;
   var u2 = Array.isArray;
-  var d2 = (t5) => u2(t5) || "function" == typeof t5?.[Symbol.iterator];
+  var d2 = (t6) => u2(t6) || "function" == typeof t6?.[Symbol.iterator];
   var f2 = "[ 	\n\f\r]";
   var v = /<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g;
   var _ = /-->/g;
@@ -307,7 +307,7 @@
   var g = /'/g;
   var $ = /"/g;
   var y2 = /^(?:script|style|textarea|title)$/i;
-  var x = (t5) => (i7, ...s4) => ({ _$litType$: t5, strings: i7, values: s4 });
+  var x = (t6) => (i7, ...s4) => ({ _$litType$: t6, strings: i7, values: s4 });
   var b2 = x(1);
   var w = x(2);
   var T = x(3);
@@ -315,68 +315,68 @@
   var A = /* @__PURE__ */ Symbol.for("lit-nothing");
   var C = /* @__PURE__ */ new WeakMap();
   var P = l2.createTreeWalker(l2, 129);
-  function V(t5, i7) {
-    if (!u2(t5) || !t5.hasOwnProperty("raw")) throw Error("invalid template strings array");
+  function V(t6, i7) {
+    if (!u2(t6) || !t6.hasOwnProperty("raw")) throw Error("invalid template strings array");
     return void 0 !== e3 ? e3.createHTML(i7) : i7;
   }
-  var N = (t5, i7) => {
-    const s4 = t5.length - 1, e5 = [];
+  var N = (t6, i7) => {
+    const s4 = t6.length - 1, e5 = [];
     let n5, l4 = 2 === i7 ? "<svg>" : 3 === i7 ? "<math>" : "", c4 = v;
     for (let i8 = 0; i8 < s4; i8++) {
-      const s5 = t5[i8];
+      const s5 = t6[i8];
       let a3, u3, d3 = -1, f3 = 0;
       for (; f3 < s5.length && (c4.lastIndex = f3, u3 = c4.exec(s5), null !== u3); ) f3 = c4.lastIndex, c4 === v ? "!--" === u3[1] ? c4 = _ : void 0 !== u3[1] ? c4 = m : void 0 !== u3[2] ? (y2.test(u3[2]) && (n5 = RegExp("</" + u3[2], "g")), c4 = p2) : void 0 !== u3[3] && (c4 = p2) : c4 === p2 ? ">" === u3[0] ? (c4 = n5 ?? v, d3 = -1) : void 0 === u3[1] ? d3 = -2 : (d3 = c4.lastIndex - u3[2].length, a3 = u3[1], c4 = void 0 === u3[3] ? p2 : '"' === u3[3] ? $ : g) : c4 === $ || c4 === g ? c4 = p2 : c4 === _ || c4 === m ? c4 = v : (c4 = p2, n5 = void 0);
-      const x2 = c4 === p2 && t5[i8 + 1].startsWith("/>") ? " " : "";
+      const x2 = c4 === p2 && t6[i8 + 1].startsWith("/>") ? " " : "";
       l4 += c4 === v ? s5 + r3 : d3 >= 0 ? (e5.push(a3), s5.slice(0, d3) + h2 + s5.slice(d3) + o3 + x2) : s5 + o3 + (-2 === d3 ? i8 : x2);
     }
-    return [V(t5, l4 + (t5[s4] || "<?>") + (2 === i7 ? "</svg>" : 3 === i7 ? "</math>" : "")), e5];
+    return [V(t6, l4 + (t6[s4] || "<?>") + (2 === i7 ? "</svg>" : 3 === i7 ? "</math>" : "")), e5];
   };
   var S2 = class _S {
-    constructor({ strings: t5, _$litType$: i7 }, e5) {
+    constructor({ strings: t6, _$litType$: i7 }, e5) {
       let r5;
       this.parts = [];
       let l4 = 0, a3 = 0;
-      const u3 = t5.length - 1, d3 = this.parts, [f3, v2] = N(t5, i7);
+      const u3 = t6.length - 1, d3 = this.parts, [f3, v2] = N(t6, i7);
       if (this.el = _S.createElement(f3, e5), P.currentNode = this.el.content, 2 === i7 || 3 === i7) {
-        const t6 = this.el.content.firstChild;
-        t6.replaceWith(...t6.childNodes);
+        const t7 = this.el.content.firstChild;
+        t7.replaceWith(...t7.childNodes);
       }
       for (; null !== (r5 = P.nextNode()) && d3.length < u3; ) {
         if (1 === r5.nodeType) {
-          if (r5.hasAttributes()) for (const t6 of r5.getAttributeNames()) if (t6.endsWith(h2)) {
-            const i8 = v2[a3++], s4 = r5.getAttribute(t6).split(o3), e6 = /([.?@])?(.*)/.exec(i8);
-            d3.push({ type: 1, index: l4, name: e6[2], strings: s4, ctor: "." === e6[1] ? I : "?" === e6[1] ? L : "@" === e6[1] ? z : H }), r5.removeAttribute(t6);
-          } else t6.startsWith(o3) && (d3.push({ type: 6, index: l4 }), r5.removeAttribute(t6));
+          if (r5.hasAttributes()) for (const t7 of r5.getAttributeNames()) if (t7.endsWith(h2)) {
+            const i8 = v2[a3++], s4 = r5.getAttribute(t7).split(o3), e6 = /([.?@])?(.*)/.exec(i8);
+            d3.push({ type: 1, index: l4, name: e6[2], strings: s4, ctor: "." === e6[1] ? I : "?" === e6[1] ? L : "@" === e6[1] ? z : H }), r5.removeAttribute(t7);
+          } else t7.startsWith(o3) && (d3.push({ type: 6, index: l4 }), r5.removeAttribute(t7));
           if (y2.test(r5.tagName)) {
-            const t6 = r5.textContent.split(o3), i8 = t6.length - 1;
+            const t7 = r5.textContent.split(o3), i8 = t7.length - 1;
             if (i8 > 0) {
               r5.textContent = s2 ? s2.emptyScript : "";
-              for (let s4 = 0; s4 < i8; s4++) r5.append(t6[s4], c3()), P.nextNode(), d3.push({ type: 2, index: ++l4 });
-              r5.append(t6[i8], c3());
+              for (let s4 = 0; s4 < i8; s4++) r5.append(t7[s4], c3()), P.nextNode(), d3.push({ type: 2, index: ++l4 });
+              r5.append(t7[i8], c3());
             }
           }
         } else if (8 === r5.nodeType) if (r5.data === n3) d3.push({ type: 2, index: l4 });
         else {
-          let t6 = -1;
-          for (; -1 !== (t6 = r5.data.indexOf(o3, t6 + 1)); ) d3.push({ type: 7, index: l4 }), t6 += o3.length - 1;
+          let t7 = -1;
+          for (; -1 !== (t7 = r5.data.indexOf(o3, t7 + 1)); ) d3.push({ type: 7, index: l4 }), t7 += o3.length - 1;
         }
         l4++;
       }
     }
-    static createElement(t5, i7) {
+    static createElement(t6, i7) {
       const s4 = l2.createElement("template");
-      return s4.innerHTML = t5, s4;
+      return s4.innerHTML = t6, s4;
     }
   };
-  function M(t5, i7, s4 = t5, e5) {
+  function M(t6, i7, s4 = t6, e5) {
     if (i7 === E) return i7;
     let h3 = void 0 !== e5 ? s4._$Co?.[e5] : s4._$Cl;
     const o6 = a2(i7) ? void 0 : i7._$litDirective$;
-    return h3?.constructor !== o6 && (h3?._$AO?.(false), void 0 === o6 ? h3 = void 0 : (h3 = new o6(t5), h3._$AT(t5, s4, e5)), void 0 !== e5 ? (s4._$Co ??= [])[e5] = h3 : s4._$Cl = h3), void 0 !== h3 && (i7 = M(t5, h3._$AS(t5, i7.values), h3, e5)), i7;
+    return h3?.constructor !== o6 && (h3?._$AO?.(false), void 0 === o6 ? h3 = void 0 : (h3 = new o6(t6), h3._$AT(t6, s4, e5)), void 0 !== e5 ? (s4._$Co ??= [])[e5] = h3 : s4._$Cl = h3), void 0 !== h3 && (i7 = M(t6, h3._$AS(t6, i7.values), h3, e5)), i7;
   }
   var R = class {
-    constructor(t5, i7) {
-      this._$AV = [], this._$AN = void 0, this._$AD = t5, this._$AM = i7;
+    constructor(t6, i7) {
+      this._$AV = [], this._$AN = void 0, this._$AD = t6, this._$AM = i7;
     }
     get parentNode() {
       return this._$AM.parentNode;
@@ -384,35 +384,35 @@
     get _$AU() {
       return this._$AM._$AU;
     }
-    u(t5) {
-      const { el: { content: i7 }, parts: s4 } = this._$AD, e5 = (t5?.creationScope ?? l2).importNode(i7, true);
+    u(t6) {
+      const { el: { content: i7 }, parts: s4 } = this._$AD, e5 = (t6?.creationScope ?? l2).importNode(i7, true);
       P.currentNode = e5;
       let h3 = P.nextNode(), o6 = 0, n5 = 0, r5 = s4[0];
       for (; void 0 !== r5; ) {
         if (o6 === r5.index) {
           let i8;
-          2 === r5.type ? i8 = new k(h3, h3.nextSibling, this, t5) : 1 === r5.type ? i8 = new r5.ctor(h3, r5.name, r5.strings, this, t5) : 6 === r5.type && (i8 = new Z(h3, this, t5)), this._$AV.push(i8), r5 = s4[++n5];
+          2 === r5.type ? i8 = new k(h3, h3.nextSibling, this, t6) : 1 === r5.type ? i8 = new r5.ctor(h3, r5.name, r5.strings, this, t6) : 6 === r5.type && (i8 = new Z(h3, this, t6)), this._$AV.push(i8), r5 = s4[++n5];
         }
         o6 !== r5?.index && (h3 = P.nextNode(), o6++);
       }
       return P.currentNode = l2, e5;
     }
-    p(t5) {
+    p(t6) {
       let i7 = 0;
-      for (const s4 of this._$AV) void 0 !== s4 && (void 0 !== s4.strings ? (s4._$AI(t5, s4, i7), i7 += s4.strings.length - 2) : s4._$AI(t5[i7])), i7++;
+      for (const s4 of this._$AV) void 0 !== s4 && (void 0 !== s4.strings ? (s4._$AI(t6, s4, i7), i7 += s4.strings.length - 2) : s4._$AI(t6[i7])), i7++;
     }
   };
   var k = class _k {
     get _$AU() {
       return this._$AM?._$AU ?? this._$Cv;
     }
-    constructor(t5, i7, s4, e5) {
-      this.type = 2, this._$AH = A, this._$AN = void 0, this._$AA = t5, this._$AB = i7, this._$AM = s4, this.options = e5, this._$Cv = e5?.isConnected ?? true;
+    constructor(t6, i7, s4, e5) {
+      this.type = 2, this._$AH = A, this._$AN = void 0, this._$AA = t6, this._$AB = i7, this._$AM = s4, this.options = e5, this._$Cv = e5?.isConnected ?? true;
     }
     get parentNode() {
-      let t5 = this._$AA.parentNode;
+      let t6 = this._$AA.parentNode;
       const i7 = this._$AM;
-      return void 0 !== i7 && 11 === t5?.nodeType && (t5 = i7.parentNode), t5;
+      return void 0 !== i7 && 11 === t6?.nodeType && (t6 = i7.parentNode), t6;
     }
     get startNode() {
       return this._$AA;
@@ -420,45 +420,45 @@
     get endNode() {
       return this._$AB;
     }
-    _$AI(t5, i7 = this) {
-      t5 = M(this, t5, i7), a2(t5) ? t5 === A || null == t5 || "" === t5 ? (this._$AH !== A && this._$AR(), this._$AH = A) : t5 !== this._$AH && t5 !== E && this._(t5) : void 0 !== t5._$litType$ ? this.$(t5) : void 0 !== t5.nodeType ? this.T(t5) : d2(t5) ? this.k(t5) : this._(t5);
+    _$AI(t6, i7 = this) {
+      t6 = M(this, t6, i7), a2(t6) ? t6 === A || null == t6 || "" === t6 ? (this._$AH !== A && this._$AR(), this._$AH = A) : t6 !== this._$AH && t6 !== E && this._(t6) : void 0 !== t6._$litType$ ? this.$(t6) : void 0 !== t6.nodeType ? this.T(t6) : d2(t6) ? this.k(t6) : this._(t6);
     }
-    O(t5) {
-      return this._$AA.parentNode.insertBefore(t5, this._$AB);
+    O(t6) {
+      return this._$AA.parentNode.insertBefore(t6, this._$AB);
     }
-    T(t5) {
-      this._$AH !== t5 && (this._$AR(), this._$AH = this.O(t5));
+    T(t6) {
+      this._$AH !== t6 && (this._$AR(), this._$AH = this.O(t6));
     }
-    _(t5) {
-      this._$AH !== A && a2(this._$AH) ? this._$AA.nextSibling.data = t5 : this.T(l2.createTextNode(t5)), this._$AH = t5;
+    _(t6) {
+      this._$AH !== A && a2(this._$AH) ? this._$AA.nextSibling.data = t6 : this.T(l2.createTextNode(t6)), this._$AH = t6;
     }
-    $(t5) {
-      const { values: i7, _$litType$: s4 } = t5, e5 = "number" == typeof s4 ? this._$AC(t5) : (void 0 === s4.el && (s4.el = S2.createElement(V(s4.h, s4.h[0]), this.options)), s4);
+    $(t6) {
+      const { values: i7, _$litType$: s4 } = t6, e5 = "number" == typeof s4 ? this._$AC(t6) : (void 0 === s4.el && (s4.el = S2.createElement(V(s4.h, s4.h[0]), this.options)), s4);
       if (this._$AH?._$AD === e5) this._$AH.p(i7);
       else {
-        const t6 = new R(e5, this), s5 = t6.u(this.options);
-        t6.p(i7), this.T(s5), this._$AH = t6;
+        const t7 = new R(e5, this), s5 = t7.u(this.options);
+        t7.p(i7), this.T(s5), this._$AH = t7;
       }
     }
-    _$AC(t5) {
-      let i7 = C.get(t5.strings);
-      return void 0 === i7 && C.set(t5.strings, i7 = new S2(t5)), i7;
+    _$AC(t6) {
+      let i7 = C.get(t6.strings);
+      return void 0 === i7 && C.set(t6.strings, i7 = new S2(t6)), i7;
     }
-    k(t5) {
+    k(t6) {
       u2(this._$AH) || (this._$AH = [], this._$AR());
       const i7 = this._$AH;
       let s4, e5 = 0;
-      for (const h3 of t5) e5 === i7.length ? i7.push(s4 = new _k(this.O(c3()), this.O(c3()), this, this.options)) : s4 = i7[e5], s4._$AI(h3), e5++;
+      for (const h3 of t6) e5 === i7.length ? i7.push(s4 = new _k(this.O(c3()), this.O(c3()), this, this.options)) : s4 = i7[e5], s4._$AI(h3), e5++;
       e5 < i7.length && (this._$AR(s4 && s4._$AB.nextSibling, e5), i7.length = e5);
     }
-    _$AR(t5 = this._$AA.nextSibling, s4) {
-      for (this._$AP?.(false, true, s4); t5 !== this._$AB; ) {
-        const s5 = i3(t5).nextSibling;
-        i3(t5).remove(), t5 = s5;
+    _$AR(t6 = this._$AA.nextSibling, s4) {
+      for (this._$AP?.(false, true, s4); t6 !== this._$AB; ) {
+        const s5 = i3(t6).nextSibling;
+        i3(t6).remove(), t6 = s5;
       }
     }
-    setConnected(t5) {
-      void 0 === this._$AM && (this._$Cv = t5, this._$AP?.(t5));
+    setConnected(t6) {
+      void 0 === this._$AM && (this._$Cv = t6, this._$AP?.(t6));
     }
   };
   var H = class {
@@ -468,75 +468,75 @@
     get _$AU() {
       return this._$AM._$AU;
     }
-    constructor(t5, i7, s4, e5, h3) {
-      this.type = 1, this._$AH = A, this._$AN = void 0, this.element = t5, this.name = i7, this._$AM = e5, this.options = h3, s4.length > 2 || "" !== s4[0] || "" !== s4[1] ? (this._$AH = Array(s4.length - 1).fill(new String()), this.strings = s4) : this._$AH = A;
+    constructor(t6, i7, s4, e5, h3) {
+      this.type = 1, this._$AH = A, this._$AN = void 0, this.element = t6, this.name = i7, this._$AM = e5, this.options = h3, s4.length > 2 || "" !== s4[0] || "" !== s4[1] ? (this._$AH = Array(s4.length - 1).fill(new String()), this.strings = s4) : this._$AH = A;
     }
-    _$AI(t5, i7 = this, s4, e5) {
+    _$AI(t6, i7 = this, s4, e5) {
       const h3 = this.strings;
       let o6 = false;
-      if (void 0 === h3) t5 = M(this, t5, i7, 0), o6 = !a2(t5) || t5 !== this._$AH && t5 !== E, o6 && (this._$AH = t5);
+      if (void 0 === h3) t6 = M(this, t6, i7, 0), o6 = !a2(t6) || t6 !== this._$AH && t6 !== E, o6 && (this._$AH = t6);
       else {
-        const e6 = t5;
+        const e6 = t6;
         let n5, r5;
-        for (t5 = h3[0], n5 = 0; n5 < h3.length - 1; n5++) r5 = M(this, e6[s4 + n5], i7, n5), r5 === E && (r5 = this._$AH[n5]), o6 ||= !a2(r5) || r5 !== this._$AH[n5], r5 === A ? t5 = A : t5 !== A && (t5 += (r5 ?? "") + h3[n5 + 1]), this._$AH[n5] = r5;
+        for (t6 = h3[0], n5 = 0; n5 < h3.length - 1; n5++) r5 = M(this, e6[s4 + n5], i7, n5), r5 === E && (r5 = this._$AH[n5]), o6 ||= !a2(r5) || r5 !== this._$AH[n5], r5 === A ? t6 = A : t6 !== A && (t6 += (r5 ?? "") + h3[n5 + 1]), this._$AH[n5] = r5;
       }
-      o6 && !e5 && this.j(t5);
+      o6 && !e5 && this.j(t6);
     }
-    j(t5) {
-      t5 === A ? this.element.removeAttribute(this.name) : this.element.setAttribute(this.name, t5 ?? "");
+    j(t6) {
+      t6 === A ? this.element.removeAttribute(this.name) : this.element.setAttribute(this.name, t6 ?? "");
     }
   };
   var I = class extends H {
     constructor() {
       super(...arguments), this.type = 3;
     }
-    j(t5) {
-      this.element[this.name] = t5 === A ? void 0 : t5;
+    j(t6) {
+      this.element[this.name] = t6 === A ? void 0 : t6;
     }
   };
   var L = class extends H {
     constructor() {
       super(...arguments), this.type = 4;
     }
-    j(t5) {
-      this.element.toggleAttribute(this.name, !!t5 && t5 !== A);
+    j(t6) {
+      this.element.toggleAttribute(this.name, !!t6 && t6 !== A);
     }
   };
   var z = class extends H {
-    constructor(t5, i7, s4, e5, h3) {
-      super(t5, i7, s4, e5, h3), this.type = 5;
+    constructor(t6, i7, s4, e5, h3) {
+      super(t6, i7, s4, e5, h3), this.type = 5;
     }
-    _$AI(t5, i7 = this) {
-      if ((t5 = M(this, t5, i7, 0) ?? A) === E) return;
-      const s4 = this._$AH, e5 = t5 === A && s4 !== A || t5.capture !== s4.capture || t5.once !== s4.once || t5.passive !== s4.passive, h3 = t5 !== A && (s4 === A || e5);
-      e5 && this.element.removeEventListener(this.name, this, s4), h3 && this.element.addEventListener(this.name, this, t5), this._$AH = t5;
+    _$AI(t6, i7 = this) {
+      if ((t6 = M(this, t6, i7, 0) ?? A) === E) return;
+      const s4 = this._$AH, e5 = t6 === A && s4 !== A || t6.capture !== s4.capture || t6.once !== s4.once || t6.passive !== s4.passive, h3 = t6 !== A && (s4 === A || e5);
+      e5 && this.element.removeEventListener(this.name, this, s4), h3 && this.element.addEventListener(this.name, this, t6), this._$AH = t6;
     }
-    handleEvent(t5) {
-      "function" == typeof this._$AH ? this._$AH.call(this.options?.host ?? this.element, t5) : this._$AH.handleEvent(t5);
+    handleEvent(t6) {
+      "function" == typeof this._$AH ? this._$AH.call(this.options?.host ?? this.element, t6) : this._$AH.handleEvent(t6);
     }
   };
   var Z = class {
-    constructor(t5, i7, s4) {
-      this.element = t5, this.type = 6, this._$AN = void 0, this._$AM = i7, this.options = s4;
+    constructor(t6, i7, s4) {
+      this.element = t6, this.type = 6, this._$AN = void 0, this._$AM = i7, this.options = s4;
     }
     get _$AU() {
       return this._$AM._$AU;
     }
-    _$AI(t5) {
-      M(this, t5);
+    _$AI(t6) {
+      M(this, t6);
     }
   };
   var j = { M: h2, P: o3, A: n3, C: 1, L: N, R, D: d2, V: M, I: k, H, N: L, U: z, B: I, F: Z };
   var B = t2.litHtmlPolyfillSupport;
   B?.(S2, k), (t2.litHtmlVersions ??= []).push("3.3.3");
-  var D = (t5, i7, s4) => {
+  var D = (t6, i7, s4) => {
     const e5 = s4?.renderBefore ?? i7;
     let h3 = e5._$litPart$;
     if (void 0 === h3) {
-      const t6 = s4?.renderBefore ?? null;
-      e5._$litPart$ = h3 = new k(i7.insertBefore(c3(), t6), t6, void 0, s4 ?? {});
+      const t7 = s4?.renderBefore ?? null;
+      e5._$litPart$ = h3 = new k(i7.insertBefore(c3(), t7), t7, void 0, s4 ?? {});
     }
-    return h3._$AI(t5), h3;
+    return h3._$AI(t6), h3;
   };
 
   // node_modules/lit-element/lit-element.js
@@ -551,12 +551,12 @@
       super(...arguments), this.renderOptions = { host: this }, this._$Do = void 0;
     }
     createRenderRoot() {
-      const t5 = super.createRenderRoot();
-      return this.renderOptions.renderBefore ??= t5.firstChild, t5;
+      const t6 = super.createRenderRoot();
+      return this.renderOptions.renderBefore ??= t6.firstChild, t6;
     }
-    update(t5) {
+    update(t6) {
       const r5 = this.render();
-      this.hasUpdated || (this.renderOptions.isConnected = this.isConnected), super.update(t5), this._$Do = D(r5, this.renderRoot, this.renderOptions);
+      this.hasUpdated || (this.renderOptions.isConnected = this.isConnected), super.update(t6), this._$Do = D(r5, this.renderRoot, this.renderOptions);
     }
     connectedCallback() {
       super.connectedCallback(), this._$Do?.setConnected(true);
@@ -624,8 +624,8 @@
     if (!clean) return AMBER;
     const [h3, rawS, rawV] = rgbToHsv(clean);
     if (rawS < 0.1) {
-      const t5 = Math.max(0, Math.min(1, (clean[0] - clean[2]) / 255 / 0.12));
-      return t5 < 0.35 ? hsvToRgb(205, 0.2 + 0.2 * (0.35 - t5) / 0.35, 242) : hsvToRgb(46, 0.18 + 0.3 * t5, 245);
+      const t6 = Math.max(0, Math.min(1, (clean[0] - clean[2]) / 255 / 0.12));
+      return t6 < 0.35 ? hsvToRgb(205, 0.2 + 0.2 * (0.35 - t6) / 0.35, 242) : hsvToRgb(46, 0.18 + 0.3 * t6, 245);
     }
     let s4 = rawS;
     let v2 = rawV;
@@ -880,8 +880,8 @@
       }
       return [LOW_PLANCKIAN_XY[0][1], LOW_PLANCKIAN_XY[0][2]];
     }
-    const t5 = 1e3 / k2;
-    const x2 = k2 <= 4e3 ? -0.2661239 * t5 ** 3 - 0.2343589 * t5 ** 2 + 0.8776956 * t5 + 0.17991 : -3.0258469 * t5 ** 3 + 2.1070379 * t5 ** 2 + 0.2226347 * t5 + 0.24039;
+    const t6 = 1e3 / k2;
+    const x2 = k2 <= 4e3 ? -0.2661239 * t6 ** 3 - 0.2343589 * t6 ** 2 + 0.8776956 * t6 + 0.17991 : -3.0258469 * t6 ** 3 + 2.1070379 * t6 ** 2 + 0.2226347 * t6 + 0.24039;
     let y3;
     if (k2 <= 2222) {
       y3 = -1.1063814 * x2 ** 3 - 1.3481102 * x2 ** 2 + 2.18555832 * x2 - 0.20219683;
@@ -1499,6 +1499,556 @@
     return stops.length >= 2 ? stops : [];
   }
 
+  // frontend/src/i18n.ts
+  function resolveLanguage(source) {
+    const raw = typeof source === "string" ? source : source?.language || source?.locale?.language || "";
+    const prefix = raw.trim().toLowerCase().split(/[-_]/)[0];
+    return prefix === "nl" ? "nl" : "en";
+  }
+  var EN_STRINGS = {
+    // Common actions & labels
+    common_cancel: "Cancel",
+    common_save: "Save",
+    common_delete: "Delete",
+    common_remove: "Remove",
+    common_reset: "Reset",
+    common_discard: "Discard",
+    common_close: "Close",
+    common_back: "Back",
+    common_search: "Search",
+    common_edit: "Edit",
+    common_done: "Done",
+    common_add: "Add",
+    common_run: "Run",
+    common_default: "Default",
+    common_custom: "Custom",
+    common_all: "All",
+    // Device / room / light states & ARIA
+    state_off: "Off",
+    state_on: "On",
+    state_unavailable: "Unavailable",
+    state_not_responding: "Not responding",
+    state_offline: "Offline",
+    state_all_off: "All off",
+    state_all_lights_off: "All lights off",
+    state_n_of_total_on: "{n} of {total} on",
+    state_n_offline: "{n} offline",
+    state_light_offline: "{n} light offline",
+    state_lights_offline: "{n} lights offline",
+    state_toggle_name: "Toggle {name}",
+    state_open_name: "Open {name}",
+    state_brightness_of_name: "Brightness of {name}",
+    // App & overview
+    app_rooms: "Rooms",
+    app_edit_order: "Edit order",
+    app_done_editing_order: "Done editing order",
+    app_starting: "Scenic-ZHA is starting…",
+    app_not_set_up: "Scenic-ZHA isn't set up.",
+    app_open_integration: "Open Scenic-ZHA integration",
+    app_no_rooms: "No rooms yet. Create a ZHA group or configure Scenic-ZHA to add rooms.",
+    app_configure_zha_groups: "Configure ZHA groups",
+    app_room_not_found: "Scenic-ZHA room not found.",
+    app_card_editor_room: "Room",
+    app_card_editor_light: "Light",
+    app_card_choose_error: "Choose a Scenic-ZHA room or light entity",
+    // Room page, sections & switches
+    room_scenes: "Scenes",
+    room_lights: "Lights",
+    room_accessories: "Accessories",
+    room_automations: "Automations",
+    room_manage: "Manage room",
+    room_manage_done: "Done managing room",
+    room_drag_to_reorder: "Drag to reorder",
+    room_scene_gallery: "Scene gallery",
+    room_create_or_add_scene: "Create or add scene",
+    room_switch_buttons: "Buttons",
+    room_switch_toggles: "Toggles",
+    room_switch_steps_through: "Steps through",
+    room_switch_last_state: "Last state",
+    room_switch_empty: "Empty",
+    room_switch_off_target: "{name} · Off {off}",
+    room_switch_state_sync: "State sync",
+    room_switch_immediately: "Immediately",
+    room_switch_seconds: "{n} s",
+    room_switch_polls_after: "Polls after {delay}",
+    room_switch_polls_immediately: "Polls immediately",
+    room_switch_bound_lights: "Bound lights",
+    room_switch_edit_sync: "Edit state sync in Home Assistant",
+    // Scene tile & strip
+    scene_play: "Play",
+    scene_pause: "Pause",
+    scene_title_unavailable: "{name} (unavailable)",
+    scene_title_current: "{name} (current)",
+    scene_change_name: "Change {name}",
+    scene_delete_name: "Delete {name}",
+    scene_remove_name: "Remove {name}",
+    scene_delete_confirm: "Delete {name}?",
+    scene_remove_from_room_confirm: "Remove {name} from {room}?",
+    // Light picker
+    picker_tab_color: "Colour",
+    picker_tab_temp: "Temp",
+    picker_tab_effects: "Effects",
+    picker_tab_scenes: "Scenes",
+    picker_colour_wheel: "Colour wheel",
+    picker_colour_temp: "Colour temperature",
+    picker_hue_sat_valuetext: "Hue {hue}°, saturation {sat}%",
+    picker_speed: "Speed",
+    picker_effect_speed: "Effect speed",
+    picker_stop_effect: "Stop effect",
+    picker_own_scenes: "Own Scenes",
+    picker_entity_settings: "Entity settings",
+    picker_not_responding_msg: "Light isn't responding to commands",
+    picker_offline_msg: "Light is offline or unavailable",
+    picker_still_not_responding: "{name} is still not responding",
+    picker_checking: "Checking…",
+    picker_retry: "Retry",
+    // Effect names
+    effect_candle: "Candle",
+    effect_fire: "Fireplace",
+    effect_glisten: "Glisten",
+    effect_sparkle: "Sparkle",
+    effect_underwater: "Underwater",
+    effect_cosmos: "Cosmos",
+    effect_sunbeam: "Sunbeam",
+    effect_enchant: "Enchant",
+    effect_prism: "Prism",
+    effect_opal: "Opal",
+    // Kelvin quick presets
+    kelvin_1000: "Ember",
+    kelvin_1500: "Candle",
+    kelvin_2000: "Warm",
+    kelvin_2700: "Soft",
+    kelvin_3500: "Neutral",
+    kelvin_4500: "Bright",
+    kelvin_6500: "Daylight",
+    kelvin_12000: "Sky",
+    kelvin_20000: "Ice",
+    // Colour quick swatches
+    swatch_red: "Red",
+    swatch_coral: "Coral",
+    swatch_amber: "Amber",
+    swatch_mint: "Mint",
+    swatch_cyan: "Cyan",
+    swatch_azure: "Azure",
+    swatch_violet: "Violet",
+    swatch_magenta: "Magenta",
+    // Add scene flow & gallery sections
+    add_scene_title: "Add a scene",
+    add_scene_subtitle: "Pick or create a scene for {room}.",
+    add_scene_gallery: "Scene gallery",
+    add_scene_effects: "Effects",
+    add_scene_effects_sub: "Animations built into Hue bulbs.",
+    add_scene_search_placeholder: "Search scenes, categories…",
+    add_scene_chip_all: "All",
+    add_scene_chip_24hr: "24hr",
+    add_scene_chip_static: "Static",
+    add_scene_chip_dynamic: "Dynamic",
+    add_scene_badge_24h: "24H",
+    add_scene_new_dynamic: "New dynamic",
+    add_scene_new_static: "New static",
+    add_scene_new_effect: "New effect",
+    add_scene_new_24hr: "New 24hr",
+    add_scene_save_current: "Save current lights",
+    add_scene_no_matching_scenes: "No matching scenes",
+    add_scene_no_matching_effects: "No matching effects",
+    add_scene_all_effects_in_room: "All available effects are already in this room",
+    lib_all_day_scenes: "All-Day Scenes",
+    lib_custom_24hr: "Custom 24hr",
+    lib_defaults: "Defaults",
+    lib_custom_static: "Custom static",
+    // Scene editor
+    editor_new_dynamic: "New dynamic",
+    editor_new_static: "New static",
+    editor_new_smart: "New 24hr",
+    editor_new_effect: "New effect",
+    editor_new_saved: "Save current lights",
+    editor_add_name: "Add {name}",
+    editor_change_name: "Change {name}",
+    editor_applies_to: "Applies to",
+    editor_this_room: "This room",
+    editor_all_rooms: "All rooms",
+    editor_reset_to_builtin: "Reset to built-in",
+    editor_name: "Name",
+    editor_builtin_name_hint: "Built-in scenes keep their standard name across all rooms",
+    editor_lights: "Lights",
+    editor_white: "White",
+    editor_white_temp: "White temperature",
+    editor_brightness: "Brightness",
+    editor_brightness_of_colour: "Brightness of colour {n}",
+    editor_colour: "Colour",
+    editor_colours: "Colours",
+    editor_colour_n: "Colour {n}",
+    editor_remove_selected_stop: "Remove selected stop",
+    editor_remove_selected_colour_stop: "Remove selected colour stop",
+    editor_add_colour_stop: "Add colour stop",
+    editor_speed: "Speed",
+    editor_effect: "Effect",
+    editor_presets: "Presets",
+    editor_transition: "Transition",
+    editor_transition_duration: "Transition duration",
+    editor_instant: "Instant",
+    editor_sec: "{n} s",
+    editor_min: "{n} min",
+    editor_min_unit: "min",
+    editor_times: "Times",
+    editor_clock: "Clock",
+    editor_sunrise: "Sunrise",
+    editor_sunset: "Sunset",
+    editor_time: "Time",
+    editor_offset_minutes: "Offset in minutes",
+    editor_remove_time: "Remove time",
+    editor_add_time: "Add time",
+    editor_update_current_lights: "Update to current lights",
+    editor_discard_confirm: "Discard unsaved changes?",
+    editor_delete_confirm: "Delete {name}?",
+    editor_delete_all_rooms_confirm: "Delete {name} from all rooms?",
+    editor_reset_all_rooms_confirm: "Reset {name} to the built-in default for all rooms?",
+    editor_reset_to_global_confirm: "Reset {name} in this room to the All rooms setting?",
+    editor_reset_room_confirm: "Reset {name} in this room to the built-in default?",
+    // Routines
+    routine_never: "Never",
+    routine_just_now: "Just now",
+    routine_mins_ago: "{n}m ago",
+    routine_last_ran: "Last ran",
+    routine_missing: "Missing",
+    routine_running: "Running",
+    routine_running_summary: "Running · {summary}",
+    routine_script: "Script",
+    routine_sunrise: "Sunrise",
+    routine_sunset: "Sunset",
+    routine_dur_hm: "{h}h {m}m",
+    routine_dur_h: "{h}h",
+    routine_dur_m: "{m}m",
+    routine_every_day: "Every day",
+    routine_weekdays: "Weekdays",
+    routine_weekends: "Weekends",
+    routine_no_days: "No days",
+    routine_workdays: "Workdays",
+    routine_days_off: "Days off",
+    routine_nightlight: "Nightlight",
+    routine_turn_off_target: "Turn off {target}",
+    routine_turn_off_lights: "Turn off lights",
+    routine_after_sun: "After {sun}",
+    routine_solar_every_day: "{solar} · Every day",
+    routine_nightlight_mins: "{label} · {mins} min",
+    routine_day_mon: "Mon",
+    routine_day_tue: "Tue",
+    routine_day_wed: "Wed",
+    routine_day_thu: "Thu",
+    routine_day_fri: "Fri",
+    routine_day_sat: "Sat",
+    routine_day_sun: "Sun",
+    routine_month_jan: "Jan",
+    routine_month_feb: "Feb",
+    routine_month_mar: "Mar",
+    routine_month_apr: "Apr",
+    routine_month_may: "May",
+    routine_month_jun: "Jun",
+    routine_month_jul: "Jul",
+    routine_month_aug: "Aug",
+    routine_month_sep: "Sep",
+    routine_month_oct: "Oct",
+    routine_month_nov: "Nov",
+    routine_month_dec: "Dec",
+    routine_run_name: "Run {name}",
+    routine_toggle_name: "Toggle {name}",
+    routine_open_name: "Open {name}",
+    routine_edit_ha: "Edit in Home Assistant",
+    // UI helpers
+    ui_scroll_left: "Scroll left",
+    ui_scroll_right: "Scroll right",
+    ui_scroll_label_left: "Scroll {label} left",
+    ui_scroll_label_right: "Scroll {label} right",
+    ui_hold_drag_move: "Hold and drag to move",
+    // Store & WS errors
+    err_could_not_save: "Couldn't save that: {error}",
+    err_name_taken: "A scene with that name already exists",
+    err_too_many: "Scene limit reached. Delete one first.",
+    err_scene_in_use: "This scene is in use",
+    err_unknown_scene: "One of those scenes is no longer available",
+    err_unauthorized: "You can't edit these scenes",
+    err_not_found: "Room or scene not found",
+    err_not_loaded: "Scenic-ZHA isn't loaded right now"
+  };
+  var NL_STRINGS = {
+    // Common actions & labels
+    common_cancel: "Annuleren",
+    common_save: "Opslaan",
+    common_delete: "Verwijderen",
+    common_remove: "Verwijderen",
+    common_reset: "Herstellen",
+    common_discard: "Verwerpen",
+    common_close: "Sluiten",
+    common_back: "Terug",
+    common_search: "Zoeken",
+    common_edit: "Bewerken",
+    common_done: "Klaar",
+    common_add: "Toevoegen",
+    common_run: "Uitvoeren",
+    common_default: "Standaard",
+    common_custom: "Aangepast",
+    common_all: "Alle",
+    // Device / room / light states & ARIA
+    state_off: "Uit",
+    state_on: "Aan",
+    state_unavailable: "Niet beschikbaar",
+    state_not_responding: "Reageert niet",
+    state_offline: "Offline",
+    state_all_off: "Alles uit",
+    state_all_lights_off: "Alle lampen uit",
+    state_n_of_total_on: "{n} van {total} aan",
+    state_n_offline: "{n} offline",
+    state_light_offline: "{n} lamp offline",
+    state_lights_offline: "{n} lampen offline",
+    state_toggle_name: "{name} schakelen",
+    state_open_name: "{name} openen",
+    state_brightness_of_name: "Helderheid van {name}",
+    // App & overview
+    app_rooms: "Kamers",
+    app_edit_order: "Volgorde bewerken",
+    app_done_editing_order: "Klaar met volgorde bewerken",
+    app_starting: "Scenic-ZHA wordt gestart…",
+    app_not_set_up: "Scenic-ZHA is niet ingesteld.",
+    app_open_integration: "Scenic-ZHA-integratie openen",
+    app_no_rooms: "Nog geen kamers. Maak een ZHA-groep aan of configureer Scenic-ZHA om kamers toe te voegen.",
+    app_configure_zha_groups: "ZHA-groepen configureren",
+    app_room_not_found: "Scenic-ZHA-kamer niet gevonden.",
+    app_card_editor_room: "Kamer",
+    app_card_editor_light: "Lamp",
+    app_card_choose_error: "Kies een Scenic-ZHA-kamer of -lampentiteit",
+    // Room page, sections & switches
+    room_scenes: "Scènes",
+    room_lights: "Lampen",
+    room_accessories: "Accessoires",
+    room_automations: "Automatiseringen",
+    room_manage: "Kamer beheren",
+    room_manage_done: "Kamer beheren gereed",
+    room_drag_to_reorder: "Slepen om te herschikken",
+    room_scene_gallery: "Scènegalerij",
+    room_create_or_add_scene: "Scène maken of toevoegen",
+    room_switch_buttons: "Knoppen",
+    room_switch_toggles: "Schakelaars",
+    room_switch_steps_through: "Doorloopt",
+    room_switch_last_state: "Laatste status",
+    room_switch_empty: "Leeg",
+    room_switch_off_target: "{name} · Uit {off}",
+    room_switch_state_sync: "Statussynchronisatie",
+    room_switch_immediately: "Direct",
+    room_switch_seconds: "{n} s",
+    room_switch_polls_after: "Pollt na {delay}",
+    room_switch_polls_immediately: "Pollt direct",
+    room_switch_bound_lights: "Gekoppelde lampen",
+    room_switch_edit_sync: "Statussynchronisatie bewerken in Home Assistant",
+    // Scene tile & strip
+    scene_play: "Afspelen",
+    scene_pause: "Pauzeren",
+    scene_title_unavailable: "{name} (niet beschikbaar)",
+    scene_title_current: "{name} (huidig)",
+    scene_change_name: "{name} aanpassen",
+    scene_delete_name: "{name} verwijderen",
+    scene_remove_name: "{name} verwijderen",
+    scene_delete_confirm: "{name} verwijderen?",
+    scene_remove_from_room_confirm: "{name} verwijderen uit {room}?",
+    // Light picker
+    picker_tab_color: "Kleur",
+    picker_tab_temp: "Temp",
+    picker_tab_effects: "Effecten",
+    picker_tab_scenes: "Scènes",
+    picker_colour_wheel: "Kleurwiel",
+    picker_colour_temp: "Kleurtemperatuur",
+    picker_hue_sat_valuetext: "Tint {hue}°, verzadiging {sat}%",
+    picker_speed: "Snelheid",
+    picker_effect_speed: "Effectsnelheid",
+    picker_stop_effect: "Stop effect",
+    picker_own_scenes: "Eigen scènes",
+    picker_entity_settings: "Entiteitsinstellingen",
+    picker_not_responding_msg: "Lamp reageert niet op opdrachten",
+    picker_offline_msg: "Lamp is offline of niet beschikbaar",
+    picker_still_not_responding: "{name} reageert nog steeds niet",
+    picker_checking: "Controleren…",
+    picker_retry: "Opnieuw proberen",
+    // Effect names
+    effect_candle: "Kaars",
+    effect_fire: "Haardvuur",
+    effect_glisten: "Glinstering",
+    effect_sparkle: "Sprankeling",
+    effect_underwater: "Onderwater",
+    effect_cosmos: "Kosmos",
+    effect_sunbeam: "Zonnestraal",
+    effect_enchant: "Betovering",
+    effect_prism: "Prisma",
+    effect_opal: "Opaal",
+    // Kelvin quick presets
+    kelvin_1000: "Gloed",
+    kelvin_1500: "Kaars",
+    kelvin_2000: "Warm",
+    kelvin_2700: "Zacht",
+    kelvin_3500: "Neutraal",
+    kelvin_4500: "Helder",
+    kelvin_6500: "Daglicht",
+    kelvin_12000: "Hemel",
+    kelvin_20000: "IJs",
+    // Colour quick swatches
+    swatch_red: "Rood",
+    swatch_coral: "Koraal",
+    swatch_amber: "Amber",
+    swatch_mint: "Mint",
+    swatch_cyan: "Cyaan",
+    swatch_azure: "Azuur",
+    swatch_violet: "Violet",
+    swatch_magenta: "Magenta",
+    // Add scene flow & gallery sections
+    add_scene_title: "Scène toevoegen",
+    add_scene_subtitle: "Kies of maak een scène voor {room}.",
+    add_scene_gallery: "Scènegalerij",
+    add_scene_effects: "Effecten",
+    add_scene_effects_sub: "Animaties ingebouwd in Hue-lampen.",
+    add_scene_search_placeholder: "Zoek scènes, categorieën…",
+    add_scene_chip_all: "Alle",
+    add_scene_chip_24hr: "24-uurs",
+    add_scene_chip_static: "Statisch",
+    add_scene_chip_dynamic: "Dynamisch",
+    add_scene_badge_24h: "24U",
+    add_scene_new_dynamic: "Nieuwe dynamische",
+    add_scene_new_static: "Nieuwe statische",
+    add_scene_new_effect: "Nieuw effect",
+    add_scene_new_24hr: "Nieuwe 24-uurs",
+    add_scene_save_current: "Huidige lampen opslaan",
+    add_scene_no_matching_scenes: "Geen overeenkomende scènes",
+    add_scene_no_matching_effects: "Geen overeenkomende effecten",
+    add_scene_all_effects_in_room: "Alle beschikbare effecten staan al in deze kamer",
+    lib_all_day_scenes: "Hele-dag-scènes",
+    lib_custom_24hr: "Aangepaste 24-uurs",
+    lib_defaults: "Standaard",
+    lib_custom_static: "Aangepaste statische",
+    // Scene editor
+    editor_new_dynamic: "Nieuwe dynamische",
+    editor_new_static: "Nieuwe statische",
+    editor_new_smart: "Nieuwe 24-uurs",
+    editor_new_effect: "Nieuw effect",
+    editor_new_saved: "Huidige lampen opslaan",
+    editor_add_name: "{name} toevoegen",
+    editor_change_name: "{name} aanpassen",
+    editor_applies_to: "Geldt voor",
+    editor_this_room: "Deze kamer",
+    editor_all_rooms: "Alle kamers",
+    editor_reset_to_builtin: "Herstellen naar standaard",
+    editor_name: "Naam",
+    editor_builtin_name_hint: "Ingebouwde scènes behouden hun standaardnaam in alle kamers",
+    editor_lights: "Lampen",
+    editor_white: "Wit",
+    editor_white_temp: "Wittemperatuur",
+    editor_brightness: "Helderheid",
+    editor_brightness_of_colour: "Helderheid van kleur {n}",
+    editor_colour: "Kleur",
+    editor_colours: "Kleuren",
+    editor_colour_n: "Kleur {n}",
+    editor_remove_selected_stop: "Geselecteerde kleur verwijderen",
+    editor_remove_selected_colour_stop: "Geselecteerde kleurstop verwijderen",
+    editor_add_colour_stop: "Kleurstop toevoegen",
+    editor_speed: "Snelheid",
+    editor_effect: "Effect",
+    editor_presets: "Voorinstellingen",
+    editor_transition: "Overgang",
+    editor_transition_duration: "Overgangsduur",
+    editor_instant: "Direct",
+    editor_sec: "{n} s",
+    editor_min: "{n} min",
+    editor_min_unit: "min",
+    editor_times: "Tijden",
+    editor_clock: "Klok",
+    editor_sunrise: "Zonsopgang",
+    editor_sunset: "Zonsondergang",
+    editor_time: "Tijd",
+    editor_offset_minutes: "Afwijking in minuten",
+    editor_remove_time: "Tijd verwijderen",
+    editor_add_time: "Tijd toevoegen",
+    editor_update_current_lights: "Bijwerken naar huidige lampen",
+    editor_discard_confirm: "Niet-opgeslagen wijzigingen verwerpen?",
+    editor_delete_confirm: "{name} verwijderen?",
+    editor_delete_all_rooms_confirm: "{name} uit alle kamers verwijderen?",
+    editor_reset_all_rooms_confirm: "{name} herstellen naar de standaardwaarde voor alle kamers?",
+    editor_reset_to_global_confirm: "{name} in deze kamer herstellen naar de instelling voor alle kamers?",
+    editor_reset_room_confirm: "{name} in deze kamer herstellen naar de standaardwaarde?",
+    // Routines
+    routine_never: "Nooit",
+    routine_just_now: "Zojuist",
+    routine_mins_ago: "{n}m geleden",
+    routine_last_ran: "Laatst uitgevoerd",
+    routine_missing: "Ontbreekt",
+    routine_running: "Actief",
+    routine_running_summary: "Actief · {summary}",
+    routine_script: "Script",
+    routine_sunrise: "Zonsopgang",
+    routine_sunset: "Zonsondergang",
+    routine_dur_hm: "{h}u {m}m",
+    routine_dur_h: "{h}u",
+    routine_dur_m: "{m}m",
+    routine_every_day: "Elke dag",
+    routine_weekdays: "Werkdagen",
+    routine_weekends: "Weekenden",
+    routine_no_days: "Geen dagen",
+    routine_workdays: "Werkdagen",
+    routine_days_off: "Vrije dagen",
+    routine_nightlight: "Nachtlamp",
+    routine_turn_off_target: "{target} uitschakelen",
+    routine_turn_off_lights: "Lampen uitschakelen",
+    routine_after_sun: "Na {sun}",
+    routine_solar_every_day: "{solar} · Elke dag",
+    routine_nightlight_mins: "{label} · {mins} min",
+    routine_day_mon: "Ma",
+    routine_day_tue: "Di",
+    routine_day_wed: "Wo",
+    routine_day_thu: "Do",
+    routine_day_fri: "Vr",
+    routine_day_sat: "Za",
+    routine_day_sun: "Zo",
+    routine_month_jan: "jan",
+    routine_month_feb: "feb",
+    routine_month_mar: "mrt",
+    routine_month_apr: "apr",
+    routine_month_may: "mei",
+    routine_month_jun: "jun",
+    routine_month_jul: "jul",
+    routine_month_aug: "aug",
+    routine_month_sep: "sep",
+    routine_month_oct: "okt",
+    routine_month_nov: "nov",
+    routine_month_dec: "dec",
+    routine_run_name: "{name} uitvoeren",
+    routine_toggle_name: "{name} schakelen",
+    routine_open_name: "{name} openen",
+    routine_edit_ha: "Bewerken in Home Assistant",
+    // UI helpers
+    ui_scroll_left: "Naar links scrollen",
+    ui_scroll_right: "Naar rechts scrollen",
+    ui_scroll_label_left: "{label} naar links scrollen",
+    ui_scroll_label_right: "{label} naar rechts scrollen",
+    ui_hold_drag_move: "Vasthouden en slepen om te verplaatsen",
+    // Store & WS errors
+    err_could_not_save: "Kon dat niet opslaan: {error}",
+    err_name_taken: "Er bestaat al een scène met die naam",
+    err_too_many: "Scènelimiet bereikt. Verwijder er eerst een.",
+    err_scene_in_use: "Deze scène is in gebruik",
+    err_unknown_scene: "Een van die scènes is niet meer beschikbaar",
+    err_unauthorized: "Je kunt deze scènes niet bewerken",
+    err_not_found: "Kamer of scène niet gevonden",
+    err_not_loaded: "Scenic-ZHA is momenteel niet geladen"
+  };
+  var STRINGS = {
+    en: EN_STRINGS,
+    nl: NL_STRINGS
+  };
+  function t3(key, source, params) {
+    const lang = resolveLanguage(source);
+    const template = STRINGS[lang][key] ?? STRINGS.en[key];
+    if (!params) return template;
+    return template.replace(
+      /\{(\w+)\}/g,
+      (match, token) => Object.prototype.hasOwnProperty.call(params, token) ? String(params[token]) : match
+    );
+  }
+
   // frontend/src/images.ts
   function sceneImageUrl(scene) {
     const s4 = scene?.image;
@@ -1966,7 +2516,7 @@
         shared.data = prev;
         notifySharedCards();
       }
-      toast(`Couldn't save that: ${errorText(err)}`);
+      toast(t3("err_could_not_save", hass, { error: errorText(err, hass) }));
     });
   }
   function waitForZoneScene(zoneId, sceneKey, timeoutMs = 1500) {
@@ -1996,18 +2546,19 @@
       timer = setTimeout(() => finish(null), timeoutMs);
     });
   }
-  var ERROR_MESSAGES = {
-    name_taken: "A scene with that name already exists",
-    too_many: "Scene limit reached. Delete one first.",
-    scene_in_use: "This scene is in use",
-    unknown_scene: "One of those scenes is no longer available",
-    unauthorized: "You can't edit these scenes",
-    not_found: "Room or scene not found",
-    not_loaded: "Scenic-ZHA isn't loaded right now"
+  var ERROR_KEYS = {
+    name_taken: "err_name_taken",
+    too_many: "err_too_many",
+    scene_in_use: "err_scene_in_use",
+    unknown_scene: "err_unknown_scene",
+    unauthorized: "err_unauthorized",
+    not_found: "err_not_found",
+    not_loaded: "err_not_loaded"
   };
-  var errorText = (err) => {
+  var errorText = (err, lang = "en") => {
     const e5 = err;
-    return e5?.message || (e5?.code ? ERROR_MESSAGES[e5.code] : void 0) || e5?.code || String(err);
+    const key = e5?.code && Object.prototype.hasOwnProperty.call(ERROR_KEYS, e5.code) ? ERROR_KEYS[e5.code] : void 0;
+    return e5?.message || (key ? t3(key, lang) : void 0) || e5?.code || String(err);
   };
   function toast(message) {
     document.querySelector("home-assistant")?.dispatchEvent(
@@ -2096,17 +2647,19 @@
   function makeHaSwitch(className = "ha-sw") {
     return customElements.get("ha-switch") ? mk("ha-switch", { className }) : mk("input", { type: "checkbox", className });
   }
-  function syncEditPenButton(btn, editing, { editLabel = "Edit", doneLabel = "Done" } = {}) {
+  function syncEditPenButton(btn, editing, { editLabel, doneLabel, lang = "en" } = {}) {
+    const resolvedEdit = editLabel ?? t3("common_edit", lang);
+    const resolvedDone = doneLabel ?? t3("common_done", lang);
     const on = Boolean(editing);
     btn.classList.toggle("done", on);
     if (on) {
-      btn.textContent = "Done";
-      btn.title = "Done";
-      btn.setAttribute("aria-label", doneLabel);
+      btn.textContent = resolvedDone;
+      btn.title = resolvedDone;
+      btn.setAttribute("aria-label", resolvedDone);
     } else {
       btn.replaceChildren(haIcon("mdi:pencil"));
-      btn.title = editLabel;
-      btn.setAttribute("aria-label", editLabel);
+      btn.title = resolvedEdit;
+      btn.setAttribute("aria-label", resolvedEdit);
     }
     return btn;
   }
@@ -2309,11 +2862,11 @@
       }
     };
   }
-  function attachScrollButtons(el, slot, label) {
+  function attachScrollButtons(el, slot, label, lang = "en") {
     const nav = mk("div", { className: "snav", hidden: true });
-    const makeBtn = (icon, dir, verb) => {
-      const btn = mk("button", { type: "button", className: "sbtn", title: `Scroll ${verb}` }, haIcon(`mdi:${icon}`));
-      btn.setAttribute("aria-label", `Scroll ${label} ${verb}`);
+    const makeBtn = (icon, dir, titleKey, labelKey) => {
+      const btn = mk("button", { type: "button", className: "sbtn", title: t3(titleKey, lang) }, haIcon(`mdi:${icon}`));
+      btn.setAttribute("aria-label", t3(labelKey, lang, { label }));
       btn.addEventListener("click", () => scrollByDir(dir));
       return btn;
     };
@@ -2346,8 +2899,8 @@
       }
       sync();
     };
-    const prev = makeBtn("chevron-left", -1, "left");
-    const next = makeBtn("chevron-right", 1, "right");
+    const prev = makeBtn("chevron-left", -1, "ui_scroll_left", "ui_scroll_label_left");
+    const next = makeBtn("chevron-right", 1, "ui_scroll_right", "ui_scroll_label_right");
     nav.append(prev, next);
     slot.append(nav);
     const finePointer = typeof matchMedia !== "function" || matchMedia("(hover: hover) and (pointer: fine)").matches;
@@ -2361,8 +2914,8 @@
     const at = new Map(order.map((id, i7) => [String(id), i7]));
     return [...items].sort((a3, b3) => (at.get(String(getId(a3))) ?? order.length) - (at.get(String(getId(b3))) ?? order.length));
   }
-  function makeGripHandle(title = "Hold and drag to move") {
-    const handle = mk("span", { className: "handle", title });
+  function makeGripHandle(title, lang = "en") {
+    const handle = mk("span", { className: "handle", title: title ?? t3("ui_hold_drag_move", lang) });
     handle.setAttribute("aria-hidden", "true");
     handle.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg>`;
     return handle;
@@ -2458,6 +3011,13 @@
   }
 
   // frontend/src/sheet.ts
+  function deepActiveElement(root = document) {
+    let cur = root?.activeElement ?? null;
+    while (cur && cur.shadowRoot?.activeElement) {
+      cur = cur.shadowRoot.activeElement;
+    }
+    return cur ?? null;
+  }
   function closeAllSheets() {
     for (const sheet of [...openSheets]) sheet.close();
   }
@@ -2596,6 +3156,7 @@
     _title;
     _body;
     _foot;
+    _opener;
     _beforeClose;
     _closingGuard;
     _dismissedByUser;
@@ -2614,6 +3175,7 @@
       this._title = null;
       this._body = null;
       this._foot = null;
+      this._opener = null;
       this._beforeClose = null;
       this._closingGuard = false;
       this._dismissedByUser = false;
@@ -2630,7 +3192,7 @@
       return !this.hasUpdated;
     }
     render() {
-      return b2`<dialog aria-labelledby="title"><div class="grab" aria-hidden="true"><span class="grab-pill"></span></div><h2 id="title"></h2><div class="body"></div><div class="foot"></div></dialog>`;
+      return b2`<dialog aria-modal="true" aria-labelledby="title" tabindex="-1"><div class="grab" aria-hidden="true"><span class="grab-pill"></span></div><h2 id="title"></h2><div class="body"></div><div class="foot"></div></dialog>`;
     }
     firstUpdated() {
       const root = this.renderRoot;
@@ -2660,6 +3222,7 @@
       dialog.addEventListener("close", () => {
         this._cleanupDrag();
         openSheets.delete(this);
+        this._restoreFocus();
         this.dispatchEvent(new CustomEvent("close"));
         this.remove();
       });
@@ -2738,12 +3301,12 @@
             const scrollTop = n5?.scrollTop;
             if (typeof scrollTop === "number" && scrollTop > 0) return;
           }
-          const t5 = ev.touches[0];
+          const t6 = ev.touches[0];
           this._bodyDrag = {
-            id: t5.identifier,
-            x: t5.clientX,
-            y: t5.clientY,
-            ly: t5.clientY,
+            id: t6.identifier,
+            x: t6.clientX,
+            y: t6.clientY,
+            ly: t6.clientY,
             lt: ev.timeStamp,
             vy: 0,
             state: "pending"
@@ -2765,9 +3328,9 @@
             }
             return;
           }
-          const t5 = [...ev.touches].find((item) => item.identifier === d3.id) || ev.touches[0];
-          const dx = t5.clientX - d3.x;
-          const dy = t5.clientY - d3.y;
+          const t6 = [...ev.touches].find((item) => item.identifier === d3.id) || ev.touches[0];
+          const dx = t6.clientX - d3.x;
+          const dy = t6.clientY - d3.y;
           if (d3.state === "pending") {
             if (body.scrollTop > 0) {
               d3.state = "ignored";
@@ -2776,7 +3339,7 @@
             if (Math.hypot(dx, dy) < 8) return;
             if (dy > 0 && dy > Math.abs(dx) * 1.2) {
               d3.state = "dragging";
-              d3.y = Math.min(t5.clientY, d3.y + 8);
+              d3.y = Math.min(t6.clientY, d3.y + 8);
             } else {
               d3.state = "ignored";
               return;
@@ -2785,11 +3348,11 @@
           ev.preventDefault();
           const dt = ev.timeStamp - d3.lt;
           if (dt > 0) {
-            d3.vy = 0.7 * ((t5.clientY - d3.ly) / dt) + 0.3 * d3.vy;
-            d3.ly = t5.clientY;
+            d3.vy = 0.7 * ((t6.clientY - d3.ly) / dt) + 0.3 * d3.vy;
+            d3.ly = t6.clientY;
             d3.lt = ev.timeStamp;
           }
-          this._applyDrag(Math.max(0, t5.clientY - d3.y));
+          this._applyDrag(Math.max(0, t6.clientY - d3.y));
         },
         { passive: false }
       );
@@ -2798,8 +3361,8 @@
         if (!d3) return;
         this._bodyDrag = null;
         if (d3.state !== "dragging") return;
-        const t5 = [...ev.changedTouches || []].find((item) => item.identifier === d3.id) || { clientY: d3.ly };
-        const dy = Math.max(0, t5.clientY - d3.y);
+        const t6 = [...ev.changedTouches || []].find((item) => item.identifier === d3.id) || { clientY: d3.ly };
+        const dy = Math.max(0, t6.clientY - d3.y);
         const vy = ev.timeStamp - d3.lt > 100 ? 0 : d3.vy;
         if (dy > 0) this._suppressNextBackdropClick();
         this._finishDrag(dy, vy, ev.type === "touchcancel");
@@ -2810,6 +3373,7 @@
     disconnectedCallback() {
       super.disconnectedCallback();
       openSheets.delete(this);
+      this._opener = null;
       this._cleanupDrag();
     }
     async _attemptDismiss(reason) {
@@ -2934,6 +3498,22 @@
     setWide(on) {
       this._dialog?.classList.toggle("wide", Boolean(on));
     }
+    _findFirstFocusable(dialog) {
+      const candidates = dialog.querySelectorAll(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      for (const el of candidates) {
+        if (!el.closest("[hidden]")) return el;
+      }
+      return null;
+    }
+    _restoreFocus() {
+      const opener = this._opener;
+      this._opener = null;
+      if (opener?.isConnected && typeof opener.focus === "function") {
+        opener.focus();
+      }
+    }
     open({
       title = "",
       label = "",
@@ -2946,6 +3526,7 @@
       if (!this.hasUpdated) this.performUpdate();
       const dialog = this._dialog;
       if (!dialog) return;
+      this._opener = deepActiveElement();
       this._beforeClose = beforeClose;
       this._dragDismiss = Boolean(dragDismiss);
       dialog.classList.toggle("draggable", this._dragDismiss);
@@ -2962,12 +3543,25 @@
       if (footer) this._foot?.append(footer);
       openSheets.add(this);
       dialog.showModal();
+      const active = deepActiveElement();
+      if (!active || !dialog.contains(active)) {
+        const firstFocusable = this._findFirstFocusable(dialog);
+        if (firstFocusable) {
+          firstFocusable.focus();
+        } else {
+          if (!dialog.hasAttribute("tabindex")) dialog.setAttribute("tabindex", "-1");
+          dialog.focus();
+        }
+      }
     }
     close() {
       openSheets.delete(this);
-      if (this._dialog?.open) this._dialog.close();
-      else {
+      if (this._dialog?.open) {
+        this._dialog.close();
+        this._restoreFocus();
+      } else {
         this._cleanupDrag();
+        this._restoreFocus();
         this.remove();
       }
     }
@@ -3012,7 +3606,7 @@
     if (pressed != null) btn.setAttribute("aria-pressed", String(Boolean(pressed)));
     return btn;
   }
-  function gallerySection(title, cards, { carousel = false } = {}) {
+  function gallerySection(title, cards, { carousel = false, lang = "en" } = {}) {
     const head = mk("div", { className: "sec-head" }, mk("h3", { textContent: title }));
     const wrap = mk("section", { className: "sec" }, head);
     if (carousel) {
@@ -3022,14 +3616,14 @@
       strip.style.setProperty("--grows", String(gallerySectionRows(cards.length)));
       const scroller = mk("div", { className: "gstrip-scroll" }, strip);
       freeScroll(scroller);
-      attachScrollButtons(scroller, slot, title);
+      attachScrollButtons(scroller, slot, title, lang);
       wrap.append(scroller);
       return { wrap, strip: scroller };
     }
     wrap.append(mk("div", { className: "grid-2" }, ...cards));
     return { wrap, strip: null };
   }
-  function confirmAction(question, actionLabel) {
+  function confirmAction(question, actionLabel, opts) {
     return new Promise((resolve) => {
       const q = mk("p", {
         textContent: question,
@@ -3037,7 +3631,7 @@
       });
       let sheet = null;
       const choices = [
-        ["Cancel", false],
+        [t3("common_cancel", opts?.lang), false],
         [actionLabel, true]
       ];
       const footer = sheetFooter(
@@ -3052,7 +3646,7 @@
           )
         )
       );
-      sheet = openSheet({ title: "", body: q, footer, dragDismiss: false });
+      sheet = openSheet({ title: "", label: question, body: q, footer, dragDismiss: false });
       sheet.addEventListener("close", () => resolve(false));
     });
   }
@@ -3299,12 +3893,12 @@
 
   // frontend/src/scene-editor.ts
   var pendingEditorOpen = null;
-  var NEW_TITLES = {
-    dynamic: "New dynamic",
-    static: "New static",
-    smart: "New 24hr",
-    effect: "New effect",
-    saved: "Save current lights"
+  var NEW_TITLE_KEYS = {
+    dynamic: "editor_new_dynamic",
+    static: "editor_new_static",
+    smart: "editor_new_smart",
+    effect: "editor_new_effect",
+    saved: "editor_new_saved"
   };
   var ScenicZhaSceneEditor = class extends i4 {
     static properties = {
@@ -3515,8 +4109,8 @@
         base: "candle",
         bri: 100
       };
-      this.sheetTitle = mode === "new" ? NEW_TITLES[resolvedKind] : mode === "add" ? `Add ${name}` : `Change ${name}`;
-      this.saveLabel = mode === "add" ? "Add" : "Save";
+      this.sheetTitle = mode === "new" ? t3(NEW_TITLE_KEYS[resolvedKind], hass) : mode === "add" ? t3("editor_add_name", hass, { name }) : t3("editor_change_name", hass, { name });
+      this.saveLabel = mode === "add" ? t3("common_add", hass) : t3("common_save", hass);
       if (this.kind === "static" || this.kind === "dynamic") {
         this.f.colours = scene ? stops.slice(0, this.kind === "static" ? 1 : 9) : this.kind === "static" ? [defaultStaticColour()] : defaultDynamicStops();
         const sceneSpeed = scene && "speed" in scene ? scene.speed : void 0;
@@ -3556,7 +4150,7 @@
           } catch (err) {
             if (pendingEditorOpen === token) {
               pendingEditorOpen = null;
-              toast(errorText(err));
+              toast(errorText(err, this.hass));
             }
             return false;
           }
@@ -3697,7 +4291,7 @@
         this.timer = null;
         this.tried = key;
         this.previewed = true;
-        const p4 = Promise.resolve(this.hass.callWS(msg)).catch((err) => toast(errorText(err))).finally(() => {
+        const p4 = Promise.resolve(this.hass.callWS(msg)).catch((err) => toast(errorText(err, this.hass))).finally(() => {
           if (this.previewPromise === p4) this.previewPromise = null;
         });
         this.previewPromise = p4;
@@ -3713,7 +4307,9 @@
       if (pending) await pending;
       if (!this.previewed) return;
       this.previewed = false;
-      await catchToast(this.hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this.zid, restore }));
+      await Promise.resolve(this.hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this.zid, restore })).catch(
+        (err) => toast(errorText(err, this.hass))
+      );
     }
     sync() {
       for (const b3 of this.buttons) b3.disabled = this.busy;
@@ -3723,7 +4319,7 @@
       if (this.resetBtn) {
         const canReset = this.scope === "global" ? Boolean(this.scene?.global_customized) : Boolean(this.scene?.customized);
         this.resetBtn.hidden = !canReset;
-        this.resetBtn.textContent = this.scope === "global" ? "Reset to built-in" : "Reset";
+        this.resetBtn.textContent = t3(this.scope === "global" ? "editor_reset_to_builtin" : "common_reset", this.hass);
       }
     }
     renderForm() {
@@ -3738,14 +4334,14 @@
           max: this.ctMax,
           step: 100,
           value: clampedK,
-          ariaLabel: "White temperature",
+          ariaLabel: t3("editor_white_temp", this.hass),
           onInput: (k2) => {
             onChange(k2);
             readout.textContent = `${k2} K`;
             this.queuePreview();
           }
         });
-        return row("White", wrap, readout);
+        return row(t3("editor_white", this.hass), wrap, readout);
       };
       const select = (items, value, onchange, className = "") => mk(
         "select",
@@ -3758,14 +4354,14 @@
       const isGlobal = this.isBuiltinEdit && this.scope === "global";
       const rows = [
         row(
-          "Name",
+          t3("editor_name", this.hass),
           mk("input", {
             className: "grow",
             value: isGlobal ? this.defaultName : f3.name,
             maxLength: 50,
             autocomplete: "off",
             disabled: isGlobal,
-            title: isGlobal ? "Built-in scenes keep their standard name across all rooms" : "",
+            title: isGlobal ? t3("editor_builtin_name_hint", this.hass) : "",
             oninput: (e5) => {
               f3.name = e5.target.value;
               if (this.saveBtn) {
@@ -3797,17 +4393,18 @@
           return chip;
         });
         rows.push(
-          mk("div", { className: "r" }, mk("span", { textContent: "Lights" }), mk("div", { className: "presets" }, ...chips))
+          mk("div", { className: "r" }, mk("span", { textContent: t3("editor_lights", this.hass) }), mk("div", { className: "presets" }, ...chips))
         );
       }
       if (this.isBuiltinEdit) {
         const scopeOptions = [
-          ["zone", "This room"],
-          ["global", "All rooms"]
+          ["zone", t3("editor_this_room", this.hass)],
+          ["global", t3("editor_all_rooms", this.hass)]
         ];
+        const appliesToLabel = t3("editor_applies_to", this.hass);
         const seg = mk(
           "div",
-          { className: "seg", role: "radiogroup", ariaLabel: "Applies to" },
+          { className: "seg", role: "radiogroup", ariaLabel: appliesToLabel },
           ...scopeOptions.map(([val, label]) => {
             const btn = mk("button", {
               type: "button",
@@ -3831,7 +4428,8 @@
             return btn;
           })
         );
-        rows.unshift(mk("div", { className: "r" }, mk("span", { textContent: "Applies to" }), seg));
+        seg.setAttribute("aria-label", appliesToLabel);
+        rows.unshift(mk("div", { className: "r" }, mk("span", { textContent: appliesToLabel }), seg));
       }
       if (kind === "static" || kind === "dynamic") {
         const showColor = kind === "dynamic" || this.hasColor;
@@ -3847,19 +4445,20 @@
           this.selectedStop = Math.max(0, Math.min(f3.colours.length - 1, idx));
           stopWraps.forEach((w2, j2) => w2.setAttribute("data-active", String(j2 === this.selectedStop)));
           const stop = f3.colours[this.selectedStop];
-          if (dynBriSub) dynBriSub.textContent = `Colour ${this.selectedStop + 1}`;
+          if (dynBriSub) dynBriSub.textContent = t3("editor_colour_n", this.hass, { n: this.selectedStop + 1 });
           if (dynBriInput) {
             dynBriInput.value = String(stop.brightness);
-            dynBriInput.setAttribute("aria-label", `Brightness of colour ${this.selectedStop + 1}`);
+            dynBriInput.setAttribute("aria-label", t3("editor_brightness_of_colour", this.hass, { n: this.selectedStop + 1 }));
           }
           dynBriSync?.(stop.brightness);
           if (dynBriReadout) dynBriReadout.textContent = `${stop.brightness}%`;
         };
-        const colorInputs = showColor ? f3.colours.map(
-          (c4, i7) => mk("input", {
+        const colorInputs = showColor ? f3.colours.map((c4, i7) => {
+          const label = t3("editor_colour_n", this.hass, { n: i7 + 1 });
+          const inp = mk("input", {
             type: "color",
             value: hex(c4.rgb),
-            ariaLabel: `Colour ${i7 + 1}`,
+            ariaLabel: label,
             onfocus: () => {
               if (kind === "dynamic" && this.selectedStop !== i7) syncSelectedStop(i7);
             },
@@ -3870,8 +4469,10 @@
               if (kind === "dynamic" && this.selectedStop !== i7) syncSelectedStop(i7);
               this.queuePreview();
             }
-          })
-        ) : [];
+          });
+          inp.setAttribute("aria-label", label);
+          return inp;
+        }) : [];
         if (showColor) {
           if (kind === "dynamic") {
             stopWraps = colorInputs.map((inp, i7) => {
@@ -3882,12 +4483,13 @@
               });
               return wrap;
             });
+            const removeStopAria = t3("editor_remove_selected_colour_stop", this.hass);
             const minusBtn = mk("button", {
               type: "button",
               className: "stop-btn",
               textContent: "−",
-              title: "Remove selected stop",
-              ariaLabel: "Remove selected colour stop",
+              title: t3("editor_remove_selected_stop", this.hass),
+              ariaLabel: removeStopAria,
               disabled: f3.colours.length <= 1,
               onclick: () => {
                 if (f3.colours.length <= 1) return;
@@ -3898,12 +4500,14 @@
                 this.queuePreview();
               }
             });
+            minusBtn.setAttribute("aria-label", removeStopAria);
+            const addStopLabel = t3("editor_add_colour_stop", this.hass);
             const plusBtn = mk("button", {
               type: "button",
               className: "stop-btn",
               textContent: "+",
-              title: "Add colour stop",
-              ariaLabel: "Add colour stop",
+              title: addStopLabel,
+              ariaLabel: addStopLabel,
               disabled: f3.colours.length >= 9,
               onclick: () => {
                 if (f3.colours.length >= 9) return;
@@ -3915,16 +4519,17 @@
                 this.queuePreview();
               }
             });
+            plusBtn.setAttribute("aria-label", addStopLabel);
             rows.push(
               mk(
                 "div",
                 { className: "r" },
-                mk("span", { textContent: f3.colours.length > 1 ? "Colours" : "Colour" }),
+                mk("span", { textContent: t3(f3.colours.length > 1 ? "editor_colours" : "editor_colour", this.hass) }),
                 mk("div", { className: "stops" }, ...stopWraps, minusBtn, plusBtn)
               )
             );
           } else {
-            rows.push(row("Colour", ...colorInputs));
+            rows.push(row(t3("editor_colour", this.hass), ...colorInputs));
           }
         }
         if (kind === "static") {
@@ -3934,7 +4539,7 @@
             max: 100,
             step: 1,
             value: f3.colours[0].brightness,
-            ariaLabel: "Brightness",
+            ariaLabel: t3("editor_brightness", this.hass),
             onInput: (v2) => {
               f3.colours[0].brightness = v2;
               if (this.ct) this.ct = { kelvin: this.ct.kelvin, brightness: v2 };
@@ -3942,15 +4547,15 @@
               this.queuePreview();
             }
           });
-          rows.push(row("Brightness", wrap, briReadout));
+          rows.push(row(t3("editor_brightness", this.hass), wrap, briReadout));
         } else {
           const stop = f3.colours[this.selectedStop];
           let dynBriLabel;
           if (f3.colours.length > 1) {
-            dynBriSub = mk("span", { className: "r-sub", textContent: `Colour ${this.selectedStop + 1}` });
-            dynBriLabel = mk("span", { className: "r-lbl" }, mk("span", { textContent: "Brightness" }), dynBriSub);
+            dynBriSub = mk("span", { className: "r-sub", textContent: t3("editor_colour_n", this.hass, { n: this.selectedStop + 1 }) });
+            dynBriLabel = mk("span", { className: "r-lbl" }, mk("span", { textContent: t3("editor_brightness", this.hass) }), dynBriSub);
           } else {
-            dynBriLabel = mk("span", { textContent: "Brightness" });
+            dynBriLabel = mk("span", { textContent: t3("editor_brightness", this.hass) });
           }
           const readoutEl = mk("span", { className: "val-lbl", textContent: `${stop.brightness}%` });
           dynBriReadout = readoutEl;
@@ -3963,7 +4568,7 @@
             max: 100,
             step: 1,
             value: stop.brightness,
-            ariaLabel: `Brightness of colour ${this.selectedStop + 1}`,
+            ariaLabel: t3("editor_brightness_of_colour", this.hass, { n: this.selectedStop + 1 }),
             onInput: (v2) => {
               const cur = f3.colours[this.selectedStop];
               cur.brightness = v2;
@@ -3982,14 +4587,14 @@
             max: stepCount,
             step: 1,
             value: initialStep,
-            ariaLabel: "Speed",
+            ariaLabel: t3("editor_speed", this.hass),
             ticks: stepCount,
             onInput: (v2) => {
               f3.speed = dynamicSpeedFromStep(v2);
               speedReadout.textContent = `${v2} / ${stepCount}`;
             }
           });
-          rows.push(row("Speed", wrap, speedReadout));
+          rows.push(row(t3("editor_speed", this.hass), wrap, speedReadout));
         }
         if (kind === "static" && this.hasCt) {
           rows.push(
@@ -4008,7 +4613,7 @@
           const baseItems = this.bases ? [...this.bases].map(([base, sc]) => [base, sc.name || base]) : [];
           rows.push(
             row(
-              "Effect",
+              t3("editor_effect", this.hass),
               select(
                 baseItems,
                 f3.base,
@@ -4030,7 +4635,7 @@
         const presets = filterEffectPresets(this.presetsByBase?.get(f3.base), f3.base, this.hasColor);
         const presetButtons = presets.map(
           (p4) => chipButton(
-            p4.chip_name || p4.name || "Default",
+            p4.chip_name || p4.name || t3("common_default", this.hass),
             () => {
               this._applyEffectSource(p4, this.fx.rgb ?? void 0);
               this.renderForm();
@@ -4041,7 +4646,7 @@
         );
         if (presetButtons.length) {
           rows.push(
-            mk("div", { className: "r" }, mk("span", { textContent: "Presets" }), mk("div", { className: "presets" }, ...presetButtons))
+            mk("div", { className: "r" }, mk("span", { textContent: t3("editor_presets", this.hass) }), mk("div", { className: "presets" }, ...presetButtons))
           );
         }
         const syncPresetActive = () => {
@@ -4050,17 +4655,19 @@
         let colorInput = null;
         if (this.hasColor) {
           const initialRgb = (fx.white ? kelvinToRgb(fx.kelvin) : fx.rgb) ?? [255, 170, 90];
+          const colourLabel = t3("editor_colour", this.hass);
           colorInput = mk("input", {
             type: "color",
             value: hex(initialRgb),
-            ariaLabel: "Colour",
+            ariaLabel: colourLabel,
             oninput: (e5) => {
               Object.assign(fx, { white: false, xy: null, rgb: rgbOf(e5.target.value) });
               syncPresetActive();
               this.queuePreview();
             }
           });
-          rows.push(row("Colour", colorInput));
+          colorInput.setAttribute("aria-label", colourLabel);
+          rows.push(row(colourLabel, colorInput));
         }
         if (this.hasCt) {
           rows.push(
@@ -4077,14 +4684,14 @@
           max: 100,
           step: 1,
           value: f3.bri,
-          ariaLabel: "Brightness",
+          ariaLabel: t3("editor_brightness", this.hass),
           onInput: (v2) => {
             f3.bri = v2;
             briReadout.textContent = `${v2}%`;
             this.queuePreview();
           }
         });
-        rows.push(row("Brightness", briWrap, briReadout));
+        rows.push(row(t3("editor_brightness", this.hass), briWrap, briReadout));
         const range = this.range();
         const initialStep = nearestEffectSpeedStep(f3.speed, range);
         const speedReadout = mk("span", { className: "val-lbl", textContent: `${initialStep} / ${EFFECT_SPEED_STEPS}` });
@@ -4093,7 +4700,7 @@
           max: EFFECT_SPEED_STEPS,
           step: 1,
           value: initialStep,
-          ariaLabel: "Speed",
+          ariaLabel: t3("editor_speed", this.hass),
           ticks: EFFECT_SPEED_STEPS,
           onInput: (step) => {
             f3.speed = effectSpeedFromStep(step, range);
@@ -4101,7 +4708,7 @@
             this.queuePreview();
           }
         });
-        rows.push(row("Speed", wrap, speedReadout));
+        rows.push(row(t3("editor_speed", this.hass), wrap, speedReadout));
       }
       if (kind === "saved" && this.scene) {
         const savedScene = this.scene;
@@ -4109,7 +4716,7 @@
           mk(
             "div",
             {},
-            textButton("Update to current lights", () => {
+            textButton(t3("editor_update_current_lights", this.hass), () => {
               void this.send({
                 type: `${DOMAIN}/save_captured_scene`,
                 zone_id: this.zid,
@@ -4136,10 +4743,10 @@
       const { slots } = this.f;
       sortSmartSlots(slots);
       const fmtTransition = (sec) => {
-        if (sec <= 0) return "Instant";
-        if (sec < 60) return `${sec} s`;
+        if (sec <= 0) return t3("editor_instant", this.hass);
+        if (sec < 60) return t3("editor_sec", this.hass, { n: sec });
         const m3 = sec / 60;
-        return `${Number.isInteger(m3) ? m3 : m3.toFixed(1)} min`;
+        return t3("editor_min", this.hass, { n: Number.isInteger(m3) ? m3 : m3.toFixed(1) });
       };
       const computeMax = () => {
         const gap = smartFixedMinGapSeconds(slots);
@@ -4157,7 +4764,7 @@
         max: maxSec,
         step: maxSec >= 60 ? 5 : 1,
         value: this.f.transition,
-        ariaLabel: "Transition duration",
+        ariaLabel: t3("editor_transition_duration", this.hass),
         disabled: maxSec === 0,
         onInput: (raw) => {
           const v2 = Math.max(0, Math.min(maxSec, Math.round(raw || 0)));
@@ -4175,8 +4782,8 @@
         tSync(this.f.transition, 0, maxSec, maxSec === 0);
         tReadout.textContent = fmtTransition(this.f.transition);
       };
-      rows.push(mk("label", { className: "r" }, mk("span", { textContent: "Transition" }), tWrap, tReadout));
-      rows.push(mk("div", { className: "r" }, mk("span", { textContent: "Times" })));
+      rows.push(mk("label", { className: "r" }, mk("span", { textContent: t3("editor_transition", this.hass) }), tWrap, tReadout));
+      rows.push(mk("div", { className: "r" }, mk("span", { textContent: t3("editor_times", this.hass) })));
       const slotsWrap = mk("div", { className: "slots" });
       const rowEntries = [];
       const syncSlotOrder = (syncDom = false, movedEl = null) => {
@@ -4206,9 +4813,9 @@
         const items = this.options.some(([key]) => key === slot.scene_key) ? this.options : [...this.options, [slot.scene_key, slot.scene_key]];
         const when = select(
           [
-            ["time", "Clock"],
-            ["sunrise", "Sunrise"],
-            ["sunset", "Sunset"]
+            ["time", t3("editor_clock", this.hass)],
+            ["sunrise", t3("editor_sunrise", this.hass)],
+            ["sunset", t3("editor_sunset", this.hass)]
           ],
           slot.kind,
           (nextKind) => {
@@ -4226,10 +4833,10 @@
         );
         const onTime = (e5) => {
           if (slot.kind !== "time") return;
-          const t5 = parseSlotTime(e5.target.value);
-          if (t5 && (t5.hour !== slot.hour || t5.minute !== slot.minute)) {
-            slot.hour = t5.hour;
-            slot.minute = t5.minute;
+          const t6 = parseSlotTime(e5.target.value);
+          if (t6 && (t6.hour !== slot.hour || t6.minute !== slot.minute)) {
+            slot.hour = t6.hour;
+            slot.minute = t6.minute;
             syncTransitionBounds();
             syncSlotOrder();
           }
@@ -4246,54 +4853,69 @@
             syncSlotOrder();
           }
         };
+        const timeLabel = t3("editor_time", this.hass);
+        const offsetLabel = t3("editor_offset_minutes", this.hass);
         const at = slot.kind === "time" ? [
-          mk("input", {
-            type: "time",
-            value: formatSlotTime(slot.hour, slot.minute),
-            ariaLabel: "Time",
-            oninput: onTime,
-            onchange: onTime,
-            onblur: (e5) => {
-              const inputEl = e5.target;
-              if (!parseSlotTime(inputEl.value)) inputEl.value = formatSlotTime(slot.hour, slot.minute);
-            }
-          })
-        ] : [
-          mk("input", {
-            type: "number",
-            step: "5",
-            min: "-720",
-            max: "720",
-            value: String(slot.offset_minutes),
-            ariaLabel: "Offset in minutes",
-            oninput: (e5) => {
-              const raw = String(e5.target.value ?? "").trim();
-              if (raw === "") return;
-              const num = Number(raw);
-              if (!Number.isFinite(num)) return;
-              const next = Math.max(-720, Math.min(720, Math.trunc(num)));
-              if (next !== slot.offset_minutes) {
-                slot.offset_minutes = next;
-                syncSlotOrder();
+          (() => {
+            const inp = mk("input", {
+              type: "time",
+              value: formatSlotTime(slot.hour, slot.minute),
+              ariaLabel: timeLabel,
+              oninput: onTime,
+              onchange: onTime,
+              onblur: (e5) => {
+                const inputEl = e5.target;
+                if (!parseSlotTime(inputEl.value)) inputEl.value = formatSlotTime(slot.hour, slot.minute);
               }
-            },
-            onchange: commitOffset,
-            onblur: commitOffset
-          }),
-          mk("span", { textContent: "min" })
+            });
+            inp.setAttribute("aria-label", timeLabel);
+            return inp;
+          })()
+        ] : [
+          (() => {
+            const inp = mk("input", {
+              type: "number",
+              step: "5",
+              min: "-720",
+              max: "720",
+              value: String(slot.offset_minutes),
+              ariaLabel: offsetLabel,
+              oninput: (e5) => {
+                const raw = String(e5.target.value ?? "").trim();
+                if (raw === "") return;
+                const num = Number(raw);
+                if (!Number.isFinite(num)) return;
+                const next = Math.max(-720, Math.min(720, Math.trunc(num)));
+                if (next !== slot.offset_minutes) {
+                  slot.offset_minutes = next;
+                  syncSlotOrder();
+                }
+              },
+              onchange: commitOffset,
+              onblur: commitOffset
+            });
+            inp.setAttribute("aria-label", offsetLabel);
+            return inp;
+          })(),
+          mk("span", { textContent: t3("editor_min_unit", this.hass) })
         ];
+        const removeTimeLabel = t3("editor_remove_time", this.hass);
         const removeBtn = slots.length > 2 ? [
-          mk("button", {
-            type: "button",
-            title: "Remove time",
-            ariaLabel: "Remove time",
-            innerHTML: `<ha-icon icon="mdi:close"></ha-icon>`,
-            onclick: () => {
-              const idx = slots.indexOf(slot);
-              if (idx >= 0) slots.splice(idx, 1);
-              this.renderForm();
-            }
-          })
+          (() => {
+            const btn = mk("button", {
+              type: "button",
+              title: removeTimeLabel,
+              ariaLabel: removeTimeLabel,
+              innerHTML: `<ha-icon icon="mdi:close"></ha-icon>`,
+              onclick: () => {
+                const idx = slots.indexOf(slot);
+                if (idx >= 0) slots.splice(idx, 1);
+                this.renderForm();
+              }
+            });
+            btn.setAttribute("aria-label", removeTimeLabel);
+            return btn;
+          })()
         ] : [];
         const rowEl = mk(
           "div",
@@ -4319,7 +4941,7 @@
           mk(
             "div",
             {},
-            textButton("Add time", () => {
+            textButton(t3("editor_add_time", this.hass), () => {
               const used = new Set(slots.filter((s4) => isValidFixedSlotTime(s4)).map((s4) => s4.hour));
               let hour = 12;
               while (used.has(hour) && used.size < 24) hour = (hour + 1) % 24;
@@ -4436,8 +5058,8 @@
       if (!s4) return;
       const isGlobal = this.scope === "global";
       const name = isGlobal ? this.defaultName : s4.name || s4.key;
-      const question = isGlobal ? `Reset ${name} to the built-in default for all rooms?` : s4.global_customized ? `Reset ${name} in this room to the All rooms setting?` : `Reset ${name} in this room to the built-in default?`;
-      if (!await confirmAction(question, "Reset")) return;
+      const question = isGlobal ? t3("editor_reset_all_rooms_confirm", this.hass, { name }) : s4.global_customized ? t3("editor_reset_to_global_confirm", this.hass, { name }) : t3("editor_reset_room_confirm", this.hass, { name });
+      if (!await confirmAction(question, t3("common_reset", this.hass), { lang: this.hass })) return;
       const live = activeZoneScene(this.hass, this.zid, this.selectEntityId)?.key === s4.key;
       const msg = {
         type: `${DOMAIN}/save_zone_scene`,
@@ -4453,8 +5075,8 @@
       const s4 = this.scene;
       if (!s4) return;
       const name = s4.name || s4.key;
-      const question = s4.kind === "saved" ? `Delete ${name}?` : `Delete ${name} from all rooms?`;
-      if (!await confirmAction(question, "Delete")) return;
+      const question = t3(s4.kind === "saved" ? "editor_delete_confirm" : "editor_delete_all_rooms_confirm", this.hass, { name });
+      if (!await confirmAction(question, t3("common_delete", this.hass), { lang: this.hass })) return;
       if (s4.kind === "saved") {
         void this.send({ type: `${DOMAIN}/delete_captured_scene`, zone_id: this.zid, scene_key: s4.key });
       } else if (s4.kind === "smart") {
@@ -4484,7 +5106,7 @@
         this._savedOrDeleted = true;
         this.sheet?.close();
       } catch (err) {
-        toast(errorText(err));
+        toast(errorText(err, this.hass));
         this.busy = false;
         this.sync();
       }
@@ -4498,7 +5120,7 @@
           await this.hass.callService("select", "select_option", { option: name }, { entity_id: this.selectEntityId });
         }
       } catch (err) {
-        toast(errorText(err));
+        toast(errorText(err, this.hass));
       }
     }
   };
@@ -4512,7 +5134,7 @@
     const editor = document.createElement("scenic-zha-scene-editor");
     editor.configure(hass, room, scene, kind, back, { mode, library, onSheet, isAlive });
     if (!await editor.prepare()) return null;
-    const delBtn = editor.mode !== "new" && editor.own ? textButton("Delete", () => {
+    const delBtn = editor.mode !== "new" && editor.own ? textButton(t3("common_delete", hass), () => {
       void editor.removeScene();
     }, "var(--error-color, #db4437)") : null;
     if (delBtn) delBtn.style.marginRight = "auto";
@@ -4520,9 +5142,9 @@
       void editor.resetOverride();
     }, "var(--error-color, #db4437)") : null;
     if (resetBtn) resetBtn.style.marginRight = "auto";
-    const cancelBtn = textButton("Cancel", async () => {
+    const cancelBtn = textButton(t3("common_cancel", hass), async () => {
       if (editor.busy) return;
-      if (editor._isDirty() && !await confirmAction("Discard unsaved changes?", "Discard")) return;
+      if (editor._isDirty() && !await confirmAction(t3("editor_discard_confirm", hass), t3("common_discard", hass), { lang: hass })) return;
       editor._cancelledViaBtn = true;
       editor.sheet?.close();
       editor.back?.();
@@ -4535,7 +5157,7 @@
     editor.bindFooter({ buttons, saveBtn, resetBtn });
     const beforeClose = async () => {
       if (editor.busy) return false;
-      if (editor._isDirty()) return confirmAction("Discard unsaved changes?", "Discard");
+      if (editor._isDirty()) return confirmAction(t3("editor_discard_confirm", hass), t3("common_discard", hass), { lang: hass });
       return true;
     };
     const sheet = openSheet({ title: editor.sheetTitle, body: editor, footer, wide: true, beforeClose });
@@ -4733,7 +5355,7 @@
       this.initialScrollTop = Number(initialState.scrollTop) || 0;
     }
     viewTitle() {
-      return this.view === "gallery" ? "Scene gallery" : this.view === "effects" ? "Effects" : "Add a scene";
+      return this.view === "gallery" ? t3("add_scene_gallery", this.hass) : this.view === "effects" ? t3("add_scene_effects", this.hass) : t3("add_scene_title", this.hass);
     }
     onLibraryLoaded(res) {
       if (this.closed) return;
@@ -4769,7 +5391,7 @@
           <button
             type="button"
             class="ic-btn back-btn"
-            aria-label="Back"
+            aria-label=${t3("common_back", this.hass)}
             ?hidden=${this.view === this.rootView}
             @click=${this._onBackClick}
           >
@@ -4779,30 +5401,30 @@
           <button
             type="button"
             class="ic-btn search-btn"
-            aria-label="Search"
+            aria-label=${t3("common_search", this.hass)}
             ?hidden=${this.view !== "gallery"}
             @click=${this._onSearchToggle}
           >
             <ha-icon icon="mdi:magnify"></ha-icon>
           </button>
-          <button type="button" class="ic-btn close-btn" aria-label="Close" @click=${this._onCloseClick}>
+          <button type="button" class="ic-btn close-btn" aria-label=${t3("common_close", this.hass)} @click=${this._onCloseClick}>
             <ha-icon icon="mdi:close"></ha-icon>
           </button>
         </div>
         <div class="view-hub" ?hidden=${this.view !== "hub"}>
           <div class="hero">
-            <h2 class="hero-title">Add a scene</h2>
+            <h2 class="hero-title">${t3("add_scene_title", this.hass)}</h2>
             <p class="hero-sub"></p>
           </div>
           <div class="hub-grid"></div>
         </div>
         <div class="view-gallery" ?hidden=${this.view !== "gallery"}>
-          <div class="hero"><h2 class="hero-title">Scene gallery</h2></div>
+          <div class="hero"><h2 class="hero-title">${t3("add_scene_gallery", this.hass)}</h2></div>
           <div class="q">
             <input
               type="search"
-              placeholder="Search scenes, categories…"
-              aria-label="Search"
+              placeholder=${t3("add_scene_search_placeholder", this.hass)}
+              aria-label=${t3("common_search", this.hass)}
               autocomplete="off"
               @input=${this._onSearchInput}
             />
@@ -4813,8 +5435,8 @@
         </div>
         <div class="view-effects" ?hidden=${this.view !== "effects"}>
           <div class="hero">
-            <h2 class="hero-title">Effects</h2>
-            <p class="hero-sub">Animations built into Hue bulbs.</p>
+            <h2 class="hero-title">${t3("add_scene_effects", this.hass)}</h2>
+            <p class="hero-sub">${t3("add_scene_effects_sub", this.hass)}</p>
           </div>
           <div class="chips fx-chips" hidden></div>
           <div class="gal fx-content"></div>
@@ -4842,16 +5464,16 @@
         fxContent: $2(".fx-content")
       };
       this._els = els;
-      els.hubSub.textContent = `Pick or create a scene for ${this.room.name}.`;
+      els.hubSub.textContent = t3("add_scene_subtitle", this.hass, { room: this.room.name });
       els.input.value = this.query;
       freeScroll(els.galChips);
       freeScroll(els.galSubChips);
       freeScroll(els.fxChips);
       for (const [key, label] of [
-        ["all", "All"],
-        ["smart", "24hr"],
-        ["static", "Static"],
-        ["dynamic", "Dynamic"]
+        ["all", t3("add_scene_chip_all", this.hass)],
+        ["smart", t3("add_scene_chip_24hr", this.hass)],
+        ["static", t3("add_scene_chip_static", this.hass)],
+        ["dynamic", t3("add_scene_chip_dynamic", this.hass)]
       ]) {
         els.galChips.append(
           chipButton(
@@ -4946,35 +5568,35 @@
       if (!this._els) return;
       const trio = makeTrioDiscs("div");
       const fxBadge = mk("span", { className: "fx-badge" }, haIcon("mdi:shimmer"));
-      const galleryCard = this._makeHubCard("Scene gallery", trio, () => this.setView("gallery", { moveFocus: true }));
+      const galleryCard = this._makeHubCard(t3("add_scene_gallery", this.hass), trio, () => this.setView("gallery", { moveFocus: true }));
       galleryCard.dataset.hub = "gallery";
-      const effectsCard = this._makeHubCard("Effects", fxBadge, () => this.setView("effects", { moveFocus: true }));
+      const effectsCard = this._makeHubCard(t3("add_scene_effects", this.hass), fxBadge, () => this.setView("effects", { moveFocus: true }));
       effectsCard.dataset.hub = "effects";
       this._els.hubGrid.replaceChildren(
         galleryCard,
         effectsCard,
         this._makeHubCard(
-          "New dynamic",
+          t3("add_scene_new_dynamic", this.hass),
           haIcon("mdi:animation-outline"),
           () => this._openNewEditor("dynamic", { view: "hub", rootView: this.rootView, libRes: this.libRes })
         ),
         this._makeHubCard(
-          "New static",
+          t3("add_scene_new_static", this.hass),
           haIcon("mdi:pencil"),
           () => this._openNewEditor("static", { view: "hub", rootView: this.rootView, libRes: this.libRes })
         ),
         this._makeHubCard(
-          "New effect",
+          t3("add_scene_new_effect", this.hass),
           haIcon("mdi:auto-fix"),
           () => this._openNewEditor("effect", { view: "hub", rootView: this.rootView, libRes: this.libRes })
         ),
         this._makeHubCard(
-          "New 24hr",
+          t3("add_scene_new_24hr", this.hass),
           haIcon("mdi:sun-clock"),
           () => this._openNewEditor("smart", { view: "hub", rootView: this.rootView, libRes: this.libRes })
         ),
         this._makeHubCard(
-          "Save current lights",
+          t3("add_scene_save_current", this.hass),
           haIcon("mdi:camera-outline"),
           () => this._openNewEditor("saved", { view: "hub", rootView: this.rootView, libRes: this.libRes })
         )
@@ -5043,7 +5665,7 @@
           }
         }
       }
-      if (scene.kind === "smart") row.append(mk("span", { className: "badge-24h", textContent: "24H" }));
+      if (scene.kind === "smart") row.append(mk("span", { className: "badge-24h", textContent: t3("add_scene_badge_24h", this.hass) }));
       if (showPresets && scene.kind === "effect" && Array.isArray(scene.presets) && scene.presets.length > 1) {
         row.append(
           mk(
@@ -5093,6 +5715,20 @@
       }
       return row;
     }
+    _subChipLabel(key, fallback) {
+      if (key === "all") return t3("common_all", this.hass);
+      if (key === "__custom__") return t3("common_custom", this.hass);
+      return fallback;
+    }
+    _sectionTitle(key, fallback) {
+      if (key === "smart" || key === "all_day") return t3("lib_all_day_scenes", this.hass);
+      if (key === "custom_smart") return t3("lib_custom_24hr", this.hass);
+      if (key === "defaults") return t3("lib_defaults", this.hass);
+      if (key === "custom_static") return t3("lib_custom_static", this.hass);
+      if (key === "custom_dynamic" || key === "custom" || key === "__custom__") return t3("common_custom", this.hass);
+      if (key === "__other__") return t3("add_scene_effects", this.hass);
+      return fallback;
+    }
     renderGallery() {
       if (!this._els) return;
       const { input, qWrap, searchBtn, galSubChips, galChips, galContent } = this._els;
@@ -5107,7 +5743,7 @@
       galSubChips.replaceChildren(
         ...subItems.map(
           ([key, label]) => chipButton(
-            label,
+            this._subChipLabel(key, label),
             () => {
               this.subChip = key;
               this.renderGallery();
@@ -5131,7 +5767,7 @@
           return;
         }
         if (!found.length) {
-          galContent.innerHTML = `<div class="empty">No matching scenes</div>`;
+          galContent.replaceChildren(mk("div", { className: "empty", textContent: t3("add_scene_no_matching_scenes", this.hass) }));
           return;
         }
         galContent.replaceChildren(
@@ -5147,14 +5783,17 @@
       }
       if (!sections.length) {
         this.galleryCarousels = [];
-        galContent.innerHTML = `<div class="empty">No matching scenes</div>`;
+        galContent.replaceChildren(mk("div", { className: "empty", textContent: t3("add_scene_no_matching_scenes", this.hass) }));
         return;
       }
       const carousels = [];
       galContent.replaceChildren(
         ...sections.map((section) => {
           const cards = section.scenes.map((s4) => this._getSceneCard(s4, { sceneByKey }, used));
-          const { wrap, strip } = gallerySection(section.title, cards, { carousel: section.carousel });
+          const { wrap, strip } = gallerySection(this._sectionTitle(section.key, section.title), cards, {
+            carousel: section.carousel,
+            lang: this.hass
+          });
           if (strip) carousels.push(strip);
           return wrap;
         })
@@ -5174,7 +5813,7 @@
       fxChips.replaceChildren(
         ...subItems.map(
           ([key, label]) => chipButton(
-            label,
+            this._subChipLabel(key, label),
             () => {
               this.effectChip = key;
               this.renderEffects();
@@ -5191,17 +5830,17 @@
         nodes.push(
           mk("div", {
             className: "empty",
-            textContent: available.length ? "No matching effects" : "All available effects are already in this room"
+            textContent: t3(available.length ? "add_scene_no_matching_effects" : "add_scene_all_effects_in_room", this.hass)
           })
         );
       } else {
         for (const section of filtered) {
           const cards = section.scenes.map((s4) => this._getSceneCard(s4, { showPresets: true }, used));
-          nodes.push(gallerySection(section.title, cards).wrap);
+          nodes.push(gallerySection(this._sectionTitle(section.key, section.title), cards, { lang: this.hass }).wrap);
         }
       }
       const newFxBtn = this._makeHubCard(
-        "New effect",
+        t3("add_scene_new_effect", this.hass),
         haIcon("mdi:auto-fix"),
         () => this._openNewEditor("effect", {
           view: "effects",
@@ -5256,7 +5895,7 @@
       hass.callWS({ type: `${DOMAIN}/library`, zone_id: el.zid }).then(
         (res) => el.onLibraryLoaded(res),
         (err) => {
-          if (!el.closed) toast(errorText(err));
+          if (!el.closed) toast(errorText(err, hass));
         }
       );
     }
@@ -5295,7 +5934,7 @@
       this._onHass(hass, prev);
       if (!this._config || !hass) return;
       const ids = this._watchIds = this._watchIds ?? this._watching();
-      if (statesChanged(this, hass, ids)) {
+      if (statesChanged(this, hass, ids) || hass.language !== prev?.language || hass.locale?.language !== prev?.locale?.language) {
         this.requestUpdate("hass", prev);
       }
     }
@@ -5323,21 +5962,21 @@
    * Copyright 2017 Google LLC
    * SPDX-License-Identifier: BSD-3-Clause
    */
-  var t3 = { ATTRIBUTE: 1, CHILD: 2, PROPERTY: 3, BOOLEAN_ATTRIBUTE: 4, EVENT: 5, ELEMENT: 6 };
-  var e4 = (t5) => (...e5) => ({ _$litDirective$: t5, values: e5 });
+  var t4 = { ATTRIBUTE: 1, CHILD: 2, PROPERTY: 3, BOOLEAN_ATTRIBUTE: 4, EVENT: 5, ELEMENT: 6 };
+  var e4 = (t6) => (...e5) => ({ _$litDirective$: t6, values: e5 });
   var i5 = class {
-    constructor(t5) {
+    constructor(t6) {
     }
     get _$AU() {
       return this._$AM._$AU;
     }
-    _$AT(t5, e5, i7) {
-      this._$Ct = t5, this._$AM = e5, this._$Ci = i7;
+    _$AT(t6, e5, i7) {
+      this._$Ct = t6, this._$AM = e5, this._$Ci = i7;
     }
-    _$AS(t5, e5) {
-      return this.update(t5, e5);
+    _$AS(t6, e5) {
+      return this.update(t6, e5);
     }
-    update(t5, e5) {
+    update(t6, e5) {
       return this.render(...e5);
     }
   };
@@ -5348,10 +5987,10 @@
    * Copyright 2020 Google LLC
    * SPDX-License-Identifier: BSD-3-Clause
    */
-  var { I: t4 } = j;
+  var { I: t5 } = j;
   var r4 = (o6) => void 0 === o6.strings;
   var m2 = {};
-  var p3 = (o6, t5 = m2) => o6._$AH = t5;
+  var p3 = (o6, t6 = m2) => o6._$AH = t6;
 
   // node_modules/lit-html/directives/live.js
   /**
@@ -5361,21 +6000,21 @@
    */
   var l3 = e4(class extends i5 {
     constructor(r5) {
-      if (super(r5), r5.type !== t3.PROPERTY && r5.type !== t3.ATTRIBUTE && r5.type !== t3.BOOLEAN_ATTRIBUTE) throw Error("The `live` directive is not allowed on child or event bindings");
+      if (super(r5), r5.type !== t4.PROPERTY && r5.type !== t4.ATTRIBUTE && r5.type !== t4.BOOLEAN_ATTRIBUTE) throw Error("The `live` directive is not allowed on child or event bindings");
       if (!r4(r5)) throw Error("`live` bindings can only contain a single expression");
     }
     render(r5) {
       return r5;
     }
-    update(i7, [t5]) {
-      if (t5 === E || t5 === A) return t5;
+    update(i7, [t6]) {
+      if (t6 === E || t6 === A) return t6;
       const o6 = i7.element, l4 = i7.name;
-      if (i7.type === t3.PROPERTY) {
-        if (t5 === o6[l4]) return E;
-      } else if (i7.type === t3.BOOLEAN_ATTRIBUTE) {
-        if (!!t5 === o6.hasAttribute(l4)) return E;
-      } else if (i7.type === t3.ATTRIBUTE && o6.getAttribute(l4) === t5 + "") return E;
-      return p3(i7), t5;
+      if (i7.type === t4.PROPERTY) {
+        if (t6 === o6[l4]) return E;
+      } else if (i7.type === t4.BOOLEAN_ATTRIBUTE) {
+        if (!!t6 === o6.hasAttribute(l4)) return E;
+      } else if (i7.type === t4.ATTRIBUTE && o6.getAttribute(l4) === t6 + "") return E;
+      return p3(i7), t6;
     }
   });
 
@@ -5388,25 +6027,25 @@
   var n4 = "important";
   var i6 = " !" + n4;
   var o5 = e4(class extends i5 {
-    constructor(t5) {
-      if (super(t5), t5.type !== t3.ATTRIBUTE || "style" !== t5.name || t5.strings?.length > 2) throw Error("The `styleMap` directive must be used in the `style` attribute and must be the only part in the attribute.");
+    constructor(t6) {
+      if (super(t6), t6.type !== t4.ATTRIBUTE || "style" !== t6.name || t6.strings?.length > 2) throw Error("The `styleMap` directive must be used in the `style` attribute and must be the only part in the attribute.");
     }
-    render(t5) {
-      return Object.keys(t5).reduce((e5, r5) => {
-        const s4 = t5[r5];
+    render(t6) {
+      return Object.keys(t6).reduce((e5, r5) => {
+        const s4 = t6[r5];
         return null == s4 ? e5 : e5 + `${r5 = r5.includes("-") ? r5 : r5.replace(/(?:^(webkit|moz|ms|o)|)(?=[A-Z])/g, "-$&").toLowerCase()}:${s4};`;
       }, "");
     }
     update(e5, [r5]) {
       const { style: s4 } = e5.element;
       if (void 0 === this.ft) return this.ft = new Set(Object.keys(r5)), this.render(r5);
-      for (const t5 of this.ft) null == r5[t5] && (this.ft.delete(t5), t5.includes("-") ? s4.removeProperty(t5) : s4[t5] = null);
-      for (const t5 in r5) {
-        const e6 = r5[t5];
+      for (const t6 of this.ft) null == r5[t6] && (this.ft.delete(t6), t6.includes("-") ? s4.removeProperty(t6) : s4[t6] = null);
+      for (const t6 in r5) {
+        const e6 = r5[t6];
         if (null != e6) {
-          this.ft.add(t5);
+          this.ft.add(t6);
           const r6 = "string" == typeof e6 && e6.endsWith(i6);
-          t5.includes("-") || r6 ? s4.setProperty(t5, r6 ? e6.slice(0, -11) : e6, r6 ? n4 : "") : s4[t5] = e6;
+          t6.includes("-") || r6 ? s4.setProperty(t6, r6 ? e6.slice(0, -11) : e6, r6 ? n4 : "") : s4[t6] = e6;
         }
       }
       return E;
@@ -5483,19 +6122,19 @@
     }
     return out;
   }
-  function roomTileSubtitle(s4, { house = false } = {}) {
-    if (s4?.unavailable) return s4.unresponsive ? "Not responding" : "Unavailable";
+  function roomTileSubtitle(s4, { house = false, lang = "en" } = {}) {
+    if (s4?.unavailable) return s4.unresponsive ? t3("state_not_responding", lang) : t3("state_unavailable", lang);
     const offlineCount = s4?.offlineCount ?? 0;
-    const offlineNote = s4?.useGroupCounts && offlineCount > 0 ? `${offlineCount} offline` : null;
+    const offlineNote = s4?.useGroupCounts && offlineCount > 0 ? t3("state_n_offline", lang, { n: offlineCount }) : null;
     if (!s4?.shownOn) {
-      const base = house && s4?.useGroupCounts ? "All lights off" : "Off";
+      const base = house && s4?.useGroupCounts ? t3("state_all_lights_off", lang) : t3("state_off", lang);
       return [base, offlineNote].filter(Boolean).join(" · ");
     }
     const level = s4.dragged != null ? s4.dragged : s4.pct;
     const onCount = s4.onCount ?? 0;
     const availCount = s4.availCount ?? 0;
-    const prefix = house && s4.useGroupCounts && !s4.scene ? onCount > 0 && availCount > 0 ? `${onCount} of ${availCount} on` : "On" : s4.scene?.name || null;
-    const main = [prefix, level ? `${level}%` : null].filter(Boolean).join(" · ") || "On";
+    const prefix = house && s4.useGroupCounts && !s4.scene ? onCount > 0 && availCount > 0 ? t3("state_n_of_total_on", lang, { n: onCount, total: availCount }) : t3("state_on", lang) : s4.scene?.name || null;
+    const main = [prefix, level ? `${level}%` : null].filter(Boolean).join(" · ") || t3("state_on", lang);
     return [main, offlineNote].filter(Boolean).join(" · ");
   }
   function memberSignify(config, id) {
@@ -5735,6 +6374,53 @@
     { name: "Violet", hs: [272, 82] },
     { name: "Magenta", hs: [318, 84] }
   ];
+  var EFFECT_NAME_KEYS = {
+    candle: "effect_candle",
+    fire: "effect_fire",
+    glisten: "effect_glisten",
+    sparkle: "effect_sparkle",
+    underwater: "effect_underwater",
+    cosmos: "effect_cosmos",
+    sunbeam: "effect_sunbeam",
+    enchant: "effect_enchant",
+    prism: "effect_prism",
+    opal: "effect_opal"
+  };
+  var KELVIN_CHIP_KEYS = {
+    1e3: "kelvin_1000",
+    1500: "kelvin_1500",
+    2e3: "kelvin_2000",
+    2700: "kelvin_2700",
+    3500: "kelvin_3500",
+    4500: "kelvin_4500",
+    6500: "kelvin_6500",
+    12e3: "kelvin_12000",
+    2e4: "kelvin_20000"
+  };
+  var SWATCH_NAME_KEYS = {
+    Red: "swatch_red",
+    Coral: "swatch_coral",
+    Amber: "swatch_amber",
+    Mint: "swatch_mint",
+    Cyan: "swatch_cyan",
+    Azure: "swatch_azure",
+    Violet: "swatch_violet",
+    Magenta: "swatch_magenta"
+  };
+  function effectName(base, lang = "en") {
+    const key = Object.prototype.hasOwnProperty.call(EFFECT_NAME_KEYS, base) ? EFFECT_NAME_KEYS[base] : void 0;
+    return key ? t3(key, lang) : EFFECT_META[base]?.name || base;
+  }
+  function kelvinChipLabel(kelvin, lang = "en") {
+    const key = Object.prototype.hasOwnProperty.call(KELVIN_CHIP_KEYS, kelvin) ? KELVIN_CHIP_KEYS[kelvin] : void 0;
+    if (key) return t3(key, lang);
+    return KELVIN_QUICK_PRESETS.find(([k2]) => k2 === kelvin)?.[1] ?? `${kelvin} K`;
+  }
+  function colorSwatchName(swatch, lang = "en") {
+    const raw = typeof swatch === "string" ? swatch : swatch.name;
+    const key = Object.prototype.hasOwnProperty.call(SWATCH_NAME_KEYS, raw) ? SWATCH_NAME_KEYS[raw] : void 0;
+    return key ? t3(key, lang) : raw;
+  }
   function wheelPointToHs(dx, dy, radius) {
     const x2 = Number(dx) || 0;
     const y3 = Number(dy) || 0;
@@ -5749,11 +6435,11 @@
     const r5 = Math.max(0, Math.min(1, (Number(s4) || 0) / 100));
     return { xPct: 50 + r5 * 50 * Math.cos(rad), yPct: 50 + r5 * 50 * Math.sin(rad) };
   }
-  function ctSliderFractionToKelvin(t5, ctMin = CT_MIN_KELVIN, ctMax = CT_MAX_KELVIN) {
+  function ctSliderFractionToKelvin(t6, ctMin = CT_MIN_KELVIN, ctMax = CT_MAX_KELVIN) {
     const lo = Math.max(CT_HARD_MIN_KELVIN, Math.min(CT_HARD_MAX_KELVIN, Number(ctMin) || CT_MIN_KELVIN));
     const hi = Math.max(CT_HARD_MIN_KELVIN, Math.min(CT_HARD_MAX_KELVIN, Number(ctMax) || CT_MAX_KELVIN));
     if (hi <= lo) return Math.round(lo);
-    const f3 = Math.max(0, Math.min(1, Number(t5) || 0));
+    const f3 = Math.max(0, Math.min(1, Number(t6) || 0));
     const maxMired = 1e6 / lo;
     const minMired = 1e6 / hi;
     const mired = maxMired + f3 * (minMired - maxMired);
@@ -5818,12 +6504,12 @@
     if (hasScenes) return "scenes";
     return null;
   }
-  function kelvinQuickChips(ctMin = CT_MIN_KELVIN, ctMax = CT_MAX_KELVIN) {
+  function kelvinQuickChips(ctMin = CT_MIN_KELVIN, ctMax = CT_MAX_KELVIN, lang = "en") {
     const lo = Number(ctMin) || CT_MIN_KELVIN;
     const hi = Number(ctMax) || CT_MAX_KELVIN;
-    return KELVIN_QUICK_PRESETS.filter(([kelvin]) => kelvin >= lo && kelvin <= hi).map(([kelvin, label]) => ({
+    return KELVIN_QUICK_PRESETS.filter(([kelvin]) => kelvin >= lo && kelvin <= hi).map(([kelvin]) => ({
       kelvin,
-      label
+      label: kelvinChipLabel(kelvin, lang)
     }));
   }
   function makeThrottledControl(onSend, { onExpire = null, holdMs = 1200, throttleMs = 150 } = {}) {
@@ -5889,16 +6575,35 @@
 
   // frontend/src/light-picker-panels.ts
   function renderColorPanel(opts) {
+    const lang = opts.lang ?? "en";
+    const hue = Math.round(opts.hs.h);
+    const sat = Math.round(opts.hs.s);
     return b2`
-    <div class="lp-panel" ?hidden=${opts.hidden} ?inert=${opts.inert}>
+    <div
+      class="lp-panel"
+      role="tabpanel"
+      id="lp-panel-color"
+      aria-labelledby="lp-tab-color"
+      tabindex="0"
+      ?hidden=${opts.hidden}
+      ?inert=${opts.inert}
+    >
       <div class="lp-wheel-wrap">
         <div
           class="lp-wheel"
-          aria-label="Colour wheel"
+          tabindex=${opts.unavailable ? -1 : 0}
+          role="slider"
+          aria-label=${t3("picker_colour_wheel", lang)}
+          aria-valuemin="0"
+          aria-valuemax="360"
+          aria-valuenow=${String(hue)}
+          aria-valuetext=${t3("picker_hue_sat_valuetext", lang, { hue, sat })}
+          aria-disabled=${opts.unavailable ? "true" : "false"}
           @pointerdown=${opts.onWheelPointerDown}
           @pointermove=${opts.onWheelPointerMove}
           @pointerup=${opts.onWheelPointerUp}
           @pointercancel=${opts.onWheelPointerCancel}
+          @keydown=${opts.onWheelKeyDown}
         >
           <span
             class="lp-thumb"
@@ -5912,12 +6617,13 @@
         <div class="lp-swatches">
           ${COLOR_QUICK_SWATCHES.map((sw) => {
       const rgb = hsvToRgb(sw.hs[0], sw.hs[1] / 100, 255);
+      const swName = colorSwatchName(sw, lang);
       return b2`
               <button
                 type="button"
                 class="lp-sw"
-                title=${sw.name}
-                aria-label=${sw.name}
+                title=${swName}
+                aria-label=${swName}
                 ?disabled=${opts.unavailable}
                 style=${`background: rgb(${rgb.join(", ")})`}
                 @click=${() => opts.onSwatchClick(sw)}
@@ -5930,14 +6636,23 @@
   `;
   }
   function renderTempPanel(opts) {
+    const lang = opts.lang ?? "en";
     return b2`
-    <div class="lp-panel" ?hidden=${opts.hidden} ?inert=${opts.inert}>
+    <div
+      class="lp-panel"
+      role="tabpanel"
+      id="lp-panel-temp"
+      aria-labelledby="lp-tab-temp"
+      tabindex="0"
+      ?hidden=${opts.hidden}
+      ?inert=${opts.inert}
+    >
       <div class="lp-temp-wrap">
         <div
           class="lp-ct-disc"
           tabindex=${opts.unavailable ? -1 : 0}
           role="slider"
-          aria-label="Colour temperature"
+          aria-label=${t3("picker_colour_temp", lang)}
           aria-valuemin=${String(opts.ctMin)}
           aria-valuemax=${String(opts.ctMax)}
           aria-valuenow=${String(opts.kelvin)}
@@ -5964,6 +6679,7 @@
           ${opts.chips.map((chip) => {
       const dotRgb = kelvinToRgb(chip.kelvin) || [255, 220, 180];
       const pressed = opts.shownOn && Math.abs(chip.kelvin - opts.kelvin) <= 60;
+      const chipLabel = opts.lang !== void 0 ? kelvinChipLabel(chip.kelvin, lang) : chip.label;
       return b2`
               <button
                 type="button"
@@ -5974,7 +6690,7 @@
                 @click=${() => opts.onChipClick(chip.kelvin)}
               >
                 <span class="lp-k-dot" style=${`background: rgb(${dotRgb.join(", ")})`}></span>
-                <span>${chip.label}</span>
+                <span>${chipLabel}</span>
                 <span class="lp-k-num">${chip.kelvin} K</span>
               </button>
             `;
@@ -5985,12 +6701,21 @@
   `;
   }
   function renderEffectsPanel(opts) {
+    const lang = opts.lang ?? "en";
     const showCtl = Boolean(opts.chosenBase);
     const span = EFFECT_SPEED_STEPS - 1;
     const frac = span > 0 ? Math.max(0, Math.min(1, (opts.spdStep - 1) / span)) : 0;
     const activeIdx = Math.round(frac * span);
     return b2`
-    <div class="lp-panel" ?hidden=${opts.hidden} ?inert=${opts.inert}>
+    <div
+      class="lp-panel"
+      role="tabpanel"
+      id="lp-panel-effects"
+      aria-labelledby="lp-tab-effects"
+      tabindex="0"
+      ?hidden=${opts.hidden}
+      ?inert=${opts.inert}
+    >
       <div class="lp-fx-grid">
         ${opts.effectButtons.map((btn) => {
       const hasImg = Boolean(btn.imgUrl && !btn.imgFailed);
@@ -6040,7 +6765,7 @@
                       aria-pressed=${String(Boolean(pressed))}
                       @click=${() => opts.onSelectPreset(p4)}
                     >
-                      ${p4.chip_name || p4.name || "Default"}
+                      ${p4.chip_name || p4.name || t3("common_default", lang)}
                     </button>
                   `;
     })}
@@ -6048,7 +6773,7 @@
             ` : A}
         ${showCtl ? b2`
               <label class="lp-fx-row">
-                <span class="lp-fx-lbl">Speed</span>
+                <span class="lp-fx-lbl">${t3("picker_speed", lang)}</span>
                 <span
                   class="rng stepped"
                   style=${`--frac: ${frac}`}
@@ -6075,8 +6800,10 @@
                     min="1"
                     max=${String(EFFECT_SPEED_STEPS)}
                     step="1"
+                    value=${String(opts.spdStep)}
                     .value=${l3(String(opts.spdStep))}
-                    aria-label="Effect speed"
+                    aria-label=${t3("picker_effect_speed", lang)}
+                    aria-valuetext=${`${opts.spdStep} / ${EFFECT_SPEED_STEPS}`}
                     ?disabled=${opts.unavailable}
                     @input=${(ev) => {
       const val = Number(ev.currentTarget.value);
@@ -6098,7 +6825,7 @@
                 ?disabled=${opts.unavailable}
                 @click=${opts.onStopEffect}
               >
-                Stop effect
+                ${t3("picker_stop_effect", lang)}
               </button>
             ` : A}
       </div>
@@ -6106,19 +6833,30 @@
   `;
   }
   function renderScenesPanel(opts) {
+    const lang = opts.lang ?? "en";
     return b2`
-    <div class="lp-panel" ?hidden=${opts.hidden} ?inert=${opts.inert}>
-      <div class="lp-scenes" aria-disabled=${String(opts.unavailable)}>${opts.tiles}</div>
+    <div
+      class="lp-panel"
+      role="tabpanel"
+      id="lp-panel-scenes"
+      aria-labelledby="lp-tab-scenes"
+      tabindex="0"
+      ?hidden=${opts.hidden}
+      ?inert=${opts.inert}
+    >
+      <div class="lp-scenes" aria-label=${t3("picker_own_scenes", lang)} aria-disabled=${String(opts.unavailable)}>
+        ${opts.tiles}
+      </div>
     </div>
   `;
   }
 
   // frontend/src/light-picker.ts
   var TAB_DEFS = [
-    ["color", "Colour", "mdi:palette"],
-    ["temp", "Temp", "mdi:white-balance-sunny"],
-    ["effects", "Effects", "mdi:shimmer"],
-    ["scenes", "Scenes", "mdi:palette-swatch-outline"]
+    ["color", "picker_tab_color", "mdi:palette"],
+    ["temp", "picker_tab_temp", "mdi:white-balance-sunny"],
+    ["effects", "picker_tab_effects", "mdi:shimmer"],
+    ["scenes", "picker_tab_scenes", "mdi:palette-swatch-outline"]
   ];
   function openLightPicker(hass, zone, lamp, { host = null } = {}) {
     const picker = typeof customElements !== "undefined" && customElements.get("scenic-zha-light-picker") ? document.createElement("scenic-zha-light-picker") : new ScenicZhaLightPicker();
@@ -6293,6 +7031,13 @@
       .lp-panel {
         padding: 16px 20px 4px;
       }
+      .lp-panel:focus {
+        outline: none;
+      }
+      .lp-panel:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: -2px;
+      }
       .lp.unavailable .lp-panel {
         opacity: 0.45;
         pointer-events: none;
@@ -6366,6 +7111,13 @@
         box-shadow:
           0 4px 18px rgba(0, 0, 0, 0.2),
           inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+      }
+      .lp-wheel:focus {
+        outline: none;
+      }
+      .lp-wheel:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 2px;
       }
       .lp-thumb {
         position: absolute;
@@ -6768,7 +7520,7 @@
       return typeof raw === "string" && raw ? raw : null;
     }
     _effectBaseName(base) {
-      return this._basesByKey.get(base)?.name || EFFECT_META[base]?.name || base;
+      return base in EFFECT_META ? effectName(base, this.hass) : this._basesByKey.get(base)?.name || effectName(base, this.hass);
     }
     _effectBaseIcon(base) {
       const entry = this._basesByKey.get(base);
@@ -6904,7 +7656,7 @@
           clearLocalUnresponsive(this.entityId);
         } else {
           markLightUnresponsive(this.hass, this.entityId, { report: false });
-          toast(`${this._lampName()} is still not responding`);
+          toast(t3("picker_still_not_responding", this.hass, { name: this._lampName() }));
         }
       } catch (err) {
         if (!this._closed) toast(errorText(err));
@@ -7098,14 +7850,37 @@
       this._briCtl.commit(val);
       this._sync();
     };
+    _currentHs(st = this._entityState()) {
+      const hs = this._hsCtl.value;
+      if (hs) return hs;
+      const attrs = st?.attributes;
+      const liveColor = attrs?.color_mode === "xy" ? stateRgb(st) : null;
+      if (liveColor) {
+        const [h3, s4] = rgbToHsv(liveColor);
+        return { h: h3, s: s4 * 100 };
+      }
+      if (Array.isArray(attrs?.hs_color) && attrs.hs_color.length >= 2) {
+        return { h: Number(attrs.hs_color[0]) || 0, s: Number(attrs.hs_color[1]) || 0 };
+      }
+      const fallback = stateRgb(st);
+      if (fallback) {
+        const [h3, s4] = rgbToHsv(fallback);
+        return { h: h3, s: s4 * 100 };
+      }
+      return { h: 35, s: 60 };
+    }
     _onTabKeyDown = (ev) => {
-      if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+      if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight" && ev.key !== "Home" && ev.key !== "End") return;
       const tabBar = ev.currentTarget;
       const buttons = [...tabBar.querySelectorAll('[role="tab"]:not([hidden])')];
       const idx = buttons.indexOf(ev.target);
       if (idx < 0 || buttons.length < 2) return;
       ev.preventDefault();
-      const next = buttons[(idx + (ev.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length];
+      let nextIdx;
+      if (ev.key === "Home") nextIdx = 0;
+      else if (ev.key === "End") nextIdx = buttons.length - 1;
+      else nextIdx = (idx + (ev.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
+      const next = buttons[nextIdx];
       next.focus();
       next.click();
     };
@@ -7142,6 +7917,32 @@
         this._hsCtl.cancel();
         this._sync();
       }
+    };
+    _onWheelKeyDown = (ev) => {
+      if (this._isOffline()) return;
+      const hs = this._currentHs();
+      const hueStep = ev.shiftKey ? 2 : 10;
+      const wrapHue = (h3) => (h3 % 360 + 360) % 360;
+      const clampSat = (s4) => Math.max(0, Math.min(100, s4));
+      let nextHs;
+      if (ev.key === "ArrowLeft") {
+        nextHs = { h: wrapHue(hs.h - hueStep), s: hs.s };
+      } else if (ev.key === "ArrowRight") {
+        nextHs = { h: wrapHue(hs.h + hueStep), s: hs.s };
+      } else if (ev.key === "ArrowUp") {
+        nextHs = { h: hs.h, s: clampSat(hs.s + 10) };
+      } else if (ev.key === "ArrowDown") {
+        nextHs = { h: hs.h, s: clampSat(hs.s - 10) };
+      } else if (ev.key === "Home") {
+        nextHs = { h: hs.h, s: 0 };
+      } else if (ev.key === "End") {
+        nextHs = { h: hs.h, s: 100 };
+      } else {
+        return;
+      }
+      ev.preventDefault();
+      this._hsCtl.commit(nextHs);
+      this._sync();
     };
     _onSwatchClick = (sw) => {
       if (this._isOffline()) return;
@@ -7199,6 +8000,10 @@
         nextFrac = kelvinToCtSliderFraction(cur, this._caps.ctMin, this._caps.ctMax) - 0.02;
       } else if (ev.key === "ArrowDown" || ev.key === "ArrowRight") {
         nextFrac = kelvinToCtSliderFraction(cur, this._caps.ctMin, this._caps.ctMax) + 0.02;
+      } else if (ev.key === "PageUp") {
+        nextFrac = kelvinToCtSliderFraction(cur, this._caps.ctMin, this._caps.ctMax) - 0.1;
+      } else if (ev.key === "PageDown") {
+        nextFrac = kelvinToCtSliderFraction(cur, this._caps.ctMin, this._caps.ctMax) + 0.1;
       } else if (ev.key === "Home") {
         nextFrac = 0;
       } else if (ev.key === "End") {
@@ -7280,7 +8085,7 @@
       const sig = JSON.stringify([target, ordered]);
       if (sig !== this._scenesSig) {
         this._scenesSig = sig;
-        const existing = new Map(this._sceneTiles.map((t5) => [t5.scene?.key ?? t5._sceneKey, t5]));
+        const existing = new Map(this._sceneTiles.map((t6) => [t6.scene?.key ?? t6._sceneKey, t6]));
         this._sceneTiles = ordered.map((scene) => {
           const config = {
             type: "custom:scenic-zha-scene-tile",
@@ -7351,9 +8156,9 @@
       const livePct = this._currentBrightnessPct();
       let subtitle;
       if (unavailable) {
-        subtitle = unresponsive ? "Not responding" : "Unavailable";
+        subtitle = unresponsive ? t3("state_not_responding", this.hass) : t3("state_unavailable", this.hass);
       } else if (!shownOn) {
-        subtitle = "Off";
+        subtitle = t3("state_off", this.hass);
       } else {
         const pctStr = caps.dimmable && livePct ? `${livePct}%` : null;
         let detail = null;
@@ -7370,7 +8175,7 @@
             detail = `${Math.round(st.attributes.color_temp_kelvin)} K`;
           }
         }
-        subtitle = [pctStr, detail].filter(Boolean).join(" · ") || "On";
+        subtitle = [pctStr, detail].filter(Boolean).join(" · ") || t3("state_on", this.hass);
       }
       const shownPct = shownOn ? livePct ?? 100 : 0;
       const availableTabs = [];
@@ -7379,25 +8184,7 @@
       if (caps.hasEffects) availableTabs.push("effects");
       if (zoneScenes.length > 0) availableTabs.push("scenes");
       const activeTab = this._tab && availableTabs.includes(this._tab) ? this._tab : availableTabs[0] || null;
-      let hs = this._hsCtl.value;
-      if (!hs) {
-        const attrs = st?.attributes;
-        const liveColor = attrs?.color_mode === "xy" ? stateRgb(st) : null;
-        if (liveColor) {
-          const [h3, s4] = rgbToHsv(liveColor);
-          hs = { h: h3, s: s4 * 100 };
-        } else if (Array.isArray(attrs?.hs_color) && attrs.hs_color.length >= 2) {
-          hs = { h: Number(attrs.hs_color[0]) || 0, s: Number(attrs.hs_color[1]) || 0 };
-        } else {
-          const fallback = stateRgb(st);
-          if (fallback) {
-            const [h3, s4] = rgbToHsv(fallback);
-            hs = { h: h3, s: s4 * 100 };
-          } else {
-            hs = { h: 35, s: 60 };
-          }
-        }
-      }
+      const hs = this._currentHs(st);
       const wheelCoords = hsToWheelPct(hs.h, hs.s);
       const wheelThumbRgb = hsvToRgb(hs.h, hs.s / 100, 255);
       const rawK = this._ctCtl.value ?? st?.attributes?.color_temp_kelvin ?? 2700;
@@ -7412,7 +8199,7 @@
       const maxDx = Math.sqrt(Math.max(0, 2500 - (ctYPct - 50) ** 2));
       const ctXPct = Math.max(50 - maxDx, Math.min(50 + maxDx, this._ctX ?? 50));
       const ctThumbRgb = kelvinToRgb(kelvin) || AMBER;
-      const ctChips = kelvinQuickChips(caps.ctMin, caps.ctMax);
+      const ctChips = kelvinQuickChips(caps.ctMin, caps.ctMax, this.hass);
       const activeBase = this._effectiveEffect(serverEffect, unavailable);
       if (activeBase && !this._fxSpeedCtl.dragging && (!this._fxDraft || this._fxDraft.base !== activeBase)) {
         this._selectedEffectBase = activeBase;
@@ -7446,6 +8233,8 @@
         "--light-rgb": rgb.join(", "),
         "--bulb-ink": inkFor(rgb)
       };
+      const settingsLabel = t3("picker_entity_settings", this.hass);
+      const closeLabel = t3("common_close", this.hass);
       return b2`
       <div class=${lpClasses} style=${o5(lpStyles)}>
         <div class="lp-head">
@@ -7454,7 +8243,7 @@
             class="badge light lp-ic"
             ?disabled=${unavailable}
             aria-pressed=${String(shownOn)}
-            aria-label=${`Toggle ${label}`}
+            aria-label=${t3("state_toggle_name", this.hass, { name: label })}
             @click=${this._onHeaderToggle}
           >
             <ha-icon icon=${headIcon}></ha-icon>
@@ -7466,8 +8255,8 @@
           <button
             type="button"
             class="lp-act"
-            title="Entity settings"
-            aria-label="Entity settings"
+            title=${settingsLabel}
+            aria-label=${settingsLabel}
             @click=${this._onSettingsClick}
           >
             <ha-icon icon="mdi:cog"></ha-icon>
@@ -7475,8 +8264,8 @@
           <button
             type="button"
             class="lp-act"
-            title="Close"
-            aria-label="Close"
+            title=${closeLabel}
+            aria-label=${closeLabel}
             @click=${this._onCloseClick}
           >
             <ha-icon icon="mdi:close"></ha-icon>
@@ -7486,7 +8275,7 @@
         <div class="lp-offline" ?hidden=${!unavailable}>
           <ha-icon icon="mdi:alert-circle-outline"></ha-icon>
           <span class="lp-offline-msg">
-            ${unresponsive ? "Light isn't responding to commands" : "Light is offline or unavailable"}
+            ${unresponsive ? t3("picker_not_responding_msg", this.hass) : t3("picker_offline_msg", this.hass)}
           </span>
           <button
             type="button"
@@ -7494,7 +8283,7 @@
             ?disabled=${this._pinging}
             @click=${() => void this._pingLamp()}
           >
-            ${this._pinging ? "Checking…" : "Retry"}
+            ${this._pinging ? t3("picker_checking", this.hass) : t3("picker_retry", this.hass)}
           </button>
         </div>
 
@@ -7506,13 +8295,15 @@
             max="100"
             step="1"
             ?disabled=${unavailable}
-            aria-label=${`Brightness of ${label}`}
+            aria-label=${t3("state_brightness_of_name", this.hass, { name: label })}
+            aria-valuetext=${unavailable ? "—" : shownOn ? `${shownPct}%` : t3("state_off", this.hass)}
+            value=${this._briCtl.dragging ? A : String(shownPct || 1)}
             .value=${this._briCtl.dragging ? A : l3(String(shownPct || 1))}
             style=${`--pct: ${shownPct}%`}
             @input=${this._onBriInput}
             @change=${this._onBriChange}
           />
-          <span class="lp-pct">${unavailable ? "—" : shownOn ? `${shownPct}%` : "Off"}</span>
+          <span class="lp-pct">${unavailable ? "—" : shownOn ? `${shownPct}%` : t3("state_off", this.hass)}</span>
         </div>
 
         <div
@@ -7521,19 +8312,23 @@
           ?hidden=${availableTabs.length < 2}
           @keydown=${this._onTabKeyDown}
         >
-          ${TAB_DEFS.map(([id, tabLabel, icon]) => {
+          ${TAB_DEFS.map(([id, tabKey, icon]) => {
         const has = availableTabs.includes(id);
+        const selected = id === activeTab;
         return b2`
               <button
                 type="button"
                 class="lp-tab"
                 role="tab"
+                id=${`lp-tab-${id}`}
+                aria-controls=${`lp-panel-${id}`}
+                tabindex=${selected ? 0 : -1}
                 ?hidden=${!has}
-                aria-selected=${String(id === activeTab)}
+                aria-selected=${String(selected)}
                 @click=${() => this._selectTab(id)}
               >
                 <ha-icon icon=${icon}></ha-icon>
-                <span>${tabLabel}</span>
+                <span>${t3(tabKey, this.hass)}</span>
               </button>
             `;
       })}
@@ -7543,13 +8338,16 @@
         hidden: activeTab !== "color",
         inert: unavailable,
         unavailable,
+        hs,
         thumbLeftPct: wheelCoords.xPct,
         thumbTopPct: wheelCoords.yPct,
         thumbRgb: wheelThumbRgb,
+        lang: this.hass,
         onWheelPointerDown: this._onWheelPointerDown,
         onWheelPointerMove: this._onWheelPointerMove,
         onWheelPointerUp: this._onWheelPointerEnd,
         onWheelPointerCancel: this._onWheelPointerEnd,
+        onWheelKeyDown: this._onWheelKeyDown,
         onSwatchClick: this._onSwatchClick
       })}
 
@@ -7566,6 +8364,7 @@
         thumbRgb: ctThumbRgb,
         shownOn,
         chips: ctChips,
+        lang: this.hass,
         onDiscPointerDown: this._onDiscPointerDown,
         onDiscPointerMove: this._onDiscPointerMove,
         onDiscPointerUp: this._onDiscPointerEnd,
@@ -7585,6 +8384,7 @@
         draft: this._fxDraft,
         hasColor: Boolean(caps.hasColor),
         spdStep: fxSpdStep,
+        lang: this.hass,
         onSelectEffect: this._onSelectEffect,
         onImgLoad: this._onEffectImgLoad,
         onImgError: this._onEffectImgError,
@@ -7598,7 +8398,8 @@
         hidden: activeTab !== "scenes",
         inert: unavailable,
         unavailable,
-        tiles: this._sceneTiles
+        tiles: this._sceneTiles,
+        lang: this.hass
       })}
       </div>
     `;
@@ -7621,15 +8422,29 @@
     away: "mdi:shield-home-outline"
   };
   var WEEKDAY_ORDER = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-  var WEEKDAY_LABELS = {
-    mon: "Mon",
-    tue: "Tue",
-    wed: "Wed",
-    thu: "Thu",
-    fri: "Fri",
-    sat: "Sat",
-    sun: "Sun"
+  var WEEKDAY_KEYS = {
+    mon: "routine_day_mon",
+    tue: "routine_day_tue",
+    wed: "routine_day_wed",
+    thu: "routine_day_thu",
+    fri: "routine_day_fri",
+    sat: "routine_day_sat",
+    sun: "routine_day_sun"
   };
+  var MONTH_KEYS = [
+    "routine_month_jan",
+    "routine_month_feb",
+    "routine_month_mar",
+    "routine_month_apr",
+    "routine_month_may",
+    "routine_month_jun",
+    "routine_month_jul",
+    "routine_month_aug",
+    "routine_month_sep",
+    "routine_month_oct",
+    "routine_month_nov",
+    "routine_month_dec"
+  ];
   var _clockFmtCache = /* @__PURE__ */ new Map();
   function automationIcon(entityId, state, summary = null) {
     const custom = state?.attributes?.icon;
@@ -7687,24 +8502,25 @@
       return `${m3[1]}:${m3[2]}`;
     }
   }
-  function formatSolarOffset(event, offsetSec) {
-    const base = event === "sunrise" ? "Sunrise" : "Sunset";
+  function formatSolarOffset(event, offsetSec, lang = "en") {
+    const base = event === "sunrise" ? t3("routine_sunrise", lang) : t3("routine_sunset", lang);
     const totalMin = Math.round((Number(offsetSec) || 0) / 60);
     if (!totalMin) return base;
     const sign = totalMin < 0 ? "−" : "+";
     const abs = Math.abs(totalMin);
     const h3 = Math.floor(abs / 60);
     const m3 = abs % 60;
-    const dur = h3 && m3 ? `${h3}h ${m3}m` : h3 ? `${h3}h` : `${m3}m`;
+    const dur = h3 && m3 ? t3("routine_dur_hm", lang, { h: h3, m: m3 }) : h3 ? t3("routine_dur_h", lang, { h: h3 }) : t3("routine_dur_m", lang, { m: m3 });
     return `${base} ${sign}${dur}`;
   }
-  function formatWeekdays(days) {
-    const set = new Set((Array.isArray(days) ? days : []).filter((d3) => Boolean(WEEKDAY_LABELS[d3])));
+  function formatWeekdays(days, lang = "en") {
+    const labelFor = (d3) => t3(WEEKDAY_KEYS[d3], lang);
+    const set = new Set((Array.isArray(days) ? days : []).filter((d3) => Boolean(WEEKDAY_KEYS[d3])));
     const idxs = WEEKDAY_ORDER.map((d3, i7) => set.has(d3) ? i7 : -1).filter((i7) => i7 >= 0);
-    if (!idxs.length) return "No days";
-    if (idxs.length === 7) return "Every day";
-    if (idxs.length === 5 && idxs.every((i7, n5) => i7 === n5)) return "Weekdays";
-    if (idxs.length === 2 && idxs[0] === 5 && idxs[1] === 6) return "Weekends";
+    if (!idxs.length) return t3("routine_no_days", lang);
+    if (idxs.length === 7) return t3("routine_every_day", lang);
+    if (idxs.length === 5 && idxs.every((i7, n5) => i7 === n5)) return t3("routine_weekdays", lang);
+    if (idxs.length === 2 && idxs[0] === 5 && idxs[1] === 6) return t3("routine_weekends", lang);
     if (idxs.length >= 3) {
       const missing = [];
       for (let i7 = 0; i7 < 7; i7++) if (!set.has(WEEKDAY_ORDER[i7])) missing.push(i7);
@@ -7720,7 +8536,7 @@
         const lastGap = missing.length === 1 ? missing[0] : missing[gapStart];
         const start = (lastGap + 1) % 7;
         const end = (start + idxs.length - 1) % 7;
-        return `${WEEKDAY_LABELS[WEEKDAY_ORDER[start]]}–${WEEKDAY_LABELS[WEEKDAY_ORDER[end]]}`;
+        return `${labelFor(WEEKDAY_ORDER[start])}–${labelFor(WEEKDAY_ORDER[end])}`;
       }
     }
     const parts = [];
@@ -7728,9 +8544,9 @@
       let j2 = i7;
       while (j2 + 1 < idxs.length && idxs[j2 + 1] === idxs[j2] + 1) j2++;
       if (j2 - i7 >= 2) {
-        parts.push(`${WEEKDAY_LABELS[WEEKDAY_ORDER[idxs[i7]]]}–${WEEKDAY_LABELS[WEEKDAY_ORDER[idxs[j2]]]}`);
+        parts.push(`${labelFor(WEEKDAY_ORDER[idxs[i7]])}–${labelFor(WEEKDAY_ORDER[idxs[j2]])}`);
       } else {
-        for (let k2 = i7; k2 <= j2; k2++) parts.push(WEEKDAY_LABELS[WEEKDAY_ORDER[idxs[k2]]]);
+        for (let k2 = i7; k2 <= j2; k2++) parts.push(labelFor(WEEKDAY_ORDER[idxs[k2]]));
       }
       i7 = j2 + 1;
     }
@@ -7769,17 +8585,16 @@
     const d3 = /* @__PURE__ */ new Date();
     return `${d3.getFullYear()}-${String(d3.getMonth() + 1).padStart(2, "0")}-${String(d3.getDate()).padStart(2, "0")}`;
   }
-  function formatLastTriggered(raw) {
+  function formatLastTriggered(raw, lang = "en") {
     const dt = new Date(raw || NaN);
-    if (Number.isNaN(dt.getTime())) return "Never";
+    if (Number.isNaN(dt.getTime())) return t3("routine_never", lang);
     const diffMs = Date.now() - dt.getTime();
-    if (diffMs >= 0 && diffMs < 6e4) return "Just now";
-    if (diffMs >= 0 && diffMs < 36e5) return `${Math.floor(diffMs / 6e4)}m ago`;
+    if (diffMs >= 0 && diffMs < 6e4) return t3("routine_just_now", lang);
+    if (diffMs >= 0 && diffMs < 36e5) return t3("routine_mins_ago", lang, { n: Math.floor(diffMs / 6e4) });
     const hh = String(dt.getHours()).padStart(2, "0");
     const mm = String(dt.getMinutes()).padStart(2, "0");
     if (diffMs >= 0 && diffMs < 864e5) return `${hh}:${mm}`;
-    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    return `${months[dt.getMonth()]} ${dt.getDate()}`;
+    return `${t3(MONTH_KEYS[dt.getMonth()], lang)} ${dt.getDate()}`;
   }
   function parseNumState(st) {
     const raw = st?.state;
@@ -7811,48 +8626,53 @@
   }
   function formatRoutineSummary(item, {
     hass = null,
-    zoneId = null
+    zoneId = null,
+    lang
   } = {}) {
     const s4 = item?.summary;
     if (!s4 || typeof s4 !== "object") return "";
+    const resolvedLang = lang !== void 0 ? lang : hass;
     const states = hass?.states ?? {};
     const zid = zoneId == null ? null : String(zoneId);
     if (s4.kind === "wake_up") {
-      const t5 = formatClockTime(resolveSummaryTime(s4.time, states), hass);
-      return t5 ? `${t5} · ${formatWeekdays(s4.weekdays)}` : formatWeekdays(s4.weekdays);
+      const clock = formatClockTime(resolveSummaryTime(s4.time, states), hass);
+      const days = formatWeekdays(s4.weekdays, resolvedLang);
+      return clock ? `${clock} · ${days}` : days;
     }
     if (s4.kind === "bedtime") {
-      const t5 = formatClockTime(resolveSummaryTime(s4.time, states), hass);
-      return [t5, formatWeekdays(s4.weekdays)].filter(Boolean).join(" · ");
+      const clock = formatClockTime(resolveSummaryTime(s4.time, states), hass);
+      return [clock, formatWeekdays(s4.weekdays, resolvedLang)].filter(Boolean).join(" · ");
     }
     if (s4.kind === "nightlight") {
-      const sceneLabel = s4.scene?.label ? zid != null && s4.scene.by_zone?.[zid] || s4.scene.label : "Nightlight";
+      const sceneLabel = s4.scene?.label ? zid != null && s4.scene.by_zone?.[zid] || s4.scene.label : t3("routine_nightlight", resolvedLang);
       const autoOff = resolveSummaryBool(s4.auto_off, states);
       if (!autoOff) return sceneLabel;
       const liveMins = s4.auto_off_minutes?.helper ? parseNumState(states[s4.auto_off_minutes.helper]) : null;
       const mins = Math.max(0, Math.round(liveMins != null ? liveMins : Number(s4.auto_off_minutes?.value) || 0));
-      return mins > 0 ? `${sceneLabel} · ${mins} min` : sceneLabel;
+      return mins > 0 ? t3("routine_nightlight_mins", resolvedLang, { label: sceneLabel, mins }) : sceneLabel;
     }
     if (s4.kind === "evening_lights") {
-      return `${formatSolarOffset("sunset", resolveSummarySunsetOffset(s4.offset_sec, states))} · Every day`;
+      const solar = formatSolarOffset("sunset", resolveSummarySunsetOffset(s4.offset_sec, states), resolvedLang);
+      return t3("routine_solar_every_day", resolvedLang, { solar });
     }
     if (s4.kind === "coming_home") {
-      return `After ${formatSolarOffset("sunset", resolveSummarySunsetOffset(s4.offset_sec, states)).toLowerCase()}`;
+      const sun = formatSolarOffset("sunset", resolveSummarySunsetOffset(s4.offset_sec, states), resolvedLang).toLowerCase();
+      return t3("routine_after_sun", resolvedLang, { sun });
     }
     if (s4.kind === "leaving_home") {
-      return s4.target_label ? `Turn off ${s4.target_label}` : "Turn off lights";
+      return s4.target_label ? t3("routine_turn_off_target", resolvedLang, { target: s4.target_label }) : t3("routine_turn_off_lights", resolvedLang);
     }
     if (s4.kind === "away") {
-      const start = formatSolarOffset("sunset", s4.offset_sec);
+      const start = formatSolarOffset("sunset", s4.offset_sec, resolvedLang);
       const stop = formatClockTime(resolveSummaryTime(s4.stop_time, states), hass);
       return stop ? `${start}–${stop}` : start;
     }
     if (s4.kind === "schedule") {
       const parts = (Array.isArray(s4.triggers) ? s4.triggers : []).map(
-        (trig) => trig.kind === "sun" ? formatSolarOffset(trig.event, trig.offset_sec) : formatClockTime(resolveSummaryTime(trig, states), hass)
+        (trig) => trig.kind === "sun" ? formatSolarOffset(trig.event, trig.offset_sec, resolvedLang) : formatClockTime(resolveSummaryTime(trig, states), hass)
       ).filter(Boolean);
       if (!parts.length) return "";
-      const dayLabel = Array.isArray(s4.weekdays) ? formatWeekdays(s4.weekdays) : s4.workday === "on" ? "Workdays" : s4.workday === "off" ? "Days off" : "Every day";
+      const dayLabel = Array.isArray(s4.weekdays) ? formatWeekdays(s4.weekdays, resolvedLang) : s4.workday === "on" ? t3("routine_workdays", resolvedLang) : s4.workday === "off" ? t3("routine_days_off", resolvedLang) : t3("routine_every_day", resolvedLang);
       return `${parts.join(", ")} · ${dayLabel}`;
     }
     return "";
@@ -7932,12 +8752,14 @@
     id,
     isScript,
     getHass,
-    title = isScript ? "Run" : void 0
+    title,
+    lang
   }) {
     if (isScript) {
+      const resolvedTitle = title !== void 0 ? title : t3("common_run", lang !== void 0 ? lang : getHass());
       const btn = mk(
         "button",
-        { type: "button", className: "run-btn", ...title !== void 0 ? { title } : {} },
+        { type: "button", className: "run-btn", ...resolvedTitle !== void 0 ? { title: resolvedTitle } : {} },
         haIcon("mdi:play")
       );
       btn.addEventListener("click", (ev) => {
@@ -8080,6 +8902,7 @@
     };
     render() {
       const inSheet = Boolean(this._routineConfig?.sheet);
+      const editHaLabel = t3("routine_edit_ha", this._hass);
       return b2`
       <div class="top">
         <span class="badge auto-ic"><ha-icon></ha-icon></span>
@@ -8087,19 +8910,19 @@
         <button
           type="button"
           class="ib pen"
-          title="Edit in Home Assistant"
-          aria-label="Edit in Home Assistant"
+          title=${editHaLabel}
+          aria-label=${editHaLabel}
           @click=${this._onPenClick}
         >
           <ha-icon icon="mdi:pencil"></ha-icon>
         </button>
-        ${inSheet ? b2`<button type="button" class="ib close" aria-label="Close" @click=${this._onCloseClick}>
+        ${inSheet ? b2`<button type="button" class="ib close" aria-label=${t3("common_close", this._hass)} @click=${this._onCloseClick}>
               <ha-icon icon="mdi:close"></ha-icon>
             </button>` : A}
       </div>
       <div class="summary" hidden></div>
       <div class="rows">
-        <div class="row last"><span class="lb">Last ran</span><span class="val"></span></div>
+        <div class="row last"><span class="lb">${t3("routine_last_ran", this._hass)}</span><span class="val"></span></div>
       </div>
     `;
     }
@@ -8137,7 +8960,7 @@
       const rows = $2(".rows");
       const last = $2(".last");
       if (!pen || !badge || !icon || !name || !rows || !last) return;
-      const ctrl = makeRoutineControl({ id, isScript, getHass: () => this._hass });
+      const ctrl = makeRoutineControl({ id, isScript, getHass: () => this._hass, lang: this._hass });
       pen.before(ctrl);
       this._el = { badge, icon, name, summary, ctrl, pen, rows, last };
     }
@@ -8154,7 +8977,7 @@
       const on = routineOn(id, st);
       icon.setAttribute("icon", automationIcon(id, st, item?.summary));
       name.textContent = label;
-      const summaryText = formatRoutineSummary(item, { hass: this._hass, zoneId: cfg.zone_id });
+      const summaryText = formatRoutineSummary(item, { hass: this._hass, zoneId: cfg.zone_id, lang: this._hass });
       if (summary) {
         summary.textContent = summaryText;
         summary.hidden = !summaryText;
@@ -8163,14 +8986,15 @@
       ctrl.disabled = unavailable;
       if (entityDomain(id) === "script") {
         ctrl.classList.toggle("on", on);
-        ctrl.setAttribute("aria-label", `Run ${label}`);
+        ctrl.title = t3("common_run", this._hass);
+        ctrl.setAttribute("aria-label", t3("routine_run_name", this._hass, { name: label }));
       } else {
         ctrl.checked = on;
-        ctrl.setAttribute("aria-label", `Toggle ${label}`);
+        ctrl.setAttribute("aria-label", t3("routine_toggle_name", this._hass, { name: label }));
       }
       pen.hidden = !(admin && item?.config_id);
       const lastVal = last.querySelector(".val");
-      if (lastVal) lastVal.textContent = formatLastTriggered(st?.attributes?.last_triggered);
+      if (lastVal) lastVal.textContent = formatLastTriggered(st?.attributes?.last_triggered, this._hass);
       const rowIds = this._rowIds();
       for (const [ctrlId, node] of this._nodes) {
         if (!rowIds.includes(ctrlId)) {
@@ -8259,7 +9083,7 @@
         Promise.resolve(callFn()).catch(resync);
       };
       if (kind === "missing") {
-        node.widget.appendChild(mk("span", { className: "ctrl-missing", textContent: "Missing" }));
+        node.widget.appendChild(mk("span", { className: "ctrl-missing", textContent: t3("routine_missing", this._hass) }));
         return;
       }
       if (kind === "time" || kind === "datetime_time") {
@@ -8491,6 +9315,10 @@
       node.row.classList.toggle("unavailable", unavailable);
       const kind = controlWidgetKind(ctrlId, st);
       if (node.kind !== kind) this._buildControlWidget(node, ctrlId, kind);
+      if (kind === "missing") {
+        const missingEl = node.widget.querySelector(".ctrl-missing");
+        if (missingEl) missingEl.textContent = t3("routine_missing", this._hass);
+      }
       if (!st || kind === "missing" || !node.input) return;
       node.input.disabled = unavailable;
       node.input.setAttribute("aria-label", label);
@@ -8632,8 +9460,8 @@
       this._last = [zoneScenes, layout];
       if (this.sorter.isDragging()) return;
       const incoming = new Set(zoneScenes.map((s4) => s4.key));
-      for (const tile of this.tiles.filter((t5) => !incoming.has(t5.id))) this.holder._forget(tile.card);
-      const known = new Map(this.tiles.map((t5) => [t5.id, t5]));
+      for (const tile of this.tiles.filter((t6) => !incoming.has(t6.id))) this.holder._forget(tile.card);
+      const known = new Map(this.tiles.map((t6) => [t6.id, t6]));
       this.tiles = zoneScenes.map((scene) => {
         const config = {
           type: "custom:scenic-zha-scene-tile",
@@ -8660,10 +9488,10 @@
         return tile;
       });
       const { order } = sceneOrder(
-        this.tiles.map((t5) => t5.id),
+        this.tiles.map((t6) => t6.id),
         layout
       );
-      const cards = new Map(this.tiles.map((t5) => [t5.id, t5.card]));
+      const cards = new Map(this.tiles.map((t6) => [t6.id, t6.card]));
       for (const tile of this.tiles) {
         const { card } = tile;
         const wasEditing = card.hasAttribute("editing");
@@ -8743,7 +9571,8 @@
     icon,
     name,
     badgeClass = "badge",
-    handleTitle = "Drag to reorder",
+    handleTitle,
+    lang = "en",
     withHandle = true,
     focusable = true
   }) {
@@ -8757,7 +9586,7 @@
     );
     row.dataset.id = String(id);
     if (focusable) row.tabIndex = 0;
-    if (withHandle) row.append(makeGripHandle(handleTitle));
+    if (withHandle) row.append(makeGripHandle(handleTitle ?? t3("room_drag_to_reorder", lang), lang));
     return row;
   }
   var ScenicZhaRoom = class extends ScenicZhaCard {
@@ -8909,6 +9738,9 @@
       }
       this._syncAutomations();
       this._maybeCheckRooms(hass);
+      if (prev && hass && (hass.language !== prev.language || hass.locale?.language !== prev.locale?.language) && this._zone && this._body) {
+        this._show();
+      }
     }
     _maybeCheckRooms(hass) {
       watchRoomEntities(
@@ -9046,7 +9878,7 @@
     _section(title, content) {
       const slot = mk("span", { className: "slot" });
       const head = mk("div", { className: "head" }, mk("h2", { textContent: title }), slot);
-      if (content.classList?.contains("strip")) attachScrollButtons(content, slot, title);
+      if (content.classList?.contains("strip")) attachScrollButtons(content, slot, title, this._hass);
       return mk("section", {}, head, content);
     }
     _size() {
@@ -9061,7 +9893,11 @@
     }
     _syncManageBtn() {
       if (!this._penBtn) return;
-      syncEditPenButton(this._penBtn, this._managing, { editLabel: "Manage room", doneLabel: "Done managing room" });
+      syncEditPenButton(this._penBtn, this._managing, {
+        editLabel: t3("room_manage", this._hass),
+        doneLabel: t3("room_manage_done", this._hass),
+        lang: this._hass
+      });
     }
     _show() {
       const zone = this._zone;
@@ -9089,11 +9925,15 @@
       });
       strip.restoreScroll(this._scroll, `R:${zid}`);
       this._strips.push(strip);
-      this._scenes = this._section("Scenes", strip.grid);
+      this._scenes = this._section(t3("room_scenes", this._hass), strip.grid);
       if (strip.admin) {
         if (this._managing) strip.setEditing(true);
         const slot = this._scenes.querySelector(".slot");
-        const penBtn = makeEditPenButton(this._managing, { editLabel: "Manage room", doneLabel: "Done managing room" });
+        const penBtn = makeEditPenButton(this._managing, {
+          editLabel: t3("room_manage", this._hass),
+          doneLabel: t3("room_manage_done", this._hass),
+          lang: this._hass
+        });
         this._penBtn = penBtn;
         penBtn.addEventListener("click", () => {
           this._setManaging(!strip.editing);
@@ -9105,7 +9945,7 @@
           this._trackSheet(sheet);
         };
         const isAlive = () => Boolean(this.isConnected);
-        const galBtn = mk("button", { type: "button", className: "sc-gal" }, trio, mk("span", { textContent: "Scene gallery" }));
+        const galBtn = mk("button", { type: "button", className: "sc-gal" }, trio, mk("span", { textContent: t3("room_scene_gallery", this._hass) }));
         galBtn.addEventListener("click", () => {
           if (!this._hass) return;
           this._trackSheet(addSceneSheet(
@@ -9114,8 +9954,9 @@
             { view: "gallery", rootView: "gallery", onSheet, isAlive }
           ));
         });
-        const addBtn = mk("button", { type: "button", className: "sc-add", title: "Create or add scene" }, haIcon("mdi:plus"));
-        addBtn.setAttribute("aria-label", "Create or add scene");
+        const addLabel = t3("room_create_or_add_scene", this._hass);
+        const addBtn = mk("button", { type: "button", className: "sc-add", title: addLabel }, haIcon("mdi:plus"));
+        addBtn.setAttribute("aria-label", addLabel);
         addBtn.addEventListener("click", () => {
           if (!this._hass) return;
           this._trackSheet(addSceneSheet(
@@ -9146,7 +9987,7 @@
             member_meta: { [l4.entity_id]: { signify: Boolean(l4.signify), dimmable: l4.kind !== "on_off" } }
           }));
         }
-        this._body.append(this._section("Lights", row2));
+        this._body.append(this._section(t3("room_lights", this._hass), row2));
       }
       const row = this._row();
       const accSorter = sortable(
@@ -9161,7 +10002,7 @@
         },
         { autoScroll: true, onDrop: () => this._syncAccessories() }
       );
-      this._acc = { section: this._section("Accessories", row), row, key: null, cards: [], sorter: accSorter };
+      this._acc = { section: this._section(t3("room_accessories", this._hass), row), row, key: null, cards: [], sorter: accSorter };
       if (this._managing) {
         row.toggleAttribute("managing", true);
         accSorter.sync();
@@ -9182,7 +10023,7 @@
         { handle: ".handle", onDrop: () => this._syncAutomations(true) }
       );
       this._autos = {
-        section: this._section("Automations", autoList),
+        section: this._section(t3("room_automations", this._hass), autoList),
         list: autoList,
         sig: null,
         sorter: autoSorter,
@@ -9274,7 +10115,7 @@
           );
           tile.dataset.id = sw.entity_id;
           tile.toggleAttribute("editing", managing);
-          if (managing) tile.append(makeGripHandle());
+          if (managing) tile.append(makeGripHandle(void 0, this._hass));
           tile.addEventListener("click", () => {
             if (!tile.hasAttribute("editing")) this._openSwitch(sw);
           });
@@ -9290,7 +10131,7 @@
         card.dataset.id = plug.entity_id;
         card.toggleAttribute("editing", managing);
         card.tabIndex = managing ? 0 : -1;
-        card.replaceChildren(...managing ? [makeGripHandle()] : []);
+        card.replaceChildren(...managing ? [makeGripHandle(void 0, this._hass)] : []);
         acc.cards.push(card);
         return card;
       });
@@ -9305,8 +10146,8 @@
     _openSwitch(sw) {
       const formatSyncDelay = (delay) => {
         const d3 = Number(delay);
-        if (!(d3 > 0)) return "Immediately";
-        return `${Number.isInteger(d3) ? d3 : Number(d3.toFixed(1))} s`;
+        if (!(d3 > 0)) return t3("room_switch_immediately", this._hass);
+        return t3("room_switch_seconds", this._hass, { n: Number.isInteger(d3) ? d3 : Number(d3.toFixed(1)) });
       };
       const headingStyle = "font-size: 14px; font-weight: 500; color: var(--secondary-text-color);";
       const listStyle = "list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px;";
@@ -9325,7 +10166,7 @@
       ) : mk("span", { textContent: label });
       if (!isSyncOnly) {
         const heading = mk("div", {
-          textContent: sw.kind === "tap_dial" ? "Buttons" : detached ? "Toggles" : "Steps through",
+          textContent: t3(sw.kind === "tap_dial" ? "room_switch_buttons" : detached ? "room_switch_toggles" : "room_switch_steps_through", this._hass),
           style: headingStyle
         });
         const listEl = mk("ol", { style: listStyle });
@@ -9339,14 +10180,14 @@
             "li",
             { style: "display: flex; align-items: center; gap: 12px; font-size: 14px;" },
             swatch,
-            makeLabel("Last state", targetLights)
+            makeLabel(t3("room_switch_last_state", this._hass), targetLights)
           ));
         }
         items.forEach((item, i7) => {
           const swatch = mk("span", {
             style: "width: 28px; height: 28px; border-radius: 8px; flex: none; overflow: hidden; outline: 1px solid var(--divider-color); outline-offset: -1px;"
           });
-          let label = "Empty";
+          let label = t3("room_switch_empty", this._hass);
           if (item && "kind" in item && item.kind === "off") {
             swatch.style.cssText += " display: flex; align-items: center; justify-content: center; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08);";
             const ic = haIcon("mdi:power");
@@ -9369,8 +10210,8 @@
               img.addEventListener("error", () => img.remove());
               swatch.append(img);
             }
-            if (item && "off" in item && item.off) label = `${item.name} · Off ${item.off}`;
-            else label = item?.name || "Empty";
+            if (item && "off" in item && item.off) label = t3("room_switch_off_target", this._hass, { name: item.name, off: item.off });
+            else label = item?.name || t3("room_switch_empty", this._hass);
           }
           listEl.append(mk(
             "li",
@@ -9385,7 +10226,7 @@
       let sheet = null;
       if (syncs.length) {
         sections.push(mk("div", {
-          textContent: "State sync",
+          textContent: t3("room_switch_state_sync", this._hass),
           style: `${sections.length ? "margin-top: 16px; " : ""}${headingStyle}`
         }));
         const syncList = mk("ol", { style: listStyle });
@@ -9395,9 +10236,9 @@
           ic.style.cssText = "color: var(--secondary-text-color); --mdc-icon-size: 16px;";
           swatch.append(ic);
           const delayNum = Number(item.delay);
-          const delayText = delayNum > 0 ? `Polls after ${formatSyncDelay(delayNum)}` : "Polls immediately";
+          const delayText = delayNum > 0 ? t3("room_switch_polls_after", this._hass, { delay: formatSyncDelay(delayNum) }) : t3("room_switch_polls_immediately", this._hass);
           const sub = !isSyncOnly && item.name && item.name !== sw.name ? `${item.name} · ${delayText}` : delayText;
-          const primary = Array.isArray(item.lights) && item.lights.length ? item.lights.join(", ") : "Bound lights";
+          const primary = Array.isArray(item.lights) && item.lights.length ? item.lights.join(", ") : t3("room_switch_bound_lights", this._hass);
           const textCol = mk(
             "div",
             { style: "flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;" },
@@ -9407,12 +10248,13 @@
           const rowChildren = [swatch, textCol];
           const itemConfigId = item.config_id;
           if (this._hass?.user?.is_admin && !isSyncOnly && itemConfigId) {
+            const editSyncLabel = t3("room_switch_edit_sync", this._hass);
             const editBtn = mk(
               "button",
               {
                 type: "button",
-                title: "Edit state sync in Home Assistant",
-                ariaLabel: "Edit state sync in Home Assistant",
+                title: editSyncLabel,
+                ariaLabel: editSyncLabel,
                 style: "background: none; border: 0; padding: 6px; cursor: pointer; color: var(--secondary-text-color); border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center;",
                 onclick: () => {
                   sheet?.close();
@@ -9421,6 +10263,7 @@
               },
               haIcon("mdi:pencil-outline")
             );
+            editBtn.setAttribute("aria-label", editSyncLabel);
             rowChildren.push(editBtn);
           }
           syncList.append(mk("li", { style: "display: flex; align-items: center; gap: 12px; font-size: 14px;" }, ...rowChildren));
@@ -9430,11 +10273,11 @@
       const body = mk("div", { style: "padding: 8px 24px" }, ...sections);
       const swConfigId = sw.config_id;
       const footer = sheetFooter([
-        this._hass?.user?.is_admin && swConfigId ? penButton("Edit in Home Assistant", () => {
+        this._hass?.user?.is_admin && swConfigId ? penButton(t3("routine_edit_ha", this._hass), () => {
           sheet?.close();
           openHaEditor("automation", swConfigId);
         }) : null,
-        textButton("Close", () => sheet?.close())
+        textButton(t3("common_close", this._hass), () => sheet?.close())
       ]);
       sheet = openSheet({ title: sw.name, body, footer });
       this._trackSheet(sheet);
@@ -9449,7 +10292,7 @@
       const ids = items.map((a3) => a3.entity_id);
       const watchIds = [.../* @__PURE__ */ new Set([...ids, ...items.flatMap((a3) => summaryHelperIds(a3.summary))])];
       const pendingKey = ids.map((id) => `${id}:${routinePending.get(id)?.value ?? ""}`).join(",");
-      const localeKey = `${this._hass?.locale?.language || ""}|${this._hass?.locale?.time_format || ""}`;
+      const localeKey = `${this._hass?.language || ""}|${this._hass?.locale?.language || ""}|${this._hass?.locale?.time_format || ""}`;
       const changed = !this._hass || statesChanged(box.tracker, this._hass, watchIds);
       if (!force && box.pendingKey === pendingKey && box.localeKey === localeKey && !changed) return;
       box.pendingKey = pendingKey;
@@ -9462,8 +10305,8 @@
         const on = routineOn(id, st);
         const script = entityDomain(id) === "script";
         const running = !off && !script && on && Number(st?.attributes?.current) > 0;
-        const summaryText = formatRoutineSummary(item, { hass: this._hass, zoneId: zid });
-        const subText = off ? "Unavailable" : script ? on ? "Running" : "Script" : summaryText ? running ? `Running · ${summaryText}` : summaryText : running ? "Running" : on ? "On" : "Off";
+        const summaryText = formatRoutineSummary(item, { hass: this._hass, zoneId: zid, lang: this._hass });
+        const subText = off ? t3("state_unavailable", this._hass) : script ? t3(on ? "routine_running" : "routine_script", this._hass) : summaryText ? running ? t3("routine_running_summary", this._hass, { summary: summaryText }) : summaryText : t3(running ? "routine_running" : on ? "state_on" : "state_off", this._hass);
         return {
           id,
           name: st?.attributes?.friendly_name || id,
@@ -9480,7 +10323,7 @@
       if (sig === box.sig) return;
       box.sig = sig;
       box.section.hidden = !list.length;
-      const children = managing ? list.map((r5) => makeEditRow({ id: r5.id, icon: r5.icon, name: r5.name, badgeClass: "badge auto-ic" })) : list.map((r5) => {
+      const children = managing ? list.map((r5) => makeEditRow({ id: r5.id, icon: r5.icon, name: r5.name, badgeClass: "badge auto-ic", lang: this._hass })) : list.map((r5) => {
         const ic = haIcon(r5.icon);
         ic.classList.add("room-ic");
         const badge = mk("span", { className: "badge auto-ic" }, ic);
@@ -9491,7 +10334,7 @@
           mk("span", { className: "sub", textContent: r5.subText })
         );
         const openBtn = mk("button", { type: "button", className: "open" }, badge, meta);
-        openBtn.setAttribute("aria-label", `Open ${r5.name}`);
+        openBtn.setAttribute("aria-label", t3("routine_open_name", this._hass, { name: r5.name }));
         openBtn.addEventListener("click", (ev) => {
           ev.stopPropagation();
           this._openRoutine(r5.id);
@@ -9500,9 +10343,10 @@
           id: r5.id,
           isScript: r5.script,
           getHass: () => this._hass,
-          ...r5.script ? { title: `Run ${r5.name}` } : {}
+          ...r5.script ? { title: t3("routine_run_name", this._hass, { name: r5.name }) } : {},
+          lang: this._hass
         });
-        ctrl.setAttribute("aria-label", `${r5.script ? "Run" : "Toggle"} ${r5.name}`);
+        ctrl.setAttribute("aria-label", t3(r5.script ? "routine_run_name" : "routine_toggle_name", this._hass, { name: r5.name }));
         if (!r5.script) ctrl.checked = r5.on;
         ctrl.disabled = r5.off;
         const tile = mk("div", { className: `tl${r5.on ? " on" : ""}${r5.off ? " unavailable" : ""}` }, openBtn, ctrl);
@@ -9687,6 +10531,18 @@
         for (const routine of openRoutineSheets) routine.hass = hass;
       }
       this._maybeCheckRooms(hass);
+      if (prev && hass && (hass.language !== prev.language || hass.locale?.language !== prev.locale?.language) && this._el) {
+        if (this._setup) {
+          if (!(this._setup.zones || []).length) this._build();
+          this._renderOverview();
+        } else if (!this._el.note.hidden) {
+          const starting = hass.config?.state !== "RUNNING";
+          this._note(
+            t3(starting ? "app_starting" : "app_not_set_up", hass),
+            starting ? [] : [[t3("app_open_integration", hass), "/config/integrations/integration/scenic_zha"]]
+          );
+        }
+      }
     }
     _maybeCheckRooms(hass) {
       if (hass) setRoomsHass(hass);
@@ -9769,8 +10625,8 @@
       }, () => {
         const starting = this._hass?.config?.state !== "RUNNING";
         this._note(
-          starting ? "Scenic-ZHA is starting…" : "Scenic-ZHA isn't set up.",
-          starting ? [] : [["Open Scenic-ZHA integration", "/config/integrations/integration/scenic_zha"]]
+          t3(starting ? "app_starting" : "app_not_set_up", this._hass),
+          starting ? [] : [[t3("app_open_integration", this._hass), "/config/integrations/integration/scenic_zha"]]
         );
       });
     }
@@ -9790,10 +10646,10 @@
       if (!this._setup) return;
       const zones = this._setup.zones || [];
       this._note(
-        zones.length ? "" : "No rooms yet. Create a ZHA group or configure Scenic-ZHA to add rooms.",
+        zones.length ? "" : t3("app_no_rooms", this._hass),
         zones.length ? [] : [
-          ["Configure ZHA groups", "/config/zha/groups"],
-          ["Open Scenic-ZHA integration", "/config/integrations/integration/scenic_zha"]
+          [t3("app_configure_zha_groups", this._hass), "/config/zha/groups"],
+          [t3("app_open_integration", this._hass), "/config/integrations/integration/scenic_zha"]
         ]
       );
       const rooms = applyEntityOrder(defaultRoomOrder(zones), shared.data?.room_order, (z2) => String(z2.zone_id));
@@ -9835,6 +10691,8 @@
             id: this._order[i7].zone_id,
             icon: cfg?.icon || "mdi:lightbulb-group",
             name: cfg?.name || "",
+            handleTitle: t3("room_drag_to_reorder", this._hass),
+            lang: this._hass,
             withHandle: i7 >= houseCount,
             focusable: i7 >= houseCount
           });
@@ -9853,9 +10711,13 @@
         }, { handle: ".handle" });
         this._overviewSorter.sync();
       }
-      const head = mk("div", { className: "head" }, mk("h2", { textContent: "Rooms" }));
+      const head = mk("div", { className: "head" }, mk("h2", { textContent: t3("app_rooms", this._hass) }));
       if (admin) {
-        const penBtn = makeEditPenButton(editing, { editLabel: "Edit order", doneLabel: "Done editing order" });
+        const penBtn = makeEditPenButton(editing, {
+          editLabel: t3("app_edit_order", this._hass),
+          doneLabel: t3("app_done_editing_order", this._hass),
+          lang: this._hass
+        });
         penBtn.addEventListener("click", () => {
           const hadFocus = this.shadowRoot?.activeElement === penBtn;
           this._toggleEdit();
@@ -9972,16 +10834,16 @@
       if (path.some((n5) => Boolean(n5?.matches?.(skip)))) return;
       const strip = path.find((n5) => Boolean(n5?.matches?.(".strip")));
       if (strip && strip.scrollLeft > 0) return;
-      const t5 = ev.touches[0];
-      this._swipe = { x: t5.clientX, y: t5.clientY, t: ev.timeStamp };
+      const t6 = ev.touches[0];
+      this._swipe = { x: t6.clientX, y: t6.clientY, t: ev.timeStamp };
     };
     _swipeEnd = (ev) => {
       const s4 = this._swipe;
       this._swipe = null;
-      const t5 = ev.changedTouches[0];
-      if (!s4 || !t5 || ev.touches.length || !this._el) return;
-      const dx = t5.clientX - s4.x;
-      if (dx < 72 || Math.abs(t5.clientY - s4.y) > dx / 2 || ev.timeStamp - s4.t > 600) return;
+      const t6 = ev.changedTouches[0];
+      if (!s4 || !t6 || ev.touches.length || !this._el) return;
+      const dx = t6.clientX - s4.x;
+      if (dx < 72 || Math.abs(t6.clientY - s4.y) > dx / 2 || ev.timeStamp - s4.t > 600) return;
       const find = (root) => {
         for (const node of root.querySelectorAll("*")) {
           const hit = node.matches(".back") && node.getClientRects().length ? node : node.shadowRoot ? find(node.shadowRoot) : null;
@@ -10023,7 +10885,7 @@
     _validate(config) {
       const cfg = config;
       if (!cfg?.zone_id && !cfg?.entity) {
-        throw new Error("Choose a Scenic-ZHA room or light entity");
+        throw new Error(t3("app_card_choose_error", this._hass));
       }
     }
     setConfig(config) {
@@ -10072,7 +10934,7 @@
       }, (setup) => {
         this.replaceChildren(mk("ha-card", {
           style: "padding: 16px;",
-          textContent: setup ? "Scenic-ZHA room not found." : "Scenic-ZHA isn't set up."
+          textContent: t3(setup ? "app_room_not_found" : "app_not_set_up", this._hass)
         }));
       });
     }
@@ -10187,7 +11049,10 @@
       return { entity: this._config.entity ?? "" };
     }
     _computeLabel = (field) => {
-      const labels = { zone_id: "Room", entity: "Light" };
+      const labels = {
+        zone_id: t3("app_card_editor_room", this._hass),
+        entity: t3("app_card_editor_light", this._hass)
+      };
       return labels[field.name] || field.name;
     };
     _onValueChanged = (ev) => {
@@ -10383,7 +11248,7 @@
       else delete rec.proto.updated;
     }
     function sweep() {
-      const tags = new Set(TARGETS.map((t5) => t5.tag));
+      const tags = new Set(TARGETS.map((t6) => t6.tag));
       const walk = (root, depth) => {
         if (depth > 40) return;
         for (const el of root.querySelectorAll("*")) {
@@ -10431,8 +11296,8 @@
     if (typeof pathname !== "string" || typeof targetPath !== "string" || !targetPath.trim()) return false;
     const norm = (p5) => p5.replace(/\/+$/, "") || "/";
     const p4 = norm(pathname);
-    const t5 = norm(targetPath.trim());
-    if (t5 === "/" || p4 === "/" || p4 === t5 || p4.startsWith(`${t5}/`)) return false;
+    const t6 = norm(targetPath.trim());
+    if (t6 === "/" || p4 === "/" || p4 === t6 || p4.startsWith(`${t6}/`)) return false;
     return OVERVIEW_LIGHTS_RE.test(p4);
   }
   function createOverviewLightsRedirect({
@@ -11113,7 +11978,7 @@
         tint,
         sliderFill
       } = s4;
-      const note = unavailable ? unresponsive ? "Not responding" : "Unavailable" : useGroupCounts && offlineCount > 0 ? `${offlineCount} ${offlineCount === 1 ? "light" : "lights"} offline` : "";
+      const note = unavailable ? unresponsive ? t3("state_not_responding", this._hass) : t3("state_unavailable", this._hass) : useGroupCounts && offlineCount > 0 ? t3(offlineCount === 1 ? "state_light_offline" : "state_lights_offline", this._hass, { n: offlineCount }) : "";
       const sliderPct = this._dragging != null && !unavailable ? this._dragging : unavailable ? 0 : dragged ?? (pending?.on === false ? 0 : actualOn ? pct : 0);
       const sliderVal = this._dragging != null && !unavailable ? null : sliderPct || 1;
       const cardClasses = [
@@ -11132,13 +11997,13 @@
       return b2`
       <div class=${cardClasses} style=${o5(cardStyles)}>
         <div class="top">
-          ${cfg.back ? b2`<button type="button" class="back" aria-label="Back" @click=${this._onBackClick}><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : A}
+          ${cfg.back ? b2`<button type="button" class="back" aria-label=${t3("common_back", this._hass)} @click=${this._onBackClick}><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : A}
           <button
             type="button"
             class="badge light"
             ?disabled=${unavailable}
             aria-pressed=${String(shownOn)}
-            aria-label=${`Toggle ${name}`}
+            aria-label=${t3("state_toggle_name", this._hass, { name })}
             @click=${this._onToggleClick}
           >
             <ha-icon class="room-ic" icon=${icon}></ha-icon>
@@ -11155,7 +12020,9 @@
           step="1"
           ?hidden=${!dimmable}
           ?disabled=${unavailable}
-          aria-label=${`Brightness of ${name}`}
+          aria-label=${t3("state_brightness_of_name", this._hass, { name })}
+          aria-valuetext=${unavailable ? t3("state_unavailable", this._hass) : shownOn ? `${sliderPct}%` : t3("state_off", this._hass)}
+          value=${sliderVal != null ? String(sliderVal) : A}
           .value=${sliderVal != null ? l3(String(sliderVal)) : A}
           style=${`--pct: ${sliderPct}%`}
           @input=${this._onSliderInput}
@@ -11347,8 +12214,37 @@
         translate: none;
         box-shadow: var(--tt-rim);
       }
-      :host([editing]) .state {
+      :host([editing]) .state,
+      :host([editing]) .sr-dim {
         display: none;
+      }
+      .sr-dim {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        opacity: 0;
+        accent-color: rgb(var(--light-rgb));
+      }
+      .sr-dim:focus {
+        outline: none;
+      }
+      .sr-dim:focus-visible {
+        left: 8px;
+        right: 8px;
+        bottom: 4px;
+        width: auto;
+        height: 14px;
+        clip-path: none;
+        opacity: 1;
+        z-index: 2;
+        outline: 2px solid var(--primary-color);
+        outline-offset: 2px;
+        border-radius: 7px;
       }
       :host(.dragging) .lt {
         cursor: grabbing;
@@ -11405,7 +12301,7 @@
         if (this._barConfig.plug) return;
         const id = this._barConfig.entity;
         const target = ev.target;
-        if (this._drag || this.hasAttribute("editing") || ev.button !== 0 || target?.closest(".light") || card.classList.contains("unavailable") || !this._memberDimmable(id, this._hass?.states[id])) {
+        if (this._drag || this.hasAttribute("editing") || ev.button !== 0 || target?.closest(".light, .sr-dim") || card.classList.contains("unavailable") || !this._memberDimmable(id, this._hass?.states[id])) {
           return;
         }
         const d3 = {
@@ -11506,9 +12402,14 @@
     }
     _onCardClick(ev) {
       const target = ev.target;
-      if (target?.closest(".light")) return;
+      if (target?.closest(".light, .sr-dim")) return;
       ev.stopPropagation();
       this._openTile();
+    }
+    _onSrDimKeyDown(ev) {
+      if (ev.key === "ArrowUp" || ev.key === "ArrowRight" || ev.key === "ArrowDown" || ev.key === "ArrowLeft" || ev.key === "PageUp" || ev.key === "PageDown" || ev.key === "Home" || ev.key === "End") {
+        ev.stopPropagation();
+      }
     }
     updated(changed) {
       super.updated(changed);
@@ -11522,12 +12423,14 @@
       if (!this._config) return A;
       const cfg = this._barConfig;
       const s4 = this._viewState ?? this._reconcileAndBuildState();
-      const { entityState, unavailable, unresponsive, actualOn, dragged, pct, shownOn, rgb, name, icon } = s4;
+      const { entityState, unavailable, unresponsive, actualOn, pending, dragged, pct, shownOn, rgb, name, icon } = s4;
       const plug = Boolean(cfg.plug);
       const dimmable = !plug && this._memberDimmable(cfg.entity, entityState);
       const level = dimmable ? dragged ?? pct : 0;
       this._pct = actualOn ? pct : 0;
-      const stateText = unavailable ? unresponsive ? "Not responding" : "Unavailable" : !shownOn ? "Off" : level ? `${level}%` : "On";
+      const sliderPct = this._dragging != null && !unavailable ? this._dragging : unavailable ? 0 : dragged ?? (pending?.on === false ? 0 : actualOn ? pct : 0);
+      const sliderVal = this._dragging != null && !unavailable ? null : sliderPct || 1;
+      const stateText = unavailable ? unresponsive ? t3("state_not_responding", this._hass) : t3("state_unavailable", this._hass) : !shownOn ? t3("state_off", this._hass) : level ? `${level}%` : t3("state_on", this._hass);
       const cardClasses = [
         "lt",
         plug ? "plug" : "",
@@ -11549,7 +12452,7 @@
           class="badge bulb light"
           ?disabled=${unavailable}
           aria-pressed=${String(shownOn)}
-          aria-label=${`Toggle ${name}`}
+          aria-label=${t3("state_toggle_name", this._hass, { name })}
           @click=${this._onLightClick}
         >
           <ha-icon class="lamp-ic" icon=${icon}></ha-icon>
@@ -11557,12 +12460,30 @@
         <button
           type="button"
           class="meta"
-          aria-label=${`Open ${name}`}
+          aria-label=${t3("state_open_name", this._hass, { name })}
           @click=${this._onMetaClick}
         >
           <span class="name">${name}</span>
           <span class="state">${stateText}</span>
         </button>
+        ${dimmable && !unavailable ? b2`
+              <input
+                type="range"
+                class="sr-dim"
+                min="1"
+                max="100"
+                step="1"
+                value=${sliderVal != null ? String(sliderVal) : A}
+                .value=${sliderVal != null ? l3(String(sliderVal)) : A}
+                aria-label=${t3("state_brightness_of_name", this._hass, { name })}
+                aria-valuetext=${shownOn ? `${sliderPct}%` : t3("state_off", this._hass)}
+                @input=${this._onSliderInput}
+                @change=${this._onSliderChange}
+                @keydown=${this._onSrDimKeyDown}
+                @click=${(e5) => e5.stopPropagation()}
+                @pointerdown=${(e5) => e5.stopPropagation()}
+              />
+            ` : A}
         <slot></slot>
       </div>
     `;
@@ -11685,7 +12606,7 @@
       } = s4;
       const sliderPct = this._dragging != null && !unavailable ? this._dragging : unavailable ? 0 : dragged ?? (pending?.on === false ? 0 : actualOn ? pct : 0);
       const sliderVal = this._dragging != null && !unavailable ? null : sliderPct || 1;
-      const subText = roomTileSubtitle(s4, { house: Boolean(cfg.umbrella) });
+      const subText = roomTileSubtitle(s4, { house: Boolean(cfg.umbrella), lang: this._hass });
       const cardClasses = [
         "tl",
         shownOn ? "on" : "",
@@ -11707,7 +12628,7 @@
             class="badge light"
             ?disabled=${unavailable}
             aria-pressed=${String(shownOn)}
-            aria-label=${`Toggle ${name}`}
+            aria-label=${t3("state_toggle_name", this._hass, { name })}
             @click=${this._onLightClick}
           >
             <ha-icon class="room-ic" icon=${icon}></ha-icon>
@@ -11715,7 +12636,7 @@
           <button
             type="button"
             class="open"
-            aria-label=${`Open ${name}`}
+            aria-label=${t3("state_open_name", this._hass, { name })}
             @click=${this._onOpenClick}
           >
             <span class="meta">
@@ -11731,7 +12652,9 @@
           step="1"
           ?hidden=${!dimmable}
           ?disabled=${unavailable}
-          aria-label=${`Brightness of ${name}`}
+          aria-label=${t3("state_brightness_of_name", this._hass, { name })}
+          aria-valuetext=${unavailable ? t3("state_unavailable", this._hass) : shownOn ? `${sliderPct}%` : t3("state_off", this._hass)}
+          value=${sliderVal != null ? String(sliderVal) : A}
           .value=${sliderVal != null ? l3(String(sliderVal)) : A}
           style=${`--pct: ${sliderPct}%`}
           @click=${this._onSliderClick}
@@ -12313,13 +13236,13 @@
       }
       const rawPaused = !hasHass || unavailable ? null : this._paused();
       const paused = rawPaused === null ? null : this._pendingPaused ?? rawPaused;
-      const ppLabel = paused === null ? "" : paused ? "Play" : "Pause";
+      const ppLabel = paused === null ? "" : paused ? t3("scene_play", this._hass) : t3("scene_pause", this._hass);
       const ppIcon = paused ? "mdi:play" : "mdi:pause";
       const showImg = Boolean(this._imgUrl && !this._imgFailed);
       const imgReady = showImg && (this._imgReady || (this._imgUrl ? decodedSceneImages.has(this._imgUrl) : false));
       const iconName = showImg ? null : sceneIcon(scene);
       const editing = this.hasAttribute("editing");
-      const title = unavailable ? `${scene.name} (unavailable)` : marked ? `${scene.name} (current)` : scene.name;
+      const title = unavailable ? t3("scene_title_unavailable", this._hass, { name: scene.name }) : marked ? t3("scene_title_current", this._hass, { name: scene.name }) : scene.name;
       const cardClasses = [
         "t",
         marked ? "run" : "",

@@ -876,6 +876,7 @@ def _lamp(device: Device, endpoint_id: int, entity_id: str, light: BaseLight) ->
     endpoint = device.device.endpoints[endpoint_id]
     signify = device.manufacturer in SIGNIFY_MANUFACTURERS
     hue_effects = signify and CLUSTER_HUE_EFFECTS in endpoint.in_clusters
+    scenes_cluster = CLUSTER_SCENES in endpoint.in_clusters
     color_temp = ColorMode.COLOR_TEMP in light.supported_color_modes
     zll = getattr(endpoint, "profile_id", None) == zll_profile.PROFILE_ID
     model = device.model if isinstance(device.model, str) else ""
@@ -895,6 +896,7 @@ def _lamp(device: Device, endpoint_id: int, entity_id: str, light: BaseLight) ->
         min_mireds=light.min_mireds if color_temp else None,
         zll=zll,
         wide_gamut=wide_gamut,
+        scenes_cluster=scenes_cluster,
     )
 
 

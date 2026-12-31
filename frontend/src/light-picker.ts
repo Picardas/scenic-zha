@@ -26,6 +26,7 @@ import {
   stateRgb,
 } from "./colors.ts";
 import { DOMAIN, sceneIcon } from "./constants.ts";
+import { t, type TranslationKey } from "./i18n.ts";
 import { decodedSceneImages, preloadSceneImages, sceneImageUrl } from "./images.ts";
 import {
   effectColourPayload,
@@ -43,6 +44,7 @@ import {
   EFFECT_META,
   ctDiscPointToKelvin,
   ctSliderFractionToKelvin,
+  effectName,
   hsToWheelPct,
   initialPickerTab,
   kelvinQuickChips,
@@ -110,11 +112,11 @@ interface PendingEffectState {
   timer: ReturnType<typeof setTimeout> | null;
 }
 
-const TAB_DEFS: ReadonlyArray<readonly [PickerTab, string, string]> = [
-  ["color", "Colour", "mdi:palette"],
-  ["temp", "Temp", "mdi:white-balance-sunny"],
-  ["effects", "Effects", "mdi:shimmer"],
-  ["scenes", "Scenes", "mdi:palette-swatch-outline"],
+const TAB_DEFS: ReadonlyArray<readonly [PickerTab, TranslationKey, string]> = [
+  ["color", "picker_tab_color", "mdi:palette"],
+  ["temp", "picker_tab_temp", "mdi:white-balance-sunny"],
+  ["effects", "picker_tab_effects", "mdi:shimmer"],
+  ["scenes", "picker_tab_scenes", "mdi:palette-swatch-outline"],
 ];
 
 export function openLightPicker(
@@ -303,6 +305,13 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
       .lp-panel {
         padding: 16px 20px 4px;
       }
+      .lp-panel:focus {
+        outline: none;
+      }
+      .lp-panel:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: -2px;
+      }
       .lp.unavailable .lp-panel {
         opacity: 0.45;
         pointer-events: none;
@@ -376,6 +385,13 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
         box-shadow:
           0 4px 18px rgba(0, 0, 0, 0.2),
           inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+      }
+      .lp-wheel:focus {
+        outline: none;
+      }
+      .lp-wheel:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 2px;
       }
       .lp-thumb {
         position: absolute;
@@ -808,7 +824,9 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
   }
 
   _effectBaseName(base: EffectBaseKey): string {
-    return this._basesByKey.get(base)?.name || EFFECT_META[base]?.name || base;
+    return base in EFFECT_META
+      ? effectName(base, this.hass)
+      : this._basesByKey.get(base)?.name || effectName(base, this.hass);
   }
 
   _effectBaseIcon(base: EffectBaseKey): string {
@@ -963,7 +981,7 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
         clearLocalUnresponsive(this.entityId);
       } else {
         markLightUnresponsive(this.hass, this.entityId, { report: false });
-        toast(`${this._lampName()} is still not responding`);
+        toast(t("picker_still_not_responding", this.hass, { name: this._lampName() }));
       }
     } catch (err) {
       if (!this._closed) toast(errorText(err));
@@ -1186,14 +1204,38 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
     this._sync();
   };
 
+  private _currentHs(st: HassEntity | null = this._entityState()): { h: number; s: number } {
+    const hs = this._hsCtl.value;
+    if (hs) return hs;
+    const attrs = st?.attributes;
+    const liveColor = attrs?.color_mode === "xy" ? stateRgb(st) : null;
+    if (liveColor) {
+      const [h, s] = rgbToHsv(liveColor);
+      return { h, s: s * 100 };
+    }
+    if (Array.isArray(attrs?.hs_color) && attrs.hs_color.length >= 2) {
+      return { h: Number(attrs.hs_color[0]) || 0, s: Number(attrs.hs_color[1]) || 0 };
+    }
+    const fallback = stateRgb(st);
+    if (fallback) {
+      const [h, s] = rgbToHsv(fallback);
+      return { h, s: s * 100 };
+    }
+    return { h: 35, s: 60 };
+  }
+
   private _onTabKeyDown = (ev: KeyboardEvent): void => {
-    if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+    if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight" && ev.key !== "Home" && ev.key !== "End") return;
     const tabBar = ev.currentTarget as HTMLElement;
     const buttons = [...tabBar.querySelectorAll<HTMLButtonElement>('[role="tab"]:not([hidden])')];
     const idx = buttons.indexOf(ev.target as HTMLButtonElement);
     if (idx < 0 || buttons.length < 2) return;
     ev.preventDefault();
-    const next = buttons[(idx + (ev.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length];
+    let nextIdx: number;
+    if (ev.key === "Home") nextIdx = 0;
+    else if (ev.key === "End") nextIdx = buttons.length - 1;
+    else nextIdx = (idx + (ev.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
+    const next = buttons[nextIdx];
     next.focus();
     next.click();
   };
@@ -1235,6 +1277,33 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
       this._hsCtl.cancel();
       this._sync();
     }
+  };
+
+  private _onWheelKeyDown = (ev: KeyboardEvent): void => {
+    if (this._isOffline()) return;
+    const hs = this._currentHs();
+    const hueStep = ev.shiftKey ? 2 : 10;
+    const wrapHue = (h: number): number => ((h % 360) + 360) % 360;
+    const clampSat = (s: number): number => Math.max(0, Math.min(100, s));
+    let nextHs: { h: number; s: number };
+    if (ev.key === "ArrowLeft") {
+      nextHs = { h: wrapHue(hs.h - hueStep), s: hs.s };
+    } else if (ev.key === "ArrowRight") {
+      nextHs = { h: wrapHue(hs.h + hueStep), s: hs.s };
+    } else if (ev.key === "ArrowUp") {
+      nextHs = { h: hs.h, s: clampSat(hs.s + 10) };
+    } else if (ev.key === "ArrowDown") {
+      nextHs = { h: hs.h, s: clampSat(hs.s - 10) };
+    } else if (ev.key === "Home") {
+      nextHs = { h: hs.h, s: 0 };
+    } else if (ev.key === "End") {
+      nextHs = { h: hs.h, s: 100 };
+    } else {
+      return;
+    }
+    ev.preventDefault();
+    this._hsCtl.commit(nextHs);
+    this._sync();
   };
 
   private _onSwatchClick = (sw: ColorQuickSwatch): void => {
@@ -1299,6 +1368,10 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
       nextFrac = kelvinToCtSliderFraction(cur, this._caps.ctMin, this._caps.ctMax) - 0.02;
     } else if (ev.key === "ArrowDown" || ev.key === "ArrowRight") {
       nextFrac = kelvinToCtSliderFraction(cur, this._caps.ctMin, this._caps.ctMax) + 0.02;
+    } else if (ev.key === "PageUp") {
+      nextFrac = kelvinToCtSliderFraction(cur, this._caps.ctMin, this._caps.ctMax) - 0.1;
+    } else if (ev.key === "PageDown") {
+      nextFrac = kelvinToCtSliderFraction(cur, this._caps.ctMin, this._caps.ctMax) + 0.1;
     } else if (ev.key === "Home") {
       nextFrac = 0;
     } else if (ev.key === "End") {
@@ -1478,9 +1551,9 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
     const livePct = this._currentBrightnessPct();
     let subtitle: string;
     if (unavailable) {
-      subtitle = unresponsive ? "Not responding" : "Unavailable";
+      subtitle = unresponsive ? t("state_not_responding", this.hass) : t("state_unavailable", this.hass);
     } else if (!shownOn) {
-      subtitle = "Off";
+      subtitle = t("state_off", this.hass);
     } else {
       const pctStr = caps.dimmable && livePct ? `${livePct}%` : null;
       let detail: string | null = null;
@@ -1499,7 +1572,7 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
           detail = `${Math.round(st.attributes.color_temp_kelvin)} K`;
         }
       }
-      subtitle = [pctStr, detail].filter(Boolean).join(" · ") || "On";
+      subtitle = [pctStr, detail].filter(Boolean).join(" · ") || t("state_on", this.hass);
     }
 
     const shownPct = shownOn ? (livePct ?? 100) : 0;
@@ -1512,25 +1585,7 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
     const activeTab = this._tab && availableTabs.includes(this._tab) ? this._tab : availableTabs[0] || null;
 
     // Colour panel state
-    let hs = this._hsCtl.value;
-    if (!hs) {
-      const attrs = st?.attributes;
-      const liveColor = attrs?.color_mode === "xy" ? stateRgb(st) : null;
-      if (liveColor) {
-        const [h, s] = rgbToHsv(liveColor);
-        hs = { h, s: s * 100 };
-      } else if (Array.isArray(attrs?.hs_color) && attrs.hs_color.length >= 2) {
-        hs = { h: Number(attrs.hs_color[0]) || 0, s: Number(attrs.hs_color[1]) || 0 };
-      } else {
-        const fallback = stateRgb(st);
-        if (fallback) {
-          const [h, s] = rgbToHsv(fallback);
-          hs = { h, s: s * 100 };
-        } else {
-          hs = { h: 35, s: 60 };
-        }
-      }
-    }
+    const hs = this._currentHs(st);
     const wheelCoords = hsToWheelPct(hs.h, hs.s);
     const wheelThumbRgb = hsvToRgb(hs.h, hs.s / 100, 255) as RgbTuple;
 
@@ -1547,7 +1602,7 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
     const maxDx = Math.sqrt(Math.max(0, 2500 - (ctYPct - 50) ** 2));
     const ctXPct = Math.max(50 - maxDx, Math.min(50 + maxDx, this._ctX ?? 50));
     const ctThumbRgb = (kelvinToRgb(kelvin) || AMBER) as RgbTuple;
-    const ctChips = kelvinQuickChips(caps.ctMin, caps.ctMax);
+    const ctChips = kelvinQuickChips(caps.ctMin, caps.ctMax, this.hass);
 
     // Effects panel state
     const activeBase = this._effectiveEffect(serverEffect, unavailable);
@@ -1589,6 +1644,9 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
       "--bulb-ink": inkFor(rgb),
     };
 
+    const settingsLabel = t("picker_entity_settings", this.hass);
+    const closeLabel = t("common_close", this.hass);
+
     return html`
       <div class=${lpClasses} style=${styleMap(lpStyles)}>
         <div class="lp-head">
@@ -1597,7 +1655,7 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
             class="badge light lp-ic"
             ?disabled=${unavailable}
             aria-pressed=${String(shownOn)}
-            aria-label=${`Toggle ${label}`}
+            aria-label=${t("state_toggle_name", this.hass, { name: label })}
             @click=${this._onHeaderToggle}
           >
             <ha-icon icon=${headIcon}></ha-icon>
@@ -1609,8 +1667,8 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
           <button
             type="button"
             class="lp-act"
-            title="Entity settings"
-            aria-label="Entity settings"
+            title=${settingsLabel}
+            aria-label=${settingsLabel}
             @click=${this._onSettingsClick}
           >
             <ha-icon icon="mdi:cog"></ha-icon>
@@ -1618,8 +1676,8 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
           <button
             type="button"
             class="lp-act"
-            title="Close"
-            aria-label="Close"
+            title=${closeLabel}
+            aria-label=${closeLabel}
             @click=${this._onCloseClick}
           >
             <ha-icon icon="mdi:close"></ha-icon>
@@ -1629,7 +1687,7 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
         <div class="lp-offline" ?hidden=${!unavailable}>
           <ha-icon icon="mdi:alert-circle-outline"></ha-icon>
           <span class="lp-offline-msg">
-            ${unresponsive ? "Light isn't responding to commands" : "Light is offline or unavailable"}
+            ${unresponsive ? t("picker_not_responding_msg", this.hass) : t("picker_offline_msg", this.hass)}
           </span>
           <button
             type="button"
@@ -1637,7 +1695,7 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
             ?disabled=${this._pinging}
             @click=${() => void this._pingLamp()}
           >
-            ${this._pinging ? "Checking…" : "Retry"}
+            ${this._pinging ? t("picker_checking", this.hass) : t("picker_retry", this.hass)}
           </button>
         </div>
 
@@ -1649,13 +1707,15 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
             max="100"
             step="1"
             ?disabled=${unavailable}
-            aria-label=${`Brightness of ${label}`}
+            aria-label=${t("state_brightness_of_name", this.hass, { name: label })}
+            aria-valuetext=${unavailable ? "—" : shownOn ? `${shownPct}%` : t("state_off", this.hass)}
+            value=${this._briCtl.dragging ? nothing : String(shownPct || 1)}
             .value=${this._briCtl.dragging ? nothing : live(String(shownPct || 1))}
             style=${`--pct: ${shownPct}%`}
             @input=${this._onBriInput}
             @change=${this._onBriChange}
           />
-          <span class="lp-pct">${unavailable ? "—" : shownOn ? `${shownPct}%` : "Off"}</span>
+          <span class="lp-pct">${unavailable ? "—" : shownOn ? `${shownPct}%` : t("state_off", this.hass)}</span>
         </div>
 
         <div
@@ -1664,19 +1724,23 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
           ?hidden=${availableTabs.length < 2}
           @keydown=${this._onTabKeyDown}
         >
-          ${TAB_DEFS.map(([id, tabLabel, icon]) => {
+          ${TAB_DEFS.map(([id, tabKey, icon]) => {
             const has = availableTabs.includes(id);
+            const selected = id === activeTab;
             return html`
               <button
                 type="button"
                 class="lp-tab"
                 role="tab"
+                id=${`lp-tab-${id}`}
+                aria-controls=${`lp-panel-${id}`}
+                tabindex=${selected ? 0 : -1}
                 ?hidden=${!has}
-                aria-selected=${String(id === activeTab)}
+                aria-selected=${String(selected)}
                 @click=${() => this._selectTab(id)}
               >
                 <ha-icon icon=${icon}></ha-icon>
-                <span>${tabLabel}</span>
+                <span>${t(tabKey, this.hass)}</span>
               </button>
             `;
           })}
@@ -1686,13 +1750,16 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
           hidden: activeTab !== "color",
           inert: unavailable,
           unavailable,
+          hs,
           thumbLeftPct: wheelCoords.xPct,
           thumbTopPct: wheelCoords.yPct,
           thumbRgb: wheelThumbRgb,
+          lang: this.hass,
           onWheelPointerDown: this._onWheelPointerDown,
           onWheelPointerMove: this._onWheelPointerMove,
           onWheelPointerUp: this._onWheelPointerEnd,
           onWheelPointerCancel: this._onWheelPointerEnd,
+          onWheelKeyDown: this._onWheelKeyDown,
           onSwatchClick: this._onSwatchClick,
         })}
 
@@ -1709,6 +1776,7 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
           thumbRgb: ctThumbRgb,
           shownOn,
           chips: ctChips,
+          lang: this.hass,
           onDiscPointerDown: this._onDiscPointerDown,
           onDiscPointerMove: this._onDiscPointerMove,
           onDiscPointerUp: this._onDiscPointerEnd,
@@ -1728,6 +1796,7 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
           draft: this._fxDraft,
           hasColor: Boolean(caps.hasColor),
           spdStep: fxSpdStep,
+          lang: this.hass,
           onSelectEffect: this._onSelectEffect,
           onImgLoad: this._onEffectImgLoad,
           onImgError: this._onEffectImgError,
@@ -1742,6 +1811,7 @@ export class ScenicZhaLightPicker extends LitElement implements PickerLike, Shar
           inert: unavailable,
           unavailable,
           tiles: this._sceneTiles,
+          lang: this.hass,
         })}
       </div>
     `;

@@ -1,4 +1,5 @@
 import { PENDING_MS } from "./constants.ts";
+import { t, type LangSource } from "./i18n.ts";
 import { isLampUnresponsive, isLightOffline, isStateUnavailable } from "./offline.ts";
 import type { HassEntity, LightBarConfig } from "./types.ts";
 
@@ -145,12 +146,16 @@ export function scaleBrightnessProportional(
   return out;
 }
 
-export function roomTileSubtitle(s: RoomSubtitleInput | null | undefined, { house = false } = {}): string {
-  if (s?.unavailable) return s.unresponsive ? "Not responding" : "Unavailable";
+export function roomTileSubtitle(
+  s: RoomSubtitleInput | null | undefined,
+  { house = false, lang = "en" }: { house?: boolean; lang?: LangSource } = {},
+): string {
+  if (s?.unavailable) return s.unresponsive ? t("state_not_responding", lang) : t("state_unavailable", lang);
   const offlineCount = s?.offlineCount ?? 0;
-  const offlineNote = s?.useGroupCounts && offlineCount > 0 ? `${offlineCount} offline` : null;
+  const offlineNote =
+    s?.useGroupCounts && offlineCount > 0 ? t("state_n_offline", lang, { n: offlineCount }) : null;
   if (!s?.shownOn) {
-    const base = house && s?.useGroupCounts ? "All lights off" : "Off";
+    const base = house && s?.useGroupCounts ? t("state_all_lights_off", lang) : t("state_off", lang);
     return [base, offlineNote].filter(Boolean).join(" · ");
   }
   const level = s.dragged != null ? s.dragged : s.pct;
@@ -159,10 +164,10 @@ export function roomTileSubtitle(s: RoomSubtitleInput | null | undefined, { hous
   const prefix =
     house && s.useGroupCounts && !s.scene
       ? onCount > 0 && availCount > 0
-        ? `${onCount} of ${availCount} on`
-        : "On"
+        ? t("state_n_of_total_on", lang, { n: onCount, total: availCount })
+        : t("state_on", lang)
       : s.scene?.name || null;
-  const main = [prefix, level ? `${level}%` : null].filter(Boolean).join(" · ") || "On";
+  const main = [prefix, level ? `${level}%` : null].filter(Boolean).join(" · ") || t("state_on", lang);
   return [main, offlineNote].filter(Boolean).join(" · ");
 }
 

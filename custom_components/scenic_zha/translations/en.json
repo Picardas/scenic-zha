@@ -693,6 +693,34 @@
       },
       "library": {
         "name": "Scenic-ZHA Library"
+      },
+      "health": {
+        "name": "Health",
+        "state": {
+          "healthy": "Healthy",
+          "lamps_unresponsive": "Lamps unresponsive",
+          "compat_degraded": "Compatibility degraded"
+        },
+        "state_attributes": {
+          "unresponsive_count": {
+            "name": "Unresponsive lamp count"
+          },
+          "unresponsive_lamps": {
+            "name": "Unresponsive lamps"
+          },
+          "degraded_seams": {
+            "name": "Degraded compatibility seams"
+          },
+          "standard_add_lamps": {
+            "name": "Standard Add Scene lamps"
+          },
+          "direct_fallback_lamps": {
+            "name": "Direct fallback lamps"
+          },
+          "limited_table_lamps": {
+            "name": "Limited scene-table lamps"
+          }
+        }
       }
     },
     "switch": {
@@ -802,6 +830,28 @@
     "rewrite_scenes": {
       "name": "Rewrite scenes",
       "description": "Re-sends this room's scenes to the bulbs the next time each one is used. Use after resetting or re-pairing a bulb."
+    }
+  },
+  "issues": {
+    "zha_compat_transition": {
+      "title": "ZHA transition tracking changed",
+      "description": "ZHA changed how lights track transitions, so mid-fade level suppression is disabled until Scenic-ZHA is updated."
+    },
+    "zha_compat_color": {
+      "title": "ZHA light colour state changed",
+      "description": "ZHA changed how lights store their cached colour, so lights may briefly show their previous colour after a scene until Scenic-ZHA is updated."
+    },
+    "zha_compat_class": {
+      "title": "ZHA light internals changed",
+      "description": "The installed version of ZHA changed internal Light attributes or methods that Scenic-ZHA relies on. Check for a Scenic-ZHA update."
+    },
+    "lovelace_compat_degraded": {
+      "title": "Lovelace dashboard lookup degraded",
+      "description": "Scenic-ZHA could not inspect Home Assistant's Lovelace dashboard registry. Dashboard detection is degraded until Scenic-ZHA is updated."
+    },
+    "automations_compat_degraded": {
+      "title": "Automation inspection degraded",
+      "description": "Scenic-ZHA could not read Home Assistant's automation or script configurations, so routines may appear without their scenes and helpers until Scenic-ZHA is updated."
     }
   }
 }

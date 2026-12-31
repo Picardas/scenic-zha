@@ -1206,6 +1206,7 @@ class Lamp:
     :param zll: Whether the lamp endpoint uses the Zigbee Light Link profile (`0xC05E`).
     :param wide_gamut: Whether the lamp is a Signify XY colour bulb not in the older Gamut A/B
         narrow-gamut list.
+    :param scenes_cluster: Whether the lamp endpoint exposes the ZCL Scenes cluster (`0x0005`).
     """
 
     ieee: str
@@ -1218,6 +1219,7 @@ class Lamp:
     min_mireds: int | None = None
     zll: bool = False
     wide_gamut: bool = False
+    scenes_cluster: bool = True
 
     def clamp_mireds(self, mireds: int) -> int:
         """Return `mireds` clamped to this lamp's reported colour temperature bounds."""

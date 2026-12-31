@@ -69,9 +69,10 @@ custom_components/scenic_zha/
   manager.py          lifecycle/wiring facade over storage, catalog, activation; never imports .dashboard*
   config_flow.py      setup and Configure options flow
   diagnostics.py      redacted Home Assistant diagnostics (compat probes, zone/cache/library counts)
+  issues.py           HA-native non-fixable Repairs sync and compat degradation listeners
   scene.py            scene entity per offered smart/standard/saved scene, effect preset, and palette
   select.py           per-zone select entity with blueprint/state metadata attributes
-  sensor.py           diagnostic enum catalogs (sensor.scenic_zha_scenes, sensor.scenic_zha_library)
+  sensor.py           diagnostic enums (sensor.scenic_zha_scenes, sensor.scenic_zha_library, sensor.scenic_zha_health)
   switch.py           per-zone dynamic playback switch
   routine_summaries.py  compact dashboard routine summaries and shared config-parsing helpers
   routines.py         reads labelled automations/scripts and standalone plugs, switches, scene_users, format_entity_list_label
@@ -85,7 +86,7 @@ custom_components/scenic_zha/
   frontend/           scenic-zha-loader.js (ES module) and committed esbuild bundle scenic-zha.js
 frontend/
   build.mjs           esbuild bundler (frontend/src/index.ts -> custom_components/scenic_zha/frontend/scenic-zha.js, production)
-  src/                30 acyclic strict erasable TypeScript + Lit 3 modules authoring the Lights dashboard (zero build for HACS users)
+  src/                31 acyclic strict erasable TypeScript + Lit 3 modules authoring the Lights dashboard (zero build for HACS users)
 blueprints/automation/scenic_zha/
   dimmer_switch.yaml, tap_dial.yaml, detached_switch.yaml, bound_switch_sync.yaml, wake_up.yaml,
   evening_lights.yaml, coming_home.yaml, bedtime.yaml, nightlight.yaml, leaving_home.yaml, away.yaml
@@ -103,7 +104,9 @@ zero imports from `manager.py`; `activation.py` imports `manager` only under `TY
 `manager.py` never imports `.dashboard*`; `dashboard_payloads.py` -> `dashboard_ws.py` ->
 `dashboard_editor.py` -> `dashboard.py` form a strictly acyclic chain importing `manager` only under
 `TYPE_CHECKING`; `health.py` (`LampHealthTracker`) tracks runtime unresponsive lamps and ZDO/state recovery
-outside `manager.py`; `diagnostics.py` sits at the top integration layer alongside `__init__.py`.
+outside `manager.py`; `diagnostics.py` and `issues.py` sit at the top integration layer alongside
+`__init__.py` (lower modules `zha_compat.py`, `dashboard.py`, and `routines.py` expose listener callbacks
+and never import `issues.py`).
 
 ## Rooms
 
@@ -280,9 +283,20 @@ switches.
 Palette scenes lazily claim ids `0x80`–`0xFE` in group `0x0000` (global across zones; LRU-reused when full).
 `.storage/scenic_zha` stores `palettes` (custom only), `scenes` (lamp IEEE → `<decimal group>:<id>` → stored
 content), `gradients`, `zones` (non-default `ZoneStateRecord`s), `smart_scenes`, `custom_effects`,
-`builtin_overrides`, `effect_lamps`, `effect_bases`, `lamp_scenes`, and `dashboard`. On a full scene table,
-the zone's LRU palette slot is evicted and the write retried once. The cache clears on ZHA rejoin/removal
-(and per-group on leave); `rewrite_scenes` clears a zone manually.
+`builtin_overrides`, `effect_lamps`, `effect_bases`, `lamp_scenes`, and `dashboard`, plus optional
+`scene_mode` and `scene_limits` (omitted when empty). On a full scene table (or proactively on new slots
+that would exceed a known `scene_limits` cap), the zone's LRU palette slot is evicted and the write retried
+once. The cache clears on ZHA rejoin/removal (and per-group on leave); `async_rewrite_zone`
+(`rewrite_scenes`) also calls `forget_capabilities` for the zone's lamps so capability fallbacks re-probe.
+
+**Multi-vendor Zigbee resilience (`protocol.py` / `engine.py` / `models.py`):**
+- `Lamp.scenes_cluster` (`models.py`) gates ZCL Scenes usage (`zigbee.py` checks `0x0005` on the endpoint);
+  lamps without it skip scene storage/recall and use direct `light.turn_on` fallback.
+- For non-Signify lamps, `engine.py` downgrades scene writes through `CMD_ENHANCED_ADD_SCENE` ->
+  whole-second `CMD_ADD_SCENE` (`"standard"` mode in `protocol.py`) -> `"direct"` fallback (`scene_mode`),
+  while unsupported Signify gradient writes fall back once via `SceneContent.from_xy_level`.
+- Redacted capability counts (`standard_add_lamps`, `direct_fallback_lamps`, `limited_table_lamps`) are
+  exposed in `diagnostics.py` and `sensor.scenic_zha_health`.
 
 ## Design choices
 
@@ -297,17 +311,18 @@ the zone's LRU palette slot is evicted and the write retried once. The cache cle
 
 ## Lights dashboard
 
-The Lights dashboard is authored as 30 strict erasable TypeScript + Lit 3 modules under `frontend/src/`
+The Lights dashboard is authored as 31 strict erasable TypeScript + Lit 3 modules under `frontend/src/`
 (`tsconfig.json`: `strict`, `erasableSyntaxOnly`, `verbatimModuleSyntax`, `allowImportingTsExtensions`; Lit
 elements use `static override properties` with `declare` fields initialized in constructors, no decorators)
 and bundled with `conditions: ["production"]` into the committed classic IIFE
 `custom_components/scenic_zha/frontend/scenic-zha.js` via `npm run build:frontend` (dev/CI only; HACS installs
 require zero build). `dashboard.py` registers `scenic-zha-loader.js` and `scenic-zha.js` with a content-hash
 `?v=` query string on entry setup and removes them on unload.
-13 pure zero-`lit` core/math modules (`constants.ts`, `colors.ts`, `state.ts`, `images.ts`, `offline.ts`,
-`library.ts`, `store.ts`, `ha-integration.ts`, `ui.ts`, `light-bar-math.ts`, `light-picker-math.ts`,
-`routines-logic.ts`, `add-scene-logic.ts`) stay separated from Lit components (`types.ts`, `styles.ts`,
-`base-card.ts`, `light-tile.ts`, `room-tile.ts`, `light-picker-panels.ts`, etc.).
+14 pure zero-`lit` core/math modules (`constants.ts`, `colors.ts`, `state.ts`, `images.ts`, `offline.ts`,
+`library.ts`, `store.ts`, `ha-integration.ts`, `ui.ts`, `i18n.ts` for `en`/`nl` localization,
+`light-bar-math.ts`, `light-picker-math.ts`, `routines-logic.ts`, `add-scene-logic.ts`) stay separated from
+Lit components (`types.ts`, `styles.ts`, `base-card.ts`, `light-tile.ts`, `room-tile.ts`,
+`light-picker-panels.ts`, etc.).
 `ScenicZhaStrategy` (`ll-strategy-dashboard-scenic-zha`, `custom:scenic-zha`) sets
 `static registryDependencies: string[] = []` and renders one `custom:scenic-zha-app` panel backed by
 `scenic_zha/config`.
@@ -416,7 +431,9 @@ checks (`_is_within_root`), and atomic writes (`_write_bytes_atomic`) for tiles 
 
 Routine blueprints emit `scenic_zha_routine` bus events (`routine`, `phase`, `reason`, `source`, `zones`).
 `ScenicZhaCatalogSensor` (`sensor.scenic_zha_scenes`) lists
-scenes offered across rooms (falling back to `DEFAULT_ZONE_SCENES`). Routine and remote blueprints pick from
+scenes offered across rooms (falling back to `DEFAULT_ZONE_SCENES`), and `ScenicZhaHealthSensor`
+(`sensor.scenic_zha_health`, `sensor.py`) exposes a diagnostic enum (`healthy` / `lamps_unresponsive` /
+`compat_degraded`) along with redacted cache capability stats. Routine and remote blueprints pick from
 `sensor.scenic_zha_scenes` and call `scenic_zha.activate_scene` on room `select` entities (reading the
 select's `scene_key` only for active-state checks). `routines.py` reads these automations (never modifying them), exports `format_entity_list_label`, computes
 helpers internally (`_routine_helpers_from_config`; `routine_helpers` removed), and implements `scene_users`
@@ -438,5 +455,5 @@ npm run test:e2e                 # Playwright Chromium E2E suite (optional PLAYW
 ```
 
 Open [`tests/harness/index.html`](tests/harness/index.html) over HTTP from the repo root
-(`?dark`, `?phone`, `?readonly`, `?empty`, `?editor`, `?shot=overview|room|light`) to test the UI
+(`?dark`, `?phone`, `?readonly`, `?empty`, `?editor`, `?lang=nl`, `?shot=overview|room|light`) to test the UI
 without Home Assistant.

@@ -269,6 +269,8 @@
     if (shotMode) document.body.classList.add("shot");
     const isReadonly = params.has("readonly");
     const isEmpty = params.has("empty");
+    const langParam = (params.get("lang") || "").trim();
+    if (langParam) document.documentElement.lang = langParam;
 
     const light = (id, name, state, attributes = {}) =>
       ({ entity_id: id, state, attributes: { friendly_name: name, ...attributes } });
@@ -1948,6 +1950,10 @@
         return Promise.resolve();
       },
     };
+    if (langParam) {
+      window.hass.language = langParam;
+      window.hass.locale = { ...(window.hass.locale || {}), language: langParam, time_format: "24" };
+    }
 
     function card(config) {
       const el = document.createElement(config.type.replace(/^custom:/, ""));

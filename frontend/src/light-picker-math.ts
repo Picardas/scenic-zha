@@ -1,5 +1,6 @@
 import { CT_HARD_MAX_KELVIN, CT_HARD_MIN_KELVIN, CT_MAX_KELVIN, CT_MIN_KELVIN } from "./colors.ts";
 import { EFFECT_ICONS } from "./constants.ts";
+import { t, type LangSource, type TranslationKey } from "./i18n.ts";
 import type { EffectBaseKey, HassEntity, HsTuple, LampEntry, ZoneEntry } from "./types.ts";
 
 export const CT_ONLY_EFFECTS: readonly EffectBaseKey[] = ["candle", "sparkle", "glisten"];
@@ -64,6 +65,65 @@ export const COLOR_QUICK_SWATCHES: readonly ColorQuickSwatch[] = [
   { name: "Violet", hs: [272, 82] },
   { name: "Magenta", hs: [318, 84] },
 ];
+
+const EFFECT_NAME_KEYS: Record<EffectBaseKey, TranslationKey> = {
+  candle: "effect_candle",
+  fire: "effect_fire",
+  glisten: "effect_glisten",
+  sparkle: "effect_sparkle",
+  underwater: "effect_underwater",
+  cosmos: "effect_cosmos",
+  sunbeam: "effect_sunbeam",
+  enchant: "effect_enchant",
+  prism: "effect_prism",
+  opal: "effect_opal",
+};
+
+const KELVIN_CHIP_KEYS: Record<number, TranslationKey> = {
+  1000: "kelvin_1000",
+  1500: "kelvin_1500",
+  2000: "kelvin_2000",
+  2700: "kelvin_2700",
+  3500: "kelvin_3500",
+  4500: "kelvin_4500",
+  6500: "kelvin_6500",
+  12000: "kelvin_12000",
+  20000: "kelvin_20000",
+};
+
+const SWATCH_NAME_KEYS: Record<string, TranslationKey> = {
+  Red: "swatch_red",
+  Coral: "swatch_coral",
+  Amber: "swatch_amber",
+  Mint: "swatch_mint",
+  Cyan: "swatch_cyan",
+  Azure: "swatch_azure",
+  Violet: "swatch_violet",
+  Magenta: "swatch_magenta",
+};
+
+export function effectName(base: EffectBaseKey | string, lang: LangSource = "en"): string {
+  const key = Object.prototype.hasOwnProperty.call(EFFECT_NAME_KEYS, base)
+    ? EFFECT_NAME_KEYS[base as EffectBaseKey]
+    : undefined;
+  return key ? t(key, lang) : EFFECT_META[base as EffectBaseKey]?.name || base;
+}
+
+export function kelvinChipLabel(kelvin: number, lang: LangSource = "en"): string {
+  const key = Object.prototype.hasOwnProperty.call(KELVIN_CHIP_KEYS, kelvin)
+    ? KELVIN_CHIP_KEYS[kelvin]
+    : undefined;
+  if (key) return t(key, lang);
+  return KELVIN_QUICK_PRESETS.find(([k]) => k === kelvin)?.[1] ?? `${kelvin} K`;
+}
+
+export function colorSwatchName(swatch: ColorQuickSwatch | string, lang: LangSource = "en"): string {
+  const raw = typeof swatch === "string" ? swatch : swatch.name;
+  const key = Object.prototype.hasOwnProperty.call(SWATCH_NAME_KEYS, raw)
+    ? SWATCH_NAME_KEYS[raw]
+    : undefined;
+  return key ? t(key, lang) : raw;
+}
 
 export interface LampCapabilities {
   dimmable: boolean;
@@ -223,12 +283,13 @@ export function initialPickerTab(
 export function kelvinQuickChips(
   ctMin: number = CT_MIN_KELVIN,
   ctMax: number = CT_MAX_KELVIN,
+  lang: LangSource = "en",
 ): KelvinQuickChip[] {
   const lo = Number(ctMin) || CT_MIN_KELVIN;
   const hi = Number(ctMax) || CT_MAX_KELVIN;
-  return KELVIN_QUICK_PRESETS.filter(([kelvin]) => kelvin >= lo && kelvin <= hi).map(([kelvin, label]) => ({
+  return KELVIN_QUICK_PRESETS.filter(([kelvin]) => kelvin >= lo && kelvin <= hi).map(([kelvin]) => ({
     kelvin,
-    label,
+    label: kelvinChipLabel(kelvin, lang),
   }));
 }
 
