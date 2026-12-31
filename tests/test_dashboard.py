@@ -28,7 +28,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed, async_mock_service
 from zigpy.types.named import EUI64
 
-from custom_components.scenic_zha import dashboard, dashboard_store
+from custom_components.scenic_zha import dashboard, dashboard_editor, dashboard_store
 from custom_components.scenic_zha.builtin import HUE_EFFECTS, STANDARD_SCENES
 from custom_components.scenic_zha.const import (
     CONF_RECOLOUR_LIGHT_CARDS,
@@ -1619,10 +1619,12 @@ async def test_concurrent_preview_failure_does_not_end_newer_preview(
         manager._previews.snapshots[ZONE_ID] = Mock(owner=conn)
 
     t1 = hass.async_create_task(
-        dashboard._async_run_preview(conn, {"id": 1, "zone_id": ZONE_ID}, manager, _fail_first())
+        dashboard_editor._async_run_preview(
+            conn, {"id": 1, "zone_id": ZONE_ID}, manager, _fail_first()
+        )
     )
     await asyncio.sleep(0)
-    await dashboard._async_run_preview(
+    await dashboard_editor._async_run_preview(
         conn, {"id": 2, "zone_id": ZONE_ID}, manager, _succeed_second()
     )
     release_first.set()

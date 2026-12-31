@@ -52,11 +52,9 @@ from custom_components.scenic_zha.dashboard import (
     ERR_NAME_TAKEN,
     ERR_TOO_MANY,
     ERR_UNKNOWN_SCENE,
-    _validate_speed,
-    _validate_xy,
-    _xy_to_rgb,
-    _zone_ct_bounds,
 )
+from custom_components.scenic_zha.dashboard_payloads import xy_to_rgb, zone_ct_bounds
+from custom_components.scenic_zha.dashboard_ws import validate_speed, validate_xy
 from custom_components.scenic_zha.engine import CAPTURED_SCENE_IDS, TransportError
 from custom_components.scenic_zha.library import zone_stored_scene_ids
 from custom_components.scenic_zha.manager import STORE_KEY_BUILTIN_OVERRIDES
@@ -224,7 +222,7 @@ async def test_save_palette_edit_preserves_exact_xy_and_color_temp(
     manager.async_save_custom_palette(ZONE_ID, custom, add_to_zone=True)
     await hass.async_block_till_done()
 
-    unchanged_rgb = _xy_to_rgb(exact_xy)
+    unchanged_rgb = xy_to_rgb(exact_xy)
     assert await _ok(
         ws_clients["admin"],
         "save_palette",
@@ -457,9 +455,9 @@ async def test_editor_validation_errors(
     )
     for bad_num in (math.nan, math.inf):
         with pytest.raises(vol.Invalid):
-            _validate_speed(bad_num)
+            validate_speed(bad_num)
     with pytest.raises(vol.Invalid):
-        _validate_xy([math.nan, 0.5])
+        validate_xy([math.nan, 0.5])
 
 
 @pytest.mark.parametrize("kind", ["palette", "effect", "captured"])
@@ -469,7 +467,7 @@ async def test_editor_capacity_limits(
     """Editor commands enforce palette, effect, and captured scene capacity limits."""
     admin = ws_clients["admin"]
     if kind == "palette":
-        with patch("custom_components.scenic_zha.dashboard.MAX_CUSTOM_PALETTES", 2):
+        with patch("custom_components.scenic_zha.dashboard_editor.MAX_CUSTOM_PALETTES", 2):
             assert (
                 await _code(
                     admin, "save_palette", zone_id=ZONE_ID, name="Too Many", colors=COLORS_TWO
@@ -494,7 +492,7 @@ async def test_editor_capacity_limits(
             speed=0.5,
             xy=[0.2, 0.65],
         )
-        with patch("custom_components.scenic_zha.dashboard.MAX_CUSTOM_EFFECTS", 1):
+        with patch("custom_components.scenic_zha.dashboard_editor.MAX_CUSTOM_EFFECTS", 1):
             assert (
                 await _code(
                     admin,
@@ -1289,7 +1287,7 @@ async def test_save_zone_scene_rounding_safe_pre_add_and_propagation(
             "Relax",
             "standard_settings",
             {
-                "colors": [{"rgb": _xy_to_rgb((0.4, 0.4)), "brightness": round(relax.brightness)}],
+                "colors": [{"rgb": xy_to_rgb((0.4, 0.4)), "brightness": round(relax.brightness)}],
                 "color_temperature": {
                     "kelvin": color_temperature_mired_to_kelvin(relax.mireds),
                     "brightness": round(relax.brightness),
@@ -1313,7 +1311,7 @@ async def test_save_zone_scene_rounding_safe_pre_add_and_propagation(
             {
                 "colors": [
                     {
-                        "rgb": _xy_to_rgb(nightlight.xy),
+                        "rgb": xy_to_rgb(nightlight.xy),
                         "xy": list(nightlight.xy),
                         "brightness": round(nightlight.brightness),
                     }
@@ -1343,7 +1341,7 @@ async def test_save_zone_scene_rounding_safe_pre_add_and_propagation(
         name="Sunset Cozy",
         speed=0.8,
         colors=[
-            {"rgb": _xy_to_rgb(c.xy), "xy": [c.x, c.y], "brightness": round(c.brightness)}
+            {"rgb": xy_to_rgb(c.xy), "xy": [c.x, c.y], "brightness": round(c.brightness)}
             for c in savanna.colors
         ],
         color_temperature=(
@@ -1400,7 +1398,7 @@ async def test_save_zone_scene_standard_modes_cache_forget_and_names(
         scene_key="nightlight",
         colors=[
             {
-                "rgb": _xy_to_rgb(nightlight.xy),
+                "rgb": xy_to_rgb(nightlight.xy),
                 "xy": list(nightlight.xy),
                 "brightness": 20,
             }
@@ -1894,18 +1892,18 @@ async def test_palette_color_temperature_and_wide_kelvin_bounds(
         )
         assert saved["palette_id"].startswith("custom:")
 
-    assert _zone_ct_bounds([lamp(1, LampKind.COLOR_TEMP, min_mireds=50, max_mireds=1000)]) == (
+    assert zone_ct_bounds([lamp(1, LampKind.COLOR_TEMP, min_mireds=50, max_mireds=1000)]) == (
         1000,
         20000,
     )
-    assert _zone_ct_bounds([lamp(2, LampKind.COLOR_TEMP, min_mireds=153, max_mireds=500)]) == (
+    assert zone_ct_bounds([lamp(2, LampKind.COLOR_TEMP, min_mireds=153, max_mireds=500)]) == (
         2000,
         6500,
     )
-    assert _zone_ct_bounds([lamp(3, LampKind.PLAIN, max_mireds=None)]) == (None, None)
+    assert zone_ct_bounds([lamp(3, LampKind.PLAIN, max_mireds=None)]) == (None, None)
 
     ct_only_lamp = lamp(1, LampKind.COLOR_TEMP, hue_effects=True, min_mireds=50, max_mireds=1000)
-    with patch(f"{INTEGRATION}.dashboard._safe_zone_lamps", return_value=[ct_only_lamp]):
+    with patch(f"{INTEGRATION}.dashboard_payloads.safe_zone_lamps", return_value=[ct_only_lamp]):
         filtered = await _ok(admin, "library", zone_id=ZONE_ID)
     assert [cat["key"] for cat in filtered["effect_categories"]] == ["flames", "sparkly"]
     assert {eff for cat in filtered["effect_categories"] for eff in cat["effects"]} == set(

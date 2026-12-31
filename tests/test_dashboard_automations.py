@@ -448,7 +448,7 @@ async def test_room_automations_matching_and_umbrella_propagation(
         remote = Switch("automation.switch_labelled", "Switch", "hue_dimmer", (living_id,), ())
         with (
             patch(
-                "custom_components.scenic_zha.dashboard.collect_switches",
+                "custom_components.scenic_zha.dashboard_payloads.collect_switches",
                 return_value=[remote],
             ),
             subscribed(hass) as sub,

@@ -450,8 +450,8 @@ async def test_subscribe_cache_separates_admin_and_cleans_up(
     )
     reader = ws_clients["reader"]
 
-    real_build = dashboard._subscribe_payload
-    with patch.object(dashboard, "_subscribe_payload", wraps=real_build) as spy:
+    real_build = dashboard.subscribe_payload
+    with patch.object(dashboard, "subscribe_payload", wraps=real_build) as spy:
         sub_a = await _send(admin_a, type=f"{DOMAIN}/subscribe")
         assert sub_a["success"]
         event_a = await admin_a.receive_json()
