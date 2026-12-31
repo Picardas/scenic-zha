@@ -65,6 +65,7 @@ custom_components/scenic_zha/
   scene_editor.py     SceneEditor: custom CRUD, built-in overrides, zone scene offerings/resets
   manager.py          runtime orchestration, storage, zone records, lifecycle; never imports .dashboard*
   config_flow.py      setup and Configure options flow
+  diagnostics.py      redacted Home Assistant diagnostics (compat probes, zone/cache/library counts)
   scene.py            scene entity per offered smart/standard/saved scene, effect preset, and palette
   select.py           per-zone select entity with blueprint/state metadata attributes
   sensor.py           diagnostic enum catalogs (sensor.scenic_zha_scenes, sensor.scenic_zha_library)
@@ -98,7 +99,7 @@ only `.models`; `zha_compat.py` isolates private ZHA `Light` accesses with zero 
 `manager.py` never imports `.dashboard*`; `dashboard_payloads.py` -> `dashboard_ws.py` ->
 `dashboard_editor.py` -> `dashboard.py` form a strictly acyclic chain importing `manager` only under
 `TYPE_CHECKING`; `health.py` (`LampHealthTracker`) tracks runtime unresponsive lamps and ZDO/state recovery
-outside `manager.py`.
+outside `manager.py`; `diagnostics.py` sits at the top integration layer alongside `__init__.py`.
 
 ## Rooms
 

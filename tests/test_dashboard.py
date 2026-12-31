@@ -1587,3 +1587,44 @@ def test_service_activate_rejects_non_finite_floats_and_bools() -> None:
         "brightness_scale": 0.5,
         "transition": 1.5,
     }
+
+
+async def test_async_dashboard_path_handles_malformed_lovelace_data(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Malformed LOVELACE_DATA returns None, logs once per reason, and sets degraded flag."""
+    dashboard.reset_lovelace_compat()
+    try:
+        # Missing `dashboards` mapping.
+        with (
+            caplog.at_level("WARNING"),
+            patch.dict(hass.data, {LOVELACE_DATA: Mock(dashboards="not-a-mapping")}),
+        ):
+            assert await dashboard.async_dashboard_path(hass) is None
+            assert await dashboard.async_dashboard_path(hass) is None
+        assert dashboard.lovelace_compat_degraded() is True
+        assert sum(1 for r in caplog.records if "missing dashboards mapping" in r.message) == 1
+
+        # Non-callable `async_load` and non-mapping config / strategy are skipped cleanly.
+        dashboard.reset_lovelace_compat()
+        caplog.clear()
+        no_loader = Mock(async_load="not-callable")
+        bad_config = Mock(async_load=AsyncMock(return_value="bad-config"))
+        bad_strategy = Mock(async_load=AsyncMock(return_value={"strategy": "bad-strategy"}))
+        good_dash = Mock(
+            async_load=AsyncMock(return_value={"strategy": {"type": "custom:scenic-zha"}})
+        )
+        lovelace = Mock(
+            dashboards={
+                "broken": no_loader,
+                "bad_cfg": bad_config,
+                "bad_strat": bad_strategy,
+                "lights": good_dash,
+            }
+        )
+        with caplog.at_level("WARNING"), patch.dict(hass.data, {LOVELACE_DATA: lovelace}):
+            assert await dashboard.async_dashboard_path(hass) == "/lights"
+        assert dashboard.lovelace_compat_degraded() is True
+        assert sum(1 for r in caplog.records if "missing async_load" in r.message) == 1
+    finally:
+        dashboard.reset_lovelace_compat()

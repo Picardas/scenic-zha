@@ -326,6 +326,14 @@ class SceneCache:
         """Return the state to persist."""
         return {"slots": self._slots, "scenes": self._scenes, "gradient": self._gradient}
 
+    def stats(self) -> dict[str, int]:
+        """Return redacted cache counts without exposing IEEE addresses or scene keys."""
+        return {
+            "lamps": len(self._scenes),
+            "stored_scenes": sum(len(entries) for entries in self._scenes.values()),
+            "gradient_lamps": len(self._gradient),
+        }
+
     def slot(self, zone_id: str, palette_id: str) -> int | None:
         """Return the scene id of a palette in a zone, if it has one."""
         if slot := self._slots.get(zone_id, {}).get(palette_id):
