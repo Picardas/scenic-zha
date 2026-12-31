@@ -819,3 +819,136 @@ async def test_fade_poll_serializes_concurrent_rooms_and_cancels_on_shutdown(
     assert poller._sessions == {}
     assert in_flight == 0
     assert hass.bus.async_listeners().get(EVENT_CALL_SERVICE, 0) == 0
+
+
+def _report_effect(
+    hass: HomeAssistant,
+    n: int,
+    *,
+    effect: str | None,
+    mireds: int | None = None,
+    xy: tuple[float, float] | None = None,
+    brightness: int = 128,
+) -> None:
+    """Report lamp n on with an optional native `effect` attribute."""
+    attributes: dict[str, Any] = {ATTR_BRIGHTNESS: brightness}
+    if mireds is not None:
+        attributes[ATTR_COLOR_MODE] = ColorMode.COLOR_TEMP
+        attributes[ATTR_COLOR_TEMP_KELVIN] = color_temperature_mired_to_kelvin(mireds)
+    if xy is not None:
+        attributes[ATTR_COLOR_MODE] = ColorMode.XY
+        attributes[ATTR_XY_COLOR] = xy
+    if effect is not None:
+        attributes["effect"] = effect
+    hass.states.async_set(_entity(n), STATE_ON, attributes)
+
+
+async def test_native_effect_reports_on_static_and_palette_scenes(
+    hass: HomeAssistant,
+    tracker: ZoneStateTracker,
+    cleared: list[tuple[str, Context | None]],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Static and dynamic palette scenes clear on external effect start, not stale stop."""
+    # Static scene: stale "candle" -> None / "off" does not clear; external None -> "candle" does.
+    static_lamp = lamp(1, LampKind.COLOR_TEMP)
+    _report_effect(hass, 1, effect="candle", mireds=350)
+    tracker.record_activation(
+        ZONE_ID,
+        [static_lamp],
+        ActivationOutcome(static_contents={static_lamp.ieee: StaticSceneContent(128, 350)}),
+        transition=0.4,
+        context=Context(),
+    )
+    await _advance(hass, freezer, 5)
+    _report_effect(hass, 1, effect=None, mireds=350)
+    assert cleared == []
+    _report_effect(hass, 1, effect="candle", mireds=350)
+    assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
+
+    # Dynamic palette: stale "fire" -> "off" keeps scene; external "off" -> "candle" clears.
+    cleared.clear()
+    dyn_lamp = lamp(1, LampKind.DYNAMIC)
+    _report_effect(hass, 1, effect="fire", xy=RED)
+    tracker.record_activation(
+        ZONE_ID,
+        [dyn_lamp],
+        ActivationOutcome(animating=frozenset({dyn_lamp.entity_id})),
+        transition=0.4,
+        context=Context(),
+    )
+    await _advance(hass, freezer, 5)
+    _report_effect(hass, 1, effect="off", xy=RED)
+    assert cleared == []
+    _report_effect(hass, 1, effect="candle", xy=RED)
+    assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
+
+
+async def test_native_effect_reports_on_hue_effect_and_lamp_own_scenes(
+    hass: HomeAssistant,
+    cleared: list[tuple[str, Context | None]],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Hue effect scenes accept initial None->effect report and clear on switch or stop."""
+    lamp_cleared: list[str] = []
+    zones = {ZONE_ID: ZoneConfig(group_id=GROUP, entity_id="light.zone_group")}
+    tracker = ZoneStateTracker(
+        hass,
+        zones,
+        lambda zone_id, context: cleared.append((zone_id, context)),
+        lambda ieee, _context: lamp_cleared.append(ieee),
+    )
+    dyn_lamp = lamp(1, LampKind.DYNAMIC)
+    try:
+        # Zone Hue effect scene: grace ignores everything; post-grace None -> candle stays active.
+        _report_effect(hass, 1, effect=None, xy=RED)
+        tracker.record_activation(
+            ZONE_ID,
+            [dyn_lamp],
+            ActivationOutcome(animating=frozenset({dyn_lamp.entity_id})),
+            transition=0.4,
+            context=Context(),
+            allow_animating_color_temp=True,
+        )
+        _report_effect(hass, 1, effect="candle", xy=RED)
+        _report_effect(hass, 1, effect="fire", xy=RED)
+        _report_effect(hass, 1, effect=None, xy=RED)
+        assert cleared == []
+
+        await _advance(hass, freezer, 5)
+        _report_effect(hass, 1, effect="candle", xy=RED)
+        assert cleared == []
+        _report_effect(hass, 1, effect="fire", xy=RED)
+        assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
+
+        # Stopping effect ("fire" -> "off") also clears a zone effect scene.
+        cleared.clear()
+        tracker.record_activation(
+            ZONE_ID,
+            [dyn_lamp],
+            ActivationOutcome(animating=frozenset({dyn_lamp.entity_id})),
+            transition=0.4,
+            context=Context(),
+            allow_animating_color_temp=True,
+        )
+        await _advance(hass, freezer, 5)
+        _report_effect(hass, 1, effect="off", xy=RED)
+        assert [zone_id for zone_id, _ in cleared] == [ZONE_ID]
+
+        # Individual lamp Own Scene follows identical rules.
+        _report_effect(hass, 1, effect=None, xy=RED)
+        tracker.record_lamp_activation(
+            ZONE_ID,
+            [dyn_lamp],
+            ActivationOutcome(animating=frozenset({dyn_lamp.entity_id})),
+            transition=0.4,
+            context=Context(),
+            allow_animating_color_temp=True,
+        )
+        await _advance(hass, freezer, 5)
+        _report_effect(hass, 1, effect="candle", xy=RED)
+        assert lamp_cleared == []
+        _report_effect(hass, 1, effect=None, xy=RED)
+        assert lamp_cleared == [dyn_lamp.ieee]
+    finally:
+        tracker.async_stop()
