@@ -1,0 +1,12 @@
+{
+  "name": "scenic-zha-frontend",
+  "private": true,
+  "scripts": {
+    "build:frontend": "node frontend/build.mjs",
+    "check:frontend": "node frontend/build.mjs --check",
+    "test:frontend": "node tests/js/check_syntax.js && node tests/js/test_frontend.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

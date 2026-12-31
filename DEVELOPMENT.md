@@ -77,7 +77,10 @@ custom_components/scenic_zha/
   dashboard_ws.py     shared WS error codes, probatio schemas, auth/target helpers, manager decorators
   dashboard_editor.py 12 WS commands for scene editing, custom CRUD, and live preview
   dashboard.py        static frontend registration, subscriptions, 15 core/layout/lamp WS commands (27 total)
-  frontend/           scenic-zha-loader.js (ES module) and scenic-zha.js (classic IIFE dashboard)
+  frontend/           scenic-zha-loader.js (ES module) and committed esbuild bundle scenic-zha.js
+frontend/
+  build.mjs           esbuild bundler (frontend/src/index.js -> custom_components/scenic_zha/frontend/scenic-zha.js)
+  src/                20 acyclic ES modules authoring the Lights dashboard (zero build for HACS users)
 blueprints/automation/scenic_zha/
   dimmer_switch.yaml, tap_dial.yaml, detached_switch.yaml, bound_switch_sync.yaml, wake_up.yaml,
   evening_lights.yaml, coming_home.yaml, bedtime.yaml, nightlight.yaml, leaving_home.yaml, away.yaml
@@ -287,8 +290,10 @@ the zone's LRU palette slot is evicted and the write retried once. The cache cle
 
 ## Lights dashboard
 
-`dashboard.py` registers two zero-build JS modules (`scenic-zha-loader.js` ES module and `scenic-zha.js`
-classic IIFE) with a content-hash `?v=` query string on entry setup and removes them on unload.
+The Lights dashboard is authored as ES modules under `frontend/src/` and bundled into the committed classic IIFE
+`custom_components/scenic_zha/frontend/scenic-zha.js` via `npm run build:frontend` (dev/CI only; HACS installs
+require zero build). `dashboard.py` registers `scenic-zha-loader.js` and `scenic-zha.js` with a content-hash
+`?v=` query string on entry setup and removes them on unload.
 `ScenicZhaStrategy` (`custom:scenic-zha`) sets `static registryDependencies = []` and renders one
 `custom:scenic-zha-app` panel backed by `scenic_zha/config`.
 
@@ -398,6 +403,9 @@ uv venv && uv pip install -r requirements_test.txt
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 .venv/bin/mypy                 # checks custom_components/scenic_zha and tools/
 .venv/bin/pytest -n auto -q    # omit -n auto for single-file/targeted runs
+npm ci
+npm run build:frontend           # rebuild scenic-zha.js after editing frontend/src/
+npm run check:frontend           # verify committed bundle matches frontend/src/
 node tests/js/check_syntax.js
 node tests/js/test_frontend.js
 ```

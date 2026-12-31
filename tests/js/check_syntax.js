@@ -9,11 +9,25 @@ const path = require("path");
 const vm = require("vm");
 
 const ROOT = path.resolve(__dirname, "../..");
+const FRONTEND_SRC_DIR = "frontend/src";
+const FRONTEND_SRC_FILES = fs
+  .readdirSync(path.join(ROOT, FRONTEND_SRC_DIR))
+  .filter((name) => name.endsWith(".js"))
+  .sort()
+  .map((name) => `${FRONTEND_SRC_DIR}/${name}`);
 const FRONTEND_FILES = [
   "custom_components/scenic_zha/frontend/scenic-zha.js",
   "custom_components/scenic_zha/frontend/scenic-zha-loader.js",
 ];
-const CHECK_FILES = [...FRONTEND_FILES, "tests/js/test_frontend.js", "tests/js/check_syntax.js"];
+const BUILD_FILES = ["frontend/build.mjs"];
+const CHECK_FILES = [
+  ...FRONTEND_SRC_FILES,
+  ...BUILD_FILES,
+  ...FRONTEND_FILES,
+  "tests/js/test_frontend.js",
+  "tests/js/check_syntax.js",
+];
+const HYGIENE_FILES = [...FRONTEND_SRC_FILES, ...BUILD_FILES, ...FRONTEND_FILES];
 const DEBUGGER_RE = /^\s*debugger\s*;?\s*$/m;
 
 function checkSourceHygiene(label, source) {
@@ -27,7 +41,7 @@ for (const rel of CHECK_FILES) {
   execFileSync(process.execPath, ["--check", full], { stdio: "inherit" });
 }
 
-for (const rel of FRONTEND_FILES) {
+for (const rel of HYGIENE_FILES) {
   const source = fs.readFileSync(path.join(ROOT, rel), "utf8");
   checkSourceHygiene(rel, source);
   if (rel.endsWith("scenic-zha.js") && !source.slice(0, 2000).includes('"use strict";')) {
