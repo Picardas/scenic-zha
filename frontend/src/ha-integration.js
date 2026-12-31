@@ -1,4 +1,4 @@
-import { hex, hsvToRgb, rgbToHsv, shownColour } from "./colors.js";
+import { hex, hsvToRgb, rgbToHsv, shownColour, stateRgb } from "./colors.js";
 import { DOMAIN, SHARED_RETRY_S, SHARED_TRIES, STRATEGY } from "./constants.js";
 import { listenOnlineWake, loadSetup } from "./store.js";
 
@@ -90,9 +90,11 @@ function createLightRecolour({ colour, log = console, maxErrors = 3, maxMissStre
     try {
       if (target.skip(el)) return;
       const node = target.find(el);
-      const rgb = target.stateObj(el)?.attributes?.rgb_color;
+      const stateObj = target.stateObj(el);
+      const rgb = stateObj?.attributes?.rgb_color;
       if (!node || !validRgb(rgb)) return; // off, a dimmer-only lamp, or a shape we don't know
       const known = haRule(rgb.slice(0, 3));
+      const sourceRgb = stateRgb(stateObj) || rgb;
       for (const prop of target.props) {
         const current = node.style.getPropertyValue(prop).trim();
         const mine = ours.get(node)?.[prop];
@@ -106,7 +108,7 @@ function createLightRecolour({ colour, log = console, maxErrors = 3, maxMissStre
         }
         info.matched += 1;
         missStreak = 0;
-        const hex = newHex(rgb);
+        const hex = newHex(sourceRgb);
         original.set(node, { ...original.get(node), [prop]: current });
         ours.set(node, { ...ours.get(node), [prop]: hex });
         if (!tracked.has(node)) {

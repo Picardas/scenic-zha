@@ -249,13 +249,51 @@ test("rgbToHsv and hsvToRgb round trip", () => {
   equal(T.rgbToHsv([255, 255, 0]), [60, 1, 255], "yellow");
 });
 
-test("shownColour preserves red/yellow and spreads oranges smoothly", () => {
+test("shownColour preserves hues monotonically, tints whites, and boosts pales", () => {
   check(shownHue(0) < 1, `red shows at hue ${shownHue(0)}`);
-  check(Math.abs(shownHue(60) - 60) < 1, `yellow shows at hue ${shownHue(60)}`);
   check(Math.abs(shownHue(30) - 30) < 1, `orange shows at hue ${shownHue(30)}`);
+  check(Math.abs(shownHue(60) - 60) < 1, `yellow shows at hue ${shownHue(60)}`);
   for (let h = 1; h <= 70; h++) check(shownHue(h) >= shownHue(h - 1), `hue ${h} shows below hue ${h - 1}`);
-  check(Math.abs(shownHue(61) - shownHue(60)) < 3, "a jump between hues 60 and 61");
-  check(shownHue(40) - shownHue(20) > 30, "oranges 20 and 40 aren't spread apart");
+  check(Math.abs(shownHue(20) - 20) < 1 && Math.abs(shownHue(40) - 40) < 1, "oranges aren't distorted by tanh");
+  const cool = T.shownColour([240, 245, 255]);
+  const warm = T.shownColour([255, 246, 230]);
+  check(cool[2] > cool[0], `cool white tinted blue: ${cool}`);
+  check(warm[0] > warm[2], `warm white tinted creamy: ${warm}`);
+  const [, paleS] = T.rgbToHsv(T.shownColour([255, 210, 210]));
+  check(paleS >= 0.4, `pale colour saturation boosted: ${paleS}`);
+});
+
+test("xyToRgb and kelvinToRgb share sRGB D65 and fix Wake Up XY vs CT ordering", () => {
+  equal(T.xyToRgb([0.5610, 0.4042]), [255, 119, 0], "nightlight XY");
+  equal(T.kelvinToRgb(1698), [255, 119, 0], "1698 K matches nightlight XY");
+  equal(T.kelvinToRgb(2000), [255, 139, 22], "2000 K sRGB");
+  equal(T.kelvinToRgb(1000), [255, 23, 0], "1000 K deep ember");
+
+  const bedroomXy = {
+    state: "on",
+    attributes: { color_mode: "xy", xy_color: [0.5610, 0.4042], rgb_color: [255, 161, 40] },
+  };
+  const bedsideCt2000 = {
+    state: "on",
+    attributes: { color_mode: "color_temp", color_temp_kelvin: 2000, rgb_color: [255, 137, 14] },
+  };
+  const bedsideCt1698 = {
+    state: "on",
+    attributes: { color_mode: "color_temp", color_temp_kelvin: 1698, rgb_color: [255, 121, 0] },
+  };
+
+  const xyBar = T.barColourState(null, bedroomXy, []).rgb;
+  const ct2000Bar = T.barColourState(null, bedsideCt2000, []).rgb;
+  const ct1698Bar = T.barColourState(null, bedsideCt1698, []).rgb;
+  equal(xyBar, [242, 113, 0], "Bedroom XY ~1698 K badge");
+  equal(ct2000Bar, [243, 131, 18], "Bedside CT 2000 K badge");
+  equal(ct1698Bar, xyBar, "CT 1698 K matches XY ~1698 K identically");
+  check(T.rgbToHsv(xyBar)[0] < T.rgbToHsv(ct2000Bar)[0], "warmer ~1698 K renders lower hue than 2000 K");
+
+  const picker = new T.LightPickerSheet({}, {}, { entity_id: "light.bedroom" });
+  equal(picker._liveRgb(bedroomXy, true), xyBar, "picker liveRgb XY");
+  equal(picker._liveRgb(bedsideCt2000, true), ct2000Bar, "picker liveRgb CT 2000 K");
+  equal(picker._liveRgb(bedsideCt1698, true), xyBar, "picker liveRgb CT 1698 K matches XY");
 });
 
 // ---- Routine controls --------------------------------------------------------
@@ -400,6 +438,22 @@ test("recolours Home Assistant's colour, and puts it back when turned off", () =
   r.disable();
   equal(node["--tile-color"], HA_RED, "restored");
   check(Tile.prototype.updated === own, "updated() still wrapped");
+});
+
+test("recolours XY tile validating HA rgb_color rule and writing unified sRGB", () => {
+  const { Tile } = freshPage();
+  const r = recolour();
+  r.enable();
+  const haRgb = [255, 161, 40];
+  const node = styled({ "--tile-color": toHex(haRgb) });
+  const el = Object.assign(new Tile(), {
+    _config: { entity: "light.xy" },
+    hass: { states: { "light.xy": { attributes: { color_mode: "xy", xy_color: [0.5610, 0.4042], rgb_color: haRgb } } } },
+    shadowRoot: shadow(node),
+  });
+  el.updated();
+  equal(node.values["--tile-color"], toHex(T.shownColour([255, 119, 0])), "writes sRGB XY shownColour");
+  check(!r.status().backedOff, "does not back off");
 });
 
 test("leaves a card's own colour and unknown values alone", () => {

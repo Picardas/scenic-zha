@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+import itertools
 import math
 import struct
 from typing import Final
@@ -78,6 +79,19 @@ _ZCL_MAX_XY: Final = 0xFEFF
 # Kelvin where the cubic splines of the Planckian locus (Kang et al. 2002) change
 _LOCUS_SPLIT: Final = 4000
 _LOCUS_WARM_SPLIT: Final = 2222
+_PLANCKIAN_MIN_KELVIN: Final = 1000.0
+_PLANCKIAN_KANG_MIN_KELVIN: Final = 1667.0
+_PLANCKIAN_MAX_KELVIN: Final = 25000.0
+_LOW_PLANCKIAN_XY: Final[tuple[tuple[float, float, float], ...]] = (
+    (1000.0, 0.6528, 0.3445),
+    (1100.0, 0.6383, 0.3567),
+    (1200.0, 0.6250, 0.3675),
+    (1300.0, 0.6119, 0.3772),
+    (1400.0, 0.5987, 0.3858),
+    (1500.0, 0.5857, 0.3931),
+    (1600.0, 0.5732, 0.3993),
+    (1667.0, 0.564638, 0.402887),
+)
 DEFAULT_MIN_MIREDS: Final = 153
 DEFAULT_MAX_MIREDS: Final = 500
 _PLANCKIAN_MIN_MIREDS: Final = 40
@@ -211,15 +225,22 @@ def planckian_xy(mireds: float) -> tuple[float, float]:
     """
     Return the CIE 1931 xy of a colour temperature on the Planckian locus.
 
-    Uses the cubic spline of Kang et al. (2002); colour temperatures outside 1667..25000 K
-    are limited to that range.
+    Uses the CIE 1931 2-degree locus table interpolated linearly for 1000..1667 K and the cubic
+    spline of Kang et al. (2002) for 1667..25000 K; temperatures outside 1000..25000 K are
+    limited to that range.
 
     :param mireds: Colour temperature in mired.
     :raises ValueError: `mireds` is not positive.
     """
     if mireds <= 0:
         raise ValueError(f"mireds must be positive, got {mireds}")
-    kelvin = min(25000.0, max(1667.0, 1_000_000 / mireds))
+    kelvin = min(_PLANCKIAN_MAX_KELVIN, max(_PLANCKIAN_MIN_KELVIN, 1_000_000 / mireds))
+    if kelvin < _PLANCKIAN_KANG_MIN_KELVIN:
+        for (k0, x0, y0), (k1, x1, y1) in itertools.pairwise(_LOW_PLANCKIAN_XY):
+            if k0 <= kelvin <= k1:
+                frac = (kelvin - k0) / (k1 - k0)
+                return (x0 + (x1 - x0) * frac, y0 + (y1 - y0) * frac)
+        return (_LOW_PLANCKIAN_XY[0][1], _LOW_PLANCKIAN_XY[0][2])
     t = 1000 / kelvin
     if kelvin <= _LOCUS_SPLIT:
         x = -0.2661239 * t**3 - 0.2343589 * t**2 + 0.8776956 * t + 0.179910
