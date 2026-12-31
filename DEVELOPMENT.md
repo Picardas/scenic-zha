@@ -119,7 +119,7 @@ get their kind appended (e.g. `Evening (saved)`). Removed scenes are deleted fro
 - **`ZoneSceneSelect` (`select.py`)**: exposes read-only `light_entity_id`, `scene_key`, `active_scene`,
   `previous_option`, `smart_scene_slot`, and unrecorded `lamp_entity_ids` / `lamp_scenes` /
   `scene_entities` / `scene_entities_by_name` maps (omitting disabled entities), refreshed via
-  `SIGNAL_PLAYBACK_UPDATED`, `SIGNAL_DASHBOARD_UPDATED`, and `entity_registry_updated` scoped to the
+  `SIGNAL_ZONE_LAMPS_UPDATED`, and `entity_registry_updated` scoped to the
   zone's own scene and light entities.
 - **`ZoneDynamicSwitch` (`switch.py`)**: on unless `manager.is_paused` (palette of ≥ 2 colours with
   `ZoneStateRecord.dynamic` False; persisted in storage, no `RestoreEntity`). `async_set_playing` re-applies

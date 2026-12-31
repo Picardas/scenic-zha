@@ -179,6 +179,34 @@ class ZoneActiveState:
     suppressed_until: dict[str, datetime] = field(default_factory=dict)
 
 
+@dataclass(slots=True)
+class LampActiveState:
+    """
+    A single lamp showing its own scene, as the tracker watches it.
+
+    :param ieee: IEEE address of the lamp.
+    :param zone_id: Zone that owns the lamp's active scene.
+    :param entity_id: Light entity id of the lamp.
+    :param grace_until: Until when colour reports are ignored while the lamp settles.
+    :param clear_on_off: Whether turning the lamp off ends its tracked scene.
+    :param animating: Whether the lamp animates a palette or Hue effect.
+    :param expected_color: Expected colour or colour temperature for a still lamp, or None.
+    :param allow_animating_color_temp: Whether an animating lamp may switch to colour temperature
+        without ending the scene (for Hue effects with colour-temperature presets).
+    :param unsub: Stops listening to the lamp's state; set once the lamp is tracked.
+    """
+
+    ieee: str
+    zone_id: str
+    entity_id: str
+    grace_until: datetime
+    clear_on_off: bool
+    animating: bool
+    expected_color: ExpectedColor | None
+    allow_animating_color_temp: bool = False
+    unsub: CALLBACK_TYPE | None = None
+
+
 @callback
 def zone_is_definitely_off(hass: HomeAssistant, expected_on_entities: Iterable[str]) -> bool:
     """
@@ -229,12 +257,13 @@ def expected_lamps(lamps: Sequence[Lamp], outcome: ActivationOutcome) -> Expecte
 
 class ZoneStateTracker:
     """
-    Watches the zones that show a scene and reports those that stop showing it.
+    Watches zones and individual lamps showing a scene and reports those that stop showing it.
 
     A zone stops showing its scene when all lamps the scene switched on are off, when a light
     service call changes the colour of one of its lamps, when a lamp that shows a colour still
     reports another one, when an animating lamp drops to a colour temperature, or when another
-    zone starts a scene on lamps it shares.
+    zone starts a scene on lamps it shares. A tracked lamp stops showing its own scene under the
+    same conditions (except `unavailable`/`unknown`, and optionally off for 24hr scenes).
     """
 
     def __init__(
@@ -242,6 +271,7 @@ class ZoneStateTracker:
         hass: HomeAssistant,
         zones: Mapping[str, ZoneConfig],
         on_clear: Callable[[str, Context | None], None],
+        on_clear_lamp: Callable[[str, Context | None], None] | None = None,
     ) -> None:
         """
         Initialize the tracker.
@@ -249,13 +279,19 @@ class ZoneStateTracker:
         :param zones: The zones by zone id; the tracker reads it, it does not keep a copy.
         :param on_clear: Called with the zone id and the context of the change when a zone
             stops showing its scene.
+        :param on_clear_lamp: Called with the lamp IEEE and the context of the change when a
+            tracked lamp stops showing its own scene.
         """
         self._hass = hass
         self._zones = zones
         self._on_clear = on_clear
+        self._on_clear_lamp = on_clear_lamp
         self._active: dict[str, ZoneActiveState] = {}
+        self._active_lamps: dict[str, LampActiveState] = {}
         # zone id -> id of the context of the start that runs on it
         self._in_flight: dict[str, str] = {}
+        # lamp ieee -> id of the context of the start that runs on it
+        self._in_flight_lamps: dict[str, str] = {}
         # zone id -> context id and the rooms inside the zone its start marked in flight
         self._nested_flights: dict[str, tuple[str, list[str]]] = {}
         self._unsub_service: CALLBACK_TYPE | None = None
@@ -301,12 +337,43 @@ class ZoneStateTracker:
         return unmarked
 
     @callback
+    def begin_lamp_activation(self, ieees: Iterable[str], context_id: str) -> None:
+        """Ignore what a start on `ieees` does to those lamps until it ends."""
+        for ieee in ieees:
+            self._in_flight_lamps[ieee] = context_id
+
+    @callback
+    def end_lamp_activation(self, ieees: Iterable[str], context_id: str | None = None) -> list[str]:
+        """
+        End a start on `ieees`, whether or not it worked.
+
+        Returns the lamp IEEEs whose in-flight marker was cleared.
+        """
+        return [
+            ieee
+            for ieee in ieees
+            if (context_id is None or self._in_flight_lamps.get(ieee) == context_id)
+            and self._in_flight_lamps.pop(ieee, None) is not None
+        ]
+
+    @callback
     def check_zone_off(self, zone_id: str) -> None:
         """Invalidate a tracked zone if every expected-on lamp turned off while in flight."""
         if zone_id in self._in_flight or (state := self._active.get(zone_id)) is None:
             return
         if zone_is_definitely_off(self._hass, state.expected_on_entities):
             self._invalidate(zone_id, None)
+
+    @callback
+    def check_lamp_off(self, ieee: str) -> None:
+        """Invalidate a tracked lamp if it turned off while its activation was in flight."""
+        if ieee in self._in_flight_lamps or (state := self._active_lamps.get(ieee)) is None:
+            return
+        if state.zone_id in self._in_flight or not state.clear_on_off:
+            return
+        ha_state = self._hass.states.get(state.entity_id)
+        if ha_state is not None and ha_state.state == STATE_OFF:
+            self._invalidate_lamp(ieee, None)
 
     @callback
     def expected_on(self, zone_id: str) -> frozenset[str]:
@@ -382,6 +449,41 @@ class ZoneStateTracker:
         )
 
     @callback
+    def record_lamp_activation(
+        self,
+        zone_id: str,
+        lamps: Sequence[Lamp],
+        outcome: ActivationOutcome,
+        *,
+        transition: float | None,
+        context: Context,
+        allow_animating_color_temp: bool = False,
+        clear_on_off: bool = True,
+    ) -> None:
+        """Watch individual lamps that started a targeted or Own Scene."""
+        expected = expected_lamps(lamps, outcome)
+        seconds = (
+            transition if transition is not None else SCENE_TRANSITION / 10
+        ) + GRACE_MARGIN_SECONDS
+        grace_until = dt_util.utcnow() + timedelta(seconds=seconds)
+        for lamp in lamps:
+            self.clear_lamp(lamp.ieee)
+            if self._in_flight_lamps.get(lamp.ieee) == context.id:
+                self._in_flight_lamps.pop(lamp.ieee, None)
+            self._track_lamp(
+                LampActiveState(
+                    ieee=lamp.ieee,
+                    zone_id=zone_id,
+                    entity_id=lamp.entity_id,
+                    grace_until=grace_until,
+                    clear_on_off=clear_on_off and (lamp.entity_id in expected.on_entities),
+                    animating=lamp.entity_id in expected.animating_entities,
+                    expected_color=expected.colors.get(lamp.entity_id),
+                    allow_animating_color_temp=allow_animating_color_temp,
+                )
+            )
+
+    @callback
     def restore_zone(
         self,
         zone_id: str,
@@ -416,22 +518,68 @@ class ZoneStateTracker:
         )
 
     @callback
+    def restore_lamp(
+        self,
+        zone_id: str,
+        lamp: Lamp,
+        expected: ExpectedLamps,
+        *,
+        allow_animating_color_temp: bool = False,
+        clear_on_off: bool = True,
+    ) -> None:
+        """Watch a single lamp that showed its own scene before Home Assistant restarted."""
+        self.clear_lamp(lamp.ieee)
+        self._track_lamp(
+            LampActiveState(
+                ieee=lamp.ieee,
+                zone_id=zone_id,
+                entity_id=lamp.entity_id,
+                grace_until=dt_util.utcnow(),
+                clear_on_off=clear_on_off and (lamp.entity_id in expected.on_entities),
+                animating=lamp.entity_id in expected.animating_entities,
+                expected_color=expected.colors.get(lamp.entity_id),
+                allow_animating_color_temp=allow_animating_color_temp,
+            )
+        )
+
+    @callback
     def clear_zone(self, zone_id: str) -> None:
         """Stop watching a zone; does nothing for a zone that is not watched."""
         if (state := self._active.pop(zone_id, None)) is not None and state.unsub_members:
             state.unsub_members()
-        if self._unsub_service is not None and not self._active:
-            self._unsub_service()
-            self._unsub_service = None
+        self._maybe_stop_service_listener()
+
+    @callback
+    def clear_lamp(self, ieee: str) -> None:
+        """Stop watching an individual lamp; does nothing if it is not watched."""
+        if (state := self._active_lamps.pop(ieee, None)) is not None and state.unsub:
+            state.unsub()
+        self._maybe_stop_service_listener()
 
     @callback
     def async_stop(self) -> None:
-        """Stop watching all zones and light service calls."""
+        """Stop watching all zones, individual lamps and light service calls."""
         for zone_id in list(self._active):
             self.clear_zone(zone_id)
+        for ieee in list(self._active_lamps):
+            self.clear_lamp(ieee)
         self._in_flight.clear()
+        self._in_flight_lamps.clear()
         self._nested_flights.clear()
-        if self._unsub_service is not None:
+        self._maybe_stop_service_listener()
+
+    @callback
+    def _ensure_service_listener(self) -> None:
+        """Attach the colour service call listener if not already listening."""
+        if self._unsub_service is None:
+            self._unsub_service = self._hass.bus.async_listen(
+                EVENT_CALL_SERVICE, self._handle_service_call, event_filter=_is_color_call
+            )
+
+    @callback
+    def _maybe_stop_service_listener(self) -> None:
+        """Detach the colour service call listener once neither zones nor lamps are watched."""
+        if self._unsub_service is not None and not self._active and not self._active_lamps:
             self._unsub_service()
             self._unsub_service = None
 
@@ -439,10 +587,7 @@ class ZoneStateTracker:
     def _track(self, zone_id: str, state: ZoneActiveState) -> None:
         """Keep a zone's state and listen to its lamps."""
         self._active[zone_id] = state
-        if self._unsub_service is None:
-            self._unsub_service = self._hass.bus.async_listen(
-                EVENT_CALL_SERVICE, self._handle_service_call, event_filter=_is_color_call
-            )
+        self._ensure_service_listener()
 
         @callback
         def _member_changed(event: Event[EventStateChangedData]) -> None:
@@ -453,11 +598,32 @@ class ZoneStateTracker:
         )
 
     @callback
+    def _track_lamp(self, state: LampActiveState) -> None:
+        """Keep a lamp's state and listen to its Home Assistant entity."""
+        ieee = state.ieee
+        self._active_lamps[ieee] = state
+        self._ensure_service_listener()
+
+        @callback
+        def _lamp_changed(event: Event[EventStateChangedData]) -> None:
+            self._handle_lamp_state(ieee, event)
+
+        state.unsub = async_track_state_change_event(self._hass, [state.entity_id], _lamp_changed)
+
+    @callback
     def _invalidate(self, zone_id: str, context: Context | None) -> None:
         """Stop watching a zone and report that it no longer shows its scene."""
         _LOGGER.debug("Zone %s no longer shows its scene", zone_id)
         self.clear_zone(zone_id)
         self._on_clear(zone_id, context)
+
+    @callback
+    def _invalidate_lamp(self, ieee: str, context: Context | None) -> None:
+        """Stop watching a lamp and report that it no longer shows its own scene."""
+        _LOGGER.debug("Lamp %s no longer shows its scene", ieee)
+        self.clear_lamp(ieee)
+        if self._on_clear_lamp is not None:
+            self._on_clear_lamp(ieee, context)
 
     @callback
     def _is_on(self, entity_id: str) -> bool:
@@ -467,11 +633,16 @@ class ZoneStateTracker:
 
     @callback
     def _handle_service_call(self, event: Event[Mapping[str, Any]]) -> None:
-        """End the scene of the zones whose lamps a light service call gives another colour."""
+        """End the scene of zones or lamps whose colour a light service call changes."""
         zone_ids = [
             zone_id for zone_id in self._active if self._watches_call(zone_id, event.context)
         ]
-        if not zone_ids:
+        lamp_ieees = [
+            ieee
+            for ieee, lamp_state in self._active_lamps.items()
+            if self._watches_lamp_call(ieee, lamp_state, event.context)
+        ]
+        if not zone_ids and not lamp_ieees:
             return
         targeted = _targeted_entities(self._hass, event.data.get(ATTR_SERVICE_DATA) or {})
         is_toggle = event.data.get(ATTR_SERVICE) == SERVICE_TOGGLE
@@ -488,6 +659,34 @@ class ZoneStateTracker:
                 )
             if matched:
                 self._invalidate(zone_id, event.context)
+        for ieee in lamp_ieees:
+            self._handle_lamp_service_call(
+                ieee, registry, targeted, is_toggle=is_toggle, context=event.context
+            )
+
+    @callback
+    def _handle_lamp_service_call(
+        self,
+        ieee: str,
+        registry: er.EntityRegistry,
+        targeted: set[str] | None,
+        *,
+        is_toggle: bool,
+        context: Context,
+    ) -> None:
+        """Clear a tracked lamp's scene when a colour service call targets it or its zone."""
+        if (lamp_state := self._active_lamps.get(ieee)) is None:
+            return
+        lamp_entities: set[str] = {lamp_state.entity_id}
+        if (zone := self._zones.get(lamp_state.zone_id)) is not None and (
+            resolved := er.async_resolve_entity_id(registry, zone.entity_id)
+        ) is not None:
+            lamp_entities.add(resolved)
+        if targeted is not None and not (lamp_entities & targeted):
+            return
+        if is_toggle and self._is_on(lamp_state.entity_id):
+            return
+        self._invalidate_lamp(ieee, context)
 
     @callback
     def _watches_call(self, zone_id: str, context: Context) -> bool:
@@ -496,6 +695,15 @@ class ZoneStateTracker:
             return False
         in_flight = self._in_flight.get(zone_id)
         return in_flight is None or in_flight != context.id
+
+    @callback
+    def _watches_lamp_call(self, ieee: str, lamp_state: LampActiveState, context: Context) -> bool:
+        """Return whether a service call may end a lamp's own scene."""
+        in_flight_lamp = self._in_flight_lamps.get(ieee)
+        in_flight_zone = self._in_flight.get(lamp_state.zone_id)
+        return (in_flight_lamp is None or in_flight_lamp != context.id) and (
+            in_flight_zone is None or in_flight_zone != context.id
+        )
 
     @callback
     def _zone_entities(
@@ -539,6 +747,39 @@ class ZoneStateTracker:
             return
         if _misfits(state, entity_id, old_state, new_state):
             self._invalidate(zone_id, event.context)
+
+    @callback
+    def _handle_lamp_state(self, ieee: str, event: Event[EventStateChangedData]) -> None:
+        """End a lamp's scene when it is switched off or reports a colour that misfits."""
+        state = self._active_lamps.get(ieee)
+        if state is None or ieee in self._in_flight_lamps or state.zone_id in self._in_flight:
+            return
+        if (new_state := event.data["new_state"]) is None:
+            return
+        if new_state.state != STATE_ON:
+            if state.clear_on_off and new_state.state == STATE_OFF:
+                self._invalidate_lamp(ieee, event.context)
+            return
+        now = dt_util.utcnow()
+        old_state = event.data["old_state"]
+        if (
+            now < state.grace_until
+            or old_state is None
+            or old_state.state != STATE_ON
+            or not _color_changed(old_state, new_state)
+        ):
+            return
+        misfit, updated = _check_color_misfit(
+            state.animating,
+            state.allow_animating_color_temp,
+            state.expected_color,
+            old_state,
+            new_state,
+        )
+        if updated is not state.expected_color:
+            state.expected_color = updated
+        if misfit:
+            self._invalidate_lamp(ieee, event.context)
 
 
 def _switched_on(lamp: Lamp, content: StaticSceneContent) -> bool:
@@ -633,8 +874,9 @@ class _FadeLampState:
 
 @dataclass(slots=True)
 class _FadeSession:
-    """Active polling schedule for one fading zone."""
+    """Active polling schedule for one fading zone or lamp session."""
 
+    key: str
     zone_id: str
     context_id: str | None
     started_at: datetime
@@ -678,9 +920,14 @@ class FadePoller:
         transition: float,
         *,
         context_id: str | None = None,
+        session_key: str | None = None,
     ) -> None:
         """Start polling `targets` for `zone_id` over `transition` seconds if long enough."""
-        self.stop_zone(zone_id)
+        key = zone_id if session_key is None else session_key
+        if session_key is None:
+            self.stop_zone(zone_id)
+        else:
+            self._stop_session(key)
         self.stop_lamps(lamp.ieee for lamp, _ in targets)
         offsets = fade_poll_offsets(transition)
         if not offsets or not targets:
@@ -691,6 +938,7 @@ class FadePoller:
             for lamp, target_level in targets
         }
         session = _FadeSession(
+            key=key,
             zone_id=zone_id,
             context_id=context_id,
             started_at=dt_util.utcnow(),
@@ -698,7 +946,7 @@ class FadePoller:
             total_intervals=transition / interval,
             lamps=lamps,
         )
-        self._sessions[zone_id] = session
+        self._sessions[key] = session
         if self._unsub_service is None:
             self._unsub_service = self._hass.bus.async_listen(
                 EVENT_CALL_SERVICE,
@@ -708,9 +956,9 @@ class FadePoller:
         self._schedule_next(session)
 
     @callback
-    def stop_zone(self, zone_id: str) -> None:
-        """Cancel polling for `zone_id` and detach the service listener if idle."""
-        session = self._sessions.pop(zone_id, None)
+    def _stop_session(self, key: str) -> None:
+        """Cancel polling for `key` and detach the service listener if idle."""
+        session = self._sessions.pop(key, None)
         if session is not None:
             if session.unsub_timer is not None:
                 session.unsub_timer()
@@ -723,22 +971,27 @@ class FadePoller:
             self._unsub_service = None
 
     @callback
+    def stop_zone(self, zone_id: str) -> None:
+        """Cancel polling for `zone_id` and detach the service listener if idle."""
+        self._stop_session(zone_id)
+
+    @callback
     def stop_lamps(self, ieees: Iterable[str]) -> None:
         """Drop `ieees` from every active fade session, stopping any session left empty."""
         drop = set(ieees)
         if not drop or not self._sessions:
             return
-        for zone_id, session in list(self._sessions.items()):
+        for key, session in list(self._sessions.items()):
             for ieee in drop:
                 session.lamps.pop(ieee, None)
             if not session.lamps:
-                self.stop_zone(zone_id)
+                self._stop_session(key)
 
     @callback
     def async_stop(self) -> None:
         """Cancel all active fade polls and detach the service listener."""
-        for zone_id in list(self._sessions):
-            self.stop_zone(zone_id)
+        for key in list(self._sessions):
+            self._stop_session(key)
         if self._unsub_service is not None:
             self._unsub_service()
             self._unsub_service = None
@@ -761,7 +1014,7 @@ class FadePoller:
         @callback
         def _on_tick(_now: datetime) -> None:
             session.unsub_timer = None
-            if self._sessions.get(session.zone_id) is not session:
+            if self._sessions.get(session.key) is not session:
                 return
             session.poll_task = self._hass.async_create_task(self._async_poll_session(session))
 
@@ -779,10 +1032,10 @@ class FadePoller:
                 await self._async_poll_lamp(session, lamp_state, is_final=is_final)
             completed = True
         finally:
-            if self._sessions.get(session.zone_id) is session:
+            if self._sessions.get(session.key) is session:
                 session.poll_task = None
                 if not completed or not session.lamps or is_final:
-                    self.stop_zone(session.zone_id)
+                    self._stop_session(session.key)
                 else:
                     session.step_index += 1
                     self._schedule_next(session)
@@ -825,30 +1078,30 @@ class FadePoller:
     @callback
     def _is_live(self, session: _FadeSession, ieee: str) -> bool:
         """Return whether `ieee` is still part of the active `session`."""
-        return self._sessions.get(session.zone_id) is session and ieee in session.lamps
+        return self._sessions.get(session.key) is session and ieee in session.lamps
 
     @callback
     def _handle_service_call(self, event: Event[Mapping[str, Any]]) -> None:
         """Stop polling fading zones or lamps touched by a manual light control call."""
         active = [
-            (zone_id, session)
-            for zone_id, session in self._sessions.items()
+            (key, session)
+            for key, session in self._sessions.items()
             if session.context_id is None or event.context.id != session.context_id
         ]
         if not active:
             return
         targeted = _targeted_entities(self._hass, event.data.get(ATTR_SERVICE_DATA) or {})
         registry = er.async_get(self._hass)
-        for zone_id, session in active:
+        for key, session in active:
             if targeted is None:
-                self.stop_zone(zone_id)
+                self._stop_session(key)
                 continue
-            zone = self._zones.get(zone_id)
+            zone = self._zones.get(session.zone_id)
             resolved = (
                 er.async_resolve_entity_id(registry, zone.entity_id) if zone is not None else None
             )
             if resolved is not None and resolved in targeted:
-                self.stop_zone(zone_id)
+                self._stop_session(key)
                 continue
             matched = [
                 ieee
@@ -859,7 +1112,7 @@ class FadePoller:
                 for ieee in matched:
                     session.lamps.pop(ieee, None)
                 if not session.lamps:
-                    self.stop_zone(zone_id)
+                    self._stop_session(key)
 
 
 @callback
@@ -934,48 +1187,73 @@ def _color_changed(old_state: State, new_state: State) -> bool:
     return max(abs(old_xy[0] - new_xy[0]), abs(old_xy[1] - new_xy[1])) > XY_CHANGE_EPSILON
 
 
+def _check_color_misfit(
+    animating: bool,
+    allow_animating_color_temp: bool,
+    expected: ExpectedColor | None,
+    old_state: State,
+    new_state: State,
+) -> tuple[bool, ExpectedColor | None]:
+    """
+    Return `(misfit, updated_expected)` for a lamp's new colour report.
+
+    The first colour a lamp that shows one still reports is adopted as the scene's baseline.
+    """
+    new_mode = new_state.attributes.get(ATTR_COLOR_MODE)
+    if animating:
+        if allow_animating_color_temp:
+            return False, expected
+        # an animating lamp reports ever new colours; only a colour temperature ends it
+        return (
+            old_state.attributes.get(ATTR_COLOR_MODE) in _COLOR_MODES
+            and new_mode == ColorMode.COLOR_TEMP,
+            expected,
+        )
+    if expected is None:
+        return False, None
+    if expected.mireds is not None:
+        return _mireds_misfit(expected.mireds, new_state), expected
+    if expected.xy is None:
+        return False, expected
+    return _xy_misfit(expected, new_state)
+
+
 def _misfits(state: ZoneActiveState, entity_id: str, old_state: State, new_state: State) -> bool:
     """
     Return whether a lamp's new colour does not fit the zone's scene.
 
     The first colour a lamp that shows one still reports is adopted as the scene's.
     """
-    new_mode = new_state.attributes.get(ATTR_COLOR_MODE)
-    if entity_id in state.animating_entities:
-        if state.allow_animating_color_temp:
-            return False
-        # an animating lamp reports ever new colours; only a colour temperature ends it
-        return (
-            old_state.attributes.get(ATTR_COLOR_MODE) in _COLOR_MODES
-            and new_mode == ColorMode.COLOR_TEMP
-        )
-    if (expected := state.expected_colors.get(entity_id)) is None:
-        return False
-    if expected.mireds is not None:
-        return _mireds_misfit(expected.mireds, new_state)
-    if expected.xy is None:
-        return False
-    return _xy_misfit(state, entity_id, expected, new_state)
+    expected = state.expected_colors.get(entity_id)
+    misfit, updated = _check_color_misfit(
+        entity_id in state.animating_entities,
+        state.allow_animating_color_temp,
+        expected,
+        old_state,
+        new_state,
+    )
+    if updated is not expected and updated is not None:
+        state.expected_colors[entity_id] = updated
+    return misfit
 
 
-def _xy_misfit(
-    state: ZoneActiveState, entity_id: str, expected: ExpectedColor, new_state: State
-) -> bool:
+def _xy_misfit(expected: ExpectedColor, new_state: State) -> tuple[bool, ExpectedColor]:
     """
-    Return whether a light reports a colour temperature or a colour far from the scene's.
+    Return `(misfit, updated_expected)` for a colour-mode report against `expected.xy`.
 
     Adopts the first colour the light reports, without comparing it.
     """
     assert expected.xy is not None
     new_mode = new_state.attributes.get(ATTR_COLOR_MODE)
     if new_mode == ColorMode.COLOR_TEMP:
-        return True
+        return True, expected
     if new_mode not in _COLOR_MODES or (new_xy := _reported_xy(new_state)) is None:
-        return False
+        return False, expected
     if not expected.baseline_adopted:
-        state.expected_colors[entity_id] = ExpectedColor(xy=new_xy, baseline_adopted=True)
-        return False
-    return math.hypot(new_xy[0] - expected.xy[0], new_xy[1] - expected.xy[1]) > XY_TOLERANCE
+        return False, ExpectedColor(xy=new_xy, baseline_adopted=True)
+    return math.hypot(
+        new_xy[0] - expected.xy[0], new_xy[1] - expected.xy[1]
+    ) > XY_TOLERANCE, expected
 
 
 def _mireds_misfit(expected: int, new_state: State) -> bool:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 from unittest.mock import patch
 
 from homeassistant.const import (
@@ -13,9 +14,10 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNKNOWN,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
@@ -33,7 +35,10 @@ from custom_components.scenic_zha.const import (
     DOMAIN,
     SERVICE_ACTIVATE,
     SERVICE_ACTIVATE_SCENE,
+    SIGNAL_DASHBOARD_UPDATED,
+    SIGNAL_PLAYBACK_UPDATED,
 )
+from custom_components.scenic_zha.engine import TransportError
 from custom_components.scenic_zha.models import CapturedScene, Lamp, LampKind, LampScene, LampState
 from custom_components.scenic_zha.protocol import (
     CLUSTER_HUE_EFFECTS,
@@ -721,3 +726,213 @@ async def test_activate_scene_service_with_specific_lights(
     with pytest.raises(HomeAssistantError):
         await _activate_scene(hass, "Relax", **{ATTR_LIGHTS: ["light.not_in_room"]})
     assert _targeted_ieees() == set()
+
+
+async def test_activate_scene_with_specific_lights_skips_unavailable_and_rejects_unknown(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    transport: FakeTransport,
+    lamps: list[Lamp],
+) -> None:
+    """Unavailable lamps are skipped when siblings remain, while unknown lights still error."""
+    manager = loaded.runtime_data
+    main_lamp, offline_lamp = lamps[0], lamps[1]
+    await manager.async_activate(ZONE_ID, "energize")
+    transport.clear()
+
+    def _zone_lamps(_hass: HomeAssistant, _zone: Any, *, include_unavailable: bool = False) -> Any:
+        return lamps if include_unavailable else [main_lamp, *lamps[2:]]
+
+    with patch(f"{INTEGRATION}.manager.async_zone_lamps", side_effect=_zone_lamps):
+        # One target available, one unavailable -> activates only main_lamp without raising.
+        await _activate_scene(
+            hass, "Relax", **{ATTR_LIGHTS: [main_lamp.entity_id, offline_lamp.entity_id]}
+        )
+        assert manager.lamp_scenes == {main_lamp.ieee: LampScene(ZONE_ID, "relax")}
+        assert offline_lamp.ieee not in manager.lamp_scenes
+
+        # All targeted lamps unavailable -> returns cleanly without clearing active room scene.
+        await manager.async_activate(ZONE_ID, "read")
+        transport.clear()
+        await _activate_scene(hass, "Relax", **{ATTR_LIGHTS: [offline_lamp.entity_id]})
+        assert manager.zone_record(ZONE_ID).active_key == "read"
+        assert not transport.sent
+
+        # Unknown light outside the room still raises HomeAssistantError.
+        with pytest.raises(HomeAssistantError):
+            await _activate_scene(hass, "Relax", **{ATTR_LIGHTS: ["light.not_in_room"]})
+
+
+@pytest.mark.parametrize("scene_kind", ["standard", "palette", "effect", "effect_mixed", "smart"])
+async def test_activate_scene_with_specific_lights_tolerates_partial_delivery_failure(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    transport: FakeTransport,
+    lamps: list[Lamp],
+    scene_kind: str,
+) -> None:
+    """A single lamp delivery failure does not abort siblings; total failure raises."""
+    manager = loaded.runtime_data
+    if scene_kind == "smart":
+        await manager.async_set_zone_scenes(ZONE_ID, ["natural_light", "relax"])
+        scene_name = "Natural light"
+        expected_key = "natural_light"
+    elif scene_kind == "palette":
+        scene_name = "custom:a"
+        expected_key = "custom:a"
+    elif scene_kind in ("effect", "effect_mixed"):
+        await manager.async_set_zone_scenes(ZONE_ID, ["candle", "relax"])
+        scene_name = "candle"
+        expected_key = "candle"
+    else:
+        scene_name = "Relax"
+        expected_key = "relax"
+
+    # Build lamps so failures hit per-lamp calls (including mixed native + fallback effects).
+    lamp_one = Lamp(
+        lamps[0].ieee,
+        lamps[0].endpoint_id,
+        lamps[0].entity_id,
+        LampKind.COLOR_TEMP if scene_kind == "palette" else lamps[0].kind,
+        signify=lamps[0].signify,
+        hue_effects=True if scene_kind in ("effect", "effect_mixed") else lamps[0].hue_effects,
+        min_mireds=153,
+        max_mireds=500,
+    )
+    lamp_two = Lamp(
+        lamps[1].ieee,
+        lamps[1].endpoint_id,
+        lamps[1].entity_id,
+        LampKind.COLOR_TEMP if scene_kind in ("palette", "effect_mixed") else lamps[1].kind,
+        signify=lamps[1].signify,
+        hue_effects=(
+            False
+            if scene_kind == "effect_mixed"
+            else (True if scene_kind == "effect" else lamps[1].hue_effects)
+        ),
+        min_mireds=153,
+        max_mireds=500,
+    )
+    target_ids = [lamp_one.entity_id, lamp_two.entity_id]
+    fail_entities = {lamp_one.entity_id}
+
+    async def _fake_turn_on(call: Any) -> None:
+        if call.data.get(ATTR_ENTITY_ID) in fail_entities:
+            raise HomeAssistantError("delivery failed")
+
+    hass.services.async_register("light", SERVICE_TURN_ON, _fake_turn_on)
+
+    orig_async_command = transport.async_command
+    orig_async_catchup = manager.async_catchup_lamp_locked
+
+    async def _maybe_fail_command(
+        target: Lamp, cluster_id: int, command_id: int, payload: bytes, **kwargs: Any
+    ) -> None:
+        if target.entity_id in fail_entities:
+            raise TransportError("no ack")
+        await orig_async_command(target, cluster_id, command_id, payload, **kwargs)
+
+    async def _maybe_fail_catchup(
+        zone: Any, key: str, target: Lamp, all_lamps: Any, **kwargs: Any
+    ) -> None:
+        if target.entity_id in fail_entities:
+            raise HomeAssistantError("no ack")
+        await orig_async_catchup(zone, key, target, all_lamps, **kwargs)
+
+    with (
+        patch(f"{INTEGRATION}.manager.async_zone_lamps", return_value=[lamp_one, lamp_two]),
+        patch.object(transport, "async_command", side_effect=_maybe_fail_command),
+        patch.object(manager, "async_catchup_lamp_locked", side_effect=_maybe_fail_catchup),
+    ):
+        # Partial failure: lamp_two still activates and commits; lamp_one does not.
+        await _activate_scene(hass, scene_name, **{ATTR_LIGHTS: target_ids})
+        assert lamp_one.ieee not in manager.lamp_scenes
+        assert lamp_one.ieee not in manager._lamp_active_keys
+        assert manager.lamp_scenes == {lamp_two.ieee: LampScene(ZONE_ID, expected_key)}
+        assert hass.states.get(SELECT).attributes["lamp_scenes"] == {
+            lamp_two.entity_id: expected_key
+        }
+
+        # Total failure: raises HomeAssistantError and leaves nothing newly committed.
+        manager._clear_lamp_scenes((lamp_two.ieee,))
+        fail_entities = {lamp_one.entity_id, lamp_two.entity_id}
+        with pytest.raises(HomeAssistantError):
+            await _activate_scene(hass, scene_name, **{ATTR_LIGHTS: target_ids})
+        assert manager.lamp_scenes == {}
+        assert manager._lamp_active_keys == {}
+
+
+async def test_select_refresh_is_scoped_to_zone_lamps_signal(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    transport: FakeTransport,
+) -> None:
+    """ZoneSceneSelect ignores global signals and other zones' lamp updates."""
+    select_one = "select.zone_one_scene"
+    select_two = "select.zone_two_scene"
+    writes: list[str] = []
+    orig_write = ZoneSceneSelect.async_write_ha_state
+
+    @callback
+    def _recording_write(self: ZoneSceneSelect) -> None:
+        writes.append(self.entity_id)
+        orig_write(self)
+
+    with patch.object(ZoneSceneSelect, "async_write_ha_state", _recording_write):
+        entry, zone1_lamps, zone2_lamps = await setup_two_zones(
+            hass, device_registry, entity_registry, transport
+        )
+        manager = entry.runtime_data
+        writes.clear()
+
+        def _zone_lamps(_hass: HomeAssistant, zone: Any, **_kwargs: Any) -> list[Lamp]:
+            return zone1_lamps if zone.zone_id == ZONE_ID else zone2_lamps
+
+        with (
+            patch(f"{INTEGRATION}.manager.async_zha_ready", return_value=True),
+            patch(f"{INTEGRATION}.manager.async_zone_plugs", return_value=[]),
+            patch(
+                f"{INTEGRATION}.manager.async_find_rooms",
+                return_value=(dict(manager.zones), frozenset(manager.zones)),
+            ),
+            patch(f"{INTEGRATION}.manager.async_zone_lamps", side_effect=_zone_lamps),
+        ):
+            manager.async_check_rooms()
+            await hass.async_block_till_done()
+            writes.clear()
+
+            # Unrelated global dashboard and playback signals trigger zero select writes.
+            async_dispatcher_send(hass, SIGNAL_DASHBOARD_UPDATED)
+            async_dispatcher_send(hass, SIGNAL_PLAYBACK_UPDATED)
+            await hass.async_block_till_done()
+            assert writes == []
+
+            # Lamp scene change in zone two writes zone two only.
+            await manager.async_start_lamp_scene(ZONE_TWO_ID, zone2_lamps[0].entity_id, "relax")
+            await hass.async_block_till_done()
+            assert select_one not in writes
+            assert select_two in writes
+
+            # Zone one membership change refreshes zone one only.
+            writes.clear()
+            extra_lamp = Lamp(
+                "00:17:88:01:00:00:00:99",
+                11,
+                "light.zone_one_extra",
+                LampKind.COLOR,
+                signify=True,
+                hue_effects=True,
+                max_mireds=500,
+            )
+
+            def _fake_zone_lamps(_hass: HomeAssistant, zone: Any, **_kwargs: Any) -> list[Lamp]:
+                return [*zone1_lamps, extra_lamp] if zone.zone_id == ZONE_ID else zone2_lamps
+
+            with patch(f"{INTEGRATION}.manager.async_zone_lamps", side_effect=_fake_zone_lamps):
+                manager.async_check_rooms()
+                await hass.async_block_till_done()
+
+            assert select_one in writes
+            assert select_two not in writes
+            assert extra_lamp.entity_id in hass.states.get(select_one).attributes["lamp_entity_ids"]

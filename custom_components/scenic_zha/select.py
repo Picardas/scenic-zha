@@ -31,12 +31,11 @@ from .const import (
     ATTR_SCENE_KEY,
     ATTR_SPEED,
     DOMAIN,
-    SIGNAL_DASHBOARD_UPDATED,
     SIGNAL_LIBRARY_UPDATED,
-    SIGNAL_PLAYBACK_UPDATED,
     SIGNAL_SMART_SCENE_SLOT,
     SIGNAL_ZONE_ACTIVATED,
     SIGNAL_ZONE_CLEARED,
+    SIGNAL_ZONE_LAMPS_UPDATED,
 )
 from .manager import ScenicZhaManager
 from .models import SceneKind, ZoneConfig
@@ -120,10 +119,11 @@ class ZoneSceneSelect(SelectEntity):
             )
         )
         self.async_on_remove(
-            async_dispatcher_connect(self.hass, SIGNAL_PLAYBACK_UPDATED, self.async_write_ha_state)
-        )
-        self.async_on_remove(
-            async_dispatcher_connect(self.hass, SIGNAL_DASHBOARD_UPDATED, self.async_write_ha_state)
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_ZONE_LAMPS_UPDATED.format(self._zone.zone_id),
+                self.async_write_ha_state,
+            )
         )
         self.async_on_remove(
             async_dispatcher_connect(
