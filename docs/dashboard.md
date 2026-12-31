@@ -10,7 +10,7 @@ Deleted dashboards stay deleted until restored via **Configure > Add Lights Dash
 - **Room page:** Tap the header icon to toggle the room, or drag the brightness slider to scale lit dimmable lights proportionally between 1% and 100% (skips off lights, on/off lights, and plugs). Sections below:
   - **Scenes:** Tap a scene to run it; 24hr scenes show their current step, and active dynamic scenes show a pause/play button (using the room's **Dynamic playback** switch). Umbrella-room scenes also mark matching inner rooms running.
   - **Lights:** Shown for all rooms, including single-light rooms. Tap a light's icon to toggle, drag vertically to dim, or tap the card to open the **Light Picker**.
-  - **Accessories:** Dimmer Switch, Tap Dial, and Detached Switch automations (tap to view their scenes) and smart plugs (tap the icon to toggle, or tap the card for Home Assistant's entity dialog). Group plugs turn on with any room scene; single-light rooms also include plugs from 1-light ZHA groups (never multi-light or umbrella groups). Standalone smart plugs (`switch.*`) with the configured **Dashboard label** in a room's Home Assistant area also appear in that room and **Whole House** without toggling with room scenes or group switches.
+  - **Accessories:** Dimmer Switch, Tap Dial, Detached Switch, and Bound Switch Sync automations (tap to view their scenes and/or state sync; Bound Switch Sync merges automatically into a switch sharing the same trigger device) and smart plugs (tap the icon to toggle, or tap the card for Home Assistant's entity dialog). Group plugs turn on with any room scene; single-light rooms also include plugs from 1-light ZHA groups (never multi-light or umbrella groups). Standalone smart plugs (`switch.*`) with the configured **Dashboard label** in a room's Home Assistant area also appear in that room and **Whole House** without toggling with room scenes or group switches.
   - **Automations:** Enabled, labelled automations (switch) and scripts (play button) with a live summary (schedule, nightlight scene, targets, Away window, or `Running · ...`). Sorted by daily order by default (Wake Up, Evening Lights, Bedtime, schedules, Coming Home, Leaving Home, Away, others, scripts); drag to share a custom order across rooms. Tap a row for its summary, last run, and auto-detected editable helpers.
 - **Light Picker:** Opens power toggle, brightness slider (dimmable lights), and four tabs: **Colour** (colour wheel), **Temp** (`1000–20000 K` white temperature wheel), **Effects** (native `0xFC03` effects), and **Scenes** (sets the light's own scene with its own pause button until the next room scene press, clearing the room's active scene; single-light rooms show the room's scenes). The gear icon opens `more-info` (custom bulb icons sync automatically).
 
@@ -24,7 +24,7 @@ Routines match rooms via referenced entities, lamps, plugs, devices, target `are
 - Targeting **Whole House** also shows the routine in every inner room.
 - Targeting two or more inner rooms also shows it in **Whole House**.
 - Targeting one room, lamp, or plug keeps it in that room only.
-- Unlinked routines are omitted. **Dimmer Switch**, **Tap Dial**, and **Detached Switch** automations always appear under **Accessories** without the label and are excluded from **Automations**.
+- Unlinked routines are omitted. **Dimmer Switch**, **Tap Dial**, **Detached Switch**, and **Bound Switch Sync** automations always appear under **Accessories** without the label and are excluded from **Automations**.
 
 ## Admin editing
 

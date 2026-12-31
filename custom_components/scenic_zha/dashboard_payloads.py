@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence, Set as AbstractSet
+from collections.abc import Mapping, Sequence, Set as AbstractSet
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
@@ -46,6 +46,7 @@ from .routines import (
     collect_switches,
     display_name,
     format_entity_list_label,
+    switch_automation_ids,
     umbrella_zones,
 )
 from .smart_scenes import ALLOWED_SMART_SLOT_KINDS
@@ -54,6 +55,7 @@ from .zigbee import entity_area_id
 if TYPE_CHECKING:
     from .library import OfferedScene
     from .manager import ScenicZhaManager
+    from .routines import Switch, SwitchSync
 
 MAX_RGB = 255
 MIN_BRIGHTNESS_PCT = 1
@@ -439,7 +441,7 @@ def _room_automation_context(
 def current_room_automation_ids(manager: ScenicZhaManager) -> list[str]:
     """Return all currently matched room automations in default usefulness order."""
     _entities, _resolved, _umbrellas, targets = _room_automation_context(manager)
-    switch_ids = {sw.entity_id for sw in collect_switches(manager.hass, manager)}
+    switch_ids = switch_automation_ids(collect_switches(manager.hass, manager))
     return [
         item.entity_id
         for item in collect_room_automations(
@@ -484,6 +486,70 @@ def _room_automations_payload(
     return automations
 
 
+def _serialize_switch_sync(
+    manager: ScenicZhaManager,
+    entities: er.EntityRegistry,
+    item: SwitchSync,
+    *,
+    is_admin: bool,
+) -> dict[str, Any]:
+    """Serialize one bound switch sync entry for `scenic_zha/subscribe`."""
+    entry: dict[str, Any] = {
+        "entity_id": item.entity_id,
+        "name": item.name,
+        "lights": [display_name(manager.hass, eid, include_device=True) for eid in item.lights],
+        "delay": item.delay,
+    }
+    if is_admin and (config_id := _automation_config_id(manager.hass, entities, item.entity_id)):
+        entry["config_id"] = config_id
+    return entry
+
+
+def _serialize_switch_entry(
+    manager: ScenicZhaManager,
+    entities: er.EntityRegistry,
+    switch: Switch,
+    umbrellas: Mapping[str, list[ZoneConfig]],
+    *,
+    is_admin: bool,
+) -> dict[str, Any]:
+    """Serialize one switch accessory entry for `scenic_zha/subscribe`."""
+    entry: dict[str, Any] = {
+        "entity_id": switch.entity_id,
+        "name": switch.name,
+        "kind": switch.kind,
+        "zone_ids": [
+            *switch.zone_ids,
+            *(
+                umbrella_id
+                for umbrella_id, inner in umbrellas.items()
+                if umbrella_id not in switch.zone_ids
+                and any(zone.zone_id in switch.zone_ids for zone in inner)
+            ),
+        ],
+        "scenes": [
+            _switch_scene_entry(
+                manager,
+                scene,
+                switch.button_off[i] if i < len(switch.button_off) else (),
+            )
+            for i, scene in enumerate(switch.scenes)
+        ],
+    }
+    if switch.lights:
+        entry["lights"] = [
+            display_name(manager.hass, eid, include_device=True) for eid in switch.lights
+        ]
+    if switch.sync:
+        entry["sync"] = [
+            _serialize_switch_sync(manager, entities, item, is_admin=is_admin)
+            for item in switch.sync
+        ]
+    if is_admin:
+        entry["config_id"] = _automation_config_id(manager.hass, entities, switch.entity_id)
+    return entry
+
+
 @callback
 def subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str, Any]:
     """Assemble the live event payload for `scenic_zha/subscribe`."""
@@ -522,39 +588,17 @@ def subscribe_payload(manager: ScenicZhaManager, *, is_admin: bool) -> dict[str,
             )
         )
     )
-    switches = []
-    for switch in collect_switches(manager.hass, manager):
-        entry: dict[str, Any] = {
-            "entity_id": switch.entity_id,
-            "name": switch.name,
-            "kind": switch.kind,
-            "zone_ids": [
-                *switch.zone_ids,
-                *(
-                    umbrella_id
-                    for umbrella_id, inner in umbrellas.items()
-                    if umbrella_id not in switch.zone_ids
-                    and any(zone.zone_id in switch.zone_ids for zone in inner)
-                ),
-            ],
-            "scenes": [
-                _switch_scene_entry(
-                    manager,
-                    scene,
-                    switch.button_off[i] if i < len(switch.button_off) else (),
-                )
-                for i, scene in enumerate(switch.scenes)
-            ],
-        }
-        if is_admin:
-            entry["config_id"] = _automation_config_id(manager.hass, entities, switch.entity_id)
-        switches.append(entry)
+    collected_switches = collect_switches(manager.hass, manager)
+    switches = [
+        _serialize_switch_entry(manager, entities, switch, umbrellas, is_admin=is_admin)
+        for switch in collected_switches
+    ]
 
     room_automations = _room_automations_payload(
         manager,
         entities,
         targets,
-        switch_ids={sw["entity_id"] for sw in switches},
+        switch_ids=switch_automation_ids(collected_switches),
         is_admin=is_admin,
     )
     labelled_plugs = collect_labelled_plugs(

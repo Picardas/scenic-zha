@@ -9,7 +9,7 @@ Eleven automation blueprints are included for remotes, detached and bound switch
 
 ## Remote blueprints
 
-Dimmer Switch, Tap Dial, and Detached Switch automations appear under their room's **Accessories** automatically (see [Showing automations, scripts & plugs](dashboard.md#showing-automations-scripts--plugs)).
+Dimmer Switch, Tap Dial, Detached Switch, and Bound Switch Sync automations appear under their room's **Accessories** automatically (Bound Switch Sync merges into a switch card sharing the same trigger device, or shows on its own; see [Showing automations, scripts & plugs](dashboard.md#showing-automations-scripts--plugs)).
 
 ### Scenic-ZHA: Dimmer Switch (`dimmer_switch.yaml`)
 

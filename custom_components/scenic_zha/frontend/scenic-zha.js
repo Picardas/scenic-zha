@@ -7332,71 +7332,132 @@
       acc.section.hidden = !acc.row.children.length;
       acc.row._syncScrollNav?.();
     }
-    // A read-only panel: the scenes (and turn-off targets) a switch's buttons run.
+    // A read-only panel: the scenes, turn-off targets, and state sync settings for a switch.
     _openSwitch(sw) {
+      const formatSyncDelay = (delay) => {
+        const d = Number(delay);
+        if (!(d > 0)) return "Immediately";
+        return `${Number.isInteger(d) ? d : Number(d.toFixed(1))} s`;
+      };
+      const headingStyle = "font-size: 14px; font-weight: 500; color: var(--secondary-text-color);";
+      const listStyle = "list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px;";
+      const swatchIconStyle = "width: 28px; height: 28px; border-radius: 8px; flex: none; display: flex; align-items: center; justify-content: center; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); outline: 1px solid var(--divider-color); outline-offset: -1px;";
+      const subStyle = "font-size: 12px; color: var(--secondary-text-color);";
+      const isSyncOnly = sw.kind === "bound_switch_sync";
       const detached = sw.kind === "detached_switch";
-      const heading = mk("div", {
-        textContent: sw.kind === "tap_dial" ? "Buttons" : detached ? "Toggles" : "Steps through",
-        style: "font-size: 14px; font-weight: 500; color: var(--secondary-text-color);"
-      });
-      const listEl = mk("ol", {
-        style: "list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px;"
-      });
-      const items = sw.scenes ?? [];
-      if (detached && !items.length) {
-        const swatch = mk("span", {
-          style: "width: 28px; height: 28px; border-radius: 8px; flex: none; display: flex; align-items: center; justify-content: center; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); outline: 1px solid var(--divider-color); outline-offset: -1px;"
+      const targetLights = detached && Array.isArray(sw.lights) && sw.lights.length ? sw.lights.join(", ") : "";
+      const syncs = Array.isArray(sw.sync) ? sw.sync : [];
+      const sections = [];
+      const makeLabel = (label, sub = "") => sub ? mk(
+        "div",
+        { style: "display: flex; flex-direction: column; gap: 2px; min-width: 0;" },
+        mk("span", { textContent: label }),
+        mk("span", { textContent: sub, style: subStyle })
+      ) : mk("span", { textContent: label });
+      if (!isSyncOnly) {
+        const heading = mk("div", {
+          textContent: sw.kind === "tap_dial" ? "Buttons" : detached ? "Toggles" : "Steps through",
+          style: headingStyle
         });
-        const ic = haIcon("mdi:lightbulb-outline");
-        ic.style.cssText = "color: var(--secondary-text-color); --mdc-icon-size: 16px;";
-        swatch.append(ic);
-        listEl.append(mk(
-          "li",
-          { style: "display: flex; align-items: center; gap: 12px; font-size: 14px;" },
-          swatch,
-          mk("span", { textContent: "Last state" })
-        ));
-      }
-      items.forEach((item, i) => {
-        const swatch = mk("span", {
-          style: "width: 28px; height: 28px; border-radius: 8px; flex: none; overflow: hidden; outline: 1px solid var(--divider-color); outline-offset: -1px;"
-        });
-        let label = "Empty";
-        if (item?.kind === "off") {
-          swatch.style.cssText += " display: flex; align-items: center; justify-content: center; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08);";
-          const ic = haIcon("mdi:power");
+        const listEl = mk("ol", { style: listStyle });
+        const items = sw.scenes ?? [];
+        if (detached && !items.length) {
+          const swatch = mk("span", { style: swatchIconStyle });
+          const ic = haIcon("mdi:lightbulb-outline");
           ic.style.cssText = "color: var(--secondary-text-color); --mdc-icon-size: 16px;";
           swatch.append(ic);
-          label = item.name;
-        } else {
-          const full = item && shared.data?.zone_scenes?.[item.zone_id]?.find((s) => s.key === item.key);
-          const wash = full ? sceneLook(sceneColours(full), { raw: full.kind === "effect" })["--wash"] : "none";
-          swatch.style.background = `${wash}, var(--card-background-color)`;
-          const swImgUrl = full ? sceneImageUrl(full) : null;
-          if (swImgUrl) {
-            const img = mk("img", {
-              alt: "",
-              loading: "lazy",
-              decoding: "async",
-              src: swImgUrl,
-              style: "width: 100%; height: 100%; object-fit: cover; display: block;"
-            });
-            img.addEventListener("error", () => img.remove());
-            swatch.append(img);
-          }
-          if (item?.off) label = `${item.name} · Off ${item.off}`;
-          else label = item?.name || "Empty";
+          listEl.append(mk(
+            "li",
+            { style: "display: flex; align-items: center; gap: 12px; font-size: 14px;" },
+            swatch,
+            makeLabel("Last state", targetLights)
+          ));
         }
-        listEl.append(mk(
-          "li",
-          { style: "display: flex; align-items: center; gap: 12px; font-size: 14px;" },
-          ...detached ? [] : [mk("span", { textContent: String(i + 1), style: "width: 20px; color: var(--secondary-text-color);" })],
-          swatch,
-          mk("span", { textContent: label })
-        ));
-      });
-      const body = mk("div", { style: "padding: 8px 24px" }, heading, listEl);
+        items.forEach((item, i) => {
+          const swatch = mk("span", {
+            style: "width: 28px; height: 28px; border-radius: 8px; flex: none; overflow: hidden; outline: 1px solid var(--divider-color); outline-offset: -1px;"
+          });
+          let label = "Empty";
+          if (item?.kind === "off") {
+            swatch.style.cssText += " display: flex; align-items: center; justify-content: center; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08);";
+            const ic = haIcon("mdi:power");
+            ic.style.cssText = "color: var(--secondary-text-color); --mdc-icon-size: 16px;";
+            swatch.append(ic);
+            label = item.name;
+          } else {
+            const full = item && shared.data?.zone_scenes?.[item.zone_id]?.find((s) => s.key === item.key);
+            const wash = full ? sceneLook(sceneColours(full), { raw: full.kind === "effect" })["--wash"] : "none";
+            swatch.style.background = `${wash}, var(--card-background-color)`;
+            const swImgUrl = full ? sceneImageUrl(full) : null;
+            if (swImgUrl) {
+              const img = mk("img", {
+                alt: "",
+                loading: "lazy",
+                decoding: "async",
+                src: swImgUrl,
+                style: "width: 100%; height: 100%; object-fit: cover; display: block;"
+              });
+              img.addEventListener("error", () => img.remove());
+              swatch.append(img);
+            }
+            if (item?.off) label = `${item.name} · Off ${item.off}`;
+            else label = item?.name || "Empty";
+          }
+          listEl.append(mk(
+            "li",
+            { style: "display: flex; align-items: center; gap: 12px; font-size: 14px;" },
+            ...detached ? [] : [mk("span", { textContent: String(i + 1), style: "width: 20px; color: var(--secondary-text-color);" })],
+            swatch,
+            makeLabel(label, detached ? targetLights : "")
+          ));
+        });
+        sections.push(heading, listEl);
+      }
       let sheet = null;
+      if (syncs.length) {
+        sections.push(mk("div", {
+          textContent: "State sync",
+          style: `${sections.length ? "margin-top: 16px; " : ""}${headingStyle}`
+        }));
+        const syncList = mk("ol", { style: listStyle });
+        for (const item of syncs) {
+          const swatch = mk("span", { style: swatchIconStyle });
+          const ic = haIcon("mdi:sync");
+          ic.style.cssText = "color: var(--secondary-text-color); --mdc-icon-size: 16px;";
+          swatch.append(ic);
+          const delayNum = Number(item.delay);
+          const delayText = delayNum > 0 ? `Polls after ${formatSyncDelay(delayNum)}` : "Polls immediately";
+          const sub = !isSyncOnly && item.name && item.name !== sw.name ? `${item.name} · ${delayText}` : delayText;
+          const primary = Array.isArray(item.lights) && item.lights.length ? item.lights.join(", ") : "Bound lights";
+          const textCol = mk(
+            "div",
+            { style: "flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;" },
+            mk("span", { textContent: primary }),
+            mk("span", { textContent: sub, style: subStyle })
+          );
+          const rowChildren = [swatch, textCol];
+          if (this._hass?.user?.is_admin && !isSyncOnly && item.config_id) {
+            const editBtn = mk(
+              "button",
+              {
+                type: "button",
+                title: "Edit state sync in Home Assistant",
+                ariaLabel: "Edit state sync in Home Assistant",
+                style: "background: none; border: 0; padding: 6px; cursor: pointer; color: var(--secondary-text-color); border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center;",
+                onclick: () => {
+                  sheet?.close();
+                  openHaEditor("automation", item.config_id);
+                }
+              },
+              haIcon("mdi:pencil-outline")
+            );
+            rowChildren.push(editBtn);
+          }
+          syncList.append(mk("li", { style: "display: flex; align-items: center; gap: 12px; font-size: 14px;" }, ...rowChildren));
+        }
+        sections.push(syncList);
+      }
+      const body = mk("div", { style: "padding: 8px 24px" }, ...sections);
       const footer = sheetFooter([
         this._hass?.user?.is_admin && sw.config_id && penButton("Edit in Home Assistant", () => {
           sheet.close();
