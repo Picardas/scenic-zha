@@ -27,13 +27,13 @@ from custom_components.scenic_zha.dashboard_store import (
     sanitize_automation_order,
 )
 from custom_components.scenic_zha.manager import STORE_KEY_DASHBOARD
-from custom_components.scenic_zha.routines import (
-    Switch,
+from custom_components.scenic_zha.routine_summaries import (
     _extract_schedule_day_filter,
     _parse_duration_sec,
     _parse_time_at_entry,
     _summary_nightlight,
 )
+from custom_components.scenic_zha.routines import Switch
 
 from .common import (
     GROUP,
