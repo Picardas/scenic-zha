@@ -144,23 +144,72 @@ triggers:
         {%- endif -%}
       {%- endif -%}
 
+  - trigger: homeassistant
+    id: restart
+    event: start
+
 variables:
   lights_input: !input lights
   switches_input: !input switches
   fade_minutes: !input fade_minutes
   only_when_home: !input only_when_home
   presence_entity: !input presence_entity
+  restart_elapsed: >-
+    {%- set helper = bedtime_helper | default('', true) | string | trim -%}
+    {%- set helper_val = (states(helper) | string | trim) if (helper and '.' in helper) else '' -%}
+    {%- set raw = helper_val if helper_val not in ['', 'unknown', 'unavailable', 'none'] else (bedtime | default('', true) | string | trim) -%}
+    {%- set time_part = raw.replace('T', ' ').split(' ')[-1] -%}
+    {%- set parts = time_part.split(':') -%}
+    {%- if raw in ['unknown', 'unavailable', 'none', ''] or parts | length < 2 or not (parts[0].isdigit() and parts[1].isdigit()) -%}
+      -1
+    {%- else -%}
+      {%- set hh = parts[0] | int -%}
+      {%- set mm = parts[1] | int -%}
+      {%- if hh < 0 or hh > 23 or mm < 0 or mm > 59 -%}
+        -1
+      {%- else -%}
+        {%- set hhmm = '%02d:%02d' | format(hh, mm) -%}
+        {%- set day_names = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] -%}
+        {%- set today_bed = today_at(hhmm) -%}
+        {%- set fade_sec = (fade_minutes | int(15)) * 60 -%}
+        {%- set now_ts = as_timestamp(now()) -%}
+        {%- set last_run = state_attr(this.entity_id, 'last_triggered') -%}
+        {%- set ns = namespace(found=-1) -%}
+        {%- for bed_dt in [today_bed - timedelta(days=1), today_bed, today_bed + timedelta(days=1)] -%}
+          {# Times before 05:00 belong to the previous evening's weekday #}
+          {%- set evening_wd = (bed_dt.weekday() - (1 if hh < 5 else 0)) % 7 -%}
+          {%- set start_ts = as_timestamp(bed_dt) - fade_sec -%}
+          {%- set elapsed = now_ts - start_ts -%}
+          {%- set already_ran = last_run is not none and as_timestamp(last_run) >= (start_ts - 60) -%}
+          {%- if ns.found < 0 and (day_names[evening_wd] in weekdays) and (0 <= elapsed <= 900) and not already_ran -%}
+            {%- set ns.found = elapsed -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.found }}
+      {%- endif -%}
+    {%- endif -%}
 
 conditions:
   - condition: template
     value_template: >-
       {%- set trig_id = trigger.id if trigger is defined and trigger.id is defined else 'manual' -%}
-      {{ trig_id == 'manual' or not (only_when_home | bool(true)) or (states(presence_entity) | int(0) > 0) }}
+      {{ trig_id == 'manual' or (
+           (not (only_when_home | bool(true)) or (states(presence_entity) | int(0) > 0))
+           and (trig_id != 'restart' or (restart_elapsed | float(-1)) >= 0)
+         ) }}
 
 actions:
   - variables:
+      trig_id: "{{ trigger.id if trigger is defined and trigger.id is defined else 'manual' }}"
       run_reason: >-
-        {{ 'schedule' if trigger is defined and trigger.id is defined and trigger.id != 'manual' else 'manual' }}
+        {{ 'restart' if trig_id == 'restart'
+           else 'schedule' if trig_id == 'schedule'
+           else 'manual' }}
+      effective_fade_sec: >-
+        {%- set base = (fade_minutes | int(15)) * 60 -%}
+        {{ ([base - ((restart_elapsed | float(0)) | round(0) | int), 0] | max)
+           if trig_id == 'restart'
+           else base }}
       lights_list: >-
         {{ ([lights_input] if lights_input else []) if lights_input is string else (lights_input or []) }}
       switches_list: >-
@@ -175,7 +224,7 @@ actions:
         target:
           entity_id: "{{ on_lights }}"
         data:
-          transition: "{{ fade_minutes | int(15) * 60 }}"
+          transition: "{{ effective_fade_sec | int(0) }}"
   - event: scenic_zha_routine
     event_data:
       routine: bedtime
@@ -185,10 +234,10 @@ actions:
       zones: []
   - if:
       - condition: template
-        value_template: "{{ fade_minutes | int(15) > 0 }}"
+        value_template: "{{ (effective_fade_sec | int(0)) > 0 }}"
     then:
       - delay:
-          minutes: "{{ fade_minutes | int(15) }}"
+          seconds: "{{ effective_fade_sec | int(0) }}"
   - variables:
       on_switches: "{{ switches_list | select('is_state', 'on') | list }}"
   - if:

@@ -2350,3 +2350,230 @@ def test_removed_lights_inputs_and_wake_up_kept() -> None:
     wake_up = load_yaml(str(bp_dir / "wake_up.yaml"))
     assert isinstance(wake_up, dict)
     assert "lights" in wake_up["blueprint"]["input"]
+
+
+async def test_evening_lights_restart_catch_up_and_guards(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Evening Lights catches up within 15m of sunset target, skips duplicates and stale starts."""
+    await hass.config.async_update(latitude=51.5074, longitude=-0.1278)
+    events = _capture_routine_events(hass)
+    activate_calls = _mock_stateful_activate_scene(hass)
+
+    day_noon = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
+    sunset = get_astral_event_next(hass, "sunset", day_noon)
+    assert sunset is not None
+    target = sunset - timedelta(hours=1)
+    freezer.move_to(target + timedelta(minutes=5))
+    hass.states.async_set("sun.sun", "above_horizon", {"next_setting": sunset.isoformat()})
+    hass.states.async_set("zone.home", "1")
+    _set_zone(hass, "living")
+    _set_zone(hass, "office")
+    _set_zone(hass, "hall")
+
+    await _setup_blueprints(
+        hass,
+        [
+            (
+                "evening_lights.yaml",
+                "ev_catchup",
+                "Evening Catchup",
+                {
+                    "zones": ["select.living_scene"],
+                    "sunset_offset": {"hours": -1, "minutes": 0, "seconds": 0},
+                    "transition": 1800,
+                },
+            ),
+            (
+                "evening_lights.yaml",
+                "ev_already_ran",
+                "Evening Already Ran",
+                {
+                    "zones": ["select.office_scene"],
+                    "sunset_offset": {"hours": -1, "minutes": 0, "seconds": 0},
+                    "transition": 1800,
+                },
+            ),
+            (
+                "evening_lights.yaml",
+                "ev_stale",
+                "Evening Stale",
+                {
+                    "zones": ["select.hall_scene"],
+                    "sunset_offset": {"hours": -2, "minutes": 0, "seconds": 0},
+                    "transition": 1800,
+                },
+            ),
+        ],
+    )
+    existing = hass.states.get("automation.evening_already_ran")
+    assert existing is not None
+    hass.states.async_set(
+        "automation.evening_already_ran",
+        STATE_ON,
+        {**existing.attributes, "last_triggered": target.isoformat()},
+    )
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await _settle()
+
+    assert [e.data["source"] for e in events] == ["automation.evening_catchup"]
+    assert events[0].data["reason"] == "restart"
+    assert len(activate_calls) == 1
+    assert activate_calls[0].data[ATTR_ENTITY_ID] == ["select.living_scene"]
+    assert activate_calls[0].data["transition"] == 1500
+
+
+async def test_bedtime_restart_catch_up_and_guards(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Bedtime catches up within 15m (including across midnight), skips duplicates and stale."""
+    freezer.move_to(datetime(2026, 12, 19, 0, 2, 0, tzinfo=UTC))
+    events = _capture_routine_events(hass)
+    off_calls = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+
+    hass.states.async_set("zone.home", "1")
+    hass.states.async_set("light.living", STATE_ON)
+    hass.states.async_set("light.office", STATE_ON)
+    hass.states.async_set("light.hall", STATE_ON)
+
+    await _setup_blueprints(
+        hass,
+        [
+            (
+                "bedtime.yaml",
+                "bed_catchup",
+                "Bed Catchup",
+                {
+                    "bedtime": "00:12:00",
+                    "weekdays": ["fri"],
+                    "lights": ["light.living"],
+                    "fade_minutes": 15,
+                },
+            ),
+            (
+                "bedtime.yaml",
+                "bed_already",
+                "Bed Already",
+                {
+                    "bedtime": "00:12:00",
+                    "weekdays": ["fri"],
+                    "lights": ["light.office"],
+                    "fade_minutes": 15,
+                },
+            ),
+            (
+                "bedtime.yaml",
+                "bed_stale",
+                "Bed Stale",
+                {
+                    "bedtime": "00:00:00",
+                    "weekdays": ["fri"],
+                    "lights": ["light.hall"],
+                    "fade_minutes": 20,
+                },
+            ),
+        ],
+    )
+    existing = hass.states.get("automation.bed_already")
+    assert existing is not None
+    hass.states.async_set(
+        "automation.bed_already",
+        STATE_ON,
+        {
+            **existing.attributes,
+            "last_triggered": datetime(2026, 12, 18, 23, 57, 0, tzinfo=UTC).isoformat(),
+        },
+    )
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await _settle()
+
+    assert [(e.data["source"], e.data["phase"], e.data["reason"]) for e in events] == [
+        ("automation.bed_catchup", "started", "restart")
+    ]
+    assert off_calls[0].data == {ATTR_ENTITY_ID: ["light.living"], "transition": 600}
+    await _advance(hass, freezer, timedelta(seconds=600))
+    assert [(e.data["phase"], e.data["reason"]) for e in events] == [
+        ("started", "restart"),
+        ("finished", "restart"),
+    ]
+
+
+async def test_wake_up_restart_catch_up_and_guards(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Wake Up catches up within 15m with scaled fade, skips duplicates and stale starts."""
+    freezer.move_to(datetime(2026, 12, 14, 6, 40, 0, tzinfo=UTC))
+    events = _capture_routine_events(hass)
+    activate_calls = _mock_stateful_activate_scene(hass)
+
+    hass.states.async_set("zone.home", "1")
+    _set_zone(hass, "bedroom")
+    _set_zone(hass, "office")
+    _set_zone(hass, "hall")
+
+    await _setup_blueprints(
+        hass,
+        [
+            (
+                "wake_up.yaml",
+                "wake_catchup",
+                "Wake Catchup",
+                {
+                    "wake_time": "07:00:00",
+                    "weekdays": ["mon"],
+                    "zones": ["select.bedroom_scene"],
+                    "fade_minutes": 30,
+                    "auto_off": False,
+                },
+            ),
+            (
+                "wake_up.yaml",
+                "wake_already",
+                "Wake Already",
+                {
+                    "wake_time": "07:00:00",
+                    "weekdays": ["mon"],
+                    "zones": ["select.office_scene"],
+                    "fade_minutes": 30,
+                    "auto_off": False,
+                },
+            ),
+            (
+                "wake_up.yaml",
+                "wake_stale",
+                "Wake Stale",
+                {
+                    "wake_time": "06:50:00",
+                    "weekdays": ["mon"],
+                    "zones": ["select.hall_scene"],
+                    "fade_minutes": 30,
+                    "auto_off": False,
+                },
+            ),
+        ],
+    )
+    existing = hass.states.get("automation.wake_already")
+    assert existing is not None
+    hass.states.async_set(
+        "automation.wake_already",
+        STATE_ON,
+        {
+            **existing.attributes,
+            "last_triggered": datetime(2026, 12, 14, 6, 30, 0, tzinfo=UTC).isoformat(),
+        },
+    )
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await _settle()
+
+    assert [(e.data["source"], e.data["phase"], e.data["reason"]) for e in events] == [
+        ("automation.wake_catchup", "started", "restart")
+    ]
+    assert activate_calls[0].data[ATTR_ENTITY_ID] == ["select.bedroom_scene"]
+    assert activate_calls[0].data[ATTR_SCENE] == "nightlight"
+    # Remaining 20m = 1200s -> step1 is 40% = 480s
+    await _advance(hass, freezer, timedelta(seconds=2))
+    assert activate_calls[1].data[ATTR_SCENE] == "rest"
+    assert activate_calls[1].data["transition"] == 480

@@ -129,10 +129,15 @@ triggers:
           == (as_timestamp(now()) // 60) }}
       {%- endif -%}
 
+  - trigger: homeassistant
+    id: restart
+    event: start
+
 variables:
   zones_input: !input zones
   scene_key: !input scene
   switches_input: !input switches
+  sunset_offset: !input sunset_offset
   sunset_minutes_helper: !input sunset_minutes_helper
   helper_minutes: >-
     {%- set helper = sunset_minutes_helper | default('', true) | string | trim -%}
@@ -146,6 +151,36 @@ variables:
     {%- set helper = fade_in_helper | default('', true) | string | trim -%}
     {%- set has_helper = helper != '' and '.' in helper and is_number(states(helper)) -%}
     {{ ([[states(helper) | float(0), 0] | max * 60, 6553] | min) if has_helper else transition_typed }}
+  offset_sec: >-
+    {%- if (helper_minutes | float(-1)) >= 0 -%}
+      {{ 0 - (helper_minutes | float(0)) * 60 }}
+    {%- elif sunset_offset is mapping -%}
+      {{ (sunset_offset.get('days', 0) | float(0)) * 86400
+        + (sunset_offset.get('hours', 0) | float(0)) * 3600
+        + (sunset_offset.get('minutes', 0) | float(0)) * 60
+        + (sunset_offset.get('seconds', 0) | float(0))
+        + (sunset_offset.get('milliseconds', 0) | float(0)) / 1000 }}
+    {%- else -%}
+      {%- set offset_td = as_timedelta(sunset_offset | string) or timedelta(0) -%}
+      {{ offset_td.days * 86400 + offset_td.seconds + offset_td.microseconds / 1000000 }}
+    {%- endif -%}
+  restart_elapsed: >-
+    {%- set next_set = state_attr('sun.sun', 'next_setting') -%}
+    {%- if next_set is none -%}
+      -1
+    {%- else -%}
+      {%- set next_set_dt = as_datetime(next_set) -%}
+      {%- set set_local = next_set_dt | as_local -%}
+      {%- set now_dt = now() -%}
+      {%- set today_sunset_ts = as_timestamp(next_set_dt)
+        if set_local.date() == now_dt.date()
+        else (as_timestamp(next_set_dt) - 86400) -%}
+      {%- set target_ts = today_sunset_ts + (offset_sec | float(0)) -%}
+      {%- set elapsed = as_timestamp(now_dt) - target_ts -%}
+      {%- set last_run = state_attr(this.entity_id, 'last_triggered') -%}
+      {%- set already_ran = last_run is not none and as_timestamp(last_run) >= (target_ts - 60) -%}
+      {{ elapsed if (0 <= elapsed <= 900 and not already_ran) else -1 }}
+    {%- endif -%}
 
 conditions:
   # With a helper set the sun trigger stays quiet; the helper's own trigger runs once per evening.
@@ -155,6 +190,7 @@ conditions:
       {{ (helper_minutes < 0) if trig == 'sunset'
          else (helper_minutes == 0) if trig == 'sunset_zero'
          else (helper_minutes > 0) if trig == 'sunset_helper'
+         else ((restart_elapsed | float(-1)) >= 0) if trig == 'restart'
          else true }}
   - condition: template
     value_template: >-
@@ -166,8 +202,16 @@ actions:
         {{ ([zones_input] if zones_input else []) if zones_input is string else (zones_input or []) }}
       switches_list: >-
         {{ ([switches_input] if switches_input else []) if switches_input is string else (switches_input or []) }}
+      trig_id: "{{ trigger.id if trigger is defined and trigger.id is defined else 'manual' }}"
       reason: >-
-        {{ 'sunset' if trigger is defined and trigger.id is defined and trigger.id in ['sunset', 'sunset_zero', 'sunset_helper'] else 'manual' }}
+        {{ 'restart' if trig_id == 'restart'
+           else 'sunset' if trig_id in ['sunset', 'sunset_zero', 'sunset_helper']
+           else 'manual' }}
+      effective_transition: >-
+        {%- set base = transition | float(1800) -%}
+        {{ ([((base - (restart_elapsed | float(0))) | round(0) | int), 0] | max)
+           if (trig_id == 'restart' and base > 0)
+           else base }}
       req_scene: "{{ (scene_key or '') | string | trim }}"
       target_zones: >-
         {%- set ns = namespace(zones=[]) -%}
@@ -191,7 +235,7 @@ actions:
           entity_id: "{{ target_zones }}"
         data:
           scene: "{{ req_scene }}"
-          transition: "{{ transition | float(1800) }}"
+          transition: "{{ effective_transition | float(1800) }}"
   - if:
       - condition: template
         value_template: "{{ off_switches | length > 0 }}"

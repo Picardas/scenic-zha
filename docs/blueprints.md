@@ -56,6 +56,7 @@ Shared conventions:
 - **Evening Lights**, **Coming Home**, **Nightlight**, and **Away** pick from `sensor.scenic_zha_scenes` and call `scenic_zha.activate_scene` (room-only Saved scenes apply only to their own room).
 - **Wake Up** accepts an optional **Lights** list to limit selected room(s) to specific bulbs (e.g. table/bedside lamps while leaving ceiling lights off); rooms with no listed light still act as whole rooms. **Evening Lights**, **Coming Home**, and **Nightlight** use per-room light exclusions configured in the scene editor (**Lights** chips).
 - Safe across timezone and DST changes.
+- **Wake Up**, **Evening Lights**, and **Bedtime** catch up after Home Assistant restarts if a scheduled start was missed within the last 15 minutes (scaling remaining fade time).
 - Optional **Advanced** inputs add dashboard helpers (overriding typed values while set) and **Switches / plugs** (Evening Lights, Coming Home, Leaving Home, Bedtime).
 
 ### Scenic-ZHA: Wake Up (`wake_up.yaml`)
